@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { SAFE_ARG } from "./config.ts";
+import { SAFE_ARG, SAFE_PATH } from "./config.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
 /**
@@ -23,27 +23,38 @@ export class PiEngine implements Engine {
 	}
 
 	runStep(req: StepRequest): Promise<StepResult> {
-		const args = ["--mode", "json", "--session-id", req.sessionId, "--model", req.model, "--tools", req.tools.join(","), "--print"];
+		// --no-mcp: crew steps get only the listed tools; MCP servers could otherwise add more.
+		const args = ["--mode", "json", "--session-id", req.sessionId, "--model", req.model, "--tools", req.tools.join(","), "--no-mcp", "--print"];
 		const bad = args.find((a) => !SAFE_ARG.test(a.replace(/,/g, "")));
 		if (bad) return Promise.reject(new Error(`Refusing unsafe argument for pi: ${bad}`));
+		if (req.skillsDir) {
+			if (!SAFE_PATH.test(req.skillsDir)) return Promise.reject(new Error(`Refusing unsafe skills path: ${req.skillsDir}`));
+			args.push("--no-skills", "--skill", req.skillsDir);
+		}
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.
-		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `""${this.command}" ${args.join(" ")}"`]] : [this.command, args];
+		// Every argument is quoted; validation above guarantees none contains a quote or % ! ^ characters.
+		const line = [this.command, ...args].map((a) => `"${a}"`).join(" ");
+		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `"${line}"`]] : [this.command, args];
 		return new Promise((resolve, reject) => {
 			const child = spawn(cmd, cmdArgs, {
 				cwd: req.cwd,
 				windowsHide: true,
 				windowsVerbatimArguments: isCmd,
+				// Own process group off Windows, so a timeout can stop everything the step started.
+				detached: process.platform !== "win32",
 				env: { ...process.env, CREW_ROLE: req.role },
 			});
-			let out = "";
+			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
+			const collector = new PiJsonCollector();
 			let err = "";
+			const limit = req.timeoutMs ?? this.timeoutMs;
 			const timer = setTimeout(() => {
-				child.kill();
-				reject(new Error(`${req.role} step timed out after ${this.timeoutMs / 60_000} min`));
-			}, this.timeoutMs);
-			child.stdout.on("data", (d) => (out += d));
-			child.stderr.on("data", (d) => (err += d));
+				killTree(child.pid);
+				reject(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min`));
+			}, limit);
+			child.stdout.on("data", (d) => collector.push(String(d)));
+			child.stderr.on("data", (d) => (err = (err + d).slice(-4000)));
 			child.on("error", (e) => {
 				clearTimeout(timer);
 				reject(e);
@@ -51,8 +62,8 @@ export class PiEngine implements Engine {
 			child.on("close", (code) => {
 				clearTimeout(timer);
 				try {
-					const result = parsePiJson(out);
-					if (code !== 0) return reject(new Error(`pi exited ${code}: ${(err || out).slice(-500)}`));
+					if (code !== 0) return reject(new Error(`pi exited ${code}: ${err.slice(-500) || collector.tail}`));
+					const result = collector.result();
 					resolve(result);
 				} catch (e) {
 					reject(e);
@@ -60,6 +71,19 @@ export class PiEngine implements Engine {
 			});
 			child.stdin.end(req.prompt);
 		});
+	}
+}
+
+/** Stops a step and everything it started (a hung test command, for example). */
+function killTree(pid: number | undefined): void {
+	if (!pid) return;
+	if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" });
+	else {
+		try {
+			process.kill(-pid, "SIGKILL");
+		} catch {
+			// already gone
+		}
 	}
 }
 
@@ -75,30 +99,72 @@ function textOf(content: unknown): string {
 }
 
 /**
+ * Reads Pi's JSON event stream incrementally. Keeps only completed assistant messages
+ * (message_end), the running cost, and a short tail for error reports.
+ */
+export class PiJsonCollector {
+	private buf = "";
+	private cost = 0;
+	private last: PiEvent["message"] | undefined;
+	private tooLarge = false;
+	tail = "";
+
+	push(chunk: string): void {
+		this.buf += chunk;
+		let nl = this.buf.indexOf("\n");
+		while (nl >= 0) {
+			this.line(this.buf.slice(0, nl));
+			this.buf = this.buf.slice(nl + 1);
+			nl = this.buf.indexOf("\n");
+		}
+		// A single huge line is never kept: streaming updates are dropped, and an oversized final message fails the step.
+		if (this.buf.length > 5_000_000) {
+			if (this.buf.startsWith('{"type":"message_end"')) this.tooLarge = true;
+			this.buf = "";
+		}
+	}
+
+	private line(raw: string): void {
+		if (raw.length > 5_000_000) {
+			if (raw.includes('"type":"message_end"')) this.tooLarge = true;
+			return;
+		}
+		const line = raw.trim();
+		if (line) this.tail = line.slice(-500);
+		if (!line.startsWith('{"type":"message_end"') && !line.includes('"type":"message_end"')) return;
+		let ev: PiEvent;
+		try {
+			ev = JSON.parse(line);
+		} catch {
+			return;
+		}
+		if (ev.type !== "message_end" || ev.message?.role !== "assistant") return;
+		this.cost += ev.message.usage?.cost?.total ?? 0;
+		this.last = ev.message;
+	}
+
+	result(): StepResult {
+		if (this.buf) this.line(this.buf);
+		this.buf = "";
+		if (this.tooLarge) throw new Error("pi's final message was larger than 5 MB; refusing it");
+		const last = this.last;
+		if (!last) throw new Error("pi produced no assistant message");
+		if (last.stopReason !== "stop") {
+			throw new Error(`pi run did not finish cleanly (stopReason ${last.stopReason ?? "missing"}${last.errorMessage ? `: ${last.errorMessage}` : ""})`);
+		}
+		const text = textOf(last.content);
+		if (!text.trim()) throw new Error("pi's final message has no text");
+		return { text, cost: this.cost };
+	}
+}
+
+/**
  * Final assistant text and total cost from Pi's JSON event stream.
  * Throws when the run did not finish cleanly: the final assistant message must exist,
  * have text, and end with stopReason "stop" (not error, aborted or length).
  */
 export function parsePiJson(stream: string): StepResult {
-	let cost = 0;
-	let last: PiEvent["message"] | undefined;
-	for (const line of stream.split(/\r?\n/)) {
-		if (!line.startsWith("{")) continue;
-		let ev: PiEvent;
-		try {
-			ev = JSON.parse(line);
-		} catch {
-			continue;
-		}
-		if (ev.type !== "message_end" || ev.message?.role !== "assistant") continue;
-		cost += ev.message.usage?.cost?.total ?? 0;
-		last = ev.message;
-	}
-	if (!last) throw new Error("pi produced no assistant message");
-	if (last.stopReason !== "stop") {
-		throw new Error(`pi run did not finish cleanly (stopReason ${last.stopReason ?? "missing"}${last.errorMessage ? `: ${last.errorMessage}` : ""})`);
-	}
-	const text = textOf(last.content);
-	if (!text.trim()) throw new Error("pi's final message has no text");
-	return { text, cost };
+	const c = new PiJsonCollector();
+	c.push(stream);
+	return c.result();
 }

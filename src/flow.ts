@@ -91,6 +91,7 @@ export class Crew {
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						if (!advanced) return this.stop(job, "needs_human", `worker made no new commits in round ${job.round}`);
+						step.headAfter = head.sha;
 						job.status = "reviewing";
 						this.store.save(job);
 						break;
