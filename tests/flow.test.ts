@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, vendor } from "../src/config.ts";
-import { parsePiJson } from "../src/engine.ts";
+import { parsePiJson, PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
@@ -13,11 +13,13 @@ import type { Actions, Engine, StepRequest, StepResult } from "../src/types.ts";
 const home = mkdtempSync(join(tmpdir(), "crew-"));
 after(() => rmSync(home, { recursive: true, force: true }));
 
-/** Scripted engine: replies per role in order; can crash once to test resume. */
+/** Scripted engine: replies per role in order; can crash once; can commit (moves the fake head). */
 class FakeEngine implements Engine {
 	calls: StepRequest[] = [];
 	private readonly replies: Record<string, string[]>;
 	crashOn?: string;
+	actions?: FakeActions;
+	commits = true;
 	constructor(replies: Record<string, string[]>) {
 		this.replies = replies;
 	}
@@ -27,129 +29,214 @@ class FakeEngine implements Engine {
 			this.crashOn = undefined;
 			throw new Error("process killed");
 		}
+		if (req.role === "worker" && this.commits && this.actions) this.actions.sha = `sha${this.calls.length}`;
 		return { text: this.replies[req.role]?.shift() ?? "", cost: 0.1 };
 	}
 }
 
 class FakeActions implements Actions {
-	pushed: string[] = [];
-	commits = true;
-	async prepareBranch() {}
-	async hasCommits() {
-		return this.commits;
+	branch = "";
+	sha = "base";
+	remote?: string;
+	pr?: string;
+	pushes = 0;
+	prsCreated = 0;
+	crashAfterPush = false;
+	async prepareBranch(_repo: string, branch: string) {
+		this.branch = branch;
 	}
-	async pushAndOpenPr(_repo: string, branch: string) {
-		this.pushed.push(branch);
-		return "https://github.com/x/y/pull/1";
+	async head() {
+		return { branch: this.branch, sha: this.sha };
+	}
+	async remoteSha() {
+		return this.remote;
+	}
+	async push() {
+		this.pushes++;
+		this.remote = this.sha;
+		if (this.crashAfterPush) {
+			this.crashAfterPush = false;
+			throw new Error("process killed after push");
+		}
+	}
+	async findPr() {
+		return this.pr;
+	}
+	async createPr() {
+		this.prsCreated++;
+		this.pr = "https://github.com/x/y/pull/1";
+		return this.pr;
 	}
 }
 
-const cfg = () => DEFAULTS;
-const make = (engine: Engine, actions = new FakeActions()) => ({ crew: new Crew(new Store(home), engine, actions, cfg), actions });
+function make(replies: Record<string, string[]>, cfg = DEFAULTS) {
+	const engine = new FakeEngine(replies);
+	const actions = new FakeActions();
+	engine.actions = actions;
+	return { crew: new Crew(new Store(home), engine, actions, () => cfg), engine, actions };
+}
 
 describe("crew flow", () => {
-	test("plan waits for approval; approve runs work+review; second approval pushes", async () => {
-		const engine = new FakeEngine({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
-		const { crew, actions } = make(engine);
+	test("plan waits for approval; approve runs work+review; second approval pushes once", async () => {
+		const { crew, engine, actions } = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("add README section", "/repo");
 		assert.equal(job.status, "awaiting_plan_approval");
-		assert.equal(engine.calls.length, 1);
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.deepEqual(engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
-		assert.equal(actions.pushed.length, 0, "nothing pushed before approval");
+		assert.equal(actions.pushes, 0, "nothing pushed before approval");
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "done");
-		assert.equal(actions.pushed[0], job.branch);
+		assert.equal(actions.pushes, 1);
+		assert.equal(job.prUrl, actions.pr);
 	});
 
-	test("reviewer REQUEST CHANGES loops back with feedback, capped at maxReviewRounds", async () => {
+	test("REQUEST CHANGES loops back with feedback, capped at maxReviewRounds", async () => {
 		const no = "Verdict: REQUEST CHANGES\n- [must] fix x";
-		const engine = new FakeEngine({ planner: ["P"], worker: ["w1", "w2", "w3"], reviewer: [no, no, no] });
-		const { crew } = make(engine);
+		const { crew, engine } = make({ planner: ["P"], worker: ["w1", "w2", "w3"], reviewer: [no, no, no] });
 		let job = await crew.start("t", "/repo");
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "needs_human");
 		assert.equal(job.round, DEFAULTS.maxReviewRounds);
-		const second = engine.calls.filter((c) => c.role === "worker")[1];
-		assert.match(second.prompt, /fix x/, "worker gets reviewer feedback");
+		assert.match(engine.calls.filter((c) => c.role === "worker")[1].prompt, /fix x/);
 	});
 
-	test("crash mid-step: resume continues the same session", async () => {
-		const engine = new FakeEngine({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
-		engine.crashOn = "worker";
-		const { crew } = make(engine);
-		let job = await crew.start("t", "/repo");
+	test("needs_human approval re-reviews; it never pushes directly (review round 1)", async () => {
+		const no = "Verdict: REQUEST CHANGES";
+		const { crew, actions } = make({ planner: ["P"], worker: ["w", "w", "w"], reviewer: [no, no, no, "Verdict: APPROVE"] });
+		let job = await crew.approve((await crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
 		job = await crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", "went through a fresh review");
+		assert.equal(job.round, DEFAULTS.maxReviewRounds + 1);
+		assert.equal(actions.pushes, 0);
+	});
+
+	test("crash mid-step: resume continues the same session and clears the error", async () => {
+		const { crew, engine } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		engine.crashOn = "worker";
+		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "failed");
-		const crashed = job.steps.find((s) => s.role === "worker")!;
-		assert.equal(crashed.status, "running");
-		// what `crew resume` does for a failed job
-		const store = new Store(home);
-		const saved = store.load(job.id);
-		assert.equal(saved.resumeFrom, "working", "failure remembers where to continue");
-		saved.status = saved.resumeFrom!;
-		store.save(saved);
+		assert.equal(job.resumeFrom, "working");
+		assert.equal(job.steps.find((s) => s.role === "worker")!.status, "running");
 		job = await crew.resume(job.id);
 		assert.equal(job.status, "awaiting_push_approval");
 		const workerCalls = engine.calls.filter((c) => c.role === "worker");
 		assert.equal(workerCalls.length, 2);
-		assert.equal(workerCalls[1].sessionId, workerCalls[0].sessionId, "same session");
+		assert.equal(workerCalls[1].sessionId, workerCalls[0].sessionId);
 		assert.equal(workerCalls[1].resume, true);
-		assert.equal(job.note, undefined, "old error note cleared after recovery");
-		assert.equal(job.resumeFrom, undefined);
 		assert.equal(engine.calls.filter((c) => c.role === "planner").length, 1, "plan not redone");
+		assert.equal(job.note, undefined);
+		assert.equal(job.resumeFrom, undefined);
+	});
+
+	test("crash after push: resume does not push again and reuses the PR (review round 1)", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.approve((await crew.start("t", "/repo")).id);
+		actions.crashAfterPush = true;
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "failed");
+		job = await crew.resume(job.id);
+		assert.equal(job.status, "done");
+		assert.equal(actions.pushes, 1, "pushed exactly once");
+		assert.equal(actions.prsCreated, 1);
+		actions.pr = "https://github.com/x/y/pull/9";
+		const again = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		again.actions.pr = "https://github.com/x/y/pull/9";
+		let j2 = await again.crew.approve((await again.crew.start("t", "/repo")).id);
+		j2 = await again.crew.approve(j2.id);
+		assert.equal(again.actions.prsCreated, 0, "existing PR reused");
+		assert.equal(j2.prUrl, "https://github.com/x/y/pull/9");
 	});
 
 	test("NEEDS HUMAN and missing verdict stop for a human", async () => {
-		const a = make(new FakeEngine({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: NEEDS HUMAN (Tier 2)"] }));
+		const a = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: NEEDS HUMAN (Tier 2)"] });
 		let job = await a.crew.approve((await a.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.match(job.note ?? "", /Tier 2/);
-		const b = make(new FakeEngine({ planner: ["P"], worker: ["w"], reviewer: ["looks fine"] }));
+		const b = make({ planner: ["P"], worker: ["w"], reviewer: ["looks fine"] });
 		job = await b.crew.approve((await b.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 	});
 
-	test("worker with no commits stops; cost cap stops", async () => {
-		const actions = new FakeActions();
-		actions.commits = false;
-		const a = make(new FakeEngine({ planner: ["P"], worker: ["w"] }), actions);
+	test("worker with no new commits this round, or on the wrong branch, stops", async () => {
+		const a = make({ planner: ["P"], worker: ["w"] });
+		a.engine.commits = false;
 		let job = await a.crew.approve((await a.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
-		const b = new Crew(new Store(home), new FakeEngine({ planner: ["P"] }), new FakeActions(), () => ({ ...DEFAULTS, costCapUsd: 0.05 }));
-		job = await b.approve((await b.start("t", "/repo")).id);
-		assert.equal(job.status, "over_budget");
+		assert.match(job.note ?? "", /no new commits/);
+		const b = make({ planner: ["P"], worker: ["w"] });
+		job = await b.crew.start("t", "/repo");
+		b.actions.branch = "main";
+		job = await b.crew.approve(job.id);
+		assert.match(job.note ?? "", /left branch/);
 	});
 
-	test("approve is refused in the wrong state", async () => {
-		const { crew } = make(new FakeEngine({ planner: ["P"] }));
-		const job = await crew.reject((await crew.start("t", "/repo")).id);
-		await assert.rejects(crew.approve(job.id), /nothing to approve/);
+	test("cost cap stops; approve is refused in the wrong state", async () => {
+		const a = make({ planner: ["P"] }, { ...DEFAULTS, costCapUsd: 0.05 });
+		let job = await a.crew.approve((await a.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "over_budget");
+		const b = make({ planner: ["P"] });
+		job = await b.crew.reject((await b.crew.start("t", "/repo")).id);
+		await assert.rejects(b.crew.approve(job.id), /nothing to approve/);
 	});
 });
 
-describe("helpers", () => {
-	test("parseVerdict", () => {
-		assert.equal(parseVerdict("x\nVerdict: APPROVE\n"), "APPROVE");
-		assert.equal(parseVerdict("**Verdict:** REQUEST CHANGES"), "REQUEST CHANGES");
-		assert.equal(parseVerdict("Verdict: NEEDS HUMAN (Tier 2)"), "NEEDS HUMAN");
-		assert.equal(parseVerdict("I approve"), undefined);
-	});
-	test("vendor and config guards", () => {
-		assert.equal(vendor("github-copilot/claude-sonnet-5.5"), "claude");
-		assert.equal(vendor("github-copilot/gpt-6-sol"), "gpt");
-		assert.notEqual(vendor(DEFAULTS.models.worker), vendor(DEFAULTS.models.reviewer));
-		assert.equal(loadConfig(home), DEFAULTS);
-	});
-	test("parsePiJson takes the last assistant text and sums cost", () => {
+describe("engine and config guards (review round 1)", () => {
+	test("parsePiJson: last assistant text, summed cost", () => {
 		const s = [
-			'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"first"}],"usage":{"cost":{"total":0.01}}}}',
+			'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"first"}],"stopReason":"toolUse","usage":{"cost":{"total":0.01}}}}',
 			'{"type":"message_end","message":{"role":"toolResult","content":"x"}}',
-			'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"final"}],"usage":{"cost":{"total":0.02}}}}',
+			'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"final"}],"stopReason":"stop","usage":{"cost":{"total":0.02}}}}',
 		].join("\n");
 		const r = parsePiJson(s);
 		assert.equal(r.text, "final");
 		assert.ok(Math.abs(r.cost - 0.03) < 1e-9);
+	});
+	test("parsePiJson rejects aborted, errored or empty runs instead of using earlier text", () => {
+		const ok = '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"PLAN"}],"stopReason":"stop"}}';
+		for (const bad of [
+			`${ok}\n{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"aborted"}}`,
+			`${ok}\n{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"x"}],"stopReason":"error","errorMessage":"quota"}}`,
+			"",
+		]) {
+			assert.throws(() => parsePiJson(bad));
+		}
+	});
+	test("PiEngine refuses unsafe arguments before spawning anything", async () => {
+		const engine = new PiEngine("pi-does-not-exist.cmd");
+		await assert.rejects(
+			engine.runStep({ role: "worker", sessionId: "a&calc", model: "m", tools: ["read"], prompt: "", cwd: home, resume: false }),
+			/unsafe argument/,
+		);
+		assert.throws(() => new PiEngine('pi.cmd" & calc'), /Unsafe/);
+	});
+	test("config: role tools can only narrow; reviewer different vendor; sane limits", () => {
+		const dir = mkdtempSync(join(tmpdir(), "crew-cfg-"));
+		const bad = [
+			{ tools: { planner: ["read", "codemode"] } },
+			{ tools: { reviewer: ["read", "edit"] } },
+			{ tools: { worker: ["powershell"] } },
+			{ models: { reviewer: "github-copilot/claude-opus-5.5" } },
+			{ models: { worker: "x & calc" } },
+			{ costCapUsd: 1000 },
+		];
+		for (const cfg of bad) {
+			writeFileSync(join(dir, ".crew.json"), JSON.stringify(cfg));
+			assert.throws(() => loadConfig(dir), JSON.stringify(cfg));
+		}
+		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ costCapUsd: 2, tools: { worker: ["read", "edit"] } }));
+		const ok = loadConfig(dir);
+		assert.equal(ok.costCapUsd, 2);
+		assert.deepEqual(ok.tools.worker, ["read", "edit"]);
+		rmSync(dir, { recursive: true, force: true });
+		assert.equal(loadConfig(home), DEFAULTS);
+	});
+	test("parseVerdict and vendor", () => {
+		assert.equal(parseVerdict("x\nVerdict: APPROVE\n"), "APPROVE");
+		assert.equal(parseVerdict("**Verdict:** REQUEST CHANGES"), "REQUEST CHANGES");
+		assert.equal(parseVerdict("Verdict: NEEDS HUMAN (Tier 2)"), "NEEDS HUMAN");
+		assert.equal(parseVerdict("I approve"), undefined);
+		assert.notEqual(vendor(DEFAULTS.models.worker), vendor(DEFAULTS.models.reviewer));
 	});
 });

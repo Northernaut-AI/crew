@@ -5,8 +5,8 @@ import { join } from "node:path";
 import type { Actions } from "./types.ts";
 
 /**
- * Runs a command. With `echo`, output is also streamed to the console, but through pipes,
- * not the terminal: Sphinx then prints a browser link instead of a terminal prompt
+ * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
+ * pipes, not the terminal: Sphinx then prints a browser link instead of a terminal prompt
  * (Git Bash cannot pass typing through to Ubuntu).
  */
 function run(cmd: string, args: string[], cwd: string, echo = false): Promise<string> {
@@ -37,14 +37,27 @@ export class GitActions implements Actions {
 		await run("git", ["switch", "-c", branch], repo);
 	}
 
-	async hasCommits(repo: string, branch: string): Promise<boolean> {
-		const n = await run("git", ["rev-list", "--count", `main..${branch}`], repo);
-		return Number(n) > 0;
+	async head(repo: string): Promise<{ branch: string; sha: string }> {
+		const [branch, sha] = await Promise.all([run("git", ["branch", "--show-current"], repo), run("git", ["rev-parse", "HEAD"], repo)]);
+		return { branch, sha };
 	}
 
-	async pushAndOpenPr(repo: string, branch: string, title: string, body: string): Promise<string> {
+	async remoteSha(repo: string, branch: string): Promise<string | undefined> {
+		const line = await run("git", ["ls-remote", "--heads", "origin", branch], repo);
+		return line.split(/\s+/)[0] || undefined;
+	}
+
+	async push(repo: string, branch: string): Promise<void> {
 		// Shown live: Sphinx prints the questionnaire link here. Open it in a browser to answer.
 		await run("git", ["spush", "-u", "origin", branch], repo, true);
+	}
+
+	async findPr(repo: string, branch: string): Promise<string | undefined> {
+		const url = await run("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "url", "--jq", ".[0].url // empty"], repo);
+		return url || undefined;
+	}
+
+	async createPr(repo: string, branch: string, title: string, body: string): Promise<string> {
 		const bodyFile = join(tmpdir(), `crew-pr-${Date.now()}.md`);
 		writeFileSync(bodyFile, body);
 		return run("gh", ["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body-file", bodyFile], repo);

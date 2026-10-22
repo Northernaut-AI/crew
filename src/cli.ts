@@ -18,7 +18,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
 const NEXT: Partial<Record<Job["status"], string>> = {
 	awaiting_plan_approval: "read the plan (crew log <job> planner), then: crew approve <job>",
 	awaiting_push_approval: "check the review (crew log <job> reviewer), then: crew approve <job>  (Sphinx will ask you a question)",
-	needs_human: "read crew log <job>; fix by hand, then crew approve <job>, or crew reject <job>",
+	needs_human: "read crew log <job>; fix it by hand on the job branch, then crew approve <job> (reviews again), or crew reject <job>",
 	failed: "see the note; fix the cause, then crew resume <job>",
 	over_budget: "raise costCapUsd in .crew.json or reject the job",
 };
@@ -62,14 +62,7 @@ async function main(argv: string[]) {
 		case "resume": {
 			const ids = rest[0] ? [rest[0]] : store.list().filter((j) => UNFINISHED.includes(j.status)).map((j) => j.id);
 			if (!ids.length) console.log("nothing to resume");
-			for (const id of ids) {
-				const job = store.load(id);
-				if (job.status === "failed") {
-					job.status = job.resumeFrom ?? (job.steps.at(-1)?.role === "reviewer" ? "reviewing" : job.steps.at(-1)?.role === "worker" ? "working" : "planning");
-					store.save(job);
-				}
-				console.log(summary(await crew.resume(id)));
-			}
+			for (const id of ids) console.log(summary(await crew.resume(id)));
 			return;
 		}
 		case "log": {

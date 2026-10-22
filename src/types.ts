@@ -26,6 +26,8 @@ export interface Step {
 	output?: string;
 	cost: number;
 	error?: string;
+	/** Worker only: branch head before the step, to prove this round made new commits. */
+	headBefore?: string;
 }
 
 export interface Job {
@@ -45,6 +47,8 @@ export interface Job {
 	prUrl?: string;
 	/** Where to continue after a failure (set when status becomes "failed"). */
 	resumeFrom?: JobStatus;
+	/** Commit that was pushed (push is skipped on resume once set and still current). */
+	pushedSha?: string;
 }
 
 export interface StepRequest {
@@ -71,6 +75,12 @@ export interface Engine {
 /** Side effects outside the model: git and GitHub. Swappable in tests. */
 export interface Actions {
 	prepareBranch(repo: string, branch: string): Promise<void>;
-	hasCommits(repo: string, branch: string): Promise<boolean>;
-	pushAndOpenPr(repo: string, branch: string, title: string, body: string): Promise<string>;
+	/** Checked-out branch and its head commit. */
+	head(repo: string): Promise<{ branch: string; sha: string }>;
+	/** Commit the remote branch points at, or undefined if it does not exist. */
+	remoteSha(repo: string, branch: string): Promise<string | undefined>;
+	/** Push through git spush (the Sphinx check runs). */
+	push(repo: string, branch: string): Promise<void>;
+	findPr(repo: string, branch: string): Promise<string | undefined>;
+	createPr(repo: string, branch: string, title: string, body: string): Promise<string>;
 }
