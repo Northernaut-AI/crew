@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALLOWED_TOOLS, ARC_TOOLS, DEFAULTS } from "../src/config.ts";
+import { ALLOWED_TOOLS, ARC_TOOLS, DEFAULTS, validateConfig } from "../src/config.ts";
 import { PiJsonCollector, PiEngine, piArgs } from "../src/engine.ts";
 
 test("piArgs keeps MCP off when a role has no Arc tools", () => {
@@ -30,6 +30,14 @@ test("Arc tools: planner, worker, reviewer may have them; coach never", () => {
 	for (const r of ["planner", "worker", "reviewer"] as const) for (const t of ARC_TOOLS) assert.ok(ALLOWED_TOOLS[r].includes(t), `${r} ${t}`);
 	assert.ok(!ALLOWED_TOOLS.coach.some((t) => t.startsWith("mcp__")));
 	assert.ok(!DEFAULTS.tools.coach.some((t) => t.startsWith("mcp__")));
+});
+
+test(".crew.json cannot give the coach Arc or any role another MCP tool; removing Arc turns MCP off", () => {
+	const withTools = (role: "coach" | "worker", tools: string[]) => ({ ...DEFAULTS, tools: { ...DEFAULTS.tools, [role]: tools } });
+	assert.throws(() => validateConfig(withTools("coach", ["read", "mcp__arc__get_skill"])), /coach may not have/);
+	assert.throws(() => validateConfig(withTools("worker", ["read", "mcp__github__create_issue"])), /worker may not have/);
+	const narrowed = validateConfig(withTools("worker", ["read", "edit"]));
+	assert.ok(piArgs("s", "m/x", narrowed.tools.worker).includes("--no-mcp"));
 });
 
 test("PiJsonCollector handles huge streams in chunks without keeping them (live improve crash)", () => {
