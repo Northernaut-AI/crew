@@ -1,0 +1,209 @@
+import { loadConfig, type CrewConfig } from "./config.ts";
+import { parseVerdict, plannerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
+import { newJobId, type Store } from "./store.ts";
+import type { Actions, Engine, Job, Role, Step } from "./types.ts";
+
+/**
+ * The dispatcher. Every change to a job is saved before and after each step,
+ * so `resume` can always pick up from the logbook.
+ *
+ *   planning -> awaiting_plan_approval -(approve)-> working <-> reviewing (max N rounds)
+ *     -> awaiting_push_approval -(approve)-> pushing -> done
+ *   needs_human -(approve, after the human fixed it)-> reviewing   (never straight to push)
+ *   any point: over_budget | failed | cancelled
+ *
+ * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
+ * awaiting_push_approval, and only a human `approve` from there pushes.
+ */
+export class Crew {
+	private readonly store: Store;
+	private readonly engine: Engine;
+	private readonly actions: Actions;
+	private readonly configFor: (repo: string) => CrewConfig;
+
+	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string) => CrewConfig = loadConfig) {
+		this.store = store;
+		this.engine = engine;
+		this.actions = actions;
+		this.configFor = configFor;
+	}
+
+	async start(task: string, repo: string): Promise<Job> {
+		const cfg = this.configFor(repo);
+		const id = newJobId();
+		const now = new Date().toISOString();
+		const job: Job = {
+			id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
+			steps: [], costTotal: 0, costCap: cfg.costCapUsd, createdAt: now, updatedAt: now,
+		};
+		this.store.save(job);
+		await this.actions.prepareBranch(repo, job.branch);
+		return this.advance(job);
+	}
+
+	/** Human approval: of the plan, of pushing a reviewed branch, or of a human fix (re-review). */
+	async approve(id: string): Promise<Job> {
+		const job = this.store.load(id);
+		const next: Partial<Record<Job["status"], Job["status"]>> = {
+			awaiting_plan_approval: "working",
+			awaiting_push_approval: "pushing",
+			needs_human: "reviewing",
+		};
+		const to = next[job.status];
+		if (!to) throw new Error(`Job ${id} is ${job.status}; nothing to approve`);
+		if (job.status === "needs_human") {
+			// The human fixed something by hand: review that state again in a fresh round.
+			job.round += 1;
+			job.verdict = undefined;
+			job.reviewedSha = undefined;
+		}
+		job.status = to;
+		this.store.save(job);
+		return this.advance(job);
+	}
+
+	async reject(id: string, note = "rejected by human"): Promise<Job> {
+		const job = this.store.load(id);
+		return this.stop(job, "cancelled", note);
+	}
+
+	/** Continue a job after a crash or restart, from the last saved point. */
+	async resume(id: string): Promise<Job> {
+		const job = this.store.load(id);
+		if (job.status === "failed" && job.resumeFrom) job.status = job.resumeFrom;
+		return this.advance(job);
+	}
+
+	private async advance(job: Job): Promise<Job> {
+		const cfg = this.configFor(job.repo);
+		try {
+			while (true) {
+				if (job.costTotal > job.costCap) return this.stop(job, "over_budget", `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}`);
+				switch (job.status) {
+					case "planning": {
+						await this.step(job, "planner", cfg, plannerPrompt(job));
+						return this.stop(job, "awaiting_plan_approval");
+					}
+					case "working": {
+						const feedback = job.round > 1 ? this.lastOutput(job, "reviewer", job.round - 1) : undefined;
+						const step = await this.step(job, "worker", cfg, workerPrompt(job, this.lastOutput(job, "planner") ?? "", feedback));
+						const head = await this.actions.head(job.repo);
+						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
+						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
+						if (!advanced) return this.stop(job, "needs_human", `worker made no new commits in round ${job.round}`);
+						job.status = "reviewing";
+						this.store.save(job);
+						break;
+					}
+					case "reviewing": {
+						const head = await this.actions.head(job.repo);
+						if (head.branch !== job.branch) return this.stop(job, "needs_human", `expected branch ${job.branch} checked out for review, found ${head.branch}`);
+						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job));
+						job.reviewedSha = head.sha;
+						const verdict = parseVerdict(step.output ?? "");
+						job.verdict = verdict;
+						if (verdict === "APPROVE") return this.stop(job, "awaiting_push_approval");
+						if (verdict === "NEEDS HUMAN") return this.stop(job, "awaiting_push_approval", "reviewer: needs human (Tier 2)");
+						if (verdict === undefined) return this.stop(job, "needs_human", "reviewer gave no verdict");
+						if (job.round >= cfg.maxReviewRounds) return this.stop(job, "needs_human", `still REQUEST CHANGES after ${job.round} rounds`);
+						job.round += 1;
+						job.status = "working";
+						this.store.save(job);
+						break;
+					}
+					case "pushing": {
+						const head = await this.actions.head(job.repo);
+						if (job.reviewedSha && head.sha !== job.reviewedSha) {
+							return this.stop(job, "needs_human", `branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}): approve to review again`);
+						}
+						await this.pushOnce(job);
+						return this.stop(job, "done");
+					}
+					default:
+						return job;
+				}
+			}
+		} catch (err) {
+			job.resumeFrom = job.status;
+			return this.stop(job, "failed", err instanceof Error ? err.message : String(err));
+		}
+	}
+
+	/** Push and open the PR, each at most once: a resume after a crash skips what already happened. */
+	private async pushOnce(job: Job): Promise<void> {
+		const head = await this.actions.head(job.repo);
+		if (head.branch !== job.branch) throw new Error(`expected ${job.branch} checked out to push, found ${head.branch}`);
+		if (!job.reviewedSha) throw new Error("no completed review; refusing to push");
+		if (head.sha !== job.reviewedSha) {
+			throw new Error(`branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}); run crew approve on the needs_human job to review again`);
+		}
+		const reviewed = job.reviewedSha;
+		if ((await this.actions.remoteSha(job.repo, job.branch)) !== reviewed) {
+			await this.actions.push(job.repo, job.branch, reviewed);
+			const now = await this.actions.remoteSha(job.repo, job.branch);
+			if (now !== reviewed) throw new Error(`remote ${job.branch} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
+		}
+		job.pushedSha = reviewed;
+		this.store.save(job);
+		if (!job.prUrl) {
+			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, `crew: ${job.task.slice(0, 60)}`, this.prBody(job)));
+			this.store.save(job);
+		}
+	}
+
+	/** Runs one role step, or continues it if the logbook shows it was cut off. */
+	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
+		const existing = job.steps.find((s) => s.role === role && s.round === job.round);
+		if (existing?.status === "done") return existing;
+		const resume = existing?.status === "running";
+		const step: Step = existing ?? {
+			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, model: cfg.models[role],
+			status: "running", startedAt: new Date().toISOString(), cost: 0,
+		};
+		if (!existing) {
+			if (role === "worker") step.headBefore = (await this.actions.head(job.repo)).sha;
+			job.steps.push(step);
+		}
+		step.status = "running";
+		this.store.save(job);
+		const result = await this.engine.runStep({
+			role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[role],
+			prompt: resume ? RESUME_PROMPT : prompt, cwd: job.repo, resume,
+		});
+		step.status = "done";
+		step.output = result.text;
+		step.cost += result.cost;
+		step.endedAt = new Date().toISOString();
+		job.costTotal += result.cost;
+		this.store.save(job);
+		return step;
+	}
+
+	private lastOutput(job: Job, role: Role, round?: number): string | undefined {
+		return job.steps.filter((s) => s.role === role && s.status === "done" && (round === undefined || s.round === round)).at(-1)?.output;
+	}
+
+	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */
+	private stop(job: Job, status: Job["status"], note?: string): Job {
+		job.status = status;
+		job.note = note;
+		if (status !== "failed") delete job.resumeFrom;
+		this.store.save(job);
+		return job;
+	}
+
+	private prBody(job: Job): string {
+		return [
+			`Crew job \`${job.id}\`: ${job.task}`,
+			"",
+			`Review rounds: ${job.round}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
+			...(job.note ? [`Note: ${job.note}`] : []),
+			"",
+			"<details><summary>Plan</summary>",
+			"",
+			this.lastOutput(job, "planner") ?? "",
+			"",
+			"</details>",
+		].join("\n");
+	}
+}

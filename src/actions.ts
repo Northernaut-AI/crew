@@ -1,0 +1,75 @@
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Actions } from "./types.ts";
+
+/**
+ * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
+ * pipes, not the terminal: Sphinx then prints a browser link instead of a terminal prompt
+ * (Git Bash cannot pass typing through to Ubuntu).
+ */
+function run(cmd: string, args: string[], cwd: string, echo = false): Promise<string> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+		let out = "";
+		let err = "";
+		child.stdout?.on("data", (d) => {
+			out += d;
+			if (echo) process.stdout.write(d);
+		});
+		child.stderr?.on("data", (d) => {
+			err += d;
+			if (echo) process.stderr.write(d);
+		});
+		child.on("error", reject);
+		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`${cmd} ${args.join(" ")} -> ${code}: ${err.trim() || out.trim()}`))));
+	});
+}
+
+/** Real git and GitHub actions. Pushing goes through `git spush`, so the Sphinx check runs. */
+export class GitActions implements Actions {
+	async prepareBranch(repo: string, branch: string): Promise<void> {
+		const dirty = await run("git", ["status", "--porcelain"], repo);
+		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
+		await run("git", ["switch", "main"], repo);
+		await run("git", ["pull", "--ff-only"], repo).catch(() => undefined);
+		await run("git", ["switch", "-c", branch], repo);
+	}
+
+	async head(repo: string): Promise<{ branch: string; sha: string }> {
+		const [branch, sha] = await Promise.all([run("git", ["branch", "--show-current"], repo), run("git", ["rev-parse", "HEAD"], repo)]);
+		return { branch, sha };
+	}
+
+	async isAncestor(repo: string, older: string, newer: string): Promise<boolean> {
+		return run("git", ["merge-base", "--is-ancestor", older, newer], repo).then(
+			() => true,
+			() => false,
+		);
+	}
+
+	async remoteSha(repo: string, branch: string): Promise<string | undefined> {
+		const line = await run("git", ["ls-remote", "--heads", "origin", branch], repo);
+		return line.split(/\s+/)[0] || undefined;
+	}
+
+	async push(repo: string, branch: string, sha: string): Promise<void> {
+		if (!/^[0-9a-f]{40}$/.test(sha) || !/^[\w./-]+$/.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
+		// The exact reviewed commit, not whatever the branch points at by the time Sphinx is answered.
+		// Shown live: Sphinx prints the questionnaire link here. Open it in a browser to answer.
+		await run("git", ["spush", "origin", `${sha}:refs/heads/${branch}`], repo, true);
+	}
+
+	async findPr(repo: string, branch: string): Promise<string | undefined> {
+		// Only an open PR counts: a closed or merged one is not this job's PR.
+		const url = await run("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"], repo);
+		return url || undefined;
+	}
+
+	async createPr(repo: string, branch: string, title: string, body: string): Promise<string> {
+		const bodyFile = join(tmpdir(), `crew-pr-${Date.now()}.md`);
+		writeFileSync(bodyFile, body);
+		return run("gh", ["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body-file", bodyFile], repo);
+	}
+}

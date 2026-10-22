@@ -1,0 +1,77 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Role } from "./types.ts";
+
+/**
+ * Defaults for every project. A project tweaks them with an optional `.crew.json`
+ * in its root (same keys, partial). Nothing project-specific lives here.
+ */
+export interface CrewConfig {
+	models: Record<Role, string>;
+	tools: Record<Role, string[]>;
+	maxReviewRounds: number;
+	costCapUsd: number;
+	branchPrefix: string;
+}
+
+/** The most each role may ever have. `.crew.json` can only narrow these. */
+export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
+	planner: ["read", "grep", "find", "ls"],
+	worker: ["read", "grep", "find", "ls", "bash", "edit", "write"],
+	reviewer: ["read", "grep", "find", "ls", "bash"],
+};
+
+export const DEFAULTS: CrewConfig = {
+	models: {
+		planner: "github-copilot/claude-opus-5.5",
+		worker: "github-copilot/claude-sonnet-5.5",
+		// Always a different vendor from the worker.
+		reviewer: "github-copilot/gpt-6-sol",
+	},
+	tools: {
+		planner: [...ALLOWED_TOOLS.planner],
+		worker: [...ALLOWED_TOOLS.worker],
+		// bash so it can rerun tests; the permission gate blocks anything destructive or outbound.
+		reviewer: [...ALLOWED_TOOLS.reviewer],
+	},
+	maxReviewRounds: 3,
+	costCapUsd: 5,
+	branchPrefix: "crew/",
+};
+
+/** Values passed to Pi on the command line: letters, digits and . _ - / : only. */
+export const SAFE_ARG = /^[A-Za-z0-9._\-/:]+$/;
+
+export function validateConfig(cfg: CrewConfig): CrewConfig {
+	for (const role of Object.keys(ALLOWED_TOOLS) as Role[]) {
+		const extra = cfg.tools[role].filter((t) => !ALLOWED_TOOLS[role].includes(t));
+		if (extra.length) throw new Error(`.crew.json: ${role} may not have ${extra.join(", ")} (allowed: ${ALLOWED_TOOLS[role].join(", ")})`);
+		if (!SAFE_ARG.test(cfg.models[role])) throw new Error(`.crew.json: invalid model name for ${role}: ${cfg.models[role]}`);
+	}
+	if (vendor(cfg.models.reviewer) === vendor(cfg.models.worker)) {
+		throw new Error(".crew.json: reviewer must use a different model vendor from worker");
+	}
+	if (!SAFE_ARG.test(cfg.branchPrefix) || !cfg.branchPrefix.endsWith("/")) throw new Error(".crew.json: branchPrefix must look like 'crew/'");
+	if (!(cfg.maxReviewRounds >= 1 && cfg.maxReviewRounds <= 5)) throw new Error(".crew.json: maxReviewRounds must be 1-5");
+	if (!(cfg.costCapUsd > 0 && cfg.costCapUsd <= 50)) throw new Error(".crew.json: costCapUsd must be between 0 and 50");
+	return cfg;
+}
+
+export function loadConfig(repo: string): CrewConfig {
+	const file = join(repo, ".crew.json");
+	if (!existsSync(file)) return DEFAULTS;
+	const local = JSON.parse(readFileSync(file, "utf8")) as Partial<CrewConfig>;
+	return validateConfig({
+		...DEFAULTS,
+		...local,
+		models: { ...DEFAULTS.models, ...(local.models ?? {}) },
+		tools: { ...DEFAULTS.tools, ...(local.tools ?? {}) },
+	});
+}
+
+/** "github-copilot/claude-sonnet-5.5" -> "claude"; "anthropic/x" -> "anthropic". */
+export function vendor(model: string): string {
+	const id = model.split("/").pop() ?? model;
+	const family = id.split("-")[0];
+	return ["claude", "gpt", "gemini", "grok", "mai"].includes(family) ? family : model.split("/")[0];
+}
