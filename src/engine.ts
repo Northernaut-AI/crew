@@ -23,7 +23,8 @@ export class PiEngine implements Engine {
 	}
 
 	runStep(req: StepRequest): Promise<StepResult> {
-		const args = ["--mode", "json", "--session-id", req.sessionId, "--model", req.model, "--tools", req.tools.join(","), "--print"];
+		// --no-mcp: crew steps get only the listed tools; MCP servers could otherwise add more.
+		const args = ["--mode", "json", "--session-id", req.sessionId, "--model", req.model, "--tools", req.tools.join(","), "--no-mcp", "--print"];
 		const bad = args.find((a) => !SAFE_ARG.test(a.replace(/,/g, "")));
 		if (bad) return Promise.reject(new Error(`Refusing unsafe argument for pi: ${bad}`));
 		if (req.skillsDir) {
@@ -40,6 +41,8 @@ export class PiEngine implements Engine {
 				cwd: req.cwd,
 				windowsHide: true,
 				windowsVerbatimArguments: isCmd,
+				// Own process group off Windows, so a timeout can stop everything the step started.
+				detached: process.platform !== "win32",
 				env: { ...process.env, CREW_ROLE: req.role },
 			});
 			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
@@ -77,7 +80,7 @@ function killTree(pid: number | undefined): void {
 	if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" });
 	else {
 		try {
-			process.kill(pid, "SIGKILL");
+			process.kill(-pid, "SIGKILL");
 		} catch {
 			// already gone
 		}

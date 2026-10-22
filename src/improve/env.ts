@@ -39,7 +39,6 @@ function resolveCommand(word: string): string {
 		const gitBash = join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe");
 		if (existsSync(gitBash)) return gitBash;
 	}
-	if (process.platform === "win32" && ["npm", "pnpm"].includes(word)) return `${word}.cmd`;
 	return word;
 }
 
@@ -65,6 +64,10 @@ export class GitTrialEnv implements TrialEnv {
 		return git(["rev-parse", "HEAD"], path);
 	}
 
+	branchOf(path: string): Promise<string> {
+		return git(["branch", "--show-current"], path);
+	}
+
 	async skillsCopy(piRepo: string, name: string, edit?: Edit): Promise<string> {
 		const copy = join(this.root, `${name}-pi`);
 		if (!existsSync(copy)) cpSync(join(piRepo, "skills"), join(copy, "skills"), { recursive: true });
@@ -84,14 +87,13 @@ export class GitTrialEnv implements TrialEnv {
 	}
 
 	async commitEdits(piRepo: string, branch: string, edits: Edit[], message: string): Promise<void> {
-		if (await git(["status", "--porcelain"], piRepo)) throw new Error(`${piRepo} has uncommitted changes; commit or stash them first`);
-		await git(["switch", "main"], piRepo);
-		await git(["pull", "--ff-only"], piRepo).catch(() => undefined);
-		await git(["switch", "-c", branch], piRepo);
-		for (const e of edits) applyEdit(piRepo, e);
-		await git(["add", ...edits.map((e) => e.file)], piRepo);
+		// A separate worktree from the local main: the user's checkout is never switched, edited or pulled.
+		const path = join(this.root, branch.replace(/\//g, "-"));
+		await git(["worktree", "add", "-b", branch, path, "main"], piRepo);
+		for (const e of edits) applyEdit(path, e);
+		await git(["add", ...edits.map((e) => e.file)], path);
 		const msgFile = join(this.root, `${branch.replace(/\//g, "-")}.msg`);
 		writeFileSync(msgFile, message);
-		await git(["commit", "-F", msgFile], piRepo);
+		await git(["commit", "-F", msgFile], path);
 	}
 }

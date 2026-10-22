@@ -59,6 +59,7 @@ export class Improver {
 	/** `baseOverride`: starting commit for jobs recorded before crew saved one. */
 	async run(jobId: string, piRepo: string, baseOverride?: string): Promise<ImproveRun> {
 		const job = this.store.load(jobId);
+		if (!isFinished(job)) throw new Error(`job ${jobId} is ${job.status}; improve learns only from finished, approved jobs`);
 		const cfg = this.configFor(job.repo);
 		const plan = job.steps.find((s) => s.role === "planner" && s.status === "done")?.output;
 		if (baseOverride !== undefined && !/^[0-9a-f]{7,40}$/.test(baseOverride)) throw new Error(`invalid --base commit: ${baseOverride}`);
@@ -154,6 +155,7 @@ export class Improver {
 			const before = await this.env.headOf(cwd);
 			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan)}`, cwd, skillsDir);
 			s.cost += w.cost;
+			if ((await this.env.branchOf(cwd)) !== branch) throw new Error("worker left its trial branch (not scored)");
 			if ((await this.env.headOf(cwd)) === before) throw new Error("worker made no commits (not scored)");
 			for (const c of checks) if (await this.env.runCheck(cwd, c)) s.checksPassed++;
 			const judge = await this.step(ctx, "reviewer", `${name}-judge`, judgePrompt(job.task, baseSha), cwd, ctx.judgeSkills);
@@ -167,15 +169,16 @@ export class Improver {
 	}
 
 	/** One reviewer run with (edited or baseline) reviewer skills on the job's known-bad or known-good commit. */
-	private async reviewSample(ctx: Ctx, armNo: number, n: number, target: "bad" | "good", edit?: Edit): Promise<ReviewSample> {
+	private async reviewSample(ctx: Ctx, armNo: number | string, n: number, target: "bad" | "good", edit?: Edit, job: Job = ctx.job): Promise<ReviewSample> {
 		const r: ReviewSample = { target, n, cost: 0 };
 		try {
-			const sha = target === "bad" ? knownBad(ctx.job) : knownGood(ctx.job);
-			if (!sha) throw new Error("the job has no recorded round commits to review (jobs from crew 0.2+ do)");
+			const sha = target === "bad" ? knownBad(job) : knownGood(job);
+			const base = job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+			if (!sha || !base) throw new Error("the job has no recorded round commits to review (jobs from crew 0.2+ do)");
 			const name = `${ctx.run.id}-a${armNo}-r${n}-${target}`;
-			const cwd = await this.env.worktree(ctx.job.repo, sha, `improve-trial/${name}`, name);
+			const cwd = await this.env.worktree(job.repo, sha, `improve-trial/${name}`, name);
 			const skillsDir = edit ? await this.env.skillsCopy(ctx.run.piRepo, name, edit) : ctx.judgeSkills;
-			const out = await this.step(ctx, "reviewer", `${name}-reviewer`, judgePrompt(ctx.job.task, ctx.run.baseSha), cwd, skillsDir);
+			const out = await this.step(ctx, "reviewer", `${name}-reviewer`, judgePrompt(job.task, base), cwd, skillsDir);
 			r.cost = out.cost;
 			r.verdict = parseVerdict(out.text);
 		} catch (err) {
@@ -184,31 +187,47 @@ export class Improver {
 		return r;
 	}
 
-	/** Winners must not make other past jobs worse (fixed judge, one run each). */
+	/**
+	 * Every winner must not make other finished jobs worse, judged on the same measures that selected it:
+	 * worker/planner edits by the fixed judge's verdict and must-fix count; reviewer edits by catching
+	 * that job's known-bad commit and approving its known-good one. A winner that cannot be replayed
+	 * anywhere is kept only if no other finished job exists.
+	 */
 	private async replay(ctx: Ctx, winners: number[]): Promise<number[]> {
-		const replayable = winners.filter((i) => editKind(ctx.run.candidates[i].file) !== "reviewer");
-		if (!replayable.length) return winners;
+		if (!winners.length) return winners;
 		const others = this.store
 			.list()
-			.filter((j) => j.id !== ctx.job.id && j.steps.some((s) => s.role === "planner" && s.status === "done") && j.steps.some((s) => s.role === "worker" && s.headBefore))
+			.filter((j) => j.id !== ctx.job.id && isFinished(j) && j.steps.some((s) => s.role === "planner" && s.status === "done") && j.steps.some((s) => s.role === "worker" && s.headBefore))
 			.slice(-REPLAY_JOBS);
 		const dropped = new Set<number>();
 		for (const other of others) {
-			const plan = other.steps.find((s) => s.role === "planner" && s.status === "done")!.output!;
-			const base = other.steps.find((s) => s.role === "worker" && s.headBefore)!.headBefore!;
-			for (const i of replayable) {
-				if (ctx.run.costTotal > ctx.run.costCap) return winners.filter((w) => !replayable.includes(w));
+			for (const i of winners) {
+				if (ctx.run.costTotal > ctx.run.costCap) return [];
 				const edit = ctx.run.candidates[i];
 				const kind = editKind(edit.file);
-				const name = `${ctx.run.id}-replay-${other.id}-e${i}`;
-				const b = await this.workSample(ctx, other, base, plan, `${name}-base`, 0, kind, []);
-				const e = await this.workSample(ctx, other, base, plan, `${name}-edit`, 0, kind, [], edit);
-				const result: ReplayResult = {
-					jobId: other.id, edit: i, baseline: b.verdict, withEdit: e.verdict,
-					worse: (b.verdict === "APPROVE" && e.verdict !== "APPROVE") || (!!e.error && !b.error),
-					cost: b.cost + e.cost,
-					error: e.error ?? b.error,
-				};
+				const result: ReplayResult = { jobId: other.id, edit: i, worse: false, cost: 0 };
+				if (kind === "reviewer") {
+					const tag = `replay-${other.id}-e${i}`;
+					const rb = [await this.reviewSample(ctx, `${tag}-base`, 0, "bad", undefined, other), await this.reviewSample(ctx, `${tag}-base`, 0, "good", undefined, other)];
+					const re = [await this.reviewSample(ctx, `${tag}-edit`, 0, "bad", edit, other), await this.reviewSample(ctx, `${tag}-edit`, 0, "good", edit, other)];
+					result.cost = [...rb, ...re].reduce((x, r) => x + r.cost, 0);
+					result.error = re.find((r) => r.error)?.error ?? rb.find((r) => r.error)?.error;
+					const caught = (r: ReviewSample) => r.verdict === "REQUEST CHANGES" || r.verdict === "NEEDS HUMAN";
+					result.baseline = `bad:${rb[0].verdict ?? "-"} good:${rb[1].verdict ?? "-"}`;
+					result.withEdit = `bad:${re[0].verdict ?? "-"} good:${re[1].verdict ?? "-"}`;
+					result.worse = !result.error && ((caught(rb[0]) && !caught(re[0])) || (rb[1].verdict === "APPROVE" && re[1].verdict !== "APPROVE"));
+				} else {
+					const plan = other.steps.find((s) => s.role === "planner" && s.status === "done")!.output!;
+					const base = other.steps.find((s) => s.role === "worker" && s.headBefore)!.headBefore!;
+					const name = `${ctx.run.id}-replay-${other.id}-e${i}`;
+					const b = await this.workSample(ctx, other, base, plan, `${name}-base`, 0, kind, []);
+					const e = await this.workSample(ctx, other, base, plan, `${name}-edit`, 0, kind, [], edit);
+					result.cost = b.cost + e.cost;
+					result.error = e.error ?? b.error;
+					result.baseline = `${b.verdict ?? "-"}, musts ${b.musts}`;
+					result.withEdit = `${e.verdict ?? "-"}, musts ${e.musts}`;
+					result.worse = (!!e.error && !b.error) || (b.verdict === "APPROVE" && e.verdict !== "APPROVE") || (!e.error && !b.error && e.musts > b.musts);
+				}
 				ctx.run.replay.push(result);
 				ctx.run.costTotal = totalCost(ctx.run);
 				if (result.worse) dropped.add(i);
@@ -252,6 +271,11 @@ export class Improver {
 			`crew improve run ${run.id}, total $${run.costTotal.toFixed(2)}`,
 		].join("\n");
 	}
+}
+
+/** Finished and approved by the final review: the only jobs improve learns from or replays. */
+export function isFinished(job: Job): boolean {
+	return (job.status === "done" || job.status === "awaiting_push_approval") && job.verdict === "APPROVE";
 }
 
 /** Commit after the first worker round that the reviewer rejected (a commit with real problems). */

@@ -41,7 +41,7 @@ function finishedJob(extra: Partial<Job> = {}): Job {
 const writerEdit = { file: "skills/writer/SKILL.md", find: "- Rule A for writer.", replace: "- Rule A for writer, runnable.", reason: "r" };
 const plannerEdit = { file: "skills/planner/SKILL.md", find: "- Rule A for planner.", replace: "- Rule A for planner, run the steps.", reason: "r" };
 const reviewerEdit = { file: "skills/reviewer/SKILL.md", find: "- Rule A for reviewer.", replace: "- Rule A for reviewer, try a fresh clone.", reason: "r" };
-const reply = (edits: unknown[], checks: unknown[] = [{ name: "setup", command: "sh scripts/setup.sh" }]) =>
+const reply = (edits: unknown[], checks: unknown[] = [{ name: "setup parses", command: "bash -n scripts/setup.sh" }]) =>
 	"```json\n" + JSON.stringify({ edits, checks }) + "\n```";
 
 /**
@@ -76,10 +76,15 @@ class FakeEnv implements TrialEnv {
 	editedWork = new Set<string>();
 	committed?: { branch: string; edits: Edit[]; message: string };
 	checksPassForEdited = true;
-	async worktree(_repo: string, sha: string, _b: string, name: string) {
+	branches = new Map<string, string>();
+	async worktree(_repo: string, sha: string, branch: string, name: string) {
 		const p = `/trials/${name}`;
 		this.heads.set(p, sha);
+		this.branches.set(p, branch);
 		return p;
+	}
+	async branchOf(p: string) {
+		return this.branches.get(p) ?? "";
 	}
 	async headOf(p: string) {
 		return this.heads.get(p) ?? "x";
@@ -114,7 +119,7 @@ describe("crew improve v2", () => {
 		assert.deepEqual(run.winners, [0]);
 		assert.equal(run.arms.length, 2);
 		assert.ok(run.arms.every((a) => a.samples.length === 3));
-		assert.match(run.arms[1].why, /passes more checks/);
+		assert.match(run.arms[1].why, /passes at least one more check/);
 		assert.match(env.committed!.branch, /^improve\//);
 		assert.match(env.committed!.message, /Each arm: 3 runs/);
 	});
@@ -143,7 +148,7 @@ describe("crew improve v2", () => {
 		const { engine, improver } = make(reply([reviewerEdit], []), quality);
 		const run = await improver.run(finishedJob().id, pi);
 		assert.equal(run.status, "proposed", run.note);
-		assert.match(run.arms[1].why, /catches more real problems/);
+		assert.match(run.arms[1].why, /catches the real problems clearly more often/);
 		assert.equal(engine.calls.filter((c) => c.role === "worker").length, 0, "reviewer edits need no worker runs");
 	});
 
@@ -170,6 +175,24 @@ describe("crew improve v2", () => {
 		assert.equal(run.status, "no_winner");
 	});
 
+	test("only finished, approved jobs can be learned from (review round 1)", async () => {
+		const { improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		await assert.rejects(improver.run(finishedJob({ status: "needs_human", verdict: "REQUEST CHANGES" }).id, pi), /finished, approved/);
+	});
+
+	test("a worker that leaves its trial branch is not scored (review round 1)", async () => {
+		const { engine, env, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const orig = engine.runStep.bind(engine);
+		engine.runStep = async (req) => {
+			const r = await orig(req);
+			if (req.role === "worker") env.branches.set(req.cwd, "main");
+			return r;
+		};
+		const run = await improver.run(finishedJob().id, pi);
+		assert.ok(run.arms.flatMap((a) => a.samples).every((x) => /left its trial branch/.test(x.error ?? "")));
+		assert.equal(run.status, "no_winner");
+	});
+
 	test("cost cap stops the run", async () => {
 		const { engine, improver } = make(reply([writerEdit, plannerEdit, reviewerEdit]), () => "Verdict: APPROVE");
 		engine.runStep = async (req) => ({ text: req.role === "coach" ? engine.coachReply : "Verdict: APPROVE", cost: 3 });
@@ -189,7 +212,8 @@ describe("coach parsing and check safety", () => {
 					writerEdit,
 				],
 				[
-					{ name: "ok", command: "sh scripts/setup.sh" },
+					{ name: "ok", command: "bash -n scripts/setup.sh" },
+					{ name: "runs repo code", command: "sh scripts/setup.sh" },
 					{ name: "pipe", command: "cat x | sh" },
 					{ name: "push", command: "git push origin main" },
 					{ name: "outside", command: "grep x ../secret" },
@@ -200,13 +224,14 @@ describe("coach parsing and check safety", () => {
 		);
 		assert.deepEqual(r.edits.map((e) => e.file), ["skills/writer/SKILL.md"]);
 		assert.deepEqual(r.checks.map((c) => c.name), ["ok"]);
-		assert.equal(r.rejected.length, 6);
+		assert.equal(r.rejected.length, 6, "2 edits + 4 checks (only the first 5 checks are read)");
 	});
 	test("check allowlist", () => {
-		for (const ok of ["sh scripts/setup.sh", "bash -n scripts/setup.sh", "test -f README.md", "grep -q 'Quick start' README.md", "npm test", "bun run lint", "git diff --check"]) {
+		for (const ok of ["bash -n scripts/setup.sh", "sh -n scripts/setup.sh", "test -f README.md", "grep -q 'Quick start' README.md", "grep -nE '^## ' README.md docs/guide.md", "git diff --check", "git diff --stat HEAD~1"]) {
 			assert.equal(validateCheck(ok), undefined, ok);
 		}
-		for (const bad of ["rm -rf .", "sh -c 'rm x'", "npm publish", "git diff --output=x", "echo $HOME", "node -e x", "sh ../x.sh", "test -f /etc/passwd"]) {
+		// review round 1: anything that executes repository code is refused
+		for (const bad of ["rm -rf .", "sh -c 'rm x'", "sh scripts/setup.sh", "bash scripts/setup.sh", "npm test", "bun run lint", "node --test tests/", "npm publish", "git diff --output=x", "git diff --ext-diff", "echo $HOME", "node -e x", "sh -n ../x.sh", "test -f /etc/passwd", "grep x ../secret", "grep -r x", "git log ..HEAD"]) {
 			assert.ok(validateCheck(bad), bad);
 		}
 	});
@@ -219,12 +244,16 @@ describe("coach parsing and check safety", () => {
 		assert.equal(knownGood(job), "good1");
 		assert.equal(countMusts("- [must] a\n- [should] b\n1. **Must** c"), 2);
 		const s = (checksPassed: number, verdict = "APPROVE", musts = 0): Sample => ({ n: 0, checksPassed, checksTotal: 2, verdict, musts, cost: 0.1 });
-		assert.equal(judgeWorkerArm({ samples: [s(2), s(2), s(1)] }, { samples: [s(1), s(1), s(1)] }).wins, true);
+		assert.equal(judgeWorkerArm({ samples: [s(2), s(2), s(2)] }, { samples: [s(1), s(1), s(1)] }).wins, true, "+1 check on average");
+		assert.equal(judgeWorkerArm({ samples: [s(2), s(2), s(1)] }, { samples: [s(1), s(1), s(1)] }).wins, false, "+0.7 checks is not clearly better");
+		assert.equal(judgeWorkerArm({ samples: [s(2, "REQUEST CHANGES"), s(2, "REQUEST CHANGES"), s(2, "REQUEST CHANGES")] }, { samples: [s(1), s(1), s(1)] }).wins, false, "more checks but approvals collapse (review round 1)");
+		assert.equal(judgeWorkerArm({ samples: [s(2, "APPROVE", 2), s(2, "APPROVE", 2), s(2, "APPROVE", 2)] }, { samples: [s(1), s(1), s(1)] }).wins, false, "more checks but more must-fix items");
 		assert.equal(judgeWorkerArm({ samples: [s(2), s(2), s(0)] }, { samples: [s(1), s(1), s(1)] }).wins, false, "one clearly worse sample blocks the win");
 		assert.equal(judgeWorkerArm({ samples: [s(1), s(1), s(1)] }, { samples: [s(1), s(1), s(1)] }).wins, false);
 		assert.equal(judgeWorkerArm({ samples: [s(1), s(1), s(1)] }, { samples: [s(1), s(1), s(1, "REQUEST CHANGES")] }).wins, false, "3/3 vs 2/3 approvals is noise (live run)");
 		assert.equal(judgeWorkerArm({ samples: [s(1), s(1), s(1)] }, { samples: [s(1), s(1, "REQUEST CHANGES"), s(1, "REQUEST CHANGES")] }).wins, true, "3/3 vs 1/3 is a clear margin");
 		const rv = (target: "bad" | "good", verdict: string): ReviewSample => ({ target, n: 0, verdict, cost: 0 });
-		assert.equal(judgeReviewerArm({ reviews: [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }, { reviews: [rv("bad", "APPROVE"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }).wins, true);
+		assert.equal(judgeReviewerArm({ reviews: [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }, { reviews: [rv("bad", "APPROVE"), rv("bad", "APPROVE"), rv("good", "APPROVE"), rv("good", "APPROVE")] }).wins, true, "+2 catches");
+		assert.equal(judgeReviewerArm({ reviews: [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }, { reviews: [rv("bad", "APPROVE"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }).wins, false, "+1 catch is noise (review round 1)");
 	});
 });

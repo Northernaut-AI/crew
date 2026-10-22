@@ -3,7 +3,7 @@ import { validateCheck } from "./checks.ts";
 import type { Check, Edit, EditKind } from "./types.ts";
 
 /** Only skill instructions may change: never extensions, settings, rules or code. */
-export const EDITABLE = /^skills\/[a-z0-9-]+\/(SKILL\.md|references\/[a-z0-9-]+\.md)$/;
+export const EDITABLE = /^skills\/[a-z0-9-]+\/SKILL\.md$/;
 export const MAX_EDITS = 3;
 export const MAX_CHECKS = 5;
 
@@ -25,10 +25,11 @@ export function coachPrompt(job: Job, skillFiles: string[]): string {
 		"1. edits: up to 3 small, general improvements to the shared skills, so future jobs need fewer review rounds.",
 		"   Each edit changes one skill file; `find` is copied EXACTLY from the file (appears once); `replace` is the new text.",
 		"   Small (a sentence or bullet) and general: it must help future tasks, not just this one. If nothing fits, [].",
-		"2. checks: up to 5 objective, runnable checks that would have caught this job's must-fix items, run from the repo root.",
-		"   One plain command each, no pipes, redirection, variables or &&. Allowed: test -f/-x, grep, git diff/status/log/ls-files/show,",
-		"   sh/bash -n <file> or sh scripts/<name>.sh, node --test, npm|bun test, npm|bun run test|lint|typecheck|build.",
-		"   Example: {\"name\": \"setup works on a fresh template\", \"command\": \"sh scripts/setup.sh\"}.",
+		"2. checks: up to 5 objective checks that would have caught this job's must-fix items, run from the repo root.",
+		"   They must NOT execute repository code. One plain command each, no pipes, redirection, variables or &&. Allowed only:",
+		"   test -f|-d|-x|-s|-e <path>; grep [-q -n -E -F -i -c -l -v -w -x] <pattern> <path...>; git diff|status|log|ls-files|show",
+		"   with --check --stat --name-only --oneline --porcelain --exit-code; sh -n <file> or bash -n <file> (syntax only).",
+		"   Example: {\"name\": \"setup script parses\", \"command\": \"bash -n scripts/setup.sh\"}.",
 		"",
 		"Read the skill files you want to change (paths are relative to this folder).",
 		'Reply with ONLY a ```json block: {"edits": [{"file", "find", "replace", "reason"}], "checks": [{"name", "command"}]}',

@@ -85,10 +85,12 @@ export interface TrialEnv {
 	/** New worktree of `repo` at `sha` on a new branch; returns its path. */
 	worktree(repo: string, sha: string, branch: string, name: string): Promise<string>;
 	headOf(path: string): Promise<string>;
+	/** Checked-out branch of a worktree. */
+	branchOf(path: string): Promise<string>;
 	/** Copy of piRepo/skills with `edit` applied (if any); returns the skills folder. */
 	skillsCopy(piRepo: string, name: string, edit?: Edit): Promise<string>;
 	/** Runs a validated check in `cwd`; never through a shell. */
 	runCheck(cwd: string, check: Check): Promise<boolean>;
-	/** Commits `edits` to a new LOCAL branch in piRepo. Never pushes. */
+	/** Commits `edits` to a new LOCAL branch of piRepo in a separate worktree. Never touches the user's checkout, never pulls or pushes. */
 	commitEdits(piRepo: string, branch: string, edits: Edit[], message: string): Promise<void>;
 }
