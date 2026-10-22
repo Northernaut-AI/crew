@@ -1,0 +1,10 @@
+{
+  "name": "crew",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Durable planner -> worker -> reviewer jobs on Pi, with human approvals",
+  "bin": { "crew": "src/cli.ts" },
+  "engines": { "node": ">=22.19" },
+  "scripts": { "test": "node --test tests/*.test.ts" }
+}

@@ -1,2 +1,51 @@
 # crew
-Durable planner/worker/reviewer jobs on Pi with human approvals
+
+A dispatcher for agent work in any repo: **planner -> worker -> reviewer**, with human approvals.
+Each step runs Pi (your logins, skills, house rules, permission gate). Every step is saved to a
+logbook, so a job survives a crash or restart and continues where it stopped.
+
+## Requirements
+- Node.js 24 (`.node-version`; minimum 22.19), Pi 1.4+, Git Bash
+- Ubuntu (WSL) with Sphinx for checked pushes (`git spush`)
+- The shared Pi package `northernaut-pi` installed
+
+## Setup
+
+    sh scripts/setup.sh          # hooks + tests
+    # ~/.bashrc already has: alias crew='node "/c/Users/Furkan Kaya/dev/crew/src/cli.ts"'
+
+## Use
+
+    cd ~/dev/<repo>
+    crew run "Add a Quick start section to README.md"   # plans, then waits
+    crew log <job> planner                              # read the plan
+    crew approve <job>                                  # worker + reviewer (up to 3 rounds)
+    crew log <job> reviewer                             # read the verdict
+    crew approve <job>                                  # push via git spush (Sphinx link) + open PR
+    crew status | crew resume [<job>] | crew reject <job> "reason"
+
+Jobs live in `~/.crew/jobs/<job>.json`. The PR is merged on GitHub after CI (protected `main`).
+
+## How it works
+
+| Step | Model (default) | Tools |
+| --- | --- | --- |
+| planner | Copilot Claude Opus 5.5 | read-only |
+| worker | Copilot Claude Sonnet 5.5 | read, bash, edit, write (branch `crew/<job>`, never pushes) |
+| reviewer | Copilot GPT-6 Sol (always a different vendor) | read-only + bash to rerun tests |
+
+- Stops for a human: after the plan, before any push, on `NEEDS HUMAN` (Tier 2), after 3 review rounds, if the worker made no commits, or over the cost cap ($5 per job).
+- A step cut off by a crash continues in its own saved Pi session (`crew resume`).
+
+## Tweak per project
+
+Optional `.crew.json` in the project root, same keys as `src/config.ts` (`models`, `tools`,
+`maxReviewRounds`, `costCapUsd`, `branchPrefix`). Guards: the reviewer must use a different vendor
+from the worker, and the planner stays read-only. The project's `AGENTS.md`, `risk-map.yml` and
+`product-pack.yml` are read by the agents at run time.
+
+## Engine
+
+`src/types.ts` defines `Engine` (`runStep`). Today `PiEngine` runs `pi --mode json --session-id ...`.
+When a ready-made coding agent on Pi Durable is published, it can replace `PiEngine` without
+changing the flow or the CLI. See `docs/adr/0001-pi-as-engine.md`.
