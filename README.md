@@ -34,6 +34,7 @@ Jobs live in `~/.crew/jobs/<job>.json`. The PR is merged on GitHub after CI (pro
 | worker | Copilot Claude Sonnet 5.5 | read, bash, edit, write (branch `crew/<job>`, never pushes) |
 | reviewer | Copilot GPT-6 Sol (always a different vendor) | read-only + bash to rerun tests |
 
+- Planner, worker and reviewer can also call **Arc's 5 read-only MCP tools** (search, component docs, list, rule files, install-command text; names in `ARC_TOOLS`, `src/config.ts`). They are listed by exact name, so no other MCP server or tool reaches a crew step; a role without them (the coach, or one narrowed in `.crew.json`) runs with `--no-mcp`. Needs `arc` in `~/.pi/agent/mcp.json` and `pi mcp login arc`.
 - Stops for a human: after the plan, before any push, on `NEEDS HUMAN` (Tier 2), after 3 review rounds, if the worker made no commits, or over the cost cap ($5 per job).
 - A step cut off by a crash continues in its own saved Pi session (`crew resume`).
 
@@ -55,7 +56,7 @@ Checks never execute repository code (file tests, grep, read-only git, sh -n onl
 
 Crew steps (normal jobs and `crew improve` trials) run on your machine. Guards in place: the
 permission gate (Tier 2 paths, paths outside the project, destructive commands; outbound commands
-are blocked for crew roles), `--no-mcp`, git worktrees for trials, a real-repo fingerprint after
+are blocked for crew roles), MCP limited to Arc's read-only tools by exact name (`--no-mcp` for every other role), git worktrees for trials, a real-repo fingerprint after
 every improve trial, and improve checks that never execute repository code.
 
 What these cannot stop: a test or script the worker runs can start programs that write anywhere or use
