@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import { GitActions } from "./actions.ts";
 import { PiEngine } from "./engine.ts";
 import { Crew } from "./flow.ts";
+import { Improver } from "./improve.ts";
+import { GitTrialEnv } from "./trials.ts";
 import { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -13,7 +15,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew approve <job>                  approve the plan, or the reviewed branch (push + PR)
   crew reject <job> ["reason"]        cancel a job
   crew resume [<job>]                 continue a job after a crash or restart (default: all unfinished)
-  crew log <job> [planner|worker|reviewer]   show step outputs`;
+  crew log <job> [planner|worker|reviewer]   show step outputs
+  crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch`;
 
 const NEXT: Partial<Record<Job["status"], string>> = {
 	awaiting_plan_approval: "read the plan (crew log <job> planner), then: crew approve <job>",
@@ -44,7 +47,7 @@ async function main(argv: string[]) {
 		case "run": {
 			const repoIdx = rest.indexOf("--repo");
 			const repo = resolve(repoIdx >= 0 ? rest[repoIdx + 1] : process.cwd());
-			const task = rest.filter((_, i) => repoIdx < 0 || (i !== repoIdx && i !== repoIdx + 1)).join(" ").trim();
+			const task = positional(rest, ["--repo"]).join(" ").trim();
 			if (!task) throw new Error('usage: crew run "<task>" [--repo <path>]');
 			console.log(`Planning in ${repo} ...`);
 			console.log(summary(await crew.start(task, repo)));
@@ -72,9 +75,33 @@ async function main(argv: string[]) {
 			}
 			return;
 		}
+		case "improve": {
+			const piIdx = rest.indexOf("--pi");
+			const piRepo = resolve(piIdx >= 0 ? rest[piIdx + 1] : resolve(process.env.USERPROFILE ?? process.env.HOME ?? ".", "dev", "northernaut-pi"));
+			const id = need(positional(rest, ["--pi", "--base"])[0]);
+			const baseIdx = rest.indexOf("--base");
+			console.log(`Improving from job ${id} (skills in ${piRepo}); cost cap $3 ...`);
+			const run = await new Improver(store, new PiEngine(), new GitTrialEnv()).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
+			console.log(`${run.id}  ${run.status}  ${run.costTotal.toFixed(2)}/${run.costCap}${run.note ? `  (${run.note})` : ""}`);
+			run.candidates.forEach((e, i) => console.log(`  edit ${i + 1}: ${e.file}: ${e.reason}`));
+			run.rejected.forEach((r) => console.log(`  rejected: ${r.why}`));
+			run.trials.forEach((t) => console.log(`  trial ${t.label}: verdict ${t.verdict ?? "-"}, must ${t.musts}, ${t.cost.toFixed(2)}${t.error ? `, error: ${t.error}` : ""}${t.edit !== undefined && run.winners.includes(t.edit) ? "  <- wins" : ""}`));
+			if (run.branch) console.log(`  next: review the commit on ${run.branch} in ${piRepo}, then: git -C "${piRepo}" spush -u origin ${run.branch} && gh pr create --fill (from that folder)`);
+			return;
+		}
 		default:
 			console.log(HELP);
 	}
+}
+
+/** Arguments that are not options or option values (options listed take one value). */
+export function positional(args: string[], valueOptions: string[]): string[] {
+	const out: string[] = [];
+	for (let i = 0; i < args.length; i++) {
+		if (valueOptions.includes(args[i])) i++;
+		else if (!args[i].startsWith("--")) out.push(args[i]);
+	}
+	return out;
 }
 
 function need(id: string | undefined): string {
@@ -82,7 +109,7 @@ function need(id: string | undefined): string {
 	return id;
 }
 
-main(process.argv.slice(2)).catch((e) => {
+if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, "/").replace(/^\//, "")}` || process.argv[1]?.endsWith("cli.ts")) main(process.argv.slice(2)).catch((e) => {
 	console.error(`crew: ${e instanceof Error ? e.message : e}`);
 	process.exit(1);
 });

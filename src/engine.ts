@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { SAFE_ARG } from "./config.ts";
+import { SAFE_ARG, SAFE_PATH } from "./config.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
 /**
@@ -26,9 +26,15 @@ export class PiEngine implements Engine {
 		const args = ["--mode", "json", "--session-id", req.sessionId, "--model", req.model, "--tools", req.tools.join(","), "--print"];
 		const bad = args.find((a) => !SAFE_ARG.test(a.replace(/,/g, "")));
 		if (bad) return Promise.reject(new Error(`Refusing unsafe argument for pi: ${bad}`));
+		if (req.skillsDir) {
+			if (!SAFE_PATH.test(req.skillsDir)) return Promise.reject(new Error(`Refusing unsafe skills path: ${req.skillsDir}`));
+			args.push("--no-skills", "--skill", req.skillsDir);
+		}
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.
-		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `""${this.command}" ${args.join(" ")}"`]] : [this.command, args];
+		// Every argument is quoted; validation above guarantees none contains a quote or % ! ^ characters.
+		const line = [this.command, ...args].map((a) => `"${a}"`).join(" ");
+		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `"${line}"`]] : [this.command, args];
 		return new Promise((resolve, reject) => {
 			const child = spawn(cmd, cmdArgs, {
 				cwd: req.cwd,

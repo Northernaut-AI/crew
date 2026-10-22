@@ -1,4 +1,4 @@
-export type Role = "planner" | "worker" | "reviewer";
+export type Role = "planner" | "worker" | "reviewer" | "coach";
 
 export type JobStatus =
 	| "planning"
@@ -62,6 +62,8 @@ export interface StepRequest {
 	cwd: string;
 	/** True when continuing a step that was cut off. */
 	resume: boolean;
+	/** Use only the skills in this folder (improve trials test edited skills this way). */
+	skillsDir?: string;
 }
 
 export interface StepResult {

@@ -19,6 +19,7 @@ export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 	planner: ["read", "grep", "find", "ls"],
 	worker: ["read", "grep", "find", "ls", "bash", "edit", "write"],
 	reviewer: ["read", "grep", "find", "ls", "bash"],
+	coach: ["read", "grep", "find", "ls"],
 };
 
 export const DEFAULTS: CrewConfig = {
@@ -27,12 +28,15 @@ export const DEFAULTS: CrewConfig = {
 		worker: "github-copilot/claude-sonnet-5.5",
 		// Always a different vendor from the worker.
 		reviewer: "github-copilot/gpt-6-sol",
+		// Learns from finished jobs (crew improve). Read-only.
+		coach: "github-copilot/claude-opus-5.5",
 	},
 	tools: {
 		planner: [...ALLOWED_TOOLS.planner],
 		worker: [...ALLOWED_TOOLS.worker],
 		// bash so it can rerun tests; the permission gate blocks anything destructive or outbound.
 		reviewer: [...ALLOWED_TOOLS.reviewer],
+		coach: [...ALLOWED_TOOLS.coach],
 	},
 	maxReviewRounds: 3,
 	costCapUsd: 5,
@@ -41,6 +45,8 @@ export const DEFAULTS: CrewConfig = {
 
 /** Values passed to Pi on the command line: letters, digits and . _ - / : only. */
 export const SAFE_ARG = /^[A-Za-z0-9._\-/:]+$/;
+/** Folder paths passed to Pi: may contain spaces and backslashes, never quotes or cmd.exe metacharacters. */
+export const SAFE_PATH = /^[A-Za-z0-9._\-/:\\ ]+$/;
 
 export function validateConfig(cfg: CrewConfig): CrewConfig {
 	for (const role of Object.keys(ALLOWED_TOOLS) as Role[]) {
