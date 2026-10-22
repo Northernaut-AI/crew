@@ -4,152 +4,227 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
-import { beats, countMusts, type Edit, Improver, parseEdits, type TrialEnv } from "../src/improve.ts";
+import { validateCheck } from "../src/improve/checks.ts";
+import { editKind, parseCoach } from "../src/improve/coach.ts";
+import { Improver, knownBad, knownGood } from "../src/improve/index.ts";
+import { countMusts, judgeReviewerArm, judgeWorkerArm } from "../src/improve/score.ts";
+import type { Check, Edit, ReviewSample, Sample, TrialEnv } from "../src/improve/types.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 
-const home = mkdtempSync(join(tmpdir(), "crew-imp-"));
+const home = mkdtempSync(join(tmpdir(), "crew-imp2-"));
 const pi = join(home, "pi");
-mkdirSync(join(pi, "skills", "writer"), { recursive: true });
-writeFileSync(join(pi, "skills", "writer", "SKILL.md"), "# Writer\n- Plain words.\n- Commands in code blocks.\n");
+for (const s of ["writer", "planner", "reviewer"]) {
+	mkdirSync(join(pi, "skills", s), { recursive: true });
+	writeFileSync(join(pi, "skills", s, "SKILL.md"), `# ${s}\n- Rule A for ${s}.\n- Rule B for ${s}.\n`);
+}
 after(() => rmSync(home, { recursive: true, force: true }));
-
 const store = new Store(join(home, "crew"));
-function finishedJob(): Job {
+
+function finishedJob(extra: Partial<Job> = {}): Job {
 	const now = new Date().toISOString();
 	const job: Job = {
-		id: `j${Math.random().toString(36).slice(2, 8)}`, task: "add Quick start", repo: "/repo", branch: "crew/x", status: "done", round: 3,
+		id: `j${Math.random().toString(36).slice(2, 8)}`, task: "add Quick start", repo: "/repo", branch: "crew/x", status: "done", round: 2,
 		steps: [
 			{ role: "planner", round: 1, sessionId: "p", model: "m", status: "done", startedAt: now, cost: 0.05, output: "PLAN" },
-			{ role: "worker", round: 1, sessionId: "w", model: "m", status: "done", startedAt: now, cost: 0.05, output: "did it", headBefore: "base" },
-			{ role: "reviewer", round: 1, sessionId: "r", model: "m", status: "done", startedAt: now, cost: 0.05, output: "Verdict: REQUEST CHANGES\n- [must] commands not runnable" },
+			{ role: "worker", round: 1, sessionId: "w1", model: "m", status: "done", startedAt: now, cost: 0.05, output: "did it", headBefore: "base", headAfter: "bad1" },
+			{ role: "reviewer", round: 1, sessionId: "r1", model: "m", status: "done", startedAt: now, cost: 0.05, output: "Verdict: REQUEST CHANGES\n- [must] setup fails" },
+			{ role: "worker", round: 2, sessionId: "w2", model: "m", status: "done", startedAt: now, cost: 0.05, output: "fixed", headBefore: "bad1", headAfter: "good1" },
+			{ role: "reviewer", round: 2, sessionId: "r2", model: "m", status: "done", startedAt: now, cost: 0.05, output: "Verdict: APPROVE" },
 		],
-		costTotal: 0.28, costCap: 5, createdAt: now, updatedAt: now, verdict: "APPROVE",
+		costTotal: 0.25, costCap: 5, createdAt: now, updatedAt: now, verdict: "APPROVE", reviewedSha: "good1", ...extra,
 	};
 	store.save(job);
 	return job;
 }
 
-const goodEdit = { file: "skills/writer/SKILL.md", find: "- Commands in code blocks.", replace: "- Commands in code blocks, copy-paste runnable (no <placeholders>).", reason: "reviewer asked twice for runnable commands" };
+const writerEdit = { file: "skills/writer/SKILL.md", find: "- Rule A for writer.", replace: "- Rule A for writer, runnable.", reason: "r" };
+const plannerEdit = { file: "skills/planner/SKILL.md", find: "- Rule A for planner.", replace: "- Rule A for planner, run the steps.", reason: "r" };
+const reviewerEdit = { file: "skills/reviewer/SKILL.md", find: "- Rule A for reviewer.", replace: "- Rule A for reviewer, try a fresh clone.", reason: "r" };
+const reply = (edits: unknown[], checks: unknown[] = [{ name: "setup", command: "sh scripts/setup.sh" }]) =>
+	"```json\n" + JSON.stringify({ edits, checks }) + "\n```";
 
-/** Coach replies with `coach`; trial reviewers answer per skills folder (edited or not). */
+/**
+ * Fake model: the coach returns `coachReply`. Workers "commit". A run's quality depends on whether its
+ * skills folder is EDITED: `quality(edited, role, target)` returns the reviewer/judge text.
+ */
 class FakeEngine implements Engine {
 	calls: StepRequest[] = [];
-	private readonly coach: string;
-	private readonly review: (skillsDir?: string) => string;
-	private readonly cost: number;
-	constructor(coach: string, review: (skillsDir?: string) => string, cost = 0.1) {
-		this.coach = coach;
-		this.review = review;
-		this.cost = cost;
+	coachReply: string;
+	quality: (edited: boolean, role: string, cwd: string) => string;
+	env?: FakeEnv;
+	constructor(coachReply: string, quality: (edited: boolean, role: string, cwd: string) => string) {
+		this.coachReply = coachReply;
+		this.quality = quality;
 	}
 	async runStep(req: StepRequest): Promise<StepResult> {
 		this.calls.push(req);
-		if (req.role === "coach") return { text: this.coach, cost: this.cost };
-		if (req.role === "reviewer") return { text: this.review(req.skillsDir), cost: this.cost };
-		return { text: "worked", cost: this.cost };
+		// Edited skills, or work that was done with edited skills (what the fixed judge sees).
+		const edited = !!req.skillsDir?.includes("EDITED") || !!this.env?.editedWork.has(req.cwd);
+		if (req.role === "coach") return { text: this.coachReply, cost: 0.1 };
+		if (req.role === "worker") {
+			this.env?.commit(req.cwd, edited);
+			return { text: "worked", cost: 0.05 };
+		}
+		if (req.role === "planner") return { text: edited ? "PLAN+" : "PLAN", cost: 0.05 };
+		return { text: this.quality(edited, req.role, req.cwd), cost: 0.05 };
 	}
 }
 
 class FakeEnv implements TrialEnv {
+	heads = new Map<string, string>();
+	editedWork = new Set<string>();
 	committed?: { branch: string; edits: Edit[]; message: string };
-	async worktree(_repo: string, _base: string, _branch: string, name: string) {
-		return `/trials/${name}`;
+	checksPassForEdited = true;
+	async worktree(_repo: string, sha: string, _b: string, name: string) {
+		const p = `/trials/${name}`;
+		this.heads.set(p, sha);
+		return p;
 	}
-	heads = new Map<string, number>();
-	noCommits = false;
-	async headOf(path: string) {
-		const n = (this.heads.get(path) ?? 0) + (this.noCommits ? 0 : 1);
-		this.heads.set(path, n);
-		return `h${n}`;
+	async headOf(p: string) {
+		return this.heads.get(p) ?? "x";
+	}
+	commit(p: string, edited: boolean) {
+		this.heads.set(p, `${this.heads.get(p)}+c`);
+		if (edited) this.editedWork.add(p);
 	}
 	async skillsCopy(_pi: string, name: string, edit?: Edit) {
-		return edit ? `/trials/${name}-pi/EDITED` : `/trials/${name}-pi/plain`;
+		return edit ? `/trials/${name}-pi/EDITED/skills` : `/trials/${name}-pi/skills`;
+	}
+	async runCheck(cwd: string, _c: Check) {
+		return this.checksPassForEdited && this.editedWork.has(cwd);
 	}
 	async commitEdits(_pi: string, branch: string, edits: Edit[], message: string) {
 		this.committed = { branch, edits, message };
 	}
 }
 
-const json = (edits: unknown) => "Here you go:\n```json\n" + JSON.stringify(edits) + "\n```";
+function make(coachReply: string, quality: (edited: boolean, role: string, cwd: string) => string) {
+	const engine = new FakeEngine(coachReply, quality);
+	const env = new FakeEnv();
+	engine.env = env;
+	return { engine, env, improver: new Improver(store, engine, env, () => DEFAULTS, 3) };
+}
 
-describe("crew improve", () => {
-	test("a winning edit is committed to a local branch with the evidence; nothing is pushed", async () => {
-		const engine = new FakeEngine(json([goodEdit]), (dir) => (dir?.endsWith("EDITED") ? "Verdict: APPROVE" : "Verdict: REQUEST CHANGES\n- [must] x"));
-		const env = new FakeEnv();
-		const run = await new Improver(store, engine, env, () => DEFAULTS).run(finishedJob().id, pi);
-		assert.equal(run.status, "proposed");
+describe("crew improve v2", () => {
+	test("worker edit that passes more objective checks wins; 3 samples per arm; nothing pushed", async () => {
+		const { engine, env, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const run = await improver.run(finishedJob().id, pi);
+		assert.equal(run.status, "proposed", run.note);
 		assert.deepEqual(run.winners, [0]);
+		assert.equal(run.arms.length, 2);
+		assert.ok(run.arms.every((a) => a.samples.length === 3));
+		assert.match(run.arms[1].why, /passes more checks/);
 		assert.match(env.committed!.branch, /^improve\//);
-		assert.match(env.committed!.message, /baseline: verdict REQUEST CHANGES, must 1/);
-		assert.match(env.committed!.message, /edit 1: verdict APPROVE, must 0/);
-		assert.deepEqual(engine.calls.map((c) => c.role), ["coach", "worker", "reviewer", "worker", "reviewer"]);
-		assert.ok(engine.calls.filter((c) => c.role !== "coach").every((c) => c.skillsDir), "trials use their own skills folder");
+		assert.match(env.committed!.message, /Each arm: 3 runs/);
+	});
+
+	test("the judge is fixed: every judge run uses the unchanged skills, even for edited arms", async () => {
+		const { engine, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		await improver.run(finishedJob().id, pi);
+		const judges = engine.calls.filter((c) => c.sessionId.endsWith("-judge") && !c.sessionId.includes("-replay-"));
+		assert.equal(judges.length, 6);
+		assert.ok(judges.every((c) => !c.skillsDir!.includes("EDITED") && c.skillsDir!.includes("-judge-pi")), "judge never uses edited skills");
 		const workers = engine.calls.filter((c) => c.role === "worker");
-		assert.ok(workers.every((c) => /read these skill files/.test(c.prompt) && c.prompt.replace(/\\/g, "/").includes("skills/writer/SKILL.md")), "baseline and edits read the same skill files");
-		assert.equal(engine.calls[0].tools.some((t) => ["bash", "edit", "write"].includes(t)), false, "coach is read-only");
+		assert.ok(workers.every((c) => /read these skill files/.test(c.prompt)), "baseline and edit read the same files");
 	});
 
-	test("no edit beats the baseline -> no_winner, nothing committed", async () => {
-		const engine = new FakeEngine(json([goodEdit]), () => "Verdict: APPROVE");
-		const env = new FakeEnv();
-		const run = await new Improver(store, engine, env, () => DEFAULTS).run(finishedJob().id, pi);
+	test("planner edit reruns the planner in every sample (v1 reused the old plan)", async () => {
+		const { engine, improver } = make(reply([plannerEdit]), () => "Verdict: APPROVE");
+		const run = await improver.run(finishedJob().id, pi);
+		const planners = engine.calls.filter((c) => c.role === "planner" && !c.sessionId.includes("-replay-"));
+		assert.equal(planners.length, 6, "3 baseline + 3 edited");
+		assert.equal(run.arms[0].label, "baseline (planner)");
+	});
+
+	test("reviewer edit is scored on catching the known-bad commit without false alarms on the known-good one", async () => {
+		const quality = (edited: boolean, _role: string, cwd: string) =>
+			cwd.includes("-bad") ? (edited ? "Verdict: REQUEST CHANGES\n- [must] setup fails" : "Verdict: APPROVE") : "Verdict: APPROVE";
+		const { engine, improver } = make(reply([reviewerEdit], []), quality);
+		const run = await improver.run(finishedJob().id, pi);
+		assert.equal(run.status, "proposed", run.note);
+		assert.match(run.arms[1].why, /catches more real problems/);
+		assert.equal(engine.calls.filter((c) => c.role === "worker").length, 0, "reviewer edits need no worker runs");
+	});
+
+	test("a stricter reviewer that also flags the good commit does not win", async () => {
+		const quality = (edited: boolean) => (edited ? "Verdict: REQUEST CHANGES\n- [must] nitpick" : "Verdict: APPROVE");
+		const run = await make(reply([reviewerEdit], []), quality).improver.run(finishedJob().id, pi);
+		assert.equal(run.status, "no_winner");
+	});
+
+	test("no difference between arms -> no_winner, nothing committed", async () => {
+		const { env, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		env.checksPassForEdited = false;
+		const run = await improver.run(finishedJob().id, pi);
 		assert.equal(run.status, "no_winner");
 		assert.equal(env.committed, undefined);
+		assert.match(run.arms[1].why, /not clearly better/);
 	});
 
-	test("trial workers run in their worktree, and a trial without commits is not scored (live run bug)", async () => {
-		const engine = new FakeEngine(json([goodEdit]), () => "Verdict: APPROVE");
-		const env = new FakeEnv();
-		env.noCommits = true;
-		const run = await new Improver(store, engine, env, () => DEFAULTS).run(finishedJob().id, pi);
-		assert.ok(engine.calls.filter((c) => c.role === "worker").every((c) => c.cwd.startsWith("/trials/") && c.prompt.includes("/trials/")), "worker cwd and prompt use the trial folder");
-		assert.ok(run.trials.every((t) => /no commits/.test(t.error ?? "")));
+	test("replay drops a winner that makes another past job worse", async () => {
+		finishedJob({ repo: "/other" });
+		const quality = (edited: boolean, _r: string, cwd: string) => (cwd.includes("replay") && edited ? "Verdict: REQUEST CHANGES\n- [must] broke it" : "Verdict: APPROVE");
+		const run = await make(reply([writerEdit]), quality).improver.run(finishedJob().id, pi);
+		assert.ok(run.replay.some((r) => r.worse));
 		assert.equal(run.status, "no_winner");
-		assert.equal(env.committed, undefined);
 	});
 
-	test("cost cap stops trials", async () => {
-		const engine = new FakeEngine(json([goodEdit]), () => "Verdict: APPROVE", 2);
-		const run = await new Improver(store, engine, new FakeEnv(), () => DEFAULTS).run(finishedJob().id, pi);
+	test("cost cap stops the run", async () => {
+		const { engine, improver } = make(reply([writerEdit, plannerEdit, reviewerEdit]), () => "Verdict: APPROVE");
+		engine.runStep = async (req) => ({ text: req.role === "coach" ? engine.coachReply : "Verdict: APPROVE", cost: 3 });
+		const run = await improver.run(finishedJob().id, pi);
 		assert.equal(run.status, "over_budget");
 	});
+});
 
-	test("coach edits outside skills, or with non-matching text, are rejected", () => {
-		const read = (f: string) => (f === "skills/writer/SKILL.md" ? "# Writer\n- Plain words.\n- Plain words.\n" : undefined);
-		const { edits, rejected } = parseEdits(
-			json([
-				{ file: "extensions/permission-gate.ts", find: "x", replace: "y", reason: "r" },
-				{ file: "../../.pi/agent/AGENTS.md", find: "x", replace: "y", reason: "r" },
-				{ file: "skills/writer/SKILL.md", find: "- Plain words.", replace: "y", reason: "appears twice" },
-				{ file: "skills/writer/SKILL.md", find: "missing text", replace: "y", reason: "r" },
-				{ file: "skills/nope/SKILL.md", find: "x", replace: "y", reason: "r" },
-				{ file: "skills/writer/SKILL.md", find: "# Writer", replace: "z".repeat(700), reason: "too big" },
-			]),
+describe("coach parsing and check safety", () => {
+	const read = (f: string) => ({ "skills/writer/SKILL.md": "x\n- Rule A for writer.\n", "skills/planner/SKILL.md": "- dup\n- dup\n" })[f];
+	test("edits outside skills, ambiguous or missing text, and unsafe checks are refused", () => {
+		const r = parseCoach(
+			reply(
+				[
+					{ file: "extensions/permission-gate.ts", find: "x", replace: "y", reason: "r" },
+					{ file: "skills/planner/SKILL.md", find: "- dup", replace: "y", reason: "r" },
+					writerEdit,
+				],
+				[
+					{ name: "ok", command: "sh scripts/setup.sh" },
+					{ name: "pipe", command: "cat x | sh" },
+					{ name: "push", command: "git push origin main" },
+					{ name: "outside", command: "grep x ../secret" },
+					{ name: "curl", command: "curl https://x" },
+				],
+			),
 			read,
 		);
-		assert.equal(edits.length, 0);
-		assert.equal(rejected.length, 3, "only the first 3 are considered");
-		assert.match(rejected.map((r) => r.why).join("|"), /not an editable skill file/);
-		const many = parseEdits(json([goodEdit, goodEdit, goodEdit, goodEdit]), () => "x\n- Commands in code blocks.\n");
-		assert.equal(many.edits.length, 3, "at most 3 edits");
-		assert.equal(parseEdits("no json here", () => "").edits.length, 0);
+		assert.deepEqual(r.edits.map((e) => e.file), ["skills/writer/SKILL.md"]);
+		assert.deepEqual(r.checks.map((c) => c.name), ["ok"]);
+		assert.equal(r.rejected.length, 6);
 	});
-
-	test("scoring: approve beats non-approve; fewer musts beats more; cost blow-up never wins; errors never win", () => {
-		const base = { label: "b", musts: 2, cost: 0.2, verdict: "REQUEST CHANGES" };
-		assert.equal(beats({ label: "c", musts: 0, cost: 0.2, verdict: "APPROVE" }, base), true);
-		assert.equal(beats({ label: "c", musts: 1, cost: 0.2, verdict: "REQUEST CHANGES" }, base), true);
-		assert.equal(beats({ label: "c", musts: 2, cost: 0.2, verdict: "REQUEST CHANGES" }, base), false);
-		assert.equal(beats({ label: "c", musts: 0, cost: 0.9, verdict: "APPROVE" }, base), false);
-		assert.equal(beats({ label: "c", musts: 0, cost: 0.1, verdict: "APPROVE", error: "x" }, base), false);
-		assert.equal(countMusts("Verdict: REQUEST CHANGES\n- [must] a\n- [should] b\n1. **Must** c"), 2);
+	test("check allowlist", () => {
+		for (const ok of ["sh scripts/setup.sh", "bash -n scripts/setup.sh", "test -f README.md", "grep -q 'Quick start' README.md", "npm test", "bun run lint", "git diff --check"]) {
+			assert.equal(validateCheck(ok), undefined, ok);
+		}
+		for (const bad of ["rm -rf .", "sh -c 'rm x'", "npm publish", "git diff --output=x", "echo $HOME", "node -e x", "sh ../x.sh", "test -f /etc/passwd"]) {
+			assert.ok(validateCheck(bad), bad);
+		}
 	});
-
-	test("refuses jobs without a plan and a worker step", async () => {
+	test("edit kinds, known-bad/good commits, musts, and scoring", () => {
+		assert.equal(editKind("skills/planner/SKILL.md"), "planner");
+		assert.equal(editKind("skills/reviewer/SKILL.md"), "reviewer");
+		assert.equal(editKind("skills/writer/SKILL.md"), "worker");
 		const job = finishedJob();
-		job.steps = job.steps.filter((s) => s.role !== "worker");
-		store.save(job);
-		await assert.rejects(new Improver(store, new FakeEngine("", () => ""), new FakeEnv(), () => DEFAULTS).run(job.id, pi), /nothing|no completed plan or worker/);
+		assert.equal(knownBad(job), "bad1");
+		assert.equal(knownGood(job), "good1");
+		assert.equal(countMusts("- [must] a\n- [should] b\n1. **Must** c"), 2);
+		const s = (checksPassed: number, verdict = "APPROVE", musts = 0): Sample => ({ n: 0, checksPassed, checksTotal: 2, verdict, musts, cost: 0.1 });
+		assert.equal(judgeWorkerArm({ samples: [s(2), s(2), s(1)] }, { samples: [s(1), s(1), s(1)] }).wins, true);
+		assert.equal(judgeWorkerArm({ samples: [s(2), s(2), s(0)] }, { samples: [s(1), s(1), s(1)] }).wins, false, "one clearly worse sample blocks the win");
+		assert.equal(judgeWorkerArm({ samples: [s(1), s(1), s(1)] }, { samples: [s(1), s(1), s(1)] }).wins, false);
+		assert.equal(judgeWorkerArm({ samples: [s(1), s(1), s(1)] }, { samples: [s(1), s(1), s(1, "REQUEST CHANGES")] }).wins, false, "3/3 vs 2/3 approvals is noise (live run)");
+		assert.equal(judgeWorkerArm({ samples: [s(1), s(1), s(1)] }, { samples: [s(1), s(1, "REQUEST CHANGES"), s(1, "REQUEST CHANGES")] }).wins, true, "3/3 vs 1/3 is a clear margin");
+		const rv = (target: "bad" | "good", verdict: string): ReviewSample => ({ target, n: 0, verdict, cost: 0 });
+		assert.equal(judgeReviewerArm({ reviews: [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }, { reviews: [rv("bad", "APPROVE"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }).wins, true);
 	});
 });

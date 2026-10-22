@@ -2,18 +2,26 @@ import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { EDITABLE, type Edit, type TrialEnv } from "./improve.ts";
+import { splitArgs, validateCheck } from "./checks.ts";
+import { EDITABLE } from "./coach.ts";
+import type { Check, Edit, TrialEnv } from "./types.ts";
 
-function git(args: string[], cwd: string): Promise<string> {
+function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Promise<{ code: number; out: string; err: string }> {
 	return new Promise((resolve, reject) => {
-		const child = spawn("git", args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: timeoutMs });
 		let out = "";
 		let err = "";
 		child.stdout.on("data", (d) => (out += d));
 		child.stderr.on("data", (d) => (err += d));
 		child.on("error", reject);
-		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`git ${args.join(" ")} -> ${code}: ${err.trim()}`))));
+		child.on("close", (code) => resolve({ code: code ?? 1, out: out.trim(), err: err.trim() }));
 	});
+}
+
+async function git(args: string[], cwd: string): Promise<string> {
+	const r = await run("git", args, cwd);
+	if (r.code !== 0) throw new Error(`git ${args.join(" ")} -> ${r.code}: ${r.err}`);
+	return r.out;
 }
 
 function applyEdit(root: string, edit: Edit): void {
@@ -25,9 +33,19 @@ function applyEdit(root: string, edit: Edit): void {
 	writeFileSync(file, text.replace(find, edit.replace.replace(/\r\n/g, "\n")));
 }
 
+/** On Windows, `sh`/`bash` checks run with Git for Windows' bash (not on PATH outside Git Bash). */
+function resolveCommand(word: string): string {
+	if (process.platform === "win32" && (word === "sh" || word === "bash")) {
+		const gitBash = join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe");
+		if (existsSync(gitBash)) return gitBash;
+	}
+	if (process.platform === "win32" && ["npm", "pnpm"].includes(word)) return `${word}.cmd`;
+	return word;
+}
+
 /**
- * Trials live in ~/.crew/trials/<name>: a git worktree of the job's repo and a copy of the skills.
- * They are left in place for inspection; remove them with `git worktree prune` after deleting the folder.
+ * Trials live in ~/.crew/trials/<name>: git worktrees of the job's repo and copies of the skills.
+ * They are left in place for inspection.
  */
 export class GitTrialEnv implements TrialEnv {
 	private readonly root: string;
@@ -37,13 +55,13 @@ export class GitTrialEnv implements TrialEnv {
 		mkdirSync(root, { recursive: true });
 	}
 
-	async worktree(repo: string, baseSha: string, branch: string, name: string): Promise<string> {
+	async worktree(repo: string, sha: string, branch: string, name: string): Promise<string> {
 		const path = join(this.root, name);
-		if (!existsSync(path)) await git(["worktree", "add", "-b", branch, path, baseSha], repo);
+		if (!existsSync(path)) await git(["worktree", "add", "-b", branch, path, sha], repo);
 		return path;
 	}
 
-	async headOf(path: string): Promise<string> {
+	headOf(path: string): Promise<string> {
 		return git(["rev-parse", "HEAD"], path);
 	}
 
@@ -52,6 +70,17 @@ export class GitTrialEnv implements TrialEnv {
 		if (!existsSync(copy)) cpSync(join(piRepo, "skills"), join(copy, "skills"), { recursive: true });
 		if (edit) applyEdit(copy, edit);
 		return join(copy, "skills");
+	}
+
+	async runCheck(cwd: string, check: Check): Promise<boolean> {
+		if (validateCheck(check.command)) return false;
+		const [cmd, ...args] = splitArgs(check.command);
+		try {
+			const r = await run(resolveCommand(cmd), args, cwd);
+			return r.code === 0;
+		} catch {
+			return false;
+		}
 	}
 
 	async commitEdits(piRepo: string, branch: string, edits: Edit[], message: string): Promise<void> {

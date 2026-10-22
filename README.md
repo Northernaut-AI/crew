@@ -37,6 +37,19 @@ Jobs live in `~/.crew/jobs/<job>.json`. The PR is merged on GitHub after CI (pro
 - Stops for a human: after the plan, before any push, on `NEEDS HUMAN` (Tier 2), after 3 review rounds, if the worker made no commits, or over the cost cap ($5 per job).
 - A step cut off by a crash continues in its own saved Pi session (`crew resume`).
 
+## Learn from finished jobs: crew improve
+
+    crew improve <job> [--base <commit>]    # --base only for jobs recorded before crew 0.2
+
+A read-only coach proposes up to 3 small edits to the shared skills and up to 5 objective checks
+(from the job's must-fix items). Each edit is tested where it acts, 3 runs per arm, against its own
+baseline: worker-skill edits rerun the worker, planner edits rerun the planner, reviewer edits are
+scored on catching the job's known-bad commit without flagging its known-good one. Every run is graded
+by the checks first and then by one fixed judge (unchanged skills). An edit wins only if clearly better
+and never clearly worse, and it must not make up to 2 other past jobs worse. Winners land on a local
+branch in northernaut-pi (improve/<run>); nothing is pushed. Cost cap $5; trial steps stop after 10 min.
+Trials stay in ~/.crew/trials for inspection; runs are saved in ~/.crew/improve.
+
 ## Tweak per project
 
 Optional `.crew.json` in the project root, same keys as `src/config.ts` (`models`, `tools`,

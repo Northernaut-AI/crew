@@ -3,8 +3,8 @@ import { resolve } from "node:path";
 import { GitActions } from "./actions.ts";
 import { PiEngine } from "./engine.ts";
 import { Crew } from "./flow.ts";
-import { Improver } from "./improve.ts";
-import { GitTrialEnv } from "./trials.ts";
+import { GitTrialEnv } from "./improve/env.ts";
+import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -77,16 +77,18 @@ async function main(argv: string[]) {
 		}
 		case "improve": {
 			const piIdx = rest.indexOf("--pi");
+			const baseIdx = rest.indexOf("--base");
 			const piRepo = resolve(piIdx >= 0 ? rest[piIdx + 1] : resolve(process.env.USERPROFILE ?? process.env.HOME ?? ".", "dev", "northernaut-pi"));
 			const id = need(positional(rest, ["--pi", "--base"])[0]);
-			const baseIdx = rest.indexOf("--base");
-			console.log(`Improving from job ${id} (skills in ${piRepo}); cost cap $3 ...`);
+			console.log(`Improving from job ${id} (skills in ${piRepo}); ${SAMPLES} runs per arm, cost cap $${IMPROVE_CAP_USD} ...`);
 			const run = await new Improver(store, new PiEngine(), new GitTrialEnv()).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
-			console.log(`${run.id}  ${run.status}  ${run.costTotal.toFixed(2)}/${run.costCap}${run.note ? `  (${run.note})` : ""}`);
+			console.log(`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}${run.note ? `  (${run.note})` : ""}`);
 			run.candidates.forEach((e, i) => console.log(`  edit ${i + 1}: ${e.file}: ${e.reason}`));
+			run.checks.forEach((c) => console.log(`  check: ${c.name}  (${c.command})`));
 			run.rejected.forEach((r) => console.log(`  rejected: ${r.why}`));
-			run.trials.forEach((t) => console.log(`  trial ${t.label}: verdict ${t.verdict ?? "-"}, must ${t.musts}, ${t.cost.toFixed(2)}${t.error ? `, error: ${t.error}` : ""}${t.edit !== undefined && run.winners.includes(t.edit) ? "  <- wins" : ""}`));
-			if (run.branch) console.log(`  next: review the commit on ${run.branch} in ${piRepo}, then: git -C "${piRepo}" spush -u origin ${run.branch} && gh pr create --fill (from that folder)`);
+			run.arms.forEach((a) => console.log(`  ${a.label}: ${a.why}${a.edit !== undefined && run.winners.includes(a.edit) ? "  <- wins" : ""}`));
+			run.replay.forEach((r) => console.log(`  replay ${r.jobId} edit ${r.edit + 1}: baseline ${r.baseline ?? "-"}, with edit ${r.withEdit ?? "-"}${r.worse ? " (worse: dropped)" : ""}`));
+			if (run.branch) console.log(`  next: review the commit on ${run.branch} in ${piRepo}, then from that folder: git spush -u origin ${run.branch} && gh pr create --fill`);
 			return;
 		}
 		default:

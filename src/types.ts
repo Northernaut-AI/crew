@@ -28,6 +28,8 @@ export interface Step {
 	error?: string;
 	/** Worker only: branch head before the step, to prove this round made new commits. */
 	headBefore?: string;
+	/** Worker only: branch head after the step (lets crew improve replay a round's exact result). */
+	headAfter?: string;
 }
 
 export interface Job {
@@ -64,6 +66,8 @@ export interface StepRequest {
 	resume: boolean;
 	/** Use only the skills in this folder (improve trials test edited skills this way). */
 	skillsDir?: string;
+	/** Per-step time limit; the engine default applies when unset. */
+	timeoutMs?: number;
 }
 
 export interface StepResult {
