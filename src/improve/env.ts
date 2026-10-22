@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { splitArgs, validateCheck } from "./checks.ts";
 import { EDITABLE } from "./coach.ts";
 import type { Check, Edit, TrialEnv } from "./types.ts";
@@ -18,15 +18,24 @@ function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Pro
 	});
 }
 
+/** Empty hooks folder: improve's own git commands never run repository hooks. */
+let NO_HOOKS = "";
+
 async function git(args: string[], cwd: string): Promise<string> {
-	const r = await run("git", args, cwd);
+	const r = await run("git", NO_HOOKS ? ["-c", `core.hooksPath=${NO_HOOKS}`, ...args] : args, cwd);
 	if (r.code !== 0) throw new Error(`git ${args.join(" ")} -> ${r.code}: ${r.err}`);
 	return r.out;
 }
 
-function applyEdit(root: string, edit: Edit): void {
+export function applyEdit(root: string, edit: Edit): void {
 	if (!EDITABLE.test(edit.file)) throw new Error(`not an editable skill file: ${edit.file}`);
 	const file = join(root, edit.file);
+	// No symlink anywhere on the path, and the real target must stay inside root/skills.
+	for (let p = file; p.length > root.length; p = dirname(p)) {
+		if (existsSync(p) && lstatSync(p).isSymbolicLink()) throw new Error(`refusing to edit through a symlink: ${relative(root, p)}`);
+	}
+	const real = realpathSync(file);
+	if (!real.startsWith(realpathSync(join(root, "skills")) + sep)) throw new Error(`edit target escapes skills/: ${edit.file}`);
 	const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 	const find = edit.find.replace(/\r\n/g, "\n");
 	if (text.split(find).length - 1 !== 1) throw new Error(`find text not unique in ${edit.file}`);
@@ -52,6 +61,12 @@ export class GitTrialEnv implements TrialEnv {
 	constructor(root = join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "trials")) {
 		this.root = root;
 		mkdirSync(root, { recursive: true });
+		NO_HOOKS = join(root, ".no-hooks");
+		mkdirSync(NO_HOOKS, { recursive: true });
+	}
+
+	async fingerprint(path: string): Promise<string> {
+		return `${await git(["rev-parse", "HEAD"], path)}\n${await git(["status", "--porcelain"], path)}`;
 	}
 
 	async worktree(repo: string, sha: string, branch: string, name: string): Promise<string> {

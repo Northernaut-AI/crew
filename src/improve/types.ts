@@ -54,6 +54,8 @@ export interface ReplayResult {
 	baseline?: string;
 	withEdit?: string;
 	worse: boolean;
+	/** Errors or missing verdicts: the edit is not committed. */
+	inconclusive: boolean;
 	cost: number;
 	error?: string;
 }
@@ -74,6 +76,8 @@ export interface ImproveRun {
 	samplesPerArm: number;
 	branch?: string;
 	coachCost: number;
+	/** Estimate for steps that failed or timed out (their real cost is unknown), counted toward the cap. */
+	failedStepCost: number;
 	costTotal: number;
 	costCap: number;
 	note?: string;
@@ -85,6 +89,8 @@ export interface TrialEnv {
 	/** New worktree of `repo` at `sha` on a new branch; returns its path. */
 	worktree(repo: string, sha: string, branch: string, name: string): Promise<string>;
 	headOf(path: string): Promise<string>;
+	/** HEAD plus working-tree status of a repo: used to prove trials never touch the real repo. */
+	fingerprint(path: string): Promise<string>;
 	/** Checked-out branch of a worktree. */
 	branchOf(path: string): Promise<string>;
 	/** Copy of piRepo/skills with `edit` applied (if any); returns the skills folder. */

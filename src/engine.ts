@@ -106,6 +106,7 @@ export class PiJsonCollector {
 	private buf = "";
 	private cost = 0;
 	private last: PiEvent["message"] | undefined;
+	private tooLarge = false;
 	tail = "";
 
 	push(chunk: string): void {
@@ -116,8 +117,11 @@ export class PiJsonCollector {
 			this.buf = this.buf.slice(nl + 1);
 			nl = this.buf.indexOf("\n");
 		}
-		// A single huge line (a streaming update) is not needed: drop it once it is clearly not message_end.
-		if (this.buf.length > 1_000_000 && !this.buf.startsWith('{"type":"message_end"')) this.buf = "";
+		// A single huge line is never kept: streaming updates are dropped, and an oversized final message fails the step.
+		if (this.buf.length > 5_000_000) {
+			if (this.buf.startsWith('{"type":"message_end"')) this.tooLarge = true;
+			this.buf = "";
+		}
 	}
 
 	private line(raw: string): void {
@@ -138,6 +142,7 @@ export class PiJsonCollector {
 	result(): StepResult {
 		if (this.buf) this.line(this.buf);
 		this.buf = "";
+		if (this.tooLarge) throw new Error("pi's final message was larger than 5 MB; refusing it");
 		const last = this.last;
 		if (!last) throw new Error("pi produced no assistant message");
 		if (last.stopReason !== "stop") {

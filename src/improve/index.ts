@@ -28,6 +28,9 @@ export const SAMPLES = 3;
 /** A trial step that runs longer than this is stuck (e.g. a command waiting for input) and is not scored. */
 export const TRIAL_STEP_TIMEOUT_MS = 10 * 60_000;
 const REPLAY_JOBS = 2;
+const REPLAY_RUNS = 2;
+/** Estimated cost of a step that failed or timed out (its real cost is unknown); counted toward the cap. */
+export const FAILED_STEP_ESTIMATE_USD = 0.1;
 
 interface Ctx {
 	run: ImproveRun;
@@ -36,6 +39,8 @@ interface Ctx {
 	plan: string;
 	judgeSkills: string;
 	mustRead: string[];
+	/** HEAD + status of every real repo a trial runs against, taken before its first trial. */
+	realRepos: Map<string, string>;
 }
 
 export class Improver {
@@ -68,7 +73,7 @@ export class Improver {
 		const run: ImproveRun = {
 			id: `i${newJobId().slice(1)}`, jobId, repo: job.repo, piRepo, baseSha, status: "running",
 			candidates: [], checks: [], rejected: [], arms: [], replay: [], winners: [],
-			samplesPerArm: this.samples, coachCost: 0, costTotal: 0, costCap: IMPROVE_CAP_USD, createdAt: new Date().toISOString(),
+			samplesPerArm: this.samples, coachCost: 0, failedStepCost: 0, costTotal: 0, costCap: IMPROVE_CAP_USD, createdAt: new Date().toISOString(),
 		};
 		this.save(run);
 		try {
@@ -87,6 +92,7 @@ export class Improver {
 				run, job, cfg, plan,
 				judgeSkills: await this.env.skillsCopy(piRepo, `${run.id}-judge`),
 				mustRead: [...new Set(parsed.edits.filter((e) => editKind(e.file) !== "reviewer").map((e) => e.file))],
+				realRepos: new Map(),
 			};
 			const kinds = new Set(parsed.edits.map((e) => editKind(e.file)));
 			const baselines: Partial<Record<EditKind, Arm>> = {};
@@ -141,6 +147,7 @@ export class Improver {
 	private async workSample(ctx: Ctx, job: Job, baseSha: string, plan: string, name: string, n: number, kind: EditKind, checks: Check[], edit?: Edit): Promise<Sample> {
 		const s: Sample = { n, checksPassed: 0, checksTotal: checks.length, musts: 0, cost: 0 };
 		try {
+			await this.guard(ctx, job.repo);
 			const branch = `improve-trial/${name}`;
 			const cwd = await this.env.worktree(job.repo, baseSha, branch, name);
 			const skillsDir = await this.env.skillsCopy(ctx.run.piRepo, name, edit);
@@ -161,10 +168,12 @@ export class Improver {
 			const judge = await this.step(ctx, "reviewer", `${name}-judge`, judgePrompt(job.task, baseSha), cwd, ctx.judgeSkills);
 			s.cost += judge.cost;
 			s.verdict = parseVerdict(judge.text);
+			if (!s.verdict) throw new Error("judge gave no verdict (not scored)");
 			s.musts = countMusts(judge.text);
 		} catch (err) {
 			s.error = err instanceof Error ? err.message : String(err);
 		}
+		await this.verify(ctx);
 		return s;
 	}
 
@@ -176,14 +185,17 @@ export class Improver {
 			const base = job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
 			if (!sha || !base) throw new Error("the job has no recorded round commits to review (jobs from crew 0.2+ do)");
 			const name = `${ctx.run.id}-a${armNo}-r${n}-${target}`;
+			await this.guard(ctx, job.repo);
 			const cwd = await this.env.worktree(job.repo, sha, `improve-trial/${name}`, name);
 			const skillsDir = edit ? await this.env.skillsCopy(ctx.run.piRepo, name, edit) : ctx.judgeSkills;
 			const out = await this.step(ctx, "reviewer", `${name}-reviewer`, judgePrompt(job.task, base), cwd, skillsDir);
 			r.cost = out.cost;
 			r.verdict = parseVerdict(out.text);
+			if (!r.verdict) throw new Error("reviewer gave no verdict (not scored)");
 		} catch (err) {
 			r.error = err instanceof Error ? err.message : String(err);
 		}
+		await this.verify(ctx);
 		return r;
 	}
 
@@ -205,7 +217,7 @@ export class Improver {
 				if (ctx.run.costTotal > ctx.run.costCap) return [];
 				const edit = ctx.run.candidates[i];
 				const kind = editKind(edit.file);
-				const result: ReplayResult = { jobId: other.id, edit: i, worse: false, cost: 0 };
+				const result: ReplayResult = { jobId: other.id, edit: i, worse: false, inconclusive: false, cost: 0 };
 				if (kind === "reviewer") {
 					const tag = `replay-${other.id}-e${i}`;
 					const rb = [await this.reviewSample(ctx, `${tag}-base`, 0, "bad", undefined, other), await this.reviewSample(ctx, `${tag}-base`, 0, "good", undefined, other)];
@@ -215,22 +227,31 @@ export class Improver {
 					const caught = (r: ReviewSample) => r.verdict === "REQUEST CHANGES" || r.verdict === "NEEDS HUMAN";
 					result.baseline = `bad:${rb[0].verdict ?? "-"} good:${rb[1].verdict ?? "-"}`;
 					result.withEdit = `bad:${re[0].verdict ?? "-"} good:${re[1].verdict ?? "-"}`;
-					result.worse = !result.error && ((caught(rb[0]) && !caught(re[0])) || (rb[1].verdict === "APPROVE" && re[1].verdict !== "APPROVE"));
+					result.inconclusive = !!result.error;
+					result.worse = !result.inconclusive && ((caught(rb[0]) && !caught(re[0])) || (rb[1].verdict === "APPROVE" && re[1].verdict !== "APPROVE"));
 				} else {
 					const plan = other.steps.find((s) => s.role === "planner" && s.status === "done")!.output!;
 					const base = other.steps.find((s) => s.role === "worker" && s.headBefore)!.headBefore!;
 					const name = `${ctx.run.id}-replay-${other.id}-e${i}`;
-					const b = await this.workSample(ctx, other, base, plan, `${name}-base`, 0, kind, []);
-					const e = await this.workSample(ctx, other, base, plan, `${name}-edit`, 0, kind, [], edit);
-					result.cost = b.cost + e.cost;
-					result.error = e.error ?? b.error;
-					result.baseline = `${b.verdict ?? "-"}, musts ${b.musts}`;
-					result.withEdit = `${e.verdict ?? "-"}, musts ${e.musts}`;
-					result.worse = (!!e.error && !b.error) || (b.verdict === "APPROVE" && e.verdict !== "APPROVE") || (!e.error && !b.error && e.musts > b.musts);
+					const bs: Sample[] = [];
+					const es: Sample[] = [];
+					for (let n = 0; n < REPLAY_RUNS; n++) {
+						bs.push(await this.workSample(ctx, other, base, plan, `${name}-base-${n}`, n, kind, []));
+						es.push(await this.workSample(ctx, other, base, plan, `${name}-edit-${n}`, n, kind, [], edit));
+					}
+					result.cost = [...bs, ...es].reduce((x, r) => x + r.cost, 0);
+					result.error = [...es, ...bs].find((r) => r.error)?.error;
+					const approvals = (xs: Sample[]) => xs.filter((x) => x.verdict === "APPROVE").length;
+					const musts = (xs: Sample[]) => xs.reduce((x, r) => x + r.musts, 0) / xs.length;
+					result.baseline = `approvals ${approvals(bs)}/${bs.length}, musts ${musts(bs).toFixed(1)}`;
+					result.withEdit = `approvals ${approvals(es)}/${es.length}, musts ${musts(es).toFixed(1)}`;
+					// Any failed run makes the comparison inconclusive; otherwise worse = fewer approvals or +1 must-fix on average.
+					result.inconclusive = !!result.error;
+					result.worse = !result.inconclusive && (approvals(es) < approvals(bs) || musts(es) >= musts(bs) + 1);
 				}
 				ctx.run.replay.push(result);
 				ctx.run.costTotal = totalCost(ctx.run);
-				if (result.worse) dropped.add(i);
+				if (result.worse || result.inconclusive) dropped.add(i);
 				this.save(ctx.run);
 			}
 		}
@@ -238,7 +259,28 @@ export class Improver {
 	}
 
 	private async step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string) {
-		return this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS });
+		try {
+			return await this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS });
+		} catch (err) {
+			ctx.run.failedStepCost += FAILED_STEP_ESTIMATE_USD;
+			ctx.run.costTotal = totalCost(ctx.run);
+			throw err;
+		}
+	}
+
+	/** Records a real repo's state before the first trial that uses it. */
+	private async guard(ctx: Ctx, repo: string): Promise<void> {
+		if (!ctx.realRepos.has(repo)) ctx.realRepos.set(repo, await this.env.fingerprint(repo));
+	}
+
+	/**
+	 * Trials run in worktrees, and the permission gate blocks paths outside the trial. As a second line,
+	 * every real repo must be exactly as it was: otherwise the whole run stops.
+	 */
+	private async verify(ctx: Ctx): Promise<void> {
+		for (const [repo, before] of ctx.realRepos) {
+			if ((await this.env.fingerprint(repo)) !== before) throw new RealRepoTouched(repo);
+		}
 	}
 
 	private budgetNote(run: ImproveRun): string {
@@ -270,6 +312,12 @@ export class Improver {
 			"",
 			`crew improve run ${run.id}, total $${run.costTotal.toFixed(2)}`,
 		].join("\n");
+	}
+}
+
+export class RealRepoTouched extends Error {
+	constructor(repo: string) {
+		super(`a trial changed the real repo ${repo}; run stopped`);
 	}
 }
 
@@ -309,5 +357,5 @@ function listSkillFiles(piRepo: string): string[] {
 export function totalCost(run: ImproveRun): number {
 	const arms = run.arms.reduce((a, arm) => a + arm.samples.reduce((x, s) => x + s.cost, 0) + arm.reviews.reduce((x, r) => x + r.cost, 0), 0);
 	const replay = run.replay.reduce((a, r) => a + r.cost, 0);
-	return Math.round((run.coachCost + arms + replay) * 10_000) / 10_000;
+	return Math.round((run.coachCost + run.failedStepCost + arms + replay) * 10_000) / 10_000;
 }

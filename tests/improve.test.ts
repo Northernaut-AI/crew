@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { validateCheck } from "../src/improve/checks.ts";
 import { editKind, parseCoach } from "../src/improve/coach.ts";
+import { applyEdit } from "../src/improve/env.ts";
 import { Improver, knownBad, knownGood } from "../src/improve/index.ts";
 import { countMusts, judgeReviewerArm, judgeWorkerArm } from "../src/improve/score.ts";
 import type { Check, Edit, ReviewSample, Sample, TrialEnv } from "../src/improve/types.ts";
@@ -77,6 +78,12 @@ class FakeEnv implements TrialEnv {
 	committed?: { branch: string; edits: Edit[]; message: string };
 	checksPassForEdited = true;
 	branches = new Map<string, string>();
+	tamperAfter = Infinity;
+	prints = 0;
+	async fingerprint(repo: string) {
+		this.prints++;
+		return this.prints > this.tamperAfter ? `${repo}:changed` : `${repo}:clean`;
+	}
 	async worktree(_repo: string, sha: string, branch: string, name: string) {
 		const p = `/trials/${name}`;
 		this.heads.set(p, sha);
@@ -193,11 +200,67 @@ describe("crew improve v2", () => {
 		assert.equal(run.status, "no_winner");
 	});
 
+	test("a trial that changes the real repo stops the whole run (review round 2)", async () => {
+		const { env, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		env.tamperAfter = 3;
+		const run = await improver.run(finishedJob().id, pi);
+		assert.equal(run.status, "failed");
+		assert.match(run.note ?? "", /changed the real repo/);
+		assert.equal(env.committed, undefined);
+	});
+
+	test("a judge without a verdict is not scored (review round 2)", async () => {
+		const run = await make(reply([writerEdit]), () => "looks fine to me").improver.run(finishedJob().id, pi);
+		assert.ok(run.arms.flatMap((a) => a.samples).every((x) => /no verdict/.test(x.error ?? "")));
+		assert.equal(run.status, "no_winner");
+	});
+
+	test("replay errors are inconclusive and drop the winner (review round 2)", async () => {
+		finishedJob({ repo: "/other2" });
+		const { engine, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const orig = engine.runStep.bind(engine);
+		engine.runStep = async (req) => {
+			if (req.sessionId.includes("-replay-") && req.role === "worker") throw new Error("pi exited 1");
+			return orig(req);
+		};
+		const run = await improver.run(finishedJob().id, pi);
+		assert.ok(run.replay.length > 0 && run.replay.every((r) => r.inconclusive));
+		assert.equal(run.status, "no_winner");
+		assert.ok(run.failedStepCost > 0, "failed steps are counted toward the cap");
+	});
+
 	test("cost cap stops the run", async () => {
 		const { engine, improver } = make(reply([writerEdit, plannerEdit, reviewerEdit]), () => "Verdict: APPROVE");
 		engine.runStep = async (req) => ({ text: req.role === "coach" ? engine.coachReply : "Verdict: APPROVE", cost: 3 });
 		const run = await improver.run(finishedJob().id, pi);
 		assert.equal(run.status, "over_budget");
+	});
+});
+
+describe("edit application safety (review round 2)", () => {
+	test("refuses to edit through a symlinked skill folder", (t) => {
+		const root = mkdtempSync(join(tmpdir(), "crew-sym-"));
+		const outside = mkdtempSync(join(tmpdir(), "crew-out-"));
+		mkdirSync(join(root, "skills"));
+		writeFileSync(join(outside, "SKILL.md"), "- Rule A for writer.\n");
+		try {
+			symlinkSync(outside, join(root, "skills", "writer"), "junction");
+		} catch {
+			t.skip("cannot create junctions here");
+			return;
+		}
+		assert.throws(() => applyEdit(root, writerEdit), /symlink|escapes/);
+		assert.equal(readFileSync(join(outside, "SKILL.md"), "utf8"), "- Rule A for writer.\n", "file outside skills untouched");
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	});
+	test("applies a normal edit", () => {
+		const root = mkdtempSync(join(tmpdir(), "crew-ok-"));
+		mkdirSync(join(root, "skills", "writer"), { recursive: true });
+		writeFileSync(join(root, "skills", "writer", "SKILL.md"), "x\n- Rule A for writer.\n");
+		applyEdit(root, writerEdit);
+		assert.match(readFileSync(join(root, "skills", "writer", "SKILL.md"), "utf8"), /runnable/);
+		rmSync(root, { recursive: true, force: true });
 	});
 });
 

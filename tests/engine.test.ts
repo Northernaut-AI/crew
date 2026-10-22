@@ -13,3 +13,10 @@ test("PiJsonCollector handles huge streams in chunks without keeping them (live 
 	assert.equal(r.text, "done");
 	assert.ok(Math.abs(r.cost - 0.02) < 1e-9);
 });
+
+test("PiJsonCollector refuses an oversized final message instead of keeping it (review round 2)", () => {
+	const c = new PiJsonCollector();
+	c.push('{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"' + "y".repeat(6_000_000));
+	c.push('"}],"stopReason":"stop"}}\n');
+	assert.throws(() => c.result(), /larger than 5 MB|no assistant message/);
+});
