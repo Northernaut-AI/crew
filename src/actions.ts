@@ -54,9 +54,11 @@ export class GitActions implements Actions {
 		return line.split(/\s+/)[0] || undefined;
 	}
 
-	async push(repo: string, branch: string): Promise<void> {
+	async push(repo: string, branch: string, sha: string): Promise<void> {
+		if (!/^[0-9a-f]{40}$/.test(sha) || !/^[\w./-]+$/.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
+		// The exact reviewed commit, not whatever the branch points at by the time Sphinx is answered.
 		// Shown live: Sphinx prints the questionnaire link here. Open it in a browser to answer.
-		await run("git", ["spush", "-u", "origin", branch], repo, true);
+		await run("git", ["spush", "origin", `${sha}:refs/heads/${branch}`], repo, true);
 	}
 
 	async findPr(repo: string, branch: string): Promise<string | undefined> {

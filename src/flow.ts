@@ -137,11 +137,13 @@ export class Crew {
 		if (head.sha !== job.reviewedSha) {
 			throw new Error(`branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}); run crew approve on the needs_human job to review again`);
 		}
-		const remote = await this.actions.remoteSha(job.repo, job.branch);
-		if (remote !== head.sha) {
-			await this.actions.push(job.repo, job.branch);
+		const reviewed = job.reviewedSha;
+		if ((await this.actions.remoteSha(job.repo, job.branch)) !== reviewed) {
+			await this.actions.push(job.repo, job.branch, reviewed);
+			const now = await this.actions.remoteSha(job.repo, job.branch);
+			if (now !== reviewed) throw new Error(`remote ${job.branch} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
 		}
-		job.pushedSha = head.sha;
+		job.pushedSha = reviewed;
 		this.store.save(job);
 		if (!job.prUrl) {
 			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, `crew: ${job.task.slice(0, 60)}`, this.prBody(job)));

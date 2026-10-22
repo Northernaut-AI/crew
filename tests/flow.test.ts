@@ -42,6 +42,7 @@ class FakeActions implements Actions {
 	pushes = 0;
 	prsCreated = 0;
 	crashAfterPush = false;
+	moveDuringPush?: string;
 	async prepareBranch(_repo: string, branch: string) {
 		this.branch = branch;
 	}
@@ -61,9 +62,12 @@ class FakeActions implements Actions {
 	async remoteSha() {
 		return this.remote;
 	}
-	async push() {
+	pushedShas: string[] = [];
+	async push(_repo: string, _branch: string, sha: string) {
 		this.pushes++;
-		this.remote = this.sha;
+		this.pushedShas.push(sha);
+		this.remote = this.moveDuringPush ?? sha;
+		this.moveDuringPush = undefined;
 		if (this.crashAfterPush) {
 			this.crashAfterPush = false;
 			throw new Error("process killed after push");
@@ -197,6 +201,22 @@ describe("crew flow", () => {
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "done");
 		assert.equal(actions.pushes, 1);
+	});
+
+	test("pushes the exact reviewed commit and verifies the remote (review round 3)", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.approve((await crew.start("t", "/repo")).id);
+		const reviewed = job.reviewedSha;
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.deepEqual(actions.pushedShas, [reviewed]);
+		const b = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		let j2 = await b.crew.approve((await b.crew.start("t", "/repo")).id);
+		b.actions.moveDuringPush = "someone-elses-commit";
+		j2 = await b.crew.approve(j2.id);
+		assert.equal(j2.status, "failed");
+		assert.match(j2.note ?? "", /expected the reviewed/);
+		assert.equal(j2.prUrl, undefined, "no PR for an unverified push");
 	});
 
 	test("resetting the branch to an older commit is not new work (review round 2)", async () => {

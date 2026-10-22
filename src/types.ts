@@ -83,8 +83,8 @@ export interface Actions {
 	isAncestor(repo: string, older: string, newer: string): Promise<boolean>;
 	/** Commit the remote branch points at, or undefined if it does not exist. */
 	remoteSha(repo: string, branch: string): Promise<string | undefined>;
-	/** Push through git spush (the Sphinx check runs). */
-	push(repo: string, branch: string): Promise<void>;
+	/** Push exactly `sha` to the branch through git spush (the Sphinx check runs). */
+	push(repo: string, branch: string, sha: string): Promise<void>;
 	findPr(repo: string, branch: string): Promise<string | undefined>;
 	createPr(repo: string, branch: string, title: string, body: string): Promise<string>;
 }
