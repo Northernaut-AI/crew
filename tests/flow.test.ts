@@ -29,7 +29,7 @@ class FakeEngine implements Engine {
 			this.crashOn = undefined;
 			throw new Error("process killed");
 		}
-		if (req.role === "worker" && this.commits && this.actions) this.actions.sha = `sha${this.calls.length}`;
+		if (req.role === "worker" && this.commits && this.actions) this.actions.commit(`sha${this.calls.length}`);
 		return { text: this.replies[req.role]?.shift() ?? "", cost: 0.1 };
 	}
 }
@@ -45,8 +45,18 @@ class FakeActions implements Actions {
 	async prepareBranch(_repo: string, branch: string) {
 		this.branch = branch;
 	}
+	history = ["base"];
+	commit(sha: string) {
+		this.history.push(sha);
+		this.sha = sha;
+	}
 	async head() {
 		return { branch: this.branch, sha: this.sha };
+	}
+	async isAncestor(_repo: string, older: string, newer: string) {
+		const a = this.history.indexOf(older);
+		const b = this.history.indexOf(newer);
+		return a >= 0 && b >= 0 && a <= b;
 	}
 	async remoteSha() {
 		return this.remote;
@@ -172,6 +182,38 @@ describe("crew flow", () => {
 		assert.match(job.note ?? "", /left branch/);
 	});
 
+	test("a commit added after the review is never pushed; it goes back for review (review round 2)", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		let job = await crew.approve((await crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval");
+		actions.commit("sneaky");
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "needs_human");
+		assert.match(job.note ?? "", /moved since the review/);
+		assert.equal(actions.pushes, 0);
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", "re-reviewed the new commit");
+		assert.equal(job.reviewedSha, "sneaky");
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.equal(actions.pushes, 1);
+	});
+
+	test("resetting the branch to an older commit is not new work (review round 2)", async () => {
+		const { crew, engine, actions } = make({ planner: ["P"], worker: ["w"] });
+		engine.commits = false;
+		const job0 = await crew.start("t", "/repo");
+		actions.commit("later");
+		engine.runStep = async (req) => {
+			engine.calls.push(req);
+			if (req.role === "worker") actions.sha = "base";
+			return { text: "w", cost: 0 };
+		};
+		const job = await crew.approve(job0.id);
+		assert.equal(job.status, "needs_human");
+		assert.match(job.note ?? "", /no new commits/);
+	});
+
 	test("cost cap stops; approve is refused in the wrong state", async () => {
 		const a = make({ planner: ["P"] }, { ...DEFAULTS, costCapUsd: 0.05 });
 		let job = await a.crew.approve((await a.crew.start("t", "/repo")).id);
@@ -198,6 +240,7 @@ describe("engine and config guards (review round 1)", () => {
 		for (const bad of [
 			`${ok}\n{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"aborted"}}`,
 			`${ok}\n{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"x"}],"stopReason":"error","errorMessage":"quota"}}`,
+			'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"no stop reason"}]}}',
 			"",
 		]) {
 			assert.throws(() => parsePiJson(bad));

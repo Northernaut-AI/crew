@@ -42,6 +42,13 @@ export class GitActions implements Actions {
 		return { branch, sha };
 	}
 
+	async isAncestor(repo: string, older: string, newer: string): Promise<boolean> {
+		return run("git", ["merge-base", "--is-ancestor", older, newer], repo).then(
+			() => true,
+			() => false,
+		);
+	}
+
 	async remoteSha(repo: string, branch: string): Promise<string | undefined> {
 		const line = await run("git", ["ls-remote", "--heads", "origin", branch], repo);
 		return line.split(/\s+/)[0] || undefined;
@@ -53,7 +60,8 @@ export class GitActions implements Actions {
 	}
 
 	async findPr(repo: string, branch: string): Promise<string | undefined> {
-		const url = await run("gh", ["pr", "list", "--head", branch, "--state", "all", "--json", "url", "--jq", ".[0].url // empty"], repo);
+		// Only an open PR counts: a closed or merged one is not this job's PR.
+		const url = await run("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"], repo);
 		return url || undefined;
 	}
 

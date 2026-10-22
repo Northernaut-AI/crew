@@ -55,6 +55,7 @@ export class Crew {
 			// The human fixed something by hand: review that state again in a fresh round.
 			job.round += 1;
 			job.verdict = undefined;
+			job.reviewedSha = undefined;
 		}
 		job.status = to;
 		this.store.save(job);
@@ -88,7 +89,8 @@ export class Crew {
 						const step = await this.step(job, "worker", cfg, workerPrompt(job, this.lastOutput(job, "planner") ?? "", feedback));
 						const head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
-						if (step.headBefore && head.sha === step.headBefore) return this.stop(job, "needs_human", `worker made no new commits in round ${job.round}`);
+						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
+						if (!advanced) return this.stop(job, "needs_human", `worker made no new commits in round ${job.round}`);
 						job.status = "reviewing";
 						this.store.save(job);
 						break;
@@ -97,6 +99,7 @@ export class Crew {
 						const head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `expected branch ${job.branch} checked out for review, found ${head.branch}`);
 						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job));
+						job.reviewedSha = head.sha;
 						const verdict = parseVerdict(step.output ?? "");
 						job.verdict = verdict;
 						if (verdict === "APPROVE") return this.stop(job, "awaiting_push_approval");
@@ -109,6 +112,10 @@ export class Crew {
 						break;
 					}
 					case "pushing": {
+						const head = await this.actions.head(job.repo);
+						if (job.reviewedSha && head.sha !== job.reviewedSha) {
+							return this.stop(job, "needs_human", `branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}): approve to review again`);
+						}
 						await this.pushOnce(job);
 						return this.stop(job, "done");
 					}
@@ -126,8 +133,10 @@ export class Crew {
 	private async pushOnce(job: Job): Promise<void> {
 		const head = await this.actions.head(job.repo);
 		if (head.branch !== job.branch) throw new Error(`expected ${job.branch} checked out to push, found ${head.branch}`);
-		const reviewed = job.steps.filter((s) => s.role === "reviewer" && s.status === "done").at(-1);
-		if (!reviewed) throw new Error("no completed review; refusing to push");
+		if (!job.reviewedSha) throw new Error("no completed review; refusing to push");
+		if (head.sha !== job.reviewedSha) {
+			throw new Error(`branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}); run crew approve on the needs_human job to review again`);
+		}
 		const remote = await this.actions.remoteSha(job.repo, job.branch);
 		if (remote !== head.sha) {
 			await this.actions.push(job.repo, job.branch);

@@ -95,8 +95,8 @@ export function parsePiJson(stream: string): StepResult {
 		last = ev.message;
 	}
 	if (!last) throw new Error("pi produced no assistant message");
-	if (last.stopReason && last.stopReason !== "stop") {
-		throw new Error(`pi run did not finish cleanly (stopReason ${last.stopReason}${last.errorMessage ? `: ${last.errorMessage}` : ""})`);
+	if (last.stopReason !== "stop") {
+		throw new Error(`pi run did not finish cleanly (stopReason ${last.stopReason ?? "missing"}${last.errorMessage ? `: ${last.errorMessage}` : ""})`);
 	}
 	const text = textOf(last.content);
 	if (!text.trim()) throw new Error("pi's final message has no text");

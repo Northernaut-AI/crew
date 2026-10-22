@@ -47,6 +47,8 @@ export interface Job {
 	prUrl?: string;
 	/** Where to continue after a failure (set when status becomes "failed"). */
 	resumeFrom?: JobStatus;
+	/** Commit the last completed review looked at. Only this exact commit may be pushed. */
+	reviewedSha?: string;
 	/** Commit that was pushed (push is skipped on resume once set and still current). */
 	pushedSha?: string;
 }
@@ -77,6 +79,8 @@ export interface Actions {
 	prepareBranch(repo: string, branch: string): Promise<void>;
 	/** Checked-out branch and its head commit. */
 	head(repo: string): Promise<{ branch: string; sha: string }>;
+	/** True if `older` is an ancestor of `newer` (fast-forward history). */
+	isAncestor(repo: string, older: string, newer: string): Promise<boolean>;
 	/** Commit the remote branch points at, or undefined if it does not exist. */
 	remoteSha(repo: string, branch: string): Promise<string | undefined>;
 	/** Push through git spush (the Sphinx check runs). */
