@@ -42,6 +42,17 @@ export function applyEdit(root: string, edit: Edit): void {
 	writeFileSync(file, text.replace(find, edit.replace.replace(/\r\n/g, "\n")));
 }
 
+/**
+ * git can run repository-configured programs (external diff, textconv, fsmonitor, hooks).
+ * Checks force all of them off, so a git check stays read-only.
+ */
+export function safeGitArgs(args: string[]): string[] {
+	const [sub, ...rest] = args;
+	const off = ["-c", "diff.external=", "-c", "core.fsmonitor=false", "-c", `core.hooksPath=${NO_HOOKS || "/dev/null"}`, "-c", "core.pager=cat"];
+	const noHelpers = ["diff", "show", "log"].includes(sub) ? ["--no-ext-diff", "--no-textconv"] : [];
+	return [...off, sub, ...noHelpers, ...rest];
+}
+
 /** On Windows, `sh`/`bash` checks run with Git for Windows' bash (not on PATH outside Git Bash). */
 function resolveCommand(word: string): string {
 	if (process.platform === "win32" && (word === "sh" || word === "bash")) {
@@ -94,7 +105,7 @@ export class GitTrialEnv implements TrialEnv {
 		if (validateCheck(check.command)) return false;
 		const [cmd, ...args] = splitArgs(check.command);
 		try {
-			const r = await run(resolveCommand(cmd), args, cwd);
+			const r = await run(resolveCommand(cmd), cmd === "git" ? safeGitArgs(args) : args, cwd);
 			return r.code === 0;
 		} catch {
 			return false;

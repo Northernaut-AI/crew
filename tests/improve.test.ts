@@ -6,7 +6,7 @@ import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { validateCheck } from "../src/improve/checks.ts";
 import { editKind, parseCoach } from "../src/improve/coach.ts";
-import { applyEdit } from "../src/improve/env.ts";
+import { applyEdit, safeGitArgs } from "../src/improve/env.ts";
 import { Improver, knownBad, knownGood } from "../src/improve/index.ts";
 import { countMusts, judgeReviewerArm, judgeWorkerArm } from "../src/improve/score.ts";
 import type { Check, Edit, ReviewSample, Sample, TrialEnv } from "../src/improve/types.ts";
@@ -261,6 +261,31 @@ describe("edit application safety (review round 2)", () => {
 		applyEdit(root, writerEdit);
 		assert.match(readFileSync(join(root, "skills", "writer", "SKILL.md"), "utf8"), /runnable/);
 		rmSync(root, { recursive: true, force: true });
+	});
+});
+
+describe("review round 3", () => {
+	test("git checks disable external diff, textconv, fsmonitor, hooks and pager", () => {
+		const a = safeGitArgs(["diff", "--check"]);
+		for (const x of ["diff.external=", "core.fsmonitor=false", "--no-ext-diff", "--no-textconv", "core.pager=cat"]) assert.ok(a.includes(x), x);
+		assert.ok(a.some((x) => x.startsWith("core.hooksPath=")));
+		assert.equal(a[a.indexOf("diff") + 1], "--no-ext-diff");
+		assert.ok(!safeGitArgs(["status"]).includes("--no-ext-diff"), "status gets no diff-only flags");
+	});
+	test("an edit cannot win against a baseline whose runs all failed", () => {
+		const ok = (checksPassed: number): Sample => ({ n: 0, checksPassed, checksTotal: 2, verdict: "APPROVE", musts: 0, cost: 0.1 });
+		const failed: Sample = { n: 0, checksPassed: 0, checksTotal: 2, musts: 0, cost: 0.1, error: "pi exited 1" };
+		assert.equal(judgeWorkerArm({ samples: [ok(2), ok(2), ok(2)] }, { samples: [failed, failed, failed] }).wins, false);
+		const rv = (target: "bad" | "good", verdict?: string, error?: string): ReviewSample => ({ target, n: 0, verdict, cost: 0, error });
+		const edited = [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")];
+		assert.equal(judgeReviewerArm({ reviews: edited }, { reviews: [rv("bad", undefined, "x"), rv("bad", undefined, "x"), rv("good", undefined, "x"), rv("good", undefined, "x")] }).wins, false);
+	});
+	test("budget is checked before every step: the run stops as over_budget, never overspends by a whole arm", async () => {
+		const { engine, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		engine.runStep = async (req) => ({ text: req.role === "coach" ? engine.coachReply : "Verdict: APPROVE", cost: req.role === "coach" ? 0.1 : 1.2 });
+		const run = await improver.run(finishedJob().id, pi);
+		assert.equal(run.status, "over_budget");
+		assert.ok(run.costTotal <= run.costCap + 1.2, `spent ${run.costTotal}`);
 	});
 });
 

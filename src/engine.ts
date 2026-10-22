@@ -125,6 +125,10 @@ export class PiJsonCollector {
 	}
 
 	private line(raw: string): void {
+		if (raw.length > 5_000_000) {
+			if (raw.includes('"type":"message_end"')) this.tooLarge = true;
+			return;
+		}
 		const line = raw.trim();
 		if (line) this.tail = line.slice(-500);
 		if (!line.startsWith('{"type":"message_end"') && !line.includes('"type":"message_end"')) return;

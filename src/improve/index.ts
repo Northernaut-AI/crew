@@ -31,6 +31,8 @@ const REPLAY_JOBS = 2;
 const REPLAY_RUNS = 2;
 /** Estimated cost of a step that failed or timed out (its real cost is unknown); counted toward the cap. */
 export const FAILED_STEP_ESTIMATE_USD = 0.1;
+/** Reserved before each step: a step does not start unless this much budget is left. */
+export const STEP_RESERVE_USD = 0.25;
 
 interface Ctx {
 	run: ImproveRun;
@@ -121,6 +123,7 @@ export class Improver {
 			await this.env.commitEdits(piRepo, run.branch, winners.map((i) => parsed.edits[i]), this.commitMessage(run, job));
 			return this.finish(run, "proposed");
 		} catch (err) {
+			if (err instanceof BudgetExceeded) return this.finish(run, "over_budget", err.message);
 			return this.finish(run, "failed", err instanceof Error ? err.message : String(err));
 		}
 	}
@@ -171,6 +174,7 @@ export class Improver {
 			if (!s.verdict) throw new Error("judge gave no verdict (not scored)");
 			s.musts = countMusts(judge.text);
 		} catch (err) {
+			if (err instanceof BudgetExceeded) throw err;
 			s.error = err instanceof Error ? err.message : String(err);
 		}
 		await this.verify(ctx);
@@ -193,6 +197,7 @@ export class Improver {
 			r.verdict = parseVerdict(out.text);
 			if (!r.verdict) throw new Error("reviewer gave no verdict (not scored)");
 		} catch (err) {
+			if (err instanceof BudgetExceeded) throw err;
 			r.error = err instanceof Error ? err.message : String(err);
 		}
 		await this.verify(ctx);
@@ -259,6 +264,7 @@ export class Improver {
 	}
 
 	private async step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string) {
+		if (ctx.run.costTotal + STEP_RESERVE_USD > ctx.run.costCap) throw new BudgetExceeded(ctx.run);
 		try {
 			return await this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS });
 		} catch (err) {
@@ -312,6 +318,12 @@ export class Improver {
 			"",
 			`crew improve run ${run.id}, total $${run.costTotal.toFixed(2)}`,
 		].join("\n");
+	}
+}
+
+export class BudgetExceeded extends Error {
+	constructor(run: ImproveRun) {
+		super(`next step would exceed the cap: ${run.costTotal.toFixed(2)} spent + ${STEP_RESERVE_USD} reserve > ${run.costCap}`);
 	}
 }
 

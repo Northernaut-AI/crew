@@ -48,7 +48,19 @@ scored on catching the job's known-bad commit without flagging its known-good on
 by the checks first and then by one fixed judge (unchanged skills). An edit wins only if clearly better
 and never clearly worse, and it must not make up to 2 other past jobs worse. Winners land on a local
 branch in northernaut-pi (improve/<run>); nothing is pushed. Cost cap $5; trial steps stop after 10 min.
-Trials stay in ~/.crew/trials for inspection; runs are saved in ~/.crew/improve.
+Checks never execute repository code (file tests, grep, read-only git, sh -n only). Trials stay in
+~/.crew/trials for inspection; runs are saved in ~/.crew/improve.
+
+## Known limitation: steps are not sandboxed
+
+Crew steps (normal jobs and `crew improve` trials) run on your machine. Guards in place: the
+permission gate (Tier 2 paths, paths outside the project, destructive commands; outbound commands
+are blocked for crew roles), `--no-mcp`, git worktrees for trials, a real-repo fingerprint after
+every improve trial, and improve checks that never execute repository code.
+
+What these cannot stop: a test or script the worker runs can start programs that write anywhere or use
+the network. Until crew steps run in an isolated container (planned as its own phase), only run crew on
+code you trust, and not unattended on untrusted input.
 
 ## Tweak per project
 

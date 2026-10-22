@@ -47,6 +47,7 @@ export function judgeWorkerArm(arm: Pick<Arm, "samples">, base: Pick<Arm, "sampl
 	const fmt = (s: Stats) => `checks ${s.meanChecks.toFixed(1)}, approvals ${s.approvals}/${s.valid}, musts ${s.meanMusts.toFixed(1)}, errors ${s.errors}`;
 	const summary = `edit: ${fmt(a)} | baseline: ${fmt(b)}`;
 	const no = (reason: string) => ({ wins: false, why: `${reason}; ${summary}` });
+	if (b.valid < 2) return no("baseline has too few valid runs to compare against");
 	if (a.valid < 2 || a.valid < b.valid) return no("too few valid samples");
 	if (a.errors > b.errors) return no("more failed samples than baseline");
 	// not worse on any measure
@@ -80,6 +81,7 @@ export function judgeReviewerArm(arm: Pick<Arm, "reviews">, base: Pick<Arm, "rev
 	const a = reviewRates(arm.reviews);
 	const b = reviewRates(base.reviews);
 	const summary = `edit: caught ${a.caught}/${a.bad}, false alarms ${a.falseAlarms}/${a.good} | baseline: caught ${b.caught}/${b.bad}, false alarms ${b.falseAlarms}/${b.good}`;
+	if (b.bad < 2 || b.good < 2) return { wins: false, why: `baseline has too few valid reviews to compare against; ${summary}` };
 	if (a.bad < 2 || a.good < 2 || a.errors > b.errors) return { wins: false, why: `too few valid reviews; ${summary}` };
 	if (a.falseAlarms > b.falseAlarms) return { wins: false, why: `more false alarms on the good commit; ${summary}` };
 	if (a.caught >= b.caught + 2) return { wins: true, why: `catches the real problems clearly more often; ${summary}` };
