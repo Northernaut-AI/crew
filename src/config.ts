@@ -14,11 +14,24 @@ export interface CrewConfig {
 	branchPrefix: string;
 }
 
+/**
+ * Arc UI library tools (MCP server "arc" in ~/.pi/agent/mcp.json). All read-only:
+ * search, docs, Arc's rule files, and the text of an install command (never runs it).
+ * Listed by exact name so a tool the server adds later never reaches crew.
+ */
+export const ARC_TOOLS = [
+	"mcp__arc__search_components",
+	"mcp__arc__get_component",
+	"mcp__arc__list_components",
+	"mcp__arc__get_skill",
+	"mcp__arc__get_install_command",
+] as const;
+
 /** The most each role may ever have. `.crew.json` can only narrow these. */
 export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
-	planner: ["read", "grep", "find", "ls"],
-	worker: ["read", "grep", "find", "ls", "bash", "edit", "write"],
-	reviewer: ["read", "grep", "find", "ls", "bash"],
+	planner: ["read", "grep", "find", "ls", ...ARC_TOOLS],
+	worker: ["read", "grep", "find", "ls", "bash", "edit", "write", ...ARC_TOOLS],
+	reviewer: ["read", "grep", "find", "ls", "bash", ...ARC_TOOLS],
 	coach: ["read", "grep", "find", "ls"],
 };
 
