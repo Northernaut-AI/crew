@@ -91,12 +91,15 @@ export class GitActions implements Actions {
 	}
 
 	async removeWorktree(repo: string, dir: string): Promise<void> {
-		if (!existsSync(dir)) return;
 		// Deletes recursively, so only ever a folder directly inside crew's worktrees folder.
 		if (dirname(resolve(dir)) !== resolve(worktreesRoot())) throw new Error(`refusing to remove ${dir}: not a crew worktree`);
-		await run("git", ["worktree", "remove", "--force", dir], repo).catch(() => undefined);
-		// git leaves untracked folders behind on Windows (bun's node_modules links); rmSync removes links, never their targets.
-		rmSync(dir, { recursive: true, force: true });
+		if (existsSync(dir)) {
+			// A git failure surfaces as is: nothing is deleted after an unexplained refusal.
+			await run("git", ["worktree", "remove", "--force", dir], repo);
+			// git succeeded but leaves untracked folders on Windows (bun's node_modules links); rmSync removes links, never their targets.
+			rmSync(dir, { recursive: true, force: true });
+		}
+		// Also when the folder is already gone (crash after deleting it): drops stale worktree records.
 		await run("git", ["worktree", "prune"], repo);
 	}
 

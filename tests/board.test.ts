@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,10 +103,20 @@ describe("crew board", () => {
 		try {
 			await assert.rejects(new GitActions().removeWorktree(outside, outside), /not a crew worktree/);
 			assert.equal(existsSync(outside), true, "an outside folder survives");
+			const repo = join(home, "repo");
+			const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, stdio: "pipe" });
+			mkdirSync(repo);
+			git("init", "-q");
+			writeFileSync(join(repo, "a.txt"), "a");
+			git("add", "a.txt");
+			git("commit", "-q", "-m", "init");
 			const wt = join(home, "worktrees", "crew-jx");
-			mkdirSync(join(wt, "node_modules", "pkg"), { recursive: true });
-			await new GitActions().removeWorktree(home, wt).catch(() => undefined); // git prune fails outside a repo; the folder is gone first
-			assert.equal(existsSync(wt), false, "leftover folders are removed");
+			git("worktree", "add", "-q", wt);
+			mkdirSync(join(wt, "node_modules", "pkg"), { recursive: true }); // untracked leftovers
+			await new GitActions().removeWorktree(repo, wt);
+			assert.equal(existsSync(wt), false, "worktree and leftover folders are removed");
+			assert.doesNotMatch(git("worktree", "list").toString(), /crew-jx/);
+			await new GitActions().removeWorktree(repo, wt); // already gone: only prunes, no error
 		} finally {
 			if (before === undefined) delete process.env.CREW_HOME;
 			else process.env.CREW_HOME = before;
