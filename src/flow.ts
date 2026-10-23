@@ -157,7 +157,8 @@ export class Crew {
 		}
 		const reviewed = job.reviewedSha;
 		if ((await this.actions.remoteSha(job.repo, job.branch)) !== reviewed) {
-			await this.actions.push(job.repo, job.branch, reviewed);
+			// From the main checkout: worktrees share its commits, and Sphinx (in WSL) cannot follow a worktree's Windows gitdir path.
+			await this.actions.push(job.baseRepo ?? job.repo, job.branch, reviewed);
 			const now = await this.actions.remoteSha(job.repo, job.branch);
 			if (now !== reviewed) throw new Error(`remote ${job.branch} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
 		}

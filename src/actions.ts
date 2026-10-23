@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
 import type { Actions } from "./types.ts";
 
@@ -27,6 +27,9 @@ function run(cmd: string, args: string[], cwd: string, echo = false): Promise<st
 		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`${cmd} ${args.join(" ")} -> ${code}: ${err.trim() || out.trim()}`))));
 	});
 }
+
+/** Where job worktrees live: ~/.crew/worktrees (or $CREW_HOME/worktrees). */
+export const worktreesRoot = () => join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "worktrees");
 
 /**
  * `root/rel` as a real path, refusing symlinks and anything that resolves outside `root`
@@ -58,7 +61,7 @@ export class GitActions implements Actions {
 	async prepareWorktree(repo: string, branch: string): Promise<string> {
 		if (!/^[\w./-]+$/.test(branch)) throw new Error(`refusing worktree for branch ${branch}`);
 		const cfg = loadConfig(repo);
-		const dir = join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "worktrees", branch.replaceAll("/", "-"));
+		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
 		await run("git", ["fetch", "origin", "main"], repo);
 		try {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
@@ -80,7 +83,7 @@ export class GitActions implements Actions {
 			}
 		} catch (err) {
 			// Leave nothing half-made behind: the job is cancelled and a later pass starts fresh.
-			await run("git", ["worktree", "remove", "--force", dir], repo).catch(() => undefined);
+			await this.removeWorktree(repo, dir).catch(() => undefined);
 			await run("git", ["branch", "-D", branch], repo).catch(() => undefined);
 			throw err;
 		}
@@ -88,7 +91,13 @@ export class GitActions implements Actions {
 	}
 
 	async removeWorktree(repo: string, dir: string): Promise<void> {
-		if (existsSync(dir)) await run("git", ["worktree", "remove", "--force", dir], repo);
+		if (!existsSync(dir)) return;
+		// Deletes recursively, so only ever a folder directly inside crew's worktrees folder.
+		if (dirname(resolve(dir)) !== resolve(worktreesRoot())) throw new Error(`refusing to remove ${dir}: not a crew worktree`);
+		await run("git", ["worktree", "remove", "--force", dir], repo).catch(() => undefined);
+		// git leaves untracked folders behind on Windows (bun's node_modules links); rmSync removes links, never their targets.
+		rmSync(dir, { recursive: true, force: true });
+		await run("git", ["worktree", "prune"], repo);
 	}
 
 	async head(repo: string): Promise<{ branch: string; sha: string }> {

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { insideRoot } from "../src/actions.ts";
+import { GitActions, insideRoot } from "../src/actions.ts";
 import { type BoardIssue, type GhBoard, holdsSlot, issueTask, parallelSafe, pickIssues, readyIssues, runBoard } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
@@ -92,6 +92,26 @@ describe("crew board", () => {
 		if (linked) assert.throws(() => insideRoot(root, "link.env"), /symlink/);
 		rmSync(root, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
+	});
+
+	test("removeWorktree only ever deletes a folder directly inside the worktrees folder", async () => {
+		const home = mkdtempSync(join(tmpdir(), "crew-home-"));
+		const outside = mkdtempSync(join(tmpdir(), "crew-precious-"));
+		const before = process.env.CREW_HOME;
+		process.env.CREW_HOME = home;
+		try {
+			await assert.rejects(new GitActions().removeWorktree(outside, outside), /not a crew worktree/);
+			assert.equal(existsSync(outside), true, "an outside folder survives");
+			const wt = join(home, "worktrees", "crew-jx");
+			mkdirSync(join(wt, "node_modules", "pkg"), { recursive: true });
+			await new GitActions().removeWorktree(home, wt).catch(() => undefined); // git prune fails outside a repo; the folder is gone first
+			assert.equal(existsSync(wt), false, "leftover folders are removed");
+		} finally {
+			if (before === undefined) delete process.env.CREW_HOME;
+			else process.env.CREW_HOME = before;
+			rmSync(home, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
 	});
 
 	test("task text carries the issue, and the shared-database warning only when jobs overlap", () => {
