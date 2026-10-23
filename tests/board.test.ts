@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { insideRoot } from "../src/actions.ts";
+import { GitActions, insideRoot } from "../src/actions.ts";
 import { type BoardIssue, type GhBoard, holdsSlot, issueTask, parallelSafe, pickIssues, readyIssues, runBoard } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
@@ -92,6 +93,36 @@ describe("crew board", () => {
 		if (linked) assert.throws(() => insideRoot(root, "link.env"), /symlink/);
 		rmSync(root, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
+	});
+
+	test("removeWorktree only ever deletes a folder directly inside the worktrees folder", async () => {
+		const home = mkdtempSync(join(tmpdir(), "crew-home-"));
+		const outside = mkdtempSync(join(tmpdir(), "crew-precious-"));
+		const before = process.env.CREW_HOME;
+		process.env.CREW_HOME = home;
+		try {
+			await assert.rejects(new GitActions().removeWorktree(outside, outside), /not a crew worktree/);
+			assert.equal(existsSync(outside), true, "an outside folder survives");
+			const repo = join(home, "repo");
+			const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, stdio: "pipe" });
+			mkdirSync(repo);
+			git("init", "-q");
+			writeFileSync(join(repo, "a.txt"), "a");
+			git("add", "a.txt");
+			git("commit", "-q", "-m", "init");
+			const wt = join(home, "worktrees", "crew-jx");
+			git("worktree", "add", "-q", wt);
+			mkdirSync(join(wt, "node_modules", "pkg"), { recursive: true }); // untracked leftovers
+			await new GitActions().removeWorktree(repo, wt);
+			assert.equal(existsSync(wt), false, "worktree and leftover folders are removed");
+			assert.doesNotMatch(git("worktree", "list").toString(), /crew-jx/);
+			await new GitActions().removeWorktree(repo, wt); // already gone: only prunes, no error
+		} finally {
+			if (before === undefined) delete process.env.CREW_HOME;
+			else process.env.CREW_HOME = before;
+			rmSync(home, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
 	});
 
 	test("task text carries the issue, and the shared-database warning only when jobs overlap", () => {

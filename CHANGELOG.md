@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.1] - 2026-10-23
+### Fixed
+- Worktree jobs push from the main checkout: Sphinx runs in WSL and cannot follow a worktree's Windows gitdir path (first real board push failed on this).
+- Removing a worktree also deletes the folders git leaves behind on Windows (bun's node_modules links), then prunes; it refuses any folder not directly inside `~/.crew/worktrees`.
+
 ## [0.3.0] - 2026-10-22
 ### Added
 - `crew board`: starts crew jobs for ready GitHub issues (all "blocked by" issues closed), `priority:high` first, then milestone and number; parallel-safe issues share up to `--max` slots, Tier 2 and other issues run alone; `--dry-run`.

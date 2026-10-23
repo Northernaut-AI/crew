@@ -70,7 +70,9 @@ class FakeActions implements Actions {
 		return this.remote;
 	}
 	pushedShas: string[] = [];
-	async push(_repo: string, _branch: string, sha: string) {
+	pushedFrom: string[] = [];
+	async push(repo: string, _branch: string, sha: string) {
+		this.pushedFrom.push(repo);
 		this.pushes++;
 		this.pushedShas.push(sha);
 		this.remote = this.moveDuringPush ?? sha;
@@ -319,6 +321,7 @@ describe("engine and config guards (review round 1)", () => {
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "done");
 		assert.match(actions.prBody, /^Closes #3$/m);
+		assert.deepEqual(actions.pushedFrom, ["/repo"], "pushed from the main checkout (Sphinx in WSL cannot read a worktree's Windows gitdir)");
 	});
 	test("worktree setup failure cancels the job (never falls back to your checkout)", async () => {
 		const { crew, engine, actions } = make({ planner: ["PLAN"] });
