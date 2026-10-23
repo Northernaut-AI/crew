@@ -41,12 +41,12 @@ export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 
 export const DEFAULTS: CrewConfig = {
 	models: {
-		planner: "github-copilot/claude-opus-5.5",
-		worker: "github-copilot/claude-sonnet-5.5",
+		planner: "anthropic/claude-opus-5-5",
+		worker: "anthropic/claude-sonnet-5-5",
 		// Always a different vendor from the worker.
-		reviewer: "github-copilot/gpt-6-sol",
+		reviewer: "openai/gpt-6-sol",
 		// Learns from finished jobs (crew improve). Read-only.
-		coach: "github-copilot/claude-opus-5.5",
+		coach: "anthropic/claude-opus-5-5",
 	},
 	tools: {
 		planner: [...ALLOWED_TOOLS.planner],
