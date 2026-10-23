@@ -37,10 +37,11 @@ export class Crew {
 			id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
 			steps: [], costTotal: 0, costCap: cfg.costCapUsd, createdAt: now, updatedAt: now,
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
+			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
+			...(opts.worktree ? { baseRepo: repo } : {}),
 		};
 		this.store.save(job);
 		if (opts.worktree) {
-			job.baseRepo = repo;
 			try {
 				job.repo = await this.actions.prepareWorktree(repo, job.branch);
 			} catch (err) {
@@ -88,6 +89,9 @@ export class Crew {
 	}
 
 	private async advance(job: Job): Promise<Job> {
+		if (job.baseRepo !== undefined && job.repo === job.baseRepo) {
+			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
+		}
 		const cfg = this.configFor(job.repo);
 		try {
 			while (true) {

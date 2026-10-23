@@ -60,8 +60,9 @@ export class GitActions implements Actions {
 		const cfg = loadConfig(repo);
 		const dir = join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "worktrees", branch.replaceAll("/", "-"));
 		await run("git", ["fetch", "origin", "main"], repo);
-		await run("git", ["worktree", "add", "-b", branch, dir, "origin/main"], repo);
 		try {
+			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
+			await run("git", ["worktree", "add", "-b", branch, dir, "origin/main"], repo);
 			for (const f of cfg.worktreeCopy) {
 				if (!existsSync(join(repo, f))) continue;
 				const src = insideRoot(repo, f);

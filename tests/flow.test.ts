@@ -328,6 +328,16 @@ describe("engine and config guards (review round 1)", () => {
 		assert.match(job.note ?? "", /worktree setup failed/);
 		assert.equal(engine.calls.length, 0);
 	});
+	test("crash during worktree setup: resume refuses to run in your checkout", async () => {
+		const { crew, engine } = make({ planner: ["PLAN"] });
+		const store = new Store(home);
+		const now = new Date().toISOString();
+		store.save({ id: "jcrash", task: "#5 x", repo: "/repo", baseRepo: "/repo", branch: "crew/jcrash", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: now, updatedAt: now, issue: 5 });
+		const job = await crew.resume("jcrash");
+		assert.equal(job.status, "cancelled");
+		assert.match(job.note ?? "", /refusing to run in your checkout/);
+		assert.equal(engine.calls.length, 0);
+	});
 	test("parseVerdict and vendor", () => {
 		assert.equal(parseVerdict("x\nVerdict: APPROVE\n"), "APPROVE");
 		assert.equal(parseVerdict("**Verdict:** REQUEST CHANGES"), "REQUEST CHANGES");

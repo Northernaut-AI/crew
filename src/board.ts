@@ -96,7 +96,7 @@ export class GhBoard {
 		);
 	}
 
-	/** Moves the issue's card to the given Status option on every project it is on. Best effort. */
+	/** Moves the issue's card to the given Status option on the (first 10) projects it is on. Best effort. */
 	async setStatus(repo: string, issueUrl: string, status: string): Promise<void> {
 		const q = `query($url: URI!) { resource(url: $url) { ... on Issue { projectItems(first: 10) { nodes { id project { id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } } } } }`;
 		const data = JSON.parse(await gh(["api", "graphql", "-f", `query=${q}`, "-F", `url=${issueUrl}`], repo));
