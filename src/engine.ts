@@ -1,6 +1,19 @@
 import { spawn } from "node:child_process";
-import { SAFE_ARG, SAFE_PATH } from "./config.ts";
+import { ARC_TOOLS, SAFE_ARG, SAFE_PATH } from "./config.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
+
+/**
+ * Pi's arguments for one crew step. Crew steps get only the listed tools.
+ * MCP stays off (--no-mcp) unless the list names Arc tools; then Pi keeps only the
+ * MCP tools named exactly in --tools, so no other server or tool can appear.
+ * Any other MCP name is refused.
+ */
+export function piArgs(sessionId: string, model: string, tools: readonly string[]): string[] {
+	const mcp = tools.filter((t) => t.startsWith("mcp__"));
+	const unknown = mcp.filter((t) => !(ARC_TOOLS as readonly string[]).includes(t));
+	if (unknown.length) throw new Error(`Refusing MCP tools not on the Arc allowlist: ${unknown.join(", ")}`);
+	return ["--mode", "json", "--session-id", sessionId, "--model", model, "--tools", tools.join(","), ...(mcp.length ? [] : ["--no-mcp"]), "--print"];
+}
 
 /**
  * Runs one role step as a Pi process. Pi brings the user's logins, skills, house rules,
@@ -23,8 +36,12 @@ export class PiEngine implements Engine {
 	}
 
 	runStep(req: StepRequest): Promise<StepResult> {
-		// --no-mcp: crew steps get only the listed tools; MCP servers could otherwise add more.
-		const args = ["--mode", "json", "--session-id", req.sessionId, "--model", req.model, "--tools", req.tools.join(","), "--no-mcp", "--print"];
+		let args: string[];
+		try {
+			args = piArgs(req.sessionId, req.model, req.tools);
+		} catch (e) {
+			return Promise.reject(e);
+		}
 		const bad = args.find((a) => !SAFE_ARG.test(a.replace(/,/g, "")));
 		if (bad) return Promise.reject(new Error(`Refusing unsafe argument for pi: ${bad}`));
 		if (req.skillsDir) {
