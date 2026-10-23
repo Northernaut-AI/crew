@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { loadConfig } from "./config.ts";
 import type { Actions } from "./types.ts";
 
 /**
@@ -27,6 +28,23 @@ function run(cmd: string, args: string[], cwd: string, echo = false): Promise<st
 	});
 }
 
+/**
+ * `root/rel` as a real path, refusing symlinks and anything that resolves outside `root`
+ * (a link in the checkout must not copy a file from elsewhere, nor a link in the worktree redirect the write).
+ * With `mayNotExist`, a missing file is fine but its folder is still checked.
+ */
+export function insideRoot(root: string, rel: string, mayNotExist = false): string {
+	const realRoot = realpathSync(root);
+	const target = join(root, rel);
+	const exists = existsSync(target);
+	if (exists && lstatSync(target).isSymbolicLink()) throw new Error(`worktreeCopy: ${rel} is a symlink`);
+	if (!exists && !mayNotExist) throw new Error(`worktreeCopy: ${rel} not found`);
+	const real = exists ? realpathSync(target) : join(realpathSync(dirname(target)), basename(target));
+	const r = relative(realRoot, real);
+	if (r === ".." || r.startsWith(`..${sep}`) || isAbsolute(r)) throw new Error(`worktreeCopy: ${rel} resolves outside ${root}`);
+	return real;
+}
+
 /** Real git and GitHub actions. Pushing goes through `git spush`, so the Sphinx check runs. */
 export class GitActions implements Actions {
 	async prepareBranch(repo: string, branch: string): Promise<void> {
@@ -35,6 +53,42 @@ export class GitActions implements Actions {
 		await run("git", ["switch", "main"], repo);
 		await run("git", ["pull", "--ff-only"], repo).catch(() => undefined);
 		await run("git", ["switch", "-c", branch], repo);
+	}
+
+	async prepareWorktree(repo: string, branch: string): Promise<string> {
+		if (!/^[\w./-]+$/.test(branch)) throw new Error(`refusing worktree for branch ${branch}`);
+		const cfg = loadConfig(repo);
+		const dir = join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "worktrees", branch.replaceAll("/", "-"));
+		await run("git", ["fetch", "origin", "main"], repo);
+		try {
+			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
+			await run("git", ["worktree", "add", "-b", branch, dir, "origin/main"], repo);
+			for (const f of cfg.worktreeCopy) {
+				if (!existsSync(join(repo, f))) continue;
+				// Git-ignored and untracked only: a copied tracked file could carry local edits into a commit and the PR.
+				const ignored = await run("git", ["check-ignore", "-q", "--", f], repo).then(() => true, () => false);
+				const tracked = await run("git", ["ls-files", "--error-unmatch", "--", f], dir).then(() => true, () => false);
+				if (!ignored || tracked) throw new Error(`worktreeCopy: ${f} must be git-ignored and untracked`);
+				const src = insideRoot(repo, f);
+				mkdirSync(dirname(join(dir, f)), { recursive: true });
+				copyFileSync(src, insideRoot(dir, f, true));
+			}
+			if (cfg.worktreeSetup.length) {
+				// No shell; on Windows cmd.exe is needed for npm-style .cmd shims (bun.cmd). Arguments are SAFE_ARG-checked.
+				const [cmd, ...args] = process.platform === "win32" ? ["cmd.exe", "/d", "/c", ...cfg.worktreeSetup] : cfg.worktreeSetup;
+				await run(cmd, args, dir);
+			}
+		} catch (err) {
+			// Leave nothing half-made behind: the job is cancelled and a later pass starts fresh.
+			await run("git", ["worktree", "remove", "--force", dir], repo).catch(() => undefined);
+			await run("git", ["branch", "-D", branch], repo).catch(() => undefined);
+			throw err;
+		}
+		return dir;
+	}
+
+	async removeWorktree(repo: string, dir: string): Promise<void> {
+		if (existsSync(dir)) await run("git", ["worktree", "remove", "--force", dir], repo);
 	}
 
 	async head(repo: string): Promise<{ branch: string; sha: string }> {

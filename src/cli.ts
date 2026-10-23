@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { GitActions } from "./actions.ts";
+import { GhBoard, runBoard } from "./board.ts";
 import { PiEngine } from "./engine.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
@@ -16,7 +17,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew reject <job> ["reason"]        cancel a job
   crew resume [<job>]                 continue a job after a crash or restart (default: all unfinished)
   crew log <job> [planner|worker|reviewer]   show step outputs
-  crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch`;
+  crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
+  crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree`;
 
 const NEXT: Partial<Record<Job["status"], string>> = {
 	awaiting_plan_approval: "read the plan (crew log <job> planner), then: crew approve <job>",
@@ -89,6 +91,22 @@ async function main(argv: string[]) {
 			run.arms.forEach((a) => console.log(`  ${a.label}: ${a.why}${a.edit !== undefined && run.winners.includes(a.edit) ? "  <- wins" : ""}`));
 			run.replay.forEach((r) => console.log(`  replay ${r.jobId} edit ${r.edit + 1}: baseline ${r.baseline ?? "-"}, with edit ${r.withEdit ?? "-"}${r.worse ? " (worse: dropped)" : ""}`));
 			if (run.branch) console.log(`  next: review the commit on ${run.branch} in ${piRepo}, then from that folder: git spush -u origin ${run.branch} && gh pr create --fill`);
+			return;
+		}
+		case "board": {
+			const repoIdx = rest.indexOf("--repo");
+			const maxIdx = rest.indexOf("--max");
+			const repo = resolve(repoIdx >= 0 ? rest[repoIdx + 1] : process.cwd());
+			const max = maxIdx >= 0 ? Number(rest[maxIdx + 1]) : 2;
+			if (!(Number.isInteger(max) && max >= 1 && max <= 4)) throw new Error("--max must be 1-4");
+			const dryRun = rest.includes("--dry-run");
+			const r = await runBoard(crew, store, new GitActions(), new GhBoard(), repo, max, dryRun);
+			console.log(`${repo}: ${r.ready} ready, ${r.active.length} active, ${r.waiting} waiting (blocked or PR open); max ${max} at once`);
+			r.active.forEach((j) => console.log(`  active #${j.issue}: ${j.id} ${j.status}`));
+			if (dryRun) r.picks.forEach((i) => console.log(`  would start #${i.number} ${i.title}`));
+			if (!r.picks.length) console.log("  nothing to start now");
+			r.started.forEach((j) => console.log(summary(j)));
+			r.warnings.forEach((w) => console.log(`  warning: ${w}`));
 			return;
 		}
 		default:

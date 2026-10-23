@@ -53,6 +53,10 @@ export interface Job {
 	reviewedSha?: string;
 	/** Commit that was pushed (push is skipped on resume once set and still current). */
 	pushedSha?: string;
+	/** GitHub issue this job works on (crew board). The PR closes it. */
+	issue?: number;
+	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
+	baseRepo?: string;
 }
 
 export interface StepRequest {
@@ -83,6 +87,10 @@ export interface Engine {
 /** Side effects outside the model: git and GitHub. Swappable in tests. */
 export interface Actions {
 	prepareBranch(repo: string, branch: string): Promise<void>;
+	/** New worktree with `branch` from origin/main, set up per .crew.json; returns its path. Your checkout is untouched. */
+	prepareWorktree(repo: string, branch: string): Promise<string>;
+	/** Removes a job's worktree (only after its branch is pushed). */
+	removeWorktree(repo: string, dir: string): Promise<void>;
 	/** Checked-out branch and its head commit. */
 	head(repo: string): Promise<{ branch: string; sha: string }>;
 	/** True if `older` is an ancestor of `newer` (fast-forward history). */

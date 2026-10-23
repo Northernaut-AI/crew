@@ -12,6 +12,10 @@ export interface CrewConfig {
 	maxReviewRounds: number;
 	costCapUsd: number;
 	branchPrefix: string;
+	/** crew board: git-ignored files copied from your checkout into each job worktree (e.g. ".env.test"). */
+	worktreeCopy: string[];
+	/** crew board: command run in each new worktree, as argv without a shell (e.g. ["bun", "install", "--frozen-lockfile"]). */
+	worktreeSetup: string[];
 }
 
 /**
@@ -54,6 +58,8 @@ export const DEFAULTS: CrewConfig = {
 	maxReviewRounds: 3,
 	costCapUsd: 5,
 	branchPrefix: "crew/",
+	worktreeCopy: [],
+	worktreeSetup: [],
 };
 
 /** Values passed to Pi on the command line: letters, digits and . _ - / : only. */
@@ -73,6 +79,12 @@ export function validateConfig(cfg: CrewConfig): CrewConfig {
 	if (!SAFE_ARG.test(cfg.branchPrefix) || !cfg.branchPrefix.endsWith("/")) throw new Error(".crew.json: branchPrefix must look like 'crew/'");
 	if (!(cfg.maxReviewRounds >= 1 && cfg.maxReviewRounds <= 5)) throw new Error(".crew.json: maxReviewRounds must be 1-5");
 	if (!(cfg.costCapUsd > 0 && cfg.costCapUsd <= 50)) throw new Error(".crew.json: costCapUsd must be between 0 and 50");
+	for (const f of cfg.worktreeCopy) {
+		// Relative paths inside the repo only: copied files must never come from or land outside it.
+		if (!SAFE_ARG.test(f) || f.startsWith("/") || /^[A-Za-z]:/.test(f) || f.split("/").includes("..")) throw new Error(`.crew.json: worktreeCopy entry not allowed: ${f}`);
+	}
+	// Run without a shell (cmd.exe /c on Windows), so no metacharacters may reach it.
+	if (cfg.worktreeSetup.some((a) => !SAFE_ARG.test(a))) throw new Error(`.crew.json: worktreeSetup may only use letters, digits and . _ - / :`);
 	return cfg;
 }
 

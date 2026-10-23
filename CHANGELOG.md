@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0] - 2026-10-22
+### Added
+- `crew board`: starts crew jobs for ready GitHub issues (all "blocked by" issues closed), `priority:high` first, then milestone and number; parallel-safe issues share up to `--max` slots, Tier 2 and other issues run alone; `--dry-run`.
+- Jobs can run in their own git worktree (`~/.crew/worktrees/`), set up from `.crew.json` `worktreeCopy` and `worktreeSetup`; removed once pushed.
+- Jobs record their issue; the PR body says `Closes #<issue>`; the project card moves to "In Progress" on start.
+### Security
+- `worktreeCopy` accepts only relative paths inside the repo; `worktreeSetup` runs without a shell and only with SAFE_ARG arguments.
+- A failed worktree setup removes the half-made worktree and branch and cancels the job, so a resume can never fall back to running in your checkout.
+- `worktreeCopy` refuses symlinks, anything resolving outside the checkout or the worktree, and any file that is tracked or not git-ignored.
+- Worktrees of done and cancelled jobs are removed on the next pass.
+- One board pass at a time (`~/.crew/board.lock`); issues and blockers are read across all pages.
+
 ## [0.2.0] - 2026-10-22
 ### Added
 - Phase 5: `crew improve`: coach, objective checks, 3-run arms per edit, fixed judge, reviewer-edit scoring on known-bad/good commits, replay on other jobs, local branch only.

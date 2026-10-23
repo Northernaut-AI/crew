@@ -63,10 +63,38 @@ What these cannot stop: a test or script the worker runs can start programs that
 the network. Until crew steps run in an isolated container (planned as its own phase), only run crew on
 code you trust, and not unattended on untrusted input.
 
+## Work a GitHub board: crew board
+
+    crew board --repo ~/dev/<repo> --dry-run    # what would start now
+    crew board --repo ~/dev/<repo> [--max 2]    # start it; run again whenever a job finishes or a PR merges
+
+Each pass reads the repo's open issues and their GitHub "blocked by" links, and starts a normal crew job
+(plan, your approval, work, review, your approval, Sphinx, PR) for every issue that is ready:
+- **Ready:** every blocker is closed and no job has the issue yet. Order: label `priority:high` first,
+  then milestone (lowest number first), then issue number.
+- **Parallel or serial:** an issue labelled `parallel-safe` and not `risk:tier2` may run beside other
+  parallel-safe jobs, up to `--max` (1-4, default 2). Anything else runs alone, and a serial issue at the
+  front of the queue waits rather than let later issues jump ahead.
+- **Own worktree per job** in `~/.crew/worktrees/`, from `origin/main`: your checkout is never touched.
+  `.crew.json` `worktreeCopy` lists git-ignored files to copy in (e.g. `.env.test`) and `worktreeSetup` a
+  command to run there (e.g. `["bun", "install", "--frozen-lockfile"]`). Its worktree is removed on a later
+  pass once the job is done or cancelled.
+- The PR says `Closes #<issue>`; the card moves to "In Progress" on start and to "Done" when the PR merges
+  (GitHub's default project workflow).
+- A slot is held until the job's PR is open or the job is cancelled. Cancelling frees the issue. If you
+  close a PR without merging, run `crew reject <job>` so the issue can be picked again.
+- `worktreeCopy` files must be git-ignored and untracked, so local edits can never reach a commit.
+  Worktrees of done and cancelled jobs are removed on the next pass.
+
+Limit: all worktrees share one local database. Parallel-safe jobs (when `--max` is above 1) are told from
+the start not to reset the database or run the full DB suite; serial (Tier 2) issues, which include every
+migration, never overlap. One board pass runs at a time (`~/.crew/board.lock`). A worktree whose setup fails
+is removed and the job cancelled, which frees the issue.
+
 ## Tweak per project
 
 Optional `.crew.json` in the project root, same keys as `src/config.ts` (`models`, `tools`,
-`maxReviewRounds`, `costCapUsd`, `branchPrefix`). Guards: the reviewer must use a different vendor
+`maxReviewRounds`, `costCapUsd`, `branchPrefix`, `worktreeCopy`, `worktreeSetup`). Guards: the reviewer must use a different vendor
 from the worker, and the planner stays read-only. The project's `AGENTS.md`, `risk-map.yml` and
 `product-pack.yml` are read by the agents at run time.
 
