@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Crew } from "./flow.ts";
 import type { Store } from "./store.ts";
 import type { Actions, Job } from "./types.ts";
@@ -80,10 +81,12 @@ function gh(args: string[], cwd: string): Promise<string> {
 /** GitHub side of the board: open issues with their blockers, and the Project "Status" field. */
 export class GhBoard {
 	async issues(repo: string): Promise<BoardIssue[]> {
-		const raw = JSON.parse(await gh(["api", "repos/{owner}/{repo}/issues?state=open&per_page=100"], repo)) as any[];
+		// Every page: a missed issue, or a missed blocker that makes an issue look ready, would break the board.
+		const all = async (path: string) => (JSON.parse(await gh(["api", "--paginate", "--slurp", path], repo)) as any[][]).flat();
+		const raw = await all("repos/{owner}/{repo}/issues?state=open&per_page=100");
 		return Promise.all(
 			raw.filter((i) => !i.pull_request).map(async (i) => {
-				const deps = JSON.parse(await gh(["api", `repos/{owner}/{repo}/issues/${i.number}/dependencies/blocked_by`], repo)) as any[];
+				const deps = await all(`repos/{owner}/{repo}/issues/${i.number}/dependencies/blocked_by?per_page=100`);
 				return {
 					number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
 					labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number,
@@ -122,6 +125,22 @@ export interface BoardResult {
  * worktrees (each stops at plan approval as usual). With `dryRun`, only reports what it would start.
  */
 export async function runBoard(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun = false): Promise<BoardResult> {
+	if (dryRun) return boardPass(crew, store, actions, github, repo, max, true);
+	// One pass at a time: two passes could otherwise both claim an issue or start two serial jobs together.
+	const lock = join(dirname(store.dir), "board.lock");
+	try {
+		closeSync(openSync(lock, "wx"));
+	} catch {
+		throw new Error(`another crew board pass is running (or crashed): if none is, delete ${lock}`);
+	}
+	try {
+		return await boardPass(crew, store, actions, github, repo, max, false);
+	} finally {
+		rmSync(lock, { force: true });
+	}
+}
+
+async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun: boolean): Promise<BoardResult> {
 	const warnings: string[] = [];
 	const jobs = store.list().filter((j) => (j.baseRepo ?? j.repo) === repo);
 	if (!dryRun) {
@@ -137,11 +156,15 @@ export async function runBoard(crew: Crew, store: Store, actions: Actions, githu
 	const picks = pickIssues(ready, activeLabels, max);
 	const result: BoardResult = { ready: ready.length, waiting: issues.length - ready.length - active.length, active, started: [], picks, warnings };
 	if (dryRun || picks.length === 0) return result;
-	const sharedDb = active.length + picks.length > 1;
+	const setStatus = (issue: BoardIssue, s: string) =>
+		github.setStatus(repo, issue.url, s).catch((e) => warnings.push(`#${issue.number}: board status not set to ${s} (${e.message})`));
 	result.started = await Promise.all(
 		picks.map(async (issue) => {
-			await github.setStatus(repo, issue.url, "In Progress").catch((e) => warnings.push(`#${issue.number}: board status not updated (${e.message})`));
-			return crew.start(issueTask(issue, sharedDb), repo, { issue: issue.number, worktree: true });
+			await setStatus(issue, "In Progress");
+			// A parallel-safe job may get a neighbour later, so it is told about the shared database from the start.
+			const job = await crew.start(issueTask(issue, parallelSafe(issue) && max > 1), repo, { issue: issue.number, worktree: true });
+			if (job.status === "cancelled") await setStatus(issue, "Todo");
+			return job;
 		}),
 	);
 	return result;

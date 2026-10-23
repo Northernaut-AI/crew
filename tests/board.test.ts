@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, test } from "node:test";
-import { type BoardIssue, holdsSlot, issueTask, parallelSafe, pickIssues, readyIssues } from "../src/board.ts";
-import type { Job } from "../src/types.ts";
+import { insideRoot } from "../src/actions.ts";
+import { type BoardIssue, type GhBoard, holdsSlot, issueTask, parallelSafe, pickIssues, readyIssues, runBoard } from "../src/board.ts";
+import type { Crew } from "../src/flow.ts";
+import { Store } from "../src/store.ts";
+import type { Actions, Job } from "../src/types.ts";
 
 const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({
 	number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`,
@@ -55,6 +61,37 @@ describe("crew board", () => {
 		assert.deepEqual(pickIssues([serial(1), issue(2)], [issue(9)], 2), [], "waits for active jobs; later ones do not jump ahead");
 		assert.deepEqual(pickIssues([issue(1), serial(2), issue(3)], [], 3).map((i) => i.number), [1], "stops at the serial one");
 		assert.deepEqual(pickIssues([issue(1)], [serial(9)], 2), [], "nothing starts beside an active serial job");
+	});
+
+	test("only one board pass at a time (lock), and it is released afterwards", async () => {
+		const home = mkdtempSync(join(tmpdir(), "crew-board-"));
+		const store = new Store(home);
+		const github = { issues: async () => [], setStatus: async () => {} } as unknown as GhBoard;
+		writeFileSync(join(home, "board.lock"), "");
+		await assert.rejects(runBoard({} as Crew, store, {} as Actions, github, "/repo", 2), /another crew board pass/);
+		rmSync(join(home, "board.lock"));
+		const r = await runBoard({} as Crew, store, {} as Actions, github, "/repo", 2);
+		assert.equal(r.started.length, 0);
+		assert.equal(existsSync(join(home, "board.lock")), false);
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	test("worktreeCopy refuses symlinks and paths that resolve outside the root", () => {
+		const root = mkdtempSync(join(tmpdir(), "crew-root-"));
+		const outside = mkdtempSync(join(tmpdir(), "crew-out-"));
+		writeFileSync(join(root, ".env.test"), "x");
+		writeFileSync(join(outside, "secret"), "s");
+		assert.equal(insideRoot(root, ".env.test"), realpathSync(join(root, ".env.test")));
+		assert.ok(insideRoot(root, "new.env", true).endsWith("new.env"), "a missing destination is fine");
+		let linked = true;
+		try {
+			symlinkSync(join(outside, "secret"), join(root, "link.env"), "file");
+		} catch {
+			linked = false; // Windows without symlink rights
+		}
+		if (linked) assert.throws(() => insideRoot(root, "link.env"), /symlink/);
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
 	});
 
 	test("task text carries the issue, and the shared-database warning only when jobs overlap", () => {

@@ -83,8 +83,10 @@ Each pass reads the repo's open issues and their GitHub "blocked by" links, and 
   (GitHub's default project workflow).
 - A slot is held until the job's PR is open or the job is cancelled. Cancelling frees the issue.
 
-Limit: all worktrees share one local database. When two jobs overlap, both are told not to reset the
-database or run the full DB suite; serial (Tier 2) issues, which include every migration, never overlap.
+Limit: all worktrees share one local database. Parallel-safe jobs (when `--max` is above 1) are told from
+the start not to reset the database or run the full DB suite; serial (Tier 2) issues, which include every
+migration, never overlap. One board pass runs at a time (`~/.crew/board.lock`). A worktree whose setup fails
+is removed and the job cancelled, which frees the issue.
 
 ## Tweak per project
 

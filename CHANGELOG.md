@@ -7,7 +7,9 @@
 - Jobs record their issue; the PR body says `Closes #<issue>`; the project card moves to "In Progress" on start.
 ### Security
 - `worktreeCopy` accepts only relative paths inside the repo; `worktreeSetup` runs without a shell and only with SAFE_ARG arguments.
-- A failed worktree setup cancels the job, so a resume can never fall back to running in your checkout.
+- A failed worktree setup removes the half-made worktree and branch and cancels the job, so a resume can never fall back to running in your checkout.
+- `worktreeCopy` refuses symlinks and anything resolving outside the checkout or the worktree.
+- One board pass at a time (`~/.crew/board.lock`); issues and blockers are read across all pages.
 
 ## [0.2.0] - 2026-10-22
 ### Added
