@@ -28,16 +28,29 @@ export class Crew {
 		this.configFor = configFor;
 	}
 
-	async start(task: string, repo: string): Promise<Job> {
+	/** `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout. */
+	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean } = {}): Promise<Job> {
 		const cfg = this.configFor(repo);
 		const id = newJobId();
 		const now = new Date().toISOString();
 		const job: Job = {
 			id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
 			steps: [], costTotal: 0, costCap: cfg.costCapUsd, createdAt: now, updatedAt: now,
+			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 		};
 		this.store.save(job);
-		await this.actions.prepareBranch(repo, job.branch);
+		if (opts.worktree) {
+			job.baseRepo = repo;
+			try {
+				job.repo = await this.actions.prepareWorktree(repo, job.branch);
+			} catch (err) {
+				// Cancelled, not failed: a resume must never fall back to running in your checkout.
+				return this.stop(job, "cancelled", `worktree setup failed: ${err instanceof Error ? err.message : err}`);
+			}
+			this.store.save(job);
+		} else {
+			await this.actions.prepareBranch(repo, job.branch);
+		}
 		return this.advance(job);
 	}
 
@@ -197,6 +210,7 @@ export class Crew {
 		return [
 			`Crew job \`${job.id}\`: ${job.task}`,
 			"",
+			...(job.issue !== undefined ? [`Closes #${job.issue}`, ""] : []),
 			`Review rounds: ${job.round}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
 			...(job.note ? [`Note: ${job.note}`] : []),
 			"",

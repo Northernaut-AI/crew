@@ -46,6 +46,13 @@ class FakeActions implements Actions {
 	async prepareBranch(_repo: string, branch: string) {
 		this.branch = branch;
 	}
+	worktreeFails = false;
+	async prepareWorktree(_repo: string, branch: string) {
+		if (this.worktreeFails) throw new Error("worktree add failed");
+		this.branch = branch;
+		return `/worktrees/${branch.replaceAll("/", "-")}`;
+	}
+	async removeWorktree() {}
 	history = ["base"];
 	commit(sha: string) {
 		this.history.push(sha);
@@ -76,7 +83,9 @@ class FakeActions implements Actions {
 	async findPr() {
 		return this.pr;
 	}
-	async createPr() {
+	prBody = "";
+	async createPr(_repo: string, _branch: string, _title: string, body: string) {
+		this.prBody = body;
 		this.prsCreated++;
 		this.pr = "https://github.com/x/y/pull/1";
 		return this.pr;
@@ -283,6 +292,10 @@ describe("engine and config guards (review round 1)", () => {
 			{ models: { reviewer: "github-copilot/claude-opus-5.5" } },
 			{ models: { worker: "x & calc" } },
 			{ costCapUsd: 1000 },
+			{ worktreeCopy: ["../secrets.env"] },
+			{ worktreeCopy: ["C:/Users/x/.env"] },
+			{ worktreeCopy: ["/etc/passwd"] },
+			{ worktreeSetup: ["bun", "install", "&&", "calc"] },
 		];
 		for (const cfg of bad) {
 			writeFileSync(join(dir, ".crew.json"), JSON.stringify(cfg));
@@ -294,6 +307,26 @@ describe("engine and config guards (review round 1)", () => {
 		assert.deepEqual(ok.tools.worker, ["read", "edit"]);
 		rmSync(dir, { recursive: true, force: true });
 		assert.equal(loadConfig(home), DEFAULTS);
+	});
+	test("worktree job: runs in its own worktree, keeps the issue, PR closes it", async () => {
+		const { crew, engine, actions } = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("#3 fix lint", "/repo", { issue: 3, worktree: true });
+		assert.equal(job.baseRepo, "/repo");
+		assert.equal(job.repo, `/worktrees/${job.branch.replaceAll("/", "-")}`);
+		assert.equal(job.issue, 3);
+		assert.ok(engine.calls.every((c) => c.cwd === job.repo), "every step runs in the worktree");
+		job = await crew.approve(job.id);
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.match(actions.prBody, /^Closes #3$/m);
+	});
+	test("worktree setup failure cancels the job (never falls back to your checkout)", async () => {
+		const { crew, engine, actions } = make({ planner: ["PLAN"] });
+		actions.worktreeFails = true;
+		const job = await crew.start("#4 x", "/repo", { issue: 4, worktree: true });
+		assert.equal(job.status, "cancelled");
+		assert.match(job.note ?? "", /worktree setup failed/);
+		assert.equal(engine.calls.length, 0);
 	});
 	test("parseVerdict and vendor", () => {
 		assert.equal(parseVerdict("x\nVerdict: APPROVE\n"), "APPROVE");

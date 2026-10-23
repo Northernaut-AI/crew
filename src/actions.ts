@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { loadConfig } from "./config.ts";
 import type { Actions } from "./types.ts";
 
 /**
@@ -35,6 +36,29 @@ export class GitActions implements Actions {
 		await run("git", ["switch", "main"], repo);
 		await run("git", ["pull", "--ff-only"], repo).catch(() => undefined);
 		await run("git", ["switch", "-c", branch], repo);
+	}
+
+	async prepareWorktree(repo: string, branch: string): Promise<string> {
+		if (!/^[\w./-]+$/.test(branch)) throw new Error(`refusing worktree for branch ${branch}`);
+		const cfg = loadConfig(repo);
+		const dir = join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "worktrees", branch.replaceAll("/", "-"));
+		await run("git", ["fetch", "origin", "main"], repo);
+		await run("git", ["worktree", "add", "-b", branch, dir, "origin/main"], repo);
+		for (const f of cfg.worktreeCopy) {
+			if (!existsSync(join(repo, f))) continue;
+			mkdirSync(dirname(join(dir, f)), { recursive: true });
+			copyFileSync(join(repo, f), join(dir, f));
+		}
+		if (cfg.worktreeSetup.length) {
+			// No shell; on Windows cmd.exe is needed for npm-style .cmd shims (bun.cmd). Arguments are SAFE_ARG-checked.
+			const [cmd, ...args] = process.platform === "win32" ? ["cmd.exe", "/d", "/c", ...cfg.worktreeSetup] : cfg.worktreeSetup;
+			await run(cmd, args, dir);
+		}
+		return dir;
+	}
+
+	async removeWorktree(repo: string, dir: string): Promise<void> {
+		if (existsSync(dir)) await run("git", ["worktree", "remove", "--force", dir], repo);
 	}
 
 	async head(repo: string): Promise<{ branch: string; sha: string }> {
