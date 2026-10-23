@@ -144,7 +144,8 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	const warnings: string[] = [];
 	const jobs = store.list().filter((j) => (j.baseRepo ?? j.repo) === repo);
 	if (!dryRun) {
-		for (const j of jobs.filter((j) => j.status === "done" && j.baseRepo && existsSync(j.repo))) {
+		// Pushed (done) or discarded (cancelled) jobs no longer need their worktree; never the main checkout itself.
+		for (const j of jobs.filter((j) => (j.status === "done" || j.status === "cancelled") && j.baseRepo && j.repo !== j.baseRepo && existsSync(j.repo))) {
 			await actions.removeWorktree(repo, j.repo).catch((e) => warnings.push(`could not remove worktree ${j.repo}: ${e.message}`));
 		}
 	}

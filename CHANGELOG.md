@@ -8,7 +8,8 @@
 ### Security
 - `worktreeCopy` accepts only relative paths inside the repo; `worktreeSetup` runs without a shell and only with SAFE_ARG arguments.
 - A failed worktree setup removes the half-made worktree and branch and cancels the job, so a resume can never fall back to running in your checkout.
-- `worktreeCopy` refuses symlinks and anything resolving outside the checkout or the worktree.
+- `worktreeCopy` refuses symlinks, anything resolving outside the checkout or the worktree, and any file that is tracked or not git-ignored.
+- Worktrees of done and cancelled jobs are removed on the next pass.
 - One board pass at a time (`~/.crew/board.lock`); issues and blockers are read across all pages.
 
 ## [0.2.0] - 2026-10-22

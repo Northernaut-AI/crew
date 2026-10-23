@@ -77,11 +77,14 @@ Each pass reads the repo's open issues and their GitHub "blocked by" links, and 
   front of the queue waits rather than let later issues jump ahead.
 - **Own worktree per job** in `~/.crew/worktrees/`, from `origin/main`: your checkout is never touched.
   `.crew.json` `worktreeCopy` lists git-ignored files to copy in (e.g. `.env.test`) and `worktreeSetup` a
-  command to run there (e.g. `["bun", "install", "--frozen-lockfile"]`). A worktree is removed on a later
-  pass once its job has pushed.
+  command to run there (e.g. `["bun", "install", "--frozen-lockfile"]`). Its worktree is removed on a later
+  pass once the job is done or cancelled.
 - The PR says `Closes #<issue>`; the card moves to "In Progress" on start and to "Done" when the PR merges
   (GitHub's default project workflow).
-- A slot is held until the job's PR is open or the job is cancelled. Cancelling frees the issue.
+- A slot is held until the job's PR is open or the job is cancelled. Cancelling frees the issue. If you
+  close a PR without merging, run `crew reject <job>` so the issue can be picked again.
+- `worktreeCopy` files must be git-ignored and untracked, so local edits can never reach a commit.
+  Worktrees of done and cancelled jobs are removed on the next pass.
 
 Limit: all worktrees share one local database. Parallel-safe jobs (when `--max` is above 1) are told from
 the start not to reset the database or run the full DB suite; serial (Tier 2) issues, which include every

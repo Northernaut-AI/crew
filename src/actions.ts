@@ -65,6 +65,10 @@ export class GitActions implements Actions {
 			await run("git", ["worktree", "add", "-b", branch, dir, "origin/main"], repo);
 			for (const f of cfg.worktreeCopy) {
 				if (!existsSync(join(repo, f))) continue;
+				// Git-ignored and untracked only: a copied tracked file could carry local edits into a commit and the PR.
+				const ignored = await run("git", ["check-ignore", "-q", "--", f], repo).then(() => true, () => false);
+				const tracked = await run("git", ["ls-files", "--error-unmatch", "--", f], dir).then(() => true, () => false);
+				if (!ignored || tracked) throw new Error(`worktreeCopy: ${f} must be git-ignored and untracked`);
 				const src = insideRoot(repo, f);
 				mkdirSync(dirname(join(dir, f)), { recursive: true });
 				copyFileSync(src, insideRoot(dir, f, true));
