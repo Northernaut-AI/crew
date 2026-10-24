@@ -70,6 +70,15 @@ export interface Job {
 	ci?: CiState;
 }
 
+/** One row of the plan's scenarios table: `| S<n> | Scenario | Steps in the app | Data | Expected |`. */
+export interface Scenario {
+	n: number;
+	name: string;
+	steps: string;
+	data: string;
+	expected: string;
+}
+
 /** What a CI job decided from the target repo at the start, and what crew itself measured. */
 export interface CiState {
 	/** owner/repo#N the task came from. */
@@ -86,6 +95,8 @@ export interface CiState {
 	tests: { before?: { exitCode: number }; after?: { exitCode: number } };
 	/** Files the reviewed change touched (base..reviewed commit), for the PR body. */
 	changed?: string[];
+	/** The plan's test scenarios (model text): each needs a `scenario-<n>` test, and a person repeats them in staging. */
+	scenarios?: Scenario[];
 	proposal?: string;
 	/** `--handoff <dir>`: write the fix there instead of pushing (the job has no GitHub token). */
 	handoff?: string;

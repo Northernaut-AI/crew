@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import {
 	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciPlan, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact, reproTestEdits,
-	resolveTestCommand, safeMarkdown, scrubbedEnv, shellTestRunner, splitPrSummary, tier2Globs, tier2Hits, yamlValue,
+	planScenarios, resolveTestCommand, safeMarkdown, scenarioProblems, scrubbedEnv, shellTestRunner, splitPrSummary, TEST_FILE, tier2Globs, tier2Hits, yamlValue,
 } from "../src/ci.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { PiEngine } from "../src/engine.ts";
@@ -31,7 +31,9 @@ function repo(files: Record<string, string> = {}): string {
 
 const PACK = "name: x\ncommands:\n  install: npm ci\n  test: npm test   # unit tests\nbudgets:\n  per_ticket_usd: 2.00\n";
 const RISK = 'tier1:\n  - "src/**"\ntier2:\n  - "src/payments/**"\n  - "package.json"   # deps\n';
-const PLAN = "## Plan: fix x\nRead: AGENTS.md ok | product-pack.yml ok | risk-map.yml ok\n\n| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | test | tests/bug.test.ts | bug | 1 |\n| 2 | fix | src/app.ts | bug | 1 |\n\nTier 2 steps: none";
+const PLAN =
+	"## Plan: fix x\nRead: AGENTS.md ok | product-pack.yml ok | risk-map.yml ok\n\n| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | test | tests/bug.test.ts | bug | 1 |\n| 2 | fix | src/app.ts | bug | 1 |\n\nTier 2 steps: none\n\n" +
+	"## Scenarios\n| # | Scenario | Steps in the app | Data | Expected |\n|---|---|---|---|---|\n| S1 | Exactly 10 pens | Add pens to the cart, open checkout | 10 pens at 1.00 | Total 9.00 |\n| S2 | 9 pens | Add pens, open checkout | 9 pens at 1.00 | Total 9.00, no discount |";
 
 /** Fake git: commits carry the files they change. */
 class FakeActions implements Actions {
@@ -75,11 +77,14 @@ class FakeActions implements Actions {
 	async changedFiles(_r: string, from: string, to: string) {
 		return [...new Set(this.history.slice(this.idx(from) + 1, this.idx(to) + 1).flatMap((c) => c.files))];
 	}
-	/** Hunk body every changed file gets in `diff`: a changed line by default. */
+	/** Hunk body every changed file gets in `diff`: a changed line by default (reproduction commit to fix). */
 	testEdit = "-old\n+new";
+	/** Hunk body from the job's base (the scenario check): the plan's two scenario tests by default. */
+	scenarioEdit = '+test("scenario-1: x", () => {});\n+test("scenario-2: y", () => {});';
 	async diff(r: string, from: string, to: string, paths: string[]) {
 		const changed = await this.changedFiles(r, from, to);
-		return paths.filter((p) => changed.includes(p)).map((p) => `diff --git a/${p} b/${p}\n--- a/${p}\n+++ b/${p}\n@@ -1 +1 @@\n${this.testEdit}`).join("\n");
+		const body = from === "base" ? this.scenarioEdit : this.testEdit;
+		return paths.filter((p) => changed.includes(p)).map((p) => `diff --git a/${p} b/${p}\n--- a/${p}\n+++ b/${p}\n@@ -1 +1 @@\n${body}`).join("\n");
 	}
 	async remoteSha() {
 		return this.remote;
@@ -282,6 +287,43 @@ describe("crew run --ci: the flow", () => {
 		assert.doesNotMatch(body, /hidden|Waiting for/);
 		assert.match(body, /<summary>Review<\/summary>\n\n## Review: #7\nVerdict: APPROVE\nItems: none\n\n<\/details>/, "the summary is not repeated in the review");
 		assert.equal((body.match(/^Closes /gm) ?? []).length, 1);
+	});
+
+	test("scenarios: a plan without them stops; a missing or skipped scenario test stops; the PR lists them for staging", async () => {
+		const none = ci({ replies: { planner: [PLAN.split("## Scenarios")[0]] } });
+		let job = await none.start();
+		assert.equal(job.status, "needs_human");
+		assert.equal(job.note, "the plan lists no test scenarios (| S1 | ... | rows)");
+		assert.deepEqual(roles(none.engine), ["planner"]);
+		const missing = ci();
+		missing.actions.scenarioEdit = '+test("scenario-1: x", () => {});';
+		job = await missing.start();
+		assert.equal(job.note, "scenario tests: no scenario-<n> test for S2");
+		assert.equal(missing.testRuns.length, 1, "after-run skipped");
+		const skipped = ci();
+		skipped.actions.scenarioEdit = '+test("scenario-1: x", () => {});\n+test.skip("scenario-2: y", () => {});';
+		assert.equal((await skipped.start()).note, "scenario tests: a test is skipped, focused or todo in tests/bug.test.ts");
+		const ok = ci();
+		job = await ok.start();
+		assert.equal(job.status, "done", job.note);
+		const body = ok.actions.prs[0].body;
+		assert.match(body, /## Test in staging\n[\s\S]*- \[ \] \*\*S1: Exactly 10 pens\*\*\n {2}- Steps: Add pens to the cart, open checkout\n {2}- Data: 10 pens at 1\.00\n {2}- Expected: Total 9\.00\n- \[ \] \*\*S2: 9 pens\*\*/);
+		assert.match(body, /Every scenario has its test \(`scenario-1`, `scenario-2`\)/);
+		assert.match(ok.engine.calls[0].prompt, /\| S1 \|/, "the planner is asked for the table");
+		assert.match(ok.engine.calls[1].prompt, /one automated test per scenario/);
+	});
+
+	test("planScenarios and scenarioProblems", () => {
+		assert.deepEqual(planScenarios(PLAN).map((s) => [s.n, s.name, s.expected]), [[1, "Exactly 10 pens", "Total 9.00"], [2, "9 pens", "Total 9.00, no discount"]]);
+		assert.deepEqual(plannedTier2(PLAN.replace("Total 9.00 |", "2 items, see src/payments/x.ts |"), tier2Globs(repo({ "risk-map.yml": RISK }))), [], "scenario rows are not plan steps");
+		assert.deepEqual(planScenarios("| 1 | a | b | c | d |\n| **S3** | x | y | z | w |\n| S3 | dup | | | |"), [{ n: 3, name: "x", steps: "y", data: "z", expected: "w" }]);
+		const s = planScenarios("| S1 | a | b | c | d |\n| S2 | a | b | c | d |");
+		const d = (body: string) => `diff --git a/t.test.ts b/t.test.ts\n--- a/t.test.ts\n+++ b/t.test.ts\n@@ -0,0 +1,2 @@\n${body}`;
+		assert.deepEqual(scenarioProblems(d('+test("scenario-1: a")\n+def test_scenario_2():'), s), []);
+		assert.deepEqual(scenarioProblems(d('+test("scenario-12: a")\n+func TestScenario2(t *testing.T) {'), s), ["no scenario-<n> test for S1"], "scenario-12 is not scenario-1");
+		assert.deepEqual(scenarioProblems(d('-test("scenario-1: a")\n+test("scenario-2: a")'), s), ["no scenario-<n> test for S1"], "a removed line does not count");
+		assert.deepEqual(scenarioProblems(d('+test("scenario-1: a")\n+it.only("scenario-2: a")'), s), ["a test is skipped, focused or todo in t.test.ts"]);
+		assert.ok(TEST_FILE.test("src/cart.test.ts") && TEST_FILE.test("tests/x.py") && TEST_FILE.test("pkg/a_test.go") && !TEST_FILE.test("src/todo.ts"));
 	});
 
 	test("safeMarkdown, splitPrSummary, ciPlan", () => {
@@ -704,7 +746,7 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 				const file = ({ reproducer: "tests/bug.test.ts", worker: "src/app.ts" } as Record<string, string>)[req.role];
 				if (file) {
 					mkdirSync(dirname(join(req.cwd, file)), { recursive: true });
-					writeFileSync(join(req.cwd, file), req.role);
+					writeFileSync(join(req.cwd, file), req.role === "reproducer" ? 'test("scenario-1: x");\ntest("scenario-2: y");\n' : req.role);
 					if (commit) {
 						g(req.cwd, "add", ".");
 						g(req.cwd, "commit", "-q", "-m", req.role);

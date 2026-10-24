@@ -1,5 +1,6 @@
 import {
-	ciAllowedCommands, ciCostCap, ciPlan, plannedTier2, reproTestEdits, resolveTestCommand, safeMarkdown, shellTestRunner, splitPrSummary, tier2Globs, tier2Hits,
+	ciAllowedCommands, ciCostCap, ciPlan, plannedTier2, planScenarios, reproTestEdits, resolveTestCommand, safeMarkdown, scenarioProblems, shellTestRunner,
+	splitPrSummary, TEST_FILE, tier2Globs, tier2Hits,
 } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
@@ -125,6 +126,8 @@ export class Crew {
 						const plan = this.lastOutput(job, "planner") ?? "";
 						const tier2 = plannedTier2(plan, job.ci.tier2Globs);
 						if (tier2.length) return this.propose(job, job.ci, plan, `plan touches Tier 2: ${tier2.join(", ")}`);
+						job.ci.scenarios = planScenarios(plan);
+						if (!job.ci.scenarios.length) return this.stop(job, "needs_human", "the plan lists no test scenarios (| S1 | ... | rows)");
 						job.status = "reproducing";
 						this.store.save(job);
 						break;
@@ -312,6 +315,9 @@ export class Crew {
 		const reproFiles = await this.actions.changedFiles(job.repo, ci.baseSha!, ci.reproSha!);
 		const touched = reproTestEdits(await this.actions.diff(job.repo, ci.reproSha!, sha, reproFiles));
 		if (touched.length) return this.stop(job, "needs_human", `the fix changed the reproduction test: ${touched.join(", ")}`);
+		const testFiles = ci.changed.filter((f) => TEST_FILE.test(f) || reproFiles.includes(f));
+		const scenarios = scenarioProblems(await this.actions.diff(job.repo, ci.baseSha!, sha, testFiles), ci.scenarios ?? []);
+		if (scenarios.length) return this.stop(job, "needs_human", `scenario tests: ${scenarios.join("; ")}`);
 		ci.tests.after = await this.runTests(job.repo, ci.testCommand!);
 		this.store.save(job);
 		if (ci.tests.after.exitCode !== 0) return this.stop(job, "needs_human", `\`${ci.testCommand}\` still fails after the fix (exit ${ci.tests.after.exitCode})`);
@@ -370,11 +376,21 @@ export class Crew {
 			"",
 			summary ? safeMarkdown(summary, 3000) : "_The reviewer wrote no summary: see the plan and review below._",
 			"",
+			"## Test in staging",
+			"",
+			"Each scenario has an automated test (`scenario-<n>`) that crew ran: all passed on the reviewed commit. Repeat them in staging before you merge.",
+			"",
+			...(ci.scenarios ?? []).flatMap((s) => {
+				const cell = (t: string) => safeMarkdown(t, 400).replace(/\s*\n\s*/g, " ");
+				return [`- [ ] **S${s.n}: ${cell(s.name)}**`, `  - Steps: ${cell(s.steps)}`, `  - Data: ${cell(s.data)}`, `  - Expected: ${cell(s.expected)}`];
+			}),
+			"",
 			"## Evidence (checked by crew, not reported by a model)",
 			"",
 			`- [x] Reproduced: \`${ci.testCommand}\` exited ${ci.tests.before?.exitCode} with the new failing test (${sha(ci.reproSha)})`,
 			`- [x] Fixed: \`${ci.testCommand}\` exited ${ci.tests.after?.exitCode} on the reviewed commit (${sha(job.reviewedSha)})`,
 			"- [x] The fix kept every line of the reproduction test (it may add tests, never change, skip or remove them)",
+			`- [x] Every scenario has its test (${(ci.scenarios ?? []).map((s) => `\`scenario-${s.n}\``).join(", ")}), none skipped, focused or todo`,
 			"- [x] No Tier 2 file changed (risk-map.yml)",
 			"- [x] Nothing left uncommitted",
 			`- [x] Reviewed by ${model("reviewer")}, written by ${model("worker")}: ${job.verdict} after ${job.round} round(s)`,
@@ -387,7 +403,7 @@ export class Crew {
 			"- [ ] The new test checks what the user saw, not only the changed line",
 			"- [ ] The change is small and touches nothing unrelated",
 			"- [ ] Every plan step is done, or skipped for a good reason (Plan check)",
-			"- [ ] Tried in dev with the steps in the summary",
+			"- [ ] Every scenario above passed in staging",
 			"- [ ] Severity 4 or 5: a second person approved",
 			...collapsed("Plan", ciPlan(this.lastOutput(job, "planner") ?? "")),
 			...collapsed("Review", review),
