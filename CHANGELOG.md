@@ -5,9 +5,11 @@
 - `crew run --ci (--issue <owner/repo#N> | "<task>") [--repo] [--result]`: headless jobs for CI. No approvals; a reproducer step commits a failing test; crew runs the repo's test command itself (must fail before, pass after); Tier 2 plans or changes end as a written proposal; fixes end as a draft PR (plain `git push`, never `git spush`). Exit codes 0/2/3/1 and a JSON result file.
 - `reproducer` role (worker's tools without Arc, worker's model by default).
 - Budget per job from `product-pack.yml` `budgets.per_ticket_usd` in CI (capped at $50).
+- CI hand-off, so the agent job needs no GitHub token: `crew run --ci --task-file <issue.json>` reads the issue from a file; `--handoff <dir>` writes `fix.bundle` + `handoff.json` instead of pushing (status `ready`, exit 0); `crew publish --handoff <dir> --repo <path> [--result]` verifies the hand-off against its checkout, pushes exactly `headSha` to `crew/<job>` and opens the draft PR, updating the result file (keeps cost, tests, steps).
 - CI passes the product's own commands (`product-pack.yml` `commands.*` that are not templates, plus the resolved test command) to Pi as `CREW_ALLOWED_COMMANDS` (JSON), read once at the start; the northernaut-pi permission gate allows exactly those headless. Interactive steps never get it, not even inherited from crew's environment.
 ### Security
 - CI: test command, budget and Tier 2 globs are read before any agent step; the fix may not touch the reproduction test; uncommitted changes stop the job; Pi gets no GitHub token; the test command gets no secret-looking variables; tokens are redacted from the result.
+- `crew publish` treats the hand-off as untrusted: only `crew/<job>` branches, base branch and commit must match its checkout, `git bundle verify`, the bundle's only head must be `headSha`, and `headSha` must descend from `baseSha`; anything else is refused before any push.
 
 ## [0.3.1] - 2026-10-23
 ### Fixed

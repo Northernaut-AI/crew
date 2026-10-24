@@ -2,7 +2,7 @@
 import { resolve } from "node:path";
 import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard } from "./board.ts";
-import { CI_DROP_ENV, CiGitActions, ciMain } from "./ci.ts";
+import { CI_DROP_ENV, CiGitActions, ciMain, publishMain } from "./ci.ts";
 import { PiEngine } from "./engine.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
@@ -13,8 +13,11 @@ import type { Job } from "./types.ts";
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
   crew run "<task>" [--repo <path>]   start a job (plans, then waits for your approval)
-  crew run --ci (--issue <owner/repo#N> | "<task>") [--repo <path>] [--result <file>]
-                                      headless: reproduce, fix, review, draft PR; exit 0 PR, 2 human/proposal, 3 over budget, 1 failed
+  crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--repo <path>] [--result <file>]
+                                      headless: reproduce, fix, review, draft PR (--handoff: bundle + handoff.json instead, no token);
+                                      exit 0 PR or ready, 2 human/proposal, 3 over budget, 1 failed
+  crew publish --handoff <dir> --repo <path> [--result <file>]
+                                      push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
   crew approve <job>                  approve the plan, or the reviewed branch (push + PR)
   crew reject <job> ["reason"]        cancel a job
@@ -30,6 +33,7 @@ const NEXT: Partial<Record<Job["status"], string>> = {
 	failed: "see the note; fix the cause, then crew resume <job>",
 	over_budget: "raise costCapUsd in .crew.json or reject the job",
 	proposal: "Tier 2: read the proposal in the job file (ci.proposal); a human makes the change",
+	ready: "hand-off written: crew publish --handoff <dir> --repo <path> pushes it and opens the draft PR",
 };
 
 function summary(job: Job): string {
@@ -63,6 +67,9 @@ async function main(argv: string[]) {
 			console.log(summary(await crew.start(task, repo)));
 			return;
 		}
+		case "publish":
+			process.exitCode = await publishMain(rest);
+			return;
 		case "status":
 			console.log(rest[0] ? summary(store.load(rest[0])) : store.list().map(summary).join("\n\n") || "no jobs");
 			return;

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { GitActions, run } from "./actions.ts";
@@ -7,7 +7,7 @@ import { type BoardIssue, issueTask } from "./board.ts";
 import { MAX_COST_CAP_USD } from "./config.ts";
 import { killTree } from "./engine.ts";
 import type { Crew } from "./flow.ts";
-import type { Job, TestRunner } from "./types.ts";
+import type { Handoff, Job, TestRunner } from "./types.ts";
 
 /**
  * Headless CI mode (`crew run --ci`): no approvals, a reproduction test crew itself runs before and
@@ -20,51 +20,66 @@ export interface CiArgs {
 	repo: string;
 	/** owner/repo#N */
 	issue?: string;
+	/** JSON `{repo, number, title, body}` written by an earlier step (`gh issue view`), so this job needs no token. */
+	taskFile?: string;
 	task?: string;
 	result?: string;
+	/** Write the fix here (bundle + handoff.json) instead of pushing and opening the PR. */
+	handoff?: string;
 }
 
 const ISSUE_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
+const SHA = /^[0-9a-f]{40}$/;
 
-/** `crew run --ci (--issue <owner/repo#N> | "<task>") [--repo <path>] [--result <file>]` */
+function optionValue(args: string[], opt: string): string | undefined {
+	const i = args.indexOf(opt);
+	if (i < 0) return undefined;
+	const v = args[i + 1];
+	if (!v || v.startsWith("--")) throw new Error(`${opt} needs a value`);
+	return v;
+}
+
+/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--repo <path>] [--result <file>]` */
 export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
-	const valueOf = (opt: string) => {
-		const i = args.indexOf(opt);
-		if (i < 0) return undefined;
-		const v = args[i + 1];
-		if (!v || v.startsWith("--")) throw new Error(`${opt} needs a value`);
-		return v;
-	};
+	const valueOf = (opt: string) => optionValue(args, opt);
 	const issue = valueOf("--issue");
+	const taskFile = valueOf("--task-file");
 	const result = valueOf("--result");
+	const handoff = valueOf("--handoff");
 	const task = positionalCi(args).join(" ").trim();
 	if (issue && !ISSUE_REF.test(issue)) throw new Error(`--issue must look like owner/repo#123, got ${issue}`);
-	if (!issue === !task) throw new Error('usage: crew run --ci (--issue <owner/repo#N> | "<task>") [--repo <path>] [--result <file>]');
-	return { repo: resolve(valueOf("--repo") ?? cwd), ...(issue ? { issue } : { task }), ...(result ? { result: resolve(result) } : {}) };
+	if ([issue, taskFile, task].filter(Boolean).length !== 1) {
+		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--repo <path>] [--result <file>]');
+	}
+	return {
+		repo: resolve(valueOf("--repo") ?? cwd), ...(issue ? { issue } : {}), ...(taskFile ? { taskFile: resolve(taskFile) } : {}), ...(task ? { task } : {}),
+		...(result ? { result: resolve(result) } : {}), ...(handoff ? { handoff: resolve(handoff) } : {}),
+	};
 }
 
 function positionalCi(args: string[]): string[] {
 	const out: string[] = [];
 	for (let i = 0; i < args.length; i++) {
-		if (["--repo", "--issue", "--result"].includes(args[i])) i++;
+		if (["--repo", "--issue", "--task-file", "--result", "--handoff"].includes(args[i])) i++;
 		else if (!args[i].startsWith("--")) out.push(args[i]);
 	}
 	return out;
 }
 
-export type CiStatus = "pr_opened" | "needs_human" | "proposal" | "over_budget" | "failed";
+export type CiStatus = "pr_opened" | "ready" | "needs_human" | "proposal" | "over_budget" | "failed";
 
 export function ciStatus(job: Job): CiStatus {
 	if (job.status === "done" && job.prUrl) return "pr_opened";
+	if (job.status === "ready") return "ready";
 	if (job.status === "proposal") return "proposal";
 	if (job.status === "over_budget") return "over_budget";
 	if (job.status === "needs_human" || job.status === "awaiting_plan_approval" || job.status === "awaiting_push_approval") return "needs_human";
 	return "failed";
 }
 
-/** 0 = draft PR opened, 2 = a human must act (needs_human or proposal), 3 = over budget, 1 = failed. */
+/** 0 = draft PR opened (or, with --handoff, ready to publish), 2 = a human must act (needs_human or proposal), 3 = over budget, 1 = failed. */
 export function ciExitCode(status: CiStatus): number {
-	return { pr_opened: 0, needs_human: 2, proposal: 2, over_budget: 3, failed: 1 }[status];
+	return { pr_opened: 0, ready: 0, needs_human: 2, proposal: 2, over_budget: 3, failed: 1 }[status];
 }
 
 export interface CiResult {
@@ -84,7 +99,7 @@ export function ciResult(job: Job): CiResult {
 	return {
 		status,
 		...(job.prUrl ? { prUrl: job.prUrl } : {}),
-		...(job.pushedSha ? { branch: job.branch } : {}),
+		...(job.pushedSha || job.status === "ready" ? { branch: job.branch } : {}),
 		...(job.ci?.proposal ? { proposal: job.ci.proposal } : {}),
 		...(job.note ? { reason: redact(job.note) } : {}),
 		costUsd: Math.round(job.costTotal * 10_000) / 10_000,
@@ -277,8 +292,47 @@ export async function fetchIssue(ref: string, gh = (args: string[]) => run("gh",
 	const m = ref.match(ISSUE_REF);
 	if (!m) throw new Error(`not an issue reference: ${ref}`);
 	const raw = JSON.parse(await gh(["issue", "view", m[3], "--repo", `${m[1]}/${m[2]}`, "--json", "number,title,body,url"]));
-	const issue: BoardIssue = { number: raw.number, title: raw.title, body: raw.body ?? "", url: raw.url, labels: [], blockers: [] };
+	return ciIssueTask(`${m[1]}/${m[2]}`, raw);
+}
+
+/** `--task-file`: `gh issue view --json number,title,body` output plus `repo`, fetched by an earlier step, so this job needs no token. */
+export function readTaskFile(file: string): { issue: string; task: string } {
+	const raw = JSON.parse(readFileSync(file, "utf8"));
+	const issue = `${raw?.repo}#${raw?.number}`;
+	if (!ISSUE_REF.test(issue) || typeof raw.title !== "string") throw new Error('--task-file must be JSON {"repo": "owner/repo", "number": N, "title": "...", "body": "..."}');
+	return { issue, task: ciIssueTask(raw.repo, raw) };
+}
+
+function ciIssueTask(repo: string, raw: { number: number; title: string; body?: unknown; url?: string }): string {
+	const issue: BoardIssue = {
+		number: raw.number, title: raw.title, body: typeof raw.body === "string" ? raw.body : "",
+		url: raw.url ?? `https://github.com/${repo}/issues/${raw.number}`, labels: [], blockers: [],
+	};
 	return issueTask(issue, false);
+}
+
+/**
+ * A hand-off as `crew publish` may use it. In the publish job it comes from the agent job, which ran untrusted
+ * code, so everything is checked; the branch must be `crew/<job>`, never the base or any other branch.
+ */
+export function checkHandoff(h: Partial<Handoff> | undefined): Handoff {
+	if (!h || !SHA.test(h.baseSha ?? "") || !SHA.test(h.headSha ?? "") || h.baseSha === h.headSha) throw new Error("refusing hand-off: baseSha and headSha must be two different 40-hex commits");
+	if (!/^crew\/[\w-]+$/.test(h.branch ?? "")) throw new Error(`refusing hand-off: branch must be crew/<job>, got ${h.branch}`);
+	if (!/^[\w./-]+$/.test(h.base ?? "") || h.base!.startsWith("-") || h.base!.includes("..")) throw new Error(`refusing hand-off: bad base branch ${h.base}`);
+	if (h.closes !== undefined && !ISSUE_REF.test(h.closes)) throw new Error(`refusing hand-off: closes must look like owner/repo#123, got ${h.closes}`);
+	if (typeof h.jobId !== "string" || typeof h.title !== "string" || !h.title.trim() || typeof h.body !== "string") throw new Error("refusing hand-off: jobId, title and body must be strings");
+	return { jobId: h.jobId, branch: h.branch!, base: h.base!, baseSha: h.baseSha!, headSha: h.headSha!, title: h.title, body: h.body, ...(h.closes ? { closes: h.closes } : {}) };
+}
+
+/** `ref -> sha` of the heads in a bundle file. */
+async function bundleHeads(repo: string, bundle: string): Promise<Map<string, string>> {
+	const lines = (await run("git", ["bundle", "list-heads", bundle], repo)).split("\n").filter(Boolean);
+	return new Map(lines.map((l) => l.trim().split(/\s+/).reverse() as [string, string]));
+}
+
+/** The PR base in CI: the checked-out branch, else (detached checkout) the remote's default branch. */
+async function ciBase(repo: string): Promise<string> {
+	return (await run("git", ["branch", "--show-current"], repo)) || (await run("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repo)).replace(/^origin\//, "");
 }
 
 /** Git and GitHub in CI: branch from the checked-out commit, plain `git push` (never spush), draft PRs to the checkout's branch. */
@@ -287,8 +341,20 @@ export class CiGitActions extends GitActions {
 
 	async prepareBranch(repo: string, branch: string): Promise<void> {
 		if (await run("git", ["status", "--porcelain"], repo)) throw new Error(`Working tree in ${repo} has uncommitted changes`);
-		this.base = (await run("git", ["branch", "--show-current"], repo)) || (await run("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repo)).replace(/^origin\//, "");
+		this.base = await ciBase(repo);
 		await run("git", ["switch", "-c", branch], repo);
+	}
+
+	/** `--handoff`: the branch as `<dir>/fix.bundle` (base..branch, applies on baseSha) plus `<dir>/handoff.json`. Needs no token or network. */
+	async handoff(repo: string, dir: string, h: Omit<Handoff, "base">): Promise<void> {
+		// An empty base means a resumed job (base is not saved): refused here rather than a PR to nowhere.
+		const full = checkHandoff({ ...h, base: this.base });
+		mkdirSync(dir, { recursive: true });
+		const bundle = join(dir, "fix.bundle");
+		await run("git", ["bundle", "create", bundle, `refs/heads/${full.branch}`, `^${full.baseSha}`], repo);
+		const heads = await bundleHeads(repo, bundle);
+		if (heads.size !== 1 || heads.get(`refs/heads/${full.branch}`) !== full.headSha) throw new Error(`bundle does not hold ${full.branch} at ${full.headSha.slice(0, 7)}`);
+		writeFileSync(join(dir, "handoff.json"), JSON.stringify(full, null, 2));
 	}
 
 	async push(repo: string, branch: string, sha: string): Promise<void> {
@@ -309,17 +375,81 @@ export class CiGitActions extends GitActions {
  * Any error becomes a "failed" result, so the caller always gets a result file.
  */
 export async function ciMain(args: string[], makeCrew: () => Crew, getIssue = fetchIssue): Promise<number> {
-	const ri = args.indexOf("--result");
-	const resultFile = ri >= 0 && args[ri + 1] && !args[ri + 1].startsWith("--") ? resolve(args[ri + 1]) : undefined;
+	const resultFile = resultPath(args);
 	let result: CiResult;
 	try {
 		const ci = parseCiArgs(args);
-		const task = ci.issue ? await getIssue(ci.issue) : ci.task!;
-		result = ciResult(await makeCrew().start(task, ci.repo, { ci: ci.issue ? { issue: ci.issue } : {} }));
+		const fromFile = ci.taskFile ? readTaskFile(ci.taskFile) : undefined;
+		const issue = ci.issue ?? fromFile?.issue;
+		const task = fromFile?.task ?? (ci.issue ? await getIssue(ci.issue) : ci.task!);
+		result = ciResult(await makeCrew().start(task, ci.repo, { ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}) } }));
 	} catch (e) {
 		result = failedResult(e instanceof Error ? e.message : String(e));
 	}
 	if (resultFile) writeFileSync(resultFile, JSON.stringify(result, null, 2));
 	console.log(`crew ci: ${result.status}${result.prUrl ? ` ${result.prUrl}` : ""}${result.reason ? ` (${result.reason})` : ""}  $${result.costUsd.toFixed(2)}`);
 	return ciExitCode(result.status);
+}
+
+/** `--result <file>`, read before anything else can fail, so even a usage error writes a result. */
+function resultPath(args: string[]): string | undefined {
+	const i = args.indexOf("--result");
+	return i >= 0 && args[i + 1] && !args[i + 1].startsWith("--") ? resolve(args[i + 1]) : undefined;
+}
+
+/** `crew publish --handoff <dir> --repo <path> [--result <file>]` */
+export function parsePublishArgs(args: string[], cwd = process.cwd()): { handoff: string; repo: string } {
+	const handoff = optionValue(args, "--handoff");
+	const repo = optionValue(args, "--repo");
+	if (!handoff || !repo) throw new Error("usage: crew publish --handoff <dir> --repo <path> [--result <file>]");
+	return { handoff: resolve(cwd, handoff), repo: resolve(cwd, repo) };
+}
+
+/**
+ * The publish job: checks the agent job's hand-off against this checkout (base branch and commit, bundle,
+ * head), then pushes exactly headSha to the crew branch and opens the draft PR. Runs no repo or agent code.
+ */
+export async function publishHandoff(repo: string, dir: string, actions = new CiGitActions()): Promise<{ branch: string; prUrl: string }> {
+	const h = checkHandoff(JSON.parse(readFileSync(join(dir, "handoff.json"), "utf8")));
+	const bundle = join(dir, "fix.bundle");
+	const [base, head] = [await ciBase(repo), await actions.head(repo)];
+	if (base !== h.base || head.sha !== h.baseSha) throw new Error(`refusing: the fix is based on ${h.base} at ${h.baseSha.slice(0, 7)}, this checkout is ${base} at ${head.sha.slice(0, 7)}`);
+	await run("git", ["bundle", "verify", bundle], repo);
+	const heads = await bundleHeads(repo, bundle);
+	if (heads.size !== 1 || heads.get(`refs/heads/${h.branch}`) !== h.headSha) throw new Error(`refusing: the bundle does not hold just ${h.branch} at ${h.headSha.slice(0, 7)}`);
+	await run("git", ["fetch", "--no-tags", bundle, `refs/heads/${h.branch}`], repo);
+	if ((await run("git", ["rev-parse", "FETCH_HEAD"], repo)) !== h.headSha) throw new Error(`refusing: fetched ${h.branch} is not ${h.headSha.slice(0, 7)}`);
+	if (!(await actions.isAncestor(repo, h.baseSha, h.headSha))) throw new Error(`refusing: ${h.headSha.slice(0, 7)} is not based on ${h.baseSha.slice(0, 7)}`);
+	await actions.push(repo, h.branch, h.headSha);
+	actions.base = h.base;
+	const prUrl = (await actions.findPr(repo, h.branch)) ?? (await actions.createPr(repo, h.branch, h.title, h.body));
+	return { branch: h.branch, prUrl };
+}
+
+/** Cost, tests and steps from the agent job's result file (if any), so the final result tells the whole story. */
+function agentResult(file: string | undefined): Pick<CiResult, "costUsd" | "tests" | "steps"> {
+	const empty = failedResult("");
+	try {
+		const r = JSON.parse(readFileSync(file!, "utf8"));
+		return { costUsd: typeof r.costUsd === "number" ? r.costUsd : 0, tests: r.tests ?? empty.tests, steps: Array.isArray(r.steps) ? r.steps : [] };
+	} catch {
+		return { costUsd: 0, tests: empty.tests, steps: [] };
+	}
+}
+
+/** `crew publish ...`: 0 with status pr_opened, else 1 with a failed result (tokens redacted). Updates `--result` in place. */
+export async function publishMain(args: string[], actions = new CiGitActions()): Promise<number> {
+	const resultFile = resultPath(args);
+	const kept = agentResult(resultFile);
+	let result: CiResult;
+	try {
+		const p = parsePublishArgs(args);
+		const { branch, prUrl } = await publishHandoff(p.repo, p.handoff, actions);
+		result = { status: "pr_opened", prUrl, branch, ...kept };
+	} catch (e) {
+		result = { status: "failed", reason: redact(e instanceof Error ? e.message : String(e)), ...kept };
+	}
+	if (resultFile) writeFileSync(resultFile, JSON.stringify(result, null, 2));
+	console.log(`crew publish: ${result.status}${result.prUrl ? ` ${result.prUrl}` : ""}${result.reason ? ` (${result.reason})` : ""}`);
+	return result.status === "pr_opened" ? 0 : 1;
 }

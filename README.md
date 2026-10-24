@@ -116,6 +116,29 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
 - Pi steps do not get `GH_TOKEN`/`GITHUB_TOKEN`; the test command runs without variables that look like secrets.
   Neither is a security boundary: see "Known limitation" above.
 
+### Hand-off: an agent job with no GitHub token
+
+    # agent job: no token, network locked; the issue comes from a file an earlier step wrote
+    crew run --ci --task-file issue.json --handoff out/ [--repo <path>] [--result result.json]
+    # publish job: has the token, runs no repo or agent code
+    crew publish --handoff out/ --repo <path> [--result result.json]
+
+- `--task-file`: `gh issue view N --json number,title,body` plus `"repo": "owner/repo"`; same task wording as
+  `--issue`, and the PR closes `owner/repo#N`.
+- `--handoff <dir>`: where crew would push and open the PR, it writes `<dir>/fix.bundle` (`git bundle` of
+  `crew/<job>`, base..branch, applies on the base commit) and `<dir>/handoff.json`
+  `{jobId, branch, base, baseSha, headSha, title, body, closes}` (`body` is the full draft-PR body). No push, no
+  `gh`, no network. Result status `ready` with `branch`, exit 0; every other outcome as above.
+- `crew publish` treats the hand-off as untrusted (the agent job ran agent and repo code). It refuses unless the
+  branch is `crew/<job>`, both commits are 40-hex, `base` and `baseSha` are this checkout's branch and HEAD,
+  `git bundle verify` passes, the bundle holds only that branch at `headSha`, and `headSha` descends from `baseSha`.
+  Then plain `git push origin <headSha>:refs/heads/<branch>` and `gh pr create --draft --base <base>`.
+  `--result` is read and rewritten: `pr_opened` + `prUrl`, keeping `costUsd`, `tests` and `steps` from the agent
+  job. Exit 0, or 1 with a `failed` result and a redacted reason.
+- Hand-off needs the default `branchPrefix` (`crew/`) and a job that ran start to finish in one process
+  (the base branch name is not saved, so a resumed job fails rather than guess the PR base).
+- Without `--handoff`, `--ci` pushes and opens the PR itself, as before.
+
 ## Tweak per project
 
 Optional `.crew.json` in the project root, same keys as `src/config.ts` (`models`, `tools`,
