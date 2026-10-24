@@ -126,14 +126,27 @@ function textOf(content: unknown): string {
 }
 
 /**
+ * A tool call the northernaut-pi permission gate refused. Pi (agent-loop prepareToolCall) turns a `tool_call`
+ * block into an error result before running anything, so its tool_execution_end has no durationMs, and the
+ * text is the gate's reason ("... (blocked: no UI to confirm): ...", "crew <role> may not send work outside ...").
+ */
+const GATE_BLOCK = /blocked|may not send work outside|not approved/i;
+const MAX_BLOCKED = 20;
+
+/**
  * Reads Pi's JSON event stream incrementally. Keeps only completed assistant messages
- * (message_end), the running cost, and a short tail for error reports.
+ * (message_end), the running cost, the number of tool calls, the shell commands the permission gate
+ * blocked (one line, 120 chars), and a short tail for error reports.
  */
 export class PiJsonCollector {
 	private buf = "";
 	private cost = 0;
 	private last: PiEvent["message"] | undefined;
 	private tooLarge = false;
+	private toolCalls = 0;
+	/** Shell commands started and not yet ended, by tool call id. */
+	private commands = new Map<string, string>();
+	private blocked = new Set<string>();
 	tail = "";
 
 	push(chunk: string): void {
@@ -158,6 +171,7 @@ export class PiJsonCollector {
 		}
 		const line = raw.trim();
 		if (line) this.tail = line.slice(-500);
+		if (line.startsWith('{"type":"tool_execution_')) return this.tool(line);
 		if (!line.startsWith('{"type":"message_end"') && !line.includes('"type":"message_end"')) return;
 		let ev: PiEvent;
 		try {
@@ -168,6 +182,31 @@ export class PiJsonCollector {
 		if (ev.type !== "message_end" || ev.message?.role !== "assistant") return;
 		this.cost += ev.message.usage?.cost?.total ?? 0;
 		this.last = ev.message;
+	}
+
+	private tool(line: string): void {
+		const start = line.startsWith('{"type":"tool_execution_start"');
+		if (!start && (!line.startsWith('{"type":"tool_execution_end"') || !this.commands.size)) return;
+		let ev: { toolCallId?: string; toolName?: string; args?: { command?: unknown }; isError?: boolean; durationMs?: number; result?: { content?: unknown } };
+		try {
+			ev = JSON.parse(line);
+		} catch {
+			return;
+		}
+		const id = String(ev.toolCallId);
+		if (start) {
+			this.toolCalls++;
+			const command = ev.args?.command;
+			if ((ev.toolName === "bash" || ev.toolName === "powershell") && typeof command === "string") {
+				this.commands.set(id, command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120));
+			}
+			return;
+		}
+		const command = this.commands.get(id);
+		this.commands.delete(id);
+		if (command !== undefined && ev.isError && ev.durationMs === undefined && GATE_BLOCK.test(textOf(ev.result?.content)) && this.blocked.size < MAX_BLOCKED) {
+			this.blocked.add(command);
+		}
 	}
 
 	result(): StepResult {
@@ -181,7 +220,7 @@ export class PiJsonCollector {
 		}
 		const text = textOf(last.content);
 		if (!text.trim()) throw new Error("pi's final message has no text");
-		return { text, cost: this.cost };
+		return { text, cost: this.cost, toolCalls: this.toolCalls, blocked: [...this.blocked] };
 	}
 }
 

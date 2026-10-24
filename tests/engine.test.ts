@@ -64,3 +64,27 @@ test("PiJsonCollector refuses an oversized final message instead of keeping it (
 	c.push('"}],"stopReason":"stop"}}\n');
 	assert.throws(() => c.result(), /larger than 5 MB|no assistant message/);
 });
+
+test("PiJsonCollector counts tool calls and the shell commands the permission gate blocked (Pi 1.4 json events)", () => {
+	const c = new PiJsonCollector();
+	const ev = (o: object) => c.push(JSON.stringify(o) + "\n");
+	const call = (id: string, toolName: string, args: object, end: { isError: boolean; text: string; durationMs?: number }) => {
+		ev({ type: "tool_execution_start", toolCallId: id, toolName, args });
+		ev({ type: "tool_execution_end", toolCallId: id, toolName, result: { content: [{ type: "text", text: end.text }], details: {} }, isError: end.isError, ...(end.durationMs === undefined ? {} : { durationMs: end.durationMs }) });
+	};
+	// Blocked by the gate: an error result and no durationMs (the tool never ran).
+	call("1", "bash", { command: "git add -A" }, { isError: true, text: "Unchecked command (Jev unavailable) (blocked: no UI to confirm): git add -A" });
+	call("2", "bash", { command: "git add -A" }, { isError: true, text: "Unchecked command (Jev unavailable) (blocked: no UI to confirm): git add -A" });
+	const long = `git commit -m "x"\n${"y".repeat(200)}`;
+	call("3", "bash", { command: long }, { isError: true, text: `crew worker may not send work outside (the crew pushes after a human approves): ${long}` });
+	// Ran and failed, even with "blocked" in its output: not a gate block.
+	call("4", "bash", { command: "npm test" }, { isError: true, text: "1 test blocked, exit 1", durationMs: 900 });
+	// Never ran, but not a gate reason; and an allowed edit.
+	call("5", "bash", { command: "ls" }, { isError: true, text: "Operation aborted" });
+	call("6", "edit", { path: "src/a.ts", oldText: "a", newText: "b" }, { isError: false, text: "ok", durationMs: 3 });
+	ev({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "done" }], stopReason: "stop" } });
+	const r = c.result();
+	assert.equal(r.toolCalls, 6);
+	assert.deepEqual(r.blocked, ["git add -A", `git commit -m "x" ${"y".repeat(102)}`]);
+	assert.ok(r.blocked!.every((b) => b.length <= 120 && !/[\r\n]/.test(b)));
+});

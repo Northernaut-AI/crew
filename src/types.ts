@@ -36,6 +36,9 @@ export interface Step {
 	headBefore?: string;
 	/** Worker only: branch head after the step (lets crew improve replay a round's exact result). */
 	headAfter?: string;
+	/** Tool calls Pi reported, and the commands the permission gate blocked (one line, at most 120 chars each). */
+	toolCalls?: number;
+	blocked?: string[];
 }
 
 export interface Job {
@@ -124,6 +127,8 @@ export interface StepRequest {
 export interface StepResult {
 	text: string;
 	cost: number;
+	toolCalls?: number;
+	blocked?: string[];
 }
 
 /** The only thing the flow needs from an engine. Pi today; Pi Durable later. */
@@ -144,6 +149,11 @@ export interface Actions {
 	isAncestor(repo: string, older: string, newer: string): Promise<boolean>;
 	/** `git status --porcelain` entries (tracked changes and untracked files); empty when clean. */
 	uncommitted(repo: string): Promise<string[]>;
+	/**
+	 * CI: `git add -A` and commit with `message` as the fixed crew identity, no repo hooks; false when there was
+	 * nothing to commit. The permission gate blocks git add/commit for agents, so crew commits their work.
+	 */
+	commitAll?(repo: string, message: string): Promise<boolean>;
 	/** Paths changed between two commits (repo-relative, forward slashes). */
 	changedFiles(repo: string, from: string, to: string): Promise<string[]>;
 	/** Commit the remote branch points at, or undefined if it does not exist. */

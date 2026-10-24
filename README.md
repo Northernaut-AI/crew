@@ -101,10 +101,21 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
 - Reads, once and before any step: the test command (`product-pack.yml` `commands.test`, else package.json's
   `test` script through the lockfile's package manager), the cost cap (`budgets.per_ticket_usd`, at most $50,
   else `.crew.json`/default) and the Tier 2 globs (`risk-map.yml`; the gate's defaults without one).
-- **planner** (plan accepted automatically) -> **reproducer** (reproducer skill: adds and commits a failing test)
+- **planner** (plan accepted automatically) -> **reproducer** (reproducer skill: adds a failing test)
   -> crew runs the test command itself and requires it to **fail** -> worker/reviewer loop -> crew runs it again
   and requires it to **pass**. The model's word is never the pass/fail signal. The fix may not edit the reproduction
   test, and nothing may be left uncommitted.
+- Agents do not commit in CI: headless, the permission gate blocks `git add`/`git commit` (they need Jev, which
+  the sandbox cannot reach), and the prompts tell them not to try. Crew commits instead, after the reproducer
+  (`test: reproduce the reported bug (crew)`) and after each worker round
+  (`fix: make the reproduction test pass (crew round N)`): `git add -A` (`.gitignore` honoured), then
+  `git commit` without a shell, as `Northernaut fix team <fix-team@users.noreply.github.com>`, with
+  `core.hooksPath` set to an empty temp folder so no repo hook runs. No changes: `needs_human` ("the reproducer
+  made no changes") or the worker's "made no new commits" stop. Every check above runs on crew's commits.
+- At the end of every CI job crew prints one line per step to stderr (the run log, which outlives the artifacts):
+  `crew ci step: <role> round <N> <status> $<cost> tools <calls>  blocked: <cmd> | ...`. The blocked commands are
+  the shell commands the permission gate refused (one line each, at most 120 chars, at most 20 per step, tokens
+  redacted). No model text, file contents, diffs or issue text.
 - Tier 2 in the plan or in the change made (or a NEEDS HUMAN review): no code is pushed; outcome `proposal`.
 - Otherwise `git push origin <sha>:crew/<job>` (the checkout's credentials, never `git spush`) and
   `gh pr create --draft` against the branch that was checked out. The PR body has an `## Evidence pack` section
