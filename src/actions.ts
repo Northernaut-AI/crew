@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
@@ -10,9 +10,9 @@ import type { Actions } from "./types.ts";
  * pipes, not the terminal: Sphinx then prints a browser link instead of a terminal prompt
  * (Git Bash cannot pass typing through to Ubuntu).
  */
-export function run(cmd: string, args: string[], cwd: string, echo = false): Promise<string> {
+export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv): Promise<string> {
 	return new Promise((resolve, reject) => {
-		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) });
 		let out = "";
 		let err = "";
 		child.stdout?.on("data", (d) => {
@@ -27,6 +27,11 @@ export function run(cmd: string, args: string[], cwd: string, echo = false): Pro
 		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`${cmd} ${args.join(" ")} -> ${code}: ${err.trim() || out.trim()}`))));
 	});
 }
+
+/** Author and committer of the commits crew makes for CI agents (the same identity fix-runner sets). */
+export const CREW_COMMITTER = { name: "Northernaut fix team", email: "fix-team@users.noreply.github.com" };
+/** An empty folder as core.hooksPath, so no repo hook runs (unlike /dev/null, this works on Windows too). */
+let noHooksDir: string | undefined;
 
 /** Where job worktrees live: ~/.crew/worktrees (or $CREW_HOME/worktrees). */
 export const worktreesRoot = () => join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "worktrees");
@@ -117,6 +122,18 @@ export class GitActions implements Actions {
 
 	async uncommitted(repo: string): Promise<string[]> {
 		return (await run("git", ["status", "--porcelain"], repo)).split("\n").map((l) => l.trim()).filter(Boolean);
+	}
+
+	async commitAll(repo: string, message: string): Promise<boolean> {
+		if (!(await this.uncommitted(repo)).length) return false;
+		noHooksDir ??= mkdtempSync(join(tmpdir(), "crew-nohooks-"));
+		const { name, email } = CREW_COMMITTER;
+		const cfg = ["-c", `core.hooksPath=${noHooksDir}`, "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
+		// Identity variables beat user.name/user.email, so they are set too.
+		const env = { ...process.env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
+		await run("git", [...cfg, "add", "-A"], repo, false, env);
+		await run("git", [...cfg, "commit", "-q", "-m", message], repo, false, env);
+		return true;
 	}
 
 	async changedFiles(repo: string, from: string, to: string): Promise<string[]> {

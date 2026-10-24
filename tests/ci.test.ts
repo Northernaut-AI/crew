@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
@@ -11,6 +11,7 @@ import {
 import { DEFAULTS } from "../src/config.ts";
 import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
+import { workerPrompt } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 
@@ -61,6 +62,15 @@ class FakeActions implements Actions {
 	}
 	async uncommitted() {
 		return this.dirty;
+	}
+	/** Crew's own commit of the dirt (`?? path`, `M path`); messages recorded. */
+	commits: string[] = [];
+	async commitAll(_r: string, message: string) {
+		if (!this.dirty.length) return false;
+		this.commit(`crew${this.history.length}`, this.dirty.map((l) => l.replace(/^\S+\s+/, "")));
+		this.dirty = [];
+		this.commits.push(message);
+		return true;
 	}
 	async changedFiles(_r: string, from: string, to: string) {
 		return [...new Set(this.history.slice(this.idx(from) + 1, this.idx(to) + 1).flatMap((c) => c.files))];
@@ -256,24 +266,61 @@ describe("crew run --ci: the flow", () => {
 		assert.equal(actions.pushes.length, 0);
 	});
 
-	test("the reproducer commits nothing, or leaves files uncommitted: needs_human, tests never run", async () => {
+	test("the reproducer makes no changes: needs_human, tests never run; the worker makes none: stops", async () => {
 		const a = ci({ repro: [] });
 		let job = await a.start();
 		assert.equal(job.status, "needs_human");
-		assert.match(job.note ?? "", /committed no failing test/);
+		assert.equal(job.note, "could not reproduce: the reproducer made no changes");
 		assert.deepEqual(a.testRuns, []);
-		const b = ci();
+		assert.deepEqual(a.actions.commits, []);
+		const b = ci({ work: [] });
+		job = await b.start();
+		assert.equal(job.status, "needs_human");
+		assert.equal(job.note, "worker made no new commits in round 1");
+		assert.equal(b.actions.pushes.length, 0);
+	});
+
+	test("agents only edit (the gate blocks git add/commit headless): crew commits the reproducer's and each worker round's work", async () => {
+		const { engine, actions, testRuns, start } = ci({ repro: [], work: [], replies: { reviewer: ["Verdict: REQUEST CHANGES\n- Must: x", "Verdict: APPROVE"] } });
+		const orig = engine.runStep.bind(engine);
+		engine.runStep = async (req) => {
+			if (req.role === "reproducer") actions.dirty = ["?? tests/bug.test.ts", "?? tests/helper.ts"];
+			if (req.role === "worker") actions.dirty = ["M src/app.ts"];
+			return orig(req);
+		};
+		const job = await start();
+		assert.equal(job.status, "done", job.note);
+		assert.deepEqual(actions.commits, ["test: reproduce the reported bug (crew)", "fix: make the reproduction test pass (crew round 1)", "fix: make the reproduction test pass (crew round 2)"]);
+		assert.equal(job.ci?.reproSha, actions.history[1].sha);
+		assert.deepEqual(await actions.changedFiles("", "base", job.ci!.reproSha!), ["tests/bug.test.ts", "tests/helper.ts"]);
+		assert.deepEqual(job.steps.filter((s) => s.role === "worker").map((s) => s.headAfter), [actions.history[2].sha, actions.history[3].sha]);
+		assert.deepEqual(testRuns, ["npm test", "npm test"]);
+		assert.deepEqual(actions.pushes, [actions.history[3].sha]);
+		for (const c of engine.calls.filter((c) => c.role === "reproducer" || c.role === "worker")) {
+			assert.match(c.prompt, /Do NOT run git add or git commit: the crew commits/, c.role);
+			assert.doesNotMatch(c.prompt, /Commit (the test|your changes)/, c.role);
+		}
+	});
+
+	test("crew's commits keep the checks: a worker editing the reproduction test, or Tier 2, is still caught", async () => {
+		const a = ci({ work: [] });
+		const origA = a.engine.runStep.bind(a.engine);
+		a.engine.runStep = async (req) => {
+			if (req.role === "worker") a.actions.dirty = ["M src/app.ts", "M tests/bug.test.ts"];
+			return origA(req);
+		};
+		let job = await a.start();
+		assert.match(job.note ?? "", /changed the reproduction test: tests\/bug\.test\.ts/);
+		assert.equal(a.actions.pushes.length, 0);
+		const b = ci({ work: [] });
+		const orig = b.engine.runStep.bind(b.engine);
 		b.engine.runStep = async (req) => {
-			b.engine.calls.push(req);
-			if (req.role === "reproducer") {
-				b.actions.commit("r1", ["tests/bug.test.ts"]);
-				b.actions.dirty = ["?? tests/helper.ts"];
-			}
-			return { text: req.role === "planner" ? PLAN : "x", cost: 0.1 };
+			if (req.role === "worker") b.actions.dirty = ["?? src/payments/charge.ts"];
+			return orig(req);
 		};
 		job = await b.start();
-		assert.match(job.note ?? "", /uncommitted changes: \?\? tests\/helper\.ts/);
-		assert.deepEqual(b.testRuns, []);
+		assert.equal(job.status, "proposal");
+		assert.equal(b.actions.pushes.length, 0);
 	});
 
 	test("tests still fail after an approved fix: needs_human, never pushed (the model's verdict is not enough)", async () => {
@@ -355,6 +402,9 @@ describe("crew run --ci: the flow", () => {
 		assert.deepEqual(roles(engine), ["planner"]);
 		assert.equal(engine.calls[0].allowedCommands, undefined, "no allowlist outside CI");
 		assert.deepEqual(testRuns, []);
+		const worker = workerPrompt(job, "plan");
+		assert.match(worker, /Commit your changes there with clear messages\./, "interactive workers still commit themselves");
+		assert.doesNotMatch(worker, /Do NOT run git add/);
 	});
 });
 
@@ -390,6 +440,75 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		const badModels = join(tmp, "models.json");
 		assert.equal(await ciMain(["--ci", "x", "--result", badModels], () => { throw new Error("CREW_MODELS: reviewer must use a different model from worker"); }), 1);
 		assert.match(JSON.parse(readFileSync(badModels, "utf8")).reason, /CREW_MODELS/, "a crew that cannot be made is a failed result");
+	});
+
+	test("CI step summary on stderr: role, round, status, cost, tool calls, blocked commands; no model text, issue text or file content", async () => {
+		const { crew, engine, dir } = ci();
+		writeFileSync(join(dir, "app.ts"), "FILE-CONTENT-XYZ");
+		const orig = engine.runStep.bind(engine);
+		engine.runStep = async (req) => {
+			const r = await orig(req);
+			if (req.role !== "reproducer") return { ...r, toolCalls: 2 };
+			return { ...r, text: "MODEL-TEXT-XYZ", toolCalls: 7, blocked: ["git add -A", "git commit -m 'x' ghp_abcdefghijklmnopqrstuvwxyz0123"] };
+		};
+		const lines: string[] = [];
+		const saved = console.error;
+		console.error = (...a: unknown[]) => void lines.push(a.join(" "));
+		let code: number;
+		try {
+			code = await ciMain(["--ci", "--issue", "o/r#7", "--repo", dir], () => crew, async () => "#7 Totals are wrong\n\nISSUE-BODY-XYZ");
+		} finally {
+			console.error = saved;
+		}
+		assert.equal(code, 0);
+		assert.deepEqual(lines, [
+			"crew ci step: planner round 1 done $0.100 tools 2",
+			"crew ci step: reproducer round 1 done $0.100 tools 7  blocked: git add -A | git commit -m 'x' ***",
+			"crew ci step: worker round 1 done $0.100 tools 2",
+			"crew ci step: reviewer round 1 done $0.100 tools 2",
+		]);
+		assert.doesNotMatch(lines.join("\n"), /XYZ|Totals|Verdict|Plan/);
+	});
+
+	test("commitAll with real git: tracked and untracked files (.gitignore honoured), fixed message and identity, no repo hook runs", async () => {
+		const dir = repo({ "a.txt": "a", ".gitignore": "ignored.txt\n" });
+		const marker = join(tmp, `hook-ran${n++}`).replace(/\\/g, "/");
+		const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" }).trim();
+		git("init", "-q", "-b", "trunk");
+		git("add", ".");
+		git("commit", "-q", "-m", "base");
+		const hook = (folder: string) => {
+			mkdirSync(folder, { recursive: true });
+			for (const h of ["pre-commit", "commit-msg", "post-commit"]) {
+				writeFileSync(join(folder, h), `#!/bin/sh\necho ${h} >> "${marker}"\nexit 1\n`);
+				chmodSync(join(folder, h), 0o755);
+			}
+		};
+		hook(join(dir, ".git", "hooks"));
+		const actions = new CiGitActions();
+		assert.equal(await actions.commitAll(dir, "nothing"), false, "clean tree: no commit");
+		writeFileSync(join(dir, "a.txt"), "changed");
+		writeFileSync(join(dir, "b.txt"), "new");
+		writeFileSync(join(dir, "ignored.txt"), "ignored");
+		// Explicit, so a global core.hooksPath on the dev machine cannot hide the repo's hook.
+		assert.throws(() => git("-c", "core.hooksPath=.git/hooks", "commit", "-q", "--allow-empty", "-m", "plain"), "the repo's hook would block a normal commit");
+		assert.equal(existsSync(marker), true);
+		rmSync(marker, { force: true });
+		assert.equal(await actions.commitAll(dir, "test: reproduce the reported bug (crew)"), true);
+		assert.equal(git("log", "-1", "--format=%s|%an <%ae>|%cn <%ce>"), "test: reproduce the reported bug (crew)|Northernaut fix team <fix-team@users.noreply.github.com>|Northernaut fix team <fix-team@users.noreply.github.com>");
+		assert.deepEqual(git("show", "--name-only", "--format=", "HEAD").split("\n"), ["a.txt", "b.txt"]);
+		assert.deepEqual(await actions.uncommitted(dir), [], "ignored.txt stays ignored and uncommitted");
+		// core.hooksPath set in the repo's own config is overridden too.
+		hook(join(dir, "myhooks"));
+		git("config", "core.hooksPath", "myhooks");
+		git("add", "myhooks");
+		git("-c", "core.hooksPath=.git/none", "commit", "-q", "-m", "hooks");
+		assert.throws(() => git("commit", "-q", "--allow-empty", "-m", "plain"), "core.hooksPath from the repo config would block it");
+		rmSync(marker, { force: true });
+		writeFileSync(join(dir, "c.txt"), "c");
+		assert.equal(await actions.commitAll(dir, "fix: make the reproduction test pass (crew round 1)"), true);
+		assert.equal(git("log", "-1", "--format=%s"), "fix: make the reproduction test pass (crew round 1)");
+		assert.equal(existsSync(marker), false, "no hook ran during crew's commits");
 	});
 
 	test("CiGitActions with real git (local bare remote): branch from the checkout, changed files, dirt, plain push", async () => {
@@ -507,8 +626,8 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 		}
 	}
 
-	/** Fake Pi that commits real files: the reproducer a test, the worker a fix. */
-	function gitEngine() {
+	/** Fake Pi that writes real files, the reproducer a test, the worker a fix; with `commit`, it also commits them. */
+	function gitEngine(commit = true) {
 		const calls: StepRequest[] = [];
 		const engine: Engine = {
 			async runStep(req) {
@@ -517,8 +636,10 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 				if (file) {
 					mkdirSync(dirname(join(req.cwd, file)), { recursive: true });
 					writeFileSync(join(req.cwd, file), req.role);
-					g(req.cwd, "add", ".");
-					g(req.cwd, "commit", "-q", "-m", req.role);
+					if (commit) {
+						g(req.cwd, "add", ".");
+						g(req.cwd, "commit", "-q", "-m", req.role);
+					}
 				}
 				return { text: ({ planner: PLAN, reviewer: "Verdict: APPROVE" } as Record<string, string>)[req.role] ?? "ok", cost: 0.1 };
 			},
@@ -526,8 +647,8 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 		return { engine, calls };
 	}
 
-	/** Agent job: a repo on trunk pushed to a bare remote; `crew run --ci --task-file --handoff`. */
-	async function agentJob() {
+	/** Agent job: a repo on trunk pushed to a bare remote; `crew run --ci --task-file --handoff`. `agentCommits: false`: the gate blocked git commit. */
+	async function agentJob(agentCommits = true, setup = (_dir: string) => {}) {
 		const dir = repo({ "product-pack.yml": PACK, "risk-map.yml": RISK, "src/app.ts": "bug" });
 		const bare = join(tmp, `remote${n++}.git`);
 		execFileSync("git", ["init", "-q", "--bare", bare]);
@@ -536,12 +657,13 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 		g(dir, "commit", "-q", "-m", "base");
 		g(dir, "remote", "add", "origin", bare);
 		g(dir, "push", "-q", "origin", "trunk");
+		setup(dir);
 		const taskFile = join(tmp, `task${n++}.json`);
 		writeFileSync(taskFile, JSON.stringify({ repo: "o/r", number: 7, title: "Totals are wrong", body: "Steps: ..." }));
 		const handoff = join(tmp, `handoff${n++}`);
 		const result = join(tmp, `result${n++}.json`);
 		const actions = new NoNetActions();
-		const { engine, calls } = gitEngine();
+		const { engine, calls } = gitEngine(agentCommits);
 		const exits = [1, 0];
 		const crew = new Crew(new Store(tmp), engine, actions, () => DEFAULTS, async () => ({ exitCode: exits.shift() ?? 0 }));
 		const code = await ciMain(["--ci", "--task-file", taskFile, "--handoff", handoff, "--repo", dir, "--result", result], () => crew, async () => {
@@ -601,6 +723,27 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 		assert.match(h.body, /^## Evidence pack$/m);
 		assert.equal(g(a.dir, "bundle", "list-heads", join(a.handoff, "fix.bundle")), `${h.headSha} refs/heads/${h.branch}`);
 		assert.equal(crewBranches(a.bare), "", "nothing reached the remote");
+	});
+
+	test("agents that cannot commit, in a repo whose hooks would fail: crew commits each step, the hand-off is ready", async () => {
+		const marker = join(tmp, `hook-ran${n++}`).replace(/\\/g, "/");
+		const a = await agentJob(false, (dir) => {
+			for (const folder of [join(dir, ".git", "hooks"), join(dir, ".git", "myhooks")]) {
+				mkdirSync(folder, { recursive: true });
+				writeFileSync(join(folder, "pre-commit"), `#!/bin/sh\necho ran >> "${marker}"\nexit 1\n`);
+				chmodSync(join(folder, "pre-commit"), 0o755);
+			}
+			g(dir, "config", "core.hooksPath", ".git/myhooks");
+		});
+		assert.equal(a.code, 0);
+		const r = JSON.parse(readFileSync(a.result, "utf8"));
+		assert.equal(r.status, "ready", r.reason);
+		assert.equal(g(a.dir, "log", "--format=%s|%an|%ce", `trunk..${r.branch}`), [
+			"fix: make the reproduction test pass (crew round 1)|Northernaut fix team|fix-team@users.noreply.github.com",
+			"test: reproduce the reported bug (crew)|Northernaut fix team|fix-team@users.noreply.github.com",
+		].join("\n"));
+		assert.deepEqual(g(a.dir, "diff", "--name-only", `trunk..${r.branch}`).split("\n"), ["src/app.ts", "tests/bug.test.ts"]);
+		assert.equal(existsSync(marker), false, "no repo hook ran");
 	});
 
 	test("crew publish: verifies, pushes exactly headSha, opens the draft PR; result keeps the agent job's cost and tests", async () => {

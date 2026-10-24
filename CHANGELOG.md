@@ -1,8 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+- CI: the first real fix run ended `needs_human` ("the reproducer committed no failing test") because the northernaut-pi permission gate blocks `git add`/`git commit` headless (Jev is unreachable in the sandbox). Crew now commits the agents' work itself after the reproducer and after each worker round: `git add -A`, then a commit with a fixed message, the fixed identity `Northernaut fix team <fix-team@users.noreply.github.com>`, and `core.hooksPath` set to an empty temp folder so no repo hook runs (no shell). No changes: `needs_human` ("the reproducer made no changes") or "worker made no new commits". CI prompts tell the reproducer and worker not to commit and to leave no stray files. Interactive mode is unchanged.
 ### Added
-- `crew run --ci (--issue <owner/repo#N> | "<task>") [--repo] [--result]`: headless jobs for CI. No approvals; a reproducer step commits a failing test; crew runs the repo's test command itself (must fail before, pass after); Tier 2 plans or changes end as a written proposal; fixes end as a draft PR (plain `git push`, never `git spush`). Exit codes 0/2/3/1 and a JSON result file.
+- CI step summary on stderr at the end of every job: one line per step with role, round, status, cost, tool calls, and the shell commands the permission gate blocked (from Pi's `tool_execution_end` events: an error result with no `durationMs` and the gate's reason; one line, 120 chars, at most 20 per step, redacted). No model text, file contents, diffs or issue text.
+- `crew run --ci (--issue <owner/repo#N> | "<task>") [--repo] [--result]`: headless jobs for CI. No approvals; a reproducer step adds a failing test; crew runs the repo's test command itself (must fail before, pass after); Tier 2 plans or changes end as a written proposal; fixes end as a draft PR (plain `git push`, never `git spush`). Exit codes 0/2/3/1 and a JSON result file.
 - `reproducer` role (worker's tools without Arc, worker's model by default).
 - Budget per job from `product-pack.yml` `budgets.per_ticket_usd` in CI (capped at $50).
 - CI hand-off, so the agent job needs no GitHub token: `crew run --ci --task-file <issue.json>` reads the issue from a file; `--handoff <dir>` writes `fix.bundle` + `handoff.json` instead of pushing (status `ready`, exit 0); `crew publish --handoff <dir> --repo <path> [--result]` verifies the hand-off against its checkout, pushes exactly `headSha` to `crew/<job>` and opens the draft PR, updating the result file (keeps cost, tests, steps).

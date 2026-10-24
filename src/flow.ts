@@ -21,6 +21,8 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  *   Tier 2 (planned or made) -> proposal; no failing test before or no pass after -> needs_human.
  *   With `ci.handoff`, pushing writes a bundle + handoff.json instead (-> ready); `crew publish` pushes later.
  * Crew runs the test command itself: the model's word is never the pass/fail signal.
+ * In CI the permission gate blocks git add/commit for agents, so crew commits what the reproducer and each
+ * worker round leave (fixed message and identity, no repo hooks); every check then runs on crew's commits.
  */
 export class Crew {
 	private readonly store: Store;
@@ -128,10 +130,11 @@ export class Crew {
 					case "reproducing": {
 						const ci = job.ci!;
 						const step = await this.step(job, "reproducer", cfg, reproducerPrompt(job, this.lastOutput(job, "planner") ?? ""));
-						const head = await this.actions.head(job.repo);
+						let head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `reproducer left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
+						if (await this.commitAll(job, "test: reproduce the reported bug (crew)")) head = await this.actions.head(job.repo);
 						const committed = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
-						if (!committed) return this.stop(job, "needs_human", "could not reproduce: the reproducer committed no failing test");
+						if (!committed) return this.stop(job, "needs_human", "could not reproduce: the reproducer made no changes");
 						ci.reproSha = head.sha;
 						const loose = await this.actions.uncommitted(job.repo);
 						if (loose.length) return this.stop(job, "needs_human", `reproducer left uncommitted changes: ${loose.join(", ")}`);
@@ -145,8 +148,9 @@ export class Crew {
 					case "working": {
 						const feedback = job.round > 1 ? this.lastOutput(job, "reviewer", job.round - 1) : undefined;
 						const step = await this.step(job, "worker", cfg, workerPrompt(job, this.lastOutput(job, "planner") ?? "", feedback));
-						const head = await this.actions.head(job.repo);
+						let head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
+						if (job.ci && (await this.commitAll(job, `fix: make the reproduction test pass (crew round ${job.round})`))) head = await this.actions.head(job.repo);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						if (!advanced) return this.stop(job, "needs_human", `worker made no new commits in round ${job.round}`);
 						step.headAfter = head.sha;
@@ -265,10 +269,18 @@ export class Crew {
 		step.status = "done";
 		step.output = result.text;
 		step.cost += result.cost;
+		if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
+		if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];
 		step.endedAt = new Date().toISOString();
 		job.costTotal += result.cost;
 		this.store.save(job);
 		return step;
+	}
+
+	/** CI: the permission gate blocks git add/commit for agents, so crew commits what a step left (true if it committed). */
+	private async commitAll(job: Job, message: string): Promise<boolean> {
+		if (!this.actions.commitAll) throw new Error("these actions cannot commit");
+		return this.actions.commitAll(job.repo, message);
 	}
 
 	private lastOutput(job: Job, role: Role, round?: number): string | undefined {

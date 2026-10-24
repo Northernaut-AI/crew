@@ -116,6 +116,17 @@ export function ciResult(job: Job): CiResult {
 	};
 }
 
+/**
+ * One line per step for the CI run log: role, round, status, cost, tool calls and the commands the permission
+ * gate blocked (already one line and at most 120 chars each; redacted). No model text, file contents, diffs or issue text.
+ */
+export function ciStepSummary(job: Job): string[] {
+	return job.steps.map((s) => {
+		const blocked = s.blocked?.length ? `  blocked: ${s.blocked.map((c) => redact(c)).join(" | ")}` : "";
+		return `crew ci step: ${s.role} round ${s.round} ${s.status} $${s.cost.toFixed(3)} tools ${s.toolCalls ?? "?"}${blocked}`;
+	});
+}
+
 /** Result for a run that failed before any job existed (bad issue ref, gh error...). */
 export function failedResult(reason: string): CiResult {
 	return { status: "failed", reason: redact(reason), costUsd: 0, tests: { before: { command: null, exitCode: null }, after: { command: null, exitCode: null } }, steps: [] };
@@ -388,16 +399,20 @@ export class CiGitActions extends GitActions {
 export async function ciMain(args: string[], makeCrew: () => Crew, getIssue = fetchIssue): Promise<number> {
 	const resultFile = resultPath(args);
 	let result: CiResult;
+	let job: Job | undefined;
 	try {
 		const ci = parseCiArgs(args);
 		const fromFile = ci.taskFile ? readTaskFile(ci.taskFile) : undefined;
 		const issue = ci.issue ?? fromFile?.issue;
 		const task = fromFile?.task ?? (ci.issue ? await getIssue(ci.issue) : ci.task!);
-		result = ciResult(await makeCrew().start(task, ci.repo, { ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}) } }));
+		job = await makeCrew().start(task, ci.repo, { ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}) } });
+		result = ciResult(job);
 	} catch (e) {
 		result = failedResult(e instanceof Error ? e.message : String(e));
 	}
 	if (resultFile) writeFileSync(resultFile, JSON.stringify(result, null, 2));
+	// The run log is kept after the artifacts are deleted: say what each step did, never what the model wrote.
+	if (job) for (const line of ciStepSummary(job)) console.error(line);
 	console.log(`crew ci: ${result.status}${result.prUrl ? ` ${result.prUrl}` : ""}${result.reason ? ` (${result.reason})` : ""}  $${result.costUsd.toFixed(2)}`);
 	return ciExitCode(result.status);
 }
