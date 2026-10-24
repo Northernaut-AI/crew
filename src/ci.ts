@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { GitActions, run } from "./actions.ts";
 import { type BoardIssue, issueTask } from "./board.ts";
-import { MAX_COST_CAP_USD } from "./config.ts";
+import { MAX_COST_CAP_USD, repoConfig } from "./config.ts";
 import { killTree } from "./engine.ts";
 import type { Crew } from "./flow.ts";
 import type { Handoff, Job, TestRunner } from "./types.ts";
@@ -26,6 +26,8 @@ export interface CiArgs {
 	result?: string;
 	/** Write the fix here (bundle + handoff.json) instead of pushing and opening the PR. */
 	handoff?: string;
+	/** `--cost-cap <usd>`: the operator's budget for this job; the repo may only lower it. */
+	costCap?: number;
 }
 
 const ISSUE_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
@@ -39,28 +41,31 @@ function optionValue(args: string[], opt: string): string | undefined {
 	return v;
 }
 
-/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--repo <path>] [--result <file>]` */
+/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--repo <path>] [--result <file>]` */
 export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const valueOf = (opt: string) => optionValue(args, opt);
 	const issue = valueOf("--issue");
 	const taskFile = valueOf("--task-file");
 	const result = valueOf("--result");
 	const handoff = valueOf("--handoff");
+	const capArg = valueOf("--cost-cap");
+	const costCap = capArg === undefined ? undefined : Number(capArg);
 	const task = positionalCi(args).join(" ").trim();
 	if (issue && !ISSUE_REF.test(issue)) throw new Error(`--issue must look like owner/repo#123, got ${issue}`);
+	if (costCap !== undefined && !(costCap > 0 && costCap <= MAX_COST_CAP_USD)) throw new Error(`--cost-cap must be a number above 0 and at most ${MAX_COST_CAP_USD}, got ${capArg}`);
 	if ([issue, taskFile, task].filter(Boolean).length !== 1) {
-		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--repo <path>] [--result <file>]');
+		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--repo <path>] [--result <file>]');
 	}
 	return {
 		repo: resolve(valueOf("--repo") ?? cwd), ...(issue ? { issue } : {}), ...(taskFile ? { taskFile: resolve(taskFile) } : {}), ...(task ? { task } : {}),
-		...(result ? { result: resolve(result) } : {}), ...(handoff ? { handoff: resolve(handoff) } : {}),
+		...(result ? { result: resolve(result) } : {}), ...(handoff ? { handoff: resolve(handoff) } : {}), ...(costCap !== undefined ? { costCap } : {}),
 	};
 }
 
 function positionalCi(args: string[]): string[] {
 	const out: string[] = [];
 	for (let i = 0; i < args.length; i++) {
-		if (["--repo", "--issue", "--task-file", "--result", "--handoff"].includes(args[i])) i++;
+		if (["--repo", "--issue", "--task-file", "--result", "--handoff", "--cost-cap"].includes(args[i])) i++;
 		else if (!args[i].startsWith("--")) out.push(args[i]);
 	}
 	return out;
@@ -187,10 +192,16 @@ export function ciAllowedCommands(repo: string, testCommand: string | undefined)
 	return [...new Set([...pack, ...(testCommand ? [testCommand] : [])])];
 }
 
-/** budgets.per_ticket_usd from product-pack.yml (never above crew's maximum), else the config's cap. */
-export function ciCostCap(repo: string, fallback: number): number {
+/**
+ * budgets.per_ticket_usd from product-pack.yml (never above crew's maximum), else the config's cap.
+ * With `operatorCap` (--cost-cap): the lowest of it, the pack budget and `.crew.json` costCapUsd, each if set.
+ */
+export function ciCostCap(repo: string, fallback: number, operatorCap?: number): number {
 	const v = Number(yamlValue(readPack(repo), "budgets", "per_ticket_usd"));
-	return Number.isFinite(v) && v > 0 ? Math.min(v, MAX_COST_CAP_USD) : fallback;
+	const pack = Number.isFinite(v) && v > 0 ? Math.min(v, MAX_COST_CAP_USD) : undefined;
+	if (operatorCap === undefined) return pack ?? fallback;
+	const own = repoConfig(repo)?.costCapUsd;
+	return Math.min(operatorCap, pack ?? Infinity, typeof own === "number" && own > 0 ? own : Infinity);
 }
 
 /** Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate. */
@@ -382,7 +393,7 @@ export async function ciMain(args: string[], makeCrew: () => Crew, getIssue = fe
 		const fromFile = ci.taskFile ? readTaskFile(ci.taskFile) : undefined;
 		const issue = ci.issue ?? fromFile?.issue;
 		const task = fromFile?.task ?? (ci.issue ? await getIssue(ci.issue) : ci.task!);
-		result = ciResult(await makeCrew().start(task, ci.repo, { ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}) } }));
+		result = ciResult(await makeCrew().start(task, ci.repo, { ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}) } }));
 	} catch (e) {
 		result = failedResult(e instanceof Error ? e.message : String(e));
 	}

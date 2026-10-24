@@ -74,13 +74,14 @@ export const SAFE_ARG = /^[A-Za-z0-9._\-/:]+$/;
 /** Folder paths passed to Pi: may contain spaces and backslashes, never quotes or cmd.exe metacharacters. */
 export const SAFE_PATH = /^[A-Za-z0-9._\-/:\\ ]+$/;
 
-export function validateConfig(cfg: CrewConfig): CrewConfig {
+/** `operatorModels`: models crew's operator set (CREW_MODELS), checked there; the vendor rule is for `.crew.json` and defaults. */
+export function validateConfig(cfg: CrewConfig, operatorModels = false): CrewConfig {
 	for (const role of Object.keys(ALLOWED_TOOLS) as Role[]) {
 		const extra = cfg.tools[role].filter((t) => !ALLOWED_TOOLS[role].includes(t));
 		if (extra.length) throw new Error(`.crew.json: ${role} may not have ${extra.join(", ")} (allowed: ${ALLOWED_TOOLS[role].join(", ")})`);
 		if (!SAFE_ARG.test(cfg.models[role])) throw new Error(`.crew.json: invalid model name for ${role}: ${cfg.models[role]}`);
 	}
-	if (vendor(cfg.models.reviewer) === vendor(cfg.models.worker)) {
+	if (!operatorModels && vendor(cfg.models.reviewer) === vendor(cfg.models.worker)) {
 		throw new Error(".crew.json: reviewer must use a different model vendor from worker");
 	}
 	if (!SAFE_ARG.test(cfg.branchPrefix) || !cfg.branchPrefix.endsWith("/")) throw new Error(".crew.json: branchPrefix must look like 'crew/'");
@@ -95,16 +96,50 @@ export function validateConfig(cfg: CrewConfig): CrewConfig {
 	return cfg;
 }
 
-export function loadConfig(repo: string): CrewConfig {
+/** The repo's own `.crew.json`, not yet validated; undefined without one. */
+export function repoConfig(repo: string): Partial<CrewConfig> | undefined {
 	const file = join(repo, ".crew.json");
-	if (!existsSync(file)) return DEFAULTS;
-	const local = JSON.parse(readFileSync(file, "utf8")) as Partial<CrewConfig>;
-	return validateConfig({
+	return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<CrewConfig>) : undefined;
+}
+
+/**
+ * `models` (CI only, from CREW_MODELS): the operator's models replace the repo's and the defaults, and the
+ * repo may not raise maxReviewRounds above the default (each round is spent on the operator's key).
+ */
+export function loadConfig(repo: string, models?: Record<Role, string>): CrewConfig {
+	const local = repoConfig(repo);
+	if (!local && !models) return DEFAULTS;
+	const cfg: CrewConfig = {
 		...DEFAULTS,
 		...local,
-		models: { ...DEFAULTS.models, ...(local.models ?? {}) },
-		tools: { ...DEFAULTS.tools, ...(local.tools ?? {}) },
-	});
+		models: models ?? { ...DEFAULTS.models, ...(local?.models ?? {}) },
+		tools: { ...DEFAULTS.tools, ...(local?.tools ?? {}) },
+	};
+	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
+	return validateConfig(cfg, !!models);
+}
+
+/** Roles a CI job runs; CREW_MODELS must name exactly these (the coach only runs in `crew improve`). */
+export const CI_ROLES: Role[] = ["planner", "reproducer", "worker", "reviewer"];
+
+/**
+ * CI only: CREW_MODELS, JSON `{planner, reproducer, worker, reviewer}` set by whoever runs crew (never the repo).
+ * Undefined when the variable is not set. The reviewer must use a different model from the worker (not vendor).
+ */
+export function operatorModels(raw: string | undefined): Record<Role, string> | undefined {
+	if (raw === undefined) return undefined;
+	let m: Record<string, unknown>;
+	try {
+		m = JSON.parse(raw);
+	} catch {
+		throw new Error("CREW_MODELS must be a JSON object {role: model}");
+	}
+	if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("CREW_MODELS must be a JSON object {role: model}");
+	const bad = CI_ROLES.filter((r) => typeof m[r] !== "string" || !SAFE_ARG.test(m[r] as string));
+	const unknown = Object.keys(m).filter((k) => !CI_ROLES.includes(k as Role));
+	if (bad.length || unknown.length) throw new Error(`CREW_MODELS needs a valid model name for each of ${CI_ROLES.join(", ")} and nothing else (bad: ${[...bad, ...unknown].join(", ")})`);
+	if (m.reviewer === m.worker) throw new Error("CREW_MODELS: reviewer must use a different model from worker");
+	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach };
 }
 
 /** "github-copilot/claude-sonnet-5.5" -> "claude"; "anthropic/x" -> "anthropic". */
