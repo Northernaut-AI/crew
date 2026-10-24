@@ -10,7 +10,7 @@ import type { Actions } from "./types.ts";
  * pipes, not the terminal: Sphinx then prints a browser link instead of a terminal prompt
  * (Git Bash cannot pass typing through to Ubuntu).
  */
-function run(cmd: string, args: string[], cwd: string, echo = false): Promise<string> {
+export function run(cmd: string, args: string[], cwd: string, echo = false): Promise<string> {
 	return new Promise((resolve, reject) => {
 		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 		let out = "";
@@ -113,6 +113,15 @@ export class GitActions implements Actions {
 			() => true,
 			() => false,
 		);
+	}
+
+	async uncommitted(repo: string): Promise<string[]> {
+		return (await run("git", ["status", "--porcelain"], repo)).split("\n").map((l) => l.trim()).filter(Boolean);
+	}
+
+	async changedFiles(repo: string, from: string, to: string): Promise<string[]> {
+		// No rename detection: a renamed file counts as its old and its new path.
+		return (await run("git", ["diff", "--name-only", "--no-renames", "-z", from, to], repo)).split("\0").filter(Boolean);
 	}
 
 	async remoteSha(repo: string, branch: string): Promise<string | undefined> {

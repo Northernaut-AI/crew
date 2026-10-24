@@ -91,6 +91,28 @@ the start not to reset the database or run the full DB suite; serial (Tier 2) is
 migration, never overlap. One board pass runs at a time (`~/.crew/board.lock`). A worktree whose setup fails
 is removed and the job cancelled, which frees the issue.
 
+## CI mode: crew run --ci
+
+    crew run --ci --issue <owner/repo#N> [--repo <path>] [--result result.json]   # GH_TOKEN from the environment
+    crew run --ci "<task>" [--repo <path>] [--result result.json]
+
+Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an outcome:
+- Reads, once and before any step: the test command (`product-pack.yml` `commands.test`, else package.json's
+  `test` script through the lockfile's package manager), the cost cap (`budgets.per_ticket_usd`, at most $50,
+  else `.crew.json`/default) and the Tier 2 globs (`risk-map.yml`; the gate's defaults without one).
+- **planner** (plan accepted automatically) -> **reproducer** (reproducer skill: adds and commits a failing test)
+  -> crew runs the test command itself and requires it to **fail** -> worker/reviewer loop -> crew runs it again
+  and requires it to **pass**. The model's word is never the pass/fail signal. The fix may not edit the reproduction
+  test, and nothing may be left uncommitted.
+- Tier 2 in the plan or in the change made (or a NEEDS HUMAN review): no code is pushed; outcome `proposal`.
+- Otherwise `git push origin <sha>:crew/<job>` (the checkout's credentials, never `git spush`) and
+  `gh pr create --draft` against the branch that was checked out. The PR body has an `## Evidence pack` section
+  reserved for later.
+- Exit code: 0 draft PR opened, 2 `needs_human` or `proposal`, 3 `over_budget`, 1 failed. `--result` writes
+  `{status, prUrl?, branch?, proposal?, reason?, costUsd, tests: {before, after}, steps}` (tokens redacted).
+- Pi steps do not get `GH_TOKEN`/`GITHUB_TOKEN`; the test command runs without variables that look like secrets.
+  Neither is a security boundary: see "Known limitation" above.
+
 ## Tweak per project
 
 Optional `.crew.json` in the project root, same keys as `src/config.ts` (`models`, `tools`,

@@ -1,14 +1,18 @@
-export type Role = "planner" | "worker" | "reviewer" | "coach";
+export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach";
 
 export type JobStatus =
 	| "planning"
 	| "awaiting_plan_approval"
+	/** CI only: the reproducer adds a failing test, then crew checks it fails. */
+	| "reproducing"
 	| "working"
 	| "reviewing"
 	| "awaiting_push_approval"
 	| "pushing"
 	| "done"
 	| "needs_human"
+	/** CI only: Tier 2 work; a written proposal, no code pushed. */
+	| "proposal"
 	| "over_budget"
 	| "failed"
 	| "cancelled";
@@ -57,7 +61,27 @@ export interface Job {
 	issue?: number;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
 	baseRepo?: string;
+	/** Set for headless CI jobs (`crew run --ci`). */
+	ci?: CiState;
 }
+
+/** What a CI job decided from the target repo at the start, and what crew itself measured. */
+export interface CiState {
+	/** owner/repo#N the task came from. */
+	issue?: string;
+	/** Test command and Tier 2 globs, read once before any agent step. */
+	testCommand?: string;
+	tier2Globs: string[];
+	/** Commit the job branched from, and the reproducer's last commit. */
+	baseSha?: string;
+	reproSha?: string;
+	/** Exit codes of the test command crew ran: before must fail, after must pass. */
+	tests: { before?: { exitCode: number }; after?: { exitCode: number } };
+	proposal?: string;
+}
+
+/** Runs the target repo's test command; crew's own pass/fail signal, never the model's. */
+export type TestRunner = (repo: string, command: string) => Promise<{ exitCode: number }>;
 
 export interface StepRequest {
 	role: Role;
@@ -95,6 +119,10 @@ export interface Actions {
 	head(repo: string): Promise<{ branch: string; sha: string }>;
 	/** True if `older` is an ancestor of `newer` (fast-forward history). */
 	isAncestor(repo: string, older: string, newer: string): Promise<boolean>;
+	/** `git status --porcelain` entries (tracked changes and untracked files); empty when clean. */
+	uncommitted(repo: string): Promise<string[]>;
+	/** Paths changed between two commits (repo-relative, forward slashes). */
+	changedFiles(repo: string, from: string, to: string): Promise<string[]>;
 	/** Commit the remote branch points at, or undefined if it does not exist. */
 	remoteSha(repo: string, branch: string): Promise<string | undefined>;
 	/** Push exactly `sha` to the branch through git spush (the Sphinx check runs). */

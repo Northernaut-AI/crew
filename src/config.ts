@@ -34,6 +34,8 @@ export const ARC_TOOLS = [
 /** The most each role may ever have. `.crew.json` can only narrow these. */
 export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 	planner: ["read", "grep", "find", "ls", ...ARC_TOOLS],
+	// CI only: writes and commits the failing test (reproducer skill).
+	reproducer: ["read", "grep", "find", "ls", "bash", "edit", "write"],
 	worker: ["read", "grep", "find", "ls", "bash", "edit", "write", ...ARC_TOOLS],
 	reviewer: ["read", "grep", "find", "ls", "bash", ...ARC_TOOLS],
 	coach: ["read", "grep", "find", "ls"],
@@ -42,6 +44,7 @@ export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 export const DEFAULTS: CrewConfig = {
 	models: {
 		planner: "anthropic/claude-opus-5-5",
+		reproducer: "anthropic/claude-sonnet-5-5",
 		worker: "anthropic/claude-sonnet-5-5",
 		// Always a different vendor from the worker.
 		reviewer: "openai/gpt-6-sol",
@@ -50,6 +53,7 @@ export const DEFAULTS: CrewConfig = {
 	},
 	tools: {
 		planner: [...ALLOWED_TOOLS.planner],
+		reproducer: [...ALLOWED_TOOLS.reproducer],
 		worker: [...ALLOWED_TOOLS.worker],
 		// bash so it can rerun tests; the permission gate blocks anything destructive or outbound.
 		reviewer: [...ALLOWED_TOOLS.reviewer],
@@ -61,6 +65,9 @@ export const DEFAULTS: CrewConfig = {
 	worktreeCopy: [],
 	worktreeSetup: [],
 };
+
+/** The highest cost cap any job may have (.crew.json or a CI product-pack budget). */
+export const MAX_COST_CAP_USD = 50;
 
 /** Values passed to Pi on the command line: letters, digits and . _ - / : only. */
 export const SAFE_ARG = /^[A-Za-z0-9._\-/:]+$/;
@@ -78,7 +85,7 @@ export function validateConfig(cfg: CrewConfig): CrewConfig {
 	}
 	if (!SAFE_ARG.test(cfg.branchPrefix) || !cfg.branchPrefix.endsWith("/")) throw new Error(".crew.json: branchPrefix must look like 'crew/'");
 	if (!(cfg.maxReviewRounds >= 1 && cfg.maxReviewRounds <= 5)) throw new Error(".crew.json: maxReviewRounds must be 1-5");
-	if (!(cfg.costCapUsd > 0 && cfg.costCapUsd <= 50)) throw new Error(".crew.json: costCapUsd must be between 0 and 50");
+	if (!(cfg.costCapUsd > 0 && cfg.costCapUsd <= MAX_COST_CAP_USD)) throw new Error(`.crew.json: costCapUsd must be between 0 and ${MAX_COST_CAP_USD}`);
 	for (const f of cfg.worktreeCopy) {
 		// Relative paths inside the repo only: copied files must never come from or land outside it.
 		if (!SAFE_ARG.test(f) || f.startsWith("/") || /^[A-Za-z]:/.test(f) || f.split("/").includes("..")) throw new Error(`.crew.json: worktreeCopy entry not allowed: ${f}`);

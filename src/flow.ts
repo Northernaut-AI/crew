@@ -1,7 +1,8 @@
+import { ciCostCap, plannedTier2, resolveTestCommand, shellTestRunner, tier2Globs, tier2Hits } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
-import { parseVerdict, plannerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
+import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
 import { newJobId, type Store } from "./store.ts";
-import type { Actions, Engine, Job, Role, Step } from "./types.ts";
+import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
 /**
  * The dispatcher. Every change to a job is saved before and after each step,
@@ -14,31 +15,43 @@ import type { Actions, Engine, Job, Role, Step } from "./types.ts";
  *
  * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
  * awaiting_push_approval, and only a human `approve` from there pushes.
+ *
+ * CI jobs (`ci` set) never wait for a human:
+ *   planning -> reproducing -> working <-> reviewing -> pushing (draft PR) -> done
+ *   Tier 2 (planned or made) -> proposal; no failing test before or no pass after -> needs_human.
+ * Crew runs the test command itself: the model's word is never the pass/fail signal.
  */
 export class Crew {
 	private readonly store: Store;
 	private readonly engine: Engine;
 	private readonly actions: Actions;
 	private readonly configFor: (repo: string) => CrewConfig;
+	private readonly runTests: TestRunner;
 
-	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string) => CrewConfig = loadConfig) {
+	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string) => CrewConfig = loadConfig, runTests: TestRunner = shellTestRunner) {
 		this.store = store;
 		this.engine = engine;
 		this.actions = actions;
 		this.configFor = configFor;
+		this.runTests = runTests;
 	}
 
-	/** `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout. */
-	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean } = {}): Promise<Job> {
+	/**
+	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
+	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
+	 */
+	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; ci?: { issue?: string } } = {}): Promise<Job> {
 		const cfg = this.configFor(repo);
 		const id = newJobId();
 		const now = new Date().toISOString();
+		const testCommand = opts.ci ? resolveTestCommand(repo) : undefined;
 		const job: Job = {
 			id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
-			steps: [], costTotal: 0, costCap: cfg.costCapUsd, createdAt: now, updatedAt: now,
+			steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd) : cfg.costCapUsd, createdAt: now, updatedAt: now,
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
+			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), tests: {} } } : {}),
 		};
 		this.store.save(job);
 		if (opts.worktree) {
@@ -51,6 +64,10 @@ export class Crew {
 			this.store.save(job);
 		} else {
 			await this.actions.prepareBranch(repo, job.branch);
+		}
+		if (job.ci) {
+			job.ci.baseSha = (await this.actions.head(job.repo)).sha;
+			if (!job.ci.testCommand) return this.stop(job, "needs_human", "no test command: set commands.test in product-pack.yml or a \"test\" script in package.json");
 		}
 		return this.advance(job);
 	}
@@ -99,7 +116,30 @@ export class Crew {
 				switch (job.status) {
 					case "planning": {
 						await this.step(job, "planner", cfg, plannerPrompt(job));
-						return this.stop(job, "awaiting_plan_approval");
+						if (!job.ci) return this.stop(job, "awaiting_plan_approval");
+						const plan = this.lastOutput(job, "planner") ?? "";
+						const tier2 = plannedTier2(plan, job.ci.tier2Globs);
+						if (tier2.length) return this.propose(job, job.ci, plan, `plan touches Tier 2: ${tier2.join(", ")}`);
+						job.status = "reproducing";
+						this.store.save(job);
+						break;
+					}
+					case "reproducing": {
+						const ci = job.ci!;
+						const step = await this.step(job, "reproducer", cfg, reproducerPrompt(job, this.lastOutput(job, "planner") ?? ""));
+						const head = await this.actions.head(job.repo);
+						if (head.branch !== job.branch) return this.stop(job, "needs_human", `reproducer left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
+						const committed = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
+						if (!committed) return this.stop(job, "needs_human", "could not reproduce: the reproducer committed no failing test");
+						ci.reproSha = head.sha;
+						const loose = await this.actions.uncommitted(job.repo);
+						if (loose.length) return this.stop(job, "needs_human", `reproducer left uncommitted changes: ${loose.join(", ")}`);
+						ci.tests.before = await this.runTests(job.repo, ci.testCommand!);
+						this.store.save(job);
+						if (ci.tests.before.exitCode === 0) return this.stop(job, "needs_human", `could not reproduce: \`${ci.testCommand}\` passes with the reproduction test`);
+						job.status = "working";
+						this.store.save(job);
+						break;
 					}
 					case "working": {
 						const feedback = job.round > 1 ? this.lastOutput(job, "reviewer", job.round - 1) : undefined;
@@ -120,6 +160,14 @@ export class Crew {
 						job.reviewedSha = head.sha;
 						const verdict = parseVerdict(step.output ?? "");
 						job.verdict = verdict;
+						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, this.ciProposal(job, []), "reviewer: needs human (Tier 2)");
+						if (job.ci && verdict === "APPROVE") {
+							const stop = await this.ciChecks(job, job.ci, head.sha);
+							if (stop) return stop;
+							job.status = "pushing";
+							this.store.save(job);
+							break;
+						}
 						if (verdict === "APPROVE") return this.stop(job, "awaiting_push_approval");
 						if (verdict === "NEEDS HUMAN") return this.stop(job, "awaiting_push_approval", "reviewer: needs human (Tier 2)");
 						if (verdict === undefined) return this.stop(job, "needs_human", "reviewer gave no verdict");
@@ -165,7 +213,8 @@ export class Crew {
 		job.pushedSha = reviewed;
 		this.store.save(job);
 		if (!job.prUrl) {
-			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, `crew: ${job.task.slice(0, 60)}`, this.prBody(job)));
+			const title = job.ci ? job.task.split("\n")[0].slice(0, 70) : job.task.slice(0, 60);
+			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, `crew: ${title}`, this.prBody(job)));
 			this.store.save(job);
 		}
 	}
@@ -180,7 +229,7 @@ export class Crew {
 			status: "running", startedAt: new Date().toISOString(), cost: 0,
 		};
 		if (!existing) {
-			if (role === "worker") step.headBefore = (await this.actions.head(job.repo)).sha;
+			if (role === "worker" || role === "reproducer") step.headBefore = (await this.actions.head(job.repo)).sha;
 			job.steps.push(step);
 		}
 		step.status = "running";
@@ -211,7 +260,42 @@ export class Crew {
 		return job;
 	}
 
+	/**
+	 * CI checks after an approving review, all measured by crew on the reviewed commit: no Tier 2 file changed,
+	 * nothing left uncommitted, the reproduction test untouched by the fix, and the test command passes.
+	 */
+	private async ciChecks(job: Job, ci: CiState, sha: string): Promise<Job | undefined> {
+		const tier2 = tier2Hits(await this.actions.changedFiles(job.repo, ci.baseSha!, sha), ci.tier2Globs);
+		if (tier2.length) return this.propose(job, ci, this.ciProposal(job, tier2), `change touches Tier 2: ${tier2.join(", ")}`);
+		const loose = await this.actions.uncommitted(job.repo);
+		if (loose.length) return this.stop(job, "needs_human", `uncommitted changes after the fix: ${loose.join(", ")}`);
+		const fixed = new Set(await this.actions.changedFiles(job.repo, ci.reproSha!, sha));
+		const touched = (await this.actions.changedFiles(job.repo, ci.baseSha!, ci.reproSha!)).filter((f) => fixed.has(f));
+		if (touched.length) return this.stop(job, "needs_human", `the fix changed the reproduction test: ${touched.join(", ")}`);
+		ci.tests.after = await this.runTests(job.repo, ci.testCommand!);
+		this.store.save(job);
+		if (ci.tests.after.exitCode !== 0) return this.stop(job, "needs_human", `\`${ci.testCommand}\` still fails after the fix (exit ${ci.tests.after.exitCode})`);
+		return undefined;
+	}
+
+	private propose(job: Job, ci: CiState, proposal: string, note: string): Job {
+		ci.proposal = proposal;
+		return this.stop(job, "proposal", note);
+	}
+
+	/** Plan, the Tier 2 files the change touched (never pushed), and the review. */
+	private ciProposal(job: Job, tier2: string[]): string {
+		return [
+			this.lastOutput(job, "planner") ?? "",
+			...(tier2.length ? ["", `Tier 2 files the change touched (not pushed): ${tier2.join(", ")}`] : []),
+			"",
+			"Review:",
+			this.lastOutput(job, "reviewer") ?? "",
+		].join("\n");
+	}
+
 	private prBody(job: Job): string {
+		if (job.ci) return this.ciPrBody(job, job.ci);
 		return [
 			`Crew job \`${job.id}\`: ${job.task}`,
 			"",
@@ -224,6 +308,27 @@ export class Crew {
 			this.lastOutput(job, "planner") ?? "",
 			"",
 			"</details>",
+		].join("\n");
+	}
+
+	private ciPrBody(job: Job, ci: CiState): string {
+		return [
+			`Draft PR from crew job \`${job.id}\`: ${job.task.split("\n")[0]}`,
+			"",
+			...(ci.issue ? [`Closes ${ci.issue}`, ""] : []),
+			`Reproduced: \`${ci.testCommand}\` exited ${ci.tests.before?.exitCode} with the failing test (${ci.reproSha?.slice(0, 7)}), and ${ci.tests.after?.exitCode} after the fix (run by crew, not reported by the model).`,
+			`Review rounds: ${job.round}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
+			"",
+			"<details><summary>Plan</summary>",
+			"",
+			this.lastOutput(job, "planner") ?? "",
+			"",
+			"</details>",
+			"",
+			"## Evidence pack",
+			"",
+			"<!-- crew:evidence-pack - reserved for the evidence pack (a later crew version fills this section) -->",
+			"_Not attached yet._",
 		].join("\n");
 	}
 }

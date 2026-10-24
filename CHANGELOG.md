@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `crew run --ci (--issue <owner/repo#N> | "<task>") [--repo] [--result]`: headless jobs for CI. No approvals; a reproducer step commits a failing test; crew runs the repo's test command itself (must fail before, pass after); Tier 2 plans or changes end as a written proposal; fixes end as a draft PR (plain `git push`, never `git spush`). Exit codes 0/2/3/1 and a JSON result file.
+- `reproducer` role (worker's tools without Arc, worker's model by default).
+- Budget per job from `product-pack.yml` `budgets.per_ticket_usd` in CI (capped at $50).
+### Security
+- CI: test command, budget and Tier 2 globs are read before any agent step; the fix may not touch the reproduction test; uncommitted changes stop the job; Pi gets no GitHub token; the test command gets no secret-looking variables; tokens are redacted from the result.
+
 ## [0.3.1] - 2026-10-23
 ### Fixed
 - Worktree jobs push from the main checkout: Sphinx runs in WSL and cannot follow a worktree's Windows gitdir path (first real board push failed on this).
