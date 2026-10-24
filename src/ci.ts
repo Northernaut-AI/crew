@@ -7,7 +7,7 @@ import { type BoardIssue, issueTask } from "./board.ts";
 import { MAX_COST_CAP_USD, repoConfig } from "./config.ts";
 import { killTree } from "./engine.ts";
 import type { Crew } from "./flow.ts";
-import type { Handoff, Job, TestRunner } from "./types.ts";
+import type { Handoff, Job, Scenario, TestRunner } from "./types.ts";
 
 /**
  * Headless CI mode (`crew run --ci`): no approvals, a reproduction test crew itself runs before and
@@ -172,6 +172,17 @@ const WEAKENS_TESTS = /\.(only|skip|skipIf|todo|failing|fails)\b|\b(xit|xtest|xd
  */
 export function reproTestEdits(diff: string): string[] {
 	const out = new Set<string>();
+	for (const { file, kind, text } of diffLines(diff)) {
+		if (kind === "binary") out.add(`${file} (binary change)`);
+		else if (kind === "-") out.add(`${file} (changed or removed lines)`);
+		else if (WEAKENS_TESTS.test(text)) out.add(`${file} (adds a skip, only or todo)`);
+	}
+	return [...out];
+}
+
+/** The added and removed lines of a `git diff -U0`, with their file; header lines are never mistaken for content. */
+function diffLines(diff: string): { file: string; kind: "+" | "-" | "binary"; text: string }[] {
+	const out: { file: string; kind: "+" | "-" | "binary"; text: string }[] = [];
 	let file = "";
 	let header = false;
 	for (const line of diff.split(/\r?\n/)) {
@@ -180,11 +191,42 @@ export function reproTestEdits(diff: string): string[] {
 			header = true;
 		} else if (line.startsWith("@@")) header = false;
 		else if (header) {
-			if (line.startsWith("Binary files")) out.add(`${file} (binary change)`);
-		} else if (line.startsWith("-")) out.add(`${file} (changed or removed lines)`);
-		else if (line.startsWith("+") && WEAKENS_TESTS.test(line)) out.add(`${file} (adds a skip, only or todo)`);
+			if (line.startsWith("Binary files")) out.push({ file, kind: "binary", text: "" });
+		} else if (line.startsWith("-") || line.startsWith("+")) out.push({ file, kind: line[0] as "+" | "-", text: line.slice(1) });
 	}
-	return [...out];
+	return out;
+}
+
+/** Test files, by the usual layouts; crew checks only these for scenario tests and skips. */
+export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/;
+
+/**
+ * The plan's scenarios: rows of `| S<n> | Scenario | Steps in the app | Data | Expected |`, wherever they are.
+ * `S<n>`, not a plain number, so plannedTier2 (numbered plan steps) never reads them, and they never hide a step. At most 12.
+ */
+export function planScenarios(plan: string): Scenario[] {
+	const out = new Map<number, Scenario>();
+	for (const line of plan.split(/\r?\n/)) {
+		if (!line.trim().startsWith("|")) continue;
+		const cells = line.trim().split("|").slice(1, -1).map((c) => c.trim());
+		const n = Number(cells[0]?.match(/^\**S(\d{1,2})\**$/i)?.[1]);
+		if (!n || cells.length < 5 || out.has(n)) continue;
+		out.set(n, { n, name: cells[1], steps: cells[2], data: cells[3], expected: cells[4] });
+	}
+	return [...out.values()].slice(0, 12);
+}
+
+/**
+ * Scenario checks on the added lines of the test files (`git diff -U0`, base to the reviewed commit):
+ * every scenario needs a test named `scenario-<n>`, and no added line may skip, focus or todo a test.
+ */
+export function scenarioProblems(diff: string, scenarios: Scenario[]): string[] {
+	const added = diffLines(diff).filter((l) => l.kind === "+");
+	const text = added.map((l) => l.text).join("\n");
+	// `scenario-2` in a test title, or `test_scenario_2` / `TestScenario2`-style names; never matches scenario-12 for 1.
+	const missing = scenarios.filter((s) => !new RegExp(`scenario[-_]?${s.n}(?!\\d)`, "i").test(text)).map((s) => `S${s.n}`);
+	const skips = [...new Set(added.filter((l) => WEAKENS_TESTS.test(l.text)).map((l) => l.file))];
+	return [...(missing.length ? [`no scenario-<n> test for ${missing.join(", ")}`] : []), ...(skips.length ? [`a test is skipped, focused or todo in ${skips.join(", ")}`] : [])];
 }
 
 /** The planner skill ends with `Waiting for "go".`; in CI nobody approves the plan, so that line is dropped. */

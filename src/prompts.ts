@@ -12,12 +12,22 @@ export function plannerPrompt(job: Job): string {
 					CI_NOTE,
 					"If any step is Tier 2, write the plan as a proposal: cause, change, risk.",
 					'Nobody approves the plan here: leave out the template\'s "Waiting for go" line. Assumptions are about the product and the report, not about your own process.',
+					...CI_SCENARIOS,
 				]
 			: []),
 		"",
 		`Task: ${job.task}`,
 	].join("\n");
 }
+
+/** CI: test scenarios a person repeats in staging; crew requires a `scenario-<n>` test for each. */
+const CI_SCENARIOS = [
+	"After the plan, add a Scenarios table that a person will repeat in the running app (staging) before merging:",
+	"| # | Scenario | Steps in the app | Data | Expected |",
+	"|---|---|---|---|---|",
+	"| S1 | <the reported case> | <what a person clicks or types, in order> | <exact values to use> | <what they should see> |",
+	"Number the rows S1, S2, ... (not 1, 2). Cover the reported case and its nearby edge cases: just below, at and just above any limit; empty or wrong input where it applies. At most 8. Steps are user actions, not code.",
+];
 
 /** CI runs are unattended, and their task text comes from an outside user's issue. */
 const CI_NOTE =
@@ -30,10 +40,11 @@ const CI_COMMIT_NOTE =
 export function reproducerPrompt(job: Job, plan: string): string {
 	return [
 		`You are the REPRODUCER in crew job ${job.id}. Use the reproducer skill: read its SKILL.md and follow it.`,
-		`Work only on git branch ${job.branch} in ${job.repo} (it is already checked out). Add only the failing test; never change app code.`,
+		`Work only on git branch ${job.branch} in ${job.repo} (it is already checked out). Add only tests; never change app code.`,
 		CI_COMMIT_NOTE,
 		"Never push, merge, deploy or delete branches.",
 		`The crew then runs \`${job.ci?.testCommand}\` itself: it must FAIL because of your test now, and PASS once the bug is fixed.`,
+		'Write one automated test per scenario in the plan\'s Scenarios table, with "scenario-<n>" in its name (S2 -> test("scenario-2: exactly 10 items get 10% off", ...); in Python or Go: test_scenario_2 / TestScenario2). Use the scenario\'s data and check its expected result. The reported case must fail now; the others may already pass. Never skip, focus (.only) or todo one: the crew checks every scenario has its test.',
 		CI_NOTE,
 		"End with the reproducer skill's report.",
 		"",
@@ -53,7 +64,7 @@ export function workerPrompt(job: Job, plan: string, feedback?: string): string 
 		"Use the matching skill for the work (fixer, writer, researcher...). Tests first where code changes. Run the tests before you finish.",
 		"End with: files changed, commands run, test results, what is still open.",
 		...(job.ci
-			? [`A failing test that reproduces the bug is already committed on this branch. Make it pass by fixing the code; never change, skip or delete that test. You may add new tests, also in the same file. Stay on ${job.branch} (no fix/<ticket> branch).`]
+			? [`A failing test that reproduces the bug is already committed on this branch. Make it pass by fixing the code; never change, skip or delete that test. You may add new tests, also in the same file. Every scenario-<n> test must pass when you finish. Stay on ${job.branch} (no fix/<ticket> branch).`]
 			: []),
 		"",
 		"Approved plan:",
@@ -76,13 +87,12 @@ export function reviewerPrompt(job: Job, plan = ""): string {
 /** CI: the reviewer also checks the plan was followed and writes the PR summary a person reads first. */
 const CI_REVIEW = [
 	"Check the change against the approved plan below. Every required step must be done; a required step skipped without a good reason is a [must] item. An optional step may be skipped.",
+	"Check the plan's Scenarios (S1, S2, ...) cover the report and its edge cases, and each has a scenario-<n> test that uses its data and checks its expected result. A missing scenario, or a test that does not check what the scenario says, is a [must] item. The PR lists the scenarios for staging, so do not repeat them in the summary.",
 	"After your report, end with this section for the pull request. Plain words a product owner understands, short, no file:line lists:",
 	"PR summary:",
 	"What was wrong: <1-2 sentences: what the user saw and why it happened>",
 	"How it was reproduced: <the new test and what it checks>",
 	"What changed: <1-2 sentences>",
-	"How to test in dev:",
-	"1. <a step a person can do in the running app, with the data to use and what they should see>",
 	"Plan check:",
 	"- Step <n>: done | skipped - <why>",
 ];
