@@ -5,6 +5,7 @@
 - `crew run --ci (--issue <owner/repo#N> | "<task>") [--repo] [--result]`: headless jobs for CI. No approvals; a reproducer step commits a failing test; crew runs the repo's test command itself (must fail before, pass after); Tier 2 plans or changes end as a written proposal; fixes end as a draft PR (plain `git push`, never `git spush`). Exit codes 0/2/3/1 and a JSON result file.
 - `reproducer` role (worker's tools without Arc, worker's model by default).
 - Budget per job from `product-pack.yml` `budgets.per_ticket_usd` in CI (capped at $50).
+- CI passes the product's own commands (`product-pack.yml` `commands.*` that are not templates, plus the resolved test command) to Pi as `CREW_ALLOWED_COMMANDS` (JSON), read once at the start; the northernaut-pi permission gate allows exactly those headless. Interactive steps never get it, not even inherited from crew's environment.
 ### Security
 - CI: test command, budget and Tier 2 globs are read before any agent step; the fix may not touch the reproduction test; uncommitted changes stop the job; Pi gets no GitHub token; the test command gets no secret-looking variables; tokens are redacted from the result.
 

@@ -23,6 +23,8 @@ export function piArgs(sessionId: string, model: string, tools: readonly string[
  * - The prompt goes in on stdin, so no prompt text passes through any shell.
  * - CREW_ROLE is set, so the permission gate blocks every outbound command (push, PR, POST)
  *   inside the step: only the crew pushes, after a human approves.
+ * - CI only: CREW_ALLOWED_COMMANDS (JSON) lists the product's own commands, which the gate then
+ *   allows without a human or Jev.
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
 export class PiEngine implements Engine {
@@ -63,7 +65,12 @@ export class PiEngine implements Engine {
 				windowsVerbatimArguments: isCmd,
 				// Own process group off Windows, so a timeout can stop everything the step started.
 				detached: process.platform !== "win32",
-				env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !this.dropEnv.includes(k))), CREW_ROLE: req.role },
+				// CREW_ALLOWED_COMMANDS comes only from the job (CI), never from crew's own environment.
+				env: {
+					...Object.fromEntries(Object.entries(process.env).filter(([k]) => !this.dropEnv.includes(k) && k !== "CREW_ALLOWED_COMMANDS")),
+					CREW_ROLE: req.role,
+					...(req.allowedCommands ? { CREW_ALLOWED_COMMANDS: JSON.stringify(req.allowedCommands) } : {}),
+				},
 			});
 			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
 			const collector = new PiJsonCollector();

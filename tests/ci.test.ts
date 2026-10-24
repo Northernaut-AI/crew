@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import {
-	CiGitActions, ciCostCap, ciExitCode, ciMain, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, redact,
+	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, redact,
 	resolveTestCommand, scrubbedEnv, shellTestRunner, tier2Globs, tier2Hits, yamlValue,
 } from "../src/ci.ts";
 import { DEFAULTS } from "../src/config.ts";
@@ -176,6 +176,14 @@ describe("crew run --ci: what is read from the target repo", () => {
 		assert.equal(resolveTestCommand(repo()), undefined);
 	});
 
+	test("allowed commands for the gate: real pack commands plus the test command, no templates, no duplicates", () => {
+		const pack = "commands:\n  install: npm ci\n  test: npm test\n  e2e: <npm run e2e>\n  build: cd web && npm run build  # comment\n  repro: npm run repro -- {ticket}\n  lint:\nother:\n  x: y\n";
+		assert.deepEqual(ciAllowedCommands(repo({ "product-pack.yml": pack }), "npm test"), ["npm ci", "npm test", "cd web && npm run build"]);
+		assert.deepEqual(ciAllowedCommands(repo({ "product-pack.yml": "commands:\n  run: npm run x -- <ticket>\n" }), "bun run test"), ["bun run test"]);
+		assert.deepEqual(ciAllowedCommands(repo(), "npm test"), ["npm test"]);
+		assert.deepEqual(ciAllowedCommands(repo(), undefined), []);
+	});
+
 	test("budget: per_ticket_usd when valid (capped at 50), else the config cap", () => {
 		assert.equal(ciCostCap(repo({ "product-pack.yml": PACK }), 5), 2);
 		assert.equal(ciCostCap(repo({ "product-pack.yml": "budgets:\n  per_ticket_usd: 500\n" }), 5), 50);
@@ -201,6 +209,7 @@ describe("crew run --ci: the flow", () => {
 		const job = await start();
 		assert.equal(job.status, "done", job.note);
 		assert.deepEqual(roles(engine), ["planner", "reproducer", "worker", "reviewer"]);
+		for (const c of engine.calls) assert.deepEqual(c.allowedCommands, ["npm ci", "npm test"], `${c.role} gets the pack's commands for the gate`);
 		assert.deepEqual(testRuns, ["npm test", "npm test"]);
 		assert.equal(job.costCap, 2, "budget from product-pack.yml");
 		assert.deepEqual(actions.pushes, [job.reviewedSha]);
@@ -328,6 +337,7 @@ describe("crew run --ci: the flow", () => {
 		assert.equal(job.ci, undefined);
 		assert.equal(job.costCap, DEFAULTS.costCapUsd);
 		assert.deepEqual(roles(engine), ["planner"]);
+		assert.equal(engine.calls[0].allowedCommands, undefined, "no allowlist outside CI");
 		assert.deepEqual(testRuns, []);
 	});
 });
@@ -411,12 +421,12 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		assert.deepEqual(Object.keys(env), ["PATH", "HOME"]);
 	});
 
-	test("PiEngine: CI drops the GitHub token from Pi's environment and still sets CREW_ROLE (Windows and Linux)", async () => {
+	test("PiEngine: CI drops the GitHub token from Pi's environment, sets CREW_ROLE and the job's allowlist (Windows and Linux)", async () => {
 		const dir = repo();
 		const script = join(dir, "fakepi.mjs");
 		writeFileSync(script, [
 			'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {',
-			"  const text = JSON.stringify({ gh: process.env.GH_TOKEN ?? null, role: process.env.CREW_ROLE });",
+			"  const text = JSON.stringify({ gh: process.env.GH_TOKEN ?? null, role: process.env.CREW_ROLE, allowed: process.env.CREW_ALLOWED_COMMANDS ?? null });",
 			'  process.stdout.write(JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop", usage: { cost: { total: 0.01 } } } }) + "\\n");',
 			"});",
 		].join("\n"));
@@ -427,12 +437,15 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		const req = { role: "reproducer" as const, sessionId: "s1", model: "a/b", tools: ["read"], prompt: "p", cwd: dir, resume: false };
 		const saved = process.env.GH_TOKEN;
 		process.env.GH_TOKEN = "not-a-real-token";
+		process.env.CREW_ALLOWED_COMMANDS = '["inherited; must not reach pi"]';
 		try {
-			assert.deepEqual(JSON.parse((await new PiEngine(cmd, 60_000, ["GH_TOKEN"]).runStep(req)).text), { gh: null, role: "reproducer" });
-			assert.deepEqual(JSON.parse((await new PiEngine(cmd, 60_000).runStep(req)).text), { gh: "not-a-real-token", role: "reproducer" }, "interactive default unchanged");
+			const ciReq = { ...req, allowedCommands: ["npm ci", "npm test"] };
+			assert.deepEqual(JSON.parse((await new PiEngine(cmd, 60_000, ["GH_TOKEN"]).runStep(ciReq)).text), { gh: null, role: "reproducer", allowed: '["npm ci","npm test"]' });
+			assert.deepEqual(JSON.parse((await new PiEngine(cmd, 60_000).runStep(req)).text), { gh: "not-a-real-token", role: "reproducer", allowed: null }, "interactive default unchanged, no inherited allowlist");
 		} finally {
 			if (saved === undefined) delete process.env.GH_TOKEN;
 			else process.env.GH_TOKEN = saved;
+			delete process.env.CREW_ALLOWED_COMMANDS;
 		}
 	});
 });
