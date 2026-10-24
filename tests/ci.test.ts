@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import {
-	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact,
-	resolveTestCommand, scrubbedEnv, shellTestRunner, tier2Globs, tier2Hits, yamlValue,
+	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciPlan, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact,
+	resolveTestCommand, safeMarkdown, scrubbedEnv, shellTestRunner, splitPrSummary, tier2Globs, tier2Hits, yamlValue,
 } from "../src/ci.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { PiEngine } from "../src/engine.ts";
@@ -243,9 +243,13 @@ describe("crew run --ci: the flow", () => {
 		const pr = actions.prs[0];
 		assert.equal(pr.title, "crew: #7 Totals are wrong");
 		assert.match(pr.body, /^Closes o\/r#7$/m);
-		assert.match(pr.body, /`npm test` exited 1 .* and 0 after the fix/);
-		assert.match(pr.body, /^## Evidence pack$/m);
+		assert.match(pr.body, /^- \[x\] Reproduced: `npm test` exited 1 with the new failing test/m);
+		assert.match(pr.body, /^- \[x\] Fixed: `npm test` exited 0 on the reviewed commit/m);
+		assert.match(pr.body, /^- Files changed: `tests\/bug\.test\.ts`, `src\/app\.ts`$/m);
+		assert.match(pr.body, /^## Before you merge$/m);
+		assert.match(pr.body, /_The reviewer wrote no summary/, "no PR summary section: a fallback line, not an empty section");
 		assert.doesNotMatch(pr.body, /^body$/m, "the issue body is not copied into the PR");
+		assert.match(engine.calls[3].prompt, /Plan check:[\s\S]*Approved plan:\n## Plan: fix x/, "the reviewer checks the plan was followed");
 		assert.match(engine.calls[1].prompt, /reproducer skill[\s\S]*`npm test`[\s\S]*FAIL/);
 		assert.match(engine.calls[2].prompt, /never change, skip or delete that test/);
 		assert.match(engine.calls[3].prompt, /git diff base\.\.\.crew\//, "review against the commit the job branched from");
@@ -255,6 +259,32 @@ describe("crew run --ci: the flow", () => {
 		assert.deepEqual(r.tests, { before: { command: "npm test", exitCode: 1 }, after: { command: "npm test", exitCode: 0 } });
 		assert.deepEqual(r.steps.map((s) => s.role), ["planner", "reproducer", "worker", "reviewer"]);
 		assert.ok(Math.abs(r.costUsd - 0.4) < 1e-9);
+	});
+
+	test("PR body: the reviewer's summary first, sanitized; plan without the approval line; review collapsed without the summary", async () => {
+		const review = [
+			"## Review: #7", "Verdict: APPROVE", "Items: none", "",
+			"PR summary:", "What was wrong: totals skip tax. Fixes other/repo#3, ask @someone <!-- hidden -->", "How to test in dev:", "1. Add 2 items", "Plan check:", "- Step 1: done",
+		].join("\n");
+		const { actions, start } = ci({ replies: { planner: [`${PLAN}\n\nWaiting for "go".`], reviewer: [review] } });
+		const job = await start();
+		assert.equal(job.status, "done", job.note);
+		const body = actions.prs[0].body;
+		const summaryAt = body.indexOf("## Summary\n\nWhat was wrong: totals skip tax.");
+		assert.ok(summaryAt > 0 && summaryAt < body.indexOf("## Evidence"), "the summary leads");
+		assert.match(body, /Fixes `other\/repo#3`, ask `@someone`/, "model text closes no other issue and pings nobody");
+		assert.doesNotMatch(body, /hidden|Waiting for/);
+		assert.match(body, /<summary>Review<\/summary>\n\n## Review: #7\nVerdict: APPROVE\nItems: none\n\n<\/details>/, "the summary is not repeated in the review");
+		assert.equal((body.match(/^Closes /gm) ?? []).length, 1);
+	});
+
+	test("safeMarkdown, splitPrSummary, ciPlan", () => {
+		assert.equal(safeMarkdown("a <details><summary>x</summary> b </details> close #4, resolved: o/r#5 cc @x-y", 1000), "a <summary>x</summary> b  close `#4`, resolved: `o/r#5` cc `@x-y`");
+		assert.equal(safeMarkdown("mail me a@b.com or see https://x.io/@me", 1000), "mail me a@b.com or see https://x.io/@me", "emails and URLs are not mentions");
+		assert.match(safeMarkdown("x".repeat(50), 10), /^x{10}\n\n_\(cut: longer than 10 characters\)_$/);
+		assert.deepEqual(splitPrSummary("r\n**PR summary:**\ns"), { review: "r", summary: "s" });
+		assert.deepEqual(splitPrSummary("r only"), { review: "r only" });
+		assert.equal(ciPlan('## Plan\nstep\nWaiting for "go".\n'), "## Plan\nstep");
 	});
 
 	test("the test passes before the fix: not reproduced, needs_human, nothing else runs", async () => {
@@ -719,8 +749,9 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 		assert.equal(h.closes, "o/r#7");
 		assert.equal(h.title, "crew: #7 Totals are wrong");
 		assert.match(h.body, /^Closes o\/r#7$/m);
-		assert.match(h.body, /`npm test` exited 1 .* and 0 after the fix/);
-		assert.match(h.body, /^## Evidence pack$/m);
+		assert.match(h.body, /^- \[x\] Reproduced: `npm test` exited 1 /m);
+		assert.match(h.body, /^- \[x\] Fixed: `npm test` exited 0 /m);
+		assert.match(h.body, /^## Evidence \(checked by crew/m);
 		assert.equal(g(a.dir, "bundle", "list-heads", join(a.handoff, "fix.bundle")), `${h.headSha} refs/heads/${h.branch}`);
 		assert.equal(crewBranches(a.bare), "", "nothing reached the remote");
 	});

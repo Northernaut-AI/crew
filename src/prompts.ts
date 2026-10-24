@@ -7,7 +7,13 @@ export function plannerPrompt(job: Job): string {
 		`Repository: ${job.repo}. Read its AGENTS.md, risk-map.yml and product-pack.yml if they exist; otherwise use the global house rules.`,
 		"You are read-only: do not edit files or run commands that change anything.",
 		"End with the planner skill's plan template. Do not ask questions unless the task is truly ambiguous; then list at most 3 and still give your best plan.",
-		...(job.ci ? [CI_NOTE, "If any step is Tier 2, write the plan as a proposal: cause, change, risk."] : []),
+		...(job.ci
+			? [
+					CI_NOTE,
+					"If any step is Tier 2, write the plan as a proposal: cause, change, risk.",
+					'Nobody approves the plan here: leave out the template\'s "Waiting for go" line. Assumptions are about the product and the report, not about your own process.',
+				]
+			: []),
 		"",
 		`Task: ${job.task}`,
 	].join("\n");
@@ -56,15 +62,30 @@ export function workerPrompt(job: Job, plan: string, feedback?: string): string 
 	].join("\n");
 }
 
-export function reviewerPrompt(job: Job): string {
+export function reviewerPrompt(job: Job, plan = ""): string {
 	return [
 		`You are the REVIEWER in crew job ${job.id}, round ${job.round}. You did not write this change.`,
 		`Use the reviewer skill: read its SKILL.md and follow it. Review git diff ${job.ci?.baseSha ?? "main"}...${job.branch} in ${job.repo}.`,
 		"Do not edit files. You may rerun tests.",
 		`Task it should satisfy: ${job.task}`,
 		"Your report MUST contain exactly one line starting with 'Verdict:' followed by APPROVE, REQUEST CHANGES or NEEDS HUMAN.",
+		...(job.ci ? [CI_NOTE, ...CI_REVIEW, "", "Approved plan:", plan] : []),
 	].join("\n");
 }
+
+/** CI: the reviewer also checks the plan was followed and writes the PR summary a person reads first. */
+const CI_REVIEW = [
+	"Check the change against the approved plan below. Every required step must be done; a required step skipped without a good reason is a [must] item. An optional step may be skipped.",
+	"After your report, end with this section for the pull request. Plain words a product owner understands, short, no file:line lists:",
+	"PR summary:",
+	"What was wrong: <1-2 sentences: what the user saw and why it happened>",
+	"How it was reproduced: <the new test and what it checks>",
+	"What changed: <1-2 sentences>",
+	"How to test in dev:",
+	"1. <a step a person can do in the running app, with the data to use and what they should see>",
+	"Plan check:",
+	"- Step <n>: done | skipped - <why>",
+];
 
 export const RESUME_PROMPT =
 	"You were interrupted. Continue exactly where you left off, finish the step, and end with the same report format you were asked for.";

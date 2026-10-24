@@ -1,4 +1,4 @@
-import { ciAllowedCommands, ciCostCap, plannedTier2, resolveTestCommand, shellTestRunner, tier2Globs, tier2Hits } from "./ci.ts";
+import { ciAllowedCommands, ciCostCap, ciPlan, plannedTier2, resolveTestCommand, safeMarkdown, shellTestRunner, splitPrSummary, tier2Globs, tier2Hits } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
 import { newJobId, type Store } from "./store.ts";
@@ -161,7 +161,7 @@ export class Crew {
 					case "reviewing": {
 						const head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `expected branch ${job.branch} checked out for review, found ${head.branch}`);
-						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job));
+						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job, this.lastOutput(job, "planner") ?? ""));
 						job.reviewedSha = head.sha;
 						const verdict = parseVerdict(step.output ?? "");
 						job.verdict = verdict;
@@ -301,7 +301,8 @@ export class Crew {
 	 * nothing left uncommitted, the reproduction test untouched by the fix, and the test command passes.
 	 */
 	private async ciChecks(job: Job, ci: CiState, sha: string): Promise<Job | undefined> {
-		const tier2 = tier2Hits(await this.actions.changedFiles(job.repo, ci.baseSha!, sha), ci.tier2Globs);
+		ci.changed = await this.actions.changedFiles(job.repo, ci.baseSha!, sha);
+		const tier2 = tier2Hits(ci.changed, ci.tier2Globs);
 		if (tier2.length) return this.propose(job, ci, this.ciProposal(job, tier2), `change touches Tier 2: ${tier2.join(", ")}`);
 		const loose = await this.actions.uncommitted(job.repo);
 		if (loose.length) return this.stop(job, "needs_human", `uncommitted changes after the fix: ${loose.join(", ")}`);
@@ -322,7 +323,7 @@ export class Crew {
 	/** Plan, the Tier 2 files the change touched (never pushed), and the review. */
 	private ciProposal(job: Job, tier2: string[]): string {
 		return [
-			this.lastOutput(job, "planner") ?? "",
+			ciPlan(this.lastOutput(job, "planner") ?? ""),
 			...(tier2.length ? ["", `Tier 2 files the change touched (not pushed): ${tier2.join(", ")}`] : []),
 			"",
 			"Review:",
@@ -347,24 +348,46 @@ export class Crew {
 		].join("\n");
 	}
 
+	/**
+	 * The draft PR a person reviews: the reviewer's plain summary (model text, sanitized), the evidence crew
+	 * measured itself, a checklist for the human reviewer, then the plan and review collapsed.
+	 * The issue body is never copied here: `Closes` links it.
+	 */
 	private ciPrBody(job: Job, ci: CiState): string {
+		const { review, summary } = splitPrSummary(this.lastOutput(job, "reviewer") ?? "");
+		const model = (role: Role) => job.steps.findLast((s) => s.role === role)?.model ?? "unknown model";
+		const sha = (s?: string) => `\`${s?.slice(0, 7) ?? "?"}\``;
+		const files = (ci.changed ?? []).map((f) => `\`${f.replace(/`/g, "")}\``).join(", ");
+		const collapsed = (title: string, text: string) => ["", `<details><summary>${title}</summary>`, "", safeMarkdown(text, 6000), "", "</details>"];
 		return [
-			`Draft PR from crew job \`${job.id}\`: ${job.task.split("\n")[0]}`,
-			"",
 			...(ci.issue ? [`Closes ${ci.issue}`, ""] : []),
-			`Reproduced: \`${ci.testCommand}\` exited ${ci.tests.before?.exitCode} with the failing test (${ci.reproSha?.slice(0, 7)}), and ${ci.tests.after?.exitCode} after the fix (run by crew, not reported by the model).`,
-			`Review rounds: ${job.round}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
+			"Draft from the fix team. A person reviews and merges it; nothing merges on its own.",
 			"",
-			"<details><summary>Plan</summary>",
+			"## Summary",
 			"",
-			this.lastOutput(job, "planner") ?? "",
+			summary ? safeMarkdown(summary, 3000) : "_The reviewer wrote no summary: see the plan and review below._",
 			"",
-			"</details>",
+			"## Evidence (checked by crew, not reported by a model)",
 			"",
-			"## Evidence pack",
+			`- [x] Reproduced: \`${ci.testCommand}\` exited ${ci.tests.before?.exitCode} with the new failing test (${sha(ci.reproSha)})`,
+			`- [x] Fixed: \`${ci.testCommand}\` exited ${ci.tests.after?.exitCode} on the reviewed commit (${sha(job.reviewedSha)})`,
+			"- [x] The fix did not change, skip or delete the reproduction test",
+			"- [x] No Tier 2 file changed (risk-map.yml)",
+			"- [x] Nothing left uncommitted",
+			`- [x] Reviewed by ${model("reviewer")}, written by ${model("worker")}: ${job.verdict} after ${job.round} round(s)`,
+			...(files ? [`- Files changed: ${files}`] : []),
+			`- Cost: $${job.costTotal.toFixed(2)} of the $${job.costCap.toFixed(2)} cap. Crew job \`${job.id}\`.`,
 			"",
-			"<!-- crew:evidence-pack - reserved for the evidence pack (a later crew version fills this section) -->",
-			"_Not attached yet._",
+			"## Before you merge",
+			"",
+			"- [ ] The cause in the summary matches the report in the linked issue",
+			"- [ ] The new test checks what the user saw, not only the changed line",
+			"- [ ] The change is small and touches nothing unrelated",
+			"- [ ] Every plan step is done, or skipped for a good reason (Plan check)",
+			"- [ ] Tried in dev with the steps in the summary",
+			"- [ ] Severity 4 or 5: a second person approved",
+			...collapsed("Plan", ciPlan(this.lastOutput(job, "planner") ?? "")),
+			...collapsed("Review", review),
 		].join("\n");
 	}
 }

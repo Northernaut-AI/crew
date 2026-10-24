@@ -84,6 +84,8 @@ export interface CiState {
 	reproSha?: string;
 	/** Exit codes of the test command crew ran: before must fail, after must pass. */
 	tests: { before?: { exitCode: number }; after?: { exitCode: number } };
+	/** Files the reviewed change touched (base..reviewed commit), for the PR body. */
+	changed?: string[];
 	proposal?: string;
 	/** `--handoff <dir>`: write the fix there instead of pushing (the job has no GitHub token). */
 	handoff?: string;
