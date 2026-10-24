@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard } from "./board.ts";
+import { CI_DROP_ENV, CiGitActions, ciMain } from "./ci.ts";
 import { PiEngine } from "./engine.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
@@ -12,6 +13,8 @@ import type { Job } from "./types.ts";
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
   crew run "<task>" [--repo <path>]   start a job (plans, then waits for your approval)
+  crew run --ci (--issue <owner/repo#N> | "<task>") [--repo <path>] [--result <file>]
+                                      headless: reproduce, fix, review, draft PR; exit 0 PR, 2 human/proposal, 3 over budget, 1 failed
   crew status [<job>]                 list jobs, or show one
   crew approve <job>                  approve the plan, or the reviewed branch (push + PR)
   crew reject <job> ["reason"]        cancel a job
@@ -26,6 +29,7 @@ const NEXT: Partial<Record<Job["status"], string>> = {
 	needs_human: "read crew log <job>; fix it by hand on the job branch, then crew approve <job> (reviews again), or crew reject <job>",
 	failed: "see the note; fix the cause, then crew resume <job>",
 	over_budget: "raise costCapUsd in .crew.json or reject the job",
+	proposal: "Tier 2: read the proposal in the job file (ci.proposal); a human makes the change",
 };
 
 function summary(job: Job): string {
@@ -47,6 +51,10 @@ async function main(argv: string[]) {
 	const crew = new Crew(store, new PiEngine(), new GitActions());
 	switch (cmd) {
 		case "run": {
+			if (rest.includes("--ci")) {
+				process.exitCode = await ciMain(rest, () => new Crew(store, new PiEngine(undefined, undefined, CI_DROP_ENV), new CiGitActions()));
+				return;
+			}
 			const repoIdx = rest.indexOf("--repo");
 			const repo = resolve(repoIdx >= 0 ? rest[repoIdx + 1] : process.cwd());
 			const task = positional(rest, ["--repo"]).join(" ").trim();

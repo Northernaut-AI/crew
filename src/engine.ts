@@ -28,11 +28,14 @@ export function piArgs(sessionId: string, model: string, tools: readonly string[
 export class PiEngine implements Engine {
 	private readonly command: string;
 	private readonly timeoutMs: number;
+	private readonly dropEnv: string[];
 
-	constructor(command = process.env.CREW_PI ?? (process.platform === "win32" ? "pi.cmd" : "pi"), timeoutMs = 45 * 60_000) {
+	/** `dropEnv`: variables Pi (and every command it runs) must not get, e.g. the GitHub token in CI. */
+	constructor(command = process.env.CREW_PI ?? (process.platform === "win32" ? "pi.cmd" : "pi"), timeoutMs = 45 * 60_000, dropEnv: string[] = []) {
 		if (/["%!^&|<>]/.test(command)) throw new Error(`Unsafe CREW_PI path: ${command}`);
 		this.command = command;
 		this.timeoutMs = timeoutMs;
+		this.dropEnv = dropEnv;
 	}
 
 	runStep(req: StepRequest): Promise<StepResult> {
@@ -60,7 +63,7 @@ export class PiEngine implements Engine {
 				windowsVerbatimArguments: isCmd,
 				// Own process group off Windows, so a timeout can stop everything the step started.
 				detached: process.platform !== "win32",
-				env: { ...process.env, CREW_ROLE: req.role },
+				env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !this.dropEnv.includes(k))), CREW_ROLE: req.role },
 			});
 			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
 			const collector = new PiJsonCollector();
@@ -92,7 +95,7 @@ export class PiEngine implements Engine {
 }
 
 /** Stops a step and everything it started (a hung test command, for example). */
-function killTree(pid: number | undefined): void {
+export function killTree(pid: number | undefined): void {
 	if (!pid) return;
 	if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" });
 	else {
