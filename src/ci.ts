@@ -366,7 +366,7 @@ export class CiGitActions extends GitActions {
 	async createPr(repo: string, branch: string, title: string, body: string): Promise<string> {
 		const bodyFile = join(tmpdir(), `crew-pr-${Date.now()}.md`);
 		writeFileSync(bodyFile, body);
-		return run("gh", ["pr", "create", "--draft", "--base", this.base, "--head", branch, "--title", title, "--body-file", bodyFile], repo);
+		return run("gh", ["pr", "create", "--draft", "--base", this.base, "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo); // `=`: a title starting with "-" stays a value
 	}
 }
 
