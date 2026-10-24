@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { DEFAULTS, loadConfig, vendor } from "../src/config.ts";
+import { DEFAULTS, loadConfig, operatorModels, vendor } from "../src/config.ts";
 import { parsePiJson, PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { parseVerdict } from "../src/prompts.ts";
@@ -309,6 +309,29 @@ describe("engine and config guards (review round 1)", () => {
 		assert.deepEqual(ok.tools.worker, ["read", "edit"]);
 		rmSync(dir, { recursive: true, force: true });
 		assert.equal(loadConfig(home), DEFAULTS);
+	});
+	test("CI operator models (CREW_MODELS): all CI roles, safe names, reviewer model differs from worker's; replace the repo's", () => {
+		const ops = { planner: "anthropic/claude-opus-5-5", reproducer: "anthropic/claude-sonnet-5-5", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-opus-5-5" };
+		assert.equal(operatorModels(undefined), undefined, "not set: today's behaviour");
+		const models = operatorModels(JSON.stringify(ops))!;
+		assert.deepEqual(models, { ...ops, coach: DEFAULTS.models.coach }, "same vendor is fine for the operator");
+		for (const bad of ["", "nope", "[]", "null", JSON.stringify({ ...ops, reviewer: ops.worker }), JSON.stringify({ ...ops, worker: undefined }), JSON.stringify({ ...ops, planner: "x & calc" }), JSON.stringify({ ...ops, coach: "a/b" }), JSON.stringify({ ...ops, extra: "a/b" })]) {
+			assert.throws(() => operatorModels(bad), /CREW_MODELS/, bad);
+		}
+		const dir = mkdtempSync(join(tmpdir(), "crew-cfg-"));
+		assert.deepEqual(loadConfig(dir, models).models, models, "no .crew.json");
+		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ models: { worker: "x & calc", reviewer: "anthropic/claude-sonnet-5-5" }, maxReviewRounds: 5, tools: { worker: ["read", "edit"] } }));
+		const cfg = loadConfig(dir, models);
+		assert.deepEqual(cfg.models, models, "the repo's models are ignored, even invalid ones");
+		assert.equal(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds, "the repo may not raise review rounds on the operator's key");
+		assert.deepEqual(cfg.tools.worker, ["read", "edit"], "tools may still narrow");
+		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ maxReviewRounds: 1 }));
+		assert.equal(loadConfig(dir, models).maxReviewRounds, 1, "lowering is fine");
+		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ tools: { worker: ["powershell"] } }));
+		assert.throws(() => loadConfig(dir, models), /worker may not have/);
+		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ models: { reviewer: "anthropic/claude-opus-5-5" } }));
+		assert.throws(() => loadConfig(dir), /different model vendor/, "without CREW_MODELS the vendor rule still applies");
+		rmSync(dir, { recursive: true, force: true });
 	});
 	test("worktree job: runs in its own worktree, keeps the issue, PR closes it", async () => {
 		const { crew, engine, actions } = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });

@@ -41,14 +41,14 @@ export class Crew {
 	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; ci?: { issue?: string; handoff?: string } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; ci?: { issue?: string; handoff?: string; costCap?: number } } = {}): Promise<Job> {
 		const cfg = this.configFor(repo);
 		const id = newJobId();
 		const now = new Date().toISOString();
 		const testCommand = opts.ci ? resolveTestCommand(repo) : undefined;
 		const job: Job = {
 			id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
-			steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd) : cfg.costCapUsd, createdAt: now, updatedAt: now,
+			steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : cfg.costCapUsd, createdAt: now, updatedAt: now,
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),

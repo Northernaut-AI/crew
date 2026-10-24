@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard } from "./board.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, publishMain } from "./ci.ts";
+import { loadConfig, operatorModels } from "./config.ts";
 import { PiEngine } from "./engine.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
@@ -13,7 +14,7 @@ import type { Job } from "./types.ts";
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
   crew run "<task>" [--repo <path>]   start a job (plans, then waits for your approval)
-  crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--repo <path>] [--result <file>]
+  crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--repo <path>] [--result <file>]
                                       headless: reproduce, fix, review, draft PR (--handoff: bundle + handoff.json instead, no token);
                                       exit 0 PR or ready, 2 human/proposal, 3 over budget, 1 failed
   crew publish --handoff <dir> --repo <path> [--result <file>]
@@ -56,7 +57,11 @@ async function main(argv: string[]) {
 	switch (cmd) {
 		case "run": {
 			if (rest.includes("--ci")) {
-				process.exitCode = await ciMain(rest, () => new Crew(store, new PiEngine(undefined, undefined, CI_DROP_ENV), new CiGitActions()));
+				process.exitCode = await ciMain(rest, () => {
+					// Inside ciMain's try: a bad CREW_MODELS becomes a failed result, not a crash without one.
+					const models = operatorModels(process.env.CREW_MODELS);
+					return new Crew(store, new PiEngine(undefined, undefined, CI_DROP_ENV), new CiGitActions(), (repo) => loadConfig(repo, models));
+				});
 				return;
 			}
 			const repoIdx = rest.indexOf("--repo");

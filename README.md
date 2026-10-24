@@ -95,6 +95,7 @@ is removed and the job cancelled, which frees the issue.
 
     crew run --ci --issue <owner/repo#N> [--repo <path>] [--result result.json]   # GH_TOKEN from the environment
     crew run --ci "<task>" [--repo <path>] [--result result.json]
+    # either form also takes --cost-cap <usd>; see "Operator settings"
 
 Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an outcome:
 - Reads, once and before any step: the test command (`product-pack.yml` `commands.test`, else package.json's
@@ -115,6 +116,21 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
   The permission gate (northernaut-pi) allows those, alone or with plain extra arguments, without a human or Jev.
 - Pi steps do not get `GH_TOKEN`/`GITHUB_TOKEN`; the test command runs without variables that look like secrets.
   Neither is a security boundary: see "Known limitation" above.
+
+### Operator settings: when you run crew for someone else's repo
+
+The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay for the run, set these instead:
+- `CREW_MODELS` (environment): JSON `{"planner": "...", "reproducer": "...", "worker": "...", "reviewer": "..."}`,
+  all four, each a model name of letters, digits and `. _ - / :`, nothing else. The repo's `.crew.json` `models` are
+  then ignored, and the reviewer must use a different **model** from the worker (the vendor rule is for `.crew.json`
+  and the defaults). The repo may also not raise `maxReviewRounds` above the default (3); it may lower it.
+  A malformed `CREW_MODELS` fails the job (result `failed`) before any step. Not set: models as before.
+- `--cost-cap <usd>`: a number above 0 and at most 50. The job's cap is the lowest of it, `budgets.per_ticket_usd`
+  and `.crew.json` `costCapUsd` (each only if set), so the repo can lower your budget but never raise it.
+  Without the flag: as before. The cap is checked before each step, so the last step can go over it.
+- What else the repo controls in CI: `tools` (can only narrow crew's fixed allowlist), `branchPrefix` (`--handoff`
+  needs `crew/`, so another prefix fails the job at hand-off, after the steps ran), and the product's commands and
+  test command, which run inside the CI job. `worktreeCopy` and `worktreeSetup` are only used by `crew board`.
 
 ### Hand-off: an agent job with no GitHub token
 
@@ -143,7 +159,7 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
 
 Optional `.crew.json` in the project root, same keys as `src/config.ts` (`models`, `tools`,
 `maxReviewRounds`, `costCapUsd`, `branchPrefix`, `worktreeCopy`, `worktreeSetup`). Guards: the reviewer must use a different vendor
-from the worker, and the planner stays read-only. The project's `AGENTS.md`, `risk-map.yml` and
+from the worker, and the planner stays read-only. In CI, `CREW_MODELS` and `--cost-cap` override it (see "Operator settings"). The project's `AGENTS.md`, `risk-map.yml` and
 `product-pack.yml` are read by the agents at run time.
 
 ## Engine

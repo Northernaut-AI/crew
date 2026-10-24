@@ -191,6 +191,22 @@ describe("crew run --ci: what is read from the target repo", () => {
 		assert.equal(ciCostCap(repo(), 5), 5);
 	});
 
+	test("--cost-cap: a positive number up to 50; the job's cap is the lowest of it, the pack budget and .crew.json costCapUsd", async () => {
+		assert.equal(parseCiArgs(["--ci", "x", "--cost-cap", "2.50"], "/cwd").costCap, 2.5);
+		assert.equal(parseCiArgs(["--ci", "x", "--cost-cap", "2"], "/cwd").task, "x", "the value is not part of the task");
+		assert.equal(parseCiArgs(["--ci", "x"], "/cwd").costCap, undefined);
+		for (const v of ["0", "-1", "abc", "50.01", "Infinity", "NaN"]) assert.throws(() => parseCiArgs(["--ci", "x", "--cost-cap", v], "/cwd"), /--cost-cap must be/, v);
+		assert.throws(() => parseCiArgs(["--ci", "x", "--cost-cap"], "/cwd"), /needs a value/);
+		assert.equal(ciCostCap(repo(), 5, 20), 20, "no pack budget, no .crew.json: the operator's cap, not the default");
+		assert.equal(ciCostCap(repo({ "product-pack.yml": PACK }), 5, 10), 2, "the pack may lower it");
+		assert.equal(ciCostCap(repo({ "product-pack.yml": PACK }), 5, 1), 1, "never raise it");
+		assert.equal(ciCostCap(repo({ "product-pack.yml": PACK.replace("2.00", "500"), ".crew.json": '{"costCapUsd": 0.5}' }), 0.5, 3), 0.5, ".crew.json may lower it");
+		assert.equal(ciCostCap(repo({ ".crew.json": '{"costCapUsd": 50}' }), 50, 2), 2, ".crew.json may not raise it");
+		const { crew, dir } = ci();
+		const job = await crew.start("t", dir, { ci: { costCap: 1.5 } });
+		assert.equal(job.costCap, 1.5, "PACK budget 2 > operator cap 1.5");
+	});
+
 	test("Tier 2: globs from risk-map.yml (gate defaults without one); planned and made changes", () => {
 		const globs = tier2Globs(repo({ "risk-map.yml": RISK }));
 		assert.deepEqual(globs, ["risk-map.yml", ".pi/**", "src/payments/**", "package.json"]);
@@ -369,6 +385,11 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		assert.doesNotMatch(f.reason, /ghs_/);
 		assert.equal(await ciMain(["--ci", "--result", join(tmp, "usage.json")], () => crew), 1, "usage error");
 		assert.equal(JSON.parse(readFileSync(join(tmp, "usage.json"), "utf8")).status, "failed");
+		const capped = ci();
+		assert.equal(await ciMain(["--ci", "x", "--repo", capped.dir, "--cost-cap", "0.15"], () => capped.crew), 3, "--cost-cap reaches the job");
+		const badModels = join(tmp, "models.json");
+		assert.equal(await ciMain(["--ci", "x", "--result", badModels], () => { throw new Error("CREW_MODELS: reviewer must use a different model from worker"); }), 1);
+		assert.match(JSON.parse(readFileSync(badModels, "utf8")).reason, /CREW_MODELS/, "a crew that cannot be made is a failed result");
 	});
 
 	test("CiGitActions with real git (local bare remote): branch from the checkout, changed files, dirt, plain push", async () => {
