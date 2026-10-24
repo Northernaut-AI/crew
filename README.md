@@ -110,6 +110,9 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
   reserved for later.
 - Exit code: 0 draft PR opened, 2 `needs_human` or `proposal`, 3 `over_budget`, 1 failed. `--result` writes
   `{status, prUrl?, branch?, proposal?, reason?, costUsd, tests: {before, after}, steps}` (tokens redacted).
+- Pi steps get `CREW_ALLOWED_COMMANDS`: a JSON array of the product's own commands (`product-pack.yml`
+  `commands.*` that are not templates like `<npm ci>` or `... {ticket}`, plus the test command), read at the start.
+  The permission gate (northernaut-pi) allows those, alone or with plain extra arguments, without a human or Jev.
 - Pi steps do not get `GH_TOKEN`/`GITHUB_TOKEN`; the test command runs without variables that look like secrets.
   Neither is a security boundary: see "Known limitation" above.
 

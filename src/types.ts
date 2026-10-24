@@ -72,6 +72,8 @@ export interface CiState {
 	/** Test command and Tier 2 globs, read once before any agent step. */
 	testCommand?: string;
 	tier2Globs: string[];
+	/** The product's own commands (product-pack.yml + test command), read once; the gate allows them headless. */
+	allowedCommands?: string[];
 	/** Commit the job branched from, and the reproducer's last commit. */
 	baseSha?: string;
 	reproSha?: string;
@@ -96,6 +98,8 @@ export interface StepRequest {
 	skillsDir?: string;
 	/** Per-step time limit; the engine default applies when unset. */
 	timeoutMs?: number;
+	/** CI only: commands the permission gate allows without Jev (passed to Pi as CREW_ALLOWED_COMMANDS). */
+	allowedCommands?: string[];
 }
 
 export interface StepResult {

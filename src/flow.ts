@@ -1,4 +1,4 @@
-import { ciCostCap, plannedTier2, resolveTestCommand, shellTestRunner, tier2Globs, tier2Hits } from "./ci.ts";
+import { ciAllowedCommands, ciCostCap, plannedTier2, resolveTestCommand, shellTestRunner, tier2Globs, tier2Hits } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
 import { newJobId, type Store } from "./store.ts";
@@ -51,7 +51,7 @@ export class Crew {
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
-			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), tests: {} } } : {}),
+			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 		};
 		this.store.save(job);
 		if (opts.worktree) {
@@ -237,6 +237,7 @@ export class Crew {
 		const result = await this.engine.runStep({
 			role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[role],
 			prompt: resume ? RESUME_PROMPT : prompt, cwd: job.repo, resume,
+			...(job.ci?.allowedCommands ? { allowedCommands: job.ci.allowedCommands } : {}),
 		});
 		step.status = "done";
 		step.output = result.text;
