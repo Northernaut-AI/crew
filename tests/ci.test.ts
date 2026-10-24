@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import {
-	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, redact,
+	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact,
 	resolveTestCommand, scrubbedEnv, shellTestRunner, tier2Globs, tier2Hits, yamlValue,
 } from "../src/ci.ts";
 import { DEFAULTS } from "../src/config.ts";
@@ -447,5 +447,195 @@ describe("crew run --ci: entry point, gh, processes", () => {
 			else process.env.GH_TOKEN = saved;
 			delete process.env.CREW_ALLOWED_COMMANDS;
 		}
+	});
+});
+
+describe("crew run --ci --handoff and crew publish (real git, local bare remote)", () => {
+	const g = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf8" }).trim();
+
+	/** The agent job has no token: anything that would reach GitHub is recorded and refused. */
+	class NoNetActions extends CiGitActions {
+		calls: string[] = [];
+		private refuse(what: string): never {
+			this.calls.push(what);
+			throw new Error(`${what} in the agent job`);
+		}
+		async push(): Promise<void> {
+			this.refuse("push");
+		}
+		async remoteSha(): Promise<string | undefined> {
+			this.refuse("remoteSha");
+		}
+		async findPr(): Promise<string | undefined> {
+			this.refuse("findPr");
+		}
+		async createPr(): Promise<string> {
+			this.refuse("createPr");
+		}
+	}
+
+	/** The publish job: real git push to the bare remote, fake gh. */
+	class FakeGhActions extends CiGitActions {
+		prs: { base: string; branch: string; title: string; body: string }[] = [];
+		async findPr(): Promise<string | undefined> {
+			return undefined;
+		}
+		async createPr(_r: string, branch: string, title: string, body: string): Promise<string> {
+			this.prs.push({ base: this.base, branch, title, body });
+			return "https://github.com/o/r/pull/11";
+		}
+	}
+
+	/** Fake Pi that commits real files: the reproducer a test, the worker a fix. */
+	function gitEngine() {
+		const calls: StepRequest[] = [];
+		const engine: Engine = {
+			async runStep(req) {
+				calls.push(req);
+				const file = ({ reproducer: "tests/bug.test.ts", worker: "src/app.ts" } as Record<string, string>)[req.role];
+				if (file) {
+					mkdirSync(dirname(join(req.cwd, file)), { recursive: true });
+					writeFileSync(join(req.cwd, file), req.role);
+					g(req.cwd, "add", ".");
+					g(req.cwd, "commit", "-q", "-m", req.role);
+				}
+				return { text: ({ planner: PLAN, reviewer: "Verdict: APPROVE" } as Record<string, string>)[req.role] ?? "ok", cost: 0.1 };
+			},
+		};
+		return { engine, calls };
+	}
+
+	/** Agent job: a repo on trunk pushed to a bare remote; `crew run --ci --task-file --handoff`. */
+	async function agentJob() {
+		const dir = repo({ "product-pack.yml": PACK, "risk-map.yml": RISK, "src/app.ts": "bug" });
+		const bare = join(tmp, `remote${n++}.git`);
+		execFileSync("git", ["init", "-q", "--bare", bare]);
+		g(dir, "init", "-q", "-b", "trunk");
+		g(dir, "add", ".");
+		g(dir, "commit", "-q", "-m", "base");
+		g(dir, "remote", "add", "origin", bare);
+		g(dir, "push", "-q", "origin", "trunk");
+		const taskFile = join(tmp, `task${n++}.json`);
+		writeFileSync(taskFile, JSON.stringify({ repo: "o/r", number: 7, title: "Totals are wrong", body: "Steps: ..." }));
+		const handoff = join(tmp, `handoff${n++}`);
+		const result = join(tmp, `result${n++}.json`);
+		const actions = new NoNetActions();
+		const { engine, calls } = gitEngine();
+		const exits = [1, 0];
+		const crew = new Crew(new Store(tmp), engine, actions, () => DEFAULTS, async () => ({ exitCode: exits.shift() ?? 0 }));
+		const code = await ciMain(["--ci", "--task-file", taskFile, "--handoff", handoff, "--repo", dir, "--result", result], () => crew, async () => {
+			throw new Error("gh in the agent job");
+		});
+		return { code, dir, bare, baseSha: g(dir, "rev-parse", "trunk"), handoff, result, actions, calls };
+	}
+
+	function publishCheckout(bare: string): string {
+		const pub = join(tmp, `pub${n++}`);
+		execFileSync("git", ["clone", "-q", "--branch", "trunk", bare, pub]);
+		return pub;
+	}
+	const crewBranches = (bare: string) => g(bare, "for-each-ref", "refs/heads/crew");
+
+	test("parseCiArgs and readTaskFile: --task-file and --handoff; exactly one task source", () => {
+		const a = parseCiArgs(["--ci", "--task-file", "t.json", "--handoff", "out", "--repo", "/w/r"], "/cwd");
+		assert.equal(a.taskFile, resolve("t.json"));
+		assert.equal(a.handoff, resolve("out"));
+		assert.equal(a.task, undefined);
+		assert.equal(a.issue, undefined);
+		for (const bad of [["--ci", "--task-file", "t.json", "--issue", "o/r#1"], ["--ci", "--task-file", "t.json", "a task"], ["--ci", "--handoff", "out"], ["--ci", "x", "--handoff"]]) {
+			assert.throws(() => parseCiArgs(bad, "/cwd"), JSON.stringify(bad));
+		}
+		const f = join(tmp, "tf.json");
+		writeFileSync(f, JSON.stringify({ repo: "o/r", number: 7, title: "T", body: null }));
+		const t = readTaskFile(f);
+		assert.equal(t.issue, "o/r#7");
+		assert.match(t.task, /^#7 T\n\nGitHub issue https:\/\/github\.com\/o\/r\/issues\/7:/);
+		for (const bad of [{ repo: "o/r;x", number: 7, title: "T" }, { repo: "o/r", number: 7.5, title: "T" }, { repo: "o/r", number: 7 }]) {
+			writeFileSync(f, JSON.stringify(bad));
+			assert.throws(() => readTaskFile(f), JSON.stringify(bad));
+		}
+	});
+
+	test("--handoff: bundle + handoff.json, result ready (exit 0); never pushes or calls gh", async () => {
+		const a = await agentJob();
+		assert.equal(a.code, 0);
+		assert.deepEqual(a.actions.calls, [], "no push, ls-remote or gh");
+		assert.deepEqual(a.calls.map((c) => c.role), ["planner", "reproducer", "worker", "reviewer"]);
+		assert.match(a.calls[0].prompt, /#7 Totals are wrong\n\nGitHub issue https:\/\/github\.com\/o\/r\/issues\/7:\nSteps: \.\.\./, "same task wording as --issue");
+		const r = JSON.parse(readFileSync(a.result, "utf8"));
+		assert.equal(r.status, "ready");
+		assert.match(r.branch, /^crew\/j\w+$/);
+		assert.equal(r.prUrl, undefined);
+		const h = JSON.parse(readFileSync(join(a.handoff, "handoff.json"), "utf8"));
+		assert.deepEqual(Object.keys(h).sort(), ["base", "baseSha", "body", "branch", "closes", "headSha", "jobId", "title"]);
+		assert.equal(h.branch, r.branch);
+		assert.equal(h.branch, `crew/${h.jobId}`);
+		assert.equal(h.base, "trunk");
+		assert.equal(h.baseSha, a.baseSha);
+		assert.equal(h.headSha, g(a.dir, "rev-parse", h.branch));
+		assert.equal(h.closes, "o/r#7");
+		assert.equal(h.title, "crew: #7 Totals are wrong");
+		assert.match(h.body, /^Closes o\/r#7$/m);
+		assert.match(h.body, /`npm test` exited 1 .* and 0 after the fix/);
+		assert.match(h.body, /^## Evidence pack$/m);
+		assert.equal(g(a.dir, "bundle", "list-heads", join(a.handoff, "fix.bundle")), `${h.headSha} refs/heads/${h.branch}`);
+		assert.equal(crewBranches(a.bare), "", "nothing reached the remote");
+	});
+
+	test("crew publish: verifies, pushes exactly headSha, opens the draft PR; result keeps the agent job's cost and tests", async () => {
+		const a = await agentJob();
+		const h = JSON.parse(readFileSync(join(a.handoff, "handoff.json"), "utf8"));
+		const pub = publishCheckout(a.bare);
+		const actions = new FakeGhActions();
+		assert.equal(await publishMain(["--handoff", a.handoff, "--repo", pub, "--result", a.result], actions), 0);
+		assert.equal(crewBranches(a.bare).split(/\s/)[0], h.headSha);
+		assert.deepEqual(actions.prs, [{ base: "trunk", branch: h.branch, title: h.title, body: h.body }]);
+		const r = JSON.parse(readFileSync(a.result, "utf8"));
+		assert.equal(r.status, "pr_opened");
+		assert.equal(r.prUrl, "https://github.com/o/r/pull/11");
+		assert.equal(r.branch, h.branch);
+		assert.ok(Math.abs(r.costUsd - 0.4) < 1e-9);
+		assert.deepEqual(r.tests, { before: { command: "npm test", exitCode: 1 }, after: { command: "npm test", exitCode: 0 } });
+		assert.equal(r.steps.length, 4);
+	});
+
+	test("crew publish refuses a moved or different base, a bundle head that is not headSha, a bad branch; nothing pushed", async () => {
+		const a = await agentJob();
+		const file = join(a.handoff, "handoff.json");
+		const good = readFileSync(file, "utf8");
+		const h = JSON.parse(good);
+		const edit = (patch: object) => () => writeFileSync(file, JSON.stringify({ ...h, ...patch }));
+		const cases: [string, (pub: string) => void, RegExp][] = [
+			["base moved on", (pub) => {
+				writeFileSync(join(pub, "x.txt"), "x");
+				g(pub, "add", ".");
+				g(pub, "commit", "-q", "-m", "x");
+			}, /refusing: the fix is based on trunk at \w+, this checkout is trunk at/],
+			["other baseSha", edit({ baseSha: "1".repeat(40) }), /refusing: the fix is based on trunk/],
+			["other base branch", edit({ base: "main" }), /refusing: the fix is based on main/],
+			["head is not headSha", edit({ headSha: "2".repeat(40) }), /bundle does not hold just crew\//],
+			["branch is the base", edit({ branch: "trunk" }), /branch must be crew\/<job>/],
+			["branch with ;", edit({ branch: "crew/x;rm" }), /branch must be crew\/<job>/],
+			["branch with ..", edit({ branch: "crew/../trunk" }), /branch must be crew\/<job>/],
+		];
+		for (const [name, setup, err] of cases) {
+			writeFileSync(file, good);
+			const pub = publishCheckout(a.bare);
+			setup(pub);
+			const res = join(tmp, `res${n++}.json`);
+			writeFileSync(res, readFileSync(a.result));
+			const actions = new FakeGhActions();
+			assert.equal(await publishMain(["--handoff", a.handoff, "--repo", pub, "--result", res], actions), 1, name);
+			const r = JSON.parse(readFileSync(res, "utf8"));
+			assert.equal(r.status, "failed", name);
+			assert.match(r.reason, err, name);
+			assert.ok(Math.abs(r.costUsd - 0.4) < 1e-9, `${name}: cost kept`);
+			assert.equal(r.tests.after.exitCode, 0, `${name}: tests kept`);
+			assert.deepEqual(actions.prs, [], name);
+			assert.equal(crewBranches(a.bare), "", `${name}: nothing pushed`);
+		}
+		const usage = join(tmp, `res${n++}.json`);
+		assert.equal(await publishMain(["--repo", a.dir, "--result", usage], new FakeGhActions()), 1);
+		assert.match(JSON.parse(readFileSync(usage, "utf8")).reason, /usage: crew publish/);
 	});
 });

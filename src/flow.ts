@@ -19,6 +19,7 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  * CI jobs (`ci` set) never wait for a human:
  *   planning -> reproducing -> working <-> reviewing -> pushing (draft PR) -> done
  *   Tier 2 (planned or made) -> proposal; no failing test before or no pass after -> needs_human.
+ *   With `ci.handoff`, pushing writes a bundle + handoff.json instead (-> ready); `crew publish` pushes later.
  * Crew runs the test command itself: the model's word is never the pass/fail signal.
  */
 export class Crew {
@@ -40,7 +41,7 @@ export class Crew {
 	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; ci?: { issue?: string } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; ci?: { issue?: string; handoff?: string } } = {}): Promise<Job> {
 		const cfg = this.configFor(repo);
 		const id = newJobId();
 		const now = new Date().toISOString();
@@ -51,7 +52,7 @@ export class Crew {
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
-			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
+			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 		};
 		this.store.save(job);
 		if (opts.worktree) {
@@ -182,6 +183,10 @@ export class Crew {
 						if (job.reviewedSha && head.sha !== job.reviewedSha) {
 							return this.stop(job, "needs_human", `branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}): approve to review again`);
 						}
+						if (job.ci?.handoff) {
+							await this.handOff(job, job.ci, job.ci.handoff);
+							return this.stop(job, "ready");
+						}
 						await this.pushOnce(job);
 						return this.stop(job, "done");
 					}
@@ -197,13 +202,7 @@ export class Crew {
 
 	/** Push and open the PR, each at most once: a resume after a crash skips what already happened. */
 	private async pushOnce(job: Job): Promise<void> {
-		const head = await this.actions.head(job.repo);
-		if (head.branch !== job.branch) throw new Error(`expected ${job.branch} checked out to push, found ${head.branch}`);
-		if (!job.reviewedSha) throw new Error("no completed review; refusing to push");
-		if (head.sha !== job.reviewedSha) {
-			throw new Error(`branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}); run crew approve on the needs_human job to review again`);
-		}
-		const reviewed = job.reviewedSha;
+		const reviewed = await this.reviewedHead(job);
 		if ((await this.actions.remoteSha(job.repo, job.branch)) !== reviewed) {
 			// From the main checkout: worktrees share its commits, and Sphinx (in WSL) cannot follow a worktree's Windows gitdir path.
 			await this.actions.push(job.baseRepo ?? job.repo, job.branch, reviewed);
@@ -213,10 +212,34 @@ export class Crew {
 		job.pushedSha = reviewed;
 		this.store.save(job);
 		if (!job.prUrl) {
-			const title = job.ci ? job.task.split("\n")[0].slice(0, 70) : job.task.slice(0, 60);
-			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, `crew: ${title}`, this.prBody(job)));
+			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, this.prTitle(job), this.prBody(job)));
 			this.store.save(job);
 		}
+	}
+
+	/** The reviewed commit, checked out on the job branch; anything else is refused. */
+	private async reviewedHead(job: Job): Promise<string> {
+		const head = await this.actions.head(job.repo);
+		if (head.branch !== job.branch) throw new Error(`expected ${job.branch} checked out to push, found ${head.branch}`);
+		if (!job.reviewedSha) throw new Error("no completed review; refusing to push");
+		if (head.sha !== job.reviewedSha) {
+			throw new Error(`branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}); run crew approve on the needs_human job to review again`);
+		}
+		return job.reviewedSha;
+	}
+
+	/** CI hand-off: the reviewed commit and the draft PR crew would have opened go to `dir`; the publish job pushes them. */
+	private async handOff(job: Job, ci: CiState, dir: string): Promise<void> {
+		if (!this.actions.handoff) throw new Error("these actions cannot write a hand-off");
+		const headSha = await this.reviewedHead(job);
+		await this.actions.handoff(job.repo, dir, {
+			jobId: job.id, branch: job.branch, baseSha: ci.baseSha!, headSha, title: this.prTitle(job), body: this.prBody(job),
+			...(ci.issue ? { closes: ci.issue } : {}),
+		});
+	}
+
+	private prTitle(job: Job): string {
+		return `crew: ${job.ci ? job.task.split("\n")[0].slice(0, 70) : job.task.slice(0, 60)}`;
 	}
 
 	/** Runs one role step, or continues it if the logbook shows it was cut off. */

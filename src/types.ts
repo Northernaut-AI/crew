@@ -13,6 +13,8 @@ export type JobStatus =
 	| "needs_human"
 	/** CI only: Tier 2 work; a written proposal, no code pushed. */
 	| "proposal"
+	/** CI hand-off only: the reviewed, tested fix is in the hand-off folder; `crew publish` pushes it. */
+	| "ready"
 	| "over_budget"
 	| "failed"
 	| "cancelled";
@@ -80,6 +82,23 @@ export interface CiState {
 	/** Exit codes of the test command crew ran: before must fail, after must pass. */
 	tests: { before?: { exitCode: number }; after?: { exitCode: number } };
 	proposal?: string;
+	/** `--handoff <dir>`: write the fix there instead of pushing (the job has no GitHub token). */
+	handoff?: string;
+}
+
+/** `<dir>/handoff.json`, beside `<dir>/fix.bundle` (base..branch); `crew publish` pushes headSha to branch and opens the draft PR. */
+export interface Handoff {
+	jobId: string;
+	branch: string;
+	/** Branch the job started from: the PR base. */
+	base: string;
+	baseSha: string;
+	headSha: string;
+	title: string;
+	/** The full draft-PR body. */
+	body: string;
+	/** owner/repo#N */
+	closes?: string;
 }
 
 /** Runs the target repo's test command; crew's own pass/fail signal, never the model's. */
@@ -133,4 +152,6 @@ export interface Actions {
 	push(repo: string, branch: string, sha: string): Promise<void>;
 	findPr(repo: string, branch: string): Promise<string | undefined>;
 	createPr(repo: string, branch: string, title: string, body: string): Promise<string>;
+	/** CI hand-off: writes the branch as a bundle plus handoff.json to `dir`; nothing is pushed. */
+	handoff?(repo: string, dir: string, h: Omit<Handoff, "base">): Promise<void>;
 }
