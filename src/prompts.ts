@@ -53,7 +53,7 @@ export function workerPrompt(job: Job, plan: string, feedback?: string): string 
 		"Use the matching skill for the work (fixer, writer, researcher...). Tests first where code changes. Run the tests before you finish.",
 		"End with: files changed, commands run, test results, what is still open.",
 		...(job.ci
-			? [`A failing test that reproduces the bug is already committed on this branch. Make it pass by fixing the code; never change, skip or delete that test. Stay on ${job.branch} (no fix/<ticket> branch).`]
+			? [`A failing test that reproduces the bug is already committed on this branch. Make it pass by fixing the code; never change, skip or delete that test. You may add new tests, also in the same file. Stay on ${job.branch} (no fix/<ticket> branch).`]
 			: []),
 		"",
 		"Approved plan:",

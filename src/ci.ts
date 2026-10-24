@@ -162,6 +162,31 @@ export function splitPrSummary(review: string): { review: string; summary?: stri
 	return { review: lines.slice(0, at).join("\n").trim(), ...(summary ? { summary } : {}) };
 }
 
+/** An added line that would stop a test from running or failing (`.skip`, `.only`, `.todo`, `xit`, `fit`...). */
+const WEAKENS_TESTS = /\.(only|skip|skipIf|todo|failing|fails)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(/;
+
+/**
+ * What the fix did to the reproduction test files, from a `git diff -U0` (reproducer's commit to the fix).
+ * Adding tests there is fine (a plan may ask for more cases in the same file); a removed or changed line,
+ * an added skip/only/todo, or a binary change could weaken the reproduction test, so each is reported.
+ */
+export function reproTestEdits(diff: string): string[] {
+	const out = new Set<string>();
+	let file = "";
+	let header = false;
+	for (const line of diff.split(/\r?\n/)) {
+		if (line.startsWith("diff --git ")) {
+			file = line.match(/^diff --git a\/(.*) b\//)?.[1] ?? line.slice(11);
+			header = true;
+		} else if (line.startsWith("@@")) header = false;
+		else if (header) {
+			if (line.startsWith("Binary files")) out.add(`${file} (binary change)`);
+		} else if (line.startsWith("-")) out.add(`${file} (changed or removed lines)`);
+		else if (line.startsWith("+") && WEAKENS_TESTS.test(line)) out.add(`${file} (adds a skip, only or todo)`);
+	}
+	return [...out];
+}
+
 /** The planner skill ends with `Waiting for "go".`; in CI nobody approves the plan, so that line is dropped. */
 export function ciPlan(plan: string): string {
 	return plan.replace(/^\s*Waiting for "?go"?\.?\s*$/gim, "").trim();

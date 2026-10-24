@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import {
-	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciPlan, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact,
+	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciPlan, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact, reproTestEdits,
 	resolveTestCommand, safeMarkdown, scrubbedEnv, shellTestRunner, splitPrSummary, tier2Globs, tier2Hits, yamlValue,
 } from "../src/ci.ts";
 import { DEFAULTS } from "../src/config.ts";
@@ -74,6 +74,12 @@ class FakeActions implements Actions {
 	}
 	async changedFiles(_r: string, from: string, to: string) {
 		return [...new Set(this.history.slice(this.idx(from) + 1, this.idx(to) + 1).flatMap((c) => c.files))];
+	}
+	/** Hunk body every changed file gets in `diff`: a changed line by default. */
+	testEdit = "-old\n+new";
+	async diff(r: string, from: string, to: string, paths: string[]) {
+		const changed = await this.changedFiles(r, from, to);
+		return paths.filter((p) => changed.includes(p)).map((p) => `diff --git a/${p} b/${p}\n--- a/${p}\n+++ b/${p}\n@@ -1 +1 @@\n${this.testEdit}`).join("\n");
 	}
 	async remoteSha() {
 		return this.remote;
@@ -365,9 +371,30 @@ describe("crew run --ci: the flow", () => {
 	test("the fix edits the reproduction test: needs_human, never pushed", async () => {
 		const { actions, testRuns, start } = ci({ work: ["src/app.ts", "tests/bug.test.ts"] });
 		const job = await start();
-		assert.match(job.note ?? "", /changed the reproduction test: tests\/bug\.test\.ts/);
+		assert.match(job.note ?? "", /changed the reproduction test: tests\/bug\.test\.ts \(changed or removed lines\)/);
 		assert.equal(actions.pushes.length, 0);
 		assert.equal(testRuns.length, 1, "after-run skipped");
+	});
+
+	test("the fix adds tests to the reproduction test's file: allowed; an added skip or only is not", async () => {
+		const ok = ci({ work: ["src/app.ts", "tests/bug.test.ts"] });
+		ok.actions.testEdit = '+test("9 items pay full price", () => {\n+  expect(total(9)).toBe(900);\n+});';
+		const job = await ok.start();
+		assert.equal(job.status, "done", job.note);
+		const bad = ci({ work: ["src/app.ts", "tests/bug.test.ts"] });
+		bad.actions.testEdit = '+test.only("other", () => {});';
+		assert.match((await bad.start()).note ?? "", /tests\/bug\.test\.ts \(adds a skip, only or todo\)/);
+	});
+
+	test("reproTestEdits: only added lines pass", () => {
+		const d = (body: string, file = "t.test.ts") => `diff --git a/${file} b/${file}\nindex 1..2 100644\n--- a/${file}\n+++ b/${file}\n@@ -3,0 +4,2 @@\n${body}`;
+		assert.deepEqual(reproTestEdits(""), []);
+		assert.deepEqual(reproTestEdits(d('+test("x", () => {});\n+// -- not a removal\n\\ No newline at end of file')), []);
+		assert.deepEqual(reproTestEdits(d("-expect(a).toBe(1);\n+expect(a).toBe(2);")), ["t.test.ts (changed or removed lines)"]);
+		assert.deepEqual(reproTestEdits(d("--- a removed line that looks like a header")), ["t.test.ts (changed or removed lines)"]);
+		for (const w of ["test.skip(", "it.todo(", "describe.only(", "xit(", "fdescribe(", "test.skipIf(true)("]) assert.equal(reproTestEdits(d(`+${w}"x", () => {});`)).length, 1, w);
+		assert.deepEqual(reproTestEdits("diff --git a/t.bin b/t.bin\nindex 1..2 100644\nBinary files a/t.bin and b/t.bin differ"), ["t.bin (binary change)"]);
+		assert.deepEqual(reproTestEdits("diff --git a/gone.ts b/gone.ts\ndeleted file mode 100644\n--- a/gone.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x"), ["gone.ts (changed or removed lines)"]);
 	});
 
 	test("Tier 2 in the plan: proposal (the plan), no reproduction, no code", async () => {
@@ -562,8 +589,20 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		assert.equal(branch, "crew/j1");
 		assert.deepEqual(await actions.uncommitted(dir), []);
 		assert.deepEqual(await actions.changedFiles(dir, base, sha), ["b.txt"]);
-		await actions.push(dir, "crew/j1", sha);
-		assert.equal(await actions.remoteSha(dir, "crew/j1"), sha);
+		assert.equal(await actions.diff(dir, base, sha, []), "", "no paths: no diff of the whole tree");
+		writeFileSync(join(dir, "a.txt"), "a\n");
+		git("commit", "-qam", "newline");
+		const before = (await actions.head(dir)).sha;
+		writeFileSync(join(dir, "a.txt"), "a\nmore\n");
+		git("commit", "-qam", "append");
+		const appended = (await actions.head(dir)).sha;
+		assert.deepEqual(reproTestEdits(await actions.diff(dir, before, appended, ["a.txt"])), [], "real git: an appended line passes");
+		writeFileSync(join(dir, "a.txt"), "changed\nmore\n");
+		git("commit", "-qam", "change");
+		const last = (await actions.head(dir)).sha;
+		assert.deepEqual(reproTestEdits(await actions.diff(dir, appended, last, ["a.txt"])), ["a.txt (changed or removed lines)"]);
+		await actions.push(dir, "crew/j1", last);
+		assert.equal(await actions.remoteSha(dir, "crew/j1"), last);
 		await assert.rejects(actions.push(dir, "crew/j1;x", sha), /refusing/);
 	});
 
