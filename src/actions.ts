@@ -141,6 +141,12 @@ export class GitActions implements Actions {
 		return (await run("git", ["diff", "--name-only", "--no-renames", "-z", from, to], repo)).split("\0").filter(Boolean);
 	}
 
+	async diff(repo: string, from: string, to: string, paths: string[]): Promise<string> {
+		if (!paths.length) return "";
+		// No external diff, textconv or color: the repo's own config and .gitattributes must not run anything or reshape the output.
+		return run("git", ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U0", from, to, "--", ...paths], repo);
+	}
+
 	async remoteSha(repo: string, branch: string): Promise<string | undefined> {
 		const line = await run("git", ["ls-remote", "--heads", "origin", branch], repo);
 		return line.split(/\s+/)[0] || undefined;

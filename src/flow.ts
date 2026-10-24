@@ -1,4 +1,6 @@
-import { ciAllowedCommands, ciCostCap, ciPlan, plannedTier2, resolveTestCommand, safeMarkdown, shellTestRunner, splitPrSummary, tier2Globs, tier2Hits } from "./ci.ts";
+import {
+	ciAllowedCommands, ciCostCap, ciPlan, plannedTier2, reproTestEdits, resolveTestCommand, safeMarkdown, shellTestRunner, splitPrSummary, tier2Globs, tier2Hits,
+} from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
 import { newJobId, type Store } from "./store.ts";
@@ -306,8 +308,9 @@ export class Crew {
 		if (tier2.length) return this.propose(job, ci, this.ciProposal(job, tier2), `change touches Tier 2: ${tier2.join(", ")}`);
 		const loose = await this.actions.uncommitted(job.repo);
 		if (loose.length) return this.stop(job, "needs_human", `uncommitted changes after the fix: ${loose.join(", ")}`);
-		const fixed = new Set(await this.actions.changedFiles(job.repo, ci.reproSha!, sha));
-		const touched = (await this.actions.changedFiles(job.repo, ci.baseSha!, ci.reproSha!)).filter((f) => fixed.has(f));
+		if (!this.actions.diff) throw new Error("these actions cannot diff");
+		const reproFiles = await this.actions.changedFiles(job.repo, ci.baseSha!, ci.reproSha!);
+		const touched = reproTestEdits(await this.actions.diff(job.repo, ci.reproSha!, sha, reproFiles));
 		if (touched.length) return this.stop(job, "needs_human", `the fix changed the reproduction test: ${touched.join(", ")}`);
 		ci.tests.after = await this.runTests(job.repo, ci.testCommand!);
 		this.store.save(job);
@@ -371,7 +374,7 @@ export class Crew {
 			"",
 			`- [x] Reproduced: \`${ci.testCommand}\` exited ${ci.tests.before?.exitCode} with the new failing test (${sha(ci.reproSha)})`,
 			`- [x] Fixed: \`${ci.testCommand}\` exited ${ci.tests.after?.exitCode} on the reviewed commit (${sha(job.reviewedSha)})`,
-			"- [x] The fix did not change, skip or delete the reproduction test",
+			"- [x] The fix kept every line of the reproduction test (it may add tests, never change, skip or remove them)",
 			"- [x] No Tier 2 file changed (risk-map.yml)",
 			"- [x] Nothing left uncommitted",
 			`- [x] Reviewed by ${model("reviewer")}, written by ${model("worker")}: ${job.verdict} after ${job.round} round(s)`,
