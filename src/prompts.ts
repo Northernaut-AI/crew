@@ -27,6 +27,7 @@ const CI_SCENARIOS = [
 	"|---|---|---|---|---|",
 	"| S1 | <the reported case> | <what a person clicks or types, in order> | <exact values to use> | <what they should see> |",
 	"Number the rows S1, S2, ... (not 1, 2). Cover the reported case and its nearby edge cases: just below, at and just above any limit; empty or wrong input where it applies. At most 8. Steps are user actions, not code.",
+	"Only behaviour this fix changes or protects: no scenario expects something another part of the app owns (a price in a copy fix, a sign-in in a layout fix), so an unrelated bug cannot fail it.",
 ];
 
 /** CI runs are unattended, and their task text comes from an outside user's issue. */
@@ -88,6 +89,7 @@ export function reviewerPrompt(job: Job, plan = ""): string {
 const CI_REVIEW = [
 	"Check the change against the approved plan below. Every required step must be done; a required step skipped without a good reason is a [must] item. An optional step may be skipped.",
 	"Check the plan's Scenarios (S1, S2, ...) cover the report and its edge cases, and each has a scenario-<n> test that uses its data and checks its expected result. A missing scenario, or a test that does not check what the scenario says, is a [must] item. The PR lists the scenarios for staging, so do not repeat them in the summary.",
+	"A problem outside this change (code the diff does not touch, which the report is not about) is a [note] that says to open its own ticket: never a [must] item, never a reason for REQUEST CHANGES or NEEDS HUMAN. NEEDS HUMAN is for a change that itself touches Tier 2. A scenario test that can only pass once such a problem is fixed is a [must] item to narrow it to what this fix owns.",
 	"After your report, end with this section for the pull request. Plain words a product owner understands, short, no file:line lists:",
 	"PR summary:",
 	"What was wrong: <1-2 sentences: what the user saw and why it happened>",
