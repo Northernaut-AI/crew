@@ -311,6 +311,10 @@ describe("crew run --ci: the flow", () => {
 		assert.match(body, /Every scenario has its test \(`scenario-1`, `scenario-2`\)/);
 		assert.match(ok.engine.calls[0].prompt, /\| S1 \|/, "the planner is asked for the table");
 		assert.match(ok.engine.calls[1].prompt, /one automated test per scenario/);
+		// An unrelated open bug must not block a low-risk fix (Telloop sandbox, 2026-10-26).
+		assert.match(ok.engine.calls[0].prompt, /no scenario expects something another part of the app owns/);
+		const review = ok.engine.calls.find((c) => /You are the REVIEWER/.test(c.prompt))?.prompt ?? "";
+		assert.match(review, /A problem outside this change[\s\S]*never a reason for REQUEST CHANGES or NEEDS HUMAN/);
 	});
 
 	test("planScenarios and scenarioProblems", () => {
