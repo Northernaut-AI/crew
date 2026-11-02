@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
 import { stepEnv } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
-import { ensureSandbox, prepareSandbox, removeSandbox, sandboxRunArgs } from "../src/sandbox.ts";
+import { ensureSandbox, gitMount, prepareSandbox, removeSandbox, sandboxRoot, sandboxRunArgs } from "../src/sandbox.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
@@ -31,13 +32,23 @@ class Engine1 implements Engine {
 	}
 	async runStep(req: StepRequest): Promise<StepResult> {
 		this.calls.push(req);
-		if (req.role === "worker") this.actions.sha = `sha${this.calls.length}`;
+		// Sandboxed: .git is read-only in the container, so the worker leaves changes and crew commits them.
+		if (req.role === "worker") req.sandbox ? (this.actions.dirty = true) : (this.actions.sha = `sha${this.calls.length}`);
 		return { text: this.replies[req.role]?.shift() ?? "", cost: 0.1 };
 	}
 }
 
 class Actions1 implements Actions {
 	sha = "base";
+	dirty = false;
+	commits: string[] = [];
+	async commitAll(_r: string, message: string) {
+		if (!this.dirty) return false;
+		this.commits.push(message);
+		this.sha = `c${this.commits.length}`;
+		this.dirty = false;
+		return true;
+	}
 	branch = "";
 	remote?: string;
 	async prepareBranch(_r: string, branch: string) {
@@ -73,24 +84,82 @@ class Actions1 implements Actions {
 	}
 }
 
-function make(replies: Record<string, string[]>, cfg: CrewConfig = sandboxed) {
+function make(replies: Record<string, string[]>, cfg: CrewConfig = sandboxed, configFor: (repo: string) => CrewConfig = () => cfg) {
 	const docker = new FakeDocker();
 	const actions = new Actions1();
 	const engine = new Engine1(replies, actions);
-	return { crew: new Crew(new Store(home), engine, actions, () => cfg, undefined, docker), engine, docker };
+	return { crew: new Crew(new Store(home), engine, actions, configFor, undefined, docker), engine, docker, actions };
 }
+
+const git = (cwd: string, ...args: string[]) => {
+	const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" });
+	assert.equal(r.status, 0, r.stderr);
+	return r.stdout.trim();
+};
+const SAFE_DIR = ["-e", "GIT_CONFIG_COUNT=1", "-e", "GIT_CONFIG_KEY_0=safe.directory", "-e", "GIT_CONFIG_VALUE_0=*"];
 
 describe("sandbox (local jobs)", () => {
 	test("run args: exact array; a Windows path with spaces stays one -v element", () => {
 		const root = "C:\\Users\\Furkan Kaya\\dev\\x";
-		assert.deepEqual(sandboxRunArgs("crew-j1", root, SANDBOX), [
-			"run", "-d", "--rm", "--name", "crew-j1", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-			"-v", "C:\\Users\\Furkan Kaya\\dev\\x:/work", "-w", "/work", "node:24-bookworm-slim", "sleep", "infinity",
-		]);
+		const head = ["run", "-d", "--rm", "--name", "crew-j1", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ...SAFE_DIR];
+		const tail = ["-w", "/work", "node:24-bookworm-slim", "sleep", "infinity"];
+		assert.deepEqual(sandboxRunArgs("crew-j1", root, SANDBOX), [...head, "-v", "C:\\Users\\Furkan Kaya\\dev\\x:/work", ...tail]);
 		assert.throws(() => sandboxRunArgs("crew-j1", "/tmp/a:/etc", SANDBOX), /unsafe sandbox folder/);
 		assert.throws(() => sandboxRunArgs("crew-j1", "/:/etc", SANDBOX), /unsafe sandbox folder/);
-		assert.deepEqual(sandboxRunArgs("crew-j1", "/r", SANDBOX, "1000:1000").slice(11, 15), ["--user", "1000:1000", "-e", "HOME=/tmp"]);
+		assert.deepEqual(sandboxRunArgs("crew-j1", "/r", SANDBOX, undefined, "1000:1000").slice(11, 15), ["--user", "1000:1000", "-e", "HOME=/tmp"]);
 		assert.throws(() => sandboxRunArgs("crew j1", "/repo", SANDBOX), /unsafe sandbox container name/);
+	});
+
+	test("run args: .git read-only; a plain checkout mounts its .git folder over /work/.git", () => {
+		const head = ["run", "-d", "--rm", "--name", "crew-j1", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ...SAFE_DIR];
+		const tail = ["-w", "/work", "node:24-bookworm-slim", "sleep", "infinity"];
+		assert.deepEqual(sandboxRunArgs("crew-j1", "/home/f/dev/x", SANDBOX, { kind: "dir" }), [...head, "-v", "/home/f/dev/x:/work", "-v", "/home/f/dev/x/.git:/work/.git:ro", ...tail]);
+		assert.deepEqual(sandboxRunArgs("crew-j1", "C:\\Users\\Furkan Kaya\\dev\\x", SANDBOX, { kind: "dir" }), [
+			...head, "-v", "C:\\Users\\Furkan Kaya\\dev\\x:/work", "-v", "C:\\Users\\Furkan Kaya\\dev\\x\\.git:/work/.git:ro", ...tail,
+		]);
+	});
+
+	test("run args: a worktree (crew board) mounts the shared git folder read-only at /repo.git, and its .git file read-only", () => {
+		const root = "C:\\Users\\Furkan Kaya\\.crew\\worktrees\\crew-j1";
+		const git = { kind: "worktree" as const, commonDir: "C:/Users/Furkan Kaya/dev/x/.git", worktreeName: "crew-j1" };
+		assert.deepEqual(sandboxRunArgs("crew-j1", root, SANDBOX, git), [
+			"run", "-d", "--rm", "--name", "crew-j1", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ...SAFE_DIR,
+			"-v", `${root}:/work`, "-v", `${root}\\.git:/work/.git:ro`,
+			"-v", "C:/Users/Furkan Kaya/dev/x/.git:/repo.git:ro", "-e", "GIT_DIR=/repo.git/worktrees/crew-j1", "-e", "GIT_WORK_TREE=/work",
+			"-w", "/work", "node:24-bookworm-slim", "sleep", "infinity",
+		]);
+		assert.throws(() => sandboxRunArgs("crew-j1", "/r", SANDBOX, { ...git, commonDir: "/x:/etc" }), /unsafe sandbox folder/);
+		assert.throws(() => sandboxRunArgs("crew-j1", "/r", SANDBOX, { ...git, worktreeName: "../x" }), /unsafe worktree name/);
+	});
+
+	test("gitMount and ensureSandbox detect a plain checkout, a worktree, and no git", async () => {
+		const base = realpathSync(mkdtempSync(join(tmpdir(), "crew sbxgit-")));
+		const repo = join(base, "repo");
+		git(base, "init", "-q", "-b", "main", repo);
+		git(repo, "commit", "-q", "--allow-empty", "-m", "x");
+		const wt = join(base, "wt dir");
+		git(repo, "worktree", "add", "-q", "-b", "crew/j1", wt);
+		assert.deepEqual(await gitMount(repo), { kind: "dir" });
+		assert.deepEqual(await gitMount(wt), { kind: "worktree", commonDir: join(repo, ".git"), worktreeName: "wt-dir" });
+		assert.equal(await gitMount(base), undefined);
+		const docker = new FakeDocker();
+		await ensureSandbox({ id: "wt1", repo: wt }, SANDBOX, docker);
+		const run = docker.calls.find((c) => c[0] === "run")!;
+		assert.ok(run.includes(`${join(repo, ".git")}:/repo.git:ro`), run.join(" "));
+		assert.ok(run.includes("GIT_DIR=/repo.git/worktrees/wt-dir"));
+		await ensureSandbox({ id: "d1", repo }, SANDBOX, docker);
+		assert.ok(docker.calls.at(-1)!.includes(`${join(repo, ".git")}:/work/.git:ro`));
+		rmSync(base, { recursive: true, force: true });
+	});
+
+	test("sandboxRoot: links resolved off Windows; on Windows the path as given (a child's cwd keeps junctions)", () => {
+		const real = mkdtempSync(join(tmpdir(), "crew-sbxroot-"));
+		const link = join(home, "root-link");
+		symlinkSync(real, link, "dir");
+		assert.equal(sandboxRoot(link, "linux"), realpathSync(real));
+		assert.equal(sandboxRoot(link, "darwin"), realpathSync(real));
+		assert.equal(sandboxRoot(link, "win32"), link);
+		rmSync(real, { recursive: true, force: true });
 	});
 
 	test("docker missing fails the job before any step; resume runs once Docker is back", async () => {
@@ -162,20 +231,40 @@ describe("sandbox (local jobs)", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	test("every step gets the sandbox (root = the step's cwd); container kept while awaiting approval, removed once at done", async () => {
-		const { crew, engine, docker } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+	test("every step gets the sandbox (root = the step's cwd); container removed while awaiting approval and recreated after", async () => {
+		const { crew, engine, docker, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let j = await crew.start("t", "/repo");
 		assert.equal(j.status, "awaiting_plan_approval");
-		assert.equal(j.sandbox, `crew-${j.id}`);
-		assert.deepEqual(docker.running(), [j.sandbox], "kept: the job continues after approval");
+		assert.deepEqual(docker.running(), [], "a background command must not touch the checkout while you review");
+		assert.equal(j.sandbox, undefined);
 		j = await crew.approve(j.id);
 		assert.equal(j.status, "awaiting_push_approval");
-		assert.equal(docker.count("run"), 1, "one container per job, reused after approval");
-		for (const c of engine.calls) assert.deepEqual(c.sandbox, { name: j.sandbox, root: c.cwd });
+		assert.deepEqual(docker.running(), [], "no container left while the push waits for approval");
+		assert.equal(docker.count("run"), 2, "recreated for the worker and reviewer");
+		for (const c of engine.calls) assert.deepEqual(c.sandbox, { name: `crew-${j.id}`, root: c.cwd });
+		assert.deepEqual(actions.commits, ["fix: worker round 1 (crew)"], "crew commits the sandboxed worker's changes on the host");
 		j = await crew.approve(j.id);
 		assert.equal(j.status, "done");
 		assert.deepEqual(docker.running(), []);
-		assert.equal(docker.count("rm"), 1);
+		assert.equal(docker.count("rm"), 2, "no extra rm once the container is gone");
+	});
+
+	test("a step that made .crew.json invalid: the error still surfaces and the container is removed", async () => {
+		let bad = false;
+		const m = make({ planner: ["P"] }, sandboxed, () => {
+			if (bad) throw new Error(".crew.json: invalid JSON");
+			return sandboxed;
+		});
+		const j = await m.crew.start("t", "/repo");
+		// A container left by a crash (settle never ran), then the job continues with a broken config.
+		const store = new Store(home);
+		const saved = store.load(j.id);
+		saved.sandbox = `crew-${j.id}`;
+		store.save(saved);
+		m.docker.containers.set(`crew-${j.id}`, true);
+		bad = true;
+		await assert.rejects(m.crew.approve(j.id), /invalid JSON/);
+		assert.deepEqual(m.docker.running(), []);
 	});
 
 	test("container removed when the job ends: cancelled, needs_human, failed", async () => {
@@ -187,7 +276,7 @@ describe("sandbox (local jobs)", () => {
 		const b = make({ planner: ["P"], worker: ["w"], reviewer: ["no verdict"] });
 		const jb = await b.crew.approve((await b.crew.start("t", "/repo")).id);
 		assert.equal(jb.status, "needs_human");
-		assert.deepEqual([b.docker.running(), b.docker.count("rm")], [[], 1]);
+		assert.deepEqual([b.docker.running(), b.docker.count("rm")], [[], 2], "once at plan approval, once at the end");
 
 		const c = make({ planner: ["P"] });
 		c.engine.runStep = async () => {
@@ -228,16 +317,17 @@ describe("sandbox (local jobs)", () => {
 		crewJson({ image: "evil/img:1", network: "bridge" }); // written from inside the container (/work/.crew.json)
 		j = await crew.approve(j.id);
 		assert.equal(j.status, "needs_human", "container removed");
+		const name = `crew-${j.id}`;
 		writeFileSync(join(repo, ".crew.json"), "{}"); // dropping the key does not turn the sandbox off either
 		j = await crew.approve(j.id);
 		assert.equal(j.status, "awaiting_push_approval");
 		const runs = docker.calls.filter((c) => c[0] === "run");
-		assert.equal(runs.length, 2, "recreated after needs_human");
+		assert.equal(runs.length, 3, "recreated after each approval");
 		for (const r of runs) {
 			assert.equal(r[r.indexOf("--network") + 1], "none");
 			assert.equal(r.at(-3), "node:24-bookworm-slim");
 		}
-		assert.ok(engine.calls.every((c) => c.sandbox?.name === j.sandbox));
+		assert.ok(engine.calls.every((c) => c.sandbox?.name === name));
 		rmSync(repo, { recursive: true, force: true });
 	});
 
@@ -255,13 +345,34 @@ describe("sandbox (local jobs)", () => {
 		rmSync(real, { recursive: true, force: true });
 	});
 
-	test("removeSandbox: rm -f; an already gone container is fine; other errors are reported", async () => {
+	test("removeSandbox: rm -f; an already gone container or a removal already in progress is fine; other errors are reported", async () => {
 		const docker = new FakeDocker();
 		await removeSandbox("crew-j1", docker);
 		assert.deepEqual(docker.calls, [["rm", "-f", "crew-j1"]]);
 		docker.run = async () => ({ code: 1, stdout: "", stderr: "Error response from daemon: No such container: crew-j1" });
 		await removeSandbox("crew-j1", docker);
+		docker.run = async () => ({ code: 1, stdout: "", stderr: "Error response from daemon: removal of container crew-j1 is already in progress" });
+		await removeSandbox("crew-j1", docker);
 		docker.run = async () => ({ code: 1, stdout: "", stderr: "permission denied" });
 		await assert.rejects(removeSandbox("crew-j1", docker), /permission denied/);
+	});
+
+	test("ensureSandbox: a name conflict (a container appeared since inspect) is removed and run is retried once", async () => {
+		const docker = new FakeDocker();
+		const plain = docker.run.bind(docker);
+		let conflicts = 1;
+		docker.run = async (args) => {
+			if (args[0] === "run" && conflicts-- > 0) {
+				docker.calls.push(args);
+				return { code: 125, stdout: "", stderr: 'docker: Error response from daemon: Conflict. The container name "/crew-j1" is already in use by container "abc".' };
+			}
+			return plain(args);
+		};
+		assert.equal(await ensureSandbox(job(), SANDBOX, docker), "crew-j1");
+		assert.deepEqual(docker.calls.slice(2).map((c) => c[0]), ["run", "rm", "run"]);
+		assert.deepEqual(docker.running(), ["crew-j1"]);
+		conflicts = 2;
+		docker.containers.clear();
+		await assert.rejects(ensureSandbox(job(), SANDBOX, docker), /could not start sandbox container crew-j1: .*already in use/);
 	});
 });

@@ -4,7 +4,7 @@ import {
 } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
-import { dockerCli, prepareSandbox, removeSandbox, sandboxRoot, type DockerCli } from "./sandbox.ts";
+import { dockerCli, prepareSandbox, releaseSandbox, sandboxRoot, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
@@ -28,7 +28,8 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  * In CI the permission gate blocks git add/commit for agents, so crew commits what the reproducer and each
  * worker round leave (fixed message and identity, no repo hooks); every check then runs on crew's commits.
  * Local jobs with `.crew.json` `sandbox`: each step's bash runs in the job's container (src/sandbox.ts), started
- * before the first step and removed when the job ends (any status but awaiting_*).
+ * before a step and removed whenever the job stops, also while it waits for a human. `.git` is read-only there,
+ * so crew commits each worker round on the host, as in CI.
  */
 export class Crew {
 	private readonly store: Store;
@@ -117,13 +118,17 @@ export class Crew {
 	}
 
 	private async advance(job: Job): Promise<Job> {
-		return this.settle(await this.loop(job));
+		try {
+			return await this.loop(job);
+		} finally {
+			await this.settle(job); // also when loop throws (a step made .crew.json invalid): the container still goes
+		}
 	}
 
-	/** A job that stopped for good (not awaiting_*) gives up its sandbox; a removal error is noted, never hides the result. */
+	/** A stopped job gives up its sandbox, also while it waits for a human (src/sandbox.ts releaseSandbox). */
 	private async settle(job: Job): Promise<Job> {
-		if (!job.sandbox || job.status.startsWith("awaiting_")) return job;
-		await removeSandbox(job.sandbox, this.docker).catch((e) => (job.note = `${job.note ? `${job.note}; ` : ""}${e.message}`));
+		if (!job.sandbox) return job;
+		await releaseSandbox(job, this.docker);
 		this.store.save(job);
 		return job;
 	}
@@ -172,7 +177,9 @@ export class Crew {
 						const step = await this.step(job, "worker", cfg, workerPrompt(job, this.lastOutput(job, "planner") ?? "", feedback));
 						let head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
-						if (job.ci && (await this.commitAll(job, `fix: make the reproduction test pass (crew round ${job.round})`))) head = await this.actions.head(job.repo);
+						// Sandbox: .git is read-only in the container, so crew commits on the host (no repo hooks), as in CI.
+						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : `fix: worker round ${job.round} (crew)`;
+						if ((job.ci || job.sandboxCfg) && (await this.commitAll(job, message))) head = await this.actions.head(job.repo);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						if (!advanced) return this.stop(job, "needs_human", `worker made no new commits in round ${job.round}`);
 						step.headAfter = head.sha;
@@ -301,7 +308,7 @@ export class Crew {
 		return step;
 	}
 
-	/** CI: the permission gate blocks git add/commit for agents, so crew commits what a step left (true if it committed). */
+	/** CI and sandbox jobs: agents cannot commit, so crew commits what a step left (true if it committed). */
 	private async commitAll(job: Job, message: string): Promise<boolean> {
 		if (!this.actions.commitAll) throw new Error("these actions cannot commit");
 		return this.actions.commitAll(job.repo, message);

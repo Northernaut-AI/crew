@@ -9,6 +9,7 @@ import { Crew } from "../src/flow.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, StepRequest, StepResult } from "../src/types.ts";
+import { FakeDocker } from "./fake-docker.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-"));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -20,6 +21,8 @@ class FakeEngine implements Engine {
 	crashOn?: string;
 	actions?: FakeActions;
 	commits = true;
+	/** Sandboxed worker: `.git` is read-only in the container, so it only leaves changes in the working tree. */
+	leavesChanges = false;
 	constructor(replies: Record<string, string[]>) {
 		this.replies = replies;
 	}
@@ -30,6 +33,7 @@ class FakeEngine implements Engine {
 			throw new Error("process killed");
 		}
 		if (req.role === "worker" && this.commits && this.actions) this.actions.commit(`sha${this.calls.length}`);
+		if (req.role === "worker" && this.leavesChanges && this.actions) this.actions.dirty = true;
 		return { text: this.replies[req.role]?.shift() ?? "", cost: 0.1 };
 	}
 }
@@ -60,6 +64,15 @@ class FakeActions implements Actions {
 	}
 	async head() {
 		return { branch: this.branch, sha: this.sha };
+	}
+	dirty = false;
+	crewCommits: string[] = [];
+	async commitAll(_repo: string, message: string) {
+		if (!this.dirty) return false;
+		this.crewCommits.push(message);
+		this.commit(`crew${this.crewCommits.length}`);
+		this.dirty = false;
+		return true;
 	}
 	async isAncestor(_repo: string, older: string, newer: string) {
 		const a = this.history.indexOf(older);
@@ -98,7 +111,7 @@ function make(replies: Record<string, string[]>, cfg = DEFAULTS) {
 	const engine = new FakeEngine(replies);
 	const actions = new FakeActions();
 	engine.actions = actions;
-	return { crew: new Crew(new Store(home), engine, actions, () => cfg), engine, actions };
+	return { crew: new Crew(new Store(home), engine, actions, () => cfg, undefined, new FakeDocker()), engine, actions };
 }
 
 describe("crew flow", () => {
@@ -195,6 +208,40 @@ describe("crew flow", () => {
 		b.actions.branch = "main";
 		job = await b.crew.approve(job.id);
 		assert.match(job.note ?? "", /left branch/);
+	});
+
+	test("sandbox job: crew commits each worker round on the host (it counts as progress); the worker is told not to commit", async () => {
+		const no = "Verdict: REQUEST CHANGES\n- [must] fix x";
+		const m = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [no, "Verdict: APPROVE"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
+		m.engine.commits = false;
+		m.engine.leavesChanges = true;
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(m.actions.crewCommits, ["fix: worker round 1 (crew)", "fix: worker round 2 (crew)"]);
+		assert.equal(job.reviewedSha, "crew2", "the reviewer saw crew's commit");
+		const workers = m.engine.calls.filter((c) => c.role === "worker");
+		for (const w of workers) {
+			assert.match(w.prompt, /Do NOT run git add or git commit: the crew commits every change you leave/);
+			assert.doesNotMatch(w.prompt, /Commit your changes there/);
+		}
+
+		const idle = make({ planner: ["P"], worker: ["w"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
+		idle.engine.commits = false;
+		const stuck = await idle.crew.approve((await idle.crew.start("t", "/repo")).id);
+		assert.equal(stuck.status, "needs_human");
+		assert.match(stuck.note ?? "", /worker made no new commits in round 1/);
+		assert.deepEqual(idle.actions.crewCommits, []);
+	});
+
+	test("no sandbox, no CI: the worker commits itself; crew never commits", async () => {
+		const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.dirty = true; // even with changes left over, crew does not commit them for an interactive job
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.deepEqual(m.actions.crewCommits, []);
+		const w = m.engine.calls.find((c) => c.role === "worker")!;
+		assert.match(w.prompt, /Commit your changes there with clear messages/);
+		assert.doesNotMatch(w.prompt, /Do NOT run git add/);
 	});
 
 	test("a commit added after the review is never pushed; it goes back for review (review round 2)", async () => {

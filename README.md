@@ -60,26 +60,39 @@ Off by default. Turn it on per repo in `.crew.json`:
 
 - `image`: any image with `bash` and your project's tools (letters, digits and `. _ - / :`). `network`: `"none"`
   (default) or `"bridge"` (needed if commands must download packages).
-- Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension.
+- Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension installed in Pi. Without
+  that extension Pi ignores `CREW_SANDBOX` and bash runs on the host; crew cannot detect that.
 - For `crew run`, `crew board` and `crew improve` trials, crew starts one container per job (`crew-<job>`, one per
-  trial worktree for improve) before the first step: the job's checkout (or worktree) mounted at `/work`, no network,
+  trial worktree for improve) before a step: the job's checkout (or worktree) mounted at `/work`, no network,
   all capabilities dropped, `no-new-privileges`, and on Linux or macOS your own user id. Each step gets
-  `CREW_SANDBOX` (container) and `CREW_SANDBOX_ROOT` (the host folder, links resolved), and `sandbox-bash` runs Pi's `bash` tool
-  in the container with `docker exec`.
+  `CREW_SANDBOX` (container) and `CREW_SANDBOX_ROOT` (the host folder; links resolved on Linux and macOS, the path as
+  given on Windows), and `sandbox-bash` runs Pi's `bash` tool in the container with `docker exec`.
+- `.git` is read-only in the container, so a command cannot plant a git hook or config (`core.hooksPath`,
+  `core.fsmonitor`) that your next `git` command on the host would run. In a worktree (`crew board`, improve trials)
+  the repo's shared git folder is mounted read-only at `/repo.git`. `git status`, `log` and `diff` still work there.
+- So the worker does not commit in sandbox mode: crew commits what each worker round leaves, on the host, with repo
+  hooks off (`fix: worker round <N> (crew)`), as `--ci` does. A round that changed nothing stops the job
+  (`worker made no new commits`).
 - Docker missing or stopped: the job fails before any step (`sandbox is configured but Docker is not available`);
   it never runs unsandboxed. `crew resume` once Docker is up. The job keeps the sandbox settings it started with:
   a worker that edits `.crew.json` cannot turn the sandbox off or give a later container a network or image.
 - A leftover container from a crash is reused if it is running and replaced if it is stopped.
-- The container stays while a job waits for your approval and is removed when the job ends (done, needs_human,
-  cancelled, failed, over_budget). Removing it also stops a command a timed-out step left running.
+- The container is removed every time the job stops, also while it waits for your approval (a background command a
+  step started must not change the checkout you review), and a new one starts with the next step. Removing it also
+  stops a command a timed-out step left running. Improve gives every trial step a fresh container, so the judge
+  never runs where the worker ran.
+- With `--user` (Linux and macOS), rootless Docker or podman can map your id to another one, so the mounted folder is
+  not writable in the container: commands fail, nothing runs on the host.
 - `crew run --ci` ignores `sandbox`: Telloop's fix-runner already runs the whole job in its own sandbox.
 
 What it does not cover (other guards: the permission gate on Tier 2 paths, paths outside the project, destructive
 and outbound commands; MCP limited to Arc's read-only tools; worktrees and a real-repo fingerprint for improve
 trials; improve checks never execute repository code):
-- Pi, your logins and the `read`, `edit` and `write` tools run on the host. The gate limits them to the project.
-- The mounted checkout is writable, including `.git`: a command can plant a git hook or config that the next host
-  `git` command runs (task C3 makes `.git` read-only and has crew commit on the host).
+- Pi, your logins and the `read`, `edit` and `write` tools run on the host. The gate limits them to the project, but
+  `.git` is inside the project: the read-only mount does not stop these tools from writing it.
+- Hook scripts tracked in the working tree (for example `.githooks/` or husky's `.husky/`) are writable. If your
+  git config points at them, an edited hook runs on the host at your next commit or push. Such edits show in the
+  diff you review before you approve the push.
 - Without `sandbox`, every step runs on your machine: a test or script the worker runs can write anywhere or use the
   network. Then only run crew on code you trust, and not unattended on untrusted input.
 

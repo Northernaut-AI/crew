@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { hostUser, removeSandbox, sandboxRunArgs } from "../src/sandbox.ts";
+import { ensureSandbox, hostUser, removeSandbox, sandboxRunArgs } from "../src/sandbox.ts";
 import { skipOrFail } from "./e2e/pi-env.ts";
 
 const docker = (args: string[], timeout = 30_000) => spawnSync("docker", args, { encoding: "utf8", timeout, windowsHide: true });
@@ -24,7 +24,7 @@ test("sandbox container: writes reach the job folder, no network, nothing else o
 		rmSync(dir, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
 	});
-	const run = docker(sandboxRunArgs(name, dir, { image: "node:24-bookworm-slim", network: "none" }, hostUser()), 10 * 60_000);
+	const run = docker(sandboxRunArgs(name, dir, { image: "node:24-bookworm-slim", network: "none" }, undefined, hostUser()), 10 * 60_000);
 	assert.equal(run.status, 0, run.stderr);
 	const exec = (cmd: string[]) => docker(["exec", "-w", "/work", name, ...cmd], 60_000);
 
@@ -39,4 +39,43 @@ test("sandbox container: writes reach the job folder, no network, nothing else o
 	const hostPath = join(outside, marker).replace(/\\/g, "/");
 	const seen = exec(["sh", "-c", `test -e '${hostPath}' || find / -name '${marker}' 2>/dev/null | grep -q .`]);
 	assert.equal(seen.status, 1, `a host file outside the job folder is visible in the container: ${seen.stdout}`);
+});
+
+const git = (cwd: string, ...args: string[]) => {
+	const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" });
+	assert.equal(r.status, 0, r.stderr);
+};
+
+/** Real Docker: git works in the container, but its git folder is read-only, so no hook or config reaches host git. */
+test("sandbox container: .git is read-only for a checkout and for a worktree (crew board); git still works", { timeout: 15 * 60_000 }, async (t) => {
+	const info = docker(["info"]);
+	if (info.status !== 0) return skipOrFail(t, `Docker is not available (docker info: ${info.error?.message ?? `exit ${info.status}`})`);
+	const base = mkdtempSync(join(tmpdir(), "crew sbxgit-"));
+	const repo = join(base, "repo");
+	const wt = join(base, "wt dir");
+	git(base, "init", "-q", "-b", "main", repo);
+	writeFileSync(join(repo, "a.txt"), "a\n");
+	git(repo, "add", "a.txt");
+	git(repo, "commit", "-q", "-m", "a");
+	git(repo, "worktree", "add", "-q", "-b", "crew/it", wt);
+	const cfg = { image: "buildpack-deps:bookworm-scm", network: "none" as const }; // has git; node's slim images do not
+	const ids = [`it${process.pid}d`, `it${process.pid}w`];
+	t.after(async () => {
+		for (const id of ids) await removeSandbox(`crew-${id}`).catch(() => undefined);
+		rmSync(base, { recursive: true, force: true });
+	});
+
+	for (const [id, folder, gitPath] of [[ids[0], repo, "/work/.git"], [ids[1], wt, "/repo.git"]]) {
+		const name = await ensureSandbox({ id, repo: folder }, cfg);
+		const exec = (cmd: string) => docker(["exec", "-w", "/work", name, "sh", "-c", cmd], 60_000);
+		const status = exec("git status --porcelain && git rev-parse --abbrev-ref HEAD");
+		assert.equal(status.status, 0, `${folder}: ${status.stderr}`);
+		assert.match(status.stdout, folder === wt ? /crew\/it/ : /main/);
+		const hook = exec(`echo x > ${gitPath}/hooks/pre-commit`);
+		assert.notEqual(hook.status, 0, `${folder}: a hook could be written in the container`);
+		assert.notEqual(exec(`git config core.fsmonitor 'touch /work/pwned'`).status, 0, `${folder}: git config could be written`);
+		assert.notEqual(exec("echo 'gitdir: /tmp/x' > /work/.git").status, 0, `${folder}: the .git link could be rewritten`);
+		assert.equal(exec("echo b > /work/b.txt").status, 0, `${folder}: the working tree must stay writable`);
+		assert.ok(!existsSync(join(repo, ".git", "hooks", "pre-commit")));
+	}
 });

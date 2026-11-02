@@ -54,7 +54,7 @@ export class Improver {
 	private readonly dir: string;
 	private readonly samples: number;
 	private readonly docker: DockerCli;
-	/** Sandbox containers of the current trial (one per trial worktree); removed after each sample and when the run ends. */
+	/** Sandbox container of the current step (one per trial worktree); removed after each step and when the run ends. */
 	private readonly containers = new Set<string>();
 
 	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string) => CrewConfig = loadConfig, samples = SAMPLES, docker: DockerCli = dockerCli) {
@@ -132,8 +132,11 @@ export class Improver {
 			if (err instanceof BudgetExceeded) return this.finish(run, "over_budget", err.message);
 			return this.finish(run, "failed", err instanceof Error ? err.message : String(err));
 		} finally {
-			// Normally empty already (removed after each trial); the run's result stands either way.
-			await this.removeContainers().catch(() => undefined);
+			// Normally empty already (removed after each step); the run's result stands either way, the error is noted.
+			await this.removeContainers().catch((e) => {
+				run.note = `${run.note ? `${run.note}; ` : ""}${e instanceof Error ? e.message : e}`;
+				this.save(run);
+			});
 		}
 	}
 
@@ -163,7 +166,7 @@ export class Improver {
 			const branch = `improve-trial/${name}`;
 			const cwd = await this.env.worktree(job.repo, baseSha, branch, name);
 			const skillsDir = await this.env.skillsCopy(ctx.run.piRepo, name, edit);
-			const trialJob: Job = { ...job, repo: cwd, branch, round: 1 };
+			const trialJob: Job = { ...job, repo: cwd, branch, round: 1, sandboxCfg: ctx.cfg.sandbox };
 			const read = ctx.mustRead.length ? `Before you start, read these skill files and follow them: ${ctx.mustRead.map((f) => join(dirname(skillsDir), f)).join(", ")}\n\n` : "";
 			let trialPlan = plan;
 			if (kind === "planner") {
@@ -174,6 +177,8 @@ export class Improver {
 			const before = await this.env.headOf(cwd);
 			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan)}`, cwd, skillsDir);
 			s.cost += w.cost;
+			// Sandbox: .git is read-only in the container, so the worker leaves its changes and improve commits them.
+			if (ctx.cfg.sandbox) await this.env.commitAll(cwd, "fix: improve trial worker (crew)");
 			if ((await this.env.branchOf(cwd)) !== branch) throw new Error("worker left its trial branch (not scored)");
 			if ((await this.env.headOf(cwd)) === before) throw new Error("worker made no commits (not scored)");
 			for (const c of checks) if (await this.env.runCheck(cwd, c)) s.checksPassed++;
@@ -282,6 +287,9 @@ export class Improver {
 			ctx.run.failedStepCost += FAILED_STEP_ESTIMATE_USD;
 			ctx.run.costTotal = totalCost(ctx.run);
 			throw err;
+		} finally {
+			// A fresh container per step: the judge never runs where the worker may have left a background command.
+			await this.removeContainers();
 		}
 	}
 
