@@ -16,8 +16,10 @@ Crew starts one container per job before its first step, `crew-<job>`, with
 `docker run -d --rm --network none --cap-drop ALL --security-opt no-new-privileges -v <checkout>:/work -w /work <image> sleep infinity`
 (and `--user <uid:gid>` off Windows). Every step gets `CREW_SANDBOX` and `CREW_SANDBOX_ROOT`, and
 northernaut-pi's `sandbox-bash` runs Pi's `bash` tool there with `docker exec`. `CREW_SANDBOX_ROOT`
-is the exact string crew uses as the step's working folder, because `sandbox-bash` maps it without
-resolving links. Improve trials get one container per trial worktree.
+and the mount source are the checkout's real path (links resolved), because Pi's working folder is
+the resolved one and `sandbox-bash` maps it without resolving links. The sandbox settings are copied
+to the job at its first step and every later container uses that copy: the worker can edit
+`.crew.json`, and must not turn the sandbox off or give a later container a network or image. Improve trials get one container per trial worktree.
 
 Docker missing or stopped fails the job before any step; nothing falls back to the host. A container
 left by a crash is reused if running and replaced if stopped. The container stays while the job

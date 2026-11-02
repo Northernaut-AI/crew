@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig } from "./config.ts";
 import type { Job } from "./types.ts";
@@ -57,10 +58,22 @@ export async function assertDocker(docker: DockerCli = dockerCli): Promise<void>
 	if (info.code !== 0) throw new Error(`sandbox is configured but Docker is not available: ${lastLine(info.stderr) || `docker info exited ${info.code}`}`);
 }
 
+/**
+ * The host folder mounted at /work and passed as CREW_SANDBOX_ROOT: the real path, because Pi's cwd is the
+ * kernel-resolved folder and sandbox-bash maps cwd under the root without resolving links.
+ */
+export function sandboxRoot(repo: string): string {
+	try {
+		return realpathSync(repo);
+	} catch {
+		return repo; // missing folder: the step fails on its own
+	}
+}
+
 /** Starts `crew-<id>` with `repo` at /work, reuses it if it is running, replaces it if it is stopped. Returns its name. */
 export async function ensureSandbox(job: Pick<Job, "id" | "repo">, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<string> {
 	const name = `crew-${job.id}`;
-	const args = sandboxRunArgs(name, job.repo, cfg, hostUser());
+	const args = sandboxRunArgs(name, sandboxRoot(job.repo), cfg, hostUser());
 	await assertDocker(docker);
 	const state = await docker.run(["inspect", "-f", "{{.State.Running}}", name]);
 	if (state.code === 0 && state.stdout.trim() === "true") return name;
@@ -76,18 +89,21 @@ export async function removeSandbox(name: string, docker: DockerCli = dockerCli)
 	if (r.code !== 0 && !/no such container/i.test(r.stderr)) throw new Error(`could not remove sandbox container ${name}: ${lastLine(r.stderr)}`);
 }
 
-/** Before each local step: the job's container is running, or the step does not start. Sets `job.sandbox`. */
+/**
+ * Before each local step: the job's container is running, or the step does not start. Sets `job.sandbox`.
+ * The sandbox settings are copied to the job at its first step and never read from `.crew.json` again:
+ * the worker can edit that file, and must not turn the sandbox off or give a later container a network or image.
+ */
 export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCli = dockerCli): Promise<void> {
 	if (job.ci) return;
-	if (!cfg.sandbox) {
-		// The worker can edit .crew.json: dropping the key must never turn the sandbox off mid-job.
-		if (job.sandbox) throw new Error(`job ${job.id} runs in sandbox ${job.sandbox} but .crew.json no longer configures one; refusing to run unsandboxed`);
-		return;
+	if (!job.sandboxCfg) {
+		if (!cfg.sandbox) return;
+		job.sandboxCfg = { image: cfg.sandbox.image, network: cfg.sandbox.network };
 	}
-	job.sandbox = await ensureSandbox(job, cfg.sandbox, docker);
+	job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
 }
 
 /** An improve trial's container: one per trial worktree, named after its folder. */
 export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<{ name: string; root: string }> {
-	return { name: await ensureSandbox({ id: basename(cwd), repo: cwd }, cfg, docker), root: cwd };
+	return { name: await ensureSandbox({ id: basename(cwd), repo: cwd }, cfg, docker), root: sandboxRoot(cwd) };
 }

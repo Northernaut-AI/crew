@@ -64,11 +64,11 @@ Off by default. Turn it on per repo in `.crew.json`:
 - For `crew run`, `crew board` and `crew improve` trials, crew starts one container per job (`crew-<job>`, one per
   trial worktree for improve) before the first step: the job's checkout (or worktree) mounted at `/work`, no network,
   all capabilities dropped, `no-new-privileges`, and on Linux or macOS your own user id. Each step gets
-  `CREW_SANDBOX` (container) and `CREW_SANDBOX_ROOT` (the host folder), and `sandbox-bash` runs Pi's `bash` tool
+  `CREW_SANDBOX` (container) and `CREW_SANDBOX_ROOT` (the host folder, links resolved), and `sandbox-bash` runs Pi's `bash` tool
   in the container with `docker exec`.
 - Docker missing or stopped: the job fails before any step (`sandbox is configured but Docker is not available`);
-  it never runs unsandboxed. `crew resume` once Docker is up. A job started with a sandbox refuses to continue if
-  `.crew.json` no longer configures one.
+  it never runs unsandboxed. `crew resume` once Docker is up. The job keeps the sandbox settings it started with:
+  a worker that edits `.crew.json` cannot turn the sandbox off or give a later container a network or image.
 - A leftover container from a crash is reused if it is running and replaced if it is stopped.
 - The container stays while a job waits for your approval and is removed when the job ends (done, needs_human,
   cancelled, failed, over_budget). Removing it also stops a command a timed-out step left running.

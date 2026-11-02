@@ -4,7 +4,7 @@ import {
 } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
-import { dockerCli, prepareSandbox, removeSandbox, type DockerCli } from "./sandbox.ts";
+import { dockerCli, prepareSandbox, removeSandbox, sandboxRoot, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
@@ -288,8 +288,7 @@ export class Crew {
 			role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[role],
 			prompt: resume ? RESUME_PROMPT : prompt, cwd: job.repo, resume,
 			...(job.ci?.allowedCommands ? { allowedCommands: job.ci.allowedCommands } : {}),
-			// root is exactly the step's cwd: sandbox-bash maps cwd under it without resolving paths.
-			...(job.sandbox ? { sandbox: { name: job.sandbox, root: job.repo } } : {}),
+			...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo) } } : {}),
 		});
 		step.status = "done";
 		step.output = result.text;

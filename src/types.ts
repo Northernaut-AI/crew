@@ -70,6 +70,8 @@ export interface Job {
 	ci?: CiState;
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
+	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */
+	sandboxCfg?: { image: string; network: "none" | "bridge" };
 }
 
 /** One row of the plan's scenarios table: `| S<n> | Scenario | Steps in the app | Data | Expected |`. */

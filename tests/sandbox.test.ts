@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -207,13 +207,52 @@ describe("sandbox (local jobs)", () => {
 		assert.ok(engine.calls.every((c) => c.sandbox === undefined));
 	});
 
-	test("--ci jobs ignore sandbox; a sandboxed job whose .crew.json lost it refuses to run unsandboxed", async () => {
+	test("--ci jobs ignore sandbox", async () => {
 		const docker = new FakeDocker();
 		const ci = job({ ci: { tier2Globs: [], tests: {} } });
 		await prepareSandbox(ci, sandboxed, docker);
 		assert.equal(ci.sandbox, undefined);
 		assert.equal(docker.calls.length, 0);
-		await assert.rejects(prepareSandbox(job({ sandbox: "crew-j1" }), DEFAULTS, docker), /refusing to run unsandboxed/);
+	});
+
+	test("the worker cannot change the sandbox through .crew.json: every container uses the settings stored at the first step", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "crew-sbxrepo-"));
+		const crewJson = (sandbox: unknown) => writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandbox }));
+		crewJson({ image: "node:24-bookworm-slim" });
+		const docker = new FakeDocker();
+		const actions = new Actions1();
+		const engine = new Engine1({ planner: ["P"], worker: ["w", "w"], reviewer: ["no verdict", "Verdict: APPROVE"] }, actions);
+		const crew = new Crew(new Store(home), engine, actions, loadConfig, undefined, docker);
+		let j = await crew.start("t", repo);
+		assert.deepEqual(j.sandboxCfg, { image: "node:24-bookworm-slim", network: "none" });
+		crewJson({ image: "evil/img:1", network: "bridge" }); // written from inside the container (/work/.crew.json)
+		j = await crew.approve(j.id);
+		assert.equal(j.status, "needs_human", "container removed");
+		writeFileSync(join(repo, ".crew.json"), "{}"); // dropping the key does not turn the sandbox off either
+		j = await crew.approve(j.id);
+		assert.equal(j.status, "awaiting_push_approval");
+		const runs = docker.calls.filter((c) => c[0] === "run");
+		assert.equal(runs.length, 2, "recreated after needs_human");
+		for (const r of runs) {
+			assert.equal(r[r.indexOf("--network") + 1], "none");
+			assert.equal(r.at(-3), "node:24-bookworm-slim");
+		}
+		assert.ok(engine.calls.every((c) => c.sandbox?.name === j.sandbox));
+		rmSync(repo, { recursive: true, force: true });
+	});
+
+	test("a repo reached through a symlink: mount and CREW_SANDBOX_ROOT are its real path (Pi's cwd is resolved)", async () => {
+		const real = mkdtempSync(join(tmpdir(), "crew-sbxreal-"));
+		const link = join(home, "linked-repo");
+		symlinkSync(real, link, "dir");
+		const { crew, engine, docker } = make({ planner: ["P"] });
+		const j = await crew.start("t", link);
+		assert.equal(j.status, "awaiting_plan_approval");
+		assert.equal(engine.calls[0].cwd, link, "the step cwd is unchanged");
+		assert.equal(engine.calls[0].sandbox?.root, realpathSync(link));
+		const run = docker.calls.find((c) => c[0] === "run")!;
+		assert.equal(run[run.indexOf("-v") + 1], `${realpathSync(link)}:/work`);
+		rmSync(real, { recursive: true, force: true });
 	});
 
 	test("removeSandbox: rm -f; an already gone container is fine; other errors are reported", async () => {
