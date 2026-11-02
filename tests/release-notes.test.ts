@@ -23,3 +23,9 @@ test("release notes: throws when the section body is blank", () => {
 test("release notes: refuses a section that is still unreleased", () => {
 	assert.throws(() => releaseNotes("## [1.0.0] - Unreleased\n- x\n", "1.0.0"), /CHANGELOG section for 1\.0\.0 is not dated/);
 });
+
+test("release notes: refuses a heading with no date", () => {
+	assert.throws(() => releaseNotes("## [1.0.0]\n- x\n", "1.0.0"), /CHANGELOG section for 1\.0\.0 is not dated/);
+	assert.throws(() => releaseNotes("## [1.0.0] - soon\n- x\n", "1.0.0"), /is not dated/);
+	assert.equal(releaseNotes("## [1.0.0] - 2026-11-02\n- x\n", "1.0.0"), "- x");
+});

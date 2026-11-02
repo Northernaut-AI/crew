@@ -2,12 +2,12 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-/** Body of `## [<version>]` up to the next `## [`. Throws if missing, blank or still unreleased. */
+/** Body of `## [<version>]` up to the next `## [`. Throws if missing, blank or not dated (`- YYYY-MM-DD`). */
 export function releaseNotes(changelog, version) {
 	const lines = changelog.split(/\r?\n/);
 	const start = lines.findIndex((l) => l.startsWith(`## [${version}]`));
 	if (start === -1) throw new Error(`no CHANGELOG section for ${version}`);
-	if (/unreleased/i.test(lines[start])) throw new Error(`CHANGELOG section for ${version} is not dated`);
+	if (!/ - \d{4}-\d{2}-\d{2}\s*$/.test(lines[start])) throw new Error(`CHANGELOG section for ${version} is not dated`); // also "- unreleased"
 	const end = lines.findIndex((l, i) => i > start && l.startsWith("## ["));
 	const body = lines.slice(start + 1, end === -1 ? undefined : end).join("\n").trim();
 	if (!body) throw new Error(`empty CHANGELOG section for ${version}`);
