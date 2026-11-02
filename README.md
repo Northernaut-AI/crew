@@ -224,3 +224,13 @@ from the worker, and the planner stays read-only. In CI, `CREW_MODELS` and `--co
 `src/types.ts` defines `Engine` (`runStep`). Today `PiEngine` runs `pi --mode json --session-id ...`.
 When a ready-made coding agent on Pi Durable is published, it can replace `PiEngine` without
 changing the flow or the CLI. See `docs/adr/0001-pi-as-engine.md`.
+
+## Releasing
+
+1. Set the new version in `package.json` and change the `## [Unreleased]` heading in `CHANGELOG.md` to `## [x.y.z] - YYYY-MM-DD`.
+2. Merge that to `main`.
+3. Tag the merge commit `vx.y.z` and push the tag through Sphinx (`git spush origin vx.y.z`).
+
+The Release workflow (`.github/workflows/release.yml`) fails unless the tag equals `v` plus the `package.json` version. It then runs `npm test` with Pi 1.4.0 installed (same as CI) and creates a GitHub release from the CHANGELOG section. A missing, empty or undated section stops the release.
+
+To roll back, reinstall the previous tag: `git checkout vX.Y.Z`. Telloop's fix-runner checks crew out by ref, so point it at that tag.
