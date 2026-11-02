@@ -24,6 +24,8 @@ logbook, so a job survives a crash or restart and continues where it stopped.
     crew approve <job>                                  # push via git spush (Sphinx link) + open PR
     crew status | crew resume [<job>] | crew reject <job> "reason"
 
+`crew stats [--json]` shows step time (p50, p95; nearest-rank) and cost per role over all jobs. Steps still running are counted but left out of the times.
+
 Jobs live in `~/.crew/jobs/<job>.json`. The PR is merged on GitHub after CI (protected `main`).
 
 ## How it works
