@@ -56,6 +56,7 @@ class FakeEngine implements Engine {
 	coachReply: string;
 	quality: (edited: boolean, role: string, cwd: string) => string;
 	env?: FakeEnv;
+	crewCommits = false;
 	constructor(coachReply: string, quality: (edited: boolean, role: string, cwd: string) => string) {
 		this.coachReply = coachReply;
 		this.quality = quality;
@@ -67,9 +68,9 @@ class FakeEngine implements Engine {
 		if (req.role === "coach") return { text: this.coachReply, cost: 0.1 };
 		if (req.role === "worker") {
 			// Sandboxed: .git is read-only in the container, so the worker only leaves changes; improve commits them.
-			if (req.sandbox) this.env?.dirty.add(req.cwd);
+			if (req.sandbox || this.crewCommits) this.env?.dirty.add(req.cwd);
 			else this.env?.commit(req.cwd, edited);
-			if (req.sandbox && edited) this.env?.editedWork.add(req.cwd);
+			if ((req.sandbox || this.crewCommits) && edited) this.env?.editedWork.add(req.cwd);
 			return { text: "worked", cost: 0.05 };
 		}
 		if (req.role === "planner") return { text: edited ? "PLAN+" : "PLAN", cost: 0.05 };
@@ -96,12 +97,8 @@ class FakeEnv implements TrialEnv {
 		this.branches.set(p, branch);
 		return p;
 	}
-	async branchOf(p: string) {
-		return this.branches.get(p) ?? "";
-	}
-	async headOf(p: string) {
-		return this.heads.get(p) ?? "x";
-	}
+	async branchOf(p: string) { return this.branches.get(p) ?? ""; }
+	async headOf(p: string) { return this.heads.get(p) ?? "x"; }
 	dirty = new Set<string>();
 	crewCommits: string[] = [];
 	async commitAll(p: string, message: string) {
@@ -120,9 +117,7 @@ class FakeEnv implements TrialEnv {
 	async runCheck(cwd: string, _c: Check) {
 		return this.checksPassForEdited && this.editedWork.has(cwd);
 	}
-	async commitEdits(_pi: string, branch: string, edits: Edit[], message: string) {
-		this.committed = { branch, edits, message };
-	}
+	async commitEdits(_pi: string, branch: string, edits: Edit[], message: string) { this.committed = { branch, edits, message }; }
 }
 
 function make(coachReply: string, quality: (edited: boolean, role: string, cwd: string) => string) {
@@ -396,4 +391,11 @@ describe("coach parsing and check safety", () => {
 		assert.match(run.note ?? "", /could not remove sandbox container .*permission denied; could not remove sandbox container/);
 	});
 
+	test("an engine whose agents cannot commit (DurableEngine): improve commits every worker trial; the worker is told not to commit", async () => {
+		const { engine, env, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		engine.crewCommits = true;
+		assert.equal((await improver.run(finishedJob().id, pi)).status, "proposed");
+		const workers = engine.calls.filter((c) => c.role === "worker");
+		assert.ok(workers.length > 0 && env.crewCommits.length === workers.length && workers.every((w) => /Do NOT run git add or git commit/.test(w.prompt)));
+	});
 });
