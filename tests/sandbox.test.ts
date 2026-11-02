@@ -139,7 +139,7 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("gitMount and ensureSandbox detect a plain checkout, a worktree, and no git", async () => {
-		const base = realpathSync(mkdtempSync(join(tmpdir(), "crew sbxgit-")));
+		const base = realpathSync.native(mkdtempSync(join(tmpdir(), "crew sbxgit-"))); // .native: git prints long names, not 8.3 (FURKAN~1)
 		const repo = join(base, "repo");
 		git(base, "init", "-q", "-b", "main", repo);
 		git(repo, "commit", "-q", "--allow-empty", "-m", "x");
@@ -353,7 +353,7 @@ describe("sandbox (local jobs)", () => {
 		rmSync(repo, { recursive: true, force: true });
 	});
 
-	test("a repo reached through a symlink: mount and CREW_SANDBOX_ROOT are its real path (Pi's cwd is resolved)", async () => {
+	test("a repo reached through a symlink: mount and CREW_SANDBOX_ROOT are its real path (Pi's cwd is resolved)", { skip: process.platform === "win32" && "Windows keeps the path as given (see the sandboxRoot test)" }, async () => {
 		const real = checkout(mkdtempSync(join(tmpdir(), "crew-sbxreal-")));
 		const link = join(home, "linked-repo");
 		symlinkSync(real, link, "junction");
