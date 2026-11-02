@@ -5,14 +5,14 @@ Each step runs Pi (your logins, skills, house rules, permission gate). Every ste
 logbook, so a job survives a crash or restart and continues where it stopped.
 
 ## Requirements
-- Node.js 24 (`.node-version`; minimum 22.19), Pi 1.4+, Git Bash
+- Node.js 24 (`.node-version`; minimum 22.19), Pi 1.4.0 (tested; `~1.4.0`), Git Bash
 - Ubuntu (WSL) with Sphinx for checked pushes (`git spush`)
 - The shared Pi package `northernaut-pi` installed
 
 ## Setup
 
     sh scripts/setup.sh          # hooks + tests
-    # ~/.bashrc already has: alias crew='node "/c/Users/Furkan Kaya/dev/crew/src/cli.ts"'
+    # ~/.bashrc already has: alias crew='node "$HOME/dev/crew/src/cli.ts"'
 
 ## Use
 
@@ -30,9 +30,9 @@ Jobs live in `~/.crew/jobs/<job>.json`. The PR is merged on GitHub after CI (pro
 
 | Step | Model (default) | Tools |
 | --- | --- | --- |
-| planner | Copilot Claude Opus 5.5 | read-only |
-| worker | Copilot Claude Sonnet 5.5 | read, bash, edit, write (branch `crew/<job>`, never pushes) |
-| reviewer | Copilot GPT-6 Sol (always a different vendor) | read-only + bash to rerun tests |
+| planner | `anthropic/claude-opus-5-5` | read-only |
+| worker | `anthropic/claude-sonnet-5-5` | read, bash, edit, write (branch `crew/<job>`, never pushes) |
+| reviewer | `openai/gpt-6-sol` (always a different vendor) | read-only + bash to rerun tests |
 
 - Planner, worker and reviewer can also call **Arc's 5 read-only MCP tools** (search, component docs, list, rule files, install-command text; names in `ARC_TOOLS`, `src/config.ts`). They are listed by exact name, so no other MCP server or tool reaches a crew step; a role without them (the coach, or one narrowed in `.crew.json`) runs with `--no-mcp`. Needs `arc` in `~/.pi/agent/mcp.json` and `pi mcp login arc`.
 - Stops for a human: after the plan, before any push, on `NEEDS HUMAN` (Tier 2), after 3 review rounds, if the worker made no commits, or over the cost cap ($5 per job).
