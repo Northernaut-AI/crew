@@ -1,8 +1,196 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Models } from "@earendil-works/pi-ai/models";
+import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+import {
+	AssistantEntry, type Conversation, createRegistry, defineDoc, defineExtension, Harness, hook, LiveDoc, section, ToolTask, UsageDoc,
+} from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
+import { gateDecision, type GateRules } from "./durable-gate.ts";
 
-/** Experimental Pi Durable engine (opt-in: CREW_ENGINE=durable). Filled in by the next task. */
+const ctx = BACKGROUND_CONTEXT;
+const MAX_BLOCKED = 20;
+
+/** Which conversation each crew session (`<job>-<role>-r<round>`) runs in, inside its job's database. */
+const Sessions = defineDoc<{ ids: Record<string, number> }>({
+	kind: "crew.sessions", version: 1, scope: "session", initial: () => ({ ids: {} }), checkpointWhen: () => false,
+});
+
+/**
+ * Experimental engine on Pi Durable 1.5.0 (opt-in: CREW_ENGINE=durable, local jobs only).
+ *
+ * - One SQLite file per job, `<home>/durable/<job>.sqlite`: Pi Durable has no cross-process locking, and
+ *   `crew board` runs jobs in parallel. One conversation per step session. Each step opens and closes the file.
+ * - Every tool call is committed before it runs. `resume: true` reopens the file and continues an unfinished run;
+ *   a tool it cut off is not run again: the model gets an `interrupted` error result.
+ * - Tools: Pi Durable's `read`, `write`, `edit` and `bash`, as far as `req.tools` names them (no grep/find/ls, no MCP).
+ * - The northernaut-pi permission gate runs as a `beforeTool` hook (src/engines/durable-gate.ts), with the rules
+ *   loaded from `<piRepo>/extensions/lib/gate-rules.ts`. There is no Jev: what would ask Jev is blocked.
+ * - Models from the environment's API keys only (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...); no Pi logins.
+ */
 export class DurableEngine implements Engine {
-	runStep(_req: StepRequest): Promise<StepResult> {
-		return Promise.reject(new Error("DurableEngine: not implemented"));
+	private readonly home: string;
+	private readonly models?: Models;
+	private readonly piRepo: string;
+	private readonly timeoutMs: number;
+	private readonly open = new Set<Harness>();
+
+	constructor(opts: { home?: string; models?: Models; piRepo?: string; timeoutMs?: number } = {}) {
+		this.home = opts.home ?? process.env.CREW_HOME ?? join(homedir(), ".crew");
+		this.models = opts.models;
+		this.piRepo = opts.piRepo ?? process.env.CREW_PI_REPO ?? resolve(process.env.USERPROFILE ?? process.env.HOME ?? ".", "dev", "northernaut-pi");
+		this.timeoutMs = opts.timeoutMs ?? 45 * 60_000;
 	}
+
+	async runStep(req: StepRequest): Promise<StepResult> {
+		if (req.sandbox) throw new Error("DurableEngine does not support the sandbox yet; remove `sandbox` from .crew.json or use the default engine");
+		const slash = req.model.indexOf("/");
+		const model = { provider: req.model.slice(0, slash), modelId: req.model.slice(slash + 1) };
+		const models = this.models ?? builtinModels();
+		if (slash <= 0 || !models.getModel(model.provider, model.modelId)) throw new Error(`unknown model ${req.model}`);
+		if (!(await models.getAuth(model.provider))) throw new Error(`no API key for ${model.provider}`);
+		const rules = await loadGateRules(this.piRepo);
+
+		let toolCalls = 0;
+		const blocked = new Set<string>();
+		const Crew = defineExtension({
+			name: "crew",
+			sections: [
+				section("agents_md", () => readIf(join(req.cwd, "AGENTS.md"))),
+				section("skills", () => skillsList(req.skillsDir ?? join(this.piRepo, "skills"))),
+			],
+			hooks: [
+				hook(ToolTask, {
+					beforeTool: (call) => {
+						toolCalls++;
+						const args = call.arguments as { command?: unknown; path?: unknown; file_path?: unknown };
+						const command = typeof args.command === "string" ? args.command : undefined;
+						const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
+						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands }, rules);
+						if (!decision) return undefined;
+						if (command !== undefined && blocked.size < MAX_BLOCKED) blocked.add(command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120));
+						return { block: decision.reason };
+					},
+				}),
+			],
+		});
+		const registry = createRegistry();
+		registry.install(CodingTools);
+		registry.install(Crew);
+
+		const jobId = req.sessionId.split("-")[0];
+		if (!/^\w+$/.test(jobId)) throw new Error(`refusing session id ${req.sessionId}`);
+		mkdirSync(join(this.home, "durable"), { recursive: true });
+		const storage = await openNodeSqliteStorage(join(this.home, "durable", `${jobId}.sqlite`));
+		const harness = await Harness.open(storage, { models, registry, env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? req.cwd }) }, ctx);
+		this.open.add(harness);
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			const agent = { model, cwd: req.cwd, tools: CodingTools.tools!.filter((t) => req.tools.includes(t.name)) };
+			const known = (await harness.snapshot(Sessions, ctx))?.ids[req.sessionId];
+			let conv: Conversation;
+			if (known === undefined) {
+				conv = await harness.createConversation({
+					ownership: { kind: "ownerless" }, agent,
+					init: async (tx, id) => {
+						(await tx.doc(Sessions)).ids[req.sessionId] = id;
+					},
+				}, ctx);
+			} else {
+				conv = (await harness.conversation(known as Conversation["id"], ctx))!;
+				await conv.configure(agent, ctx);
+			}
+			// On resume crew has counted none of this session's spend (the cut-off attempt never returned), so count it all.
+			const costBefore = req.resume ? 0 : await cost(harness, conv);
+
+			// Resume: wait for the input a crash or close left unanswered; a run that already answered is not repeated.
+			const pending = (await harness.inspect(ctx)).submissions.find((s) => s.conversationId === conv.id);
+			if (!pending && req.resume) {
+				const answer = await lastAnswer(conv);
+				if (answer) return { text: answer, cost: await cost(harness, conv), toolCalls, blocked: [...blocked] };
+			}
+			const submission = pending ? (await harness.submission(pending.id, ctx))! : await conv.submit({ type: "input", content: req.prompt }, ctx);
+			harness.resume();
+			const limit = req.timeoutMs ?? this.timeoutMs;
+			const waiting = submission.wait(ctx);
+			waiting.catch(() => undefined); // after a timeout the close below rejects it; nobody waits any more
+			const settled = await Promise.race([
+				waiting,
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => reject(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min`)), limit);
+				}),
+			]);
+			if (settled.status !== "done" || settled.type !== "input") {
+				const detail = typeof settled.detail === "string" ? settled.detail : (await harness.snapshot(LiveDoc, conv.id, ctx))?.runFailure?.detail;
+				throw new Error(`durable run did not finish cleanly (${settled.status === "unanswered" ? settled.reason : settled.status}${detail ? `: ${detail}` : ""})`);
+			}
+			const entry = (await conv.entries({ minEntryId: settled.answer, maxEntryId: settled.answer }, 1, undefined, ctx)).items[0];
+			const message = entry && AssistantEntry.is(entry) ? entry.model?.[0] : undefined;
+			if (!message || message.role !== "assistant" || message.stopReason !== "stop") {
+				throw new Error(`durable run did not finish cleanly (stopReason ${message && "stopReason" in message ? message.stopReason : "missing"})`);
+			}
+			const text = textOf(message.content);
+			if (!text.trim()) throw new Error("durable run's final message has no text");
+			return { text, cost: (await cost(harness, conv)) - costBefore, toolCalls, blocked: [...blocked] };
+		} finally {
+			clearTimeout(timer);
+			this.open.delete(harness);
+			await harness.close(ctx);
+		}
+	}
+
+	/** Stops every running step (their work stays pending in the job's database for a later resume). */
+	async close(): Promise<void> {
+		await Promise.all([...this.open].map((h) => h.close(ctx)));
+	}
+}
+
+async function loadGateRules(piRepo: string): Promise<GateRules> {
+	const file = join(piRepo, "extensions", "lib", "gate-rules.ts");
+	if (!existsSync(file)) throw new Error(`gate rules ${file} not found (set CREW_PI_REPO to your northernaut-pi checkout)`);
+	return (await import(pathToFileURL(file).href)) as GateRules;
+}
+
+/** Spend of the conversation so far, from its `pi.usage` document. */
+async function cost(harness: Harness, conv: Conversation): Promise<number> {
+	const usage = await harness.snapshot(UsageDoc, conv.id, ctx);
+	return [...Object.values(usage?.models ?? {}), ...Object.values(usage?.tools ?? {})].reduce((sum, u) => sum + (u.cost?.total ?? 0), 0);
+}
+
+/** Text of the newest entry when it is a clean final answer. */
+async function lastAnswer(conv: Conversation): Promise<string | undefined> {
+	const entry = (await conv.entries({}, 1, undefined, ctx)).items[0];
+	const message = entry && AssistantEntry.is(entry) ? entry.model?.[0] : undefined;
+	if (message?.role !== "assistant" || message.stopReason !== "stop") return undefined;
+	return textOf(message.content).trim() ? textOf(message.content) : undefined;
+}
+
+function textOf(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content.filter((b: { type?: string }) => b?.type === "text").map((b: { text?: string }) => b.text ?? "").join("");
+}
+
+function readIf(file: string): string | undefined {
+	return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+}
+
+/** One line per skill: `- name: description (path to SKILL.md)`, from each `<dir>/<skill>/SKILL.md` front matter. */
+export function skillsList(dir: string): string | undefined {
+	if (!existsSync(dir)) return undefined;
+	const lines = readdirSync(dir, { withFileTypes: true })
+		.filter((d) => d.isDirectory() && existsSync(join(dir, d.name, "SKILL.md")))
+		.map((d) => {
+			const file = join(dir, d.name, "SKILL.md");
+			const head = readFileSync(file, "utf8").match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
+			const field = (k: string) => head.match(new RegExp(`^${k}:\\s*(.+)$`, "m"))?.[1].trim();
+			return `- ${field("name") ?? d.name}: ${field("description") ?? ""} (${file})`;
+		});
+	return lines.length ? `Skills: read a skill's SKILL.md before you use it.\n${lines.join("\n")}` : undefined;
 }

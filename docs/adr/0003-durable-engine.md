@@ -31,11 +31,18 @@ and read the changelog of both packages first. Never use a range. The fence test
 default path free of the packages.
 
 Not supported with `CREW_ENGINE=durable`:
-- Arc MCP tools: the durable engine has no MCP layer.
+- Arc MCP tools: the durable engine has no MCP layer; `mcp__*` names are dropped from a step's tools.
+  So are `grep`, `find` and `ls`: Pi Durable 1.5.0 ships only `read`, `write`, `edit` and `bash`.
 - `--ci`: it refuses the engine (`CREW_ENGINE=durable is not allowed with --ci`), so headless
   jobs always run on Pi.
-- Jev: the permission gate that asks Jev is not available, so the gate fails closed (it denies)
-  instead of asking.
-- Pi subscription logins: authentication is by API key in the environment only.
+- Jev: the gate rules run in a `beforeTool` hook, and what the Pi gate would ask Jev about is
+  blocked (`Unchecked command (blocked: no UI to confirm): ...`). That includes `git add` and
+  `git commit`, so a worker cannot commit: the job stops as `needs_human` and a human commits.
+- Pi subscription logins: authentication is by API key in the environment only. Pi's settings,
+  extensions and router are not loaded either.
+- The Docker sandbox: a step with one is refused, so `bash` never runs on the host by mistake.
+
+Pi Durable keeps one SQLite file per job (`$CREW_HOME/durable/<job>.sqlite`), because it has no
+cross-process locking and `crew board` runs jobs in parallel.
 
 Furkan watches this decision. Revisit it when the coding agent on Pi Durable is published.

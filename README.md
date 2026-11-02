@@ -226,11 +226,39 @@ from the worker, and the planner stays read-only. In CI, `CREW_MODELS` and `--co
 
 `src/types.ts` defines `Engine` (`runStep`). `CREW_ENGINE` picks it: unset or `pi` runs
 `PiEngine` (`pi --mode json --session-id ...`), the default. `CREW_ENGINE=durable` runs the
-experimental `DurableEngine` on Pi Durable 1.5.0. It is opt-in, for local jobs only: `--ci` refuses it,
-and it has no Arc MCP tools, no Jev (the gate fails closed) and only API keys from the
-environment (no Pi subscription logins). The Pi Durable packages are pinned and loaded only
+experimental `DurableEngine` on Pi Durable 1.5.0. The Pi Durable packages are pinned and loaded only
 when you choose it, so a checkout without `npm install` still runs. See
 `docs/adr/0001-pi-as-engine.md` and `docs/adr/0003-durable-engine.md`.
+
+### Trying DurableEngine
+
+```sh
+npm ci                                # installs the two pinned packages
+export ANTHROPIC_API_KEY=... OPENAI_API_KEY=...
+CREW_ENGINE=durable crew run "add a health check" --repo ~/dev/app
+CREW_ENGINE=durable crew approve <job>
+```
+
+Use the same `CREW_ENGINE` for every command of a job. `CREW_PI_REPO` points at your northernaut-pi
+checkout (default `~/dev/northernaut-pi`): the engine loads the permission gate rules from
+`extensions/lib/gate-rules.ts` and lists the skills in `skills/`.
+
+How it works: each job has one SQLite file, `~/.crew/durable/<job>.sqlite` (Pi Durable has no
+cross-process locking, so parallel `crew board` jobs never share one), and each step has its own
+conversation in it. Every tool call is saved before it runs. `crew resume` continues a step that was
+cut off; a tool call it cut off is not run again: the model is told it was interrupted. The permission
+gate runs before every tool call, with the same rules and order as northernaut-pi's, and the system
+prompt holds the repo's `AGENTS.md` and the skills list. Cost comes from Pi Durable's usage totals.
+
+Limits:
+- Local jobs only: `--ci` refuses it.
+- No Jev: a command the gate would ask Jev about is blocked. That includes `git add` and `git commit`,
+  so a worker cannot commit: the job stops as `needs_human` ("worker made no new commits"); commit the
+  work yourself on the job branch, then `crew approve <job>` to review it.
+- Tools: `read`, `write`, `edit` and `bash` only. No `grep`, `find`, `ls` and no Arc MCP tools.
+- No Docker sandbox: a step with `.crew.json` `sandbox` fails (`DurableEngine does not support the sandbox yet`).
+- API keys from the environment only (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); no Pi logins,
+  no Pi settings, extensions or router.
 
 ## Releasing
 
