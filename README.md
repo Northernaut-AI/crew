@@ -224,9 +224,13 @@ from the worker, and the planner stays read-only. In CI, `CREW_MODELS` and `--co
 
 ## Engine
 
-`src/types.ts` defines `Engine` (`runStep`). Today `PiEngine` runs `pi --mode json --session-id ...`.
-When a ready-made coding agent on Pi Durable is published, it can replace `PiEngine` without
-changing the flow or the CLI. See `docs/adr/0001-pi-as-engine.md`.
+`src/types.ts` defines `Engine` (`runStep`). `CREW_ENGINE` picks it: unset or `pi` runs
+`PiEngine` (`pi --mode json --session-id ...`), the default. `CREW_ENGINE=durable` runs the
+experimental `DurableEngine` on Pi Durable 1.5.0. It is opt-in, for local jobs only: `--ci` refuses it,
+and it has no Arc MCP tools, no Jev (the gate fails closed) and only API keys from the
+environment (no Pi subscription logins). The Pi Durable packages are pinned and loaded only
+when you choose it, so a checkout without `npm install` still runs. See
+`docs/adr/0001-pi-as-engine.md` and `docs/adr/0003-durable-engine.md`.
 
 ## Releasing
 
