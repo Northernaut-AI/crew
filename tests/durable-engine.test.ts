@@ -12,8 +12,10 @@ import { Store } from "../src/store.ts";
 import type { StepRequest } from "../src/types.ts";
 
 // The pinned packages come from `npm ci`; a plain checkout skips these tests (CI, with CREW_E2E_REQUIRED=1, fails instead).
-const loaded = await Promise.all([import("@earendil-works/pi-ai/models"), import("@earendil-works/pi-ai/providers/faux"), import("../src/engines/durable.ts")]).catch(() => undefined);
-if (!loaded && process.env.CREW_E2E_REQUIRED === "1") throw new Error("required DurableEngine tests cannot run: run npm ci");
+// Any other load error (a broken durable.ts) fails loudly.
+const installed = existsSync(join(import.meta.dirname, "..", "node_modules", "@earendil-works", "pi-durable"));
+if (!installed && process.env.CREW_E2E_REQUIRED === "1") throw new Error("required DurableEngine tests cannot run: run npm ci");
+const loaded = installed ? await Promise.all([import("@earendil-works/pi-ai/models"), import("@earendil-works/pi-ai/providers/faux"), import("../src/engines/durable.ts")]) : undefined;
 const [{ createModels }, { fauxAssistantMessage, fauxProvider, fauxToolCall }, { DurableEngine }] = loaded ?? ([{}, {}, {}] as never);
 
 const tmp = mkdtempSync(join(tmpdir(), "crew-durable-"));
@@ -94,10 +96,16 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 	test("resumes after a crash mid-tool", async () => {
 		const home = fresh("home");
 		const cwd = fresh("repo");
-		const req = step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], allowedCommands: ["sleep 5"] });
-		const first = new DurableEngine({ home, models: faux({ fauxa: [bash("sleep 5")] }), piRepo });
+		const command = "touch started && sleep 5";
+		const req = step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], allowedCommands: [command] });
+		const first = new DurableEngine({ home, models: faux({ fauxa: [bash(command)] }), piRepo });
 		const running = first.runStep(req);
-		await new Promise((r) => setTimeout(r, 200));
+		running.catch(() => undefined);
+		// Close only once bash is really running (its marker file exists), at most 10 s.
+		for (const until = Date.now() + 10_000; !existsSync(join(cwd, "started")); ) {
+			assert.ok(Date.now() < until, "bash never started");
+			await new Promise((r) => setTimeout(r, 20));
+		}
 		const started = Date.now();
 		await first.close(); // simulated crash: the harness stops mid-tool and nothing more is written
 		await assert.rejects(running);
@@ -140,7 +148,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		await assert.rejects(new DurableEngine({ home: fresh("home"), models: faux({ fauxa: [] }), piRepo: fresh("nopi") }).runStep(step(cwd)), /gate rules .* not found/);
 	});
 
-	test("full flow on DurableEngine reaches push approval once a human commits the blocked work", async () => {
+	test("full flow on DurableEngine", async () => {
 		const dir = fresh("flow");
 		const repo = join(dir, "repo");
 		const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
@@ -152,26 +160,19 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ models: { planner: "fauxa/m1", worker: "fauxa/m1", reviewer: "fauxb/m1" }, tools: { ...DEFAULTS.tools, planner: ["read"], worker: ["read", "bash", "write"], reviewer: ["read", "bash"] } }));
 		git("add", "-A");
 		git("commit", "-q", "-m", "config");
-		const commit = "echo x > a.txt && git add -A && git commit -m t";
-		const models = faux({ fauxa: [text("PLAN"), bash(commit), text("done")], fauxb: [text("Verdict: APPROVE")] });
+		const write = fauxAssistantMessage(fauxToolCall("write", { path: "a.txt", content: "x\n" }), { stopReason: "toolUse" });
+		const models = faux({ fauxa: [text("PLAN"), write, text("done")], fauxb: [text("Verdict: APPROVE")] });
 		const home = join(dir, "home");
 		const crew = new Crew(new Store(home), new DurableEngine({ home, models, piRepo }), new GitActions());
 		let job = await crew.start("add a.txt", repo);
 		assert.equal(job.status, "awaiting_plan_approval", job.note);
 		job = await crew.approve(job.id);
-		// No Jev: `git add`/`git commit` are unchecked commands, so the gate blocks the worker's commit (see ADR 0003).
-		assert.equal(job.status, "needs_human", job.note);
-		assert.equal(job.note, "worker made no new commits in round 1");
-		assert.deepEqual(job.steps.find((s) => s.role === "worker")?.blocked, [commit]);
-		assert.ok(!existsSync(join(repo, "a.txt")));
-		// The human does it by hand, then approves: crew reviews that commit again on DurableEngine.
-		writeFileSync(join(repo, "a.txt"), "x\n");
-		git("add", "-A");
-		git("commit", "-q", "-m", "t");
-		job = await crew.approve(job.id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		assert.equal(job.costTotal, 0);
-		assert.equal(git("log", "-1", "--format=%s"), "t");
+		// The gate blocks git commit for agents (no Jev), so crew committed the worker's round.
+		assert.equal(git("log", "-1", "--format=%s"), "fix: worker round 1 (crew)");
+		assert.equal(git("show", "HEAD:a.txt"), "x");
 		assert.ok(existsSync(join(home, "durable", `${job.id}.sqlite`)));
 	});
+
 });

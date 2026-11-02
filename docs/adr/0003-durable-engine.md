@@ -37,7 +37,7 @@ Not supported with `CREW_ENGINE=durable`:
   jobs always run on Pi.
 - Jev: the gate rules run in a `beforeTool` hook, and what the Pi gate would ask Jev about is
   blocked (`Unchecked command (blocked: no UI to confirm): ...`). That includes `git add` and
-  `git commit`, so a worker cannot commit: the job stops as `needs_human` and a human commits.
+  `git commit`, so crew commits each worker round itself (as for CI and sandbox jobs).
 - Pi subscription logins: authentication is by API key in the environment only. Pi's settings,
   extensions and router are not loaded either.
 - The Docker sandbox: a step with one is refused, so `bash` never runs on the host by mistake.

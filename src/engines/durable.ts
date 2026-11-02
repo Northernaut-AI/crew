@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+// shortcut: chord is a transitive dependency of pi-durable 1.5.0, resolved through npm hoisting; declare it exactly once pi-durable stops hoisting it or crew imports more of it.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
@@ -35,6 +36,8 @@ const Sessions = defineDoc<{ ids: Record<string, number> }>({
  * - Models from the environment's API keys only (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...); no Pi logins.
  */
 export class DurableEngine implements Engine {
+	/** The gate blocks git add/commit here (no Jev), so crew commits each worker round. */
+	readonly crewCommits = true;
 	private readonly home: string;
 	private readonly models?: Models;
 	private readonly piRepo: string;
@@ -182,7 +185,7 @@ function readIf(file: string): string | undefined {
 }
 
 /** One line per skill: `- name: description (path to SKILL.md)`, from each `<dir>/<skill>/SKILL.md` front matter. */
-export function skillsList(dir: string): string | undefined {
+function skillsList(dir: string): string | undefined {
 	if (!existsSync(dir)) return undefined;
 	const lines = readdirSync(dir, { withFileTypes: true })
 		.filter((d) => d.isDirectory() && existsSync(join(dir, d.name, "SKILL.md")))

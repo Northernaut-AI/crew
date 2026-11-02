@@ -253,8 +253,8 @@ prompt holds the repo's `AGENTS.md` and the skills list. Cost comes from Pi Dura
 Limits:
 - Local jobs only: `--ci` refuses it.
 - No Jev: a command the gate would ask Jev about is blocked. That includes `git add` and `git commit`,
-  so a worker cannot commit: the job stops as `needs_human` ("worker made no new commits"); commit the
-  work yourself on the job branch, then `crew approve <job>` to review it.
+  so crew commits each worker round itself (`fix: worker round <N> (crew)`, no repo hooks), as in CI
+  and the sandbox; the worker is told not to commit.
 - Tools: `read`, `write`, `edit` and `bash` only. No `grep`, `find`, `ls` and no Arc MCP tools.
 - No Docker sandbox: a step with `.crew.json` `sandbox` fails (`DurableEngine does not support the sandbox yet`).
 - API keys from the environment only (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); no Pi logins,
