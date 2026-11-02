@@ -79,8 +79,11 @@ export const MAX_COST_CAP_USD = 50;
 
 /** Values passed to Pi on the command line: letters, digits and . _ - / : only. */
 export const SAFE_ARG = /^[A-Za-z0-9._\-/:]+$/;
-/** Folder paths passed to Pi: may contain spaces and backslashes, never quotes or cmd.exe metacharacters. */
-export const SAFE_PATH = /^[A-Za-z0-9._\-/:\\ ]+$/;
+/**
+ * Folder paths passed to Pi: may contain spaces and backslashes, never quotes or cmd.exe metacharacters.
+ * `~` is allowed for Windows 8.3 short names (C:\Users\FURKAN~1), which os.tmpdir() returns when the user name has a space.
+ */
+export const SAFE_PATH = /^[A-Za-z0-9._\-/:\\ ~]+$/;
 
 /** `operatorModels`: models crew's operator set (CREW_MODELS), checked there; the vendor rule is for `.crew.json` and defaults. */
 export function validateConfig(cfg: CrewConfig, operatorModels = false): CrewConfig {

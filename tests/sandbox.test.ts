@@ -108,6 +108,8 @@ describe("sandbox (local jobs)", () => {
 		const head = ["run", "-d", "--rm", "--name", "crew-j1", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ...SAFE_DIR];
 		const tail = ["-w", "/work", "node:24-bookworm-slim", "sleep", "infinity"];
 		assert.deepEqual(sandboxRunArgs("crew-j1", root, SANDBOX), [...head, "-v", "C:\\Users\\Furkan Kaya\\dev\\x:/work", ...tail]);
+		// Windows temp folders use 8.3 short names when the user name has a space (os.tmpdir(): C:\Users\FURKAN~1\...).
+		assert.equal(sandboxRunArgs("crew-j1", "C:\\Users\\FURKAN~1\\AppData\\Local\\Temp\\t", SANDBOX).includes("C:\\Users\\FURKAN~1\\AppData\\Local\\Temp\\t:/work"), true);
 		assert.throws(() => sandboxRunArgs("crew-j1", "/tmp/a:/etc", SANDBOX), /unsafe sandbox folder/);
 		assert.throws(() => sandboxRunArgs("crew-j1", "/:/etc", SANDBOX), /unsafe sandbox folder/);
 		assert.deepEqual(sandboxRunArgs("crew-j1", "/r", SANDBOX, undefined, "1000:1000").slice(11, 15), ["--user", "1000:1000", "-e", "HOME=/tmp"]);
@@ -161,7 +163,7 @@ describe("sandbox (local jobs)", () => {
 	test("sandboxRoot: links resolved off Windows; on Windows the path as given (a child's cwd keeps junctions)", () => {
 		const real = mkdtempSync(join(tmpdir(), "crew-sbxroot-"));
 		const link = join(home, "root-link");
-		symlinkSync(real, link, "dir");
+		symlinkSync(real, link, "junction");
 		assert.equal(sandboxRoot(link, "linux"), realpathSync(real));
 		assert.equal(sandboxRoot(link, "darwin"), realpathSync(real));
 		assert.equal(sandboxRoot(link, "win32"), link);
@@ -354,7 +356,7 @@ describe("sandbox (local jobs)", () => {
 	test("a repo reached through a symlink: mount and CREW_SANDBOX_ROOT are its real path (Pi's cwd is resolved)", async () => {
 		const real = checkout(mkdtempSync(join(tmpdir(), "crew-sbxreal-")));
 		const link = join(home, "linked-repo");
-		symlinkSync(real, link, "dir");
+		symlinkSync(real, link, "junction");
 		const { crew, engine, docker } = make({ planner: ["P"] });
 		const j = await crew.start("t", link);
 		assert.equal(j.status, "awaiting_plan_approval");
@@ -404,7 +406,7 @@ describe("sandbox (local jobs)", () => {
 		writeFileSync(join(root, "node_modules", "p", ".git"), "gitdir: /x");
 		const outside = mkdtempSync(join(tmpdir(), "crew-nest-out-"));
 		mkdirSync(join(outside, ".git"));
-		symlinkSync(outside, join(root, "link"), "dir");
+		symlinkSync(outside, join(root, "link"), "junction");
 		assert.deepEqual(nestedGitDirs(root).sort(), [join("a", "b", ".git"), join("node_modules", "p", ".git")]);
 		rmSync(root, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
