@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { noFsmonitorEnv } from "./actions.ts";
 import type { Crew } from "./flow.ts";
 import type { Store } from "./store.ts";
 import type { Actions, Job } from "./types.ts";
@@ -68,7 +69,7 @@ export function issueTask(issue: BoardIssue, sharedDb: boolean): string {
 
 function gh(args: string[], cwd: string): Promise<string> {
 	return new Promise((resolve, reject) => {
-		const child = spawn("gh", args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn("gh", args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: noFsmonitorEnv(process.env) }); // gh runs git itself
 		let out = "";
 		let err = "";
 		child.stdout.on("data", (d) => (out += d));

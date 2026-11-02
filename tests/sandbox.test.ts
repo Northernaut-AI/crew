@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
 import { stepEnv } from "../src/engine.ts";
-import { GitActions } from "../src/actions.ts";
+import { GitActions, noFsmonitorEnv } from "../src/actions.ts";
 import { Crew } from "../src/flow.ts";
-import { ensureSandbox, gitMount, nestedGitDirs, prepareSandbox, removeSandbox, sandboxRoot, sandboxRunArgs } from "../src/sandbox.ts";
+import { ensureSandbox, gitMount, isGitDirName, nestedGitDirs, prepareSandbox, removeSandbox, sandboxRoot, sandboxRunArgs } from "../src/sandbox.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
@@ -440,5 +440,25 @@ describe("sandbox (local jobs)", () => {
 		await actions.head(repo);
 		assert.ok(!existsSync(marker), "crew's git ran the nested fsmonitor");
 		rmSync(base, { recursive: true, force: true });
+	});
+
+	test("isGitDirName: every name a case-insensitive or Windows filesystem opens as .git", () => {
+		for (const n of [".git", ".GIT", ".Git.", ".git ", ".git. .", "GIT~1", "git~12"]) assert.equal(isGitDirName(n), true, n);
+		for (const n of [".gitignore", ".gitmodules", ".git.bak", "git~", "git", "x.git", ".github"]) assert.equal(isGitDirName(n), false, n);
+		const root = mkdtempSync(join(tmpdir(), "crew-nestcase-"));
+		mkdirSync(join(root, "sub", ".GIT"), { recursive: true });
+		writeFileSync(join(root, ".gitignore"), "");
+		assert.deepEqual(nestedGitDirs(root), [join("sub", ".GIT")]);
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	test("noFsmonitorEnv: core.fsmonitor=false for gh's git, appended after any GIT_CONFIG_* already set", () => {
+		assert.deepEqual(noFsmonitorEnv({ PATH: "/bin" }), { PATH: "/bin", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false" });
+		const merged = noFsmonitorEnv({ GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "a.b", GIT_CONFIG_VALUE_0: "1", GIT_CONFIG_KEY_1: "c.d", GIT_CONFIG_VALUE_1: "2" });
+		assert.deepEqual(merged, {
+			GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: "a.b", GIT_CONFIG_VALUE_0: "1", GIT_CONFIG_KEY_1: "c.d", GIT_CONFIG_VALUE_1: "2",
+			GIT_CONFIG_KEY_2: "core.fsmonitor", GIT_CONFIG_VALUE_2: "false",
+		});
+		assert.equal(noFsmonitorEnv({ GIT_CONFIG_COUNT: "junk" }).GIT_CONFIG_KEY_0, "core.fsmonitor", "an unusable count starts again at 0");
 	});
 });

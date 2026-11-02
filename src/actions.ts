@@ -13,6 +13,7 @@ import type { Actions } from "./types.ts";
 export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv): Promise<string> {
 	// A repo's core.fsmonitor is a command; -c also reaches nested repos' git processes (GIT_CONFIG_PARAMETERS).
 	if (cmd === "git") args = ["-c", "core.fsmonitor=false", ...args];
+	if (cmd === "gh") env = noFsmonitorEnv(env ?? process.env); // gh runs git itself
 	return new Promise((resolve, reject) => {
 		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) });
 		let out = "";
@@ -28,6 +29,12 @@ export function run(cmd: string, args: string[], cwd: string, echo = false, env?
 		child.on("error", reject);
 		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`${cmd} ${args.join(" ")} -> ${code}: ${err.trim() || out.trim()}`))));
 	});
+}
+
+/** `env` plus core.fsmonitor=false as one more GIT_CONFIG_* entry (kept after any already set), for tools that run git themselves. */
+export function noFsmonitorEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const n = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? "") ? Number(env.GIT_CONFIG_COUNT) : 0;
+	return { ...env, GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "core.fsmonitor", [`GIT_CONFIG_VALUE_${n}`]: "false" };
 }
 
 /** Author and committer of the commits crew makes for CI agents (the same identity fix-runner sets). */

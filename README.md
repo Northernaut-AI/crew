@@ -73,8 +73,12 @@ Off by default. Turn it on per repo in `.crew.json`:
 - So the worker does not commit in sandbox mode: crew commits what each worker round leaves, on the host, with repo
   hooks off (`fix: worker round <N> (crew)`), as `--ci` does. A round that changed nothing stops the job
   (`worker made no new commits`). A round that left a git repository inside the checkout (any `.git` below the top
-  level) is not committed and stops as `needs_human`: that repo's own config could run a command on the host. Crew's
-  own git commands always run with `core.fsmonitor=false`.
+  level, in any spelling Windows or macOS opens as `.git`, such as `.GIT`) is not committed and stops as
+  `needs_human`: that repo's own config could run a command on the host. So a checkout with submodules or vendored
+  repos (a nested `.git`) always stops for you in sandbox mode.
+- The scan is best effort: it runs while the container is still alive, so a background command could race it. The
+  real defence for crew is that all of its own git calls, and `gh`'s, run with `core.fsmonitor=false`; the warning
+  below stands for your own git.
 - Docker missing or stopped: the job fails before any step (`sandbox is configured but Docker is not available`);
   it never runs unsandboxed. `crew resume` once Docker is up. The job keeps the sandbox settings it started with:
   a worker that edits `.crew.json` cannot turn the sandbox off or give a later container a network or image.

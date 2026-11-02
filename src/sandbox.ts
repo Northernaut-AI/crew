@@ -84,8 +84,11 @@ export async function gitMount(root: string): Promise<GitMount | undefined> {
 	return { kind: "worktree", commonDir: resolve(commonDir), worktreeName: basename(gitDir) };
 }
 
+/** A name git opens as `.git`: case-insensitive filesystems (Windows, macOS), Windows' trailing dots and spaces, 8.3 short names (northernaut-pi gate rule). */
+export const isGitDirName = (name: string): boolean => /^(\.git[. ]*|git~\d+)$/i.test(name);
+
 /**
- * Every `.git` (folder or file) below `root`, not the root's own; links are not followed. The read-only mount covers
+ * Every `.git` (folder or file, any spelling git opens as one) below `root`, not the root's own; links are not followed. The read-only mount covers
  * only the top-level `.git`: a repo bash creates below /work can hold a `core.fsmonitor` that host git runs once
  * crew's `git add -A` tracks it as a gitlink.
  */
@@ -100,7 +103,7 @@ export function nestedGitDirs(root: string, rel = ""): string[] {
 	}
 	for (const e of entries) {
 		const path = join(rel, e.name);
-		if (e.name === ".git") {
+		if (isGitDirName(e.name)) {
 			if (rel) found.push(path);
 		} else if (e.isDirectory()) found.push(...nestedGitDirs(root, path));
 	}
