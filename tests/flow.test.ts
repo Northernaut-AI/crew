@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -13,6 +13,8 @@ import { FakeDocker } from "./fake-docker.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-"));
 after(() => rmSync(home, { recursive: true, force: true }));
+const sbxRepo = join(home, "sbx-repo"); // a sandbox job needs the repository's top folder (a .git there)
+mkdirSync(join(sbxRepo, ".git"), { recursive: true });
 
 /** Scripted engine: replies per role in order; can crash once; can commit (moves the fake head). */
 class FakeEngine implements Engine {
@@ -215,7 +217,7 @@ describe("crew flow", () => {
 		const m = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [no, "Verdict: APPROVE"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
 		m.engine.commits = false;
 		m.engine.leavesChanges = true;
-		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		const job = await m.crew.approve((await m.crew.start("t", sbxRepo)).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		assert.deepEqual(m.actions.crewCommits, ["fix: worker round 1 (crew)", "fix: worker round 2 (crew)"]);
 		assert.equal(job.reviewedSha, "crew2", "the reviewer saw crew's commit");
@@ -227,7 +229,7 @@ describe("crew flow", () => {
 
 		const idle = make({ planner: ["P"], worker: ["w"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
 		idle.engine.commits = false;
-		const stuck = await idle.crew.approve((await idle.crew.start("t", "/repo")).id);
+		const stuck = await idle.crew.approve((await idle.crew.start("t", sbxRepo)).id);
 		assert.equal(stuck.status, "needs_human");
 		assert.match(stuck.note ?? "", /worker made no new commits in round 1/);
 		assert.deepEqual(idle.actions.crewCommits, []);

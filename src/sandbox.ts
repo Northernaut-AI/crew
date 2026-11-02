@@ -69,13 +69,17 @@ export function sandboxRunArgs(name: string, root: string, cfg: { image: string;
 	];
 }
 
-/** `root`'s git: a `.git` folder, a worktree (`.git` file), or none (git then fails in the container: nothing to protect). */
-export async function gitMount(root: string): Promise<GitMount | undefined> {
+/**
+ * `root`'s git: a `.git` folder or a worktree (`.git` file). Anything else is refused: without `.git` at /work the
+ * container could `git init /work` and plant a config (a filter driver) that host git runs at crew's `git add -A`.
+ * So the job folder must be the repository's top folder, never a subfolder of a repo.
+ */
+export async function gitMount(root: string): Promise<GitMount> {
 	let st;
 	try {
 		st = statSync(join(root, ".git"));
 	} catch {
-		return undefined;
+		throw new Error(`sandbox needs the repository's top folder (${root} has no .git)`);
 	}
 	if (st.isDirectory()) return { kind: "dir" };
 	const [commonDir, gitDir] = (await run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"], root)).split(/\r?\n/);

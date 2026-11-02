@@ -72,6 +72,9 @@ Off by default. Turn it on per repo in `.crew.json`:
 - `.git` is read-only in the container, so a command cannot plant a git hook or config (`core.hooksPath`,
   `core.fsmonitor`) that your next `git` command on the host would run. In a worktree (`crew board`, improve trials)
   the repo's shared git folder is mounted read-only at `/repo.git`. `git status`, `log` and `diff` still work there.
+- A sandbox job must run in the repository's top folder (the one with `.git`). A job in a subfolder, such as a
+  monorepo package with its own `.crew.json`, fails before any step: the container could otherwise create its own
+  `.git` there for host git to run.
 - So the worker does not commit in sandbox mode: crew commits what each worker round leaves, on the host, with repo
   hooks off (`fix: worker round <N> (crew)`), as `--ci` does. A round that changed nothing stops the job
   (`worker made no new commits`). A round that left a git repository inside the checkout (any `.git` below the top

@@ -15,12 +15,15 @@ import { FakeDocker } from "./fake-docker.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-sbx-"));
 after(() => rmSync(home, { recursive: true, force: true }));
+/** A checkout's top folder (gitMount only checks that `.git` is there). */
+const checkout = (dir: string) => (mkdirSync(join(dir, ".git"), { recursive: true }), dir);
+const REPO = checkout(join(home, "repo"));
 
 const SANDBOX = { image: "node:24-bookworm-slim", network: "none" as const };
 const sandboxed: CrewConfig = { ...DEFAULTS, sandbox: SANDBOX };
 const job = (extra: Partial<Job> = {}): Job => {
 	const now = new Date().toISOString();
-	return { id: "j1", task: "t", repo: "/repo", branch: "crew/j1", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: now, updatedAt: now, ...extra };
+	return { id: "j1", task: "t", repo: REPO, branch: "crew/j1", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: now, updatedAt: now, ...extra };
 };
 
 class Engine1 implements Engine {
@@ -142,7 +145,9 @@ describe("sandbox (local jobs)", () => {
 		git(repo, "worktree", "add", "-q", "-b", "crew/j1", wt);
 		assert.deepEqual(await gitMount(repo), { kind: "dir" });
 		assert.deepEqual(await gitMount(wt), { kind: "worktree", commonDir: join(repo, ".git"), worktreeName: "wt-dir" });
-		assert.equal(await gitMount(base), undefined);
+		await assert.rejects(gitMount(base), /sandbox needs the repository's top folder \(.* has no \.git\)/);
+		mkdirSync(join(repo, "pkg"));
+		await assert.rejects(gitMount(join(repo, "pkg")), /sandbox needs the repository's top folder/, "a subfolder of a repo");
 		const docker = new FakeDocker();
 		await ensureSandbox({ id: "wt1", repo: wt }, SANDBOX, docker);
 		const run = docker.calls.find((c) => c[0] === "run")!;
@@ -171,7 +176,7 @@ describe("sandbox (local jobs)", () => {
 
 		const m = make({ planner: ["PLAN"] });
 		m.docker.available = false;
-		let j = await m.crew.start("t", "/repo");
+		let j = await m.crew.start("t", REPO);
 		assert.equal(j.status, "failed");
 		assert.match(j.note ?? "", /sandbox is configured but Docker is not available/);
 		assert.equal(m.engine.calls.length, 0, "no step ran unsandboxed");
@@ -179,6 +184,20 @@ describe("sandbox (local jobs)", () => {
 		j = await m.crew.resume(j.id);
 		assert.equal(j.status, "awaiting_plan_approval");
 		assert.equal(m.engine.calls.length, 1);
+	});
+
+	test("a job in a subfolder of a repo (monorepo package with its own .crew.json) fails before any step: no container, .git never writable", async () => {
+		const base = realpathSync(mkdtempSync(join(tmpdir(), "crew-sbxsub-")));
+		git(base, "init", "-q", "-b", "main");
+		const pkg = join(base, "packages", "app");
+		mkdirSync(pkg, { recursive: true });
+		const m = make({ planner: ["PLAN"] });
+		const j = await m.crew.start("t", pkg);
+		assert.equal(j.status, "failed");
+		assert.match(j.note ?? "", /sandbox needs the repository's top folder \(.*app has no \.git\)/);
+		assert.equal(m.engine.calls.length, 0, "no step ran");
+		assert.equal(m.docker.count("run"), 0, "no container started");
+		rmSync(base, { recursive: true, force: true });
 	});
 
 	test("reuses a running container", async () => {
@@ -234,7 +253,7 @@ describe("sandbox (local jobs)", () => {
 
 	test("every step gets the sandbox (root = the step's cwd); container removed while awaiting approval and recreated after", async () => {
 		const { crew, engine, docker, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
-		let j = await crew.start("t", "/repo");
+		let j = await crew.start("t", REPO);
 		assert.equal(j.status, "awaiting_plan_approval");
 		assert.deepEqual(docker.running(), [], "a background command must not touch the checkout while you review");
 		assert.equal(j.sandbox, undefined);
@@ -256,7 +275,7 @@ describe("sandbox (local jobs)", () => {
 			if (bad) throw new Error(".crew.json: invalid JSON");
 			return sandboxed;
 		});
-		const j = await m.crew.start("t", "/repo");
+		const j = await m.crew.start("t", REPO);
 		// A container left by a crash (settle never ran), then the job continues with a broken config.
 		const store = new Store(home);
 		const saved = store.load(j.id);
@@ -270,12 +289,12 @@ describe("sandbox (local jobs)", () => {
 
 	test("container removed when the job ends: cancelled, needs_human, failed", async () => {
 		const a = make({ planner: ["P"] });
-		const ja = await a.crew.reject((await a.crew.start("t", "/repo")).id);
+		const ja = await a.crew.reject((await a.crew.start("t", REPO)).id);
 		assert.equal(ja.status, "cancelled");
 		assert.deepEqual([a.docker.running(), a.docker.count("rm")], [[], 1]);
 
 		const b = make({ planner: ["P"], worker: ["w"], reviewer: ["no verdict"] });
-		const jb = await b.crew.approve((await b.crew.start("t", "/repo")).id);
+		const jb = await b.crew.approve((await b.crew.start("t", REPO)).id);
 		assert.equal(jb.status, "needs_human");
 		assert.deepEqual([b.docker.running(), b.docker.count("rm")], [[], 2], "once at plan approval, once at the end");
 
@@ -283,7 +302,7 @@ describe("sandbox (local jobs)", () => {
 		c.engine.runStep = async () => {
 			throw new Error("step timed out");
 		};
-		const jc = await c.crew.start("t", "/repo");
+		const jc = await c.crew.start("t", REPO);
 		assert.equal(jc.status, "failed");
 		assert.deepEqual([c.docker.running(), c.docker.count("rm")], [[], 1], "a timed-out docker exec may leave a command running: the container goes");
 	});
@@ -306,7 +325,7 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("the worker cannot change the sandbox through .crew.json: every container uses the settings stored at the first step", async () => {
-		const repo = mkdtempSync(join(tmpdir(), "crew-sbxrepo-"));
+		const repo = checkout(mkdtempSync(join(tmpdir(), "crew-sbxrepo-")));
 		const crewJson = (sandbox: unknown) => writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandbox }));
 		crewJson({ image: "node:24-bookworm-slim" });
 		const docker = new FakeDocker();
@@ -333,7 +352,7 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("a repo reached through a symlink: mount and CREW_SANDBOX_ROOT are its real path (Pi's cwd is resolved)", async () => {
-		const real = mkdtempSync(join(tmpdir(), "crew-sbxreal-"));
+		const real = checkout(mkdtempSync(join(tmpdir(), "crew-sbxreal-")));
 		const link = join(home, "linked-repo");
 		symlinkSync(real, link, "dir");
 		const { crew, engine, docker } = make({ planner: ["P"] });

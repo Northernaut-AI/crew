@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { validateCheck } from "../src/improve/checks.ts";
@@ -22,6 +22,7 @@ for (const s of ["writer", "planner", "reviewer"]) {
 }
 after(() => rmSync(home, { recursive: true, force: true }));
 const store = new Store(join(home, "crew"));
+const trials = join(realpathSync(home), "trials");
 
 function finishedJob(extra: Partial<Job> = {}): Job {
 	const now = new Date().toISOString();
@@ -89,7 +90,8 @@ class FakeEnv implements TrialEnv {
 		return this.prints > this.tamperAfter ? `${repo}:changed` : `${repo}:clean`;
 	}
 	async worktree(_repo: string, sha: string, branch: string, name: string) {
-		const p = `/trials/${name}`;
+		const p = join(trials, name);
+		mkdirSync(join(p, ".git"), { recursive: true }); // a sandbox trial needs a top folder with .git
 		this.heads.set(p, sha);
 		this.branches.set(p, branch);
 		return p;
@@ -363,14 +365,14 @@ describe("coach parsing and check safety", () => {
 		const docker = new FakeDocker();
 		const run = await new Improver(store, engine, env, () => sandboxed, 3, docker).run(finishedJob().id, pi);
 		assert.equal(run.status, "proposed", run.note);
-		const trials = engine.calls.filter((c) => c.role !== "coach");
-		assert.ok(trials.length > 0);
-		for (const c of trials) assert.deepEqual(c.sandbox, { name: `crew-${c.cwd.split("/").pop()}`, root: c.cwd });
+		const steps = engine.calls.filter((c) => c.role !== "coach");
+		assert.ok(steps.length > 0);
+		for (const c of steps) assert.deepEqual(c.sandbox, { name: `crew-${basename(c.cwd)}`, root: c.cwd });
 		assert.equal(engine.calls.find((c) => c.role === "coach")!.sandbox, undefined, "the coach is read-only and runs in the Pi repo");
-		assert.equal(docker.count("run"), trials.length, "a fresh container per step: the judge never shares the worker's container");
-		assert.equal(docker.count("rm"), trials.length);
+		assert.equal(docker.count("run"), steps.length, "a fresh container per step: the judge never shares the worker's container");
+		assert.equal(docker.count("rm"), steps.length);
 		assert.deepEqual(docker.running(), []);
-		const workers = trials.filter((c) => c.role === "worker");
+		const workers = steps.filter((c) => c.role === "worker");
 		assert.equal(env.crewCommits.length, workers.length, "every sandboxed worker trial is committed on the host");
 		for (const w of workers) assert.match(w.prompt, /Do NOT run git add or git commit/);
 
