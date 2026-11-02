@@ -46,7 +46,13 @@ is read-only in the container, so a command cannot plant a hook or config (`core
 `core.fsmonitor`) that the next host `git` command runs. Residual risk: hook scripts tracked in the
 working tree (for example `.githooks/` or husky) stay writable and run on the host at the next commit
 or push if git is set to use them; such edits show in the diff the human reviews before approving the
-push. The host `edit` and `write` tools can still write `.git`: the gate limits them to the project, and
+push. A command can also create a git repository below the checkout, outside the read-only mount;
+crew stops the job instead of committing one, and runs its own git with `core.fsmonitor=false`, but
+the user's `git status` or an IDE's git integration may still scan that repo and run its
+`core.fsmonitor` on the host, so an unreviewed sandbox checkout should not be opened in an IDE with
+git integration. In the worktree case the whole main repo's git folder is mounted read-only: its
+`.git/config` may hold a remote URL with a token and every branch's objects are readable, which
+matters when `network` is `bridge`. The host `edit` and `write` tools can still write `.git`: the gate limits them to the project, and
 `.git` is inside it. Without northernaut-pi's `sandbox-bash` in Pi, bash runs on the host and crew cannot tell. Killing `docker exec` on a timeout does not stop the command inside the container; removing
 the container at the end of the job does. Off Windows the container runs as your user id, so the
 image must work without a named user (`HOME` is set to `/tmp`). Jobs need Docker running for their

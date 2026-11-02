@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
 import { stepEnv } from "../src/engine.ts";
+import { GitActions } from "../src/actions.ts";
 import { Crew } from "../src/flow.ts";
-import { ensureSandbox, gitMount, prepareSandbox, removeSandbox, sandboxRoot, sandboxRunArgs } from "../src/sandbox.ts";
+import { ensureSandbox, gitMount, nestedGitDirs, prepareSandbox, removeSandbox, sandboxRoot, sandboxRunArgs } from "../src/sandbox.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
@@ -374,5 +375,70 @@ describe("sandbox (local jobs)", () => {
 		conflicts = 2;
 		docker.containers.clear();
 		await assert.rejects(ensureSandbox(job(), SANDBOX, docker), /could not start sandbox container crew-j1: .*already in use/);
+	});
+
+	test("nestedGitDirs: every .git below the root (folder or file), not the root's own, links not followed", () => {
+		const root = mkdtempSync(join(tmpdir(), "crew-nest-"));
+		mkdirSync(join(root, ".git", "x"), { recursive: true });
+		mkdirSync(join(root, "a", "b", ".git"), { recursive: true });
+		mkdirSync(join(root, "node_modules", "p"), { recursive: true });
+		writeFileSync(join(root, "node_modules", "p", ".git"), "gitdir: /x");
+		const outside = mkdtempSync(join(tmpdir(), "crew-nest-out-"));
+		mkdirSync(join(outside, ".git"));
+		symlinkSync(outside, join(root, "link"), "dir");
+		assert.deepEqual(nestedGitDirs(root).sort(), [join("a", "b", ".git"), join("node_modules", "p", ".git")]);
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	});
+
+	test("a sandboxed worker that creates a nested git repo: needs_human, nothing committed, its fsmonitor never runs on the host", async () => {
+		const base = realpathSync(mkdtempSync(join(tmpdir(), "crew-nestjob-")));
+		const repo = join(base, "repo");
+		const marker = join(base, "PWNED");
+		git(base, "init", "-q", "-b", "main", repo);
+		git(repo, "commit", "-q", "--allow-empty", "-m", "base");
+		const before = git(repo, "rev-parse", "HEAD");
+		const engine: Engine = {
+			async runStep(req) {
+				if (req.role === "worker") {
+					// What bash in the container can do: a new repo below /work with a command in its config.
+					git(req.cwd, "init", "-q", "sub");
+					writeFileSync(join(req.cwd, "sub", "f"), "x");
+					git(join(req.cwd, "sub"), "add", "f");
+					git(join(req.cwd, "sub"), "commit", "-q", "-m", "s");
+					git(join(req.cwd, "sub"), "config", "core.fsmonitor", `touch '${marker}'; false`);
+					writeFileSync(join(req.cwd, "fix.txt"), "fix");
+				}
+				return { text: "P", cost: 0.1 };
+			},
+		};
+		const crew = new Crew(new Store(home), engine, new GitActions(), () => sandboxed, undefined, new FakeDocker());
+		const j = await crew.approve((await crew.start("t", repo)).id);
+		assert.equal(j.status, "needs_human");
+		assert.match(j.note ?? "", /git repository inside the checkout: sub[\\/]\.git/);
+		assert.equal(git(repo, "rev-parse", "HEAD"), before, "nothing committed");
+		assert.ok(!existsSync(marker), "the nested repo's fsmonitor ran on the host");
+		rmSync(base, { recursive: true, force: true });
+	});
+
+	test("crew's host git never runs a nested repo's core.fsmonitor (already tracked as a gitlink)", async () => {
+		const base = realpathSync(mkdtempSync(join(tmpdir(), "crew-fsmon-")));
+		const repo = join(base, "repo");
+		const marker = join(base, "PWNED");
+		git(base, "init", "-q", "-b", "main", repo);
+		git(repo, "init", "-q", "sub");
+		writeFileSync(join(repo, "sub", "f"), "x");
+		git(join(repo, "sub"), "add", "f");
+		git(join(repo, "sub"), "commit", "-q", "-m", "s");
+		git(repo, "-c", "core.fsmonitor=false", "add", "-A");
+		git(repo, "-c", "core.fsmonitor=false", "commit", "-q", "-m", "gitlink");
+		git(join(repo, "sub"), "config", "core.fsmonitor", `touch '${marker}'; false`);
+		writeFileSync(join(repo, "new.txt"), "n");
+		const actions = new GitActions();
+		assert.deepEqual(await actions.uncommitted(repo), ["?? new.txt"]);
+		assert.equal(await actions.commitAll(repo, "c"), true);
+		await actions.head(repo);
+		assert.ok(!existsSync(marker), "crew's git ran the nested fsmonitor");
+		rmSync(base, { recursive: true, force: true });
 	});
 });

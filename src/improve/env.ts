@@ -23,7 +23,7 @@ function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Pro
 let NO_HOOKS = "";
 
 async function git(args: string[], cwd: string): Promise<string> {
-	const r = await run("git", NO_HOOKS ? ["-c", `core.hooksPath=${NO_HOOKS}`, ...args] : args, cwd);
+	const r = await run("git", ["-c", "core.fsmonitor=false", ...(NO_HOOKS ? ["-c", `core.hooksPath=${NO_HOOKS}`] : []), ...args], cwd);
 	if (r.code !== 0) throw new Error(`git ${args.join(" ")} -> ${r.code}: ${r.err}`);
 	return r.out;
 }

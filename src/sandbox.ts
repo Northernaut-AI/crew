@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { realpathSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { run } from "./actions.ts";
 import { SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig } from "./config.ts";
@@ -82,6 +82,29 @@ export async function gitMount(root: string): Promise<GitMount | undefined> {
 	// resolve(): git prints C:/... on Windows, join gives C:\...
 	if (!commonDir || !gitDir || resolve(dirname(gitDir)) !== resolve(commonDir, "worktrees")) throw new Error(`${root}: .git is a file but not a git worktree (${gitDir})`);
 	return { kind: "worktree", commonDir: resolve(commonDir), worktreeName: basename(gitDir) };
+}
+
+/**
+ * Every `.git` (folder or file) below `root`, not the root's own; links are not followed. The read-only mount covers
+ * only the top-level `.git`: a repo bash creates below /work can hold a `core.fsmonitor` that host git runs once
+ * crew's `git add -A` tracks it as a gitlink.
+ */
+export function nestedGitDirs(root: string, rel = ""): string[] {
+	const found: string[] = [];
+	let entries;
+	try {
+		entries = readdirSync(join(root, rel), { withFileTypes: true });
+	} catch (e) {
+		if (!rel && (e as NodeJS.ErrnoException).code === "ENOENT") return []; // no checkout: nothing to commit either
+		throw e; // any other read error stops the job: never commit what was not checked
+	}
+	for (const e of entries) {
+		const path = join(rel, e.name);
+		if (e.name === ".git") {
+			if (rel) found.push(path);
+		} else if (e.isDirectory()) found.push(...nestedGitDirs(root, path));
+	}
+	return found;
 }
 
 /** `uid:gid` on POSIX hosts (with no capabilities, root in the container cannot write a folder it does not own). */

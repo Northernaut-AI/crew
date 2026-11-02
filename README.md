@@ -72,7 +72,9 @@ Off by default. Turn it on per repo in `.crew.json`:
   the repo's shared git folder is mounted read-only at `/repo.git`. `git status`, `log` and `diff` still work there.
 - So the worker does not commit in sandbox mode: crew commits what each worker round leaves, on the host, with repo
   hooks off (`fix: worker round <N> (crew)`), as `--ci` does. A round that changed nothing stops the job
-  (`worker made no new commits`).
+  (`worker made no new commits`). A round that left a git repository inside the checkout (any `.git` below the top
+  level) is not committed and stops as `needs_human`: that repo's own config could run a command on the host. Crew's
+  own git commands always run with `core.fsmonitor=false`.
 - Docker missing or stopped: the job fails before any step (`sandbox is configured but Docker is not available`);
   it never runs unsandboxed. `crew resume` once Docker is up. The job keeps the sandbox settings it started with:
   a worker that edits `.crew.json` cannot turn the sandbox off or give a later container a network or image.
@@ -93,6 +95,11 @@ trials; improve checks never execute repository code):
 - Hook scripts tracked in the working tree (for example `.githooks/` or husky's `.husky/`) are writable. If your
   git config points at them, an edited hook runs on the host at your next commit or push. Such edits show in the
   diff you review before you approve the push.
+- A command in the container can create a git repo below the checkout. Crew refuses to commit one, but until you
+  remove it your own `git status` or an IDE's git integration may scan it and run its `core.fsmonitor` on the host.
+  Do not open a sandbox checkout you have not reviewed in an IDE with git integration on.
+- In a worktree the whole main repo's git folder is readable in the container: its `.git/config` may hold a remote
+  URL with a token, and every branch's commits are there. That matters with `network: "bridge"`.
 - Without `sandbox`, every step runs on your machine: a test or script the worker runs can write anywhere or use the
   network. Then only run crew on code you trust, and not unattended on untrusted input.
 

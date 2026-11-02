@@ -11,6 +11,8 @@ import type { Actions } from "./types.ts";
  * (Git Bash cannot pass typing through to Ubuntu).
  */
 export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv): Promise<string> {
+	// A repo's core.fsmonitor is a command; -c also reaches nested repos' git processes (GIT_CONFIG_PARAMETERS).
+	if (cmd === "git") args = ["-c", "core.fsmonitor=false", ...args];
 	return new Promise((resolve, reject) => {
 		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) });
 		let out = "";
