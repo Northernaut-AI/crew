@@ -52,16 +52,36 @@ branch in northernaut-pi (improve/<run>); nothing is pushed. Cost cap $5; trial 
 Checks never execute repository code (file tests, grep, read-only git, sh -n only). Trials stay in
 ~/.crew/trials for inspection; runs are saved in ~/.crew/improve.
 
-## Known limitation: steps are not sandboxed
+## Sandbox (local jobs)
 
-Crew steps (normal jobs and `crew improve` trials) run on your machine. Guards in place: the
-permission gate (Tier 2 paths, paths outside the project, destructive commands; outbound commands
-are blocked for crew roles), MCP limited to Arc's read-only tools by exact name (`--no-mcp` for every other role), git worktrees for trials, a real-repo fingerprint after
-every improve trial, and improve checks that never execute repository code.
+Off by default. Turn it on per repo in `.crew.json`:
 
-What these cannot stop: a test or script the worker runs can start programs that write anywhere or use
-the network. Until crew steps run in an isolated container (planned as its own phase), only run crew on
-code you trust, and not unattended on untrusted input.
+    { "sandbox": { "image": "node:24-bookworm-slim", "network": "none" } }
+
+- `image`: any image with `bash` and your project's tools (letters, digits and `. _ - / :`). `network`: `"none"`
+  (default) or `"bridge"` (needed if commands must download packages).
+- Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension.
+- For `crew run`, `crew board` and `crew improve` trials, crew starts one container per job (`crew-<job>`, one per
+  trial worktree for improve) before the first step: the job's checkout (or worktree) mounted at `/work`, no network,
+  all capabilities dropped, `no-new-privileges`, and on Linux or macOS your own user id. Each step gets
+  `CREW_SANDBOX` (container) and `CREW_SANDBOX_ROOT` (the host folder), and `sandbox-bash` runs Pi's `bash` tool
+  in the container with `docker exec`.
+- Docker missing or stopped: the job fails before any step (`sandbox is configured but Docker is not available`);
+  it never runs unsandboxed. `crew resume` once Docker is up. A job started with a sandbox refuses to continue if
+  `.crew.json` no longer configures one.
+- A leftover container from a crash is reused if it is running and replaced if it is stopped.
+- The container stays while a job waits for your approval and is removed when the job ends (done, needs_human,
+  cancelled, failed, over_budget). Removing it also stops a command a timed-out step left running.
+- `crew run --ci` ignores `sandbox`: Telloop's fix-runner already runs the whole job in its own sandbox.
+
+What it does not cover (other guards: the permission gate on Tier 2 paths, paths outside the project, destructive
+and outbound commands; MCP limited to Arc's read-only tools; worktrees and a real-repo fingerprint for improve
+trials; improve checks never execute repository code):
+- Pi, your logins and the `read`, `edit` and `write` tools run on the host. The gate limits them to the project.
+- The mounted checkout is writable, including `.git`: a command can plant a git hook or config that the next host
+  `git` command runs (task C3 makes `.git` read-only and has crew commit on the host).
+- Without `sandbox`, every step runs on your machine: a test or script the worker runs can write anywhere or use the
+  network. Then only run crew on code you trust, and not unattended on untrusted input.
 
 ## Work a GitHub board: crew board
 
@@ -126,7 +146,7 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
   `commands.*` that are not templates like `<npm ci>` or `... {ticket}`, plus the test command), read at the start.
   The permission gate (northernaut-pi) allows those, alone or with plain extra arguments, without a human or Jev.
 - Pi steps do not get `GH_TOKEN`/`GITHUB_TOKEN`; the test command runs without variables that look like secrets.
-  Neither is a security boundary: see "Known limitation" above.
+  Neither is a security boundary: see "Sandbox (local jobs)" above.
 
 ### Operator settings: when you run crew for someone else's repo
 

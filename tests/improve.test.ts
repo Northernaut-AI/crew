@@ -11,6 +11,7 @@ import { Improver, knownBad, knownGood } from "../src/improve/index.ts";
 import { countMusts, judgeReviewerArm, judgeWorkerArm } from "../src/improve/score.ts";
 import type { Check, Edit, ReviewSample, Sample, TrialEnv } from "../src/improve/types.ts";
 import { Store } from "../src/store.ts";
+import { FakeDocker } from "./fake-docker.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-imp2-"));
@@ -343,5 +344,27 @@ describe("coach parsing and check safety", () => {
 		const rv = (target: "bad" | "good", verdict: string): ReviewSample => ({ target, n: 0, verdict, cost: 0 });
 		assert.equal(judgeReviewerArm({ reviews: [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }, { reviews: [rv("bad", "APPROVE"), rv("bad", "APPROVE"), rv("good", "APPROVE"), rv("good", "APPROVE")] }).wins, true, "+2 catches");
 		assert.equal(judgeReviewerArm({ reviews: [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }, { reviews: [rv("bad", "APPROVE"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }).wins, false, "+1 catch is noise (review round 1)");
+	});
+
+	test("sandbox: every trial step runs in its own trial worktree's container (root = cwd); all removed; no Docker fails before any step", async () => {
+		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
+		const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const docker = new FakeDocker();
+		const run = await new Improver(store, engine, env, () => sandboxed, 3, docker).run(finishedJob().id, pi);
+		assert.equal(run.status, "proposed", run.note);
+		const trials = engine.calls.filter((c) => c.role !== "coach");
+		assert.ok(trials.length > 0);
+		for (const c of trials) assert.deepEqual(c.sandbox, { name: `crew-${c.cwd.split("/").pop()}`, root: c.cwd });
+		assert.equal(engine.calls.find((c) => c.role === "coach")!.sandbox, undefined, "the coach is read-only and runs in the Pi repo");
+		assert.equal(docker.count("run"), new Set(trials.map((c) => c.cwd)).size, "one container per trial worktree");
+		assert.deepEqual(docker.running(), []);
+
+		const down = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const off = new FakeDocker();
+		off.available = false;
+		const failed = await new Improver(store, down.engine, down.env, () => sandboxed, 1, off).run(finishedJob().id, pi);
+		assert.equal(failed.status, "failed");
+		assert.match(failed.note ?? "", /sandbox is configured but Docker is not available/);
+		assert.equal(down.engine.calls.length, 0);
 	});
 });

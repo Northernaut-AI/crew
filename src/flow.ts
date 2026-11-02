@@ -4,6 +4,7 @@ import {
 } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
+import { dockerCli, prepareSandbox, removeSandbox, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
@@ -26,6 +27,8 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  * Crew runs the test command itself: the model's word is never the pass/fail signal.
  * In CI the permission gate blocks git add/commit for agents, so crew commits what the reproducer and each
  * worker round leave (fixed message and identity, no repo hooks); every check then runs on crew's commits.
+ * Local jobs with `.crew.json` `sandbox`: each step's bash runs in the job's container (src/sandbox.ts), started
+ * before the first step and removed when the job ends (any status but awaiting_*).
  */
 export class Crew {
 	private readonly store: Store;
@@ -33,13 +36,15 @@ export class Crew {
 	private readonly actions: Actions;
 	private readonly configFor: (repo: string) => CrewConfig;
 	private readonly runTests: TestRunner;
+	private readonly docker: DockerCli;
 
-	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string) => CrewConfig = loadConfig, runTests: TestRunner = shellTestRunner) {
+	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string) => CrewConfig = loadConfig, runTests: TestRunner = shellTestRunner, docker: DockerCli = dockerCli) {
 		this.store = store;
 		this.engine = engine;
 		this.actions = actions;
 		this.configFor = configFor;
 		this.runTests = runTests;
+		this.docker = docker;
 	}
 
 	/**
@@ -101,7 +106,7 @@ export class Crew {
 
 	async reject(id: string, note = "rejected by human"): Promise<Job> {
 		const job = this.store.load(id);
-		return this.stop(job, "cancelled", note);
+		return this.settle(this.stop(job, "cancelled", note));
 	}
 
 	/** Continue a job after a crash or restart, from the last saved point. */
@@ -112,6 +117,18 @@ export class Crew {
 	}
 
 	private async advance(job: Job): Promise<Job> {
+		return this.settle(await this.loop(job));
+	}
+
+	/** A job that stopped for good (not awaiting_*) gives up its sandbox; a removal error is noted, never hides the result. */
+	private async settle(job: Job): Promise<Job> {
+		if (!job.sandbox || job.status.startsWith("awaiting_")) return job;
+		await removeSandbox(job.sandbox, this.docker).catch((e) => (job.note = `${job.note ? `${job.note}; ` : ""}${e.message}`));
+		this.store.save(job);
+		return job;
+	}
+
+	private async loop(job: Job): Promise<Job> {
 		if (job.baseRepo !== undefined && job.repo === job.baseRepo) {
 			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
 		}
@@ -255,6 +272,7 @@ export class Crew {
 	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
 		const existing = job.steps.find((s) => s.role === role && s.round === job.round);
 		if (existing?.status === "done") return existing;
+		await prepareSandbox(job, cfg, this.docker);
 		const resume = existing?.status === "running";
 		const step: Step = existing ?? {
 			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, model: cfg.models[role],
@@ -270,6 +288,8 @@ export class Crew {
 			role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[role],
 			prompt: resume ? RESUME_PROMPT : prompt, cwd: job.repo, resume,
 			...(job.ci?.allowedCommands ? { allowedCommands: job.ci.allowedCommands } : {}),
+			// root is exactly the step's cwd: sandbox-bash maps cwd under it without resolving paths.
+			...(job.sandbox ? { sandbox: { name: job.sandbox, root: job.repo } } : {}),
 		});
 		step.status = "done";
 		step.output = result.text;

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { loadConfig, type CrewConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
+import { assertDocker, dockerCli, removeSandbox, trialSandbox, type DockerCli } from "../sandbox.ts";
 import { newJobId, type Store } from "../store.ts";
 import type { Engine, Job } from "../types.ts";
 import { coachPrompt, editKind, parseCoach } from "./coach.ts";
@@ -52,13 +53,17 @@ export class Improver {
 	private readonly configFor: (repo: string) => CrewConfig;
 	private readonly dir: string;
 	private readonly samples: number;
+	private readonly docker: DockerCli;
+	/** Sandbox containers of the current trial (one per trial worktree); removed after each sample and when the run ends. */
+	private readonly containers = new Set<string>();
 
-	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string) => CrewConfig = loadConfig, samples = SAMPLES) {
+	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string) => CrewConfig = loadConfig, samples = SAMPLES, docker: DockerCli = dockerCli) {
 		this.store = store;
 		this.engine = engine;
 		this.env = env;
 		this.configFor = configFor;
 		this.samples = samples;
+		this.docker = docker;
 		this.dir = join(store.dir, "..", "improve");
 		mkdirSync(this.dir, { recursive: true });
 	}
@@ -79,6 +84,7 @@ export class Improver {
 		};
 		this.save(run);
 		try {
+			if (cfg.sandbox) await assertDocker(this.docker);
 			const coach = await this.engine.runStep({
 				role: "coach", sessionId: `${run.id}-coach`, model: cfg.models.coach, tools: cfg.tools.coach,
 				prompt: coachPrompt(job, listSkillFiles(piRepo)), cwd: piRepo, resume: false,
@@ -125,6 +131,9 @@ export class Improver {
 		} catch (err) {
 			if (err instanceof BudgetExceeded) return this.finish(run, "over_budget", err.message);
 			return this.finish(run, "failed", err instanceof Error ? err.message : String(err));
+		} finally {
+			// Normally empty already (removed after each trial); the run's result stands either way.
+			await this.removeContainers().catch(() => undefined);
 		}
 	}
 
@@ -265,8 +274,10 @@ export class Improver {
 
 	private async step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string) {
 		if (ctx.run.costTotal + STEP_RESERVE_USD > ctx.run.costCap) throw new BudgetExceeded(ctx.run);
+		const sandbox = ctx.cfg.sandbox ? await trialSandbox(cwd, ctx.cfg.sandbox, this.docker) : undefined;
+		if (sandbox) this.containers.add(sandbox.name);
 		try {
-			return await this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS });
+			return await this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS, ...(sandbox ? { sandbox } : {}) });
 		} catch (err) {
 			ctx.run.failedStepCost += FAILED_STEP_ESTIMATE_USD;
 			ctx.run.costTotal = totalCost(ctx.run);
@@ -284,9 +295,16 @@ export class Improver {
 	 * every real repo must be exactly as it was: otherwise the whole run stops.
 	 */
 	private async verify(ctx: Ctx): Promise<void> {
+		await this.removeContainers();
 		for (const [repo, before] of ctx.realRepos) {
 			if ((await this.env.fingerprint(repo)) !== before) throw new RealRepoTouched(repo);
 		}
+	}
+
+	/** A timed-out trial may leave a command running in its container: removing the container stops it. */
+	private async removeContainers(): Promise<void> {
+		for (const name of this.containers) await removeSandbox(name, this.docker);
+		this.containers.clear();
 	}
 
 	private budgetNote(run: ImproveRun): string {
