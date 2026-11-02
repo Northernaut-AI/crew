@@ -1,0 +1,93 @@
+import { ciPlan, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
+import type { CiState, Job, Role } from "./types.ts";
+
+/** Pure helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal. */
+
+export function lastOutput(job: Job, role: Role, round?: number): string | undefined {
+	return job.steps.filter((s) => s.role === role && s.status === "done" && (round === undefined || s.round === round)).at(-1)?.output;
+}
+
+export function prTitle(job: Job): string {
+	return `crew: ${job.ci ? job.task.split("\n")[0].slice(0, 70) : job.task.slice(0, 60)}`;
+}
+
+/** Plan, the Tier 2 files the change touched (never pushed), and the review. */
+export function ciProposal(job: Job, tier2: string[]): string {
+	return [
+		ciPlan(lastOutput(job, "planner") ?? ""),
+		...(tier2.length ? ["", `Tier 2 files the change touched (not pushed): ${tier2.join(", ")}`] : []),
+		"",
+		"Review:",
+		lastOutput(job, "reviewer") ?? "",
+	].join("\n");
+}
+
+export function prBody(job: Job): string {
+	if (job.ci) return ciPrBody(job, job.ci);
+	return [
+		`Crew job \`${job.id}\`: ${job.task}`,
+		"",
+		...(job.issue !== undefined ? [`Closes #${job.issue}`, ""] : []),
+		`Review rounds: ${job.round}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
+		...(job.note ? [`Note: ${job.note}`] : []),
+		"",
+		"<details><summary>Plan</summary>",
+		"",
+		lastOutput(job, "planner") ?? "",
+		"",
+		"</details>",
+	].join("\n");
+}
+
+/**
+ * The draft PR a person reviews: the reviewer's plain summary (model text, sanitized), the evidence crew
+ * measured itself, a checklist for the human reviewer, then the plan and review collapsed.
+ * The issue body is never copied here: `Closes` links it.
+ */
+export function ciPrBody(job: Job, ci: CiState): string {
+	const { review, summary } = splitPrSummary(lastOutput(job, "reviewer") ?? "");
+	const model = (role: Role) => job.steps.findLast((s) => s.role === role)?.model ?? "unknown model";
+	const sha = (s?: string) => `\`${s?.slice(0, 7) ?? "?"}\``;
+	const files = (ci.changed ?? []).map((f) => `\`${f.replace(/`/g, "")}\``).join(", ");
+	const collapsed = (title: string, text: string) => ["", `<details><summary>${title}</summary>`, "", safeMarkdown(text, 6000), "", "</details>"];
+	return [
+		...(ci.issue ? [`Closes ${ci.issue}`, ""] : []),
+		"Draft from the fix team. A person reviews and merges it; nothing merges on its own.",
+		"",
+		"## Summary",
+		"",
+		summary ? safeMarkdown(summary, 3000) : "_The reviewer wrote no summary: see the plan and review below._",
+		"",
+		"## Test in staging",
+		"",
+		"Each scenario has an automated test (`scenario-<n>`) that crew ran: all passed on the reviewed commit. Repeat them in staging before you merge.",
+		"",
+		...(ci.scenarios ?? []).flatMap((s) => {
+			const cell = (t: string) => safeMarkdown(t, 400).replace(/\s*\n\s*/g, " ");
+			return [`- [ ] **S${s.n}: ${cell(s.name)}**`, `  - Steps: ${cell(s.steps)}`, `  - Data: ${cell(s.data)}`, `  - Expected: ${cell(s.expected)}`];
+		}),
+		"",
+		"## Evidence (checked by crew, not reported by a model)",
+		"",
+		`- [x] Reproduced: \`${ci.testCommand}\` exited ${ci.tests.before?.exitCode} with the new failing test (${sha(ci.reproSha)})`,
+		`- [x] Fixed: \`${ci.testCommand}\` exited ${ci.tests.after?.exitCode} on the reviewed commit (${sha(job.reviewedSha)})`,
+		"- [x] The fix kept every line of the reproduction test (it may add tests, never change, skip or remove them)",
+		`- [x] Every scenario has its test (${(ci.scenarios ?? []).map((s) => `\`scenario-${s.n}\``).join(", ")}), none skipped, focused or todo`,
+		"- [x] No Tier 2 file changed (risk-map.yml)",
+		"- [x] Nothing left uncommitted",
+		`- [x] Reviewed by ${model("reviewer")}, written by ${model("worker")}: ${job.verdict} after ${job.round} round(s)`,
+		...(files ? [`- Files changed: ${files}`] : []),
+		`- Cost: $${job.costTotal.toFixed(2)} of the $${job.costCap.toFixed(2)} cap. Crew job \`${job.id}\`.`,
+		"",
+		"## Before you merge",
+		"",
+		"- [ ] The cause in the summary matches the report in the linked issue",
+		"- [ ] The new test checks what the user saw, not only the changed line",
+		"- [ ] The change is small and touches nothing unrelated",
+		"- [ ] Every plan step is done, or skipped for a good reason (Plan check)",
+		"- [ ] Every scenario above passed in staging",
+		"- [ ] Severity 4 or 5: a second person approved",
+		...collapsed("Plan", ciPlan(lastOutput(job, "planner") ?? "")),
+		...collapsed("Review", review),
+	].join("\n");
+}

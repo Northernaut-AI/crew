@@ -1,13 +1,19 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { GitActions, run } from "./actions.ts";
 import { type BoardIssue, issueTask } from "./board.ts";
-import { MAX_COST_CAP_USD, repoConfig } from "./config.ts";
+import { redact } from "./ci-pr-body.ts";
+import { MAX_COST_CAP_USD } from "./config.ts";
 import { killTree } from "./engine.ts";
 import type { Crew } from "./flow.ts";
-import type { Handoff, Job, Scenario, TestRunner } from "./types.ts";
+import type { Handoff, Job, TestRunner } from "./types.ts";
+
+// Moved out to keep this file short; re-exported so every import from "./ci.ts" keeps working.
+export * from "./ci-checks.ts";
+export * from "./ci-pack.ts";
+export * from "./ci-pr-body.ts";
 
 /**
  * Headless CI mode (`crew run --ci`): no approvals, a reproduction test crew itself runs before and
@@ -130,243 +136,6 @@ export function ciStepSummary(job: Job): string[] {
 /** Result for a run that failed before any job existed (bad issue ref, gh error...). */
 export function failedResult(reason: string): CiResult {
 	return { status: "failed", reason: redact(reason), costUsd: 0, tests: { before: { command: null, exitCode: null }, after: { command: null, exitCode: null } }, steps: [] };
-}
-
-/** Hides tokens that git or gh may echo in an error (URLs with credentials, GitHub and API tokens). */
-export function redact(text: string): string {
-	return text
-		.replace(/\/\/[^/\s@]+@/g, "//***@")
-		.replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})/g, "***");
-}
-
-/**
- * Model text going into a PR body. The models read an outside user's report, so their text must not close
- * other issues, ping people, hide content in HTML comments or end our collapsed sections early. Capped at `max` characters.
- */
-export function safeMarkdown(text: string, max: number): string {
-	const out = redact(text)
-		.replace(/<!--[\s\S]*?(-->|$)/g, "")
-		.replace(/<\/?details\b[^>]*>/gi, "")
-		.replace(/\b((?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+)([\w./-]*#\d+)/gi, "$1`$2`")
-		.replace(/(^|[^\w`/])@([A-Za-z0-9][\w-]*)/g, "$1`@$2`")
-		.trim();
-	return out.length > max ? `${out.slice(0, max)}\n\n_(cut: longer than ${max} characters)_` : out;
-}
-
-/** The reviewer's closing "PR summary:" section, split from the review. */
-export function splitPrSummary(review: string): { review: string; summary?: string } {
-	const lines = review.split(/\r?\n/);
-	const at = lines.findIndex((l) => /^\W*PR summary\W*$/i.test(l.trim()));
-	if (at < 0) return { review };
-	const summary = lines.slice(at + 1).join("\n").trim();
-	return { review: lines.slice(0, at).join("\n").trim(), ...(summary ? { summary } : {}) };
-}
-
-/** An added line that would stop a test from running or failing (`.skip`, `.only`, `.todo`, `xit`, `fit`...). */
-const WEAKENS_TESTS = /\.(only|skip|skipIf|todo|failing|fails)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(/;
-
-/**
- * What the fix did to the reproduction test files, from a `git diff -U0` (reproducer's commit to the fix).
- * Adding tests there is fine (a plan may ask for more cases in the same file); a removed or changed line,
- * an added skip/only/todo, or a binary change could weaken the reproduction test, so each is reported.
- */
-export function reproTestEdits(diff: string): string[] {
-	const out = new Set<string>();
-	for (const { file, kind, text } of diffLines(diff)) {
-		if (kind === "binary") out.add(`${file} (binary change)`);
-		else if (kind === "-") out.add(`${file} (changed or removed lines)`);
-		else if (WEAKENS_TESTS.test(text)) out.add(`${file} (adds a skip, only or todo)`);
-	}
-	return [...out];
-}
-
-/** The added and removed lines of a `git diff -U0`, with their file; header lines are never mistaken for content. */
-function diffLines(diff: string): { file: string; kind: "+" | "-" | "binary"; text: string }[] {
-	const out: { file: string; kind: "+" | "-" | "binary"; text: string }[] = [];
-	let file = "";
-	let header = false;
-	for (const line of diff.split(/\r?\n/)) {
-		if (line.startsWith("diff --git ")) {
-			file = line.match(/^diff --git a\/(.*) b\//)?.[1] ?? line.slice(11);
-			header = true;
-		} else if (line.startsWith("@@")) header = false;
-		else if (header) {
-			if (line.startsWith("Binary files")) out.push({ file, kind: "binary", text: "" });
-		} else if (line.startsWith("-") || line.startsWith("+")) out.push({ file, kind: line[0] as "+" | "-", text: line.slice(1) });
-	}
-	return out;
-}
-
-/** Test files, by the usual layouts; crew checks only these for scenario tests and skips. */
-export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/;
-
-/**
- * The plan's scenarios: rows of `| S<n> | Scenario | Steps in the app | Data | Expected |`, wherever they are.
- * `S<n>`, not a plain number, so plannedTier2 (numbered plan steps) never reads them, and they never hide a step. At most 12.
- */
-export function planScenarios(plan: string): Scenario[] {
-	const out = new Map<number, Scenario>();
-	for (const line of plan.split(/\r?\n/)) {
-		if (!line.trim().startsWith("|")) continue;
-		const cells = line.trim().split("|").slice(1, -1).map((c) => c.trim());
-		const n = Number(cells[0]?.match(/^\**S(\d{1,2})\**$/i)?.[1]);
-		if (!n || cells.length < 5 || out.has(n)) continue;
-		out.set(n, { n, name: cells[1], steps: cells[2], data: cells[3], expected: cells[4] });
-	}
-	return [...out.values()].slice(0, 12);
-}
-
-/**
- * Scenario checks on the added lines of the test files (`git diff -U0`, base to the reviewed commit):
- * every scenario needs a test named `scenario-<n>`, and no added line may skip, focus or todo a test.
- */
-export function scenarioProblems(diff: string, scenarios: Scenario[]): string[] {
-	const added = diffLines(diff).filter((l) => l.kind === "+");
-	const text = added.map((l) => l.text).join("\n");
-	// `scenario-2` in a test title, or `test_scenario_2` / `TestScenario2`-style names; never matches scenario-12 for 1.
-	const missing = scenarios.filter((s) => !new RegExp(`scenario[-_]?${s.n}(?!\\d)`, "i").test(text)).map((s) => `S${s.n}`);
-	const skips = [...new Set(added.filter((l) => WEAKENS_TESTS.test(l.text)).map((l) => l.file))];
-	return [...(missing.length ? [`no scenario-<n> test for ${missing.join(", ")}`] : []), ...(skips.length ? [`a test is skipped, focused or todo in ${skips.join(", ")}`] : [])];
-}
-
-/** The planner skill ends with `Waiting for "go".`; in CI nobody approves the plan, so that line is dropped. */
-export function ciPlan(plan: string): string {
-	return plan.replace(/^\s*Waiting for "?go"?\.?\s*$/gim, "").trim();
-}
-
-/** All `key: value` pairs of one section of a flat two-level YAML file (product-pack.yml); the first of a repeated key wins. Template placeholders (`<npm test>`) count as unset. */
-export function yamlSection(text: string, section: string): Map<string, string | undefined> {
-	const out = new Map<string, string | undefined>();
-	let inSection = false;
-	for (const line of text.split(/\r?\n/)) {
-		if (/^\S/.test(line)) {
-			inSection = line.split(":")[0].trim() === section;
-			continue;
-		}
-		const m = inSection ? line.match(/^\s+([\w-]+)\s*:\s*(.*)$/) : null;
-		if (!m || out.has(m[1])) continue;
-		const raw = m[2].trim();
-		const quoted = raw.match(/^(["'])(.*?)\1/);
-		const value = quoted ? quoted[2] : raw.replace(/\s+#.*$/, "").trim();
-		out.set(m[1], !value || /^<.*>$/.test(value) ? undefined : value);
-	}
-	return out;
-}
-
-/** `section: { key: value }` from a flat two-level YAML file (product-pack.yml). Template placeholders (`<npm test>`) count as unset. */
-export function yamlValue(text: string, section: string, key: string): string | undefined {
-	return yamlSection(text, section).get(key);
-}
-
-function readPack(repo: string): string {
-	const file = join(repo, "product-pack.yml");
-	return existsSync(file) ? readFileSync(file, "utf8") : "";
-}
-
-/**
- * The target repo's test command: product-pack.yml `commands.test`, else package.json's "test" script
- * through the repo's package manager (by lockfile), else undefined (the job then needs a human).
- */
-export function resolveTestCommand(repo: string): string | undefined {
-	const fromPack = yamlValue(readPack(repo), "commands", "test");
-	if (fromPack) return fromPack;
-	const pkgFile = join(repo, "package.json");
-	if (!existsSync(pkgFile)) return undefined;
-	let script: unknown;
-	try {
-		script = JSON.parse(readFileSync(pkgFile, "utf8"))?.scripts?.test;
-	} catch {
-		return undefined;
-	}
-	// npm init's placeholder always fails: it would "reproduce" every bug.
-	if (typeof script !== "string" || !script.trim() || /no test specified/.test(script)) return undefined;
-	const has = (f: string) => existsSync(join(repo, f));
-	// `bun test` is bun's own runner, not the script.
-	if (has("bun.lock") || has("bun.lockb")) return "bun run test";
-	if (has("pnpm-lock.yaml")) return "pnpm test";
-	if (has("yarn.lock")) return "yarn test";
-	return "npm test";
-}
-
-/**
- * Commands the permission gate may allow without Jev in CI (Pi gets them as CREW_ALLOWED_COMMANDS):
- * product-pack.yml `commands.*` that are real commands, not templates (`<npm ci>`, `npm run repro -- {ticket}`),
- * plus the test command crew itself runs.
- */
-export function ciAllowedCommands(repo: string, testCommand: string | undefined): string[] {
-	const pack = [...yamlSection(readPack(repo), "commands").values()].filter((c): c is string => !!c && !/<[^>]*>|\{\w+\}/.test(c));
-	return [...new Set([...pack, ...(testCommand ? [testCommand] : [])])];
-}
-
-/**
- * budgets.per_ticket_usd from product-pack.yml (never above crew's maximum), else the config's cap.
- * With `operatorCap` (--cost-cap): the lowest of it, the pack budget and `.crew.json` costCapUsd, each if set.
- */
-export function ciCostCap(repo: string, fallback: number, operatorCap?: number): number {
-	const v = Number(yamlValue(readPack(repo), "budgets", "per_ticket_usd"));
-	const pack = Number.isFinite(v) && v > 0 ? Math.min(v, MAX_COST_CAP_USD) : undefined;
-	if (operatorCap === undefined) return pack ?? fallback;
-	const own = repoConfig(repo)?.costCapUsd;
-	return Math.min(operatorCap, pack ?? Infinity, typeof own === "number" && own > 0 ? own : Infinity);
-}
-
-/** Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate. */
-const DEFAULT_TIER2 = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**"];
-const ALWAYS_TIER2 = ["risk-map.yml", ".pi/**"];
-
-/** Tier 2 globs from risk-map.yml (items under `tier2:`). Ported from northernaut-pi extensions/lib/gate-rules.ts. */
-export function tier2Globs(repo: string): string[] {
-	const file = join(repo, "risk-map.yml");
-	if (!existsSync(file)) return DEFAULT_TIER2;
-	const globs = [...ALWAYS_TIER2];
-	let inTier2 = false;
-	for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-		if (/^\S/.test(line)) inTier2 = /^tier2\s*:/.test(line);
-		const item = inTier2 ? line.match(/^\s*-\s*["']?([^"'#]+?)["']?\s*(#.*)?$/) : null;
-		if (item) globs.push(item[1].trim());
-	}
-	return globs;
-}
-
-export function globToRegex(glob: string): RegExp {
-	let re = "";
-	for (let i = 0; i < glob.length; i++) {
-		const c = glob[i];
-		if (c === "*" && glob[i + 1] === "*") {
-			re += ".*";
-			i++;
-			if (glob[i + 1] === "/") i++;
-		} else if (c === "*") re += "[^/]*";
-		else if (c === "?") re += "[^/]";
-		else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-	}
-	return new RegExp(`^${re}$`, "i");
-}
-
-/** Repo-relative paths that match a Tier 2 glob. */
-export function tier2Hits(paths: string[], globs: string[]): string[] {
-	const res = globs.map(globToRegex);
-	return paths.filter((p) => {
-		const rel = p.replace(/\\/g, "/").replace(/^\.\//, "");
-		return res.some((r) => r.test(rel));
-	});
-}
-
-/**
- * Tier 2 in the planner's plan (planner skill template): a step marked TIER 2, a table row with tier 2,
- * or a Tier 2 path in a row's Files column. The plan can only make a job more cautious, never less.
- */
-export function plannedTier2(plan: string, globs: string[]): string[] {
-	const hits = new Set<string>();
-	if (/TIER 2\s*-\s*needs human/i.test(plan)) hits.add("a step marked TIER 2");
-	for (const line of plan.split(/\r?\n/)) {
-		if (!line.trim().startsWith("|")) continue;
-		const cells = line.split("|").slice(1, -1).map((c) => c.trim());
-		if (cells.length < 5 || !/^\d+$/.test(cells[0])) continue;
-		if (/^2\b/.test(cells[4])) hits.add(`step ${cells[0]} (tier 2)`);
-		for (const f of tier2Hits(cells[2].split(/[\s,`*]+/).filter((w) => /[./]/.test(w)), globs)) hits.add(f);
-	}
-	return [...hits];
 }
 
 /** Never passed to commands crew runs from the target repo (its tests run agent-written code). Defence in depth, not a boundary. */
