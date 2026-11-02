@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadConfig, type CrewConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
-import { assertDocker, dockerCli, nestedGitDirs, removeSandbox, trialSandbox, type DockerCli } from "../sandbox.ts";
+import { assertDocker, assertSandboxEngine, dockerCli, nestedGitDirs, removeSandbox, trialSandbox, type DockerCli } from "../sandbox.ts";
 import { newJobId, type Store } from "../store.ts";
 import type { Engine, Job } from "../types.ts";
 import { coachPrompt, editKind, parseCoach } from "./coach.ts";
@@ -88,7 +88,10 @@ export class Improver {
 		};
 		this.save(run);
 		try {
-			if (cfg.sandbox) await assertDocker(this.docker);
+			if (cfg.sandbox) {
+				assertSandboxEngine(this.engine);
+				await assertDocker(this.docker);
+			}
 			const coach = await this.engine.runStep({
 				role: "coach", sessionId: `${run.id}-coach`, model: cfg.models.coach, tools: cfg.tools.coach,
 				prompt: coachPrompt(job, listSkillFiles(piRepo)), cwd: piRepo, resume: false,

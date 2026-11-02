@@ -380,6 +380,18 @@ describe("coach parsing and check safety", () => {
 		assert.equal(down.engine.calls.length, 0);
 	});
 
+	test("sandbox: an engine that cannot run in the sandbox fails the run before any step or docker call", async () => {
+		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
+		const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		Object.assign(engine, { sandbox: false });
+		const docker = new FakeDocker();
+		const run = await new Improver(store, engine, env, () => sandboxed, 1, docker).run(finishedJob().id, pi);
+		assert.equal(run.status, "failed");
+		assert.match(run.note ?? "", /FakeEngine does not support the sandbox yet/);
+		assert.equal(engine.calls.length, 0);
+		assert.deepEqual(docker.calls, []);
+	});
+
 	test("sandbox: a container that cannot be removed fails the run, and the final cleanup error is added to the note", async () => {
 		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
 		const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");

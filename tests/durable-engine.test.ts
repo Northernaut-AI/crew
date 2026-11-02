@@ -9,6 +9,7 @@ import { GitActions } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
+import { FakeDocker } from "./fake-docker.ts";
 import type { StepRequest } from "../src/types.ts";
 
 // The pinned packages come from `npm ci`; a plain checkout skips these tests (CI, with CREW_E2E_REQUIRED=1, fails instead).
@@ -131,6 +132,20 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 	test("a model error fails the step", async () => {
 		const models = faux({ fauxa: [fauxAssistantMessage("", { stopReason: "error", errorMessage: "invalid request" })] });
 		await assert.rejects(new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"))), /durable run did not finish cleanly \(model_error: invalid request/);
+	});
+
+	test("a sandbox job fails before any container starts (no image pull first)", async () => {
+		const repo = fresh("repo");
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: repo });
+		const home = fresh("home");
+		const docker = new FakeDocker();
+		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
+		const crew = new Crew(new Store(home), new DurableEngine({ home, models: faux({ fauxa: [] }), piRepo }), new GitActions(), () => sandboxed, undefined, docker);
+		const job = await crew.start("t", repo);
+		assert.equal(job.status, "failed");
+		assert.match(job.note ?? "", /DurableEngine does not support the sandbox yet/);
+		assert.deepEqual(docker.calls, [], "no docker call at all");
 	});
 
 	test("rejects the sandbox, missing keys and missing gate rules", async () => {

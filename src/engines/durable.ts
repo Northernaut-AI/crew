@@ -38,6 +38,7 @@ const Sessions = defineDoc<{ ids: Record<string, number> }>({
 export class DurableEngine implements Engine {
 	/** The gate blocks git add/commit here (no Jev), so crew commits each worker round. */
 	readonly crewCommits = true;
+	readonly sandbox = false;
 	private readonly home: string;
 	private readonly models?: Models;
 	private readonly piRepo: string;

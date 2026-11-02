@@ -3,7 +3,7 @@ import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { run } from "./actions.ts";
 import { SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig } from "./config.ts";
-import type { Job } from "./types.ts";
+import type { Engine, Job } from "./types.ts";
 
 /**
  * Per-job Docker sandbox for local steps (`.crew.json` `sandbox`, off when absent).
@@ -119,6 +119,11 @@ export function hostUser(): string | undefined {
 	return process.platform !== "win32" && process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;
 }
 
+/** Before any container starts (`docker run` may pull an image for minutes): an engine that cannot use the sandbox fails here. */
+export function assertSandboxEngine(engine: Engine): void {
+	if (engine.sandbox === false) throw new Error(`${engine.constructor.name} does not support the sandbox yet; remove \`sandbox\` from .crew.json or use the default engine`);
+}
+
 export async function assertDocker(docker: DockerCli = dockerCli): Promise<void> {
 	const info = await docker.run(["info"]);
 	if (info.code !== 0) throw new Error(`sandbox is configured but Docker is not available: ${lastLine(info.stderr) || `docker info exited ${info.code}`}`);
@@ -183,12 +188,13 @@ export async function releaseSandbox(job: Job, docker: DockerCli = dockerCli): P
  * The sandbox settings are copied to the job at its first step and never read from `.crew.json` again:
  * the worker can edit that file, and must not turn the sandbox off or give a later container a network or image.
  */
-export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCli = dockerCli): Promise<void> {
+export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCli = dockerCli, engine?: Engine): Promise<void> {
 	if (job.ci) return;
 	if (!job.sandboxCfg) {
 		if (!cfg.sandbox) return;
 		job.sandboxCfg = { image: cfg.sandbox.image, network: cfg.sandbox.network };
 	}
+	if (engine) assertSandboxEngine(engine);
 	job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
 }
 

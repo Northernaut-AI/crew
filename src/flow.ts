@@ -279,7 +279,7 @@ export class Crew {
 	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
 		const existing = job.steps.find((s) => s.role === role && s.round === job.round);
 		if (existing?.status === "done") return existing;
-		await prepareSandbox(job, cfg, this.docker);
+		await prepareSandbox(job, cfg, this.docker, this.engine);
 		const resume = existing?.status === "running";
 		const step: Step = existing ?? {
 			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, model: cfg.models[role],
