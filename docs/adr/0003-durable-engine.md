@@ -1,7 +1,7 @@
 # 0003. Opt-in Pi Durable engine
 
 Date: 2026-11-02
-Status: Proposed
+Status: Accepted (experimental)
 Deciders: Furkan
 
 ## Context
