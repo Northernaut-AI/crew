@@ -1,0 +1,423 @@
+// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 7a5977c (branch chore/quality-50),
+// for crew's pure gate tests (tests/durable-gate.test.ts). DurableEngine loads the real file at run time.
+/**
+ * Pure rules for the permission gate, kept separate so they can be unit-tested
+ * without Pi. See tests/gate-rules.test.ts. Lives in lib/ so Pi does not load it as an extension.
+ */
+
+import { existsSync, globSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const DANGEROUS: RegExp[] = [
+	/\brm\s+-[a-z]*[rf]/i,
+	/\bfind\b.*\s-(delete|exec(dir)?\s)/i,
+	/\b(shred|wipefs|mkfs)\b|\bdd\s+if=/i,
+	/\bxargs\b.*\brm\b/i,
+	/\b(rmdir|del|rd)\s+\/s\b/i,
+	/\bRemove-Item\b/i,
+	/\bsudo\b/i,
+	/\b(chmod|chown)\b.*777/i,
+	/\bgit\s+push\b.*(--force|\s-f\b|--force-with-lease|--delete|\s:)/i,
+	/\bgit\s+push\b.*\b(main|master)\b/i,
+	/\bgit\s+reset\s+--hard\b/i,
+	/\bgit\s+clean\s+-[a-z]*f/i,
+	/\bgit\s+branch\s+-D\b/i,
+	/\bgit\s+checkout\s+(--\s+)?\.(\s|$)/i,
+	/\bgit\s+(restore|stash\s+(drop|clear)|filter-branch|filter-repo)\b/i,
+	/\bsupabase\s+db\s+(reset|push)\b/i,
+	/\b(drop|truncate)\s+(table|database|schema)\b/i,
+	/\bnpm\s+publish\b|\bbun\s+publish\b/i,
+	/\b(vercel|railway|eas)\b.*\b(deploy|submit|up|--prod)\b/i,
+];
+
+/** Any shell syntax that can chain, substitute, redirect or hide a second command. */
+const SHELL_SYNTAX = /[\r\n;&|<>`$(){}\\]/;
+/** Options that turn a read-only command into a writing or executing one. */
+const WRITING_OPTIONS = /(^|\s)(--output|--output-file|-o|--exec|-exec|-execdir|-delete|-fprint|-fls|--ext-diff|--textconv|-c)(=|\s|$)/i;
+const READ_ONLY =
+	/^\s*(ls|dir|pwd|cat|type|head|tail|echo|printf|which|where|grep|rg|git\s+(status|log|diff|show|branch|remote|rev-parse|ls-files)|node\s+--version|npm\s+(ls|view|--version)|bun\s+--version|pi\s+(--version|list))(\s|$)/i;
+
+export function isDangerous(command: string): boolean {
+	return DANGEROUS.some((p) => p.test(command));
+}
+
+/** True only for a single, plainly read-only command with no shell syntax or writing options. */
+/** `git branch` and `git remote` are read-only only in their listing forms. */
+const GIT_BRANCH_LIST = /^\s*git\s+branch(\s+(-a|-r|-v|-vv|--all|--remotes|--list|--show-current|--merged|--no-merged|--contains\s+\S+))*\s*$/i;
+const GIT_REMOTE_LIST = /^\s*git\s+remote(\s+-v)?\s*$|^\s*git\s+remote\s+(show|get-url)\s+\S+\s*$/i;
+
+export function isReadOnly(command: string): boolean {
+	if (SHELL_SYNTAX.test(command)) return false;
+	if (WRITING_OPTIONS.test(command)) return false;
+	if (/^\s*git\s+branch\b/i.test(command)) return GIT_BRANCH_LIST.test(command);
+	if (/^\s*git\s+remote\b/i.test(command)) return GIT_REMOTE_LIST.test(command);
+	return READ_ONLY.test(command);
+}
+
+/**
+ * CI allowlist: crew sets CREW_ALLOWED_COMMANDS to a JSON array of the product's own commands
+ * (product-pack.yml `commands.*`). Anything else (absent, bad JSON, a non-string item) = no allowlist.
+ */
+export function parseAllowedCommands(raw: string | undefined): string[] {
+	try {
+		const list: unknown = JSON.parse(raw ?? "");
+		if (!Array.isArray(list) || !list.every((c) => typeof c === "string")) return [];
+		return list.map((c) => c.trim()).filter(Boolean);
+	} catch {
+		return [];
+	}
+}
+
+/** An extra argument after an allowed command: letters, digits and _ . , : = / + - only (no quotes, $, %, @, globs, operators). */
+const PLAIN_ARG = /^[\w.,:=/+-]+$/;
+
+/**
+ * True when `command` (trimmed) is exactly an allowed command, or an allowed command followed by
+ * whitespace-separated plain arguments (`npm test -- tests/a.test.ts`). The allowed string itself
+ * may hold shell syntax (it came from the pack); the extra arguments may not.
+ */
+export function isAllowedCommand(command: string, allowed: string[]): boolean {
+	const cmd = command.trim();
+	return allowed.some((a) => {
+		if (cmd === a) return true;
+		if (!cmd.startsWith(a) || !/^[ \t]/.test(cmd.slice(a.length))) return false;
+		return cmd.slice(a.length).trim().split(/[ \t]+/).every((w) => PLAIN_ARG.test(w));
+	});
+}
+
+/** Used when a project has no risk-map.yml: sensible Tier 2 defaults instead of no protection. */
+export const DEFAULT_TIER2 = [
+	"risk-map.yml",
+	".env*",
+	"**/.env*",
+	".pi/**",
+	".github/**",
+	"package.json",
+	"**/package.json",
+	"migrations/**",
+	"supabase/migrations/**",
+	"**/auth/**",
+	"**/payments/**",
+	"**/billing/**",
+	"**/product-pack.yml",
+];
+/**
+ * Always Tier 2, even if a risk-map.yml leaves them out: the gate's own rules, and product-pack.yml,
+ * whose `commands` become the CI allowlist (an agent must not widen it for a later run).
+ */
+const ALWAYS_TIER2 = ["risk-map.yml", ".pi/**", "**/product-pack.yml"];
+
+export function globToRegex(glob: string): RegExp {
+	let re = "";
+	for (let i = 0; i < glob.length; i++) {
+		const c = glob[i];
+		if (c === "*" && glob[i + 1] === "*") {
+			re += ".*";
+			i++;
+			if (glob[i + 1] === "/") i++;
+		} else if (c === "*") re += "[^/]*";
+		else if (c === "?") re += "[^/]";
+		else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+	}
+	return new RegExp(`^${re}$`, "i");
+}
+
+/** Tier 2 globs from risk-map.yml (items under `tier2:`), or the defaults when there is no map. */
+export function tier2Globs(cwd: string): string[] {
+	const file = join(cwd, "risk-map.yml");
+	if (!existsSync(file)) return DEFAULT_TIER2;
+	const globs: string[] = [...ALWAYS_TIER2];
+	let inTier2 = false;
+	for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+		if (/^\S/.test(line)) inTier2 = /^tier2\s*:/.test(line);
+		const item = inTier2 ? line.match(/^\s*-\s*["']?([^"'#]+?)["']?\s*(#.*)?$/) : null;
+		if (item) globs.push(item[1].trim());
+	}
+	return globs;
+}
+
+/** Real target of a path: follows symlinks/junctions, also for a file that does not exist yet. */
+export function realTarget(abs: string): string {
+	try {
+		return realpathSync.native(abs);
+	} catch {
+		const parent = dirname(abs);
+		if (parent === abs) return abs;
+		return join(realTarget(parent), abs.slice(parent.length + 1));
+	}
+}
+
+/**
+ * The path Pi's edit/write tools really use. Mirrors Pi 1.4.0 `normalizePath` (dist/utils/paths.js) as
+ * `resolveToCwd` calls it (normalizeUnicodeSpaces + stripAtPrefix, expandTilde default on), same order:
+ * unicode spaces to " ", one leading "@" dropped, Windows shell drive paths (/c/x), "~" and "file://" URLs.
+ * Without this `@.git/hooks/x` or `file:///proj/.git/x` would slip past every Tier 2 rule.
+ */
+function piPath(raw: string): string {
+	let p = raw.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
+	if (p.startsWith("@")) p = p.slice(1);
+	if (process.platform === "win32" && p.startsWith("/") && !p.startsWith("//") && !p.includes("\\")) {
+		const m = p.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
+		if (m) p = `${m[1].toUpperCase()}:\\${m[2]?.replaceAll("/", "\\") ?? ""}`;
+	}
+	if (p === "~") return homedir();
+	if (p.startsWith("~/") || (process.platform === "win32" && p.startsWith("~\\"))) return join(homedir(), p.slice(2));
+	if (/^file:\/\//.test(p)) {
+		try {
+			return fileURLToPath(p);
+		} catch {
+			return p;
+		}
+	}
+	return p;
+}
+
+/** Paths to check for a tool's target: as given, and where it really points. Outside cwd counts as Tier 2. */
+export function candidatePaths(cwd: string, raw: string): { rel: string; outside: boolean }[] {
+	const target = piPath(raw);
+	const abs = resolve(isAbsolute(target) ? target : join(cwd, target));
+	const root = realTarget(resolve(cwd));
+	return [abs, realTarget(abs)].map((p) => {
+		const base = p === abs ? resolve(cwd) : root;
+		const rel = relative(base, p).replace(/\\/g, "/");
+		return { rel, outside: rel.startsWith("../") || rel === ".." || isAbsolute(rel) };
+	});
+}
+
+/**
+ * `.git` as a whole path segment (folder, or a worktree's `.git` file), at any depth, regardless of risk-map.yml:
+ * a planted hook or config there runs at the next host git command. A segment test, not a glob, so `**\/.git/**`
+ * style over-matching (`foo.git/x`) and the glob's loose `**\/` cannot creep in; `.gitignore` and `.github` stay out.
+ * Also the Windows (NTFS) aliases of the same folder: trailing dots/spaces (`.git./x`), the 8.3 name (`GIT~1`) and stream syntax (`.git::$INDEX_ALLOCATION`).
+ */
+const GIT_DIR = /(^|\/)(\.git[. ]*|git~\d+)(\/|:|$)/i;
+
+export function isTier2Path(cwd: string, raw: string): string | undefined {
+	const globs = tier2Globs(cwd).map(globToRegex);
+	for (const { rel, outside } of candidatePaths(cwd, raw)) {
+		if (outside) return `${rel} (outside the project)`;
+		if (GIT_DIR.test(rel) || globs.some((g) => g.test(rel))) return rel;
+	}
+	return undefined;
+}
+
+/** Splits a shell command into words, honouring quotes. Operators (; | & < > ( )) end a word. */
+export function shellWords(command: string): string[] {
+	const words: string[] = [];
+	let cur = "";
+	let quote: string | undefined;
+	let inWord = false;
+	for (const c of command) {
+		if (quote) {
+			if (c === quote) quote = undefined;
+			else cur += c;
+		} else if (c === "'" || c === '"') {
+			quote = c;
+			inWord = true;
+		} else if (/[\s;|&<>()`]/.test(c)) {
+			if (inWord) words.push(cur);
+			cur = "";
+			inWord = false;
+		} else {
+			cur += c;
+			inWord = true;
+		}
+	}
+	if (inWord) words.push(cur);
+	return words;
+}
+
+/** Options whose value is free text, not a path (`git commit -m "update package.json"`). */
+const TEXT_OPTIONS = new Set(["-m", "--message", "--title", "--body", "-t", "--subject", "--description"]);
+
+/**
+ * Tier 2 paths a shell command mentions. Catches `sed -i package.json`, `> .env`, `mv x migrations/`,
+ * `--output=package.json` and wildcards (`extensions/*.ts`, expanded against the project).
+ * Paths outside the project count, and a path built from a variable (`$PWD/x`) cannot be checked,
+ * so it is reported too: the gate asks rather than guesses.
+ */
+export function tier2PathsInCommand(cwd: string, command: string): string[] {
+	const words = shellWords(command);
+	const hits = new Set<string>();
+	for (let i = 0; i < words.length; i++) {
+		let w = words[i];
+		if (TEXT_OPTIONS.has(w)) {
+			i++;
+			continue;
+		}
+		const eq = w.match(/^(--?[\w-]+)=(.*)$/);
+		if (eq && TEXT_OPTIONS.has(eq[1])) continue;
+		if (eq) w = eq[2];
+		else if (w.startsWith("-")) continue;
+		if (!w || /^[a-z][\w+.-]*:\/\//i.test(w) || /^[\w.+-]+@[\w.-]+$/.test(w)) continue;
+		if (w.includes("$")) {
+			hits.add(`${w} (built from a variable, cannot be checked)`);
+			continue;
+		}
+		if (!/[./\\]/.test(w)) continue;
+		if (/[*?[]/.test(w)) {
+			let matches: string[] = [];
+			try {
+				matches = globSync(w, { cwd });
+			} catch {
+				matches = [];
+			}
+			for (const m of matches.length ? matches : [w.replace(/[*?]/g, "x")]) {
+				const hit = isTier2Path(cwd, m);
+				if (hit) hits.add(hit);
+			}
+			continue;
+		}
+		const hit = isTier2Path(cwd, w);
+		if (hit) hits.add(hit);
+	}
+	return [...hits];
+}
+
+/**
+ * Commands that send work outside the machine. Crew roles (CREW_ROLE set) may never run them:
+ * the crew itself pushes, after a human approves.
+ */
+/** Splits a command line into simple commands at ; && || | & and newlines, honouring quotes. */
+export function shellSegments(command: string): string[][] {
+	const segments: string[][] = [];
+	let words: string[] = [];
+	let cur = "";
+	let quote: string | undefined;
+	let inWord = false;
+	const endWord = () => {
+		if (inWord) words.push(cur);
+		cur = "";
+		inWord = false;
+	};
+	const endSegment = () => {
+		endWord();
+		if (words.length) segments.push(words);
+		words = [];
+	};
+	let escaped = false;
+	for (const ch of command) {
+		if (escaped) {
+			escaped = false;
+			if (ch !== "\n") {
+				cur += ch;
+				inWord = true;
+			}
+		} else if (ch === "\\" && quote !== "'") {
+			escaped = true;
+		} else if (quote) {
+			if (ch === quote) quote = undefined;
+			else cur += ch;
+		} else if (ch === "'" || ch === '"') {
+			quote = ch;
+			inWord = true;
+		} else if (/[;|&\n\r()]/.test(ch)) endSegment();
+		else if (/[\s<>]/.test(ch)) endWord();
+		else {
+			cur += ch;
+			inWord = true;
+		}
+	}
+	endSegment();
+	return segments;
+}
+
+const GIT_OUTBOUND = new Set(["push", "spush", "send-email", "request-pull"]);
+/** git global options that take a separate value. */
+const GIT_VALUE_OPTS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix", "--list-cmds", "--attr-source"]);
+/** gh global options that take a separate value. */
+const GH_VALUE_OPTS = new Set(["-R", "--repo", "--hostname"]);
+const GH_WRITE_VERBS = new Set([
+	"create", "merge", "edit", "close", "reopen", "comment", "review", "delete", "upload", "run", "lock", "unlock",
+	"transfer", "pin", "unpin", "develop", "archive", "unarchive", "rename", "sync", "fork", "set", "add", "remove",
+	"cancel", "rerun", "enable", "disable", "ready", "revert", "update-branch",
+]);
+const WRAPPERS = new Set(["command", "env", "exec", "nohup", "time", "sudo", "xargs", "nice"]);
+
+function commandName(word: string): string {
+	return word.replace(/\\/g, "/").split("/").pop()!.replace(/\.exe$/i, "").toLowerCase();
+}
+
+/** Index of the real command word, skipping VAR=x assignments and wrappers like env/command. */
+function commandIndex(words: string[]): number {
+	let i = 0;
+	while (i < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]) || WRAPPERS.has(commandName(words[i])) || (i > 0 && words[i].startsWith("-")))) i++;
+	return i;
+}
+
+/** First non-option word after the command, skipping options that take a value. */
+function subcommand(words: string[], from: number, valueOpts: Set<string>): number {
+	let i = from;
+	while (i < words.length && words[i].startsWith("-")) {
+		const opt = words[i].split("=")[0];
+		i += valueOpts.has(opt) && !words[i].includes("=") ? 2 : 1;
+	}
+	return i;
+}
+
+function segmentIsOutbound(words: string[]): boolean {
+	const ci = commandIndex(words);
+	const name = words[ci] ? commandName(words[ci]) : "";
+	if (name === "git") {
+		const si = subcommand(words, ci + 1, GIT_VALUE_OPTS);
+		return GIT_OUTBOUND.has(words[si] ?? "");
+	}
+	if (name === "gh") {
+		const gi = subcommand(words, ci + 1, GH_VALUE_OPTS);
+		const group = words[gi] ?? "";
+		const rest = words.slice(gi + 1);
+		if (group === "api") {
+			return rest.some(
+				(w, k) =>
+					/^(-X|--method)=?["']?(POST|PUT|PATCH|DELETE)$/i.test(w) ||
+					/^-X(POST|PUT|PATCH|DELETE)$/i.test(w) ||
+					((w === "-X" || w === "--method") && /^(POST|PUT|PATCH|DELETE)$/i.test(rest[k + 1] ?? "")) ||
+					/^(-[fF]|--field|--raw-field|--input)(=|$)/.test(w) ||
+					/^-[fF]\S/.test(w),
+			);
+		}
+		const vi = subcommand(words, gi + 1, GH_VALUE_OPTS);
+		return GH_WRITE_VERBS.has(words[vi] ?? "");
+	}
+	return false;
+}
+
+/**
+ * Commands that send work outside the machine. Crew roles (CREW_ROLE set) may never run them:
+ * the crew itself pushes, after a human approves. git and gh are parsed (global options, quoted
+ * values, wrappers); other tools are matched by pattern.
+ */
+export const OUTBOUND: RegExp[] = [
+	/\b(curl|wget)\b.*(\s-X\s*["']?(POST|PUT|PATCH|DELETE)|\s--request(?:=|\s+)["']?(POST|PUT|PATCH|DELETE)|\s(-d|--data\S*|--json|-F|--form\S*|--upload-file|-T|--post-data|--post-file)(\s|=|$))/i,
+	/\b(Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b.*-Method\s+["']?(Post|Put|Patch|Delete)/i,
+	/\b(npm|bun|pnpm|yarn)\s+publish\b/i,
+	/\b(vercel|railway|eas|netlify|fly|flyctl|wrangler|heroku|firebase)\b/i,
+	/\bssh\b|\bscp\b|\bsftp\b|\brsync\b.*:/i,
+];
+
+/**
+ * Fail-closed fallback for crew roles: strip quotes and backslashes, then treat any command that
+ * mentions git together with an outbound verb, or gh together with a write verb, as outbound.
+ * Catches forms the parser cannot follow (`g\it p\ush`, `env -u HOME git push`, aliases in eval...).
+ * The price: a crew step cannot put the word "push" in a git command, e.g. a commit message.
+ */
+function mentionsOutbound(command: string): boolean {
+	const flat = command.replace(/["'`\\]/g, "").toLowerCase();
+	const words = new Set(flat.split(/[^a-z0-9._-]+/).filter(Boolean));
+	if ((words.has("git") || words.has("git.exe")) && [...GIT_OUTBOUND].some((v) => words.has(v))) return true;
+	if ((words.has("gh") || words.has("gh.exe")) && (words.has("api") ? /\b(post|put|patch|delete)\b|\s-[ff]|--(raw-)?field|--input/i.test(flat) : [...GH_WRITE_VERBS].some((v) => words.has(v)))) return true;
+	return false;
+}
+
+export function isOutbound(command: string, depth = 0): boolean {
+	if (OUTBOUND.some((p) => p.test(command))) return true;
+	if (mentionsOutbound(command)) return true;
+	for (const words of shellSegments(command)) {
+		if (segmentIsOutbound(words)) return true;
+		// A quoted script passed to another shell (bash -c "git push"): check it too.
+		if (depth < 2 && words.some((w) => /\s/.test(w) && isOutbound(w, depth + 1))) return true;
+	}
+	return false;
+}

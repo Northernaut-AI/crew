@@ -175,14 +175,15 @@ export class Crew {
 					}
 					case "working": {
 						const feedback = job.round > 1 ? lastOutput(job, "reviewer", job.round - 1) : undefined;
-						const step = await this.step(job, "worker", cfg, workerPrompt(job, lastOutput(job, "planner") ?? "", feedback));
+						const crewCommits = !!(job.ci || job.sandboxCfg || this.engine.crewCommits);
+						const step = await this.step(job, "worker", cfg, workerPrompt(job, lastOutput(job, "planner") ?? "", feedback, crewCommits));
 						let head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
-						// Sandbox: .git is read-only in the container, so crew commits on the host (no repo hooks), as in CI.
+						// Sandbox (.git read-only) and DurableEngine (gate blocks git commit): crew commits on the host (no repo hooks), as in CI.
 						const nested = job.sandboxCfg ? nestedGitDirs(job.repo) : [];
 						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`);
 						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : `fix: worker round ${job.round} (crew)`;
-						if ((job.ci || job.sandboxCfg) && (await this.commitAll(job, message))) head = await this.actions.head(job.repo);
+						if (crewCommits && (await this.commitAll(job, message))) head = await this.actions.head(job.repo);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						if (!advanced) return this.stop(job, "needs_human", `worker made no new commits in round ${job.round}`);
 						step.headAfter = head.sha;
@@ -278,7 +279,7 @@ export class Crew {
 	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
 		const existing = job.steps.find((s) => s.role === role && s.round === job.round);
 		if (existing?.status === "done") return existing;
-		await prepareSandbox(job, cfg, this.docker);
+		await prepareSandbox(job, cfg, this.docker, this.engine);
 		const resume = existing?.status === "running";
 		const step: Step = existing ?? {
 			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, model: cfg.models[role],

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-02
+### Added (experimental)
+- `CREW_ENGINE` picks the engine: unset or `pi` is `PiEngine` (default); `durable` is an experimental, opt-in `DurableEngine`. `durable` with `--ci` and any other value are refused. `@earendil-works/pi-durable@1.5.0` and `@earendil-works/pi-ai@1.5.0` are pinned exactly (first runtime dependencies) and only `src/engines/durable.ts` may import them, on demand, so a checkout with no `npm install` still runs. See docs/adr/0003-durable-engine.md.
+- `DurableEngine` (`CREW_ENGINE=durable`, local jobs only) on Pi Durable 1.5.0. One SQLite file per job (`$CREW_HOME/durable/<job>.sqlite`), one conversation per step; `crew resume` continues a step that was cut off, and a tool call cut off mid-run is reported to the model as interrupted, never run again. The northernaut-pi permission gate runs as a `beforeTool` hook (src/engines/durable-gate.ts) with the rules loaded from `$CREW_PI_REPO/extensions/lib/gate-rules.ts`, in the gate's order minus Jev: what would ask Jev is blocked (`Unchecked command (blocked: no UI to confirm): ...`), so the worker cannot `git commit`: crew commits each worker round itself (`fix: worker round <N> (crew)`, no repo hooks), as for CI and sandbox jobs, and tells the worker not to commit. The system prompt holds the repo's `AGENTS.md` and the skills list; cost is the step's share of Pi Durable's `pi.usage`; tool calls and blocked commands are counted as with Pi. Tools are `read`, `write`, `edit`, `bash` (no `grep`/`find`/`ls`, no MCP). A step with the Docker sandbox, an unknown model or no API key for its provider fails before it runs.
+- CI installs crew's pinned packages (`npm ci`), so the DurableEngine tests run there; the lock file now matches them (`ws` 8.21.0, the exact optional peer `@earendil-works/chord` asks for).
+
 ## [0.4.0] - 2026-11-02
 ### Fixed
 - Sandbox on Windows: a folder with an 8.3 short name (`C:\Users\FURKAN~1\...`, what `os.tmpdir()` returns when the user name has a space) was refused as an unsafe sandbox folder, so every sandboxed `crew improve` trial failed. `~` is now allowed in folder paths.

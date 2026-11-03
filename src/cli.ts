@@ -4,7 +4,7 @@ import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard } from "./board.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, publishMain } from "./ci.ts";
 import { loadConfig, operatorModels } from "./config.ts";
-import { PiEngine } from "./engine.ts";
+import { createEngine } from "./engines/select.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
@@ -55,14 +55,16 @@ const UNFINISHED: Job["status"][] = ["planning", "working", "reviewing", "pushin
 async function main(argv: string[]) {
 	const [cmd, ...rest] = argv;
 	const store = new Store();
-	const crew = new Crew(store, new PiEngine(), new GitActions());
+	// The engine is built on first use, so `crew status` and friends never need CREW_ENGINE to be valid.
+	let crewOnce: Crew | undefined;
+	const getCrew = async () => (crewOnce ??= new Crew(store, await createEngine({ ci: false }), new GitActions()));
 	switch (cmd) {
 		case "run": {
 			if (rest.includes("--ci")) {
-				process.exitCode = await ciMain(rest, () => {
-					// Inside ciMain's try: a bad CREW_MODELS becomes a failed result, not a crash without one.
+				process.exitCode = await ciMain(rest, async () => {
+					// Inside ciMain's try: a bad CREW_MODELS or CREW_ENGINE becomes a failed result, not a crash without one.
 					const models = operatorModels(process.env.CREW_MODELS);
-					return new Crew(store, new PiEngine(undefined, undefined, CI_DROP_ENV), new CiGitActions(), (repo) => loadConfig(repo, models));
+					return new Crew(store, await createEngine({ ci: true, dropEnv: CI_DROP_ENV }), new CiGitActions(), (repo) => loadConfig(repo, models));
 				});
 				return;
 			}
@@ -71,7 +73,7 @@ async function main(argv: string[]) {
 			const task = positional(rest, ["--repo"]).join(" ").trim();
 			if (!task) throw new Error('usage: crew run "<task>" [--repo <path>]');
 			console.log(`Planning in ${repo} ...`);
-			console.log(summary(await crew.start(task, repo)));
+			console.log(summary(await (await getCrew()).start(task, repo)));
 			return;
 		}
 		case "publish":
@@ -86,12 +88,13 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "approve":
-			console.log(summary(await crew.approve(need(rest[0]))));
+			console.log(summary(await (await getCrew()).approve(need(rest[0]))));
 			return;
 		case "reject":
-			console.log(summary(await crew.reject(need(rest[0]), rest.slice(1).join(" ") || undefined)));
+			console.log(summary(await (await getCrew()).reject(need(rest[0]), rest.slice(1).join(" ") || undefined)));
 			return;
 		case "resume": {
+			const crew = await getCrew();
 			const ids = rest[0] ? [rest[0]] : store.list().filter((j) => UNFINISHED.includes(j.status)).map((j) => j.id);
 			if (!ids.length) console.log("nothing to resume");
 			for (const id of ids) console.log(summary(await crew.resume(id)));
@@ -110,7 +113,7 @@ async function main(argv: string[]) {
 			const piRepo = resolve(piIdx >= 0 ? rest[piIdx + 1] : resolve(process.env.USERPROFILE ?? process.env.HOME ?? ".", "dev", "northernaut-pi"));
 			const id = need(positional(rest, ["--pi", "--base"])[0]);
 			console.log(`Improving from job ${id} (skills in ${piRepo}); ${SAMPLES} runs per arm, cost cap $${IMPROVE_CAP_USD} ...`);
-			const run = await new Improver(store, new PiEngine(), new GitTrialEnv()).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
+			const run = await new Improver(store, await createEngine({ ci: false }), new GitTrialEnv()).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
 			console.log(`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}${run.note ? `  (${run.note})` : ""}`);
 			run.candidates.forEach((e, i) => console.log(`  edit ${i + 1}: ${e.file}: ${e.reason}`));
 			run.checks.forEach((c) => console.log(`  check: ${c.name}  (${c.command})`));
@@ -127,7 +130,7 @@ async function main(argv: string[]) {
 			const max = maxIdx >= 0 ? Number(rest[maxIdx + 1]) : 2;
 			if (!(Number.isInteger(max) && max >= 1 && max <= 4)) throw new Error("--max must be 1-4");
 			const dryRun = rest.includes("--dry-run");
-			const r = await runBoard(crew, store, new GitActions(), new GhBoard(), repo, max, dryRun);
+			const r = await runBoard(await getCrew(), store, new GitActions(), new GhBoard(), repo, max, dryRun);
 			console.log(`${repo}: ${r.ready} ready, ${r.active.length} active, ${r.waiting} waiting (blocked or PR open); max ${max} at once`);
 			r.active.forEach((j) => console.log(`  active #${j.issue}: ${j.id} ${j.status}`));
 			if (dryRun) r.picks.forEach((i) => console.log(`  would start #${i.number} ${i.title}`));
