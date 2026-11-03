@@ -260,6 +260,10 @@ Limits:
 - API keys from the environment only (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); no Pi logins,
   no Pi settings, extensions or router.
 
+## Upstream watch
+
+Every morning `.github/workflows/upstream-watch.yml` checks npm for a newer `pi-coding-agent`, `pi-durable` or `pi-ai` than we pin, runs crew's tests on it, and opens one issue saying whether it breaks us and which CHANGELOG entries touch our code. It never changes a pin. See `docs/upstream-watch.md`.
+
 ## Releasing
 
 1. Set the new version in `package.json` and change the `## [Unreleased]` heading in `CHANGELOG.md` to `## [x.y.z] - YYYY-MM-DD`.

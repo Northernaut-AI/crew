@@ -1,0 +1,80 @@
+name: Upstream watch
+# Daily: is there a newer pi-coding-agent, pi-durable or pi-ai than we pin? If so, run crew's tests on it,
+# read upstream's CHANGELOG for what touches our code, and open one issue per set of versions.
+# It never changes a pin or pushes code; adopting goes through a person (docs/upstream-watch.md).
+on:
+  schedule:
+    - cron: "23 12 * * *" # 07:23 Toronto (EST), 08:23 in summer
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Any newer Pi release?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/upstream-watch.mjs check > "$RUNNER_TEMP/check.json"
+          cat "$RUNNER_TEMP/check.json"
+          if [ "$(node -p "require('$RUNNER_TEMP/check.json').updates.length")" = 0 ]; then
+            echo "All pins are on the latest release."
+            exit 0
+          fi
+          title="$(node scripts/upstream-watch.mjs title "$RUNNER_TEMP/check.json")"
+          # One issue per set of versions, open or closed: never ask twice.
+          seen="$(gh issue list --state all --limit 200 --search "in:title \"$title\"" --json title --jq "map(select(.title == \"$title\")) | length")"
+          if [ "$seen" != 0 ]; then
+            echo "Already reported: $title"
+            exit 0
+          fi
+          echo "new=true" >> "$GITHUB_OUTPUT"
+      - name: crew's tests on the new versions
+        id: tests
+        if: steps.check.outputs.new == 'true'
+        continue-on-error: true
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          f="$RUNNER_TEMP/check.json"
+          cli="$(node -p "(require('$f').updates.find(u => u.name.endsWith('/pi-coding-agent')) || {}).latest || ''")"
+          [ -n "$cli" ] || cli="$(grep -oE 'pi-coding-agent@[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/ci.yml | head -1 | cut -d@ -f2)"
+          libs="$(node -p "require('$f').updates.filter(u => !u.name.endsWith('/pi-coding-agent')).map(u => u.name + '@' + u.latest).join(' ')")"
+          if [ -n "$libs" ]; then npm install --no-save --ignore-scripts --no-audit --no-fund $libs; fi
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" "@earendil-works/pi-coding-agent@$cli"
+          CREW_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 npm test
+      - name: Open the issue
+        if: steps.check.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.tests.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cl="$RUNNER_TEMP/changelogs"
+          mkdir -p "$cl"
+          for d in coding-agent durable ai; do
+            curl -fsSL "https://raw.githubusercontent.com/earendil-works/pi/main/packages/$d/CHANGELOG.md" -o "$cl/$d.md" || echo "::warning::no CHANGELOG for $d"
+          done
+          result=fail
+          [ "$OUTCOME" = success ] && result=pass
+          node scripts/upstream-watch.mjs report "$RUNNER_TEMP/check.json" "$result" "$cl" > "$RUNNER_TEMP/report.json"
+          node -e '
+            const r = require(process.argv[1]);
+            require("fs").writeFileSync(process.argv[2], r.body + "\n\nWorkflow run: " + process.env.RUN_URL + "\n");
+          ' "$RUNNER_TEMP/report.json" "$RUNNER_TEMP/body.md"
+          title="$(node -p "require('$RUNNER_TEMP/report.json').title")"
+          url="$(gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md")"
+          echo "$url"
+          if [ "$(node -p "require('$RUNNER_TEMP/report.json').open")" = false ]; then
+            gh issue close "$url" --reason "not planned" --comment "Nothing to adopt: tests pass and no CHANGELOG entry touches our code."
+          fi
