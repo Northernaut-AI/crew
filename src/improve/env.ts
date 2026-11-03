@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
+import { GitActions } from "../actions.ts";
 import { splitArgs, validateCheck } from "./checks.ts";
 import { EDITABLE } from "./coach.ts";
 import type { Check, Edit, TrialEnv } from "./types.ts";
@@ -22,7 +23,7 @@ function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Pro
 let NO_HOOKS = "";
 
 async function git(args: string[], cwd: string): Promise<string> {
-	const r = await run("git", NO_HOOKS ? ["-c", `core.hooksPath=${NO_HOOKS}`, ...args] : args, cwd);
+	const r = await run("git", ["-c", "core.fsmonitor=false", ...(NO_HOOKS ? ["-c", `core.hooksPath=${NO_HOOKS}`] : []), ...args], cwd);
 	if (r.code !== 0) throw new Error(`git ${args.join(" ")} -> ${r.code}: ${r.err}`);
 	return r.out;
 }
@@ -99,6 +100,10 @@ export class GitTrialEnv implements TrialEnv {
 		if (!existsSync(copy)) cpSync(join(piRepo, "skills"), join(copy, "skills"), { recursive: true });
 		if (edit) applyEdit(copy, edit);
 		return join(copy, "skills");
+	}
+
+	commitAll(path: string, message: string): Promise<boolean> {
+		return new GitActions().commitAll(path, message);
 	}
 
 	async runCheck(cwd: string, check: Check): Promise<boolean> {

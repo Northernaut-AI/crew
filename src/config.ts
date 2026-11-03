@@ -16,6 +16,14 @@ export interface CrewConfig {
 	worktreeCopy: string[];
 	/** crew board: command run in each new worktree, as argv without a shell (e.g. ["bun", "install", "--frozen-lockfile"]). */
 	worktreeSetup: string[];
+	/** Local jobs: run each job's `bash` tool in its own Docker container (see src/sandbox.ts). Absent: off. */
+	sandbox?: SandboxConfig;
+}
+
+export interface SandboxConfig {
+	image: string;
+	/** "none" (default): no network inside the container. */
+	network: "none" | "bridge";
 }
 
 /**
@@ -71,8 +79,11 @@ export const MAX_COST_CAP_USD = 50;
 
 /** Values passed to Pi on the command line: letters, digits and . _ - / : only. */
 export const SAFE_ARG = /^[A-Za-z0-9._\-/:]+$/;
-/** Folder paths passed to Pi: may contain spaces and backslashes, never quotes or cmd.exe metacharacters. */
-export const SAFE_PATH = /^[A-Za-z0-9._\-/:\\ ]+$/;
+/**
+ * Folder paths passed to Pi: may contain spaces and backslashes, never quotes or cmd.exe metacharacters.
+ * `~` is allowed for Windows 8.3 short names (C:\Users\FURKAN~1), which os.tmpdir() returns when the user name has a space.
+ */
+export const SAFE_PATH = /^[A-Za-z0-9._\-/:\\ ~]+$/;
 
 /** `operatorModels`: models crew's operator set (CREW_MODELS), checked there; the vendor rule is for `.crew.json` and defaults. */
 export function validateConfig(cfg: CrewConfig, operatorModels = false): CrewConfig {
@@ -93,6 +104,12 @@ export function validateConfig(cfg: CrewConfig, operatorModels = false): CrewCon
 	}
 	// Run without a shell (cmd.exe /c on Windows), so no metacharacters may reach it.
 	if (cfg.worktreeSetup.some((a) => !SAFE_ARG.test(a))) throw new Error(`.crew.json: worktreeSetup may only use letters, digits and . _ - / :`);
+	if (cfg.sandbox !== undefined) {
+		const { image, network } = (cfg.sandbox ?? {}) as Partial<SandboxConfig>;
+		// Never a flag: `docker run` reads the image name as an argument.
+		if (typeof image !== "string" || !SAFE_ARG.test(image) || image.startsWith("-")) throw new Error(".crew.json: sandbox.image must be an image name of letters, digits and . _ - / :");
+		if (network !== "none" && network !== "bridge") throw new Error('.crew.json: sandbox.network must be "none" or "bridge"');
+	}
 	return cfg;
 }
 
@@ -115,6 +132,7 @@ export function loadConfig(repo: string, models?: Record<Role, string>): CrewCon
 		models: models ?? { ...DEFAULTS.models, ...(local?.models ?? {}) },
 		tools: { ...DEFAULTS.tools, ...(local?.tools ?? {}) },
 	};
+	if (cfg.sandbox && typeof cfg.sandbox === "object") cfg.sandbox = { network: "none", ...cfg.sandbox };
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
 	return validateConfig(cfg, !!models);
 }

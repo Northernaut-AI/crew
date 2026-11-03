@@ -1,0 +1,129 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Scenario } from "./types.ts";
+
+/** An added line that would stop a test from running or failing (`.skip`, `.only`, `.todo`, `xit`, `fit`...). */
+const WEAKENS_TESTS = /\.(only|skip|skipIf|todo|failing|fails)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(/;
+
+/**
+ * What the fix did to the reproduction test files, from a `git diff -U0` (reproducer's commit to the fix).
+ * Adding tests there is fine (a plan may ask for more cases in the same file); a removed or changed line,
+ * an added skip/only/todo, or a binary change could weaken the reproduction test, so each is reported.
+ */
+export function reproTestEdits(diff: string): string[] {
+	const out = new Set<string>();
+	for (const { file, kind, text } of diffLines(diff)) {
+		if (kind === "binary") out.add(`${file} (binary change)`);
+		else if (kind === "-") out.add(`${file} (changed or removed lines)`);
+		else if (WEAKENS_TESTS.test(text)) out.add(`${file} (adds a skip, only or todo)`);
+	}
+	return [...out];
+}
+
+/** The added and removed lines of a `git diff -U0`, with their file; header lines are never mistaken for content. */
+function diffLines(diff: string): { file: string; kind: "+" | "-" | "binary"; text: string }[] {
+	const out: { file: string; kind: "+" | "-" | "binary"; text: string }[] = [];
+	let file = "";
+	let header = false;
+	for (const line of diff.split(/\r?\n/)) {
+		if (line.startsWith("diff --git ")) {
+			file = line.match(/^diff --git a\/(.*) b\//)?.[1] ?? line.slice(11);
+			header = true;
+		} else if (line.startsWith("@@")) header = false;
+		else if (header) {
+			if (line.startsWith("Binary files")) out.push({ file, kind: "binary", text: "" });
+		} else if (line.startsWith("-") || line.startsWith("+")) out.push({ file, kind: line[0] as "+" | "-", text: line.slice(1) });
+	}
+	return out;
+}
+
+/** Test files, by the usual layouts; crew checks only these for scenario tests and skips. */
+export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/;
+
+/**
+ * The plan's scenarios: rows of `| S<n> | Scenario | Steps in the app | Data | Expected |`, wherever they are.
+ * `S<n>`, not a plain number, so plannedTier2 (numbered plan steps) never reads them, and they never hide a step. At most 12.
+ */
+export function planScenarios(plan: string): Scenario[] {
+	const out = new Map<number, Scenario>();
+	for (const line of plan.split(/\r?\n/)) {
+		if (!line.trim().startsWith("|")) continue;
+		const cells = line.trim().split("|").slice(1, -1).map((c) => c.trim());
+		const n = Number(cells[0]?.match(/^\**S(\d{1,2})\**$/i)?.[1]);
+		if (!n || cells.length < 5 || out.has(n)) continue;
+		out.set(n, { n, name: cells[1], steps: cells[2], data: cells[3], expected: cells[4] });
+	}
+	return [...out.values()].slice(0, 12);
+}
+
+/**
+ * Scenario checks on the added lines of the test files (`git diff -U0`, base to the reviewed commit):
+ * every scenario needs a test named `scenario-<n>`, and no added line may skip, focus or todo a test.
+ */
+export function scenarioProblems(diff: string, scenarios: Scenario[]): string[] {
+	const added = diffLines(diff).filter((l) => l.kind === "+");
+	const text = added.map((l) => l.text).join("\n");
+	// `scenario-2` in a test title, or `test_scenario_2` / `TestScenario2`-style names; never matches scenario-12 for 1.
+	const missing = scenarios.filter((s) => !new RegExp(`scenario[-_]?${s.n}(?!\\d)`, "i").test(text)).map((s) => `S${s.n}`);
+	const skips = [...new Set(added.filter((l) => WEAKENS_TESTS.test(l.text)).map((l) => l.file))];
+	return [...(missing.length ? [`no scenario-<n> test for ${missing.join(", ")}`] : []), ...(skips.length ? [`a test is skipped, focused or todo in ${skips.join(", ")}`] : [])];
+}
+
+/** Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate. */
+const DEFAULT_TIER2 = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**"];
+const ALWAYS_TIER2 = ["risk-map.yml", ".pi/**"];
+
+/** Tier 2 globs from risk-map.yml (items under `tier2:`). Ported from northernaut-pi extensions/lib/gate-rules.ts. */
+export function tier2Globs(repo: string): string[] {
+	const file = join(repo, "risk-map.yml");
+	if (!existsSync(file)) return DEFAULT_TIER2;
+	const globs = [...ALWAYS_TIER2];
+	let inTier2 = false;
+	for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+		if (/^\S/.test(line)) inTier2 = /^tier2\s*:/.test(line);
+		const item = inTier2 ? line.match(/^\s*-\s*["']?([^"'#]+?)["']?\s*(#.*)?$/) : null;
+		if (item) globs.push(item[1].trim());
+	}
+	return globs;
+}
+
+export function globToRegex(glob: string): RegExp {
+	let re = "";
+	for (let i = 0; i < glob.length; i++) {
+		const c = glob[i];
+		if (c === "*" && glob[i + 1] === "*") {
+			re += ".*";
+			i++;
+			if (glob[i + 1] === "/") i++;
+		} else if (c === "*") re += "[^/]*";
+		else if (c === "?") re += "[^/]";
+		else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+	}
+	return new RegExp(`^${re}$`, "i");
+}
+
+/** Repo-relative paths that match a Tier 2 glob. */
+export function tier2Hits(paths: string[], globs: string[]): string[] {
+	const res = globs.map(globToRegex);
+	return paths.filter((p) => {
+		const rel = p.replace(/\\/g, "/").replace(/^\.\//, "");
+		return res.some((r) => r.test(rel));
+	});
+}
+
+/**
+ * Tier 2 in the planner's plan (planner skill template): a step marked TIER 2, a table row with tier 2,
+ * or a Tier 2 path in a row's Files column. The plan can only make a job more cautious, never less.
+ */
+export function plannedTier2(plan: string, globs: string[]): string[] {
+	const hits = new Set<string>();
+	if (/TIER 2\s*-\s*needs human/i.test(plan)) hits.add("a step marked TIER 2");
+	for (const line of plan.split(/\r?\n/)) {
+		if (!line.trim().startsWith("|")) continue;
+		const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+		if (cells.length < 5 || !/^\d+$/.test(cells[0])) continue;
+		if (/^2\b/.test(cells[4])) hits.add(`step ${cells[0]} (tier 2)`);
+		for (const f of tier2Hits(cells[2].split(/[\s,`*]+/).filter((w) => /[./]/.test(w)), globs)) hits.add(f);
+	}
+	return [...hits];
+}

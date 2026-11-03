@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import type { TestContext } from "node:test";
+import { DEFAULTS } from "../src/config.ts";
+import { GitActions } from "../src/actions.ts";
+import { PiEngine } from "../src/engine.ts";
+import { Crew } from "../src/flow.ts";
+import { Store } from "../src/store.ts";
+import type { StepRequest } from "../src/types.ts";
+import { makePiHome, piCommand, skipOrFail } from "./e2e/pi-env.ts";
+import type { FauxScript } from "./e2e/pi-env.ts";
+
+/** Real Pi 1.4.0 with a scripted model. Sets Pi's environment for this process and restores it after the test. */
+function setup(t: TestContext, script: FauxScript) {
+	const pi = makePiHome(script);
+	const saved = Object.fromEntries(Object.keys(pi.env).map((k) => [k, process.env[k]]));
+	Object.assign(process.env, pi.env);
+	const dir = mkdtempSync(join(tmpdir(), "crew-e2e-"));
+	t.after(() => {
+		for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+		rmSync(dir, { recursive: true, force: true });
+		rmSync(pi.agentDir, { recursive: true, force: true });
+	});
+	return { ...pi, dir };
+}
+
+const step = (cwd: string, over: Partial<StepRequest> = {}): StepRequest => ({
+	role: "planner", sessionId: "j1-planner-r1", model: "fauxa/m1", tools: ["read"], prompt: "go", cwd, resume: false, ...over,
+});
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+describe("crew against real Pi", () => {
+	test("PiEngine runs a real Pi step", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const { dir } = setup(t, { planner: [{ text: "PLAN OK" }] });
+		const result = await new PiEngine(pi).runStep(step(dir));
+		assert.equal(result.text, "PLAN OK");
+		assert.equal(result.cost, 0);
+	});
+
+	test("tool calls are counted", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const { dir } = setup(t, { worker: [{ tool: "write", args: { path: "a.txt", content: "x" } }, { text: "done" }] });
+		const result = await new PiEngine(pi).runStep(step(dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["write"] }));
+		assert.equal(result.toolCalls, 1);
+		assert.ok(existsSync(join(dir, "a.txt")));
+	});
+
+	test("a cut-off step resumes in its own session", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const { dir, agentDir } = setup(t, { worker: [{ text: "first" }] });
+		const engine = new PiEngine(pi);
+		await engine.runStep(step(dir, { role: "worker", sessionId: "j1-worker-r1", prompt: "FIRST PROMPT" }));
+		// Each Pi process starts the script again; what carries over is the session file.
+		await engine.runStep(step(dir, { role: "worker", sessionId: "j1-worker-r1", prompt: "SECOND PROMPT", resume: true }));
+		const files = readdirSync(join(agentDir, "sessions"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".jsonl"));
+		assert.equal(files.length, 1, "one session file");
+		const session = readFileSync(join(agentDir, "sessions", files[0]), "utf8");
+		assert.match(session, /FIRST PROMPT/);
+		assert.match(session, /SECOND PROMPT/);
+	});
+
+	test("full interactive job reaches push approval", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const { dir, agentDir } = setup(t, {
+			planner: [{ text: "PLAN" }],
+			worker: [{ tool: "bash", args: { command: "echo x > a.txt && git add -A && git commit -m t" } }, { text: "done" }],
+			reviewer: [{ text: "Verdict: APPROVE" }],
+		});
+		const repo = join(dir, "repo");
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.com"]]) git(repo, "config", k, v);
+		writeFileSync(join(repo, "README.md"), "hi\n");
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "init");
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ models: { planner: "fauxa/m1", worker: "fauxa/m1", reviewer: "fauxb/m1" }, tools: { ...DEFAULTS.tools, planner: ["read"], worker: ["read", "bash", "write"], reviewer: ["read", "bash"] } }));
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "config");
+		const store = new Store(join(dir, "home"));
+		const crew = new Crew(store, new PiEngine(pi), new GitActions());
+		let job = await crew.start("add a.txt", repo);
+		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.costTotal, 0);
+		assert.equal(git(repo, "log", "-1", "--format=%s"), "t");
+		assert.ok(existsSync(agentDir));
+	});
+});

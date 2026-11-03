@@ -65,12 +65,7 @@ export class PiEngine implements Engine {
 				windowsVerbatimArguments: isCmd,
 				// Own process group off Windows, so a timeout can stop everything the step started.
 				detached: process.platform !== "win32",
-				// CREW_ALLOWED_COMMANDS comes only from the job (CI), never from crew's own environment.
-				env: {
-					...Object.fromEntries(Object.entries(process.env).filter(([k]) => !this.dropEnv.includes(k) && k !== "CREW_ALLOWED_COMMANDS")),
-					CREW_ROLE: req.role,
-					...(req.allowedCommands ? { CREW_ALLOWED_COMMANDS: JSON.stringify(req.allowedCommands) } : {}),
-				},
+				env: stepEnv(req, process.env, this.dropEnv),
 			});
 			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
 			const collector = new PiJsonCollector();
@@ -99,6 +94,21 @@ export class PiEngine implements Engine {
 			child.stdin.end(req.prompt);
 		});
 	}
+}
+
+/**
+ * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE.
+ * CREW_ALLOWED_COMMANDS (CI) and CREW_SANDBOX/CREW_SANDBOX_ROOT (local sandbox) come only from the job,
+ * never from crew's own environment.
+ */
+export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[]): NodeJS.ProcessEnv {
+	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
+	return {
+		...Object.fromEntries(Object.entries(base).filter(([k]) => !dropEnv.includes(k) && !fromJob.includes(k))),
+		CREW_ROLE: req.role,
+		...(req.allowedCommands ? { CREW_ALLOWED_COMMANDS: JSON.stringify(req.allowedCommands) } : {}),
+		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
+	};
 }
 
 /** Stops a step and everything it started (a hung test command, for example). */

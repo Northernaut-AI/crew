@@ -1,0 +1,34 @@
+import type { DockerCli } from "../src/sandbox.ts";
+
+/** A fake `docker` CLI: records every call and keeps container state (name -> running). */
+export class FakeDocker implements DockerCli {
+	calls: string[][] = [];
+	available = true;
+	containers = new Map<string, boolean>();
+	async run(args: string[]) {
+		this.calls.push(args);
+		const out = (code: number, stdout = "", stderr = "") => ({ code, stdout, stderr });
+		if (args[0] === "info") return this.available ? out(0) : out(1, "", "Cannot connect to the Docker daemon");
+		if (args[0] === "inspect") {
+			const running = this.containers.get(args[3]);
+			return running === undefined ? out(1, "", "No such object") : out(0, `${running}\n`);
+		}
+		if (args[0] === "rm") {
+			this.containers.delete(args[2]);
+			return out(0);
+		}
+		if (args[0] === "run") {
+			const name = args[args.indexOf("--name") + 1];
+			if (this.containers.has(name)) return out(125, "", "Conflict. The container name is already in use");
+			this.containers.set(name, true);
+			return out(0, "abc123\n");
+		}
+		return out(1, "", "unknown command");
+	}
+	running(): string[] {
+		return [...this.containers].filter(([, r]) => r).map(([n]) => n);
+	}
+	count(cmd: string): number {
+		return this.calls.filter((c) => c[0] === cmd).length;
+	}
+}

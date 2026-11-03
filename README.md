@@ -5,14 +5,14 @@ Each step runs Pi (your logins, skills, house rules, permission gate). Every ste
 logbook, so a job survives a crash or restart and continues where it stopped.
 
 ## Requirements
-- Node.js 24 (`.node-version`; minimum 22.19), Pi 1.4+, Git Bash
+- Node.js 24 (`.node-version`; minimum 22.19), Pi 1.4.0 (tested; `~1.4.0`), Git Bash
 - Ubuntu (WSL) with Sphinx for checked pushes (`git spush`)
 - The shared Pi package `northernaut-pi` installed
 
 ## Setup
 
     sh scripts/setup.sh          # hooks + tests
-    # ~/.bashrc already has: alias crew='node "/c/Users/Furkan Kaya/dev/crew/src/cli.ts"'
+    # ~/.bashrc already has: alias crew='node "$HOME/dev/crew/src/cli.ts"'
 
 ## Use
 
@@ -24,15 +24,17 @@ logbook, so a job survives a crash or restart and continues where it stopped.
     crew approve <job>                                  # push via git spush (Sphinx link) + open PR
     crew status | crew resume [<job>] | crew reject <job> "reason"
 
+`crew stats [--json]` shows step time (p50, p95; nearest-rank) and cost per role over all jobs. Steps still running are counted but left out of the times.
+
 Jobs live in `~/.crew/jobs/<job>.json`. The PR is merged on GitHub after CI (protected `main`).
 
 ## How it works
 
 | Step | Model (default) | Tools |
 | --- | --- | --- |
-| planner | Copilot Claude Opus 5.5 | read-only |
-| worker | Copilot Claude Sonnet 5.5 | read, bash, edit, write (branch `crew/<job>`, never pushes) |
-| reviewer | Copilot GPT-6 Sol (always a different vendor) | read-only + bash to rerun tests |
+| planner | `anthropic/claude-opus-5-5` | read-only |
+| worker | `anthropic/claude-sonnet-5-5` | read, bash, edit, write (branch `crew/<job>`, never pushes) |
+| reviewer | `openai/gpt-6-sol` (always a different vendor) | read-only + bash to rerun tests |
 
 - Planner, worker and reviewer can also call **Arc's 5 read-only MCP tools** (search, component docs, list, rule files, install-command text; names in `ARC_TOOLS`, `src/config.ts`). They are listed by exact name, so no other MCP server or tool reaches a crew step; a role without them (the coach, or one narrowed in `.crew.json`) runs with `--no-mcp`. Needs `arc` in `~/.pi/agent/mcp.json` and `pi mcp login arc`.
 - Stops for a human: after the plan, before any push, on `NEEDS HUMAN` (Tier 2), after 3 review rounds, if the worker made no commits, or over the cost cap ($5 per job).
@@ -52,16 +54,63 @@ branch in northernaut-pi (improve/<run>); nothing is pushed. Cost cap $5; trial 
 Checks never execute repository code (file tests, grep, read-only git, sh -n only). Trials stay in
 ~/.crew/trials for inspection; runs are saved in ~/.crew/improve.
 
-## Known limitation: steps are not sandboxed
+## Sandbox (local jobs)
 
-Crew steps (normal jobs and `crew improve` trials) run on your machine. Guards in place: the
-permission gate (Tier 2 paths, paths outside the project, destructive commands; outbound commands
-are blocked for crew roles), MCP limited to Arc's read-only tools by exact name (`--no-mcp` for every other role), git worktrees for trials, a real-repo fingerprint after
-every improve trial, and improve checks that never execute repository code.
+Off by default. Turn it on per repo in `.crew.json`:
 
-What these cannot stop: a test or script the worker runs can start programs that write anywhere or use
-the network. Until crew steps run in an isolated container (planned as its own phase), only run crew on
-code you trust, and not unattended on untrusted input.
+    { "sandbox": { "image": "node:24-bookworm-slim", "network": "none" } }
+
+- `image`: any image with `bash` and your project's tools (letters, digits and `. _ - / :`). `network`: `"none"`
+  (default) or `"bridge"` (needed if commands must download packages).
+- Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension installed in Pi. Without
+  that extension Pi ignores `CREW_SANDBOX` and bash runs on the host; crew cannot detect that.
+- For `crew run`, `crew board` and `crew improve` trials, crew starts one container per job (`crew-<job>`, one per
+  trial worktree for improve) before a step: the job's checkout (or worktree) mounted at `/work`, no network,
+  all capabilities dropped, `no-new-privileges`, and on Linux or macOS your own user id. Each step gets
+  `CREW_SANDBOX` (container) and `CREW_SANDBOX_ROOT` (the host folder; links resolved on Linux and macOS, the path as
+  given on Windows), and `sandbox-bash` runs Pi's `bash` tool in the container with `docker exec`.
+- `.git` is read-only in the container, so a command cannot plant a git hook or config (`core.hooksPath`,
+  `core.fsmonitor`) that your next `git` command on the host would run. In a worktree (`crew board`, improve trials)
+  the repo's shared git folder is mounted read-only at `/repo.git`. `git status`, `log` and `diff` still work there.
+- A sandbox job must run in the repository's top folder (the one with `.git`). A job in a subfolder, such as a
+  monorepo package with its own `.crew.json`, fails before any step: the container could otherwise create its own
+  `.git` there for host git to run.
+- So the worker does not commit in sandbox mode: crew commits what each worker round leaves, on the host, with repo
+  hooks off (`fix: worker round <N> (crew)`), as `--ci` does. A round that changed nothing stops the job
+  (`worker made no new commits`). A round that left a git repository inside the checkout (any `.git` below the top
+  level, in any spelling Windows or macOS opens as `.git`, such as `.GIT`) is not committed and stops as
+  `needs_human`: that repo's own config could run a command on the host. So a checkout with submodules or vendored
+  repos (a nested `.git`) always stops for you in sandbox mode.
+- The scan is best effort: it runs while the container is still alive, so a background command could race it. The
+  real defence for crew is that all of its own git calls, and `gh`'s, run with `core.fsmonitor=false`; the warning
+  below stands for your own git.
+- Docker missing or stopped: the job fails before any step (`sandbox is configured but Docker is not available`);
+  it never runs unsandboxed. `crew resume` once Docker is up. The job keeps the sandbox settings it started with:
+  a worker that edits `.crew.json` cannot turn the sandbox off or give a later container a network or image.
+- A leftover container from a crash is reused if it is running and replaced if it is stopped.
+- The container is removed every time the job stops, also while it waits for your approval (a background command a
+  step started must not change the checkout you review), and a new one starts with the next step. Removing it also
+  stops a command a timed-out step left running. Improve gives every trial step a fresh container, so the judge
+  never runs where the worker ran.
+- With `--user` (Linux and macOS), rootless Docker or podman can map your id to another one, so the mounted folder is
+  not writable in the container: commands fail, nothing runs on the host.
+- `crew run --ci` ignores `sandbox`: Telloop's fix-runner already runs the whole job in its own sandbox.
+
+What it does not cover (other guards: the permission gate on Tier 2 paths, paths outside the project, destructive
+and outbound commands; MCP limited to Arc's read-only tools; worktrees and a real-repo fingerprint for improve
+trials; improve checks never execute repository code):
+- Pi, your logins and the `read`, `edit` and `write` tools run on the host. The gate limits them to the project, but
+  `.git` is inside the project: the read-only mount does not stop these tools from writing it.
+- Hook scripts tracked in the working tree (for example `.githooks/` or husky's `.husky/`) are writable. If your
+  git config points at them, an edited hook runs on the host at your next commit or push. Such edits show in the
+  diff you review before you approve the push.
+- A command in the container can create a git repo below the checkout. Crew refuses to commit one, but until you
+  remove it your own `git status` or an IDE's git integration may scan it and run its `core.fsmonitor` on the host.
+  Do not open a sandbox checkout you have not reviewed in an IDE with git integration on.
+- In a worktree the whole main repo's git folder is readable in the container: its `.git/config` may hold a remote
+  URL with a token, and every branch's commits are there. That matters with `network: "bridge"`.
+- Without `sandbox`, every step runs on your machine: a test or script the worker runs can write anywhere or use the
+  network. Then only run crew on code you trust, and not unattended on untrusted input.
 
 ## Work a GitHub board: crew board
 
@@ -126,7 +175,7 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
   `commands.*` that are not templates like `<npm ci>` or `... {ticket}`, plus the test command), read at the start.
   The permission gate (northernaut-pi) allows those, alone or with plain extra arguments, without a human or Jev.
 - Pi steps do not get `GH_TOKEN`/`GITHUB_TOKEN`; the test command runs without variables that look like secrets.
-  Neither is a security boundary: see "Known limitation" above.
+  Neither is a security boundary: see "Sandbox (local jobs)" above.
 
 ### Operator settings: when you run crew for someone else's repo
 
@@ -178,3 +227,13 @@ from the worker, and the planner stays read-only. In CI, `CREW_MODELS` and `--co
 `src/types.ts` defines `Engine` (`runStep`). Today `PiEngine` runs `pi --mode json --session-id ...`.
 When a ready-made coding agent on Pi Durable is published, it can replace `PiEngine` without
 changing the flow or the CLI. See `docs/adr/0001-pi-as-engine.md`.
+
+## Releasing
+
+1. Set the new version in `package.json` and change the `## [Unreleased]` heading in `CHANGELOG.md` to `## [x.y.z] - YYYY-MM-DD`.
+2. Merge that to `main`.
+3. Tag the merge commit `vx.y.z` and push the tag through Sphinx (`git spush origin vx.y.z`).
+
+The Release workflow (`.github/workflows/release.yml`) fails unless the tag equals `v` plus the `package.json` version. It then runs `npm test` with Pi 1.4.0 installed (same as CI) and creates a GitHub release from the CHANGELOG section. A missing, empty or undated section stops the release.
+
+To roll back, reinstall the previous tag: `git checkout vX.Y.Z`. Telloop's fix-runner checks crew out by ref, so point it at that tag.

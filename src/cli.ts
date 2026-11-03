@@ -8,6 +8,7 @@ import { PiEngine } from "./engine.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
+import { formatStats, jobStats } from "./stats.ts";
 import { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -20,6 +21,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew publish --handoff <dir> --repo <path> [--result <file>]
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
+  crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
   crew approve <job>                  approve the plan, or the reviewed branch (push + PR)
   crew reject <job> ["reason"]        cancel a job
   crew resume [<job>]                 continue a job after a crash or restart (default: all unfinished)
@@ -78,6 +80,11 @@ async function main(argv: string[]) {
 		case "status":
 			console.log(rest[0] ? summary(store.load(rest[0])) : store.list().map(summary).join("\n\n") || "no jobs");
 			return;
+		case "stats": {
+			const stats = jobStats(store.list());
+			console.log(rest.includes("--json") ? JSON.stringify(stats, null, 2) : formatStats(stats));
+			return;
+		}
 		case "approve":
 			console.log(summary(await crew.approve(need(rest[0]))));
 			return;

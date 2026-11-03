@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { validateCheck } from "../src/improve/checks.ts";
@@ -11,6 +11,7 @@ import { Improver, knownBad, knownGood } from "../src/improve/index.ts";
 import { countMusts, judgeReviewerArm, judgeWorkerArm } from "../src/improve/score.ts";
 import type { Check, Edit, ReviewSample, Sample, TrialEnv } from "../src/improve/types.ts";
 import { Store } from "../src/store.ts";
+import { FakeDocker } from "./fake-docker.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-imp2-"));
@@ -21,6 +22,7 @@ for (const s of ["writer", "planner", "reviewer"]) {
 }
 after(() => rmSync(home, { recursive: true, force: true }));
 const store = new Store(join(home, "crew"));
+const trials = join(realpathSync(home), "trials");
 
 function finishedJob(extra: Partial<Job> = {}): Job {
 	const now = new Date().toISOString();
@@ -64,7 +66,10 @@ class FakeEngine implements Engine {
 		const edited = !!req.skillsDir?.includes("EDITED") || !!this.env?.editedWork.has(req.cwd);
 		if (req.role === "coach") return { text: this.coachReply, cost: 0.1 };
 		if (req.role === "worker") {
-			this.env?.commit(req.cwd, edited);
+			// Sandboxed: .git is read-only in the container, so the worker only leaves changes; improve commits them.
+			if (req.sandbox) this.env?.dirty.add(req.cwd);
+			else this.env?.commit(req.cwd, edited);
+			if (req.sandbox && edited) this.env?.editedWork.add(req.cwd);
 			return { text: "worked", cost: 0.05 };
 		}
 		if (req.role === "planner") return { text: edited ? "PLAN+" : "PLAN", cost: 0.05 };
@@ -85,7 +90,8 @@ class FakeEnv implements TrialEnv {
 		return this.prints > this.tamperAfter ? `${repo}:changed` : `${repo}:clean`;
 	}
 	async worktree(_repo: string, sha: string, branch: string, name: string) {
-		const p = `/trials/${name}`;
+		const p = join(trials, name);
+		mkdirSync(join(p, ".git"), { recursive: true }); // a sandbox trial needs a top folder with .git
 		this.heads.set(p, sha);
 		this.branches.set(p, branch);
 		return p;
@@ -95,6 +101,14 @@ class FakeEnv implements TrialEnv {
 	}
 	async headOf(p: string) {
 		return this.heads.get(p) ?? "x";
+	}
+	dirty = new Set<string>();
+	crewCommits: string[] = [];
+	async commitAll(p: string, message: string) {
+		if (!this.dirty.delete(p)) return false;
+		this.crewCommits.push(message);
+		this.heads.set(p, `${this.heads.get(p)}+c`);
+		return true;
 	}
 	commit(p: string, edited: boolean) {
 		this.heads.set(p, `${this.heads.get(p)}+c`);
@@ -344,4 +358,42 @@ describe("coach parsing and check safety", () => {
 		assert.equal(judgeReviewerArm({ reviews: [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }, { reviews: [rv("bad", "APPROVE"), rv("bad", "APPROVE"), rv("good", "APPROVE"), rv("good", "APPROVE")] }).wins, true, "+2 catches");
 		assert.equal(judgeReviewerArm({ reviews: [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }, { reviews: [rv("bad", "APPROVE"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }).wins, false, "+1 catch is noise (review round 1)");
 	});
+
+	test("sandbox: every trial step gets a fresh container in its trial worktree (root = cwd); improve commits the worker's changes; all removed; no Docker fails before any step", async () => {
+		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
+		const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const docker = new FakeDocker();
+		const run = await new Improver(store, engine, env, () => sandboxed, 3, docker).run(finishedJob().id, pi);
+		assert.equal(run.status, "proposed", run.note);
+		const steps = engine.calls.filter((c) => c.role !== "coach");
+		assert.ok(steps.length > 0);
+		for (const c of steps) assert.deepEqual(c.sandbox, { name: `crew-${basename(c.cwd)}`, root: c.cwd });
+		assert.equal(engine.calls.find((c) => c.role === "coach")!.sandbox, undefined, "the coach is read-only and runs in the Pi repo");
+		assert.equal(docker.count("run"), steps.length, "a fresh container per step: the judge never shares the worker's container");
+		assert.equal(docker.count("rm"), steps.length);
+		assert.deepEqual(docker.running(), []);
+		const workers = steps.filter((c) => c.role === "worker");
+		assert.equal(env.crewCommits.length, workers.length, "every sandboxed worker trial is committed on the host");
+		for (const w of workers) assert.match(w.prompt, /Do NOT run git add or git commit/);
+
+		const down = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const off = new FakeDocker();
+		off.available = false;
+		const failed = await new Improver(store, down.engine, down.env, () => sandboxed, 1, off).run(finishedJob().id, pi);
+		assert.equal(failed.status, "failed");
+		assert.match(failed.note ?? "", /sandbox is configured but Docker is not available/);
+		assert.equal(down.engine.calls.length, 0);
+	});
+
+	test("sandbox: a container that cannot be removed fails the run, and the final cleanup error is added to the note", async () => {
+		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
+		const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const docker = new FakeDocker();
+		const plain = docker.run.bind(docker);
+		docker.run = async (args) => (args[0] === "rm" ? { code: 1, stdout: "", stderr: "permission denied" } : plain(args));
+		const run = await new Improver(store, engine, env, () => sandboxed, 1, docker).run(finishedJob().id, pi);
+		assert.equal(run.status, "failed");
+		assert.match(run.note ?? "", /could not remove sandbox container .*permission denied; could not remove sandbox container/);
+	});
+
 });

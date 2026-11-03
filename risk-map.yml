@@ -9,6 +9,7 @@ tier2:
   - "src/actions.ts"
   - "src/engine.ts"
   - "src/config.ts"
+  - "src/sandbox.ts"
   - "package.json"
   - ".github/**"
   - "risk-map.yml"

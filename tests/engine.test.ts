@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ALLOWED_TOOLS, ARC_TOOLS, DEFAULTS, validateConfig } from "../src/config.ts";
-import { PiJsonCollector, PiEngine, piArgs } from "../src/engine.ts";
+import { PiJsonCollector, PiEngine, parsePiJson, piArgs } from "../src/engine.ts";
 
 test("piArgs keeps MCP off when a role has no Arc tools", () => {
 	const a = piArgs("j-coach-r1", "m/x", ["read", "grep"]);
@@ -87,4 +88,11 @@ test("PiJsonCollector counts tool calls and the shell commands the permission ga
 	assert.equal(r.toolCalls, 6);
 	assert.deepEqual(r.blocked, ["git add -A", `git commit -m "x" ${"y".repeat(102)}`]);
 	assert.ok(r.blocked!.every((b) => b.length <= 120 && !/[\r\n]/.test(b)));
+});
+
+// Recorded from Pi 1.4.0 (tests/e2e.test.ts first test, --mode json): a Pi upgrade that changes the events breaks this.
+test("parses a real Pi 1.4.0 stream", () => {
+	const r = parsePiJson(readFileSync(new URL("./fixtures/pi-1.4.0-step.jsonl", import.meta.url), "utf8"));
+	assert.equal(r.text, "PLAN OK");
+	assert.equal(r.cost, 0);
 });

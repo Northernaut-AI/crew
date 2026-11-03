@@ -1,9 +1,11 @@
 import {
-	ciAllowedCommands, ciCostCap, ciPlan, plannedTier2, planScenarios, reproTestEdits, resolveTestCommand, safeMarkdown, scenarioProblems, shellTestRunner,
-	splitPrSummary, TEST_FILE, tier2Globs, tier2Hits,
+	ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, reproTestEdits, resolveTestCommand, scenarioProblems, shellTestRunner,
+	TEST_FILE, tier2Globs, tier2Hits,
 } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
+import { ciProposal, lastOutput, prBody, prTitle } from "./flow-steps.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
+import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, sandboxRoot, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
@@ -26,6 +28,9 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  * Crew runs the test command itself: the model's word is never the pass/fail signal.
  * In CI the permission gate blocks git add/commit for agents, so crew commits what the reproducer and each
  * worker round leave (fixed message and identity, no repo hooks); every check then runs on crew's commits.
+ * Local jobs with `.crew.json` `sandbox`: each step's bash runs in the job's container (src/sandbox.ts), started
+ * before a step and removed whenever the job stops, also while it waits for a human. `.git` is read-only there,
+ * so crew commits each worker round on the host, as in CI.
  */
 export class Crew {
 	private readonly store: Store;
@@ -33,13 +38,15 @@ export class Crew {
 	private readonly actions: Actions;
 	private readonly configFor: (repo: string) => CrewConfig;
 	private readonly runTests: TestRunner;
+	private readonly docker: DockerCli;
 
-	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string) => CrewConfig = loadConfig, runTests: TestRunner = shellTestRunner) {
+	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string) => CrewConfig = loadConfig, runTests: TestRunner = shellTestRunner, docker: DockerCli = dockerCli) {
 		this.store = store;
 		this.engine = engine;
 		this.actions = actions;
 		this.configFor = configFor;
 		this.runTests = runTests;
+		this.docker = docker;
 	}
 
 	/**
@@ -101,7 +108,7 @@ export class Crew {
 
 	async reject(id: string, note = "rejected by human"): Promise<Job> {
 		const job = this.store.load(id);
-		return this.stop(job, "cancelled", note);
+		return this.settle(this.stop(job, "cancelled", note));
 	}
 
 	/** Continue a job after a crash or restart, from the last saved point. */
@@ -112,6 +119,22 @@ export class Crew {
 	}
 
 	private async advance(job: Job): Promise<Job> {
+		try {
+			return await this.loop(job);
+		} finally {
+			await this.settle(job); // also when loop throws (a step made .crew.json invalid): the container still goes
+		}
+	}
+
+	/** A stopped job gives up its sandbox, also while it waits for a human (src/sandbox.ts releaseSandbox). */
+	private async settle(job: Job): Promise<Job> {
+		if (!job.sandbox) return job;
+		await releaseSandbox(job, this.docker);
+		this.store.save(job);
+		return job;
+	}
+
+	private async loop(job: Job): Promise<Job> {
 		if (job.baseRepo !== undefined && job.repo === job.baseRepo) {
 			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
 		}
@@ -123,7 +146,7 @@ export class Crew {
 					case "planning": {
 						await this.step(job, "planner", cfg, plannerPrompt(job));
 						if (!job.ci) return this.stop(job, "awaiting_plan_approval");
-						const plan = this.lastOutput(job, "planner") ?? "";
+						const plan = lastOutput(job, "planner") ?? "";
 						const tier2 = plannedTier2(plan, job.ci.tier2Globs);
 						if (tier2.length) return this.propose(job, job.ci, plan, `plan touches Tier 2: ${tier2.join(", ")}`);
 						job.ci.scenarios = planScenarios(plan);
@@ -134,7 +157,7 @@ export class Crew {
 					}
 					case "reproducing": {
 						const ci = job.ci!;
-						const step = await this.step(job, "reproducer", cfg, reproducerPrompt(job, this.lastOutput(job, "planner") ?? ""));
+						const step = await this.step(job, "reproducer", cfg, reproducerPrompt(job, lastOutput(job, "planner") ?? ""));
 						let head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `reproducer left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
 						if (await this.commitAll(job, "test: reproduce the reported bug (crew)")) head = await this.actions.head(job.repo);
@@ -151,11 +174,15 @@ export class Crew {
 						break;
 					}
 					case "working": {
-						const feedback = job.round > 1 ? this.lastOutput(job, "reviewer", job.round - 1) : undefined;
-						const step = await this.step(job, "worker", cfg, workerPrompt(job, this.lastOutput(job, "planner") ?? "", feedback));
+						const feedback = job.round > 1 ? lastOutput(job, "reviewer", job.round - 1) : undefined;
+						const step = await this.step(job, "worker", cfg, workerPrompt(job, lastOutput(job, "planner") ?? "", feedback));
 						let head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
-						if (job.ci && (await this.commitAll(job, `fix: make the reproduction test pass (crew round ${job.round})`))) head = await this.actions.head(job.repo);
+						// Sandbox: .git is read-only in the container, so crew commits on the host (no repo hooks), as in CI.
+						const nested = job.sandboxCfg ? nestedGitDirs(job.repo) : [];
+						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`);
+						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : `fix: worker round ${job.round} (crew)`;
+						if ((job.ci || job.sandboxCfg) && (await this.commitAll(job, message))) head = await this.actions.head(job.repo);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						if (!advanced) return this.stop(job, "needs_human", `worker made no new commits in round ${job.round}`);
 						step.headAfter = head.sha;
@@ -166,11 +193,11 @@ export class Crew {
 					case "reviewing": {
 						const head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `expected branch ${job.branch} checked out for review, found ${head.branch}`);
-						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job, this.lastOutput(job, "planner") ?? ""));
+						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job, lastOutput(job, "planner") ?? ""));
 						job.reviewedSha = head.sha;
 						const verdict = parseVerdict(step.output ?? "");
 						job.verdict = verdict;
-						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, this.ciProposal(job, []), "reviewer: needs human (Tier 2)");
+						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, ciProposal(job, []), "reviewer: needs human (Tier 2)");
 						if (job.ci && verdict === "APPROVE") {
 							const stop = await this.ciChecks(job, job.ci, head.sha);
 							if (stop) return stop;
@@ -221,7 +248,7 @@ export class Crew {
 		job.pushedSha = reviewed;
 		this.store.save(job);
 		if (!job.prUrl) {
-			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, this.prTitle(job), this.prBody(job)));
+			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, prTitle(job), prBody(job)));
 			this.store.save(job);
 		}
 	}
@@ -242,19 +269,16 @@ export class Crew {
 		if (!this.actions.handoff) throw new Error("these actions cannot write a hand-off");
 		const headSha = await this.reviewedHead(job);
 		await this.actions.handoff(job.repo, dir, {
-			jobId: job.id, branch: job.branch, baseSha: ci.baseSha!, headSha, title: this.prTitle(job), body: this.prBody(job),
+			jobId: job.id, branch: job.branch, baseSha: ci.baseSha!, headSha, title: prTitle(job), body: prBody(job),
 			...(ci.issue ? { closes: ci.issue } : {}),
 		});
-	}
-
-	private prTitle(job: Job): string {
-		return `crew: ${job.ci ? job.task.split("\n")[0].slice(0, 70) : job.task.slice(0, 60)}`;
 	}
 
 	/** Runs one role step, or continues it if the logbook shows it was cut off. */
 	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
 		const existing = job.steps.find((s) => s.role === role && s.round === job.round);
 		if (existing?.status === "done") return existing;
+		await prepareSandbox(job, cfg, this.docker);
 		const resume = existing?.status === "running";
 		const step: Step = existing ?? {
 			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, model: cfg.models[role],
@@ -270,6 +294,7 @@ export class Crew {
 			role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[role],
 			prompt: resume ? RESUME_PROMPT : prompt, cwd: job.repo, resume,
 			...(job.ci?.allowedCommands ? { allowedCommands: job.ci.allowedCommands } : {}),
+			...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo) } } : {}),
 		});
 		step.status = "done";
 		step.output = result.text;
@@ -282,14 +307,10 @@ export class Crew {
 		return step;
 	}
 
-	/** CI: the permission gate blocks git add/commit for agents, so crew commits what a step left (true if it committed). */
+	/** CI and sandbox jobs: agents cannot commit, so crew commits what a step left (true if it committed). */
 	private async commitAll(job: Job, message: string): Promise<boolean> {
 		if (!this.actions.commitAll) throw new Error("these actions cannot commit");
 		return this.actions.commitAll(job.repo, message);
-	}
-
-	private lastOutput(job: Job, role: Role, round?: number): string | undefined {
-		return job.steps.filter((s) => s.role === role && s.status === "done" && (round === undefined || s.round === round)).at(-1)?.output;
 	}
 
 	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */
@@ -308,7 +329,7 @@ export class Crew {
 	private async ciChecks(job: Job, ci: CiState, sha: string): Promise<Job | undefined> {
 		ci.changed = await this.actions.changedFiles(job.repo, ci.baseSha!, sha);
 		const tier2 = tier2Hits(ci.changed, ci.tier2Globs);
-		if (tier2.length) return this.propose(job, ci, this.ciProposal(job, tier2), `change touches Tier 2: ${tier2.join(", ")}`);
+		if (tier2.length) return this.propose(job, ci, ciProposal(job, tier2), `change touches Tier 2: ${tier2.join(", ")}`);
 		const loose = await this.actions.uncommitted(job.repo);
 		if (loose.length) return this.stop(job, "needs_human", `uncommitted changes after the fix: ${loose.join(", ")}`);
 		if (!this.actions.diff) throw new Error("these actions cannot diff");
@@ -327,86 +348,5 @@ export class Crew {
 	private propose(job: Job, ci: CiState, proposal: string, note: string): Job {
 		ci.proposal = proposal;
 		return this.stop(job, "proposal", note);
-	}
-
-	/** Plan, the Tier 2 files the change touched (never pushed), and the review. */
-	private ciProposal(job: Job, tier2: string[]): string {
-		return [
-			ciPlan(this.lastOutput(job, "planner") ?? ""),
-			...(tier2.length ? ["", `Tier 2 files the change touched (not pushed): ${tier2.join(", ")}`] : []),
-			"",
-			"Review:",
-			this.lastOutput(job, "reviewer") ?? "",
-		].join("\n");
-	}
-
-	private prBody(job: Job): string {
-		if (job.ci) return this.ciPrBody(job, job.ci);
-		return [
-			`Crew job \`${job.id}\`: ${job.task}`,
-			"",
-			...(job.issue !== undefined ? [`Closes #${job.issue}`, ""] : []),
-			`Review rounds: ${job.round}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
-			...(job.note ? [`Note: ${job.note}`] : []),
-			"",
-			"<details><summary>Plan</summary>",
-			"",
-			this.lastOutput(job, "planner") ?? "",
-			"",
-			"</details>",
-		].join("\n");
-	}
-
-	/**
-	 * The draft PR a person reviews: the reviewer's plain summary (model text, sanitized), the evidence crew
-	 * measured itself, a checklist for the human reviewer, then the plan and review collapsed.
-	 * The issue body is never copied here: `Closes` links it.
-	 */
-	private ciPrBody(job: Job, ci: CiState): string {
-		const { review, summary } = splitPrSummary(this.lastOutput(job, "reviewer") ?? "");
-		const model = (role: Role) => job.steps.findLast((s) => s.role === role)?.model ?? "unknown model";
-		const sha = (s?: string) => `\`${s?.slice(0, 7) ?? "?"}\``;
-		const files = (ci.changed ?? []).map((f) => `\`${f.replace(/`/g, "")}\``).join(", ");
-		const collapsed = (title: string, text: string) => ["", `<details><summary>${title}</summary>`, "", safeMarkdown(text, 6000), "", "</details>"];
-		return [
-			...(ci.issue ? [`Closes ${ci.issue}`, ""] : []),
-			"Draft from the fix team. A person reviews and merges it; nothing merges on its own.",
-			"",
-			"## Summary",
-			"",
-			summary ? safeMarkdown(summary, 3000) : "_The reviewer wrote no summary: see the plan and review below._",
-			"",
-			"## Test in staging",
-			"",
-			"Each scenario has an automated test (`scenario-<n>`) that crew ran: all passed on the reviewed commit. Repeat them in staging before you merge.",
-			"",
-			...(ci.scenarios ?? []).flatMap((s) => {
-				const cell = (t: string) => safeMarkdown(t, 400).replace(/\s*\n\s*/g, " ");
-				return [`- [ ] **S${s.n}: ${cell(s.name)}**`, `  - Steps: ${cell(s.steps)}`, `  - Data: ${cell(s.data)}`, `  - Expected: ${cell(s.expected)}`];
-			}),
-			"",
-			"## Evidence (checked by crew, not reported by a model)",
-			"",
-			`- [x] Reproduced: \`${ci.testCommand}\` exited ${ci.tests.before?.exitCode} with the new failing test (${sha(ci.reproSha)})`,
-			`- [x] Fixed: \`${ci.testCommand}\` exited ${ci.tests.after?.exitCode} on the reviewed commit (${sha(job.reviewedSha)})`,
-			"- [x] The fix kept every line of the reproduction test (it may add tests, never change, skip or remove them)",
-			`- [x] Every scenario has its test (${(ci.scenarios ?? []).map((s) => `\`scenario-${s.n}\``).join(", ")}), none skipped, focused or todo`,
-			"- [x] No Tier 2 file changed (risk-map.yml)",
-			"- [x] Nothing left uncommitted",
-			`- [x] Reviewed by ${model("reviewer")}, written by ${model("worker")}: ${job.verdict} after ${job.round} round(s)`,
-			...(files ? [`- Files changed: ${files}`] : []),
-			`- Cost: $${job.costTotal.toFixed(2)} of the $${job.costCap.toFixed(2)} cap. Crew job \`${job.id}\`.`,
-			"",
-			"## Before you merge",
-			"",
-			"- [ ] The cause in the summary matches the report in the linked issue",
-			"- [ ] The new test checks what the user saw, not only the changed line",
-			"- [ ] The change is small and touches nothing unrelated",
-			"- [ ] Every plan step is done, or skipped for a good reason (Plan check)",
-			"- [ ] Every scenario above passed in staging",
-			"- [ ] Severity 4 or 5: a second person approved",
-			...collapsed("Plan", ciPlan(this.lastOutput(job, "planner") ?? "")),
-			...collapsed("Review", review),
-		].join("\n");
 	}
 }

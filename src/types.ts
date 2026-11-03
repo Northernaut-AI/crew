@@ -68,6 +68,10 @@ export interface Job {
 	baseRepo?: string;
 	/** Set for headless CI jobs (`crew run --ci`). */
 	ci?: CiState;
+	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
+	sandbox?: string;
+	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */
+	sandboxCfg?: { image: string; network: "none" | "bridge" };
 }
 
 /** One row of the plan's scenarios table: `| S<n> | Scenario | Steps in the app | Data | Expected |`. */
@@ -135,6 +139,8 @@ export interface StepRequest {
 	timeoutMs?: number;
 	/** CI only: commands the permission gate allows without Jev (passed to Pi as CREW_ALLOWED_COMMANDS). */
 	allowedCommands?: string[];
+	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */
+	sandbox?: { name: string; root: string };
 }
 
 export interface StepResult {

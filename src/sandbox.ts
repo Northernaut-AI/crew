@@ -1,0 +1,198 @@
+import { spawn } from "node:child_process";
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, posix, resolve, win32 } from "node:path";
+import { run } from "./actions.ts";
+import { SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig } from "./config.ts";
+import type { Job } from "./types.ts";
+
+/**
+ * Per-job Docker sandbox for local steps (`.crew.json` `sandbox`, off when absent).
+ * Pi stays on the host; the northernaut-pi sandbox-bash extension runs Pi's `bash` tool in this
+ * container (`docker exec`) when the step env has CREW_SANDBOX (container) and CREW_SANDBOX_ROOT
+ * (host folder mounted at /work). One container per job (or per improve trial worktree), started
+ * before a step, removed whenever the job stops (also while it waits for a human). `--ci` jobs ignore it:
+ * fix-runner already isolates them. `.git` is read-only in the container, so a command cannot plant a hook or
+ * config that a later host `git` command runs; crew commits the agents' changes on the host instead.
+ */
+export interface DockerCli {
+	run(args: string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+}
+
+/** The real `docker`: an args array, no shell, hidden window on Windows. */
+export const dockerCli: DockerCli = {
+	run: (args) =>
+		new Promise((resolve) => {
+			// `info` answers at once or the daemon is down; `run` may pull the image first.
+			const child = spawn("docker", args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: args[0] === "info" ? 30_000 : 10 * 60_000 });
+			let stdout = "";
+			let stderr = "";
+			child.stdout.on("data", (d) => (stdout = (stdout + d).slice(-4000)));
+			child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-4000)));
+			child.on("error", (e) => resolve({ code: -1, stdout, stderr: e.message }));
+			child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
+		}),
+};
+
+const lastLine = (s: string) => s.trim().split(/\r?\n/).at(-1) ?? "";
+
+/** How the job's git folder is mounted: a checkout's `.git` folder, or a worktree's shared git folder (crew board, improve). */
+export type GitMount = { kind: "dir" } | { kind: "worktree"; commonDir: string; worktreeName: string };
+
+/** Docker's -v splits on ':' (past a drive letter), so a path with one would mount something else. */
+function assertMountPath(p: string): void {
+	if (!SAFE_PATH.test(p) || !/^([A-Za-z]:)?[^:]*$/.test(p) || p.startsWith("-")) throw new Error(`unsafe sandbox folder: ${p}`);
+}
+
+/**
+ * `docker run` arguments for a job container: no network (unless `bridge`), no capabilities, the folder at /work.
+ * `git`: `.git` read-only (and for a worktree, the shared git folder read-only at /repo.git). safe.directory is
+ * always `*`, because the container user is not the folder's owner on every host.
+ * `user` (POSIX hosts): run as the host user, so files the commands write belong to you and a folder only you
+ * may write stays writable without root's capabilities.
+ */
+export function sandboxRunArgs(name: string, root: string, cfg: { image: string; network: string }, git?: GitMount, user?: string): string[] {
+	if (!SAFE_ARG.test(name) || name.startsWith("-")) throw new Error(`unsafe sandbox container name: ${name}`);
+	assertMountPath(root);
+	const dotGit = (/^[A-Za-z]:[\\/]/.test(root) ? win32 : posix).join(root, ".git");
+	const gitArgs: string[] = [];
+	if (git) gitArgs.push("-v", `${dotGit}:/work/.git:ro`); // a worktree's .git file too: rewritten, it could point host git at a planted folder
+	if (git?.kind === "worktree") {
+		assertMountPath(git.commonDir);
+		if (!/^[A-Za-z0-9._-]+$/.test(git.worktreeName) || /^\.+$/.test(git.worktreeName)) throw new Error(`unsafe worktree name: ${git.worktreeName}`);
+		gitArgs.push("-v", `${git.commonDir}:/repo.git:ro`, "-e", `GIT_DIR=/repo.git/worktrees/${git.worktreeName}`, "-e", "GIT_WORK_TREE=/work");
+	}
+	return [
+		"run", "-d", "--rm", "--name", name, "--network", cfg.network, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		...(user ? ["--user", user, "-e", "HOME=/tmp"] : []),
+		"-e", "GIT_CONFIG_COUNT=1", "-e", "GIT_CONFIG_KEY_0=safe.directory", "-e", "GIT_CONFIG_VALUE_0=*",
+		"-v", `${root}:/work`, ...gitArgs, "-w", "/work", cfg.image, "sleep", "infinity",
+	];
+}
+
+/**
+ * `root`'s git: a `.git` folder or a worktree (`.git` file). Anything else is refused: without `.git` at /work the
+ * container could `git init /work` and plant a config (a filter driver) that host git runs at crew's `git add -A`.
+ * So the job folder must be the repository's top folder, never a subfolder of a repo.
+ */
+export async function gitMount(root: string): Promise<GitMount> {
+	let st;
+	try {
+		st = statSync(join(root, ".git"));
+	} catch {
+		throw new Error(`sandbox needs the repository's top folder (${root} has no .git)`);
+	}
+	if (st.isDirectory()) return { kind: "dir" };
+	const [commonDir, gitDir] = (await run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"], root)).split(/\r?\n/);
+	// resolve(): git prints C:/... on Windows, join gives C:\...
+	if (!commonDir || !gitDir || resolve(dirname(gitDir)) !== resolve(commonDir, "worktrees")) throw new Error(`${root}: .git is a file but not a git worktree (${gitDir})`);
+	return { kind: "worktree", commonDir: resolve(commonDir), worktreeName: basename(gitDir) };
+}
+
+/** A name git opens as `.git`: case-insensitive filesystems (Windows, macOS), Windows' trailing dots and spaces, 8.3 short names (northernaut-pi gate rule). */
+export const isGitDirName = (name: string): boolean => /^(\.git[. ]*|git~\d+)$/i.test(name);
+
+/**
+ * Every `.git` (folder or file, any spelling git opens as one) below `root`, not the root's own; links are not followed. The read-only mount covers
+ * only the top-level `.git`: a repo bash creates below /work can hold a `core.fsmonitor` that host git runs once
+ * crew's `git add -A` tracks it as a gitlink.
+ */
+export function nestedGitDirs(root: string, rel = ""): string[] {
+	const found: string[] = [];
+	let entries;
+	try {
+		entries = readdirSync(join(root, rel), { withFileTypes: true });
+	} catch (e) {
+		if (!rel && (e as NodeJS.ErrnoException).code === "ENOENT") return []; // no checkout: nothing to commit either
+		throw e; // any other read error stops the job: never commit what was not checked
+	}
+	for (const e of entries) {
+		const path = join(rel, e.name);
+		if (isGitDirName(e.name)) {
+			if (rel) found.push(path);
+		} else if (e.isDirectory()) found.push(...nestedGitDirs(root, path));
+	}
+	return found;
+}
+
+/** `uid:gid` on POSIX hosts (with no capabilities, root in the container cannot write a folder it does not own). */
+export function hostUser(): string | undefined {
+	return process.platform !== "win32" && process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;
+}
+
+export async function assertDocker(docker: DockerCli = dockerCli): Promise<void> {
+	const info = await docker.run(["info"]);
+	if (info.code !== 0) throw new Error(`sandbox is configured but Docker is not available: ${lastLine(info.stderr) || `docker info exited ${info.code}`}`);
+}
+
+/**
+ * The host folder mounted at /work and passed as CREW_SANDBOX_ROOT: Pi's cwd, which sandbox-bash maps under the root
+ * without resolving links. Off Windows that cwd is the kernel-resolved path, so links are resolved here too; on
+ * Windows a child's cwd stays as given (junctions are not resolved), so the path is used as given.
+ */
+export function sandboxRoot(repo: string, platform: NodeJS.Platform = process.platform): string {
+	if (platform === "win32") return repo;
+	try {
+		return realpathSync(repo);
+	} catch {
+		return repo; // missing folder: the step fails on its own
+	}
+}
+
+/** Starts `crew-<id>` with `repo` at /work, reuses it if it is running, replaces it if it is stopped. Returns its name. */
+export async function ensureSandbox(job: Pick<Job, "id" | "repo">, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<string> {
+	const name = `crew-${job.id}`;
+	const root = sandboxRoot(job.repo);
+	const args = sandboxRunArgs(name, root, cfg, await gitMount(root), hostUser());
+	await assertDocker(docker);
+	const state = await docker.run(["inspect", "-f", "{{.State.Running}}", name]);
+	if (state.code === 0 && state.stdout.trim() === "true") return name;
+	if (state.code === 0) await removeSandbox(name, docker);
+	let started = await docker.run(args);
+	if (started.code !== 0 && /already in use/i.test(started.stderr)) {
+		// A container of that name appeared since inspect (or was still being removed): replace it, once.
+		await removeSandbox(name, docker);
+		started = await docker.run(args);
+	}
+	if (started.code !== 0) throw new Error(`could not start sandbox container ${name}: ${lastLine(started.stderr) || `docker run exited ${started.code}`}`);
+	return name;
+}
+
+/** Removes the container and anything still running in it (a timed-out `docker exec` leaves its command running). */
+export async function removeSandbox(name: string, docker: DockerCli = dockerCli): Promise<void> {
+	const r = await docker.run(["rm", "-f", name]);
+	if (r.code !== 0 && !/no such container|removal of container .* is already in progress/i.test(r.stderr)) throw new Error(`could not remove sandbox container ${name}: ${lastLine(r.stderr)}`);
+}
+
+/**
+ * Removes the job's container whenever the job stops, also while it waits for a human: a command a step left
+ * running in the background must not change the checkout under review. The next step starts a new one.
+ * A removal error goes in the note (the container name stays, so the next stop tries again); it never hides the result.
+ */
+export async function releaseSandbox(job: Job, docker: DockerCli = dockerCli): Promise<void> {
+	if (!job.sandbox) return;
+	try {
+		await removeSandbox(job.sandbox, docker);
+		delete job.sandbox;
+	} catch (e) {
+		job.note = `${job.note ? `${job.note}; ` : ""}${e instanceof Error ? e.message : e}`;
+	}
+}
+
+/**
+ * Before each local step: the job's container is running, or the step does not start. Sets `job.sandbox`.
+ * The sandbox settings are copied to the job at its first step and never read from `.crew.json` again:
+ * the worker can edit that file, and must not turn the sandbox off or give a later container a network or image.
+ */
+export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCli = dockerCli): Promise<void> {
+	if (job.ci) return;
+	if (!job.sandboxCfg) {
+		if (!cfg.sandbox) return;
+		job.sandboxCfg = { image: cfg.sandbox.image, network: cfg.sandbox.network };
+	}
+	job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
+}
+
+/** An improve trial's container: one per trial worktree, named after its folder. */
+export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<{ name: string; root: string }> {
+	return { name: await ensureSandbox({ id: basename(cwd), repo: cwd }, cfg, docker), root: sandboxRoot(cwd) };
+}

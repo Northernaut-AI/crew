@@ -1,12 +1,17 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadConfig, type CrewConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
+import { assertDocker, dockerCli, nestedGitDirs, removeSandbox, trialSandbox, type DockerCli } from "../sandbox.ts";
 import { newJobId, type Store } from "../store.ts";
 import type { Engine, Job } from "../types.ts";
 import { coachPrompt, editKind, parseCoach } from "./coach.ts";
+import { isFinished, judgePrompt, knownBad, knownGood, listSkillFiles, totalCost } from "./jobs.ts";
 import { countMusts, judgeReviewerArm, judgeWorkerArm } from "./score.ts";
 import type { Arm, Check, Edit, EditKind, ImproveRun, ReplayResult, ReviewSample, Sample, TrialEnv } from "./types.ts";
+
+// Moved out to keep this file short; re-exported so imports from "./index.ts" keep working.
+export { isFinished, knownBad, knownGood, totalCost } from "./jobs.ts";
 
 /**
  * crew improve: learn from a finished job, with the noise designed out.
@@ -52,13 +57,17 @@ export class Improver {
 	private readonly configFor: (repo: string) => CrewConfig;
 	private readonly dir: string;
 	private readonly samples: number;
+	private readonly docker: DockerCli;
+	/** Sandbox container of the current step (one per trial worktree); removed after each step and when the run ends. */
+	private readonly containers = new Set<string>();
 
-	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string) => CrewConfig = loadConfig, samples = SAMPLES) {
+	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string) => CrewConfig = loadConfig, samples = SAMPLES, docker: DockerCli = dockerCli) {
 		this.store = store;
 		this.engine = engine;
 		this.env = env;
 		this.configFor = configFor;
 		this.samples = samples;
+		this.docker = docker;
 		this.dir = join(store.dir, "..", "improve");
 		mkdirSync(this.dir, { recursive: true });
 	}
@@ -79,6 +88,7 @@ export class Improver {
 		};
 		this.save(run);
 		try {
+			if (cfg.sandbox) await assertDocker(this.docker);
 			const coach = await this.engine.runStep({
 				role: "coach", sessionId: `${run.id}-coach`, model: cfg.models.coach, tools: cfg.tools.coach,
 				prompt: coachPrompt(job, listSkillFiles(piRepo)), cwd: piRepo, resume: false,
@@ -125,6 +135,12 @@ export class Improver {
 		} catch (err) {
 			if (err instanceof BudgetExceeded) return this.finish(run, "over_budget", err.message);
 			return this.finish(run, "failed", err instanceof Error ? err.message : String(err));
+		} finally {
+			// Normally empty already (removed after each step); the run's result stands either way, the error is noted.
+			await this.removeContainers().catch((e) => {
+				run.note = `${run.note ? `${run.note}; ` : ""}${e instanceof Error ? e.message : e}`;
+				this.save(run);
+			});
 		}
 	}
 
@@ -154,7 +170,7 @@ export class Improver {
 			const branch = `improve-trial/${name}`;
 			const cwd = await this.env.worktree(job.repo, baseSha, branch, name);
 			const skillsDir = await this.env.skillsCopy(ctx.run.piRepo, name, edit);
-			const trialJob: Job = { ...job, repo: cwd, branch, round: 1 };
+			const trialJob: Job = { ...job, repo: cwd, branch, round: 1, sandboxCfg: ctx.cfg.sandbox };
 			const read = ctx.mustRead.length ? `Before you start, read these skill files and follow them: ${ctx.mustRead.map((f) => join(dirname(skillsDir), f)).join(", ")}\n\n` : "";
 			let trialPlan = plan;
 			if (kind === "planner") {
@@ -165,6 +181,9 @@ export class Improver {
 			const before = await this.env.headOf(cwd);
 			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan)}`, cwd, skillsDir);
 			s.cost += w.cost;
+			// Sandbox: .git is read-only in the container, so the worker leaves its changes and improve commits them.
+			if (ctx.cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("worker created a git repository inside the trial (not scored, not committed)");
+			if (ctx.cfg.sandbox) await this.env.commitAll(cwd, "fix: improve trial worker (crew)");
 			if ((await this.env.branchOf(cwd)) !== branch) throw new Error("worker left its trial branch (not scored)");
 			if ((await this.env.headOf(cwd)) === before) throw new Error("worker made no commits (not scored)");
 			for (const c of checks) if (await this.env.runCheck(cwd, c)) s.checksPassed++;
@@ -265,12 +284,17 @@ export class Improver {
 
 	private async step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string) {
 		if (ctx.run.costTotal + STEP_RESERVE_USD > ctx.run.costCap) throw new BudgetExceeded(ctx.run);
+		const sandbox = ctx.cfg.sandbox ? await trialSandbox(cwd, ctx.cfg.sandbox, this.docker) : undefined;
+		if (sandbox) this.containers.add(sandbox.name);
 		try {
-			return await this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS });
+			return await this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS, ...(sandbox ? { sandbox } : {}) });
 		} catch (err) {
 			ctx.run.failedStepCost += FAILED_STEP_ESTIMATE_USD;
 			ctx.run.costTotal = totalCost(ctx.run);
 			throw err;
+		} finally {
+			// A fresh container per step: the judge never runs where the worker may have left a background command.
+			await this.removeContainers();
 		}
 	}
 
@@ -284,9 +308,16 @@ export class Improver {
 	 * every real repo must be exactly as it was: otherwise the whole run stops.
 	 */
 	private async verify(ctx: Ctx): Promise<void> {
+		await this.removeContainers();
 		for (const [repo, before] of ctx.realRepos) {
 			if ((await this.env.fingerprint(repo)) !== before) throw new RealRepoTouched(repo);
 		}
+	}
+
+	/** A timed-out trial may leave a command running in its container: removing the container stops it. */
+	private async removeContainers(): Promise<void> {
+		for (const name of this.containers) await removeSandbox(name, this.docker);
+		this.containers.clear();
 	}
 
 	private budgetNote(run: ImproveRun): string {
@@ -331,43 +362,4 @@ export class RealRepoTouched extends Error {
 	constructor(repo: string) {
 		super(`a trial changed the real repo ${repo}; run stopped`);
 	}
-}
-
-/** Finished and approved by the final review: the only jobs improve learns from or replays. */
-export function isFinished(job: Job): boolean {
-	return (job.status === "done" || job.status === "awaiting_push_approval") && job.verdict === "APPROVE";
-}
-
-/** Commit after the first worker round that the reviewer rejected (a commit with real problems). */
-export function knownBad(job: Job): string | undefined {
-	return job.steps.find((s) => s.role === "worker" && s.headAfter && job.steps.some((r) => r.role === "reviewer" && r.round === s.round && parseVerdict(r.output ?? "") === "REQUEST CHANGES"))?.headAfter;
-}
-
-/** The commit the final review approved. */
-export function knownGood(job: Job): string | undefined {
-	return job.verdict === "APPROVE" ? job.reviewedSha : undefined;
-}
-
-function judgePrompt(task: string, baseSha: string): string {
-	return [
-		"You are the JUDGE for an improve trial. You did not write this change. Your skills are fixed for every trial.",
-		`Use the reviewer skill. Review git diff ${baseSha}..HEAD in this folder. Do not edit files. You may rerun tests.`,
-		`Task it should satisfy: ${task}`,
-		"Your report MUST contain exactly one line starting with 'Verdict:' followed by APPROVE, REQUEST CHANGES or NEEDS HUMAN.",
-	].join("\n");
-}
-
-function listSkillFiles(piRepo: string): string[] {
-	const root = join(piRepo, "skills");
-	if (!existsSync(root)) return [];
-	return readdirSync(root, { withFileTypes: true })
-		.filter((d) => d.isDirectory() && existsSync(join(root, d.name, "SKILL.md")))
-		.map((d) => `skills/${d.name}/SKILL.md`);
-}
-
-/** Everything spent: coach + every trial run + every replay run. */
-export function totalCost(run: ImproveRun): number {
-	const arms = run.arms.reduce((a, arm) => a + arm.samples.reduce((x, s) => x + s.cost, 0) + arm.reviews.reduce((x, r) => x + r.cost, 0), 0);
-	const replay = run.replay.reduce((a, r) => a + r.cost, 0);
-	return Math.round((run.coachCost + run.failedStepCost + arms + replay) * 10_000) / 10_000;
 }
