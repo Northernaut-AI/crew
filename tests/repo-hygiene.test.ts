@@ -19,8 +19,11 @@ describe("repo hygiene", () => {
 		assert.doesNotMatch(readme, /C:[\\/]Users|\/c\/Users/i);
 	});
 
-	test("README states the tested Pi version", () => {
-		assert.ok(read("README.md").includes("Pi 1.4.0"));
+	test("README states the Pi version CI tests", () => {
+		const ci = read(".github/workflows/ci.yml").match(/pi-coding-agent@(\d+\.\d+\.\d+)/)?.[1];
+		assert.ok(ci, "CI installs an exact pi-coding-agent version");
+		assert.ok(read("README.md").includes(`Pi ${ci}`), `README says Pi ${ci}`);
+		assert.equal(read(".github/workflows/release.yml").match(/pi-coding-agent@(\d+\.\d+\.\d+)/)?.[1], ci, "Release tests the same Pi as CI");
 	});
 
 	test("CODEOWNERS names both approvers", () => {

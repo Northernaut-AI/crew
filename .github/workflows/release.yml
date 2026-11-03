@@ -23,8 +23,8 @@ jobs:
           fi
       - name: Install crew's pinned packages (DurableEngine)
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install Pi 1.4.0 for the end-to-end tests
-        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" @earendil-works/pi-coding-agent@1.4.0
+      - name: Install Pi 1.5.0 for the end-to-end tests
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" @earendil-works/pi-coding-agent@1.5.0
       - run: npm test
         env:
           CREW_E2E_PI: ${{ runner.temp }}/pi/node_modules/.bin/pi
