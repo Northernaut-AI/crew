@@ -5,7 +5,7 @@ Each step runs Pi (your logins, skills, house rules, permission gate). Every ste
 logbook, so a job survives a crash or restart and continues where it stopped.
 
 ## Requirements
-- Node.js 24 (`.node-version`; minimum 22.19), Pi 1.4.0 (tested; `~1.4.0`), Git Bash
+- Node.js 24 (`.node-version`; minimum 22.19), Pi 1.5.0 (tested; `~1.5.0`), Git Bash
 - Ubuntu (WSL) with Sphinx for checked pushes (`git spush`)
 - The shared Pi package `northernaut-pi` installed
 
@@ -270,6 +270,6 @@ Every morning `.github/workflows/upstream-watch.yml` checks npm for a newer `pi-
 2. Merge that to `main`.
 3. Tag the merge commit `vx.y.z` and push the tag through Sphinx (`git spush origin vx.y.z`).
 
-The Release workflow (`.github/workflows/release.yml`) fails unless the tag equals `v` plus the `package.json` version. It then runs `npm test` with Pi 1.4.0 installed (same as CI) and creates a GitHub release from the CHANGELOG section. A missing, empty or undated section stops the release.
+The Release workflow (`.github/workflows/release.yml`) fails unless the tag equals `v` plus the `package.json` version. It then runs `npm test` with Pi 1.5.0 installed (same as CI) and creates a GitHub release from the CHANGELOG section. A missing, empty or undated section stops the release.
 
 To roll back, reinstall the previous tag: `git checkout vX.Y.Z`. Telloop's fix-runner checks crew out by ref, so point it at that tag.
