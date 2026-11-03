@@ -1,7 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.4.0] - 2026-11-02
 ### Fixed
+- Sandbox on Windows: a folder with an 8.3 short name (`C:\Users\FURKAN~1\...`, what `os.tmpdir()` returns when the user name has a space) was refused as an unsafe sandbox folder, so every sandboxed `crew improve` trial failed. `~` is now allowed in folder paths.
 - Sandbox: a job in a subfolder of a repo (no `.git` at its folder, such as a monorepo package) got no read-only `.git`, so a command could `git init /work` and plant a filter driver that crew's host `git add -A` ran. Such a job now fails before any step: `sandbox needs the repository's top folder`.
 - Sandbox: `.git` was writable in the container, so a command could plant a hook or config (`core.hooksPath`, `core.fsmonitor`) that the next host `git` command ran. `.git` is now mounted read-only (a worktree's shared git folder read-only at `/repo.git`, with `GIT_DIR` and `GIT_WORK_TREE`), `safe.directory=*` is set in the container, and crew commits each worker round on the host with hooks off (`fix: worker round <N> (crew)`), as `--ci` does; sandbox workers are told not to commit. Improve commits sandboxed worker trials the same way. A round that leaves a git repository below the checkout (its config could run a command on the host once tracked) is not committed and stops as `needs_human` (an improve trial is not scored); the scan also catches spellings Windows and macOS open as `.git` (`.GIT`, `.git.`, `GIT~1`). All of crew's own git calls, and `gh`'s (through `GIT_CONFIG_*`, added after any already set), now run with `core.fsmonitor=false`, so a repo's fsmonitor command never runs from crew; this also turns off the Watchman or builtin fsmonitor speed-up for crew's own git calls.
 - Sandbox: the container is removed every time a job stops, also while it waits for approval, so a background command cannot change the checkout under review; the next step starts a new one. Improve gives each trial step a fresh container (the judge never shares the worker's). The container is also removed when `.crew.json` turns invalid mid-job.
