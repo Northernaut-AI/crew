@@ -3,7 +3,8 @@ import {
 	TEST_FILE, tier2Globs, tier2Hits,
 } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
-import { ciProposal, lastOutput, prBody, prTitle } from "./flow-steps.ts";
+import { checkedPrBase, ciProposal, lastOutput, prBody, prTitle, raiseCostCap } from "./flow-steps.ts";
+import { addFindings, fileFindings, NOT_FILED, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, sandboxRoot, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
@@ -17,11 +18,12 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  *     -> awaiting_push_approval -(approve)-> pushing -> done
  *   needs_human -(approve, after the human fixed it)-> reviewing   (never straight to push)
  *   any point: over_budget | failed | cancelled
+ *   over_budget -(resume with a higher cap from a human)-> where it stopped. A push is never stopped: it costs no model money.
  *
  * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
  * awaiting_push_approval, and only a human `approve` from there pushes.
  *
- * CI jobs (`ci` set) never wait for a human:
+ * CI jobs (`ci` set) never wait for a human, unless `ci.confirmPr` asks them to (-> awaiting_push_approval before pushing):
  *   planning -> reproducing -> working <-> reviewing -> pushing (draft PR) -> done
  *   Tier 2 (planned or made) -> proposal; no failing test before or no pass after -> needs_human.
  *   With `ci.handoff`, pushing writes a bundle + handoff.json instead (-> ready); `crew publish` pushes later.
@@ -31,6 +33,9 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  * Local jobs with `.crew.json` `sandbox`: each step's bash runs in the job's container (src/sandbox.ts), started
  * before a step and removed whenever the job stops, also while it waits for a human. `.git` is read-only there,
  * so crew commits each worker round on the host, as in CI.
+ *
+ * Steps report bugs and ideas outside their task in a `crew-issues` block; crew files them once the push is
+ * done (unless `noIssues`), or on request at any status but a running one (`fileIssues`).
  */
 export class Crew {
 	private readonly store: Store;
@@ -53,18 +58,19 @@ export class Crew {
 	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; ci?: { issue?: string; handoff?: string; costCap?: number } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; noIssues?: boolean; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean } } = {}): Promise<Job> {
 		const cfg = this.configFor(repo);
 		const id = newJobId();
 		const now = new Date().toISOString();
 		const testCommand = opts.ci ? resolveTestCommand(repo) : undefined;
 		const job: Job = {
 			id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
-			steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : cfg.costCapUsd, createdAt: now, updatedAt: now,
+			steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
+			...(opts.noIssues ? { noIssues: true } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
-			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
+			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 		};
 		this.store.save(job);
 		if (opts.worktree) {
@@ -76,17 +82,25 @@ export class Crew {
 			}
 			this.store.save(job);
 		} else {
-			await this.actions.prepareBranch(repo, job.branch);
+			try {
+				await this.actions.prepareBranch(repo, job.branch);
+			} catch (err) {
+				// Cancelled, not left in planning, where a resume would plan on whatever is checked out. The caller still gets the error.
+				this.stop(job, "cancelled", `branch setup failed: ${err instanceof Error ? err.message : err}`);
+				throw err;
+			}
 		}
 		if (job.ci) {
+			// Saved: an approval or resume in a later process has no other way to know the PR's base.
+			if (this.actions.base) job.prBase = this.actions.base;
 			job.ci.baseSha = (await this.actions.head(job.repo)).sha;
 			if (!job.ci.testCommand) return this.stop(job, "needs_human", "no test command: set commands.test in product-pack.yml or a \"test\" script in package.json");
 		}
 		return this.advance(job);
 	}
 
-	/** Human approval: of the plan, of pushing a reviewed branch, or of a human fix (re-review). */
-	async approve(id: string): Promise<Job> {
+	/** Human approval: of the plan, of pushing a reviewed branch (with its PR into `base`), or of a human fix (re-review). */
+	async approve(id: string, base?: string): Promise<Job> {
 		const job = this.store.load(id);
 		const next: Partial<Record<Job["status"], Job["status"]>> = {
 			awaiting_plan_approval: "working",
@@ -95,6 +109,7 @@ export class Crew {
 		};
 		const to = next[job.status];
 		if (!to) throw new Error(`Job ${id} is ${job.status}; nothing to approve`);
+		if (base !== undefined) job.prBase = await checkedPrBase(job, base, this.actions);
 		if (job.status === "needs_human") {
 			// The human fixed something by hand: review that state again in a fresh round.
 			job.round += 1;
@@ -111,9 +126,26 @@ export class Crew {
 		return this.settle(this.stop(job, "cancelled", note));
 	}
 
-	/** Continue a job after a crash or restart, from the last saved point. */
-	async resume(id: string): Promise<Job> {
+	/** Files what the steps reported, at any status but a running one: another process would be saving this job too. */
+	async fileIssues(id: string): Promise<Job> {
 		const job = this.store.load(id);
+		if (["planning", "reproducing", "working", "reviewing", "pushing"].includes(job.status)) throw new Error(`Job ${id} is ${job.status}; file its issues when it stops`);
+		const note = await fileFindings(this.actions, job, () => this.store.save(job));
+		if (note || job.note?.startsWith(NOT_FILED)) job.note = note;
+		this.store.save(job);
+		return job;
+	}
+
+	/**
+	 * Continue a job after a crash or restart, from the last saved point.
+	 * `costCap`: a human's higher cap for an over-budget job. Never re-read from .crew.json here: the worker can write that file.
+	 */
+	async resume(id: string, costCap?: number): Promise<Job> {
+		const job = this.store.load(id);
+		if (costCap !== undefined) {
+			raiseCostCap(job, costCap);
+			this.store.save(job);
+		}
 		if (job.status === "failed" && job.resumeFrom) job.status = job.resumeFrom;
 		return this.advance(job);
 	}
@@ -141,9 +173,18 @@ export class Crew {
 		const cfg = this.configFor(job.repo);
 		try {
 			while (true) {
-				if (job.costTotal > job.costCap) return this.stop(job, "over_budget", `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}`);
+				// Not at pushing: it spends nothing, and stopping there would throw away a reviewed change.
+				if (job.status !== "pushing" && job.costTotal > job.costCap) {
+					if (job.status !== "over_budget") job.resumeFrom = job.status;
+					return this.stop(job, "over_budget", `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}`);
+				}
 				switch (job.status) {
 					case "planning": {
+						// No step yet, so setup may never have finished: a crash, or a job from before setup failures cancelled it.
+						if (!job.steps.length) {
+							const { branch } = await this.actions.head(job.repo);
+							if (branch !== job.branch) return this.stop(job, "cancelled", `branch setup never finished (on ${branch || "a detached HEAD"}); refusing to plan here`);
+						}
 						await this.step(job, "planner", cfg, plannerPrompt(job));
 						if (!job.ci) return this.stop(job, "awaiting_plan_approval");
 						const plan = lastOutput(job, "planner") ?? "";
@@ -196,12 +237,13 @@ export class Crew {
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `expected branch ${job.branch} checked out for review, found ${head.branch}`);
 						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job, lastOutput(job, "planner") ?? ""));
 						job.reviewedSha = head.sha;
-						const verdict = parseVerdict(step.output ?? "");
+						const verdict = parseVerdict(withoutFindings(step.output ?? ""));
 						job.verdict = verdict;
 						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, ciProposal(job, []), "reviewer: needs human (Tier 2)");
 						if (job.ci && verdict === "APPROVE") {
 							const stop = await this.ciChecks(job, job.ci, head.sha);
 							if (stop) return stop;
+							if (job.ci.confirmPr) return this.stop(job, "awaiting_push_approval", "every check passed; approve to push and open the draft PR");
 							job.status = "pushing";
 							this.store.save(job);
 							break;
@@ -225,7 +267,8 @@ export class Crew {
 							return this.stop(job, "ready");
 						}
 						await this.pushOnce(job);
-						return this.stop(job, "done");
+						// After the push: an issue that cannot be filed never costs a pushed, reviewed change its "done".
+						return this.stop(job, "done", job.noIssues ? undefined : await fileFindings(this.actions, job, () => this.store.save(job)));
 					}
 					default:
 						return job;
@@ -249,7 +292,7 @@ export class Crew {
 		job.pushedSha = reviewed;
 		this.store.save(job);
 		if (!job.prUrl) {
-			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, prTitle(job), prBody(job)));
+			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, prTitle(job), prBody(job), job.prBase));
 			this.store.save(job);
 		}
 	}
@@ -299,6 +342,7 @@ export class Crew {
 		});
 		step.status = "done";
 		step.output = result.text;
+		addFindings(job, result.text);
 		step.cost += result.cost;
 		if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 		if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];
@@ -311,14 +355,14 @@ export class Crew {
 	/** CI and sandbox jobs: agents cannot commit, so crew commits what a step left (true if it committed). */
 	private async commitAll(job: Job, message: string): Promise<boolean> {
 		if (!this.actions.commitAll) throw new Error("these actions cannot commit");
-		return this.actions.commitAll(job.repo, message);
+		return this.actions.commitAll(job.repo, message, job.ci?.runHooks);
 	}
 
 	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */
 	private stop(job: Job, status: Job["status"], note?: string): Job {
 		job.status = status;
 		job.note = note;
-		if (status !== "failed") delete job.resumeFrom;
+		if (status !== "failed" && status !== "over_budget") delete job.resumeFrom;
 		this.store.save(job);
 		return job;
 	}

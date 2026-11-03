@@ -31,6 +31,16 @@ export function run(cmd: string, args: string[], cwd: string, echo = false, env?
 	});
 }
 
+/** Never passed to code from the target repo (tests, hooks), which an agent may have written. Defence in depth, not a boundary. */
+const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY/i;
+
+export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+	return Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k)));
+}
+
+/** A branch name safe to pass to git and gh: no option, glob, shell character or `..`. */
+export const SAFE_BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
+
 /** `env` plus core.fsmonitor=false as one more GIT_CONFIG_* entry (kept after any already set), for tools that run git themselves. */
 export function noFsmonitorEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const n = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? "") ? Number(env.GIT_CONFIG_COUNT) : 0;
@@ -73,7 +83,7 @@ export class GitActions implements Actions {
 	}
 
 	async prepareWorktree(repo: string, branch: string): Promise<string> {
-		if (!/^[\w./-]+$/.test(branch)) throw new Error(`refusing worktree for branch ${branch}`);
+		if (!SAFE_BRANCH.test(branch)) throw new Error(`refusing worktree for branch ${branch}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
 		await run("git", ["fetch", "origin", "main"], repo);
@@ -133,13 +143,13 @@ export class GitActions implements Actions {
 		return (await run("git", ["status", "--porcelain"], repo)).split("\n").map((l) => l.trim()).filter(Boolean);
 	}
 
-	async commitAll(repo: string, message: string): Promise<boolean> {
+	async commitAll(repo: string, message: string, runHooks = false): Promise<boolean> {
 		if (!(await this.uncommitted(repo)).length) return false;
 		noHooksDir ??= mkdtempSync(join(tmpdir(), "crew-nohooks-"));
 		const { name, email } = CREW_COMMITTER;
-		const cfg = ["-c", `core.hooksPath=${noHooksDir}`, "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
-		// Identity variables beat user.name/user.email, so they are set too.
-		const env = { ...process.env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
+		const cfg = [...(runHooks ? [] : ["-c", `core.hooksPath=${noHooksDir}`]), "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
+		// Identity variables beat user.name/user.email, so they are set too. A hook is repo code a step could have edited, so it gets no tokens.
+		const env = { ...(runHooks ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
 		await run("git", [...cfg, "add", "-A"], repo, false, env);
 		await run("git", [...cfg, "commit", "-q", "-m", message], repo, false, env);
 		return true;
@@ -157,12 +167,14 @@ export class GitActions implements Actions {
 	}
 
 	async remoteSha(repo: string, branch: string): Promise<string | undefined> {
-		const line = await run("git", ["ls-remote", "--heads", "origin", branch], repo);
+		if (!SAFE_BRANCH.test(branch)) throw new Error(`refusing to look up branch ${branch}`);
+		// The full ref: a bare name also matches other/<name>.
+		const line = await run("git", ["ls-remote", "--heads", "origin", `refs/heads/${branch}`], repo);
 		return line.split(/\s+/)[0] || undefined;
 	}
 
 	async push(repo: string, branch: string, sha: string): Promise<void> {
-		if (!/^[0-9a-f]{40}$/.test(sha) || !/^[\w./-]+$/.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
+		if (!/^[0-9a-f]{40}$/.test(sha) || !SAFE_BRANCH.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
 		// The exact reviewed commit, not whatever the branch points at by the time Sphinx is answered.
 		// Shown live: Sphinx prints the questionnaire link here. Open it in a browser to answer.
 		await run("git", ["spush", "origin", `${sha}:refs/heads/${branch}`], repo, true);
@@ -174,9 +186,28 @@ export class GitActions implements Actions {
 		return url || undefined;
 	}
 
-	async createPr(repo: string, branch: string, title: string, body: string): Promise<string> {
+	async createPr(repo: string, branch: string, title: string, body: string, base = "main"): Promise<string> {
+		if (!SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into ${base}`);
 		const bodyFile = join(tmpdir(), `crew-pr-${Date.now()}.md`);
 		writeFileSync(bodyFile, body);
-		return run("gh", ["pr", "create", "--base", "main", "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo); // `=`: a title starting with "-" stays a value
+		return run("gh", ["pr", "create", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo); // `=`: a title starting with "-" stays a value
+	}
+
+	async findIssue(repo: string, title: string): Promise<string | undefined> {
+		const same = (t: string) => t.trim().toLowerCase();
+		// ponytail: whole title only, so a reworded duplicate gets filed; a person closes it.
+		const search = `${title.replace(/["\\]/g, " ")} in:title`;
+		const found = JSON.parse(await run("gh", ["issue", "list", "--state", "all", "--limit", "30", `--search=${search}`, "--json", "title,url"], repo)) as { title: string; url: string }[];
+		return found.find((i) => same(i.title) === same(title))?.url;
+	}
+
+	async createIssue(repo: string, title: string, body: string, label: string): Promise<string> {
+		const bodyFile = join(tmpdir(), `crew-issue-${process.pid}-${Date.now()}.md`);
+		writeFileSync(bodyFile, body);
+		try {
+			return await run("gh", ["issue", "create", `--title=${title}`, "--label", label, "--body-file", bodyFile], repo);
+		} finally {
+			rmSync(bodyFile, { force: true });
+		}
 	}
 }

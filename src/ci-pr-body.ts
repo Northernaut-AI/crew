@@ -1,8 +1,11 @@
-/** Hides tokens that git or gh may echo in an error (URLs with credentials, GitHub and API tokens). */
+/** Hides tokens that git, gh or a model's text may carry (URLs with credentials, GitHub and API tokens, NAME_KEY=value, Bearer values, private keys). */
 export function redact(text: string): string {
 	return text
+		.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "***")
 		.replace(/\/\/[^/\s@]+@/g, "//***@")
-		.replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})/g, "***");
+		.replace(/\b([A-Za-z][A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD))=\S+/g, "$1=***")
+		.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1***")
+		.replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[bp]-[A-Za-z0-9-]{10,})/g, "***");
 }
 
 /**

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { DEFAULTS, loadConfig, operatorModels, vendor } from "../src/config.ts";
+import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels, vendor } from "../src/config.ts";
 import { parsePiJson, PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { parseVerdict } from "../src/prompts.ts";
@@ -81,8 +81,10 @@ class FakeActions implements Actions {
 		const b = this.history.indexOf(newer);
 		return a >= 0 && b >= 0 && a <= b;
 	}
-	async remoteSha() {
-		return this.remote;
+	/** Other branches on origin (the job's own branch is `remote`). */
+	originBranches: Record<string, string> = { main: "m1", develop: "d1" };
+	async remoteSha(_repo: string, branch: string) {
+		return branch === this.branch ? this.remote : this.originBranches[branch];
 	}
 	pushedShas: string[] = [];
 	pushedFrom: string[] = [];
@@ -101,8 +103,10 @@ class FakeActions implements Actions {
 		return this.pr;
 	}
 	prBody = "";
-	async createPr(_repo: string, _branch: string, _title: string, body: string) {
+	prBase?: string;
+	async createPr(_repo: string, _branch: string, _title: string, body: string, base?: string) {
 		this.prBody = body;
+		this.prBase = base;
 		this.prsCreated++;
 		this.pr = "https://github.com/x/y/pull/1";
 		return this.pr;
@@ -129,6 +133,59 @@ describe("crew flow", () => {
 		assert.equal(job.status, "done");
 		assert.equal(actions.pushes, 1);
 		assert.equal(job.prUrl, actions.pr);
+	});
+
+	const reviewed = async () => {
+		const made = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const job = await made.crew.approve((await made.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval");
+		return { ...made, job };
+	};
+
+	test("approve with a base: the PR targets that branch", async () => {
+		const { crew, actions, job } = await reviewed();
+		const done = await crew.approve(job.id, "develop");
+		assert.equal(done.status, "done");
+		assert.equal(done.prBase, "develop");
+		assert.equal(actions.prBase, "develop");
+	});
+
+	test("approve without a base leaves the PR target to the default", async () => {
+		const { crew, actions, job } = await reviewed();
+		const done = await crew.approve(job.id);
+		assert.equal(done.status, "done");
+		assert.equal(done.prBase, undefined);
+		assert.equal(actions.prBase, undefined);
+	});
+
+	test("the chosen base survives a crash between push and PR", async () => {
+		const { crew, actions, job } = await reviewed();
+		actions.crashAfterPush = true;
+		const failed = await crew.approve(job.id, "develop");
+		assert.equal(failed.status, "failed");
+		assert.equal((await crew.resume(job.id)).status, "done");
+		assert.equal(actions.prBase, "develop");
+	});
+
+	test("a base not on origin is refused before anything moves", async () => {
+		const { crew, actions, job } = await reviewed();
+		await assert.rejects(crew.approve(job.id, "nope"), /nope.*not found on origin/);
+		assert.equal(actions.pushes, 0);
+		assert.equal(new Store(home).load(job.id).status, "awaiting_push_approval", "still waiting, so a good branch can be chosen");
+		assert.equal(new Store(home).load(job.id).prBase, undefined);
+	});
+
+	test("the job's own branch cannot be its base", async () => {
+		const { crew, actions, job } = await reviewed();
+		await assert.rejects(crew.approve(job.id, job.branch), /own branch/);
+		assert.equal(actions.pushes, 0);
+	});
+
+	test("a base only applies to the push approval, not the plan approval", async () => {
+		const { crew } = make({ planner: ["P"] });
+		const job = await crew.start("t", "/repo");
+		await assert.rejects(crew.approve(job.id, "develop"), /--base/);
+		assert.equal(new Store(home).load(job.id).status, "awaiting_plan_approval");
 	});
 
 	test("REQUEST CHANGES loops back with feedback, capped at maxReviewRounds", async () => {
@@ -305,6 +362,48 @@ describe("crew flow", () => {
 		assert.match(job.note ?? "", /no new commits/);
 	});
 
+	test("a review that crosses the cap can still be accepted: a push costs no model money", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["W"], reviewer: ["Verdict: APPROVE"] }, { ...DEFAULTS, costCapUsd: 0.25 });
+		let job = await crew.approve((await crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.ok(job.costTotal > job.costCap);
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.equal(actions.pushes, 1);
+	});
+
+	test("over budget: a human's higher cap continues from where it stopped; a refused cap changes nothing", async () => {
+		const { crew, engine } = make({ planner: ["P"], worker: ["W"], reviewer: ["Verdict: APPROVE"] }, { ...DEFAULTS, costCapUsd: 0.05 });
+		const stopped = await crew.approve((await crew.start("t", "/repo")).id);
+		assert.equal(stopped.status, "over_budget");
+		assert.equal(stopped.resumeFrom, "working");
+		const calls = engine.calls.length;
+		await assert.rejects(crew.resume(stopped.id, stopped.costTotal), /above/);
+		await assert.rejects(crew.resume(stopped.id, MAX_COST_CAP_USD + 1), /at most/);
+		const still = await crew.resume(stopped.id);
+		assert.equal(still.status, "over_budget", "no new cap, no more spending");
+		assert.equal(still.resumeFrom, "working", "it still knows where to continue");
+		assert.equal(engine.calls.length, calls);
+		const job = await crew.resume(stopped.id, 10);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.equal(job.costCap, 10);
+		assert.equal(job.resumeFrom, undefined);
+	});
+
+	test("a new cap is refused unless the job is over budget, not CI, and knows where to continue", async () => {
+		const { crew } = make({ planner: ["P"] });
+		const waiting = await crew.start("t", "/repo");
+		await assert.rejects(crew.resume(waiting.id, 10), /over-budget/);
+		const store = new Store(home);
+		const now = new Date().toISOString();
+		const over = { task: "x", repo: "/repo", branch: "crew/x", status: "over_budget" as const, round: 1, steps: [], costTotal: 6, costCap: 5, createdAt: now, updatedAt: now };
+		store.save({ ...over, id: "jolder" });
+		await assert.rejects(crew.resume("jolder", 10), /reject it/);
+		store.save({ ...over, id: "jci", resumeFrom: "working", ci: { tier2Globs: [], tests: {} } });
+		await assert.rejects(crew.resume("jci", 10), /CI/);
+		assert.equal(store.load("jci").costCap, 5);
+	});
+
 	test("cost cap stops; approve is refused in the wrong state", async () => {
 		const a = make({ planner: ["P"] }, { ...DEFAULTS, costCapUsd: 0.05 });
 		let job = await a.crew.approve((await a.crew.start("t", "/repo")).id);
@@ -423,6 +522,35 @@ describe("engine and config guards (review round 1)", () => {
 		assert.equal(job.status, "cancelled");
 		assert.match(job.note ?? "", /refusing to run in your checkout/);
 		assert.equal(engine.calls.length, 0);
+	});
+	test("branch setup fails (dirty checkout): the job is cancelled with the reason, and the caller still gets the error", async () => {
+		const { crew, engine, actions } = make({ planner: ["PLAN"] });
+		actions.prepareBranch = async () => {
+			throw new Error("Working tree has uncommitted changes");
+		};
+		await assert.rejects(crew.start("dirty checkout", "/repo"), /uncommitted/);
+		const job = new Store(home).list().find((j) => j.task === "dirty checkout");
+		assert.equal(job?.status, "cancelled");
+		assert.match(job?.note ?? "", /uncommitted/);
+		assert.equal(engine.calls.length, 0);
+	});
+	test("a job an older setup failure left in planning: resume cancels it instead of planning on the wrong branch", async () => {
+		const { crew, engine, actions } = make({ planner: ["PLAN"] });
+		actions.branch = "main";
+		const now = new Date().toISOString();
+		new Store(home).save({ id: "jstuck", task: "x", repo: "/repo", branch: "crew/jstuck", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: now, updatedAt: now });
+		const job = await crew.resume("jstuck");
+		assert.equal(job.status, "cancelled");
+		assert.match(job.note ?? "", /main/);
+		assert.equal(engine.calls.length, 0);
+	});
+	test("a planner cut off after setup still resumes: the guard only covers a job with no steps", async () => {
+		const { crew, engine, actions } = make({ planner: ["PLAN"] });
+		engine.crashOn = "planner";
+		const first = await crew.start("cut off", "/repo");
+		assert.equal(first.status, "failed");
+		actions.branch = "somewhere-else";
+		assert.equal((await crew.resume(first.id)).status, "awaiting_plan_approval");
 	});
 	test("parseVerdict and vendor", () => {
 		assert.equal(parseVerdict("x\nVerdict: APPROVE\n"), "APPROVE");

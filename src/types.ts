@@ -56,6 +56,8 @@ export interface Job {
 	verdict?: "APPROVE" | "REQUEST CHANGES" | "NEEDS HUMAN";
 	note?: string;
 	prUrl?: string;
+	/** Branch the PR targets (`crew approve --base`); unset means main. Saved, so a resume keeps it. */
+	prBase?: string;
 	/** Where to continue after a failure (set when status becomes "failed"). */
 	resumeFrom?: JobStatus;
 	/** Commit the last completed review looked at. Only this exact commit may be pushed. */
@@ -68,10 +70,32 @@ export interface Job {
 	baseRepo?: string;
 	/** Set for headless CI jobs (`crew run --ci`). */
 	ci?: CiState;
+	/** What steps reported outside their task. Crew files these: the permission gate keeps steps from sending anything out. */
+	findings?: Finding[];
+	/** Issue blocks crew could not use, and why. */
+	findingProblems?: string[];
+	/** `--no-issues`: pushing files nothing; `crew issues <job> --file` still does. */
+	noIssues?: boolean;
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */
 	sandboxCfg?: { image: string; network: "none" | "bridge" };
+}
+
+/** One bug or idea from a step's `crew-issues` block, checked and cleaned (model text). */
+export interface Finding {
+	/** Also the GitHub label. */
+	kind: "bug" | "enhancement";
+	title: string;
+	/** file:line references. */
+	where: string;
+	impact: string;
+	fix: string;
+	/** The issue it became, or the one that already had this title. */
+	issueUrl?: string;
+	duplicate?: boolean;
+	/** Why the last attempt failed. */
+	error?: string;
 }
 
 /** One row of the plan's scenarios table: `| S<n> | Scenario | Steps in the app | Data | Expected |`. */
@@ -104,6 +128,10 @@ export interface CiState {
 	proposal?: string;
 	/** `--handoff <dir>`: write the fix there instead of pushing (the job has no GitHub token). */
 	handoff?: string;
+	/** `--confirm-pr`: every check runs, then the job waits for a human before it pushes and opens the PR. */
+	confirmPr?: boolean;
+	/** `--run-hooks`: crew's commits run the repo's hooks, without crew's tokens in their environment. */
+	runHooks?: boolean;
 }
 
 /** `<dir>/handoff.json`, beside `<dir>/fix.bundle` (base..branch); `crew publish` pushes headSha to branch and opens the draft PR. */
@@ -176,7 +204,7 @@ export interface Actions {
 	 * CI: `git add -A` and commit with `message` as the fixed crew identity, no repo hooks; false when there was
 	 * nothing to commit. The permission gate blocks git add/commit for agents, so crew commits their work.
 	 */
-	commitAll?(repo: string, message: string): Promise<boolean>;
+	commitAll?(repo: string, message: string, runHooks?: boolean): Promise<boolean>;
 	/** Paths changed between two commits (repo-relative, forward slashes). */
 	changedFiles(repo: string, from: string, to: string): Promise<string[]>;
 	/** CI: `git diff -U0` between two commits, only for `paths` (empty `paths`: empty diff). */
@@ -186,7 +214,13 @@ export interface Actions {
 	/** Push exactly `sha` to the branch through git spush (the Sphinx check runs). */
 	push(repo: string, branch: string, sha: string): Promise<void>;
 	findPr(repo: string, branch: string): Promise<string | undefined>;
-	createPr(repo: string, branch: string, title: string, body: string): Promise<string>;
+	createPr(repo: string, branch: string, title: string, body: string, base?: string): Promise<string>;
+	/** URL of an issue, open or closed, with exactly this title. */
+	findIssue(repo: string, title: string): Promise<string | undefined>;
+	/** Opens an issue with one label; returns its URL. */
+	createIssue(repo: string, title: string, body: string, label: string): Promise<string>;
+	/** CI: the branch the job started from, known after prepareBranch; the job saves it as `prBase`. */
+	base?: string;
 	/** CI hand-off: writes the branch as a bundle plus handoff.json to `dir`; nothing is pushed. */
 	handoff?(repo: string, dir: string, h: Omit<Handoff, "base">): Promise<void>;
 }
