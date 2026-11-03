@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Upstream watch (`.github/workflows/upstream-watch.yml`, `scripts/upstream-watch.mjs`): every morning, a newer `pi-coding-agent`, `pi-durable` or `pi-ai` than we pin gets crew's full test suite run on it and its CHANGELOG read for entries that touch our code (breaking changes, security fixes, the APIs we use). One issue per set of versions: open when tests fail or something is relevant, closed at once when nothing is. It never changes a pin. See docs/upstream-watch.md.
 
 ## [0.5.0] - 2026-11-02
 ### Added (experimental)
