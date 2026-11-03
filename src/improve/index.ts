@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadConfig, type CrewConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
-import { assertDocker, dockerCli, nestedGitDirs, removeSandbox, trialSandbox, type DockerCli } from "../sandbox.ts";
+import { assertDocker, assertSandboxEngine, dockerCli, nestedGitDirs, removeSandbox, trialSandbox, type DockerCli } from "../sandbox.ts";
 import { newJobId, type Store } from "../store.ts";
 import type { Engine, Job } from "../types.ts";
 import { coachPrompt, editKind, parseCoach } from "./coach.ts";
@@ -88,7 +88,10 @@ export class Improver {
 		};
 		this.save(run);
 		try {
-			if (cfg.sandbox) await assertDocker(this.docker);
+			if (cfg.sandbox) {
+				assertSandboxEngine(this.engine);
+				await assertDocker(this.docker);
+			}
 			const coach = await this.engine.runStep({
 				role: "coach", sessionId: `${run.id}-coach`, model: cfg.models.coach, tools: cfg.tools.coach,
 				prompt: coachPrompt(job, listSkillFiles(piRepo)), cwd: piRepo, resume: false,
@@ -179,11 +182,12 @@ export class Improver {
 				trialPlan = p.text;
 			}
 			const before = await this.env.headOf(cwd);
-			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan)}`, cwd, skillsDir);
+			// Sandbox (.git read-only) and DurableEngine (gate blocks git commit): the worker leaves its changes and improve commits them.
+			const crewCommits = !!(ctx.cfg.sandbox || this.engine.crewCommits);
+			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan, undefined, crewCommits)}`, cwd, skillsDir);
 			s.cost += w.cost;
-			// Sandbox: .git is read-only in the container, so the worker leaves its changes and improve commits them.
 			if (ctx.cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("worker created a git repository inside the trial (not scored, not committed)");
-			if (ctx.cfg.sandbox) await this.env.commitAll(cwd, "fix: improve trial worker (crew)");
+			if (crewCommits) await this.env.commitAll(cwd, "fix: improve trial worker (crew)");
 			if ((await this.env.branchOf(cwd)) !== branch) throw new Error("worker left its trial branch (not scored)");
 			if ((await this.env.headOf(cwd)) === before) throw new Error("worker made no commits (not scored)");
 			for (const c of checks) if (await this.env.runCheck(cwd, c)) s.checksPassed++;

@@ -56,8 +56,8 @@ export function reproducerPrompt(job: Job, plan: string): string {
 	].join("\n");
 }
 
-export function workerPrompt(job: Job, plan: string, feedback?: string): string {
-	const crewCommits = !!(job.ci || job.sandboxCfg);
+/** `crewCommits`: crew commits the round (CI, sandbox, an engine whose agents cannot commit). */
+export function workerPrompt(job: Job, plan: string, feedback?: string, crewCommits = !!(job.ci || job.sandboxCfg)): string {
 	return [
 		`You are the WORKER in crew job ${job.id}, round ${job.round}.`,
 		`Work only on git branch ${job.branch} in ${job.repo} (it is already checked out).${crewCommits ? "" : " Commit your changes there with clear messages."}`,

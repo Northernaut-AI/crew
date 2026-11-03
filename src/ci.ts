@@ -260,7 +260,7 @@ export class CiGitActions extends GitActions {
  * `crew run --ci ...`: runs the job to the end, writes `--result` JSON, prints one line, returns the exit code.
  * Any error becomes a "failed" result, so the caller always gets a result file.
  */
-export async function ciMain(args: string[], makeCrew: () => Crew, getIssue = fetchIssue): Promise<number> {
+export async function ciMain(args: string[], makeCrew: () => Crew | Promise<Crew>, getIssue = fetchIssue): Promise<number> {
 	const resultFile = resultPath(args);
 	let result: CiResult;
 	let job: Job | undefined;
@@ -269,7 +269,7 @@ export async function ciMain(args: string[], makeCrew: () => Crew, getIssue = fe
 		const fromFile = ci.taskFile ? readTaskFile(ci.taskFile) : undefined;
 		const issue = ci.issue ?? fromFile?.issue;
 		const task = fromFile?.task ?? (ci.issue ? await getIssue(ci.issue) : ci.task!);
-		job = await makeCrew().start(task, ci.repo, { ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}) } });
+		job = await (await makeCrew()).start(task, ci.repo, { ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}) } });
 		result = ciResult(job);
 	} catch (e) {
 		result = failedResult(e instanceof Error ? e.message : String(e));

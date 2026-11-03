@@ -235,6 +235,17 @@ describe("crew flow", () => {
 		assert.deepEqual(idle.actions.crewCommits, []);
 	});
 
+	test("an engine whose agents cannot commit (DurableEngine): crew commits each worker round; the worker is told not to commit", async () => {
+		const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		Object.assign(m.engine, { crewCommits: true, commits: false, leavesChanges: true });
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(m.actions.crewCommits, ["fix: worker round 1 (crew)"]);
+		const w = m.engine.calls.find((c) => c.role === "worker")!;
+		assert.match(w.prompt, /Do NOT run git add or git commit: the crew commits every change you leave/);
+		assert.doesNotMatch(w.prompt, /Commit your changes there/);
+	});
+
 	test("no sandbox, no CI: the worker commits itself; crew never commits", async () => {
 		const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.dirty = true; // even with changes left over, crew does not commit them for an interactive job

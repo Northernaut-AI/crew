@@ -1,0 +1,193 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, test } from "node:test";
+import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
+import { GitActions } from "../src/actions.ts";
+import { DEFAULTS } from "../src/config.ts";
+import { Crew } from "../src/flow.ts";
+import { Store } from "../src/store.ts";
+import { FakeDocker } from "./fake-docker.ts";
+import type { StepRequest } from "../src/types.ts";
+
+// The pinned packages come from `npm ci`; a plain checkout skips these tests (CI, with CREW_E2E_REQUIRED=1, fails instead).
+// Any other load error (a broken durable.ts) fails loudly.
+const installed = existsSync(join(import.meta.dirname, "..", "node_modules", "@earendil-works", "pi-durable"));
+if (!installed && process.env.CREW_E2E_REQUIRED === "1") throw new Error("required DurableEngine tests cannot run: run npm ci");
+const loaded = installed ? await Promise.all([import("@earendil-works/pi-ai/models"), import("@earendil-works/pi-ai/providers/faux"), import("../src/engines/durable.ts")]) : undefined;
+const [{ createModels }, { fauxAssistantMessage, fauxProvider, fauxToolCall }, { DurableEngine }] = loaded ?? ([{}, {}, {}] as never);
+
+const tmp = mkdtempSync(join(tmpdir(), "crew-durable-"));
+after(() => rmSync(tmp, { recursive: true, force: true }));
+let n = 0;
+const fresh = (name: string) => {
+	const dir = join(tmp, `${name}-${n++}`);
+	mkdirSync(dir, { recursive: true });
+	return dir;
+};
+
+/** A northernaut-pi stand-in: the gate rules snapshot and one skill. */
+const piRepo = fresh("pi");
+mkdirSync(join(piRepo, "extensions", "lib"), { recursive: true });
+copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(piRepo, "extensions", "lib", "gate-rules.ts"));
+mkdirSync(join(piRepo, "skills", "planner"), { recursive: true });
+writeFileSync(join(piRepo, "skills", "planner", "SKILL.md"), "---\nname: planner\ndescription: Plans work test-first.\n---\n# Planner\n");
+
+/** Scripted models: replies per provider, in order (fauxa/m1, fauxb/m1). */
+function faux(script: Record<string, FauxResponseStep[]>) {
+	const models = createModels();
+	for (const [provider, replies] of Object.entries(script)) {
+		const f = fauxProvider({ provider, models: [{ id: "m1" }] });
+		f.setResponses(replies);
+		models.setProvider(f.provider);
+	}
+	return models;
+}
+const text = (t: string) => fauxAssistantMessage(t);
+const bash = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" });
+
+const step = (cwd: string, over: Partial<StepRequest> = {}): StepRequest => ({
+	role: "planner", sessionId: "j1-planner-r1", model: "fauxa/m1", tools: ["read"], prompt: "go", cwd, resume: false, ...over,
+});
+
+describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not installed (npm ci)" }, () => {
+	test("runs a step", async () => {
+		const home = fresh("home");
+		const cwd = fresh("repo");
+		writeFileSync(join(cwd, "AGENTS.md"), "House rule: be brief.");
+		let request: any;
+		const models = faux({ fauxa: [(ctx) => ((request = ctx), text("PLAN OK"))] });
+		const result = await new DurableEngine({ home, models, piRepo }).runStep(step(cwd, { tools: ["read", "grep", "mcp__arc__get_skill"] }));
+		assert.equal(result.text, "PLAN OK");
+		assert.equal(result.cost, 0);
+		assert.equal(result.toolCalls, 0);
+		assert.deepEqual(result.blocked, []);
+		const system = request.messages[0];
+		assert.deepEqual(system.toolsAdded.map((t: { name: string }) => t.name), ["read"]);
+		const sections = Object.values(system.sections).join("\n");
+		assert.match(sections, /House rule: be brief\./);
+		assert.match(sections, /planner: Plans work test-first\. \(.*SKILL\.md\)/);
+		assert.ok(existsSync(join(home, "durable", "j1.sqlite")));
+	});
+
+	test("gate blocks inside Durable", async () => {
+		const cwd = fresh("repo");
+		mkdirSync(join(cwd, "src"));
+		const models = faux({ fauxa: [bash("rm -rf src"), text("done")] });
+		const result = await new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+		assert.deepEqual(result.blocked, ["rm -rf src"]);
+		assert.equal(result.toolCalls, 1);
+		assert.ok(existsSync(join(cwd, "src")));
+	});
+
+	test("one database per job", async () => {
+		const home = fresh("home");
+		const cwd = fresh("repo");
+		const [a, b] = await Promise.all([
+			new DurableEngine({ home, models: faux({ fauxa: [text("one")] }), piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1" })),
+			new DurableEngine({ home, models: faux({ fauxa: [text("two")] }), piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j2-worker-r1" })),
+		]);
+		assert.deepEqual([a.text, b.text], ["one", "two"]);
+		assert.ok(existsSync(join(home, "durable", "j1.sqlite")));
+		assert.ok(existsSync(join(home, "durable", "j2.sqlite")));
+	});
+
+	test("resumes after a crash mid-tool", async () => {
+		const home = fresh("home");
+		const cwd = fresh("repo");
+		const command = "touch started && sleep 5";
+		const req = step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], allowedCommands: [command] });
+		const first = new DurableEngine({ home, models: faux({ fauxa: [bash(command)] }), piRepo });
+		const running = first.runStep(req);
+		running.catch(() => undefined);
+		// Close only once bash is really running (its marker file exists), at most 10 s.
+		for (const until = Date.now() + 10_000; !existsSync(join(cwd, "started")); ) {
+			assert.ok(Date.now() < until, "bash never started");
+			await new Promise((r) => setTimeout(r, 20));
+		}
+		const started = Date.now();
+		await first.close(); // simulated crash: the harness stops mid-tool and nothing more is written
+		await assert.rejects(running);
+		let seen: any;
+		const models = faux({ fauxa: [(ctx) => ((seen = ctx.messages.at(-1)), text("finished"))] });
+		const result = await new DurableEngine({ home, models, piRepo }).runStep({ ...req, resume: true, prompt: "continue" });
+		assert.equal(result.text, "finished");
+		// Pi Durable never reruns a bash call it cut off: the model gets an `interrupted` error result instead.
+		assert.equal(seen.role, "toolResult");
+		assert.equal(seen.isError, true);
+		assert.match(seen.content[0].text, /Tool bash was interrupted and may have partially run/);
+		assert.ok(Date.now() - started < 4000, "the sleep was not run again");
+	});
+
+	test("a finished step is not run again on resume", async () => {
+		const home = fresh("home");
+		const cwd = fresh("repo");
+		await new DurableEngine({ home, models: faux({ fauxa: [text("PLAN")] }), piRepo }).runStep(step(cwd));
+		const again = await new DurableEngine({ home, models: faux({ fauxa: [] }), piRepo }).runStep(step(cwd, { resume: true }));
+		assert.equal(again.text, "PLAN");
+	});
+
+	test("a model error fails the step", async () => {
+		const models = faux({ fauxa: [fauxAssistantMessage("", { stopReason: "error", errorMessage: "invalid request" })] });
+		await assert.rejects(new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"))), /durable run did not finish cleanly \(model_error: invalid request/);
+	});
+
+	test("a sandbox job fails before any container starts (no image pull first)", async () => {
+		const repo = fresh("repo");
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: repo });
+		const home = fresh("home");
+		const docker = new FakeDocker();
+		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
+		const crew = new Crew(new Store(home), new DurableEngine({ home, models: faux({ fauxa: [] }), piRepo }), new GitActions(), () => sandboxed, undefined, docker);
+		const job = await crew.start("t", repo);
+		assert.equal(job.status, "failed");
+		assert.match(job.note ?? "", /DurableEngine does not support the sandbox yet/);
+		assert.deepEqual(docker.calls, [], "no docker call at all");
+	});
+
+	test("rejects the sandbox, missing keys and missing gate rules", async () => {
+		const cwd = fresh("repo");
+		const engine = new DurableEngine({ home: fresh("home"), models: faux({ fauxa: [] }), piRepo });
+		await assert.rejects(engine.runStep(step(cwd, { sandbox: { name: "crew-j1", root: cwd } })), /DurableEngine does not support the sandbox yet/);
+		await assert.rejects(engine.runStep(step(cwd, { sessionId: "../x-planner-r1" })), /refusing session id/);
+		const saved = process.env.ANTHROPIC_API_KEY;
+		delete process.env.ANTHROPIC_API_KEY;
+		try {
+			await assert.rejects(new DurableEngine({ home: fresh("home"), piRepo }).runStep(step(cwd, { model: "anthropic/claude-sonnet-5-5" })), /no API key for anthropic/);
+		} finally {
+			if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
+		}
+		await assert.rejects(new DurableEngine({ home: fresh("home"), models: faux({ fauxa: [] }), piRepo: fresh("nopi") }).runStep(step(cwd)), /gate rules .* not found/);
+	});
+
+	test("full flow on DurableEngine", async () => {
+		const dir = fresh("flow");
+		const repo = join(dir, "repo");
+		const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.com"]]) git("config", k, v);
+		writeFileSync(join(repo, "README.md"), "hi\n");
+		git("add", "-A");
+		git("commit", "-q", "-m", "init");
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ models: { planner: "fauxa/m1", worker: "fauxa/m1", reviewer: "fauxb/m1" }, tools: { ...DEFAULTS.tools, planner: ["read"], worker: ["read", "bash", "write"], reviewer: ["read", "bash"] } }));
+		git("add", "-A");
+		git("commit", "-q", "-m", "config");
+		const write = fauxAssistantMessage(fauxToolCall("write", { path: "a.txt", content: "x\n" }), { stopReason: "toolUse" });
+		const models = faux({ fauxa: [text("PLAN"), write, text("done")], fauxb: [text("Verdict: APPROVE")] });
+		const home = join(dir, "home");
+		const crew = new Crew(new Store(home), new DurableEngine({ home, models, piRepo }), new GitActions());
+		let job = await crew.start("add a.txt", repo);
+		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.costTotal, 0);
+		// The gate blocks git commit for agents (no Jev), so crew committed the worker's round.
+		assert.equal(git("log", "-1", "--format=%s"), "fix: worker round 1 (crew)");
+		assert.equal(git("show", "HEAD:a.txt"), "x");
+		assert.ok(existsSync(join(home, "durable", `${job.id}.sqlite`)));
+	});
+
+});
