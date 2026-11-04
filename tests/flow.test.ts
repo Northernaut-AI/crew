@@ -564,8 +564,8 @@ describe("engine and config guards (review round 1)", () => {
 describe("the assignment crew made", () => {
 	test("start saves the job before its first await, so a claim can cover it", () => {
 		const { crew } = make({ planner: ["PLAN"] });
-		void crew.start("t", "/repo", { issue: 5, assignedByCrew: true });
-		const saved = (crew as unknown as { store: Store }).store.list().find((j) => j.issue === 5);
+		void crew.start("t", "/repo", { issue: 98765, assignedByCrew: true });
+		const saved = (crew as unknown as { store: Store }).store.list().find((j) => j.issue === 98765);
 		assert.equal(saved?.assignedByCrew, true);
 	});
 
