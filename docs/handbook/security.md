@@ -47,7 +47,7 @@
 
 **What a step can do with the token.** A step can run `bash` on the computer, so it can read `~/.crew/panel/token` and call the panel, also to approve its own job. Do not run a job on text that you do not trust while the panel runs. On Windows, mode 0600 has no effect on the token file.
 
-**Git and the repo's own config.** The branch list reads only the origin URL from the repo, accepts only https and ssh, and runs `git ls-remote` from a neutral folder. So opening a job page runs nothing from the repo's `.git/config`.
+**Git and the repo's own config.** The branch list reads only the origin URL from the repo, accepts only https and ssh, and runs `git ls-remote` with no repository (a `--git-dir` that does not exist). So opening a job page runs nothing from the repo's `.git/config`.
 
 **What needs no token.** The page files and the handbook. They have no job data and no secrets.
 

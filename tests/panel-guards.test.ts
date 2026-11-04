@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { panelArgs } from "../src/cli.ts";
 import { extensionArgs, PiEngine } from "../src/engine.ts";
-import { listJobs, piCommand, prBases } from "../src/panel/data.ts";
+import { listJobs, missingGitDir, piCommand, prBases } from "../src/panel/data.ts";
 import { checkHealth, piVersionArgs, realExec } from "../src/panel/health.ts";
 import { hostProblem, isLoopback } from "../src/panel/host.ts";
 import { buildCommand, PanelRunner } from "../src/panel/runner.ts";
@@ -131,7 +131,7 @@ describe("the branch list runs nothing from the repo's git config", () => {
 		assert.ok(!ls.includes("/r/a"), "not run in the repo");
 		assert.ok(ls.includes("protocol.file.allow=never"));
 		assert.deepEqual(ls.slice(-2), ["--", "https://github.com/o/r.git"]);
-		assert.ok(ls.includes(`--git-dir=${devNull}`), "git must not search for a repository");
+		assert.ok(ls.some((a) => a.includes("no-git-") && a.startsWith("--git-dir=")), "git must not search for a repository");
 		assert.ok(!ls.includes("-C"));
 	});
 
@@ -163,10 +163,12 @@ describe("the branch list runs nothing from the repo's git config", () => {
 });
 
 describe("the branch list and a repository planted in the temp folder", () => {
-	test("real git accepts the null device as --git-dir and still lists a remote", () => {
+	test("real git accepts a --git-dir that does not exist, lists a remote, and creates nothing", () => {
 		const remote = join(home, "remote");
+		const missing = missingGitDir();
 		execFileSync("git", ["init", "-q", remote]);
-		execFileSync("git", [`--git-dir=${devNull}`, "ls-remote", "--heads", "--", remote]);
+		execFileSync("git", [`--git-dir=${missing}`, "ls-remote", "--heads", "--", remote]);
+		assert.equal(existsSync(missing), false);
 	});
 
 	test("real git: core.sshCommand in a .git in or above the temp folder runs nothing", async () => {

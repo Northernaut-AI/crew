@@ -398,6 +398,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `alive` | True if a process lives. |
 | `mayDrive` | True if a run may be working on a job. |
 | `prBases` | Origin's branches for a PR. It reads only the URL from the repo, and runs nothing from the repo's config. |
+| `missingGitDir` | A `--git-dir` path that does not exist, so git looks for no repository. |
 | `piCommand` | Pi's command name: `.cmd` on Windows. |
 | `timeline` | All steps as one list. |
 | `runningSteps` | Steps with status `running`. |
