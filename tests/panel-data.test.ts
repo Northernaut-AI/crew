@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { boardState, listImprove, listJobs, listRuns, listWorktrees, prBases, runningSteps, timeline } from "../src/panel/data.ts";
+import type { Job, Step } from "../src/types.ts";
+
+describe("panel PR bases", () => {
+	const refs = ["aaa\trefs/heads/alpha", "bbb\trefs/heads/crew/j1", "ccc\trefs/heads/main", "ddd\trefs/heads/release/1.2", "eee\trefs/heads/bad;name", "warning: something on stderr", ""].join("\n");
+
+	test("origin's branches: main first, own branch and unsafe names left out", async () => {
+		const bases = await prBases("/r/a", "crew/j1", async (_cmd, args) => (args.includes("config") ? { code: 0, out: "https://x.io/o/r\n" } : { code: 0, out: refs }));
+		assert.deepEqual(bases, ["main", "alpha", "release/1.2"]);
+	});
+
+	test("a git failure is reported, never an empty list", async () => {
+		await assert.rejects(prBases("/r/a", "crew/j1", async (_cmd, args) => (args.includes("config") ? { code: 0, out: "https://x.io/o/r" } : { code: 128, out: "fatal: unable to access origin\nmore" })), /unable to access origin/);
+	});
+});
+
+const step = (role: Step["role"], round: number, o: Partial<Step> = {}): Step => ({
+	role, round, sessionId: "s", model: "m", status: "done", startedAt: "2026-11-02T10:00:00.000Z", cost: 0.1, output: `${role} out`, ...o,
+});
+const job = (id: string, o: Partial<Job> = {}): Job => ({
+	id, task: `task ${id}`, repo: "/r/a", branch: `crew/${id}`, status: "working", round: 1, steps: [], costTotal: 0, costCap: 5,
+	createdAt: `2026-11-02T10:0${id.length % 10}:00.000Z`, updatedAt: "", ...o,
+});
+
+function home() {
+	const h = mkdtempSync(join(tmpdir(), "panel-data-"));
+	for (const d of ["jobs", "improve", "worktrees", "panel/runs"]) mkdirSync(join(h, d), { recursive: true });
+	return h;
+}
+const put = (h: string, j: Job) => writeFileSync(join(h, "jobs", `${j.id}.json`), JSON.stringify(j));
+
+describe("panel data", () => {
+	test("liveRun: the job's own live run, or a live run/board that started before it; with none, next is resume", () => {
+		const h = home();
+		const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+		const job = (id: string, status: Job["status"], createdAt = "2026-11-02T09:00:00Z") => put(h, { id, task: "t", repo: "/r", branch: "b", status, round: 1, steps: [], costTotal: 0, costCap: 5, createdAt, updatedAt: "" });
+		const run = (id: string, r: object) => writeFileSync(join(h, "panel/runs", `${id}.json`), JSON.stringify({ id, profile: "crew", startedAt: "2026-11-02T10:00:00Z", ...r }));
+		job("own", "pushing");
+		run("r1", { action: "resume", jobId: "own", pid: process.pid });
+		job("started", "planning", "2026-11-02T10:00:01Z");
+		run("r2", { action: "run", pid: process.pid });
+		job("older", "planning");
+		job("ended", "working");
+		run("r3", { action: "approve", jobId: "ended", pid: process.pid, endedAt: "2026-11-02T10:01:00Z" });
+		job("died", "working");
+		run("r4", { action: "approve", jobId: "died", pid: dead });
+		job("waiting", "awaiting_plan_approval");
+		run("r5", { action: "approve", jobId: "waiting", pid: process.pid });
+		const view = Object.fromEntries(listJobs(h).map((j) => [j.id, j]));
+		assert.equal(view.own.liveRun, "r1", "a resume counts, not only an approve");
+		assert.equal(view.own.next, "watch");
+		assert.equal(view.started.liveRun, "r2", "a run record has no job id, but it started this job");
+		assert.equal(view.started.next, "watch");
+		for (const id of ["older", "ended", "died"]) {
+			assert.equal(view[id].liveRun, undefined, id);
+			assert.equal(view[id].next, "resume", id);
+		}
+		assert.equal(view.waiting.liveRun, undefined, "only a running status has a run driving it");
+		assert.equal(view.waiting.next, "approve");
+	});
+
+	test("listJobs filters by status, repo, issue and text; newest first", () => {
+		const h = home();
+		put(h, job("j202611021000aaaa", { status: "done", createdAt: "2026-11-02T10:00:00Z" }));
+		put(h, job("j202611021001bbbb", { repo: "/r/b", issue: 7, createdAt: "2026-11-02T10:01:00Z", task: "Fix the login" }));
+		assert.deepEqual(listJobs(h).map((j) => j.id), ["j202611021001bbbb", "j202611021000aaaa"]);
+		assert.deepEqual(listJobs(h, { status: "done" }).map((j) => j.id), ["j202611021000aaaa"]);
+		assert.deepEqual(listJobs(h, { repo: "/r/b" }).map((j) => j.id), ["j202611021001bbbb"]);
+		assert.deepEqual(listJobs(h, { issue: 7 }).map((j) => j.id), ["j202611021001bbbb"]);
+		assert.deepEqual(listJobs(h, { q: "login" }).map((j) => j.id), ["j202611021001bbbb"]);
+	});
+
+	test("listJobs skips broken files and adds next action", () => {
+		const h = home();
+		writeFileSync(join(h, "jobs", "bad.json"), "{nope");
+		put(h, job("j202611021000aaaa", { status: "awaiting_plan_approval" }));
+		const [j] = listJobs(h);
+		assert.equal(j.id, "j202611021000aaaa");
+		assert.equal(j.next, "approve");
+	});
+
+	test("listJobs filters by profile using run records", () => {
+		const h = home();
+		put(h, job("j202611021000aaaa"));
+		put(h, job("j202611021001bbbb"));
+		writeFileSync(join(h, "panel/runs/r1.json"), JSON.stringify({ id: "r1", action: "run", profile: "crew-plain", jobId: "j202611021001bbbb", startedAt: "2026-11-02T10:00:00Z" }));
+		assert.deepEqual(listJobs(h, { profile: "crew-plain" }).map((j) => j.id), ["j202611021001bbbb"]);
+	});
+
+	test("timeline merges steps across jobs and filters by job, role and repo", () => {
+		const h = home();
+		put(h, job("j202611021000aaaa", { steps: [step("planner", 1, { startedAt: "2026-11-02T10:00:00Z" }), step("worker", 1, { startedAt: "2026-11-02T10:05:00Z" })] }));
+		put(h, job("j202611021001bbbb", { repo: "/r/b", steps: [step("planner", 1, { startedAt: "2026-11-02T10:02:00Z", status: "failed", error: "boom", output: undefined })] }));
+		const all = timeline(h);
+		assert.deepEqual(all.map((e) => `${e.jobId.slice(-4)}:${e.role}`), ["aaaa:planner", "bbbb:planner", "aaaa:worker"]);
+		assert.equal(all[1].text, "boom");
+		assert.equal(timeline(h, { jobId: "j202611021000aaaa" }).length, 2);
+		assert.equal(timeline(h, { role: "planner" }).length, 2);
+		assert.equal(timeline(h, { repo: "/r/b" }).length, 1);
+		assert.equal(timeline(h, { limit: 1 }).length, 1);
+	});
+
+	test("runningSteps reports elapsed time", () => {
+		const h = home();
+		put(h, job("j202611021000aaaa", { steps: [step("worker", 1, { status: "running", startedAt: "2026-11-02T10:00:00Z" })] }));
+		const r = runningSteps(h, new Date("2026-11-02T10:01:30Z"));
+		assert.equal(r.length, 1);
+		assert.equal(r[0].elapsedMs, 90_000);
+	});
+
+	test("improve runs, board lock and worktrees are read", () => {
+		const h = home();
+		writeFileSync(join(h, "improve", "i1.json"), JSON.stringify({ id: "i1", status: "done", winners: [0], branch: "improve/x" }));
+		assert.equal(listImprove(h)[0].id, "i1");
+		assert.equal(boardState(h).locked, false);
+		writeFileSync(join(h, "board.lock"), "");
+		utimesSync(join(h, "board.lock"), new Date(Date.now() - 7200_000), new Date(Date.now() - 7200_000));
+		const b = boardState(h);
+		assert.equal(b.locked, true);
+		assert.ok(b.ageMs > 3600_000);
+		mkdirSync(join(h, "worktrees", "crew-j1"));
+		put(h, job("j202611021000aaaa", { repo: join(h, "worktrees", "crew-j1") }));
+		const w = listWorktrees(h);
+		assert.equal(w.length, 1);
+		assert.equal(w[0].jobId, "j202611021000aaaa");
+		mkdirSync(join(h, "worktrees", "orphan"));
+		assert.equal(listWorktrees(h).find((x) => x.name === "orphan")?.jobId, undefined);
+	});
+
+	test("listRuns returns run records newest first", () => {
+		const h = home();
+		writeFileSync(join(h, "panel/runs/r1.json"), JSON.stringify({ id: "r1", startedAt: "2026-11-02T10:00:00Z" }));
+		writeFileSync(join(h, "panel/runs/r2.json"), JSON.stringify({ id: "r2", startedAt: "2026-11-02T11:00:00Z" }));
+		assert.deepEqual(listRuns(h).map((r) => r.id), ["r2", "r1"]);
+	});
+});

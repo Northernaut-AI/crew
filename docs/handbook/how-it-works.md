@@ -1,0 +1,260 @@
+# How crew works
+
+## Parts
+
+| Part | File | What it does |
+| --- | --- | --- |
+| CLI | `src/cli.ts` | Reads your command and calls the flow. |
+| Flow | `src/flow.ts` | The dispatcher. Moves a job from status to status. |
+| Store | `src/store.ts` | The logbook. One JSON file for each job, written atomically. |
+| Engine | `src/engine.ts` | Runs one step as one `pi` process. Reads its cost and its text. |
+| Actions | `src/actions.ts` | Git and GitHub work: branches, worktrees, push, PR. |
+| Prompts | `src/prompts.ts` | The text that each role gets. Reads the verdict from a review. |
+| Config | `src/config.ts` | Defaults, `.crew.json` and its rules. |
+| CI | `src/ci.ts` | Headless mode: tests, Tier 2, hand-off, publish. |
+| Board | `src/board.ts` | Finds ready GitHub issues and starts jobs. |
+| Issues | `src/issues.ts` | Files the bugs and ideas that steps report. |
+| Improve | `src/improve/` | Tests skill edits from a finished job. |
+| Panel | `src/panel/` | Web server and web page. |
+
+See the [Code reference](code-reference.md) for every function.
+
+## Roles
+
+Each step has one role. A role has a model and a fixed list of tools.
+
+| Role | Default model | Tools | When it runs |
+| --- | --- | --- | --- |
+| `planner` | `anthropic/claude-opus-5-5` | read, grep, find, ls, Arc | First step of every job |
+| `reproducer` | `anthropic/claude-sonnet-5-5` | read, grep, find, ls, bash, edit, write | CI jobs only |
+| `worker` | `anthropic/claude-sonnet-5-5` | read, grep, find, ls, bash, edit, write, Arc | Each round |
+| `reviewer` | `openai/gpt-6-sol` | read, grep, find, ls, bash, Arc | Each round, after the worker |
+| `coach` | `anthropic/claude-opus-5-5` | read, grep, find, ls | `crew improve` only |
+
+"Arc" is the five read-only tools of the Arc UI library (MCP). A role with no Arc tools runs with `--no-mcp`. Crew refuses every other MCP tool.
+
+A project can change the models and can only narrow the tools. See [Configuration](configuration.md#crewjson).
+
+## Normal job flow
+
+```
+                  crew run
+                     |
+                     v
+                 [planning]  planner step
+                     |
+                     v
+          [awaiting_plan_approval]  ---- crew reject ---> [cancelled]
+                     |  crew approve
+                     v
+       +------>  [working]  worker step
+       |             |
+       |   no new commits, or left the branch ---> [needs_human]
+       |             |
+       |             v
+       |        [reviewing]  reviewer step
+       |             |
+       |   no verdict -----------------------------> [needs_human]
+       |             |
+       |   REQUEST CHANGES, rounds left: round + 1
+       +-------------+
+                     |
+                     |  REQUEST CHANGES, no rounds left --> [needs_human]
+                     |
+                     |  APPROVE, or NEEDS HUMAN
+                     v
+          [awaiting_push_approval]  ---- crew reject ---> [cancelled]
+                     |  crew approve [--base <branch>]
+                     v
+                 [pushing]  push once, open the PR once
+                     |
+                     v
+                  [done]
+
+  [needs_human] -- crew approve --> round + 1, then [reviewing]  (never straight to a push)
+  Before each step: cost over cap --> [over_budget]
+  Any error --> [failed], and crew saves where to continue
+```
+
+The flow for CI jobs is different. See [CI mode](ci-mode.md#flow). A CI job reaches `awaiting_push_approval` only with `--confirm-pr`.
+
+## Job statuses
+
+| Status | Meaning | What you do | Can it continue? |
+| --- | --- | --- | --- |
+| `planning` | The planner is running, or was cut off. | Wait, or `crew resume`. | Yes |
+| `awaiting_plan_approval` | The plan is ready. | Read it, then `crew approve` or `crew reject`. | Yes |
+| `reproducing` | CI only. The reproducer adds a failing test. | Nothing. | Yes |
+| `working` | The worker is running, or was cut off. | Wait, or `crew resume`. | Yes |
+| `reviewing` | The reviewer is running, or was cut off. | Wait, or `crew resume`. | Yes |
+| `awaiting_push_approval` | The review is complete. | Read it, then `crew approve` or `crew reject`. | Yes |
+| `pushing` | Crew is pushing. Sphinx may wait for your answer. | Open the Sphinx link. | Yes |
+| `done` | The PR is open. | Merge it on GitHub. | No |
+| `needs_human` | Crew cannot continue alone. The note says why. | Fix it by hand on the job branch, then `crew approve`. Or `crew reject`. | Yes |
+| `proposal` | CI only. Tier 2 work: crew wrote a proposal and pushed no code. | A person makes the change. | No |
+| `ready` | CI hand-off only. The fix is in the hand-off folder. | Run `crew publish`. | No |
+| `over_budget` | The cost is over the cap. | `crew resume <job> --cost-cap <usd>`, or `crew reject`. See [Budget](budget.md). | Yes, with a higher cap |
+| `failed` | An error stopped the job. The note says why. | Fix the cause, then `crew resume`. | Yes |
+| `cancelled` | A human rejected the job, or its setup failed. | Nothing. | No |
+
+## When crew stops for a human
+
+- After the plan.
+- Before any push.
+- When the reviewer's verdict is `NEEDS HUMAN`. The job goes to `awaiting_push_approval` with a note.
+- When the reviewer gives no verdict.
+- When the verdict is still `REQUEST CHANGES` after the last round.
+- When the worker made no new commit in a round.
+- When a step leaves the job branch.
+- When the branch moved after the review.
+- When the cost is over the cap.
+
+## How crew reads the verdict
+
+The reviewer's report must have one line that starts with `Verdict:`. Crew removes any `crew-issues` block first, then uses the first such line, in any letter case. Punctuation before the word is allowed, so `**Verdict:**` works. Crew looks for the words in this order: `REQUEST CHANGES`, `NEEDS HUMAN`, `APPROVE`. No match means no verdict, and the job goes to `needs_human`.
+
+## Durability
+
+Crew saves the job file before and after each step. If the process dies, the job file shows where to continue.
+
+```
+  crew resume <job>
+        |
+        v
+  find the step with this role and this round
+        |
+        +-- status done:    skip it, use its saved output
+        +-- status running: continue the same Pi session, with the resume prompt
+        +-- no step:        start it
+```
+
+- Each step has its own Pi session, named `<job>-<role>-r<round>`.
+- Durability is for each step, not for each tool call. Pi does not run again a tool call that was running at the crash.
+- An error sets the job to `failed` and saves `resumeFrom`. Resume returns to that status.
+- The step stays `running` in the job file after an error. The panel Logs tab therefore can show such a step under "Running now".
+- `crew resume` with no job id continues every job in `planning`, `working`, `reviewing`, `pushing` or `failed`, one after the other. It skips `reproducing` (issue #20).
+
+## Time limits
+
+| What | Limit |
+| --- | --- |
+| One step | 45 minutes |
+| One `crew improve` trial step | 10 minutes |
+| One CI test command | 30 minutes |
+| One panel health command | 5 seconds |
+
+A timeout stops the whole process tree of the step. Then the step counts as an error and the job goes to `failed`.
+
+## Branches
+
+- The job branch is `<branchPrefix><job>`. The default is `crew/<job>`.
+- `crew run` needs a clean checkout. It switches to `main`, tries `git pull --ff-only`, then creates the branch. A failed pull does not stop it.
+- If the branch setup fails, crew sets the job to `cancelled`, prints the error and exits 1.
+- `crew board` uses a new worktree from `origin/main` for each job. See [GitHub board](board.md#worktrees).
+
+## Push and PR
+
+Only a human `crew approve` from `awaiting_push_approval` starts a push.
+
+```
+  check: job branch is checked out
+  check: HEAD equals the reviewed commit  --no--> [needs_human]
+        |
+        v
+  origin already has this commit? -- yes --> skip the push
+        | no
+        v
+  git spush origin <sha>:refs/heads/<branch>      (Sphinx asks here)
+        |
+        v
+  check: origin now has the reviewed commit
+        |
+        v
+  open PR for this branch exists? -- yes --> use it
+        | no
+        v
+  gh pr create --base <prBase or main>
+```
+
+- A resume skips what already happened.
+- Worktree jobs push from the main checkout, because Sphinx in WSL cannot follow a worktree's Windows path.
+- Sphinx prints a browser link, because crew runs it through pipes and not through a terminal.
+- The PR title is `crew: ` plus the first 60 characters of the task.
+- The PR body has the job id, `Closes #<issue>` for board jobs, the rounds, the verdict, the cost and the plan.
+- If the branch already has an open PR, crew uses it and ignores a new `--base` (issue #6).
+- After the push, a local job files the issues that the steps reported, unless it has `--no-issues`. A CI job files them only with `--file-issues`. A failure here never undoes `done`. See [Issues a job finds](issues.md).
+
+## Inside one step
+
+```
+  Crew.step()
+    |
+    v
+  PiEngine.runStep()
+    pi --mode json --session-id <id> --model <model> --tools <list> [--no-mcp] --print
+    stdin:  the prompt (no prompt text goes through a shell)
+    env:    CREW_ROLE=<role>, and CREW_ALLOWED_COMMANDS in CI
+    |
+    v
+  PiJsonCollector reads the event stream, line by line
+    keeps: last assistant message, total cost, tool calls, blocked commands
+    |
+    v
+  step is good only if: exit code 0, final message has text, stopReason is "stop"
+```
+
+`CREW_ROLE` tells the permission gate to block outbound commands in the step. Only crew itself pushes.
+
+## The job file
+
+Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read it.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Job id: `j`, then 12 digits of UTC date and time, then 4 random characters. |
+| `task` | The task text. |
+| `repo` | The folder the steps run in. For board jobs, the worktree. |
+| `branch` | The job branch. |
+| `status` | One of the [job statuses](#job-statuses). |
+| `round` | The current review round, from 1. |
+| `steps` | All steps, see below. |
+| `costTotal` | Money spent, in USD. |
+| `costCap` | The cap of this job, in USD. |
+| `createdAt`, `updatedAt` | ISO times. |
+| `verdict` | The last verdict. |
+| `note` | Why the job stopped. Each stop replaces it. |
+| `prUrl` | The PR. |
+| `prBase` | The branch that the PR goes into. Not set means `main`. A CI job saves the branch it started from here. |
+| `resumeFrom` | The status to return to, after `failed` or `over_budget`. |
+| `reviewedSha` | The commit that the last review looked at. Only this commit can be pushed. |
+| `pushedSha` | The commit that crew pushed. |
+| `issue` | The GitHub issue number, for board jobs. |
+| `baseRepo` | The main checkout, for worktree jobs. |
+| `ci` | CI state, see [CI mode](ci-mode.md#the-ci-part-of-the-job-file). |
+| `findings` | The bugs and ideas that steps reported, see [Issues a job finds](issues.md). |
+| `findingProblems` | Issue blocks that crew could not use, and why. |
+| `noIssues` | `--no-issues`: the push files nothing. |
+
+Each item in `steps`:
+
+| Field | Meaning |
+| --- | --- |
+| `role`, `round` | Which step this is. |
+| `sessionId` | The Pi session. |
+| `model` | The model. Crew saves it when the step starts. |
+| `status` | `running` or `done`. The type also allows `failed`, but the flow does not set it. |
+| `startedAt`, `endedAt` | ISO times. |
+| `output` | The final text of the step. |
+| `cost` | The cost that Pi reported. |
+| `error` | The type allows it, but the flow does not set it. |
+| `headBefore`, `headAfter` | The branch head before and after the step. `headAfter` is for workers only. |
+| `toolCalls` | The number of tool calls. |
+| `blocked` | Shell commands that the permission gate refused. One line each, at most 120 characters, at most 20 for each step run. |
+
+## Tier 2
+
+Tier 2 means risky paths, listed in `risk-map.yml` under `tier2:`. In a normal job, the permission gate and the reviewer use this list. In CI, crew itself also checks it and pushes no Tier 2 change. See [risk-map.yml](configuration.md#risk-mapyml).
+
+## Why the engine is separate
+
+The flow needs only one thing from an engine: `runStep`. A future agent on Pi Durable can replace `PiEngine` with no change to the flow or the CLI. See `docs/adr/0001-pi-as-engine.md`.

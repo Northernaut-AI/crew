@@ -1,0 +1,316 @@
+import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
+import { $, api, closeSheet, notify, perform, sheet, showBanner, state, token, view } from "/core.js";
+import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
+
+let painted = null;
+
+function focusKey(el) {
+	if (el.id) return `#${CSS.escape(el.id)}`;
+	if (el.matches("a[href]")) return `a[href="${CSS.escape(el.getAttribute("href"))}"]`;
+	for (const attr of ["data-confirm", "data-run"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+	return null;
+}
+
+/**
+ * Put a screen on the page without taking anything from you. A refresh that changes nothing touches nothing.
+ * While you use a control outside the [data-results] parts, only those parts change, so the phone keyboard stays open and your typing is safe.
+ */
+function paint(html) {
+	if (html === painted) return;
+	painted = html;
+	const active = document.activeElement;
+	const key = active && view.contains(active) && active !== view ? focusKey(active) : null;
+	const scrolled = [...view.querySelectorAll("[data-scroll]")].map((el) => [el.dataset.scroll, el.scrollTop]);
+	const next = document.createElement("template");
+	next.innerHTML = html;
+	const fresh = next.content.querySelectorAll("[data-results]");
+	const old = [...view.querySelectorAll("[data-results]")];
+	const inControl = active?.matches("input, select, textarea") && view.contains(active) && !old.some((o) => o.contains(active));
+	if (inControl && old.length && old.length === fresh.length) old.forEach((o, i) => o.replaceWith(fresh[i]));
+	else {
+		view.replaceChildren(next.content);
+		if (key) view.querySelector(key)?.focus({ preventScroll: true });
+	}
+	for (const [name, top] of scrolled) {
+		const el = view.querySelector(`[data-scroll="${name}"]`);
+		if (el) el.scrollTop = top;
+	}
+}
+
+function showWaiting(jobs) {
+	const n = jobs.filter(isWaiting).length;
+	const badge = $("#waiting");
+	badge.hidden = !n;
+	badge.innerHTML = `${n}<span class="sr"> waiting</span>`;
+	document.title = n ? `(${n}) crew panel` : "crew panel";
+}
+
+let rendering = false;
+let renderAgain = false;
+let afterRender = null;
+async function render() {
+	// A job can change while this render waits on the network: dropping that would keep its button hidden until the next poll.
+	if (rendering) {
+		renderAgain = true;
+		return;
+	}
+	rendering = true;
+	try {
+		if (!token()) {
+			paint(`<div class="stack"><h2>Sign in</h2><p>Open the link printed by <code>crew panel</code>, or paste the token:</p><div><label for="tok">Token</label><input id="tok" class="field" autocapitalize="off" autocorrect="off" autocomplete="off"></div><button class="btn primary" data-save-token>Save</button></div>`);
+			return;
+		}
+		const [html, jobs] = await Promise.all([SCREENS[state.tab](), api("/api/jobs")]);
+		paint(html);
+		showWaiting(jobs);
+		state.offline = false;
+		showBanner();
+	} catch (e) {
+		if (e.auth) localStorage.removeItem("crew.token");
+		state.offline = !e.auth && e instanceof TypeError;
+		paint(`<div class="empty"><p>${esc(state.offline ? "Cannot reach the panel." : e.message)}</p><button class="btn" data-retry>Try again</button>${state.jobId ? `<p><a href="#jobs">Back to jobs</a></p>` : ""}</div>`);
+		showBanner();
+	} finally {
+		rendering = false;
+		if (renderAgain) {
+			renderAgain = false;
+			render();
+		} else {
+			const then = afterRender;
+			afterRender = null;
+			then?.();
+		}
+	}
+}
+
+function markTab(tab) {
+	for (const b of document.querySelectorAll("[data-tab]")) {
+		if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
+		else b.removeAttribute("aria-current");
+	}
+}
+
+/** The address is the screen, so the back button, a reload and a saved link all work. */
+function showRoute() {
+	const r = parseRoute(location.hash);
+	if (r.jobId !== state.jobId) state.bases = null;
+	if (!state.jobId && r.jobId) state.listY = scrollY;
+	const backToList = state.jobId && !r.jobId && r.tab === "jobs";
+	Object.assign(state, r);
+	markTab(r.tab);
+	closeSheet();
+	view.setAttribute("aria-busy", "true");
+	afterRender = () => {
+		view.removeAttribute("aria-busy");
+		scrollTo(0, backToList ? state.listY : 0);
+		if (r.jobId) $("#job-title")?.focus({ preventScroll: true });
+	};
+	render();
+}
+
+function go(hash) {
+	if ((location.hash || "#jobs") !== hash) location.hash = hash;
+	else {
+		scrollTo(0, 0);
+		render();
+	}
+}
+
+// ---- run output follow: poll a run until it ends, show its output in a sheet ----
+async function followRun(id) {
+	sheet(`<h2 id="sheet-title">Output</h2><pre id="run-out" aria-live="polite">starting…</pre><div class="row"><button class="btn" data-close>Close</button></div>`);
+	let shown = "";
+	let ended = false;
+	for (let i = 0; i < 600 && $("#run-out"); i++) {
+		try {
+			const { run, log } = await api(`/api/runs/${id}`);
+			const out = $("#run-out");
+			if (!out) break;
+			ended = Boolean(run.endedAt);
+			const html = linkify(log || "(no output yet)") + (ended ? `\n\n[finished, exit ${esc(run.exitCode)}]` : "");
+			// Only on a change: replacing a link while a finger is on it loses the tap.
+			if (html !== shown) {
+				out.innerHTML = html;
+				out.scrollTop = out.scrollHeight;
+				shown = html;
+			}
+			if (ended) break;
+		} catch (e) {
+			// The phone pauses this page while you answer Sphinx in another app: keep trying, unless the token is bad.
+			if (e.auth) break;
+		}
+		await new Promise((r) => setTimeout(r, 1500));
+	}
+	const out = $("#run-out");
+	if (out && !ended) out.append("\n\n[stopped following; it may still be running. Open it again from the job or Logs.]");
+	render();
+}
+
+// ---- events ----
+document.addEventListener("click", async (ev) => {
+	const t = ev.target.closest("button, [data-close]");
+	if (!t) return;
+	const d = t.dataset;
+	// The dialog itself is only hit outside its content: that is the backdrop.
+	if (t.matches("dialog") && ev.target !== t) return;
+	// Live updates skip the page under a sheet, so it may be out of date now.
+	if ("close" in d) {
+		closeSheet();
+		return render();
+	}
+	if (d.tab) return go(routeFor({ tab: d.tab, jobId: null }));
+	if ("dismiss" in d) {
+		$("#toast").hidden = true;
+		return;
+	}
+	if ("retry" in d) return render();
+	if ("clearFilters" in d) {
+		state.filters = { status: "", q: "" };
+		// The filters are not rebuilt while one has the focus, so clear what they show.
+		$("#f-q").value = "";
+		$("#f-status").value = "";
+		return render();
+	}
+	if ("back" in d) return go("#jobs");
+	if (d.confirm) return api(`/api/jobs/${d.id}`).then((j) => confirm(d.confirm, j), (e) => notify(e.message, true));
+	if (d.do) {
+		const reason = $("#reason")?.value.trim();
+		const costCap = $("#cost-cap")?.value;
+		closeSheet();
+		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(costCap && { costCap: Number(costCap) }) });
+		return run && followRun(run.id);
+	}
+	if ("newJob" in d) return newJobSheet();
+	if ("startJob" in d) {
+		const task = $("#nj-task").value.trim();
+		const repo = $("#nj-repo").value.trim();
+		const ci = $("#nj-ci").checked;
+		const skip = !!$("#nj-skip")?.checked;
+		const issue = ci ? $("#nj-issue").value.trim() : "";
+		const cap = $("#nj-cap").value.trim();
+		const flags = {
+			...(issue ? { issue } : { task }),
+			...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
+			...filingFlags(ci, $("#nj-issues").checked),
+			...(cap ? { costCap: Number(cap) } : {}),
+		};
+		const problem = (message, field) => {
+			$("#nj-error").textContent = message;
+			for (const f of [$("#nj-task"), $("#nj-repo")]) f.toggleAttribute("aria-invalid", f === field);
+			field?.focus();
+		};
+		if (!task && !issue) return problem("Say what crew should do.", $("#nj-task"));
+		if (!repo) return problem("Give the repo's absolute path.", $("#nj-repo"));
+		problem("");
+		t.disabled = true;
+		t.textContent = "Starting…";
+		const run = await perform({ action: "run", repo, ci, ...flags, profile: skip ? "crew-plain" : "crew" }, problem);
+		if (!run) {
+			t.disabled = false;
+			t.textContent = "Start";
+			return;
+		}
+		state.draftTask = "";
+		closeSheet();
+		return followRun(run.id);
+	}
+	if (d.board) {
+		state.boardRepo = $("#b-repo").value.trim();
+		const run = await perform({ action: "board", repo: state.boardRepo, max: Number($("#b-max").value), dryRun: d.board === "dry" });
+		return run && followRun(run.id);
+	}
+	if ("improve" in d) {
+		const run = await perform({ action: "improve", jobId: $("#i-job").value });
+		return run && followRun(run.id);
+	}
+	if (d.run) return followRun(d.run);
+	if (d.copy !== undefined) {
+		try {
+			await navigator.clipboard.writeText(d.copy);
+			t.textContent = "Copied";
+			setTimeout(() => (t.textContent = "Copy"), 2000);
+		} catch {
+			t.textContent = "Select and copy";
+		}
+		return;
+	}
+	if ("saveToken" in d) {
+		localStorage.setItem("crew.token", $("#tok").value.trim());
+		live();
+		return render();
+	}
+});
+
+document.addEventListener("change", (ev) => {
+	const id = ev.target.id;
+	if (id === "f-status") state.filters.status = ev.target.value;
+	else if (id === "l-role") state.logFilters.role = ev.target.value;
+	else if (id === "pr-base") state.prBase = ev.target.value;
+	else if (id === "b-max") return void (state.boardMax = Number(ev.target.value));
+	else if (id === "i-job") return void (state.improveJob = ev.target.value);
+	else if (id === "nj-ci") {
+		$("#nj-issues").checked = !ev.target.checked;
+		return updateJobNotice();
+	} else if (["nj-skip", "nj-confirm", "nj-hooks", "nj-issues"].includes(id)) return updateJobNotice();
+	else return;
+	render();
+});
+let typing;
+document.addEventListener("input", (ev) => {
+	if (ev.target.id === "nj-task") state.draftTask = ev.target.value;
+	if (ev.target.id === "b-repo") state.boardRepo = ev.target.value;
+	const m = { "f-q": ["filters", "q"], "l-q": ["logFilters", "q"], "l-job": ["logFilters", "jobId"], "l-repo": ["logFilters", "repo"] }[ev.target.id];
+	if (!m) return;
+	state[m[0]][m[1]] = ev.target.value.trim();
+	clearTimeout(typing);
+	typing = setTimeout(render, 350);
+});
+
+// Esc, and the phone's back gesture, close a sheet with no click.
+document.addEventListener("close", (ev) => {
+	if (!ev.target.matches?.("dialog.sheet")) return;
+	closeSheet();
+	render();
+}, true);
+document.addEventListener("toggle", (ev) => {
+	const key = ev.target.dataset?.step;
+	if (key) state.openSteps[key] = ev.target.open;
+}, true);
+addEventListener("hashchange", showRoute);
+matchMedia("(min-width: 1100px)").addEventListener("change", () => render());
+
+// ---- live updates (Server-Sent Events), with a slow poll as the fallback ----
+function live() {
+	if (!token()) return;
+	const es = new EventSource(`/api/events?token=${encodeURIComponent(token())}`);
+	let t;
+	es.addEventListener("change", () => {
+		clearTimeout(t);
+		t = setTimeout(() => !$("#sheet-root").innerHTML && render(), 300);
+	});
+	// Nothing announces what changed while the phone slept or the connection was down.
+	es.onopen = () => !$("#sheet-root").innerHTML && render();
+	es.onerror = () => {
+		es.close();
+		setTimeout(live, 5000);
+	};
+}
+
+// ---- pull to refresh ----
+let y0 = null;
+addEventListener("touchstart", (e) => { y0 = scrollY === 0 ? e.touches[0].clientY : null; }, { passive: true });
+addEventListener("touchmove", (e) => { if (y0 !== null) $("#ptr").hidden = e.touches[0].clientY - y0 < 80; }, { passive: true });
+addEventListener("touchend", (e) => {
+	if (y0 !== null && e.changedTouches[0].clientY - y0 >= 80) render();
+	$("#ptr").hidden = true;
+	y0 = null;
+});
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+markTab(state.tab);
+api("/api/config").then((c) => (state.config = c)).catch(() => {}).finally(() => {
+	showBanner();
+	render();
+	live();
+});
+setInterval(() => !$("#sheet-root").innerHTML && state.tab !== "system" && render(), 30_000);

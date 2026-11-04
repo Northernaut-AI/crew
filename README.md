@@ -4,6 +4,8 @@ A dispatcher for agent work in any repo: **planner -> worker -> reviewer**, with
 Each step runs Pi (your logins, skills, house rules, permission gate). Every step is saved to a
 logbook, so a job survives a crash or restart and continues where it stopped.
 
+**Handbook:** [docs/handbook/](docs/handbook/README.md) has every command, flag, setting and function, and the cost cap. The panel shows the same chapters at `/docs`.
+
 ## Requirements
 - Node.js 24 (`.node-version`; minimum 22.19), Pi 1.5.0 (tested; `~1.5.0`), Git Bash
 - Ubuntu (WSL) with Sphinx for checked pushes (`git spush`)
@@ -63,7 +65,8 @@ Off by default. Turn it on per repo in `.crew.json`:
 - `image`: any image with `bash` and your project's tools (letters, digits and `. _ - / :`). `network`: `"none"`
   (default) or `"bridge"` (needed if commands must download packages).
 - Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension installed in Pi. Without
-  that extension Pi ignores `CREW_SANDBOX` and bash runs on the host; crew cannot detect that.
+  that extension Pi ignores `CREW_SANDBOX` and bash runs on the host; crew cannot detect that. The one case crew
+  knows: the panel's `crew-plain` profile turns extensions off, so crew refuses its steps on a repo with a sandbox.
 - For `crew run`, `crew board` and `crew improve` trials, crew starts one container per job (`crew-<job>`, one per
   trial worktree for improve) before a step: the job's checkout (or worktree) mounted at `/work`, no network,
   all capabilities dropped, `no-new-privileges`, and on Linux or macOS your own user id. Each step gets
@@ -178,7 +181,7 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
 - Pi steps do not get `GH_TOKEN`/`GITHUB_TOKEN`; the test command runs without variables that look like secrets.
   Neither is a security boundary: see "Sandbox (local jobs)" above.
 - `--confirm-pr`: every check runs, then the job waits at `awaiting_push_approval`; `crew approve <job>` pushes with
-  plain git push and opens the draft PR. Off by default, so unattended runners keep working.
+  plain git push and opens the draft PR. Off in the CLI, so unattended runners keep working; on by default in the panel.
 - `--run-hooks`: crew's commits run the repo's hooks. Off by default: a hook is repo code a step can edit, and it runs
   outside the permission gate. Variables that look like secrets are removed, but a hook can still use a `gh` login and
   the checkout's git credentials: the same exposure as the test command.
@@ -228,7 +231,7 @@ The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay 
 A step that finds a bug or idea outside its task does not fix it and does not run `gh issue create`: the permission
 gate blocks that in crew steps. It writes a `crew-issues` block in its output, and crew's own process files it.
 
-- **When:** for a local job, after the push, or when you ask: `crew issues <job> --file`, at
+- **When:** for a local job, after the push, or when you ask: `crew issues <job> --file`, or **File issues (N)** on the job page, at
   any status but a running one. So a rejected or failed job can still file what it found. `--no-issues` leaves only
   the request. A CI job files after the push only with `--file-issues`. A hand-off job has no token, so it files only
   on request; in the hosted hand-off flow nobody asks, so its findings are never filed.
@@ -238,6 +241,66 @@ gate blocks that in crew steps. It writes a `crew-issues` block in its output, a
 - **Limits:** the secret and email removal is patterns only, and only an exact title counts as a duplicate. A filing
   failure never fails a pushed job: the note says what failed, and asking again retries what is left. A zero-width
   space follows each `@` in model text, also in code such as `@types/node`, so text copied from a PR or issue can break.
+
+## Control panel: crew panel
+
+```
+crew panel                      # http://127.0.0.1:4317, this machine only
+crew panel --host 100.x.y.z     # reachable from your phone (a LAN address also needs --insecure-http)
+```
+
+A web page built for a phone (installable: "Add to Home Screen"). Tabs: **Jobs** (start, approve, reject,
+resume, steps, cost, PR link), **Board** (dry run, start), **Logs** (all, or by job, agent, repo, text),
+**Improve**, **System** (read-only: Pi, the northernaut-pi package, provider logins by name, MCP/Arc, gh, Sphinx, Jev yes/no,
+worktrees, board lock, Pi sessions, skills, `improve/*` branches).
+
+- **Phone setup:** run `crew panel --host <your Tailscale IP>`, open the printed link once on the phone
+  (the token is in the `#` part of the link and is not sent to the server). It is kept on the phone.
+  The token file is `~/.crew/panel/token` (mode 0600); delete it to make a new one.
+- **Safe by default:** it listens on `127.0.0.1`. The panel speaks plain http, so `--host` takes a Tailscale address
+  with no other flag, and any other address needs `--insecure-http`. It refuses `0.0.0.0` and `::`. Every API call
+  needs the token; changes (POST) also need the same origin.
+- **New job:** the form has CI mode, a GitHub issue in place of the text, **Ask me before the PR**, **Run repo hooks**,
+  **File issues automatically**, **Cost cap**, and **Skip permissions** with `--allow-plain`. Each one is the CLI flag of the same name. **File issues automatically** is on
+  for a local job and off in CI mode, and it sends `--no-issues` or `--file-issues` to match.
+  With the gate off or hooks on, agents and hooks can use your full GitHub login. With `--host`, anyone on that
+  network who has the panel token can start such a job.
+- **crew vs crew-plain:** each job keeps the profile it started with. `crew` uses your `CREW_PI`, or `pi`,
+  with the permission gate if Pi loads the northernaut-pi package. `crew-plain` uses `pi --no-extensions` (**no gate**,
+  marked in red; also no MCP tools, and refused on a repo with a sandbox). It is off unless you pass `--allow-plain`, which needs a listen address on this machine (an ssh tunnel
+  can still reach it, with the token), and never for the board or a GitHub issue. `CREW_ENGINE=durable` does not read
+  `CREW_PI`, so `crew-plain` does not turn off its gate.
+- **It runs the CLI:** every button starts `node src/cli.ts <command>` as its own process (no shell, fixed
+  list of commands, checked job ids). Jobs keep running if the panel stops. Output is saved in
+  `~/.crew/panel/runs/` with secrets hidden.
+- **Accept and create PR:** a job waiting for push approval shows a list of the branches on origin (`main`
+  first). Choose one and tap **Accept and create PR**. Sphinx still runs on every push and the panel does not
+  answer it: Sphinx prints a link in the run output, and you open the link and answer. The push output stays
+  available from the job page while the push runs. The same command is shown to copy, for use in a terminal.
+  If the list cannot be read or is empty, the button stays and uses `main` (or the branch saved on the job). Crew
+  checks that branch on origin first and stops without pushing if it is missing.
+- **Over budget:** Resume asks for a higher cap (at most $50) and the job continues from where it stopped. The
+  same is `crew resume <job> --cost-cap <usd>`. Editing `costCapUsd` in `.crew.json` changes only new jobs. CI jobs
+  and jobs that went over budget before this option existed cannot be continued. A push is never stopped by the
+  cap, because it costs no model money.
+- **Stuck jobs:** a job in a running status with no live panel run shows **Stuck?** with Resume and Reject. The
+  panel cannot see a terminal, so if a terminal is running that job, Resume starts a second copy; the confirm
+  sheet says so. A job that stopped before its first step (a dirty checkout, for example) offers only Reject,
+  because a resume would plan on whatever branch is checked out.
+- **PR into another branch:** a job branch always starts from `main`, so a PR into another branch can also
+  show commits crew did not review, or conflicts. The panel warns you before it starts.
+- **New job options:**
+  - **Run in CI mode** starts `crew run --ci`: no plan approval, and a push approval only with **Ask me before the
+    PR**, which is on by default. It switches branch in your own
+    checkout (no uncommitted changes allowed), pushes with plain `git push` (**Sphinx does not ask**) and opens a
+    draft PR. It does not add `--handoff` or `--result`.
+  - **Skip permissions (no gate)** starts the job on the `crew-plain` profile. The job keeps it, so it covers every
+    step. The box shows only with `--allow-plain`.
+  Under each box, the dialog says what happens when the box is off and when it is on. The dialog shows a red
+  warning when CI mode, hooks or Skip permissions is on.
+- **Who can push:** anyone with the panel token can start a push and also see the Sphinx link. Keep the token private.
+- **Not yet:** a lock per job (the panel refuses a second action on the same job it started, but a CLI
+  run at the same moment is not detected) and live output of a running step (the panel shows a step when it ends).
 
 ## Tweak per project
 

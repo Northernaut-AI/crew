@@ -1,0 +1,52 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { safeGitArgs } from "../improve/env.ts";
+import type { Exec } from "./health.ts";
+
+/** Read-only view of Pi and northernaut-pi. Nothing here changes a file or a branch. */
+
+export interface PiSession {
+	name: string;
+	modifiedAt: string;
+	bytes: number;
+}
+
+/** Pi sessions (`<piDir>/sessions/<project>/<id>.jsonl`), newest first. Names only, no content. */
+export function listPiSessions(piDir: string, limit = 50): PiSession[] {
+	const root = join(piDir, "sessions");
+	if (!existsSync(root)) return [];
+	const out: (PiSession & { t: number })[] = [];
+	for (const d of readdirSync(root, { withFileTypes: true })) {
+		if (!d.isDirectory()) continue;
+		for (const f of readdirSync(join(root, d.name))) {
+			if (!f.endsWith(".jsonl")) continue;
+			const st = statSync(join(root, d.name, f));
+			out.push({ name: `${d.name}/${f}`, modifiedAt: st.mtime.toISOString(), bytes: st.size, t: st.mtimeMs });
+		}
+	}
+	return out.sort((a, b) => b.t - a.t).slice(0, limit).map(({ t: _t, ...s }) => s);
+}
+
+export function listSkills(piRepo: string): { name: string; description: string }[] {
+	const root = join(piRepo, "skills");
+	if (!existsSync(root)) return [];
+	const out: { name: string; description: string }[] = [];
+	for (const d of readdirSync(root, { withFileTypes: true })) {
+		const file = join(root, d.name, "SKILL.md");
+		if (!d.isDirectory() || !existsSync(file)) continue;
+		const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
+		out.push({ name: d.name, description: /^description:\s*(.+)$/m.exec(front)?.[1].trim() ?? "" });
+	}
+	return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Current branch and `improve/*` branches of the northernaut-pi checkout (the ones waiting for a human review). */
+export async function piBranches(piRepo: string, exec: Exec): Promise<{ current?: string; improve: string[] }> {
+	const git = (args: string[]) => exec("git", ["-C", piRepo, ...safeGitArgs(args)]);
+	const cur = await git(["branch", "--show-current"]);
+	const imp = await git(["branch", "--list", "improve/*"]);
+	return {
+		current: cur.code === 0 ? cur.out.trim() || undefined : undefined,
+		improve: imp.code === 0 ? imp.out.split(/\r?\n/).map((l) => l.replace(/^[*+\s]+/, "").trim()).filter(Boolean) : [],
+	};
+}

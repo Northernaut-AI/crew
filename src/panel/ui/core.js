@@ -1,0 +1,85 @@
+import { esc, parseRoute, stalled, statusChip } from "/render.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+const view = $("#view");
+const state = { tab: "jobs", jobId: null, filters: { status: "", q: "" }, logFilters: { role: "", jobId: "", repo: "", q: "" }, config: { repos: [] }, offline: false, openSteps: {} };
+
+// ---- token: arrives once in the URL fragment (never sent to the server), then lives in localStorage ----
+const frag = new URLSearchParams(location.hash.slice(1));
+if (frag.get("token")) {
+	localStorage.setItem("crew.token", frag.get("token"));
+	history.replaceState(null, "", location.pathname);
+}
+Object.assign(state, parseRoute(location.hash));
+const token = () => localStorage.getItem("crew.token") || "";
+
+async function api(path, body) {
+	const res = await fetch(path, {
+		method: body ? "POST" : "GET",
+		headers: { "x-panel-token": token(), ...(body ? { "content-type": "application/json" } : {}) },
+		body: body ? JSON.stringify(body) : undefined,
+	});
+	const data = await res.json().catch(() => ({}));
+	if (res.status === 401) throw Object.assign(new Error("Token missing or wrong. Open the link printed by `crew panel`."), { auth: true });
+	if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+	return data;
+}
+
+function banner(text, bad = false) {
+	const b = $("#banner");
+	b.hidden = !text;
+	b.textContent = text || "";
+	b.className = bad ? "banner bad" : "banner";
+}
+
+let toastTimer;
+function notify(text, bad = false) {
+	const t = $("#toast");
+	$("#toast-text").textContent = text;
+	t.classList.toggle("bad", bad);
+	t.setAttribute("role", bad ? "alert" : "status");
+	t.hidden = false;
+	clearTimeout(toastTimer);
+	// An error stays until you dismiss it: you may be looking away.
+	if (!bad) toastTimer = setTimeout(() => (t.hidden = true), 6000);
+}
+
+function showBanner() {
+	banner(state.offline ? "Cannot reach the panel." : state.config.allowPlain ? "--allow-plain is on: New job can start agents with NO permission gate." : "", !state.offline && !!state.config.allowPlain);
+}
+
+const chip = (status) => {
+	const c = statusChip(status);
+	return `<span class="chip ${c.tone}">${esc(c.text)}</span>`;
+};
+const stuckChip = (j) => (stalled(j) ? `<span class="chip attention">Stuck?</span>` : "");
+const short = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean).slice(-2).join("/");
+const time = (t) => (t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+const isSplit = () => matchMedia("(min-width: 1100px)").matches;
+
+// ---- actions and the confirm sheet ----
+function sheet(html, wide = false) {
+	const root = $("#sheet-root");
+	root.innerHTML = `<dialog class="sheet${wide ? " wide" : ""}" data-close aria-labelledby="sheet-title"><div class="sheet-body">${html}</div></dialog>`;
+	root.firstElementChild.showModal();
+	// Chrome's own choice would be the scrolling body of the sheet, which is no use to anyone.
+	(root.querySelector("[autofocus]") ?? root.querySelector("button, textarea, input, select"))?.focus();
+}
+function closeSheet() {
+	// close() first: it gives the focus back to the button that opened the sheet.
+	$("#sheet-root dialog")?.close();
+	$("#sheet-root").innerHTML = "";
+}
+
+async function perform(req, onError = (message) => notify(message, true)) {
+	try {
+		const { run } = await api("/api/actions", req);
+		notify(`Started ${run.action}${run.jobId ? ` for ${run.jobId}` : ""}.`);
+		return run;
+	} catch (e) {
+		onError(e.message);
+		return null;
+	}
+}
+
+export { $, api, banner, chip, closeSheet, isSplit, notify, perform, sheet, short, showBanner, state, stuckChip, time, token, view };

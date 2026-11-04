@@ -1,0 +1,287 @@
+# CLI reference
+
+Run `crew` with no command to see the short help.
+
+## All commands
+
+| Command | What it does |
+| --- | --- |
+| [`crew run`](#crew-run) | Starts a job. It plans, then waits for approval. |
+| [`crew run --ci`](#crew-run---ci) | Runs a job to its end with no human. |
+| [`crew publish`](#crew-publish) | Pushes a verified CI hand-off and opens its draft PR. |
+| [`crew status`](#crew-status) | Lists jobs, or shows one. |
+| [`crew stats`](#crew-stats) | Shows step time and cost for each role, from all jobs. |
+| [`crew approve`](#crew-approve) | Approves the plan, the push, or a human fix. |
+| [`crew reject`](#crew-reject) | Cancels a job. |
+| [`crew resume`](#crew-resume) | Continues a job after a crash, an error or a cap stop. |
+| [`crew log`](#crew-log) | Shows the outputs of steps. |
+| [`crew issues`](#crew-issues) | Lists the bugs and ideas that a job's steps reported, and can file them. |
+| [`crew improve`](#crew-improve) | Tests skill edits from a finished job. |
+| [`crew board`](#crew-board) | Starts jobs for ready GitHub issues. |
+| [`crew panel`](#crew-panel) | Starts the web control panel. |
+
+## Errors and exit codes
+
+Each command prints `crew: <message>` to stderr and exits 1 on an error that it throws. An unknown command prints the help and exits 0.
+
+Only `crew run --ci` and `crew publish` have more [exit codes](#ci-exit-codes).
+
+> `crew approve` and `crew resume` exit 0 even when the job ends as `failed`, because the failure is a saved status and not a thrown error (issue #2). Read the printed status.
+
+## What a job summary looks like
+
+`run`, `status`, `approve`, `reject`, `resume` and `board` print this summary:
+
+```
+j202611021906ab12  awaiting_plan_approval  round 1  $0.42/5  /path/to/repo
+  task: Add a Quick start section to README.md
+  note: <only if the job has a note>
+  PR: <only if the job has a PR>
+  issues: <only if a step reported issues>
+  next: read the plan (crew log <job> planner), then: crew approve <job>
+```
+
+## crew run
+
+```
+crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues]
+```
+
+Starts a job. The command returns when the plan is ready.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--repo <path>` | current folder | The repository to work in. |
+| `--cost-cap <usd>` | `.crew.json`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
+| `--no-issues` | off | The push files no issues. `crew issues <job> --file` still can. |
+
+All words that are not flags become the task. `--confirm-pr`, `--run-hooks` and `--file-issues` need `--ci`: without it, they are an error.
+
+The checkout must be clean. If it is not clean, crew sets the job to `cancelled`, prints the error and exits 1.
+
+## crew run --ci
+
+```
+crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>")
+              [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues]
+              [--repo <path>] [--result <file>]
+```
+
+Runs a job to its end with no human, unless you add `--confirm-pr`. You must give exactly one task source.
+
+| Flag | Meaning |
+| --- | --- |
+| `--ci` | Selects this mode. |
+| `--issue <owner/repo#N>` | Reads the task from a GitHub issue. Needs `gh` access. The PR closes the issue. |
+| `--task-file <file>` | Reads the task from a JSON file: `{"repo", "number", "title", "body"}`. Needs no token. The PR closes the issue. |
+| `"<task>"` | The task as text. |
+| `--handoff <dir>` | Writes `fix.bundle` and `handoff.json` to this folder, and does not push. |
+| `--cost-cap <usd>` | The operator's budget: above 0, at most 50. The repo can only lower it. |
+| `--confirm-pr` | Every check runs, then the job waits for `crew approve` before it pushes and opens the draft PR. |
+| `--run-hooks` | Crew's commits run the repo's hooks. See [Who commits](ci-mode.md#who-commits). |
+| `--file-issues` | The push files what the steps reported. It is off by default, because this is model text that can come from an outside report. It files nothing on the `--handoff` path. |
+| `--repo <path>` | The repository. The default is the current folder. |
+| `--result <file>` | Writes the [result JSON](ci-mode.md#result-file) here. Crew writes it even after a usage error. |
+
+Full guide: [CI mode](ci-mode.md).
+
+### CI exit codes
+
+| Code | Result status | Meaning |
+| --- | --- | --- |
+| 0 | `pr_opened` or `ready` | Draft PR opened, or hand-off written. |
+| 2 | `needs_human` or `proposal` | A human must act. A job that waits at `--confirm-pr` also exits 2. |
+| 3 | `over_budget` | The job went over its cap. |
+| 1 | `failed` | An error stopped the job. |
+
+## crew publish
+
+```
+crew publish --handoff <dir> --repo <path> [--result <file>]
+```
+
+Verifies a hand-off, pushes its exact commit and opens the draft PR. It runs no repo code and no agent code.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--handoff <dir>` | yes | The folder with `fix.bundle` and `handoff.json`. |
+| `--repo <path>` | yes | The checkout at the base commit, with push rights. |
+| `--result <file>` | no | Reads the agent job's result and rewrites it. Keeps its cost, tests and steps. |
+
+Exit 0 with status `pr_opened`, or exit 1 with status `failed`. See [Hand-off](ci-mode.md#hand-off).
+
+## crew status
+
+```
+crew status [<job>]
+```
+
+With a job id, shows that job. With no id, shows all jobs, oldest first.
+
+## crew stats
+
+```
+crew stats [--json]
+```
+
+Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. Crew counts steps that still run, but leaves them out of the times. With `--json`, the output is JSON.
+
+## crew approve
+
+```
+crew approve <job> [--base <branch>]
+```
+
+| Job status | What approve does |
+| --- | --- |
+| `awaiting_plan_approval` | Starts the worker and the reviewer. The command waits until they stop. |
+| `awaiting_push_approval` | Pushes through Sphinx and opens the PR. A CI job uses plain `git push` and a draft PR, and Sphinx does not ask. |
+| `needs_human` | Adds one round and reviews your fix again. It never pushes directly. |
+| any other | Error: `nothing to approve`. |
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--base <branch>` | `main`, or the branch saved on the job | The branch that the PR goes into. Only for `awaiting_push_approval`. |
+
+Crew checks `--base` before it changes anything. The branch must exist on origin, and it must not be the job's own branch. Crew saves the choice on the job, so a resume keeps it.
+
+> The job branch starts from `main`. A PR into another branch can also show commits that crew did not review, or conflicts.
+
+## crew reject
+
+```
+crew reject <job> ["reason"]
+```
+
+Sets the job to `cancelled`. The reason becomes the note. The default note is `rejected by human`.
+
+- This works from any status, also from `done`.
+- This changes only the job file. **It does not stop a running step.** A process that is still working on the job can overwrite the status when it saves.
+- For a board job, this frees the issue.
+
+## crew resume
+
+```
+crew resume [<job>] [--cost-cap <usd>]
+```
+
+Continues from the last saved point.
+
+| Flag | Meaning |
+| --- | --- |
+| `<job>` | The job. With no job, crew resumes all jobs in `planning`, `working`, `reviewing`, `pushing` or `failed`. |
+| `--cost-cap <usd>` | A higher cap for an over-budget job. It needs a job id. |
+
+`--cost-cap` is refused unless all of these are true:
+
+- The job status is `over_budget`.
+- The job is not a CI job.
+- The job saved `resumeFrom`.
+- The new cap is above the money already spent and at most $50.
+
+A job stuck in `planning` with no step, on another branch, is cancelled and runs nothing.
+
+See [Budget and cost cap](budget.md).
+
+## crew log
+
+```
+crew log <job> [<role>]
+```
+
+Prints the output of each step. With a role, prints only the steps of that role. The roles are `planner`, `reproducer`, `worker`, `reviewer` and `coach`. An unknown role prints nothing.
+
+Each step starts with a header:
+
+```
+===== reviewer round 1 (openai/gpt-6-sol, done, $0.312) =====
+```
+
+## crew issues
+
+```
+crew issues <job> [--file]
+```
+
+Lists the bugs and ideas that the job's steps reported. Each line shows the issue URL or why it is not filed, the kind, the title and the place.
+
+| Flag | Meaning |
+| --- | --- |
+| `--file` | Files what is left, at most 10 in one pass. Not allowed while the job is running. |
+
+Full guide: [Issues a job finds](issues.md).
+
+## crew improve
+
+```
+crew improve <job> [--pi <path>] [--base <commit>]
+```
+
+Tests skill edits from a finished job. Winners go on a local branch. Nothing is pushed.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--pi <path>` | `~/dev/northernaut-pi` | The northernaut-pi checkout with the skills. |
+| `--base <commit>` | the first worker's `headBefore` | The start commit. Use it only for jobs from before crew 0.2. 7 to 40 hex characters. |
+
+Full guide: [crew improve](improve.md).
+
+## crew board
+
+```
+crew board [--repo <path>] [--max <n>] [--dry-run]
+```
+
+Does one pass over the open GitHub issues.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--repo <path>` | current folder | The repository. |
+| `--max <n>` | 2 | The most jobs at the same time, from 1 to 4. |
+| `--dry-run` | off | Shows what would start. It changes nothing and takes no lock. |
+
+Full guide: [GitHub board](board.md).
+
+## crew panel
+
+```
+crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain]
+```
+
+Starts the web panel. The process stays open.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--port <n>` | 4317 | The port, from 1 to 65535. |
+| `--host <ip>` | `127.0.0.1` | The address to listen on. Crew refuses `0.0.0.0` and `::`. An address other than this machine prints a warning. |
+| `--insecure-http` | off | Accepts a `--host` outside the Tailscale ranges, where the token travels as clear text. |
+| `--allow-plain` | off | Jobs can run with no permission gate. See [Profiles](panel.md#profiles). Crew refuses it with `--host` on another address. |
+
+Full guide: [Control panel](panel.md).
+
+## All flags
+
+| Flag | Commands |
+| --- | --- |
+| `--repo <path>` | `run`, `run --ci`, `publish`, `board` |
+| `--ci` | `run` |
+| `--issue <owner/repo#N>` | `run --ci` |
+| `--task-file <file>` | `run --ci` |
+| `--handoff <dir>` | `run --ci`, `publish` |
+| `--result <file>` | `run --ci`, `publish` |
+| `--cost-cap <usd>` | `run`, `run --ci`, `resume` |
+| `--confirm-pr` | `run --ci` |
+| `--run-hooks` | `run --ci` |
+| `--no-issues` | `run` |
+| `--file-issues` | `run --ci` |
+| `--file` | `issues` |
+| `--json` | `stats` |
+| `--base <branch>` | `approve` |
+| `--base <commit>` | `improve` |
+| `--pi <path>` | `improve` |
+| `--max <n>` | `board` |
+| `--dry-run` | `board` |
+| `--port <n>` | `panel` |
+| `--host <ip>` | `panel` |
+| `--insecure-http` | `panel` |
+| `--allow-plain` | `panel` |

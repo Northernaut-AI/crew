@@ -1,0 +1,296 @@
+// Pure helpers shared by the browser UI and the tests. No DOM access here.
+
+/** What the human should do next with a job in this status (same meaning as the CLI's NEXT table). */
+export function nextAction(status) {
+	switch (status) {
+		case "awaiting_plan_approval":
+		case "awaiting_push_approval":
+		case "needs_human":
+			return "approve";
+		case "failed":
+			return "resume";
+		case "over_budget":
+			return "reject";
+		case "planning":
+		case "reproducing":
+		case "working":
+		case "reviewing":
+		case "pushing":
+			return "watch";
+		default:
+			return "none";
+	}
+}
+
+const LABELS = {
+	awaiting_plan_approval: ["Plan ready", "attention"],
+	awaiting_push_approval: ["Review ready", "attention"],
+	needs_human: ["Needs you", "attention"],
+	failed: ["Failed", "bad"],
+	over_budget: ["Over budget", "bad"],
+	cancelled: ["Cancelled", "muted"],
+	done: ["Done", "good"],
+	ready: ["Hand-off ready", "good"],
+	proposal: ["Proposal", "muted"],
+};
+
+/** Text and colour class for a status chip. Colour is never the only signal: the text always says it. */
+export function statusChip(status) {
+	return LABELS[status] ? { text: LABELS[status][0], tone: LABELS[status][1] } : { text: status.replaceAll("_", " "), tone: "active" };
+}
+
+/** A running status with no live panel run: the process died, or a terminal runs it (the panel cannot see terminals). */
+export const stalled = (job) => nextAction(job.status) === "watch" && !job.liveRun;
+
+/** Same limit as config.ts, which the browser cannot import; a test keeps them equal. */
+export const MAX_COST_CAP_USD = 50;
+
+/** Crew refuses a new cap for a CI job, and for an older job that never saved where to continue. */
+export const canRaiseCap = (job) => job.status === "over_budget" && !job.ci && !!job.resumeFrom;
+
+/** Next-step sentence; for the push step also the same action as a terminal command, for when the panel cannot be used. */
+export function nextHint(job, base) {
+	if (job.status === "awaiting_push_approval") {
+		const text = job.ci ? "Every check passed. Check the review, choose a branch, then accept: crew pushes with plain git push and opens a draft PR. Sphinx does not ask." : "Check the review, choose a branch, then accept. Sphinx asks a question: its link appears in the output.";
+		return { text, command: `crew approve ${job.id}${base ? ` --base ${base}` : ""}` };
+	}
+	if (stalled(job)) {
+		if (!job.steps?.length) return { text: "Crew stopped before the first step, so this job never started. The run output in Logs says why. Reject it, fix the cause and start a new job." };
+		return { text: `No panel run is working on this job. If a terminal is running it, wait${job.status === "pushing" ? ": the Sphinx link is in that terminal" : ""}. If not, resume it or reject it.` };
+	}
+	if (job.status === "pushing") return { text: job.ci ? "Pushing." : "Pushing. Sphinx may be waiting for your answer: open the output and tap its link." };
+	if (job.status === "proposal") return { text: "Tier 2: crew did not push anything. Read the proposal below. A person makes this change by hand, so there is nothing to approve here." };
+	const a = nextAction(job.status);
+	if (a === "approve") return { text: job.status === "needs_human" ? "Fix it by hand, then approve to review again, or reject." : "Read the plan, then approve or reject." };
+	if (a === "resume") return { text: "Fix the cause, then resume." };
+	if (a === "reject") return { text: canRaiseCap(job) ? "This job reached its cost cap. Continue with a higher cap, or reject it." : "This job reached its cost cap and cannot continue. Reject it and start a new one." };
+	if (a === "watch") return { text: "Running. This page updates when it moves on." };
+	return { text: "" };
+}
+
+/** Which action buttons to show. "accept" is `crew approve` of a reviewed branch: it pushes and opens the PR. */
+export function actionsFor(job) {
+	const a = [];
+	if (job.status === "awaiting_plan_approval" || job.status === "needs_human") a.push("approve");
+	if (job.status === "awaiting_push_approval") a.push("accept");
+	if (stalled(job) || ["awaiting_plan_approval", "awaiting_push_approval", "needs_human", "over_budget", "failed"].includes(job.status)) a.push("reject");
+	// No steps: setup failed (a dirty checkout, say), so the job's branch may not exist and a resume would plan on whatever is checked out.
+	if (job.status === "failed" || canRaiseCap(job) || (stalled(job) && job.steps?.length)) a.push("resume");
+	// Not while it runs: crew refuses, because two processes would be saving the job.
+	if (nextAction(job.status) !== "watch" && pendingFindings(job).length) a.push("issues");
+	return a;
+}
+
+export const pendingFindings = (job) => (job.findings ?? []).filter((f) => !f.issueUrl);
+
+export const actionLabel = (a, job) => {
+	if (a === "accept") return "Accept and create PR";
+	if (a === "issues") return `File issues (${pendingFindings(job).length})`;
+	return a[0].toUpperCase() + a.slice(1);
+};
+
+/** Words for the confirm sheet shown before accept, approve or reject. */
+export function confirmCopy(action, job, base = "main") {
+	if (action === "issues") {
+		const n = pendingFindings(job).length;
+		return { title: `File ${n} issue${n === 1 ? "" : "s"} on GitHub?`, body: "Crew looks for an issue with the same title first, adds the bug or enhancement label, and removes the secrets and emails it can recognize. A model wrote this text, so read it first. At most 10 go in one pass.", confirm: "File issues", danger: false };
+	}
+	if (action === "accept" && job.ci) {
+		const warning = job.prBase && base !== job.prBase ? ` This job started from ${job.prBase}, so the PR into ${base} can also show commits crew never reviewed, or conflicts.` : "";
+		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} with plain git push and opens a draft PR into ${base}. Sphinx does not ask.${warning}`, confirm: "Push and open PR", danger: false };
+	}
+	if (action === "accept") {
+		// Job branches always start from main, so only a PR into main shows exactly what was reviewed.
+		const warning = base === "main" ? "" : ` This job started from main, so the PR into ${base} can also show commits crew never reviewed, or conflicts.`;
+		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} and opens a PR into ${base}. Sphinx asks its question first: tap its link in the output.${warning}`, confirm: "Push and open PR", danger: false };
+	}
+	if (action === "reject") return { title: "Reject this job?", body: `${job.id} will be cancelled. This cannot be undone.`, confirm: "Reject", danger: true };
+	if (action === "approve") return { title: "Approve this job?", body: job.status === "awaiting_plan_approval" ? "The worker starts on the plan now." : "The reviewer will look at your changes again.", confirm: "Approve", danger: false };
+	if (job.status === "over_budget") return { title: "Continue with a higher cap?", body: `It has spent $${job.costTotal.toFixed(2)} and continues from where it stopped, up to the new cap.`, confirm: "Resume", danger: false };
+	return { title: "Resume this job?", body: job.status === "failed" ?"It continues from the failed step." : "It continues from the last saved step. If a terminal is still running this job, this starts a second copy.", confirm: "Resume", danger: false };
+}
+
+/** The flag of the File issues box. A local job files unless told not to; a CI job files only if told to. */
+export function filingFlags(ci, on) {
+	if (ci) return on ? { fileIssues: true } : {};
+	return on ? {} : { noIssues: true };
+}
+
+/** Warning text under the New job form. Red (danger) when a box removes a safety step. */
+export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssues, fileIssues }) {
+	const parts = [];
+	if (ci && confirmPr) parts.push("CI mode runs every step and check, then asks you before it pushes with plain git push (Sphinx does not ask) and opens a draft PR. Your checkout must have no uncommitted changes.");
+	else if (ci) parts.push("CI mode runs the whole job with no approvals: it pushes the branch with plain git push (Sphinx does not ask) and opens a draft PR. Your checkout must have no uncommitted changes.");
+	if (ci && runHooks) parts.push("Repo hooks run on crew's commits, outside the permission gate, and a step can edit a hook. Token variables are removed, but your keyring login still works on this machine.");
+	if (skipPermissions) parts.push("Skip permissions: agents run with no permission gate (plain Pi).");
+	const filing = noIssues ? " Crew files no issues on push: use File issues on the job page." : fileIssues ? " After the push, crew files what its steps found, with your login. This is model text." : "";
+	if (!parts.length) return { text: `It plans first, then waits for your approval. ${filing.trim()}`, danger: false };
+	return { text: `${parts.join(" ")}${filing}`, danger: true };
+}
+
+/** Discovered issues for the job page. All model text, except the url gh printed; only an https url becomes a link. */
+export function findingsHtml(job) {
+	const status = (f) => {
+		if (!f.issueUrl) return `<span class="${f.error ? "bad-text" : "muted"}">${esc(f.error ? `Not filed: ${f.error}` : "Not filed")}</span>`;
+		return /^https:\/\//.test(f.issueUrl) ? `<a href="${esc(f.issueUrl)}" target="_blank" rel="noopener noreferrer">${f.duplicate ? "Already exists" : "Filed"}</a>` : esc(f.issueUrl);
+	};
+	const rows = (job.findings ?? []).map((f) => `<div class="card plain"><div class="row"><span class="chip">${esc(f.kind)}</span><b>${esc(f.title)}</b></div>
+		<div class="meta">${esc(f.where)}</div><p>${esc(f.impact)}</p><p class="muted">Fix: ${esc(f.fix)}</p><p>${status(f)}</p></div>`);
+	const problems = (job.findingProblems ?? []).map((p) => `<p class="bad-text">Could not use: ${esc(p)}</p>`);
+	return rows.length || problems.length ? `<h2>Discovered issues</h2>${rows.join("")}${problems.join("")}` : "";
+}
+
+/** Filter log entries in the browser. Empty filter values match everything. */
+export function filterLog(entries, f = {}) {
+	const q = f.q ? f.q.toLowerCase() : "";
+	return entries.filter((e) => (!f.role || e.role === f.role) && (!f.jobId || e.jobId === f.jobId) && (!f.repo || e.repo === f.repo) && (!q || e.text.toLowerCase().includes(q)));
+}
+
+/** Cost as a 0-100 bar width, never over 100. */
+export function costPercent(job) {
+	return job.costCap > 0 ? Math.min(100, Math.round((job.costTotal / job.costCap) * 100)) : 0;
+}
+
+export function formatElapsed(ms) {
+	const s = Math.max(0, Math.round(ms / 1000));
+	if (s < 60) return `${s}s`;
+	if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+	return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+/** The server's `next` says a person must act. */
+export const isWaiting = (j) => j.next === "approve" || j.next === "resume" || j.next === "reject";
+
+/** The job list by what you do next. Each group keeps the server's order; an empty one is left out. */
+export function groupJobs(jobs) {
+	return [
+		{ title: "Waiting for you", jobs: jobs.filter(isWaiting) },
+		{ title: "Running", jobs: jobs.filter((j) => j.next === "watch") },
+		{ title: "Finished", jobs: jobs.filter((j) => !isWaiting(j) && j.next !== "watch") },
+	].filter((g) => g.jobs.length);
+}
+
+/** An age for a list. Past a week the date reads better. */
+export function relTime(t, now = Date.now()) {
+	const at = new Date(t ?? NaN);
+	if (Number.isNaN(at.getTime())) return "";
+	const m = Math.floor((now - at.getTime()) / 60_000);
+	if (m < 1) return "just now";
+	if (m < 60) return `${m}m ago`;
+	if (m < 1440) return `${Math.floor(m / 60)}h ago`;
+	if (m < 10_080) return `${Math.floor(m / 1440)}d ago`;
+	return at.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+const TABS = ["jobs", "board", "logs", "improve", "system"];
+
+/** The screen an address names. The address is untrusted and the job id goes into an API path, so it must look like an id. */
+export function parseRoute(hash) {
+	const h = String(hash ?? "").replace(/^#/, "");
+	const job = /^job\/([\w-]+)$/.exec(h);
+	if (job) return { tab: "jobs", jobId: job[1] };
+	return { tab: TABS.includes(h) ? h : "jobs", jobId: null };
+}
+
+export const routeFor = ({ tab, jobId }) => (jobId ? `#job/${jobId}` : `#${tab}`);
+
+/** Escape text before it goes into innerHTML. Job text and model output are untrusted. */
+export function esc(s) {
+	return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+/** The handbook's chapters (docs/handbook), in reading order. A test keeps this list equal to the folder. */
+export const CHAPTERS = [
+	{ slug: "README", title: "Start here" },
+	{ slug: "getting-started", title: "Getting started" },
+	{ slug: "how-it-works", title: "How crew works" },
+	{ slug: "cli", title: "CLI reference" },
+	{ slug: "configuration", title: "Configuration" },
+	{ slug: "budget", title: "Budget and cost cap" },
+	{ slug: "board", title: "GitHub board" },
+	{ slug: "ci-mode", title: "CI mode" },
+	{ slug: "issues", title: "Issues a job finds" },
+	{ slug: "improve", title: "crew improve" },
+	{ slug: "panel", title: "Control panel" },
+	{ slug: "panel-api", title: "Panel HTTP API" },
+	{ slug: "security", title: "Security" },
+	{ slug: "troubleshooting", title: "Troubleshooting" },
+	{ slug: "code-reference", title: "Code reference" },
+	{ slug: "glossary", title: "Glossary" },
+];
+
+/** A heading's anchor: the one GitHub makes, so a chapter's links work in both places. */
+export const headingId = (text) => text.toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s/g, "-");
+
+function docLink(label, href, chapter) {
+	if (/^https?:\/\//.test(href)) return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+	const m = /^(?:([A-Za-z0-9-]+)\.md)?(?:#([\w-]+))?$/.exec(href);
+	// Another file of the repo (the panel does not serve it), or anything else: the words alone.
+	if (!m || !(m[1] || m[2])) return label;
+	return `<a href="#${esc([m[1] ?? chapter, ...(m[2] ? [m[2]] : [])].join("/"))}">${label}</a>`;
+}
+
+function inlineMarkdown(text, chapter) {
+	return text.split(/(`[^`]+`|\*\*.+?\*\*|\[[^\]]+\]\([^)\s]+\))/).map((part, i) => {
+		if (i % 2 === 0) return esc(part);
+		if (part[0] === "`") return `<code>${esc(part.slice(1, -1))}</code>`;
+		if (part[0] === "*") return `<strong>${inlineMarkdown(part.slice(2, -2), chapter)}</strong>`;
+		const [, label, href] = /^\[(.+)\]\((.+)\)$/.exec(part);
+		return docLink(inlineMarkdown(label, chapter), href, chapter);
+	}).join("");
+}
+
+/**
+ * A handbook chapter as safe HTML. Only the Markdown the handbook uses: headings, code fences, tables, flat lists,
+ * quotes, paragraphs, and inline code, bold and links. All text is escaped, and only web and chapter links become links.
+ */
+export function markdownToHtml(md, chapter = CHAPTERS[0].slug) {
+	const lines = md.split(/\r?\n/);
+	const inline = (t) => inlineMarkdown(t, chapter);
+	const cells = (row) => row.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replaceAll("\\|", "|"));
+	const take = (test) => {
+		const out = [];
+		while (i < lines.length && test(lines[i])) out.push(lines[i++]);
+		return out;
+	};
+	const html = [];
+	let i = 0;
+	while (i < lines.length) {
+		const line = lines[i];
+		const heading = /^(#{1,4}) (.+)$/.exec(line);
+		const list = /^(?:[-*]|(\d+)\.) /.exec(line);
+		if (!line.trim()) i++;
+		else if (line.startsWith("```")) {
+			i++;
+			const code = take((l) => !l.startsWith("```"));
+			i++;
+			html.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+		} else if (heading) {
+			const n = heading[1].length;
+			html.push(`<h${n} id="${esc(headingId(heading[2].replace(/[`*]/g, "")))}">${inline(heading[2])}</h${n}>`);
+			i++;
+		} else if (line.startsWith("|")) {
+			const [head, , ...body] = take((l) => l.startsWith("|"));
+			const row = (r, tag) => `<tr>${cells(r).map((c) => `<${tag}>${inline(c)}</${tag}>`).join("")}</tr>`;
+			html.push(`<div class="table"><table><thead>${row(head, "th")}</thead><tbody>${body.map((r) => row(r, "td")).join("")}</tbody></table></div>`);
+		} else if (line.startsWith("> ")) {
+			html.push(`<blockquote><p>${inline(take((l) => l.startsWith("> ")).map((l) => l.slice(2)).join(" "))}</p></blockquote>`);
+		} else if (list) {
+			const item = list[1] ? /^\d+\. / : /^[-*] /;
+			const items = take((l) => item.test(l)).map((l) => `<li>${inline(l.replace(item, ""))}</li>`).join("");
+			// A code block between steps ends the list, so the next part keeps its number.
+			html.push(list[1] ? `<ol start="${esc(list[1])}">${items}</ol>` : `<ul>${items}</ul>`);
+		} else {
+			// This line first: a line that looks like the start of a block, but is not one, must still move on.
+			const first = lines[i++];
+			html.push(`<p>${inline([first, ...take((l) => l.trim() && !/^(#{1,4} |```|> |\||[-*] |\d+\. )/.test(l))].join(" "))}</p>`);
+		}
+	}
+	return html.join("\n");
+}
+
+/** Run output as safe HTML with http(s) links tappable: the push output carries the Sphinx link. */
+export function linkify(text) {
+	// split() with a capture group: odd parts are the links. A link never ends in sentence punctuation.
+	return String(text ?? "").split(/(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/).map((part, i) => (i % 2 ? `<a href="${esc(part)}" target="_blank" rel="noopener noreferrer">${esc(part)}</a>` : esc(part))).join("");
+}

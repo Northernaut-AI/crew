@@ -33,7 +33,7 @@ describe("repo hygiene", () => {
 
 	test("no source file over 400 lines", () => {
 		const big = (readdirSync(new URL("../src", import.meta.url), { recursive: true }) as string[])
-			.filter((f) => f.endsWith(".ts"))
+			.filter((f) => f.endsWith(".ts") || /^panel[\\/]ui[\\/].*\.js$/.test(f))
 			.map((f) => [f, read(`src/${f}`).split("\n").length - 1] as const)
 			.filter(([, n]) => n > 400);
 		assert.deepEqual(big, []);

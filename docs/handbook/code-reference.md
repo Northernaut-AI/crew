@@ -1,0 +1,562 @@
+# Code reference
+
+This chapter lists every module and every function. `npm test` fails if an exported name is missing here.
+
+## Repository layout
+
+```
+src/
+  cli.ts            command line
+  flow.ts           the dispatcher (class Crew)
+  flow-steps.ts     helpers of the dispatcher
+  store.ts          the logbook
+  engine.ts         runs Pi
+  engines/          select.ts, durable.ts, durable-gate.ts
+  sandbox.ts        Docker sandbox for local jobs
+  stats.ts          crew stats
+  actions.ts        git and GitHub
+  prompts.ts        role prompts
+  config.ts         defaults and .crew.json
+  types.ts          shared types
+  ci.ts             headless mode
+  ci-checks.ts      CI: test and Tier 2 checks
+  ci-pack.ts        CI: product-pack.yml
+  ci-pr-body.ts     CI: safe text for a PR
+  board.ts          GitHub board
+  issues.ts         issues that steps report
+  improve/          crew improve
+  panel/            control panel: server.ts, runner.ts, data.ts, health.ts, pi.ts
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, render.js, docs.html, docs.js, app.css, sw.js
+docs/
+  handbook/         this handbook
+  adr/              architecture decisions
+tests/              node:test files, one for each area
+scripts/setup.sh    hooks and tests
+```
+
+## Layers
+
+```
+  cli.ts                       panel/server.ts
+    |                              |
+    |                          panel/runner.ts  (starts cli.ts as a process)
+    v
+  flow.ts  ---->  Engine   (types.ts)  <--  engine.ts: PiEngine
+    |                                        engines/durable.ts: DurableEngine
+    |       ---->  Actions  (types.ts)  <--  actions.ts: GitActions
+    |                                        ci.ts: CiGitActions
+    v
+  store.ts
+```
+
+`Engine`, `Actions` and `TrialEnv` are interfaces, so tests can use fakes with no model and no Git remote.
+
+## src/cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `main` | Reads the command and calls the matching code. |
+| `summary` | Formats a job for the terminal. |
+| `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag is an error. |
+| `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
+| `ciConfig`, `crewFor` | Build the config and the `Crew` for a job. |
+| `panelArgs` | Parses `crew panel` flags. |
+| `approveArgs` | Parses `crew approve` flags. A missing `--base` value is an error. |
+| `resumeArgs` | Parses `crew resume` flags. A bad `--cost-cap` is an error. |
+| `positional` | Returns the arguments that are not flags or flag values. |
+| `need` | Throws if the job id is missing. |
+| `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
+
+## src/flow.ts
+
+Class `Crew`: the dispatcher. Its constructor takes a store, an engine, actions, a config reader, a test runner and a Docker client.
+
+| Method | Purpose |
+| --- | --- |
+| `start` | Creates a job, sets up its branch or worktree, and advances it. |
+| `approve` | Human approval of a plan, a push or a fix. |
+| `reject` | Cancels a job. |
+| `fileIssues` | Files what the steps reported. Refused while the job runs. |
+| `resume` | Continues a job. Applies a human's higher cap. |
+| `advance` | The state machine. Loops over the statuses, and checks the cap before each one. |
+| `pushOnce` | Pushes and opens the PR, each at most once. |
+| `reviewedHead` | Returns the reviewed commit. Refuses anything else. |
+| `handOff` | Writes the CI hand-off. |
+| `step` | Runs one role step, or continues it if the logbook shows it was cut off. |
+| `commitAll` | CI: commits what a step left. |
+| `stop` | Sets the status and the note. |
+| `ciChecks` | CI checks after an approving review. |
+| `propose` | CI: the Tier 2 proposal. |
+| `settle` | A stopped job gives up its sandbox container. |
+
+## src/flow-steps.ts
+
+Helpers of the dispatcher.
+
+| Name | Purpose |
+| --- | --- |
+| `lastOutput` | The last finished output of a role, without its issue blocks. |
+| `prTitle`, `prBody`, `ciPrBody` | The PR text. |
+| `ciProposal` | CI: the text of the Tier 2 proposal. |
+| `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
+| `checkedPrBase` | Checks the branch that a human chose for the PR. |
+
+## src/store.ts
+
+| Name | Purpose |
+| --- | --- |
+| `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first. |
+| `newJobId` | Makes a job id. |
+
+## src/engine.ts
+
+| Name | Purpose |
+| --- | --- |
+| `piArgs` | Builds Pi's arguments. Refuses MCP tools outside the Arc list. |
+| `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
+| `killTree` | Stops a process and everything that it started. |
+| `stepEnv` | The environment of one step. |
+| `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
+| `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls and the blocked commands. |
+| `parsePiJson` | Reads a whole stream at once. |
+| `textOf` | The text of a message's content. |
+| `GATE_BLOCK`, `MAX_BLOCKED` | How crew recognizes a gate refusal, and the most it keeps for each step run. |
+
+## src/engines/select.ts
+
+| Name | Purpose |
+| --- | --- |
+| `createEngine` | Picks the engine from `CREW_ENGINE`. Refuses `durable` with `--ci`, and any unknown value. |
+
+## src/engines/durable.ts
+
+| Name | Purpose |
+| --- | --- |
+| `DurableEngine` | Experimental engine on Pi Durable, for local jobs. See `docs/adr/0003-durable-engine.md`. |
+
+## src/engines/durable-gate.ts
+
+| Name | Purpose |
+| --- | --- |
+| `GateRules`, `GateInput` | Types: the rules of the permission gate, and one tool call. |
+| `gateDecision` | Runs the rules on one tool call. Returns the reason if the gate blocks it. |
+
+## src/sandbox.ts
+
+The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
+
+| Name | Purpose |
+| --- | --- |
+| `DockerCli`, `dockerCli` | The Docker commands crew uses: the type, and the real one. |
+| `GitMount`, `gitMount` | How the read-only `.git` is mounted: the type, and the check that finds it. |
+| `sandboxRunArgs` | The arguments of `docker run`. |
+| `isGitDirName`, `nestedGitDirs` | Find a git repository below the checkout, in any spelling that opens as `.git`. |
+| `hostUser` | Your user id for the container. |
+| `assertSandboxEngine`, `assertDocker` | Refuse a sandbox job if the engine or Docker cannot run it. |
+| `sandboxRoot` | The host folder of the sandbox. |
+| `ensureSandbox`, `removeSandbox`, `releaseSandbox` | Start a container, remove it, and give up the container of a stopped job. |
+| `prepareSandbox` | Sets up the sandbox of a job before a step. |
+| `trialSandbox` | The container of one `crew improve` trial. |
+
+## src/stats.ts
+
+| Name | Purpose |
+| --- | --- |
+| `RoleStats`, `Stats` | Types. |
+| `jobStats` | Step time and cost for each role, from all jobs. |
+| `formatStats` | The table that `crew stats` prints. |
+
+## src/actions.ts
+
+| Name | Purpose |
+| --- | --- |
+| `run` | Runs a command with no shell. |
+| `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
+| `SAFE_BRANCH` | The branch name pattern. |
+| `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
+| `CREW_COMMITTER` | The identity of CI commits. |
+| `worktreesRoot` | The worktrees folder. |
+| `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
+| `GitActions` | Real Git and GitHub work, see below. |
+
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push` (through `git spush`), `findPr`, `createPr`, `findIssue`, `createIssue`.
+
+## src/prompts.ts
+
+| Name | Purpose |
+| --- | --- |
+| `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. |
+| `RESUME_PROMPT` | The text for a step that continues. |
+| `parseVerdict` | Reads the verdict from a report. |
+| `CI_SCENARIOS`, `CI_NOTE`, `CI_COMMIT_NOTE`, `CI_REVIEW` | Text that CI adds to the prompts. |
+| `ISSUES_NOTE` | Tells each step how to report an issue. |
+
+## src/config.ts
+
+| Name | Purpose |
+| --- | --- |
+| `CrewConfig` | The settings type. |
+| `SandboxConfig` | The type of the `sandbox` key. |
+| `ARC_TOOLS` | The Arc tools, by exact name. |
+| `ALLOWED_TOOLS` | The most each role can have. |
+| `DEFAULTS` | The default settings. |
+| `MAX_COST_CAP_USD` | The highest cap: 50. |
+| `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
+| `validateConfig` | Checks settings. |
+| `repoConfig` | Reads `.crew.json`, with no checks. |
+| `loadConfig` | Returns the defaults, merged with `.crew.json` and the operator's models. |
+| `CI_ROLES` | The four roles of a CI job. |
+| `operatorModels` | Parses `CREW_MODELS`. |
+| `vendor` | Finds the vendor of a model. |
+
+## src/types.ts
+
+| Name | Purpose |
+| --- | --- |
+| `Role`, `JobStatus`, `StepStatus` | Word lists. |
+| `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
+| `Finding` | One issue that a step reported. |
+| `Scenario`, `CiState`, `Handoff` | CI data. |
+| `TestRunner` | Runs the test command. |
+| `StepRequest`, `StepResult`, `Engine` | The engine interface. |
+| `Actions` | The Git and GitHub interface. |
+
+## src/board.ts
+
+| Name | Purpose |
+| --- | --- |
+| `BoardIssue`, `BoardResult` | Types. |
+| `parallelSafe` | True for `parallel-safe` and not `risk:tier2`. |
+| `holdsSlot` | True if a job holds a slot. |
+| `urgent` | Sorts `priority:high` first. |
+| `readyIssues` | Finds and orders the ready issues. |
+| `pickIssues` | Chooses what to start now. |
+| `issueTask` | Turns an issue into a task. |
+| `gh` | Runs the GitHub CLI. |
+| `GhBoard` | `issues` reads open issues and blockers. `setStatus` moves the project card. |
+| `runBoard` | One pass, with the lock. |
+| `boardPass` | The work of one pass. |
+
+## src/issues.ts
+
+| Name | Purpose |
+| --- | --- |
+| `NOT_FILED` | The start of the note when issues are not filed. |
+| `parseFindings` | Reads the `crew-issues` blocks of a step's text. |
+| `withoutFindings` | The text without its blocks. |
+| `addFindings` | Saves what a step reported, one for each title. |
+| `pendingFindings` | The findings that are not filed. |
+| `issueBody` | The text of a filed issue. |
+| `fileFindings` | Files what is left, at most 10. Returns a note if some are left. |
+| `issuesLine` | One line for the job summary. |
+| `clean`, `checkFinding`, `sameTitle`, `number` | Helpers. |
+| `BLOCK`, `WHERE`, `MAX_PER_PASS` | Patterns and the limit. |
+
+## src/ci.ts
+
+It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`, so imports from `ci.ts` keep working.
+
+| Name | Purpose |
+| --- | --- |
+| `CiArgs`, `CiStatus`, `CiResult` | Types. |
+| `parseCiArgs`, `parsePublishArgs` | Parse the flags. |
+| `parseCostCap` | Checks a `--cost-cap` value. |
+| `ISSUE_REF` | The `owner/repo#N` pattern. |
+| `optionValue`, `positionalCi`, `resultPath` | Argument helpers. |
+| `ciStatus`, `ciExitCode` | Map a job to a result status and an exit code. |
+| `ciResult`, `failedResult` | Build the result. |
+| `ciStepSummary` | One line for each step, for the run log. |
+| `CI_DROP_ENV`, `scrubbedEnv` | Variables that steps and tests do not get. |
+| `shellTestRunner` | Runs the test command. |
+| `fetchIssue`, `readTaskFile`, `ciIssueTask` | Read the task. |
+| `checkHandoff`, `bundleHeads`, `publishHandoff` | Verify and publish a hand-off. |
+| `ciBase` | Finds the PR base. |
+| `CiGitActions` | Git for CI: branches from the checkout, plain `git push`, draft PRs, `handoff`. |
+| `ciMain`, `publishMain` | The entry points. They always write a result and return an exit code. |
+| `agentResult` | Keeps the agent job's cost, tests and steps. |
+
+## src/ci-checks.ts
+
+| Name | Purpose |
+| --- | --- |
+| `reproTestEdits` | Reports what the fix did to the reproduction test. |
+| `diffLines` | Reads the added and removed lines of a diff. |
+| `TEST_FILE` | The pattern for test files. |
+| `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
+| `tier2Globs`, `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
+
+## src/ci-pack.ts
+
+| Name | Purpose |
+| --- | --- |
+| `yamlSection`, `yamlValue`, `readPack` | Read `product-pack.yml`. |
+| `resolveTestCommand` | Finds the test command. |
+| `ciAllowedCommands` | The commands that the gate allows. |
+| `ciCostCap` | Finds the CI cap. |
+
+## src/ci-pr-body.ts
+
+| Name | Purpose |
+| --- | --- |
+| `redact` | Hides tokens. |
+| `safeMarkdown` | Makes model text safe for a PR body. |
+| `splitPrSummary` | Separates the reviewer's "PR summary". |
+| `ciPlan` | Removes the "Waiting for go" line. |
+
+## src/improve/index.ts
+
+| Name | Purpose |
+| --- | --- |
+| `Improver` | The run. Methods: `run`, `armRun`, `workSample`, `reviewSample`, `replay`, `step`, `guard`, `verify`, `budgetNote`, `save`, `finish`, `commitMessage`. |
+| `IMPROVE_CAP_USD`, `SAMPLES`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` | Limits. See [crew improve](improve.md#limits). |
+| `BudgetExceeded`, `RealRepoTouched` | Errors that stop a run. |
+| `isFinished` | True for jobs that improve can learn from. |
+| `knownBad`, `knownGood` | The commits for reviewer tests. |
+| `totalCost` | All money that the run spent. |
+| `judgePrompt`, `listSkillFiles` | Helpers. |
+
+## src/improve/coach.ts
+
+| Name | Purpose |
+| --- | --- |
+| `EDITABLE`, `MAX_EDITS`, `MAX_CHECKS` | Limits. |
+| `editKind` | The kind of an edit, from its path. |
+| `coachPrompt` | The coach's text. |
+| `parseCoach` | Reads and checks the coach's reply. |
+| `normalize`, `editProblem` | Helpers. |
+
+## src/improve/checks.ts
+
+| Name | Purpose |
+| --- | --- |
+| `splitArgs` | Splits a check into words. |
+| `validateCheck` | Returns why a check is refused, or nothing. |
+
+## src/improve/score.ts
+
+| Name | Purpose |
+| --- | --- |
+| `countMusts` | Counts must-fix items. |
+| `stats` | Statistics of an arm. |
+| `judgeWorkerArm` | Scores a worker or planner edit. |
+| `reviewRates`, `judgeReviewerArm` | Score a reviewer edit. |
+
+## src/improve/env.ts
+
+| Name | Purpose |
+| --- | --- |
+| `applyEdit` | Applies one edit. Refuses symlinks. |
+| `safeGitArgs` | Turns off Git helpers and hooks. |
+| `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `headOf`, `branchOf`, `skillsCopy`, `runCheck`, `commitEdits`. |
+| `run`, `git`, `resolveCommand` | Helpers. |
+
+## src/improve/types.ts
+
+| Name | Purpose |
+| --- | --- |
+| `Edit`, `EditKind`, `Check` | An edit and a check. |
+| `Sample`, `ReviewSample`, `Arm`, `ReplayResult` | Test results. |
+| `ImproveRun` | The run record. |
+| `TrialEnv` | The interface for trial work. |
+
+## src/panel/server.ts
+
+| Name | Purpose |
+| --- | --- |
+| `PanelOptions`, `PanelHandle` | Types. |
+| `startPanel` | Starts the server. Sets up the watchers and the event stream. |
+| `loadToken` | Reads the token, or makes one. |
+| `handle` | Checks access, then routes. |
+| `serveStatic`, `sendFile` | Page files and handbook chapters. |
+| `sameToken`, `sendJson`, `readBody` | Helpers. |
+
+## src/panel/host.ts
+
+| Name | Purpose |
+| --- | --- |
+| `isLoopback`, `isWildcard` | Does an address mean this machine, or every network? |
+| `hostProblem` | Why the panel must not listen on an address with these flags. |
+
+## src/panel/runner.ts
+
+| Name | Purpose |
+| --- | --- |
+| `JOB_ID` | The job id pattern. |
+| `ActionRequest`, `Command` | Types. |
+| `buildCommand` | Turns a request into an exact argv. Throws on anything outside the list. |
+| `PanelRunner` | Starts CLI runs as separate processes. Methods: `start`, `get`, `list`, `readLog`, `busy`, `records`, `save`. |
+| `text`, `jobId`, `baseBranch`, `repoPath`, `flag`, `costCapArgs` | Field checks. |
+| `defaultCli`, `readdirSafe` | Helpers. |
+
+## src/panel/data.ts
+
+| Name | Purpose |
+| --- | --- |
+| `crewHome` | The home folder. |
+| `Profile`, `RunRecord`, `JobView`, `JobFilter`, `TimelineEntry`, `TimelineFilter` | Types. |
+| `listRuns`, `listJobs`, `getJob` | Read runs and jobs. A job gets `next`, `profile` and `liveRun`. |
+| `alive` | True if a process lives. |
+| `mayDrive` | True if a run may be working on a job. |
+| `prBases` | Origin's branches for a PR. It reads only the URL from the repo, and runs nothing from the repo's config. |
+| `missingGitDir` | A `--git-dir` path that does not exist, so git looks for no repository. |
+| `piCommand` | Pi's command name: `.cmd` on Windows. |
+| `timeline` | All steps as one list. |
+| `runningSteps` | Steps with status `running`. |
+| `listImprove`, `boardState`, `listWorktrees` | Other read views. |
+| `readJsonDir`, `allJobs` | Helpers. A broken file is skipped. |
+
+## src/panel/health.ts
+
+| Name | Purpose |
+| --- | --- |
+| `Exec`, `Check`, `HealthOptions` | Types. |
+| `defaultPiDir` | Pi's folder. |
+| `piVersionArgs` | The command that asks Pi for its version. A `.cmd` goes through `cmd.exe`. |
+| `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
+| `realExec` | Runs a command with no shell, for at most 5 seconds. |
+| `providerNames`, `mcpServerNames` | Names only, never values. |
+| `checkHealth` | Runs all [System checks](panel.md#system-tab). |
+| `HealthCache` | Keeps the results for 30 seconds. |
+| `firstLine`, `readJson` | Helpers. |
+
+## src/panel/pi.ts
+
+| Name | Purpose |
+| --- | --- |
+| `PiSession` | A type. |
+| `listPiSessions` | Pi sessions, newest first. Names only. |
+| `listSkills` | The skills in the northernaut-pi checkout. |
+| `piBranches` | The current branch and the `improve/*` branches. |
+
+## src/panel/ui/render.js
+
+Pure helpers, with no DOM. The browser and the tests share them.
+
+| Name | Purpose |
+| --- | --- |
+| `nextAction` | What a human does next, for each status. |
+| `statusChip` | The text and colour of a status. |
+| `stalled` | True for a running status with no live panel run. |
+| `MAX_COST_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
+| `canRaiseCap` | True if a job can continue with a higher cap. |
+| `nextHint` | The next-step sentence. |
+| `isWaiting` | True when the job's `next` says that a person must act. |
+| `groupJobs` | Sorts the job list into Waiting for you, Running and Finished. |
+| `relTime` | A time as an age, such as `12m ago`. |
+| `parseRoute` | The screen that an address names. It accepts only a known tab or a job id. |
+| `routeFor` | The address of a screen. |
+| `actionsFor` | Which buttons to show. See [Buttons](panel.md#buttons). |
+| `actionLabel` | The text of a button. |
+| `confirmCopy` | The text of a confirm sheet. |
+| `newJobNotice` | The warning under the New job form. |
+| `filingFlags` | The flag of the File issues box: `noIssues` for a local job, `fileIssues` for a CI job. |
+| `pendingFindings` | The findings that are not filed. |
+| `findingsHtml` | The Discovered issues section, as safe HTML. |
+| `filterLog` | Filters log entries. |
+| `costPercent` | The width of the cost bar. |
+| `formatElapsed` | Formats a time span. |
+| `esc` | Escapes text for HTML. |
+| `linkify` | Makes links tappable in safe HTML. |
+| `CHAPTERS` | The handbook chapters, in reading order. A test keeps the list equal to the folder. |
+| `headingId` | The anchor of a heading. It gives the same anchor as GitHub. |
+| `markdownToHtml` | Turns a chapter into safe HTML. It supports only the Markdown that the handbook uses. |
+| `inlineMarkdown`, `docLink` | Code, bold and links inside a line. A link becomes a link only for the web and for chapters. |
+
+## src/panel/ui/core.js
+
+What the other page files share.
+
+| Name | Purpose |
+| --- | --- |
+| `$`, `view`, `state`, `token` | The page's elements, its state and the token. |
+| `api` | Calls the API with the token. |
+| `banner`, `showBanner` | The top warning. |
+| `notify` | The message at the bottom: results and errors. |
+| `chip`, `stuckChip`, `short`, `time`, `isSplit` | Small render helpers. |
+| `sheet`, `closeSheet` | The sheets: native `<dialog>` elements. |
+| `perform` | Starts an action. |
+
+## src/panel/ui/screens.js
+
+| Name | Purpose |
+| --- | --- |
+| `confirm` | The sheet that asks before an action. |
+| `prBasePicker` | The branch choice for a reviewed job. |
+| `newJobSheet`, `updateJobNotice` | The New job dialog. |
+| `jobsScreen`, `jobList`, `jobCard`, `jobDetail`, `stepBlock` | The Jobs tab. |
+| `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen`, `SCREENS` | The other tabs, and the list of all tabs. |
+
+## src/panel/ui/app.js
+
+The panel page: drawing, the address, events and live updates.
+
+| Name | Purpose |
+| --- | --- |
+| `render`, `markTab`, `showWaiting` | Draws the current tab and the count of jobs that wait. |
+| `paint`, `focusKey` | Puts a screen on the page, and keeps your focus and typing through a refresh. |
+| `showRoute`, `go` | The address names the screen. |
+| `followRun` | Polls a run and shows its output. |
+| `live` | Live updates, from the event stream. |
+
+## src/panel/ui/docs.js
+
+The handbook page.
+
+| Name | Purpose |
+| --- | --- |
+| `route` | Reads the chapter and the anchor from the address. |
+| `show` | Loads a chapter and draws it. For the chapter already on the page, it only moves to the heading. |
+| `markChapter` | Marks the current chapter in the list and the dropdown. |
+| `goToAnchor` | Moves to a heading, or to the top. |
+| `pager` | The previous and next links. |
+| `contents` | The "On this page" list, for the fold-out and the side column. |
+
+## Other UI files
+
+| File | Purpose |
+| --- | --- |
+| `index.html` | The panel page. |
+| `docs.html` | The handbook page. |
+| `app.css` | All styles. Light and dark. |
+| `sw.js` | Service worker: network first, cache as the fallback. |
+| `manifest.webmanifest`, `icon.svg` | Install data. |
+
+## Tests
+
+```
+npm test
+```
+
+| File | Covers |
+| --- | --- |
+| `tests/flow.test.ts` | The state machine, approvals, cap, push rules |
+| `tests/ci.test.ts` | CI mode, hand-off, publish |
+| `tests/board.test.ts` | Ready issues, slots, the pass |
+| `tests/improve.test.ts` | Coach, checks, scoring, replay |
+| `tests/engine.test.ts` | Pi arguments and event parsing |
+| `tests/actions.test.ts` | Git and GitHub actions |
+| `tests/cli.test.ts` | Flag parsing |
+| `tests/panel-server.test.ts` | Access rules, routes, handbook routes |
+| `tests/panel-runner.test.ts` | The action allowlist, redaction |
+| `tests/panel-guards.test.ts` | `--allow-plain`, `--host`, the branch list and the repo's git config, Windows commands |
+| `tests/panel-data.test.ts` | Read views |
+| `tests/panel-health.test.ts` | System checks |
+| `tests/panel-pi.test.ts` | Pi read views |
+| `tests/panel-ui.test.ts` | UI helpers, UI file checks |
+| `tests/panel-flags.test.ts` | The New job options, from the form to the argv |
+| `tests/issues.test.ts` | Parsing, cleaning and filing of reported issues |
+| `tests/commit-hooks.test.ts` | `--run-hooks` on crew's commits |
+| `tests/sandbox.test.ts`, `tests/sandbox.integration.test.ts` | The Docker sandbox |
+| `tests/durable-engine.test.ts`, `tests/durable-gate.test.ts`, `tests/engine-select.test.ts` | `DurableEngine`, its gate, and `CREW_ENGINE` |
+| `tests/e2e.test.ts` | Real Pi runs |
+| `tests/stats.test.ts` | `crew stats` |
+| `tests/release-notes.test.ts` | The release notes |
+| `tests/upstream-watch.test.ts` | The upstream watch |
+| `tests/repo-hygiene.test.ts` | README, CODEOWNERS, and no source file over 400 lines |
+| `tests/docs.test.ts` | The handbook against the code: links, exports, flags, variables, routes, statuses. Also the Markdown renderer. |
+
+## Change rules
+
+See `CONTRIBUTING.md`: branch, tests first, push with `git spush`, PR, review by a different model, squash-merge. Tier 2 files in `risk-map.yml` need a human approval. Architecture decisions go in `docs/adr/`.
+
+When you change a command, a flag, a variable, a route or an export, change this handbook in the same commit. `tests/docs.test.ts` catches most misses.
