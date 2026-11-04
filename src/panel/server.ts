@@ -5,11 +5,11 @@ import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redact } from "../ci-pr-body.ts";
-import { boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, prBases, runningSteps, timeline } from "./data.ts";
+import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isWildcard } from "./host.ts";
 import { listPiSessions, listSkills, piBranches } from "./pi.ts";
-import { JOB_ID, PanelRunner } from "./runner.ts";
+import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 
 export interface PanelOptions {
 	home: string;
@@ -49,6 +49,8 @@ export function loadToken(home: string): string {
 	chmodSync(file, 0o600);
 	return t;
 }
+
+const BOARD_CACHE_MS = 30_000;
 
 const TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
@@ -110,6 +112,16 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const runner = new PanelRunner(home, { cli: o.cli, allowPlain, piRepo });
 	const health = new HealthCache({ home, piDir, exec });
 
+	// GitHub's answer per folder, for BOARD_CACHE_MS: every open page polls, and a run that ends may have changed it.
+	const boardCache = new Map<string, { at: number; data: BoardData }>();
+	const boardData = async (repo: string, fresh: boolean): Promise<BoardData> => {
+		const hit = boardCache.get(repo);
+		if (!fresh && hit && Date.now() - hit.at < BOARD_CACHE_MS) return hit.data;
+		const data = await readBoard(repo, exec, home);
+		boardCache.set(repo, { at: Date.now(), data });
+		return data;
+	};
+
 	// Server-Sent Events: one debounced "change" event per watched folder.
 	const clients = new Set<ServerResponse>();
 	const watchers: FSWatcher[] = [];
@@ -122,6 +134,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			if (timers.has(kind)) return;
 			timers.set(kind, setTimeout(() => {
 				timers.delete(kind);
+				if (kind === "runs") boardCache.clear();
 				for (const c of clients) c.write(`event: change\ndata: ${JSON.stringify({ kind })}\n\n`);
 			}, 100));
 		});
@@ -204,8 +217,23 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				return sendJson(res, 200, runningSteps(home));
 			case "/api/improve":
 				return sendJson(res, 200, listImprove(home));
-			case "/api/board":
-				return sendJson(res, 200, { lock: boardState(home), worktrees: listWorktrees(home), jobs: listJobs(home).filter((j) => j.issue !== undefined) });
+			case "/api/board": {
+				const state = { lock: boardState(home), worktrees: listWorktrees(home) };
+				const given = s.get("repo");
+				if (!given) return sendJson(res, 200, { ...state, jobs: [] });
+				let repo: string;
+				try {
+					repo = repoPath(given);
+				} catch (e) {
+					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
+				}
+				const jobs = listJobs(home, { repo });
+				try {
+					return sendJson(res, 200, { ...state, jobs, github: await boardData(repo, s.get("fresh") === "1") });
+				} catch (e) {
+					return sendJson(res, 200, { ...state, jobs, github: { error: redact(e instanceof Error ? e.message : "error") } });
+				}
+			}
 			case "/api/system":
 				return sendJson(res, 200, {
 					checks: await health.get(),

@@ -29,6 +29,64 @@ async function boot(opts: { host?: string; exec?: Exec; browseRoot?: string } = 
 }
 
 describe("panel server", () => {
+	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
+		calls.push({ cmd, cwd: o?.cwd, args });
+		if (cmd === "git") return { code: 0, out: origin };
+		if (args[1] === "graphql") return { code: 0, out: JSON.stringify({ data: { repository: { issues: { nodes: [{ number: 3, title: "<b>x</b>", body: "b", url: "https://github.com/o/r/issues/3", labels: { nodes: [{ name: "bug" }] }, assignees: { nodes: [{ login: "me" }] }, blockedBy: { nodes: [{ number: 1, state: "OPEN" }, { number: 2, state: "CLOSED" }] } }] } } } }) };
+		if (args[0] === "pr") return { code: 0, out: JSON.stringify([{ number: 7, title: "p", author: { login: "a" }, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", headRefName: "crew/x", headRefOid: "abc1234", baseRefName: "main", isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: [] }]) };
+		return { code: 0, out: JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, viewerPermission: "WRITE" }) };
+	};
+
+	test("the board reads GitHub for a folder, with blockers and merge state, and runs nothing inside the repo", async () => {
+		const calls: { cmd: string; cwd?: string; args: string[] }[] = [];
+		const { base, auth, home } = await boot({ exec: fakeGitHub(calls) });
+		const r = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}`, { headers: auth })).json();
+		assert.equal(r.github.slug, "o/r");
+		assert.deepEqual(r.github.issues[0].blockers, [1]);
+		assert.deepEqual(r.github.issues[0].labels, ["bug"]);
+		assert.deepEqual(r.github.issues[0].assignees, ["me"]);
+		assert.deepEqual(r.github.prs[0].blockers, []);
+		assert.equal(r.github.prs[0].sha, "abc1234");
+		assert.deepEqual(r.github.methods, ["squash"]);
+		assert.equal(r.jobs[0].id, ID);
+		for (const c of calls.filter((x) => x.cmd === "gh")) {
+			assert.equal(c.cwd, home);
+			assert.ok(c.args.includes("-R") || c.args[1] === "graphql" || c.args[1] === "view", c.args.join(" "));
+		}
+		for (const c of calls.filter((x) => x.cmd === "git")) assert.deepEqual(c.args, ["-C", "/r/a", "config", "--get", "remote.origin.url"]);
+	});
+
+	test("the board keeps GitHub's answer for a while; fresh=1 asks again", async () => {
+		const calls: { cmd: string; cwd?: string; args: string[] }[] = [];
+		const { base, auth } = await boot({ exec: fakeGitHub(calls) });
+		const url = `${base}/api/board?repo=${encodeURIComponent("/r/a")}`;
+		await fetch(url, { headers: auth });
+		const n = calls.length;
+		await fetch(url, { headers: auth });
+		assert.equal(calls.length, n);
+		await fetch(`${url}&fresh=1`, { headers: auth });
+		assert.ok(calls.length > n);
+	});
+
+	test("a folder with no GitHub origin gets a message, not an error status", async () => {
+		const { base, auth } = await boot({ exec: fakeGitHub([], "/tmp/local\n") });
+		const res = await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}`, { headers: auth });
+		assert.equal(res.status, 200);
+		assert.match((await res.json()).github.error, /origin/);
+	});
+
+	test("the board refuses a relative path", async () => {
+		const { base, auth } = await boot();
+		assert.equal((await fetch(`${base}/api/board?repo=../x`, { headers: auth })).status, 400);
+	});
+
+	test("a gh failure reaches the page with secrets hidden", async () => {
+		const exec: Exec = async (cmd) => (cmd === "git" ? { code: 0, out: "https://github.com/o/r" } : { code: 1, out: "bad GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz012345\nmore" });
+		const { base, auth } = await boot({ exec });
+		const r = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}`, { headers: auth })).json();
+		assert.doesNotMatch(r.github.error, /ghp_/);
+	});
+
 	test("the folder route needs the token, lists inside the root and refuses outside", async () => {
 		const { base, auth, home } = await boot({ browseRoot: undefined });
 		assert.equal((await fetch(`${base}/api/folders`)).status, 401);

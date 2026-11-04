@@ -2,9 +2,10 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { GhExec } from "../pr.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
-export type Exec = (cmd: string, args: string[]) => Promise<{ code: number; out: string }>;
+export type Exec = GhExec;
 
 export interface Check {
 	id: string;
@@ -26,9 +27,9 @@ export interface HealthOptions {
 export const defaultPiDir = () => process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 
 /** Runs a command with no shell and a short time limit. */
-export const realExec: Exec = (cmd, args) =>
+export const realExec: Exec = (cmd, args, o = {}) =>
 	new Promise((resolve) => {
-		execFile(cmd, args, { timeout: 5000, windowsHide: true, shell: false }, (err, stdout, stderr) => {
+		execFile(cmd, args, { timeout: o.timeout ?? 5000, windowsHide: true, shell: false, maxBuffer: 16 * 1024 * 1024, ...(o.cwd ? { cwd: o.cwd } : {}) }, (err, stdout, stderr) => {
 			const out = `${stdout}${stderr}`;
 			if (!err) return resolve({ code: 0, out });
 			const code = typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : -1;

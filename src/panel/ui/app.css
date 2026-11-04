@@ -365,3 +365,14 @@ main.doc { max-width: 760px; }
 button.link { min-height: var(--tap); background: transparent; border: 0; padding: 0.25rem 0; text-align: left; color: var(--active); cursor: pointer; }
 button.link .meta { display: block; color: var(--muted); font-size: 0.85rem; }
 .group-title .meta { color: var(--muted); font-size: 0.8rem; font-weight: 400; overflow-wrap: anywhere; }
+
+/* board: swipe between columns on a phone, three columns when they fit */
+.kanban { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(85%, 1fr); gap: 0.75rem; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 0.5rem; }
+.board-col { scroll-snap-align: start; min-width: 0; background: var(--surface-2); border-radius: var(--radius); padding: 0.5rem 0.75rem 0.75rem; }
+.board-col > .group-title { margin-top: 0.25rem; }
+.board-col .card + .card { margin-top: 0.5rem; }
+.board-col .card button.link { width: 100%; }
+.issue-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 800px) {
+	.kanban { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-columns: auto; }
+}

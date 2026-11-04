@@ -1,6 +1,6 @@
 import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
-import { browseFolders, closePicker, confirm, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder } from "/screens.js";
+import { browseFolders, closePicker, confirm, issueSheet, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder } from "/screens.js";
 
 let painted = null;
 
@@ -157,6 +157,14 @@ document.addEventListener("click", async (ev) => {
 	if ("browse" in d) return browseFolders(d.browse);
 	if ("pick" in d) return usePickedFolder(d.pick) && render();
 	if ("pickerClose" in d) return closePicker();
+	if ("boardRefresh" in d) {
+		state.boardFresh = true;
+		return render();
+	}
+	if (d.issue) {
+		const i = state.boardData?.issues.find((x) => String(x.number) === d.issue);
+		return i && issueSheet(i);
+	}
 	if (d.jobsView) {
 		state.jobsView = d.jobsView;
 		setPref("jobsView", d.jobsView);
@@ -256,6 +264,10 @@ document.addEventListener("click", async (ev) => {
 });
 
 document.addEventListener("change", (ev) => {
+	if (ev.target.id === "b-repo") {
+		setPref("boardRepo", state.boardRepo);
+		return render();
+	}
 	const id = ev.target.id;
 	if (id === "f-status") state.filters.status = ev.target.value;
 	else if (id === "l-role") state.logFilters.role = ev.target.value;
@@ -272,7 +284,7 @@ document.addEventListener("change", (ev) => {
 let typing;
 document.addEventListener("input", (ev) => {
 	if (ev.target.id === "nj-task") state.draftTask = ev.target.value;
-	if (ev.target.id === "b-repo") state.boardRepo = ev.target.value;
+	if (ev.target.id === "b-repo") state.boardRepo = ev.target.value.trim();
 	const m = { "f-q": ["filters", "q"], "l-q": ["logFilters", "q"], "l-job": ["logFilters", "jobId"], "l-repo": ["logFilters", "repo"] }[ev.target.id];
 	if (!m) return;
 	state[m[0]][m[1]] = ev.target.value.trim();

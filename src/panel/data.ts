@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { SAFE_BRANCH } from "../actions.ts";
+import { type CiState, ciState, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo, SAFE_REMOTE } from "../pr.ts";
 import type { Job, JobStatus, Role, Step } from "../types.ts";
 import type { Exec } from "./health.ts";
 // @ts-expect-error plain browser module shared with the UI
@@ -113,9 +114,6 @@ export function listJobs(home = crewHome(), f: JobFilter = {}): JobView[] {
 export function getJob(home: string, id: string): JobView | undefined {
 	return listJobs(home).find((j) => j.id === id);
 }
-
-/** https, ssh:// or user@host:path. No file path, no ext::, and no host that git could read as an option. */
-const SAFE_REMOTE = /^(?:https:\/\/\S+|ssh:\/\/[^\s-]\S*|\w[\w.-]*@\w[\w.-]*:[^\s-]\S*)$/;
 
 /** A --git-dir that does not exist stops git from looking for a repository. The null device does not work: on Windows git stops at `\\.\nul/config`. Git creates nothing here, and the name cannot be guessed. */
 export const missingGitDir = () => join(crewHome(), `no-git-${randomUUID()}`);
@@ -251,4 +249,86 @@ export function listFolders(path: string | undefined, root: string): FolderList 
 		entries.push({ name: d.name, path: full, kind: folderKind(full) });
 	}
 	return { path: real, ...(real === top ? {} : { parent: dirname(real) }), entries, more };
+}
+
+export interface BoardCardIssue {
+	number: number;
+	title: string;
+	body: string;
+	url: string;
+	labels: string[];
+	assignees: string[];
+	/** Issues that block this one and are still open. */
+	blockers: number[];
+}
+
+export interface BoardCardPr {
+	number: number;
+	title: string;
+	author: string;
+	url: string;
+	draft: boolean;
+	fork: boolean;
+	head: string;
+	base: string;
+	sha: string;
+	review: string;
+	ci: CiState;
+	/** Why it cannot merge now; empty when it can. */
+	blockers: string[];
+}
+
+export interface BoardData {
+	slug: string;
+	url: string;
+	issues: BoardCardIssue[];
+	prs: BoardCardPr[];
+	methods: MergeMethod[];
+}
+
+/** One query, so the page does not make a call per issue. */
+const ISSUES_QUERY = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {
+	number title body url labels(first: 20) { nodes { name } } assignees(first: 10) { nodes { login } } blockedBy(first: 50) { nodes { number state } }
+} } } }`;
+
+interface IssueNode {
+	number: number;
+	title: string;
+	body?: string;
+	url: string;
+	labels: { nodes: { name: string }[] };
+	assignees: { nodes: { login: string }[] };
+	blockedBy: { nodes: { number: number; state: string }[] };
+}
+
+/**
+ * A repo's open issues and PRs, for a page view. So nothing runs inside the repo: only its origin URL is read, as in `prBases`,
+ * and gh runs in `cwd`, a folder that is not the repo, with the repo named.
+ */
+export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<BoardData> {
+	const r = await originRepo(repo, exec);
+	const gh = async (args: string[]) => {
+		const out = await exec("gh", args, { cwd, timeout: 30_000 });
+		if (out.code !== 0) throw new Error(`Could not read GitHub: ${out.out.trim().split(/\r?\n/)[0]}`);
+		return JSON.parse(out.out);
+	};
+	const hostname = r.host === "github.com" ? [] : ["--hostname", r.host];
+	const [issues, prs, info] = await Promise.all([
+		gh(["api", "graphql", ...hostname, "-f", `query=${ISSUES_QUERY}`, "-f", `owner=${r.owner}`, "-f", `name=${r.name}`]) as Promise<{ data: { repository: { issues: { nodes: IssueNode[] } } } }>,
+		gh(["pr", "list", "-R", r.slug, "--state", "open", "--limit", "100", "--json", PR_FIELDS]) as Promise<PrView[]>,
+		gh(["repo", "view", r.slug, "--json", REPO_FIELDS]) as Promise<RepoInfo>,
+	]);
+	return {
+		slug: r.slug,
+		url: `https://${r.host}/${r.owner}/${r.name}`,
+		issues: issues.data.repository.issues.nodes.map((i) => ({
+			number: i.number, title: i.title, body: i.body ?? "", url: i.url, labels: i.labels.nodes.map((l) => l.name), assignees: i.assignees.nodes.map((a) => a.login),
+			blockers: i.blockedBy.nodes.filter((b) => b.state === "OPEN").map((b) => b.number),
+		})),
+		prs: prs.map((p) => ({
+			number: p.number, title: p.title, author: p.author?.login ?? "", url: p.url, draft: p.isDraft, fork: p.isCrossRepository, head: p.headRefName, base: p.baseRefName, sha: p.headRefOid,
+			review: p.reviewDecision ?? "", ci: ciState(p.statusCheckRollup ?? []), blockers: mergeBlockers(p, info),
+		})),
+		methods: mergeMethods(info),
+	};
 }

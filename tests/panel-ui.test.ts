@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, confirmCopy, costPercent, esc, filterLog, folderName, formatElapsed, groupByFolder, groupJobs, isWaiting, jobFolder, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, filterLog, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, jobFolder, jobIssue, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 const uiCode = () => ["app.js", "core.js", "screens.js"].map(ui).join("\n");
@@ -395,5 +395,52 @@ describe("panel folders", () => {
 
 	test("recent folders: this device first, no duplicates", () => {
 		assert.deepEqual(recentFolders(["/b", "/a"], ["/a", "/c"]), ["/b", "/a", "/c"]);
+	});
+});
+
+describe("panel board columns", () => {
+	const j = (o: object) => ({ id: "j1", repo: "/r", branch: "crew/1", status: "working", costTotal: 0, costCap: 5, ...o });
+	const i = (number: number) => ({ number, title: `i${number}`, blockers: [] });
+	const p = (number: number, head: string) => ({ number, head });
+
+	test("every job status has a column", () => {
+		for (const status of ["planning", "awaiting_plan_approval", "reproducing", "working", "reviewing", "awaiting_push_approval", "pushing", "needs_human", "proposal", "ready", "over_budget", "failed"]) {
+			assert.equal(boardColumns([j({ status })], [], []).progress.length, 1, status);
+		}
+		for (const status of ["done", "cancelled"]) assert.equal(boardColumns([j({ status })], [], []).progress.length, 0, status);
+	});
+
+	test("an issue leaves To do while a job works on it, and comes back when it is cancelled", () => {
+		assert.deepEqual(boardColumns([j({ issue: 1 })], [i(1), i(2)], []).todo.map((x: { number: number }) => x.number), [2]);
+		assert.deepEqual(boardColumns([j({ issue: 1, status: "cancelled" })], [i(1)], []).todo.map((x: { number: number }) => x.number), [1]);
+	});
+
+	test("a CI job's issue counts too", () => {
+		assert.equal(jobIssue({ ci: { issue: "o/r#12" } }), 12);
+		assert.equal(boardColumns([j({ ci: { issue: "o/r#1" } })], [i(1)], []).todo.length, 0);
+	});
+
+	test("a done job's issue shows only as its PR, and the PR links the job", () => {
+		const c = boardColumns([j({ issue: 1, status: "done" })], [i(1)], [p(7, "crew/1"), p(8, "other")]);
+		assert.equal(c.todo.length, 0);
+		assert.equal(c.prs[0].job.id, "j1");
+		assert.equal(c.prs[1].job, undefined);
+	});
+
+	test("a done job with no open PR leaves the issue in To do, marked so it cannot start again", () => {
+		const c = boardColumns([j({ issue: 1, status: "done" })], [i(1)], []);
+		assert.equal(c.todo[0].job.id, "j1");
+	});
+
+	test("the CI chip says it in words", () => {
+		assert.deepEqual(ciChip({ state: "passing", checks: [] }), { text: "Checks pass", tone: "good" });
+		assert.deepEqual(ciChip({ state: "failing", checks: [{ state: "failed" }, { state: "passed" }] }), { text: "1 failing", tone: "bad" });
+		assert.equal(ciChip({ state: "none", checks: [] }).text, "No checks");
+	});
+
+	test("only https links survive", () => {
+		assert.equal(httpsUrl("https://github.com/o/r"), "https://github.com/o/r");
+		assert.equal(httpsUrl("javascript:alert(1)"), undefined);
+		assert.equal(httpsUrl(undefined), undefined);
 	});
 });

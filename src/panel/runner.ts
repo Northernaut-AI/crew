@@ -73,7 +73,7 @@ function baseBranch(v: unknown): string {
 	return b;
 }
 
-function repoPath(v: unknown): string {
+export function repoPath(v: unknown): string {
 	const p = text(v, "repo", 500);
 	// A UNC path would make the machine reach out to another host.
 	if (!isAbsolute(p) || /^[\\/]{2}/.test(p) || p.split(/[\\/]/).includes("..")) throw new Error("repo must be an absolute local path without ..");

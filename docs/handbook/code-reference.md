@@ -403,6 +403,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `timeline` | All steps as one list. |
 | `runningSteps` | Steps with status `running`. |
 | `listImprove`, `boardState`, `listWorktrees` | Other read views. |
+| `readBoard`, `BoardData`, `BoardCardIssue`, `BoardCardPr` | A repo's open issues and PRs for a page view. Reads only the origin URL from the repo, and runs `gh` from another folder. |
 | `listFolders`, `FolderList`, `FolderKind` | Folder names under the browse root, for the picker. Refuses paths and links that leave the root. Runs nothing from a folder. |
 | `readJsonDir`, `allJobs` | Helpers. A broken file is skipped. |
 
@@ -443,6 +444,8 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `nextHint` | The next-step sentence. |
 | `isWaiting` | True when the job's `next` says that a person must act. |
 | `groupJobs` | Sorts the job list into Waiting for you, Running and Finished. |
+| `boardColumns`, `jobIssue` | The Board's three columns, and the issue a job works on. |
+| `ciChip`, `httpsUrl` | CI state in words, and a link only if it is https. |
 | `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |
 | `jobFolder`, `folderName` | The checkout a job belongs to, and its last path part. |
 | `recentFolders` | Folders to offer: this device first, then past jobs. |
@@ -564,3 +567,20 @@ npm test
 See `CONTRIBUTING.md`: branch, tests first, push with `git spush`, PR, review by a different model, squash-merge. Tier 2 files in `risk-map.yml` need a human approval. Architecture decisions go in `docs/adr/`.
 
 When you change a command, a flag, a variable, a route or an export, change this handbook in the same commit. `tests/docs.test.ts` catches most misses.
+
+## `src/pr.ts`
+
+Pull request rules for the Board and for `crew merge`. Every `gh` call names the repo and runs from a folder that is not the repo.
+
+| Name | What it does |
+|---|---|
+| `GhExec` | The way this file runs a command: `(cmd, args, { cwd, timeout })`. |
+| `SAFE_REMOTE`, `parseRemote`, `GitHubRepo` | The repo in an origin URL. Refuses a file path, `ext::` and a host that reads as an option. A token in the URL stays out. |
+| `originRepo` | The repo of a checkout. Reads only its origin URL. |
+| `ciState`, `CiState`, `Check`, `RollupEntry` | Check runs and commit statuses as passing, failing, running or none. A link that is not https is dropped. |
+| `PrView`, `PR_FIELDS`, `RepoInfo`, `REPO_FIELDS` | What crew asks `gh` for. |
+| `MergeMethod`, `mergeMethods` | The methods the repo allows: squash, then merge, then rebase. |
+| `mergeBlockers` | Why a PR cannot merge now. Every check must pass, not only required ones. A state crew does not know blocks. |
+| `mergeArgs` | The `gh pr merge` arguments: never `--admin` or `--auto`, always `--match-head-commit`. |
+| `mergePr` | Checks everything again, then merges exactly the commit you saw. |
+| `readyPr` | Takes a PR out of draft. |
