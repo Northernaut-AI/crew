@@ -1,0 +1,371 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, test } from "node:test";
+import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
+import { actionLabel, actionsFor, confirmCopy, costPercent, esc, filterLog, formatElapsed, groupJobs, isWaiting, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
+
+const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
+const ID = "j202611021906ab12";
+
+describe("panel UI helpers", () => {
+	test("status chip says it in words and has a tone", () => {
+		assert.deepEqual(statusChip("awaiting_plan_approval"), { text: "Plan ready", tone: "attention" });
+		assert.equal(statusChip("failed").tone, "bad");
+		assert.equal(statusChip("done").tone, "good");
+		assert.deepEqual(statusChip("working"), { text: "working", tone: "active" });
+	});
+
+	test("next action matches the CLI's NEXT table", () => {
+		assert.equal(nextAction("awaiting_plan_approval"), "approve");
+		assert.equal(nextAction("awaiting_push_approval"), "approve");
+		assert.equal(nextAction("needs_human"), "approve");
+		assert.equal(nextAction("failed"), "resume");
+		assert.equal(nextAction("over_budget"), "reject");
+		assert.equal(nextAction("working"), "watch");
+		assert.equal(nextAction("done"), "none");
+		assert.equal(nextAction("proposal"), "none");
+	});
+
+	test("push approval is a button; the command stays as a fallback and names the chosen branch", () => {
+		const job = { id: ID, status: "awaiting_push_approval" };
+		assert.equal(nextHint(job).command, `crew approve ${ID}`);
+		assert.equal(nextHint(job, "develop").command, `crew approve ${ID} --base develop`);
+		assert.match(nextHint(job).text, /Sphinx/);
+		assert.deepEqual(actionsFor(job), ["accept", "reject"]);
+		assert.equal(actionLabel("accept"), "Accept and create PR");
+		assert.equal(actionLabel("reject"), "Reject");
+		assert.deepEqual(actionsFor({ id: ID, status: "awaiting_plan_approval" }), ["approve", "reject"]);
+		assert.deepEqual(actionsFor({ id: ID, status: "failed" }), ["reject", "resume"]);
+		assert.deepEqual(actionsFor({ id: ID, status: "done" }), []);
+	});
+
+	test("accept sheet names the branches and warns when the target is not main", () => {
+		const j = { id: ID, status: "awaiting_push_approval", branch: "crew/x" };
+		const toMain = confirmCopy("accept", j, "main");
+		assert.match(toMain.body, /crew\/x/);
+		assert.match(toMain.body, /into main/);
+		assert.match(toMain.body, /Sphinx/);
+		assert.doesNotMatch(toMain.body, /never reviewed/);
+		assert.equal(toMain.danger, false);
+		const toOther = confirmCopy("accept", j, "develop");
+		assert.match(toOther.body, /into develop/);
+		assert.match(toOther.body, /never reviewed/);
+	});
+
+	test("a push under way points to its output, where the Sphinx link is", () => {
+		assert.match(nextHint({ id: ID, status: "pushing", liveRun: "r1" }).text, /Sphinx/);
+		assert.doesNotMatch(nextHint({ id: ID, status: "pushing", liveRun: "r1", ci: {} }).text, /Sphinx/, "CI pushes with plain git push");
+		assert.match(nextHint({ id: ID, status: "working", liveRun: "r1" }).text, /Running/);
+	});
+
+	test("a running status with no live run is stuck: the hint asks for Resume and the button is there", () => {
+		const steps = [{ role: "planner" }];
+		for (const status of ["planning", "reproducing", "working", "reviewing", "pushing"]) {
+			const stuck = { id: ID, status, steps };
+			assert.equal(stalled(stuck), true);
+			assert.deepEqual(actionsFor(stuck), ["reject", "resume"]);
+			assert.match(nextHint(stuck).text, /resume/i);
+			const live = { ...stuck, liveRun: "r1" };
+			assert.equal(stalled(live), false);
+			assert.deepEqual(actionsFor(live), [], "a live run is not interrupted");
+			assert.doesNotMatch(nextHint(live).text, /resume/i, "no button here, so the hint must not ask for one");
+		}
+		assert.match(nextHint({ id: ID, status: "pushing", steps }).text, /terminal/, "a push started in a terminal has its Sphinx link there");
+		for (const status of ["awaiting_plan_approval", "needs_human", "failed", "done"]) assert.equal(stalled({ id: ID, status, steps }), false);
+	});
+
+	test("a job that stopped before its first step offers Reject, never Resume: resuming would plan on the wrong branch", () => {
+		const job = { id: ID, status: "planning", steps: [] };
+		assert.deepEqual(actionsFor(job), ["reject"]);
+		assert.match(nextHint(job).text, /never started/);
+		assert.doesNotMatch(nextHint(job).text, /resume/i);
+	});
+
+	test("every next-step sentence is one the buttons can carry out", () => {
+		const over = { id: ID, status: "over_budget", resumeFrom: "working", costTotal: 6 };
+		assert.deepEqual(actionsFor(over), ["reject", "resume"]);
+		assert.match(nextHint(over).text, /higher cap/);
+		assert.match(confirmCopy("resume", over).body, /new cap/);
+		// Crew refuses a new cap for these two, so the page must not offer one.
+		for (const fixed of [{ id: ID, status: "over_budget" }, { ...over, ci: {} }]) {
+			assert.deepEqual(actionsFor(fixed), ["reject"]);
+			assert.doesNotMatch(nextHint(fixed).text, /resume/i);
+		}
+		assert.match(nextHint({ id: ID, status: "proposal" }).text, /did not push/);
+		assert.deepEqual(actionsFor({ id: ID, status: "proposal" }), []);
+	});
+
+	test("resume sheet warns about a second copy unless the job failed", () => {
+		assert.match(confirmCopy("resume", { id: ID, status: "failed" }).body, /failed step/);
+		assert.match(confirmCopy("resume", { id: ID, status: "working" }).body, /second copy/);
+	});
+
+	test("linkify: http(s) links become tappable, everything else stays escaped text", () => {
+		assert.equal(
+			linkify("open https://sphinx.example/q/abc?x=1&y=2."),
+			`open <a href="https://sphinx.example/q/abc?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">https://sphinx.example/q/abc?x=1&amp;y=2</a>.`,
+		);
+		assert.equal(linkify(`<img src=x onerror=alert(1)>`), "&lt;img src=x onerror=alert(1)&gt;");
+		for (const unsafe of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x"]) assert.doesNotMatch(linkify(unsafe), /<a /);
+		const breakout = linkify(`https://x.example/"><script>alert(1)</script>`);
+		assert.match(breakout, /href="https:\/\/x\.example\/"/);
+		assert.doesNotMatch(breakout, /<script/);
+		assert.equal(linkify(undefined), "");
+	});
+
+	test("confirm sheet text for approve and reject", () => {
+		const j = { id: ID, status: "awaiting_plan_approval" };
+		assert.equal(confirmCopy("reject", j).danger, true);
+		assert.match(confirmCopy("reject", j).body, new RegExp(ID));
+		assert.equal(confirmCopy("approve", j).danger, false);
+		assert.equal(confirmCopy("approve", j).confirm, "Approve");
+	});
+
+	test("new job notice warns about CI mode and skipped permissions", () => {
+		const none = newJobNotice({ ci: false, skipPermissions: false });
+		assert.match(none.text, /plans first/);
+		assert.equal(none.danger, false);
+		const ci = newJobNotice({ ci: true, skipPermissions: false });
+		assert.match(ci.text, /no approvals/);
+		assert.match(ci.text, /pushes/);
+		assert.match(ci.text, /draft PR/);
+		assert.equal(ci.danger, true);
+		const skip = newJobNotice({ ci: false, skipPermissions: true });
+		assert.match(skip.text, /no permission gate/);
+		assert.equal(skip.danger, true);
+		const both = newJobNotice({ ci: true, skipPermissions: true });
+		assert.match(both.text, /no approvals/);
+		assert.match(both.text, /no permission gate/);
+		assert.equal(both.danger, true);
+	});
+
+	test("log filters", () => {
+		const e = [
+			{ role: "planner", jobId: "a", repo: "/r1", text: "Hello World" },
+			{ role: "worker", jobId: "b", repo: "/r2", text: "fixed bug" },
+		];
+		assert.equal(filterLog(e, {}).length, 2);
+		assert.equal(filterLog(e, { role: "worker" }).length, 1);
+		assert.equal(filterLog(e, { jobId: "a" })[0].role, "planner");
+		assert.equal(filterLog(e, { repo: "/r2" }).length, 1);
+		assert.equal(filterLog(e, { q: "hello" }).length, 1);
+	});
+
+	test("cost bar is capped and elapsed time is readable", () => {
+		assert.equal(costPercent({ costTotal: 2.5, costCap: 5 }), 50);
+		assert.equal(costPercent({ costTotal: 9, costCap: 5 }), 100);
+		assert.equal(costPercent({ costTotal: 1, costCap: 0 }), 0);
+		assert.equal(formatElapsed(45_000), "45s");
+		assert.equal(formatElapsed(125_000), "2m 5s");
+		assert.equal(formatElapsed(3_900_000), "1h 5m");
+	});
+
+	test("the job list puts what waits for you first, then what runs, and keeps the server's order in each group", () => {
+		const j = (id: string, next: string) => ({ id, next });
+		const groups = groupJobs([j("old-done", "none"), j("a", "approve"), j("run", "watch"), j("b", "resume"), j("c", "reject"), j("new-done", "none")]);
+		assert.deepEqual(groups.map((g: { title: string }) => g.title), ["Waiting for you", "Running", "Finished"]);
+		assert.deepEqual(groups[0].jobs.map((x: { id: string }) => x.id), ["a", "b", "c"]);
+		assert.deepEqual(groups[1].jobs.map((x: { id: string }) => x.id), ["run"]);
+		assert.deepEqual(groups[2].jobs.map((x: { id: string }) => x.id), ["old-done", "new-done"]);
+		assert.deepEqual(groupJobs([j("x", "none")]).map((g: { title: string }) => g.title), ["Finished"], "an empty group is not shown");
+		assert.deepEqual(groupJobs([]), []);
+		assert.deepEqual(["approve", "resume", "reject", "watch", "none"].map((next) => isWaiting({ next })), [true, true, true, false, false]);
+	});
+
+	test("relative time reads as an age, and bad input never prints Invalid Date", () => {
+		const now = Date.parse("2026-11-03T12:00:00Z");
+		const ago = (ms: number) => new Date(now - ms).toISOString();
+		assert.equal(relTime(ago(20_000), now), "just now");
+		assert.equal(relTime(ago(-60_000), now), "just now", "clock skew");
+		assert.equal(relTime(ago(12 * 60_000), now), "12m ago");
+		assert.equal(relTime(ago(3 * 3_600_000), now), "3h ago");
+		assert.equal(relTime(ago(2 * 86_400_000), now), "2d ago");
+		assert.match(relTime(ago(30 * 86_400_000), now), /Oct/);
+		assert.equal(relTime(undefined, now), "");
+		assert.equal(relTime("not a date", now), "");
+	});
+
+	test("the address is the screen: tabs and jobs round-trip, and anything else is the job list", () => {
+		for (const tab of ["jobs", "board", "logs", "improve", "system"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
+		assert.deepEqual(parseRoute(`#job/${ID}`), { tab: "jobs", jobId: ID });
+		assert.equal(routeFor({ tab: "logs", jobId: null }), "#logs");
+		assert.equal(routeFor({ tab: "jobs", jobId: ID }), `#job/${ID}`);
+		assert.deepEqual(parseRoute(routeFor({ tab: "jobs", jobId: ID })), { tab: "jobs", jobId: ID });
+		for (const odd of ["", "#", "#nope", "#constructor", "#__proto__", "#job/", "#job/../../api/system", "#job/a%2Fb", "#job/a/b", "#job/<img>"]) assert.deepEqual(parseRoute(odd), { tab: "jobs", jobId: null }, odd);
+	});
+
+	test("esc stops HTML injection from job text", () => {
+		assert.equal(esc(`<img src=x onerror="alert('1')">&`), "&lt;img src=x onerror=&quot;alert(&#39;1&#39;)&quot;&gt;&amp;");
+		assert.equal(esc(undefined), "");
+	});
+});
+
+describe("panel UI files", () => {
+	test("index.html is mobile ready and installable", () => {
+		const html = ui("index.html");
+		assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/);
+		assert.match(html, /rel="manifest" href="\/manifest\.webmanifest"/);
+		assert.match(html, /color-scheme/);
+		for (const tab of ["jobs", "board", "logs", "improve", "system"]) assert.match(html, new RegExp(`data-tab="${tab}"`));
+		assert.match(html, /data-profile="crew"/);
+		assert.match(html, /data-profile="crew-plain"/);
+	});
+
+	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
+		const css = ui("app.css");
+		assert.match(css, /env\(safe-area-inset-bottom\)/);
+		assert.match(css, /prefers-color-scheme: dark/);
+		assert.match(css, /--tap: 44px/);
+		const fixed = [...css.matchAll(/(?<=[\s;{])(?:min-)?width:\s*(\d+)px/g)].map((m) => Number(m[1]));
+		assert.ok(fixed.every((w) => w <= 320), `fixed widths: ${fixed}`);
+		assert.doesNotMatch(css, /width:\s*\d+vw/);
+	});
+
+	test("app.js: branch picker has a label, the chosen branch is sent, run output goes through linkify", () => {
+		const js = ui("app.js");
+		assert.match(js, /<label for="pr-base">/);
+		assert.match(js, /<select id="pr-base"/);
+		assert.match(js, /d\.base && \{ base: d\.base \}/);
+		assert.doesNotMatch(js, /out\.innerHTML = (?!html)/, "run output is written only as linkify's safe HTML");
+		assert.match(js, /const html = linkify\(/);
+	});
+
+	test("app.js: the resume sheet asks for the new cost cap and sends it, with crew's own limit", () => {
+		const js = ui("app.js");
+		assert.match(js, /<label for="cost-cap">/);
+		assert.match(js, /costCap && \{ costCap: Number\(costCap\) \}/);
+		assert.equal(MAX_COST_CAP_USD, CONFIG_MAX);
+	});
+
+	test("app.js: Accept never depends on the branch list; crew checks the branch before it pushes", () => {
+		const js = ui("app.js");
+		assert.match(js, /const acts = actionsFor\(j\);/);
+		assert.match(js, /state\.prBase = j\.prBase \?\? "main"/);
+		assert.match(js, /stops without pushing/);
+	});
+
+	test("app.js: the push output button follows the live run, whichever action started it", () => {
+		const js = ui("app.js");
+		assert.match(js, /j\.status === "pushing" && j\.liveRun/);
+		assert.doesNotMatch(js, /r\.action === "approve"/);
+	});
+
+	test("app.js: a status change during a render or under a sheet still reaches the screen", () => {
+		const js = ui("app.js");
+		assert.match(js, /if \(rendering\) \{\s*renderAgain = true;/);
+		assert.match(js, /if \(renderAgain\)/);
+		assert.match(js, /"close" in d\) \{\s*closeSheet\(\);\s*return render\(\);/);
+		assert.match(js, /es\.onopen/);
+	});
+
+	test("app.js: new job dialog has labelled CI and skip checkboxes and sends them", () => {
+		const js = ui("app.js");
+		assert.match(js, /<label for="nj-ci">/);
+		assert.match(js, /<label for="nj-skip">/);
+		assert.match(js, /action: "run", repo, ci, \.\.\.flags, profile: skip \? "crew-plain" : "crew"/);
+		assert.match(js, /\.\.\.\(issue \? \{ issue \} : \{ task \}\)/);
+		assert.match(js, /esc\(n\.text\)/);
+	});
+
+	test("app.js: new job dialog says what each box does when off and when on", () => {
+		const js = ui("app.js");
+		const help = (id: string) => {
+			assert.match(js, new RegExp(`id="${id}" aria-describedby="${id}-help"`));
+			const text = js.match(new RegExp(`<div id="${id}-help"[^]*?</div>`))?.[0] ?? "";
+			assert.match(text, /<b>Off:<\/b>/);
+			assert.match(text, /<b>On:<\/b>/);
+			return text;
+		};
+		const ci = help("nj-ci");
+		assert.match(ci, /after the plan and before the push/);
+		assert.match(ci, /Sphinx does not ask/);
+		assert.match(ci, /draft PR/);
+		assert.match(ci, /Tier 2/);
+		assert.match(ci, /uncommitted/);
+		const skip = help("nj-skip");
+		assert.match(skip, /northernaut-pi/);
+		assert.match(skip, /plain Pi/);
+		assert.match(skip, /Approve and Resume/);
+		assert.match(skip, /every step/);
+	});
+
+	test("sheets are native modal dialogs: Esc, focus trap and a page that cannot be reached behind them", () => {
+		const js = ui("app.js");
+		assert.match(js, /<dialog class="sheet/);
+		assert.match(js, /\.showModal\(\)/);
+		assert.match(js, /querySelector\("\[autofocus\]"\) \?\? root\.querySelector\("button, textarea, input, select"\)\)\?\.focus\(\)/, "focus goes to a control, not the scrolling body");
+		assert.doesNotMatch(js, /aria-modal/, "showModal already makes the page inert");
+		assert.match(ui("app.css"), /::backdrop/);
+	});
+
+	test("a refresh keeps what you are doing: filters keep focus, and an unchanged page is not rebuilt", () => {
+		const js = ui("app.js");
+		assert.match(js, /html === painted/);
+		assert.match(js, /\[data-results\]/);
+		assert.match(js, /\$\("#f-q"\)\.value = "";/, "Clear filters also clears a box that keeps the focus");
+		for (const id of ["b-repo", "b-max", "i-job"]) assert.match(js, new RegExp(`"${id}"`), `${id} survives a refresh`);
+	});
+
+	test("the whole page is not a live region; short messages are", () => {
+		const html = ui("index.html");
+		assert.doesNotMatch(html, /<main[^>]*aria-live/, "every refresh would read the whole page aloud");
+		assert.match(html, /id="toast"[^>]*role="status"/);
+	});
+
+	test("a failed start keeps the form and the text you typed", () => {
+		const js = ui("app.js");
+		assert.match(js, /id="nj-error"/);
+		const start = js.slice(js.indexOf('"startJob" in d'), js.indexOf("if (d.board)"));
+		assert.ok(start.indexOf("closeSheet()") > start.indexOf("await perform("), "the sheet closes only after the start worked");
+		assert.match(js, /state\.draftTask/);
+	});
+
+	test("jobs are real links, nav icons are SVG, and the wide layout drops the phone tab bar", () => {
+		assert.match(ui("app.js"), /<a class="card[^"]*" href="\$\{esc\(routeFor/);
+		const html = ui("index.html");
+		assert.equal((html.match(/<svg/g) ?? []).length, 5);
+		assert.doesNotMatch(html, /[▤◫≡⚙]/);
+		const css = ui("app.css");
+		assert.match(css, /@media \(min-width: 960px\)[^]*--rail/);
+		assert.match(css, /@media \(min-width: 1100px\)[^]*\.split/);
+		assert.match(css, /--bar: 0px/);
+	});
+
+	test("handbook page: chapter list and headings on a wide screen, and a link in the same chapter does not reload it", () => {
+		const html = ui("docs.html");
+		for (const id of ["chapter", "chapters", "toc"]) assert.match(html, new RegExp(`id="${id}"`));
+		const js = ui("docs.js");
+		assert.match(js, /if \(slug === loaded\) return goToAnchor\(anchor\);/);
+		assert.match(js, /setAttribute\("aria-current", "page"\)/);
+		assert.match(js, /if \(ok\) loaded = slug;/, "a chapter that failed can be asked for again");
+		const css = ui("app.css");
+		assert.match(css, /@media \(min-width: 960px\)[^]*\.docs-page #chapter \{ display: none; \}/);
+		assert.match(css, /main:focus[^{]*\{ outline: none; \}/, "code moves the focus to main: no ring around the page");
+	});
+
+	test("navigation: clear of the notch, clear of the banner, and the current tab is not marked by colour alone", () => {
+		const css = ui("app.css");
+		assert.match(css, /\n\.top \{[^}]*env\(safe-area-inset-top\)/, "the sticky header holds the inset, or it slides under the notch");
+		assert.doesNotMatch(css, /\nbody \{[^}]*env\(safe-area-inset-top\)/);
+		assert.match(css, /--top: calc\(57px \+ env\(safe-area-inset-top\)\)/);
+		assert.match(css, /\.split-list \{[^}]*top: calc\(var\(--top\) \+ var\(--banner/, "the warning banner must not cover the filters");
+		assert.match(css, /aria-current="page"\]::before \{ content/);
+		assert.match(css, /@media \(max-height: 500px\) and \(max-width: 959px\)/);
+		const label = /\n\.tabs button \{[^}]*font-size: ([\d.]+)rem/.exec(css);
+		assert.ok(Number(label?.[1]) >= 0.75, "tab labels are at least 12 px");
+		assert.match(ui("index.html"), /<a class="brand" href="#jobs">/);
+	});
+
+	test("manifest is valid", () => {
+		const m = JSON.parse(ui("manifest.webmanifest"));
+		assert.equal(m.display, "standalone");
+		assert.equal(m.start_url, "/");
+		assert.ok(m.icons.length >= 1);
+	});
+
+	test("app.js never writes untrusted text without esc and never uses eval", () => {
+		const js = ui("app.js");
+		assert.doesNotMatch(js, /\beval\(|new Function\(/);
+		assert.doesNotMatch(js, /\$\{(?:j|s|e|r|c|k|x|w)\.(?:task|output|error|text|note|prUrl|description|detail|hint|name|why|branch)\}/);
+	});
+});

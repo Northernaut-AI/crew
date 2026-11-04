@@ -1,0 +1,176 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { SAFE_BRANCH } from "../actions.ts";
+import { safeGitArgs } from "../improve/env.ts";
+import type { Job, JobStatus, Role, Step } from "../types.ts";
+import type { Exec } from "./health.ts";
+// @ts-expect-error plain browser module shared with the UI
+import { nextAction, stalled } from "./ui/render.js";
+
+/** Read-only view of ~/.crew. Nothing here writes to the jobs folder. */
+export const crewHome = () => process.env.CREW_HOME ?? join(homedir(), ".crew");
+
+export type Profile = "crew" | "crew-plain";
+
+export interface RunRecord {
+	id: string;
+	action: string;
+	profile: Profile;
+	argv?: string[];
+	jobId?: string;
+	pid?: number;
+	startedAt: string;
+	endedAt?: string;
+	exitCode?: number | null;
+}
+
+export interface JobView extends Job {
+	next: string;
+	profile?: Profile;
+	/** Running statuses only: the live panel run that may be driving this job. Computed, never saved. */
+	liveRun?: string;
+}
+
+export interface JobFilter {
+	status?: string;
+	repo?: string;
+	issue?: number;
+	q?: string;
+	profile?: Profile;
+}
+
+function readJsonDir<T>(dir: string): T[] {
+	if (!existsSync(dir)) return [];
+	const out: T[] = [];
+	for (const f of readdirSync(dir)) {
+		if (!f.endsWith(".json")) continue;
+		try {
+			out.push(JSON.parse(readFileSync(join(dir, f), "utf8")) as T);
+		} catch {
+			// half-written or broken file: skip it, never crash the panel
+		}
+	}
+	return out;
+}
+
+export function listRuns(home = crewHome()): RunRecord[] {
+	return readJsonDir<RunRecord>(join(home, "panel", "runs")).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+function allJobs(home: string): Job[] {
+	return readJsonDir<Job>(join(home, "jobs")).filter((j) => typeof j.id === "string");
+}
+
+export function alive(pid?: number): boolean {
+	if (!pid) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Its own run, or a `run`/`board` that started before the job existed: those records carry no job id. */
+const mayDrive = (r: RunRecord, j: Job) => r.jobId === j.id || (!r.jobId && (r.action === "run" || r.action === "board") && r.startedAt <= j.createdAt);
+
+export function listJobs(home = crewHome(), f: JobFilter = {}): JobView[] {
+	const runs = listRuns(home);
+	const live = runs.filter((r) => !r.endedAt && alive(r.pid));
+	const profiles = new Map<string, Profile>();
+	for (const r of runs.reverse()) if (r.jobId) profiles.set(r.jobId, r.profile);
+	const q = f.q?.toLowerCase();
+	return allJobs(home)
+		.filter((j) => !f.status || j.status === (f.status as JobStatus))
+		.filter((j) => !f.repo || j.repo === f.repo || j.baseRepo === f.repo)
+		.filter((j) => f.issue === undefined || j.issue === f.issue)
+		.filter((j) => !q || `${j.task} ${j.id} ${j.branch}`.toLowerCase().includes(q))
+		.filter((j) => !f.profile || profiles.get(j.id) === f.profile)
+		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+		.map((j) => {
+			const view: JobView = { ...j, next: nextAction(j.status), profile: profiles.get(j.id) };
+			if (view.next === "watch") {
+				view.liveRun = live.find((r) => mayDrive(r, j))?.id;
+				if (stalled(view)) view.next = "resume";
+			}
+			return view;
+		});
+}
+
+export function getJob(home: string, id: string): JobView | undefined {
+	return listJobs(home).find((j) => j.id === id);
+}
+
+/** Branches on `repo`'s origin a job's PR can target: main first, the job's own branch left out. Throws if git fails. */
+export async function prBases(repo: string, own: string, exec: Exec): Promise<string[]> {
+	const r = await exec("git", ["-C", repo, ...safeGitArgs(["ls-remote", "--heads", "origin"])]);
+	if (r.code !== 0) throw new Error(`could not list the branches on origin: ${r.out.trim().split(/\r?\n/)[0]}`);
+	const names = r.out.split(/\r?\n/).map((l) => /\trefs\/heads\/(.+)$/.exec(l)?.[1]).filter((n): n is string => !!n && n !== own && SAFE_BRANCH.test(n));
+	return names.sort((a, b) => Number(b === "main") - Number(a === "main") || a.localeCompare(b));
+}
+
+export interface TimelineEntry {
+	ts: string;
+	jobId: string;
+	repo: string;
+	role: Role;
+	round: number;
+	status: Step["status"];
+	model: string;
+	cost: number;
+	text: string;
+}
+
+export interface TimelineFilter {
+	jobId?: string;
+	role?: string;
+	repo?: string;
+	limit?: number;
+}
+
+/** Every step of every job as one log, oldest first. The last `limit` entries are kept. */
+export function timeline(home = crewHome(), f: TimelineFilter = {}): TimelineEntry[] {
+	const out: TimelineEntry[] = [];
+	for (const j of allJobs(home)) {
+		if (f.jobId && j.id !== f.jobId) continue;
+		if (f.repo && j.repo !== f.repo && j.baseRepo !== f.repo) continue;
+		for (const s of j.steps ?? []) {
+			if (f.role && s.role !== f.role) continue;
+			out.push({ ts: s.startedAt, jobId: j.id, repo: j.repo, role: s.role, round: s.round, status: s.status, model: s.model, cost: s.cost, text: s.output ?? s.error ?? "" });
+		}
+	}
+	out.sort((a, b) => a.ts.localeCompare(b.ts));
+	return f.limit ? out.slice(-f.limit) : out;
+}
+
+export function runningSteps(home = crewHome(), now = new Date()) {
+	const out: { jobId: string; role: Role; round: number; startedAt: string; elapsedMs: number }[] = [];
+	for (const j of allJobs(home)) {
+		for (const s of j.steps ?? []) {
+			if (s.status === "running") out.push({ jobId: j.id, role: s.role, round: s.round, startedAt: s.startedAt, elapsedMs: now.getTime() - new Date(s.startedAt).getTime() });
+		}
+	}
+	return out;
+}
+
+export const listImprove = (home = crewHome()) =>
+	readJsonDir<{ id: string; status: string; [k: string]: unknown }>(join(home, "improve")).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+
+export function boardState(home = crewHome(), now = Date.now()): { locked: boolean; ageMs: number } {
+	const lock = join(home, "board.lock");
+	if (!existsSync(lock)) return { locked: false, ageMs: 0 };
+	return { locked: true, ageMs: now - statSync(lock).mtimeMs };
+}
+
+export function listWorktrees(home = crewHome()): { name: string; path: string; jobId?: string }[] {
+	const root = join(home, "worktrees");
+	if (!existsSync(root)) return [];
+	const jobs = allJobs(home);
+	return readdirSync(root, { withFileTypes: true })
+		.filter((d) => d.isDirectory())
+		.map((d) => {
+			const path = join(root, d.name);
+			return { name: basename(path), path, jobId: jobs.find((j) => j.repo === path)?.id };
+		});
+}

@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { buildCommand, JOB_ID, PanelRunner, redact } from "../src/panel/runner.ts";
+
+const ID = "j202611021906ab12";
+const repo = process.platform === "win32" ? "C:\\work\\app" : "/work/app";
+
+async function waitFor(fn: () => boolean, ms = 5000) {
+	const end = Date.now() + ms;
+	while (!fn()) {
+		if (Date.now() > end) throw new Error("timeout");
+		await new Promise((r) => setTimeout(r, 20));
+	}
+}
+
+describe("panel runner: argv", () => {
+	test("job id pattern", () => {
+		assert.match(ID, JOB_ID);
+		assert.doesNotMatch("j1; rm -rf /", JOB_ID);
+		assert.doesNotMatch("../x", JOB_ID);
+	});
+
+	test("allowed actions map to argv, no shell", () => {
+		assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: ID }).args, ["approve", ID]);
+		assert.deepEqual(buildCommand({ action: "resume", profile: "crew", jobId: ID }).args, ["resume", ID]);
+		assert.deepEqual(buildCommand({ action: "reject", profile: "crew", jobId: ID, reason: "not needed" }).args, ["reject", ID, "not needed"]);
+		assert.deepEqual(buildCommand({ action: "reject", profile: "crew", jobId: ID }).args, ["reject", ID]);
+		assert.deepEqual(buildCommand({ action: "log", profile: "crew", jobId: ID, role: "worker" }).args, ["log", ID, "worker"]);
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "Add a README", repo }).args, ["run", "Add a README", "--repo", repo]);
+		assert.deepEqual(buildCommand({ action: "board", profile: "crew", repo, max: 3, dryRun: true }).args, ["board", "--repo", repo, "--max", "3", "--dry-run"]);
+		assert.deepEqual(buildCommand({ action: "board", profile: "crew", repo }).args, ["board", "--repo", repo, "--max", "2"]);
+		assert.deepEqual(buildCommand({ action: "improve", profile: "crew", jobId: ID }).args, ["improve", ID]);
+	});
+
+	test("approve passes a checked PR base", () => {
+		assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: ID, base: "release/1.2" }).args, ["approve", ID, "--base", "release/1.2"]);
+		for (const base of ["--force", "a b", "x;rm -rf /", "a..b", "$(id)", "", "  ", "*", 5]) {
+			assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, base } as never), /base/, `base ${base}`);
+		}
+	});
+
+	test("profile sets CREW_PI; crew-plain is the plain pi", () => {
+		assert.equal(buildCommand({ action: "approve", profile: "crew", jobId: ID }).env.CREW_PI, "northernaut-pi");
+		assert.equal(buildCommand({ action: "approve", profile: "crew-plain", jobId: ID }).env.CREW_PI, "pi");
+	});
+
+	test("run with ci adds --ci right after run", () => {
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "Add a README", repo, ci: true }).args, ["run", "--ci", "Add a README", "--repo", repo]);
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "Add a README", repo, ci: false }).args, ["run", "Add a README", "--repo", repo]);
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "Add a README", repo }).args, ["run", "Add a README", "--repo", repo]);
+		assert.equal(buildCommand({ action: "run", profile: "crew-plain", task: "x", repo, ci: true }).env.CREW_PI, "pi");
+	});
+
+	test("ci must be a boolean and only works on run", () => {
+		for (const ci of ["yes", 1, "true", null, {}]) {
+			assert.throws(() => buildCommand({ action: "run", profile: "crew", task: "x", repo, ci } as never), /ci/, `ci ${String(ci)}`);
+		}
+		assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, ci: true } as never), /ci/);
+		assert.throws(() => buildCommand({ action: "board", profile: "crew", repo, ci: true } as never), /ci/);
+	});
+
+	test("bad input is refused", () => {
+		const bad = (r: Record<string, unknown>) => assert.throws(() => buildCommand({ profile: "crew", ...r } as never));
+		bad({ action: "approve", jobId: "j1; rm -rf /" });
+		bad({ action: "approve" });
+		bad({ action: "shell", jobId: ID });
+		bad({ action: "approve", jobId: ID, profile: "root" });
+		bad({ action: "log", jobId: ID, role: "--pi" });
+		bad({ action: "run", task: "--ci", repo });
+		bad({ action: "run", task: "", repo });
+		bad({ action: "run", task: "x", repo: "relative/path" });
+		bad({ action: "run", task: "x", repo: "/a/../etc" });
+		bad({ action: "run", task: "x", repo: "--help" });
+		bad({ action: "board", repo, max: 9 });
+		bad({ action: "board", repo, max: "2; ls" });
+		bad({ action: "reject", jobId: ID, reason: "--force" });
+		bad({ action: "run", task: "a\0b", repo });
+	});
+});
+
+describe("panel runner: process", () => {
+	function setup() {
+		const home = mkdtempSync(join(tmpdir(), "panel-run-"));
+		const cli = join(home, "fake-cli.js");
+		writeFileSync(cli, `
+			const [, , cmd, ...rest] = process.argv;
+			console.log("cmd=" + cmd + " pi=" + process.env.CREW_PI + " home=" + (process.env.CREW_HOME ? "set" : "unset"));
+			console.log("token sk-abcdefghijklmnopqrstuvwx and GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+			if (cmd === "resume") setTimeout(() => process.exit(0), 600); else process.exit(cmd === "log" ? 3 : 0);
+		`);
+		mkdirSync(join(home, "jobs"), { recursive: true });
+		return { home, runner: new PanelRunner(home, { cli }) };
+	}
+
+	test("runs the CLI detached, saves output and exit code, redacts secrets", async () => {
+		const { home, runner } = setup();
+		const rec = runner.start({ action: "approve", profile: "crew-plain", jobId: ID });
+		assert.ok(existsSync(join(home, "panel", "runs", `${rec.id}.json`)));
+		await waitFor(() => runner.get(rec.id)?.exitCode === 0);
+		const log = runner.readLog(rec.id);
+		assert.match(log, /cmd=approve pi=pi home=set/);
+		assert.doesNotMatch(log, /sk-abcdef/);
+		assert.doesNotMatch(log, /ghp_abcdef/);
+		assert.match(log, /\[redacted\]/);
+		assert.ok(runner.get(rec.id)?.endedAt);
+		assert.equal(JSON.parse(readFileSync(join(home, "panel", "runs", `${rec.id}.json`), "utf8")).exitCode, 0);
+	});
+
+	test("a ci run with crew-plain passes --ci and the plain pi", async () => {
+		const { home, runner } = setup();
+		const rec = runner.start({ action: "run", profile: "crew-plain", task: "x", repo, ci: true });
+		assert.deepEqual(rec.argv, ["run", "--ci", "x", "--repo", repo]);
+		await waitFor(() => runner.get(rec.id)?.exitCode === 0);
+		assert.match(runner.readLog(rec.id), /cmd=run pi=pi/);
+		assert.ok(home);
+	});
+
+	test("saves a non-zero exit code", async () => {
+		const { runner } = setup();
+		const rec = runner.start({ action: "log", profile: "crew", jobId: ID });
+		await waitFor(() => runner.get(rec.id)?.exitCode === 3);
+	});
+
+	test("resume may carry a new cost cap: a number in range, and only on resume", () => {
+		assert.deepEqual(buildCommand({ action: "resume", profile: "crew", jobId: ID, costCap: 12.5 }).args, ["resume", ID, "--cost-cap", "12.5"]);
+		for (const bad of [0, -1, 51, Number.NaN, Number.POSITIVE_INFINITY, "10", "10; rm -rf /", true]) {
+			assert.throws(() => buildCommand({ action: "resume", profile: "crew", jobId: ID, costCap: bad as never }), /costCap/);
+		}
+		assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, costCap: 10 }), /costCap/);
+	});
+
+	test("an action on a job that a live `crew run` may be driving is refused, and free once that run ends", async () => {
+		const { home, runner } = setup();
+		writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify({ id: ID, task: "t", repo, branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:01Z", updatedAt: "" }));
+		const record = (extra: object) => writeFileSync(join(runner.dir, "rlive00000000.json"), JSON.stringify({ id: "rlive00000000", action: "run", profile: "crew", pid: process.pid, startedAt: "2026-11-02T10:00:00Z", ...extra }));
+		record({});
+		assert.throws(() => runner.start({ action: "resume", profile: "crew", jobId: ID }), /busy/);
+		assert.throws(() => runner.start({ action: "reject", profile: "crew", jobId: ID }), /busy/);
+		record({ endedAt: "2026-11-02T10:01:00Z" });
+		const r = runner.start({ action: "resume", profile: "crew", jobId: ID });
+		await waitFor(() => runner.get(r.id)?.exitCode === 0);
+	});
+
+	test("a second action on a busy job is refused", async () => {
+		const { runner } = setup();
+		const a = runner.start({ action: "resume", profile: "crew", jobId: ID });
+		assert.throws(() => runner.start({ action: "approve", profile: "crew", jobId: ID }), /busy/);
+		await waitFor(() => runner.get(a.id)?.exitCode === 0);
+		const b = runner.start({ action: "approve", profile: "crew", jobId: ID });
+		await waitFor(() => runner.get(b.id)?.exitCode === 0);
+	});
+
+	test("redact hides tokens, keys and bearer values", () => {
+		assert.equal(redact("Authorization: Bearer abc.def-123"), "Authorization: Bearer [redacted]");
+		assert.equal(redact("OPENAI_API_KEY=abc123"), "OPENAI_API_KEY=[redacted]");
+		assert.equal(redact("plain text"), "plain text");
+	});
+
+	test("readLog refuses ids that are not run ids", () => {
+		const { runner } = setup();
+		assert.throws(() => runner.readLog("../../etc/passwd"));
+	});
+});

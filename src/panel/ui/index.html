@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+<title>crew panel</title>
+</head>
+<body>
+<header class="top">
+	<div class="row"><a class="brand" href="#jobs"><img src="/icon.svg" alt="" width="24" height="24"><h1>crew</h1></a><a class="top-link" href="/docs">Docs</a></div>
+	<div class="profile" role="group" aria-label="Profile">
+		<button type="button" data-profile="crew" aria-pressed="true" title="Permission gate on">crew</button>
+		<button type="button" data-profile="crew-plain" aria-pressed="false" title="Plain Pi: no permission gate">plain</button>
+	</div>
+</header>
+<p id="banner" class="banner" hidden></p>
+<main id="view" tabindex="-1"><p class="empty">Loading…</p></main>
+<div id="ptr" class="ptr" hidden>Release to refresh</div>
+<div id="toast" class="toast" role="status" hidden><span id="toast-text"></span><button type="button" class="btn" data-dismiss>Dismiss</button></div>
+<div id="sheet-root"></div>
+<nav class="tabs" aria-label="Sections">
+	<button type="button" data-tab="jobs" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Jobs<span id="waiting" class="badge" hidden></span></button>
+	<button type="button" data-tab="board"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M10 4v16M16 4v16"/></svg>Board</button>
+	<button type="button" data-tab="logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg>Logs</button>
+	<button type="button" data-tab="improve"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l6-6 4 4 6-7"/><path d="M15 8h5v5"/></svg>Improve</button>
+	<button type="button" data-tab="system"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h9M18 7h1M5 17h1M10 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>System</button>
+</nav>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

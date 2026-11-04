@@ -1,0 +1,75 @@
+{
+  "_modelOptions": {
+    "_note": "Not read as settings. Reasoning level = ':level' suffix on a model id (off, minimal, low, medium, high, xhigh, max); without it Pi uses medium. Suggested, not benchmarked: planner/reviewer/coach high, worker/reproducer medium. Copy a line into 'models' below, then delete this whole _modelOptions block. WARNING: every radius/ model is pay-as-you-go and fails with 402 until the Radius account has a balance. Reviewer must be a different vendor than worker (claude vs gpt vs gemini ...). Ids from `pi --list-models` on 2026-11-02; run it again for the current list.",
+    "anthropic": [
+      "anthropic/claude-fable-5-1",
+      "anthropic/claude-fable-5",
+      "anthropic/claude-opus-5-5",
+      "anthropic/claude-opus-5",
+      "anthropic/claude-opus-4-8",
+      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-sonnet-5",
+      "anthropic/claude-sonnet-4-6",
+      "anthropic/claude-haiku-5-5",
+      "anthropic/claude-haiku-4-5"
+    ],
+    "zai, GLM Coding Plan (tested working: glm-5.3; vendor 'zai' passes the rule against a Claude worker)": [
+      "zai/glm-5.3",
+      "zai/glm-5.3-highspeed",
+      "zai/glm-5.3-flash",
+      "zai/glm-5.2",
+      "zai/glm-5.2-highspeed",
+      "zai/glm-5-turbo",
+      "zai/glm-4.7"
+    ],
+    "radius, same Claude models through the radius gateway": [
+      "radius/claude-fable-5-1",
+      "radius/claude-opus-5-5",
+      "radius/claude-sonnet-5-5",
+      "radius/claude-haiku-5-5"
+    ],
+    "radius, GPT (good reviewer when the worker is Claude)": [
+      "radius/gpt-6.1-sol",
+      "radius/gpt-6-sol",
+      "radius/gpt-6.1-terra",
+      "radius/gpt-6-astra",
+      "radius/gpt-6-luna",
+      "radius/gpt-5.6-sol"
+    ],
+    "radius, other vendors": [
+      "radius/gemini-4-argon",
+      "radius/gemini-3.8-flash",
+      "radius/grok-4.7",
+      "radius/glm-5.3",
+      "radius/deepseek-v4.1-flash",
+      "radius/mistral-large-4",
+      "radius/kimi-k3",
+      "radius/minimax-m3"
+    ],
+    "radius, routers (vendor counts as radius)": [
+      "radius/precise",
+      "radius/balanced",
+      "radius/cheap"
+    ],
+    "kimi-coding": [
+      "kimi-coding/k3.1-pro",
+      "kimi-coding/k3",
+      "kimi-coding/kimi-for-coding"
+    ],
+    "openai direct (needs an OpenAI login)": [
+      "openai/gpt-6-sol"
+    ]
+  },
+  "models": {
+    "planner": "anthropic/claude-opus-5-5:high",
+    "reproducer": "anthropic/claude-sonnet-5-5:medium",
+    "worker": "anthropic/claude-sonnet-5-5:medium",
+    "reviewer": "zai/glm-5.3:high",
+    "coach": "anthropic/claude-opus-5-5:high"
+  },
+  "maxReviewRounds": 3,
+  "costCapUsd": 5,
+  "branchPrefix": "crew/",
+  "worktreeCopy": [],
+  "worktreeSetup": []
+}

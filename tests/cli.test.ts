@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
-import { approveArgs, partsFor, positional, resumeArgs, runArgs } from "../src/cli.ts";
+import { approveArgs, panelArgs, partsFor, positional, resumeArgs, runArgs } from "../src/cli.ts";
 
 test("runArgs: task, repo and options, in any order", () => {
 	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
@@ -60,3 +60,13 @@ test("positional: options and their values are skipped, first word kept (Phase 4
 	assert.deepEqual(positional(["Add", "a", "README", "--repo", "C:/r"], ["--repo"]), ["Add", "a", "README"]);
 });
 
+test("panelArgs: localhost and port 4317 by default; --host and --port checked", () => {
+	assert.deepEqual(panelArgs([]), { port: 4317, host: "127.0.0.1", exposed: false });
+	assert.deepEqual(panelArgs(["--port", "8080"]), { port: 8080, host: "127.0.0.1", exposed: false });
+	assert.deepEqual(panelArgs(["--host", "100.64.0.5"]), { port: 4317, host: "100.64.0.5", exposed: true });
+	assert.equal(panelArgs(["--host", "localhost"]).exposed, false);
+	assert.throws(() => panelArgs(["--port", "abc"]), /port/);
+	assert.throws(() => panelArgs(["--port", "70000"]), /port/);
+	assert.throws(() => panelArgs(["--host", "--port"]), /host/);
+	assert.throws(() => panelArgs(["--host", "a b"]), /host/);
+});

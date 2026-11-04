@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard } from "./board.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
@@ -31,7 +31,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
   crew log <job> [planner|worker|reviewer]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
-  crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree`;
+  crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
+  crew panel [--port 4317] [--host <ip>]   web control panel for your phone (localhost only unless you pass --host)`;
 
 const NEXT: Partial<Record<Job["status"], string>> = {
 	awaiting_plan_approval: "read the plan (crew log <job> planner), then: crew approve <job>",
@@ -80,6 +81,20 @@ export function partsFor(job: Pick<Job, "ci" | "prBase">): { actions: GitActions
 function ciConfig() {
 	const models = operatorModels(process.env.CREW_MODELS);
 	return (repo: string) => loadConfig(repo, models);
+}
+
+/** `crew panel` options. The host stays on this machine unless you name another one on purpose. */
+export function panelArgs(args: string[]): { port: number; host: string; exposed: boolean } {
+	const opt = (name: string) => {
+		const i = args.indexOf(name);
+		return i >= 0 ? args[i + 1] : undefined;
+	};
+	const portText = opt("--port");
+	const port = portText === undefined ? 4317 : Number(portText);
+	if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error("--port must be a number from 1 to 65535");
+	const host = opt("--host") ?? "127.0.0.1";
+	if (!/^[A-Za-z0-9.:_-]+$/.test(host) || host.startsWith("-")) throw new Error("--host must be an IP address or host name");
+	return { port, host, exposed: !["127.0.0.1", "localhost", "::1"].includes(host) };
 }
 
 /** `crew approve` options. A missing --base value is an error: falling back to main would open the PR against the wrong branch. */
@@ -199,6 +214,16 @@ async function main(argv: string[]) {
 			r.started.forEach((j) => console.log(summary(j)));
 			r.warnings.forEach((w) => console.log(`  warning: ${w}`));
 			return;
+		}
+		case "panel": {
+			const { port, host, exposed } = panelArgs(rest);
+			const { startPanel } = await import("./panel/server.ts");
+			const p = await startPanel({ home: store.dir.replace(/[\\/]jobs$/, ""), port, host });
+			console.log(`crew panel on ${p.url}`);
+			console.log(`Open once (the token stays in the page's address fragment, not sent to the server):\n  ${p.url}/#token=${p.token}`);
+			console.log(`The token is in ${join(store.dir, "..", "panel", "token")} (mode 0600).`);
+			if (exposed) console.log(`WARNING: listening on ${host}, not only this machine. Anyone on that network who has the token can approve jobs. Use a private network (Tailscale) and plain http only there.`);
+			return; // the open server keeps the process alive
 		}
 		default:
 			console.log(HELP);
