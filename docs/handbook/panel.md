@@ -1,0 +1,297 @@
+# Control panel
+
+The panel is a web page for your phone and your computer. You can install it with "Add to Home Screen". It starts, approves and watches jobs. It uses no framework and no new dependencies.
+
+```
+crew panel                      # http://127.0.0.1:4317, this machine only
+crew panel --host 100.x.y.z     # reachable from your phone
+```
+
+## How it works
+
+```
+  browser
+     |  HTTP + token
+     v
+  panel server (src/panel/server.ts)
+     |                         |
+     | read side               | write side
+     v                         v
+  ~/.crew/jobs, improve,    node src/cli.ts <command>
+  worktrees, board.lock     a separate process for each action,
+  (it never writes there)   no shell, fixed list of commands
+                               |
+                               v
+                            ~/.crew/panel/runs/<run>.log
+```
+
+- The panel can do nothing that the CLI cannot do.
+- Jobs keep running if the panel stops.
+- The page updates live. A file change in `jobs`, `improve` or `panel/runs` sends an event to the page. A slow poll (30 seconds) is the fallback.
+
+## Sign in
+
+The panel prints a link once at each start:
+
+```
+http://127.0.0.1:4317/#token=<token>
+```
+
+Open it once on each device. The token is in the `#` part, so the browser does not send it to the server. The page keeps it in `localStorage` and removes it from the address.
+
+Without the link, the page asks you to paste the token. The token is in `~/.crew/panel/token`, mode 0600. Delete this file and restart the panel to make a new token. A wrong token shows: `Token missing or wrong. Open the link printed by crew panel.`
+
+## Phone setup
+
+1. Install Tailscale on the computer and on the phone.
+2. Run `crew panel --host <your Tailscale IP>`.
+3. Open the printed link on the phone.
+4. Use "Add to Home Screen".
+
+> **Warning.** The panel speaks plain HTTP. Use `--host` only on a private network, such as Tailscale. Do not use it on the open internet. Anyone with the token can approve jobs, start pushes and read the Sphinx link.
+
+## Screen layout
+
+```
+  +--------------------------------+
+  | crew  Docs       [crew | plain]|   header: handbook link, profile switch
+  +--------------------------------+
+  | banner (warnings)              |
+  |                                |
+  |  the current tab               |
+  |                                |
+  +--------------------------------+
+  | Jobs Board Logs Improve System |   tabs
+  +--------------------------------+
+```
+
+The layout changes with the width of the window:
+
+| Width | Sections | Jobs tab |
+| --- | --- | --- |
+| Less than 960 px | Tab bar at the bottom | The list or one job. **+ New job** floats above the tab bar. |
+| 960 px to 1099 px | Rail at the left | The list or one job. **+ New job** is next to the filters. |
+| 1100 px or more | Rail at the left | The list and the job, side by side. The list scrolls by itself. |
+
+```
+  +------------------------------------------------------+
+  | crew  Docs                            [crew | plain] |
+  +--------+----------------+----------------------------+
+  | Jobs 3 | filters        | the job that you selected  |
+  | Board  | Waiting for you|                            |
+  | Logs   |   cards        |                            |
+  | Improve| Running        |                            |
+  | System |   cards        |                            |
+  +--------+----------------+----------------------------+
+```
+
+The **Jobs** tab and the page title show how many jobs wait for you. **crew** in the header goes to the job list. On a phone on its side, the tab bar is lower, to leave room for the page.
+
+The address names the screen: `#jobs`, `#board`, `#logs`, `#improve`, `#system` or `#job/<id>`. The back button, a reload and a saved link all work.
+
+Results and errors show in a message at the bottom. A result goes away after 6 seconds. An error stays until you tap **Dismiss**. The `crew-plain` banner stays on screen while you scroll.
+
+A refresh does not disturb your work. If nothing changed, the page stays as it is. While you use a filter or a form field, only the results change.
+
+## Profiles
+
+The switch in the header sets `CREW_PI` for each action that you start.
+
+| Button | Profile | `CREW_PI` | Permission gate |
+| --- | --- | --- | --- |
+| crew | `crew` | `northernaut-pi` | **On** |
+| plain | `crew-plain` | `pi` | **Off**. The page shows a red banner. |
+
+The page remembers your choice. A job started in `crew-plain` shows a red "no gate" chip.
+
+## Jobs tab
+
+The list has three groups: **Waiting for you**, **Running** and **Finished**. Each group shows its newest job first. Each job shows its status, profile, repo, issue, task, id, round, cost and last change. You can filter by status and search the task, the id and the branch. The status list has 8 statuses (issue #23).
+
+### Status chips
+
+| Status | Chip |
+| --- | --- |
+| `awaiting_plan_approval` | Plan ready |
+| `awaiting_push_approval` | Review ready |
+| `needs_human` | Needs you |
+| `failed` | Failed |
+| `over_budget` | Over budget |
+| `cancelled` | Cancelled |
+| `done` | Done |
+| `ready` | Hand-off ready |
+| `proposal` | Proposal |
+| others | The status in words |
+
+### Job page
+
+The job page shows the task, next step, repo, branch, id, note, PR link, cost bar, discovered issues, proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
+
+### Buttons
+
+| Job state | Buttons |
+| --- | --- |
+| `awaiting_plan_approval` | Approve, Reject |
+| `needs_human` | Approve, Reject |
+| `awaiting_push_approval` | Accept and create PR, Reject |
+| `failed` | Reject, Resume |
+| `over_budget`, can continue | Reject, Resume (asks for a cap) |
+| `over_budget`, cannot continue | Reject |
+| Running, with a live panel run | none |
+| Running, no live panel run, has steps ("Stuck?") | Reject, Resume |
+| Running, no live panel run, no steps ("Stuck?") | Reject |
+| `done`, `cancelled`, `proposal`, `ready` | none |
+
+Any state that is not running also shows **File issues (N)** when reported issues are not filed yet.
+
+The main action is first, and on a phone it has its own row. Each button opens a confirm sheet that says what will happen. Esc or a tap outside the sheet closes it. Reject asks for an optional reason. After you confirm, a sheet shows the live output of the command.
+
+Each confirm sheet starts the same CLI command that you could type:
+
+| Button | Command |
+| --- | --- |
+| Approve | `crew approve <job>` |
+| Accept and create PR | `crew approve <job> --base <branch>` |
+| Reject | `crew reject <job> ["reason"]` |
+| Resume | `crew resume <job>` |
+| Resume, over budget | `crew resume <job> --cost-cap <usd>` |
+| File issues (N) | `crew issues <job> --file` |
+
+### Accept and create PR
+
+A job in `awaiting_push_approval` shows the branches on origin, `main` first.
+
+1. Choose the branch that the PR goes into.
+2. Tap **Accept and create PR**, and confirm.
+3. Wait for the output. Sphinx prints a link.
+4. Tap the link and answer the question. The panel does not answer it for you.
+
+The push output stays available from the job page while the push runs. The same command is on screen, to copy for a terminal.
+
+If the branch list cannot be read or is empty, the button stays and uses `main`, or the branch saved on the job. Crew checks that branch on origin and stops without a push if it is missing.
+
+> A job branch always starts from `main`. A PR into another branch can also show commits that crew did not review, or conflicts. The confirm sheet warns you.
+
+A CI job that waits at **Ask me before the PR** shows the same button. It pushes with plain `git push` and opens a draft PR, and Sphinx does not ask. Its branch started from the job's own base, so the warning names that branch.
+
+### Discovered issues
+
+This section lists the bugs and ideas that the steps reported outside their task. Each shows the kind, title, place, impact, fix and status: **Filed**, **Already exists** or **Not filed**. Items that crew could not use show as "Could not use".
+
+**File issues (N)** files what is left. A model wrote this text, so read it first. See [Issues a job finds](issues.md).
+
+### Over budget
+
+**Resume** asks for a higher cap, at most $50, and the job continues where it stopped. CI jobs and older jobs cannot continue. See [Budget and cost cap](budget.md).
+
+### Stuck jobs
+
+A job in a running status with no live panel run shows **Stuck?**.
+
+> The panel cannot see a terminal. If a terminal is running that job, **Resume starts a second copy**. The confirm sheet says so.
+
+A job that stopped before its first step (a dirty checkout, for example) offers only Reject, because a resume would plan on whatever branch is checked out.
+
+### Proposal jobs
+
+The page shows the proposal and says that there is nothing to approve. A person makes the change.
+
+### New job
+
+Tap **+ New job**. The dialog asks for the task (at most 4000 characters) and the repo (an absolute path, with suggestions from past jobs). Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
+
+If crew refuses the start, the dialog stays open, shows the reason and keeps what you typed. If you close the dialog, the panel keeps the task text until you reload the page.
+
+| Option | Default | Off | On |
+| --- | --- | --- | --- |
+| **Run in CI mode** | off | Crew stops for your approval after the plan and before the push. The push goes through Sphinx. | `crew run --ci`: plain `git push` (**Sphinx does not ask**) and a draft PR. Your checkout changes branch, and it must have no uncommitted changes. |
+| **File issues automatically** | on, off in CI mode | Crew only lists them. You file them with **File issues**. A local job gets `--no-issues`. | After the push, crew files what its steps found. A CI job gets `--file-issues`. |
+| **Skip permissions (no gate)** | off | Agents run on `northernaut-pi`. | Agents run on plain `pi`. Nothing checks their commands. |
+
+**Cost cap** is an optional number, at most $50. It is `--cost-cap`.
+
+With CI mode on, the dialog shows three more options:
+
+| Option | Default | Off | On |
+| --- | --- | --- | --- |
+| **GitHub issue** | empty | Crew uses the task text. | `--issue <owner/repo#N>`, in place of the task text. |
+| **Ask me before the PR** | on | Crew pushes and opens the draft PR without asking. | `--confirm-pr`: every check runs, then you accept. |
+| **Run repo hooks on crew's commits** | off | Hooks do not run on these commits. | `--run-hooks`: hooks run outside the permission gate, and a step can edit a hook. |
+
+Skip permissions starts on when the header switch is `plain`. It applies to this start only. Without CI mode, it covers only the planner: Approve and Resume later use the header switch. With CI mode, it covers every step. A red warning shows when CI mode, hooks or Skip permissions is on.
+
+> **Warning.** With the gate off or hooks on, agents and hooks can use your full GitHub login. With `--host`, anyone on that network who has the panel token can start such a job.
+
+## Board tab
+
+Choose a repo and the number of jobs at once (1 to 4), then tap **Dry run** or **Start**. The tab also shows the board lock, the last board output, the issues with jobs, and the worktrees. See [GitHub board](board.md).
+
+## Logs tab
+
+| Section | Content |
+| --- | --- |
+| Filters | Agent, text, job id, repo |
+| Running now | Steps with status `running`, with the elapsed time |
+| Steps | Up to 300 newest steps. Tap one to show at most 4000 characters of it. A text search opens them all. The job id is a link to the job. |
+| Panel runs | The 15 newest panel actions. Tap one to read its output. |
+
+## Improve tab
+
+Choose a `done` job and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
+
+## System tab
+
+The tab is read-only. It shows names and yes or no, never a secret value. Results are cached for 30 seconds.
+
+| Check | Good when | Otherwise |
+| --- | --- | --- |
+| Pi | `pi --version` works | fail |
+| northernaut-pi | `northernaut-pi --version` works | fail |
+| Provider logins | `auth.json` in Pi's folder has a name | fail |
+| MCP servers | `mcp.json` names a server with `arc` | warn |
+| GitHub CLI | `gh auth status` works | fail |
+| Sphinx (`git spush`) | The alias is set | fail |
+| Jev key | `TYPESAFE_API_KEY` is set, or a matching login exists | warn |
+| `CREW_*` variables | Always ok. Shows the names only. | |
+| Board lock | Free, or held for at most 1 hour | warn |
+| Worktrees | Each belongs to a job | warn |
+
+The tab also shows the northernaut-pi branch, the `improve/*` branches that wait for review, the skills, and the 20 newest Pi sessions (names only).
+
+## Docs
+
+The **Docs** link in the header opens this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.
+
+| Width | Chapters | On this page |
+| --- | --- | --- |
+| Less than 960 px | Dropdown in the header | Fold-out list at the top of the chapter |
+| 960 px to 1279 px | List at the left | Fold-out list at the top of the chapter |
+| 1280 px or more | List at the left | Column at the right |
+
+## Offline
+
+A service worker keeps the page and the last answer of each API call. While online, the page always asks the network first. Offline, it shows the last data, and actions fail. Issue #12 tracks clearing this cache when the token is removed.
+
+## Pull to refresh
+
+On a phone, pull down from the top of the page.
+
+## After you update crew
+
+Restart `crew panel` after you update crew, for example after a `git pull` or new commits in this checkout.
+
+The server keeps the code that it started with, but it reads the UI files from disk for each request. After an update, the page can therefore be newer than the server.
+
+> **Warning.** An older server ignores the options that it does not know. A CI job with **Ask me before the PR** on can then push and open a draft PR with no question. Restart the panel before you start a job.
+
+Jobs that run continue after a restart, because each one is its own process.
+
+## Limits
+
+- **No lock for each job.** The panel refuses a second action on a job that it started itself. It cannot detect a CLI run at the same moment (issue #10).
+- **No live output of a step.** The panel shows a step when it ends.
+- **The run output sheet follows a run for 15 minutes.** After that, it stops following. The run continues, and you can open it again.
+- **Output files.** The panel shows only the last 200 KB of a run.
+- **Old runs stay on disk** (issue #11).
+
+For the API behind these screens, see [Panel HTTP API](panel-api.md).

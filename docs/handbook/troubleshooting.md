@@ -1,0 +1,134 @@
+# Troubleshooting
+
+First steps for each problem:
+
+```
+crew status <job>
+crew log <job>
+```
+
+The `note` line says why the job stopped. The `next` line says what to do.
+
+## Starting a job
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `Working tree in ... has uncommitted changes; commit or stash them first` | The checkout is dirty. The job is now `cancelled`. | Commit or stash, then start a new job. |
+| `branch setup failed: ...` | Git could not create the branch. A common cause: the repo has no `main` branch. | Fix the cause, then start a new job. |
+| `branch setup never finished (on ...); refusing to plan here` | An older job stopped before its first step. | Start a new job. |
+| `worktree setup failed: ...` | `worktreeCopy` or `worktreeSetup` failed. | Fix `.crew.json`. A later board pass tries again. |
+| `worktree setup never finished; refusing to run in your checkout` | A crash during setup. | Run `crew board` again. |
+| `.crew.json: reviewer must use a different model vendor from worker` | Same vendor for both roles. | Change one model. See [vendors](configuration.md#how-crew-finds-the-vendor). |
+| `.crew.json: <role> may not have ...` | A tool outside the allowed list. | Remove the tool. |
+| `Unsafe CREW_PI path: ...` | `CREW_PI` has a character from `" % ! ^ & \| < >`. | Change the path. |
+
+## During a step
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `pi exited <code>: ...` | Pi stopped with an error. A 402 means that the provider account has no balance. | Fix the login or the balance, then `crew resume <job>`. |
+| `<role> step timed out after 45 min` | The step ran too long. | Find what hung, then `crew resume <job>`. |
+| `pi run did not finish cleanly (stopReason ...)` | The model stopped early. | `crew resume <job>`. |
+| `pi produced no assistant message` | Pi gave no answer. | Run `pi` by hand to check it, then resume. |
+| `pi's final message was larger than 5 MB; refusing it` | The output is too big. | Resume, or reject. |
+| `Refusing MCP tools not on the Arc allowlist: ...` | `.crew.json` names another MCP tool. | Remove it. |
+
+## Review
+
+| Note | Cause | Fix |
+| --- | --- | --- |
+| `worker made no new commits in round <n>` | The worker did not commit. | Commit by hand on the job branch, then `crew approve <job>`. Or reject. |
+| `worker left branch ...` | The worker changed the branch. | Return to the job branch, then `crew approve <job>`. |
+| `reviewer gave no verdict` | No `Verdict:` line. | `crew log <job> reviewer`, then `crew approve <job>` to review again. |
+| `still REQUEST CHANGES after <n> rounds` | The rounds ran out. | Fix by hand, then `crew approve <job>`. Or reject. |
+| `reviewer: needs human (Tier 2)` | The reviewer found Tier 2 work. | Read the review. You can still accept the push. |
+
+## Push
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `branch moved since the review (...)` | HEAD is not the reviewed commit. | `crew approve <job>` to review again. |
+| `Base branch ... not found on origin` | `--base` names a missing branch. | Choose another branch. The job still waits. |
+| `... is this job's own branch; the PR needs another branch to go into` | `--base` is the job branch. | Choose another branch. |
+| `--base only applies when approving the push` | The job is not at push approval. | Remove `--base`. |
+| `git spush ... -> <code>: ...` | The alias is missing, or Sphinx refused. | Check `git config --get alias.spush`, then `crew resume <job>`. |
+| `remote ... is ..., expected the reviewed ...` | Origin has another commit. | Check the branch on origin. |
+| The job stays in `pushing` | Sphinx waits for your answer. | Open the link in the run output or in the terminal. |
+
+## Budget
+
+| Message | Fix |
+| --- | --- |
+| `cost $... > cap $...` | `crew resume <job> --cost-cap <usd>`, or reject. See [Budget](budget.md). |
+| `--cost-cap must be above the $... already spent and at most $50` | Choose a value in that range. |
+| `--cost-cap only applies to an over-budget job` | Remove the flag. |
+| `... is a CI job: whoever runs it sets its budget when it starts` | Start a new CI run with a higher `--cost-cap`. |
+| `... went over budget before crew saved where to continue; ...` | Reject the job, and start a new one. |
+
+## Approve and resume
+
+| Message | Fix |
+| --- | --- |
+| `Job ... is <status>; nothing to approve` | Check the status. Use `crew resume` for `failed`. |
+| `No job ...` | Check the id with `crew status`. |
+| `nothing to resume` | No job is unfinished. To continue an over-budget job, name it. |
+
+## Board
+
+| Message | Fix |
+| --- | --- |
+| `another crew board pass is running (or crashed): if none is, delete ...` | If no pass runs, delete `~/.crew/board.lock`. |
+| `--max must be 1-4` | Use a value from 1 to 4. |
+| `board status not set to ...` | A warning only. Check the project's `Status` field and `gh` access. |
+| `could not remove worktree ...` | A warning. Check with `git worktree list`. |
+
+## CI
+
+| Note or message | Fix |
+| --- | --- |
+| `no test command: ...` | Set `commands.test` in `product-pack.yml`, or a `test` script. |
+| `could not reproduce: the reproducer made no changes` | Read the reproducer's log. |
+| `could not reproduce: ... passes with the reproduction test` | The test does not show the bug. |
+| `the plan lists no test scenarios (\| S1 \| ... \| rows)` | The planner left out the table. |
+| `plan touches Tier 2: ...`, `change touches Tier 2: ...` | Expected. A person makes the change. |
+| `the fix changed the reproduction test: ...` | See [the guard](ci-mode.md#the-reproduction-test-guard). |
+| `scenario tests: ...` | A scenario has no test, or a test is skipped. |
+| `... still fails after the fix (exit <n>)` | Read the log of the test run on stderr. |
+| `CREW_MODELS needs a valid model name for each of ...` | All four roles, no other key. |
+| `refusing hand-off: ...`, `refusing: ...` | `crew publish` found a mismatch. Check that its checkout is at the base commit. |
+| `--confirm-pr needs --ci`, `--run-hooks needs --ci`, `--file-issues needs --ci` | Add `--ci`, or remove the flag. |
+| `--no-issues is for local jobs` | Remove the flag. A CI job files issues only with `--file-issues`. |
+| `every check passed; approve to push and open the draft PR` | The job waits at `--confirm-pr`. Run `crew approve <job>`. |
+| `git ... commit -q -m ... -> 1: <hook output>` | A repo hook failed on crew's commit (`--run-hooks`), and the job is `failed`. The step's changes stay in the working tree. Fix the cause, then `crew resume <job>`: crew commits again. |
+
+## Issues
+
+| Message | Fix |
+| --- | --- |
+| `Job ... is <status>; file its issues when it stops` | Wait until the job stops. Crew refuses while another process may save the job. |
+| `Issues not filed: <n> issue(s)...` | Fix the cause in the message, then `crew issues <job> --file`. The job stays pushed. |
+| `an issues block is not valid JSON` | The step wrote bad JSON. Crew could not use this block. |
+| `<title>: where must be file:line` | The step gave no `file:line`. Crew could not use this item. |
+| `no issues reported` | The steps found nothing outside the task. |
+
+## Panel
+
+| Message or problem | Fix |
+| --- | --- |
+| `Token missing or wrong. Open the link printed by crew panel.` | Open the printed link, or paste the token from `~/.crew/panel/token`. |
+| `Cannot reach the panel.` | Check that `crew panel` runs and that the phone is on the same private network. |
+| `busy: another action is running for ...` | Wait for that run. See Logs, Panel runs. |
+| `cross-origin request refused` | Call from the panel's own address. |
+| `repo must be an absolute path without ..` | Type the full path. |
+| A job shows **Stuck?** | See [Stuck jobs](panel.md#stuck-jobs). |
+| A New job option does nothing, or `costCap is only allowed for resume` | The panel runs older server code. Restart `crew panel`. See [After you update crew](panel.md#after-you-update-crew). |
+| "Running now" shows a step of a failed job | The step stays `running` in the job file after an error. Ignore it, or resume the job. |
+| The System tab shows `fail` for Sphinx | Set the `git spush` alias. See issue #13. |
+
+## Tests
+
+```
+npm test
+```
+
+All tests must pass before you push. They do not call a model.

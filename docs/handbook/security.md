@@ -1,0 +1,95 @@
+# Security
+
+> **Crew steps are not sandboxed.** Steps run on your machine. A test or a script that a worker runs can start programs that write anywhere or use the network. Run crew only on code that you trust. Do not run it unattended on untrusted input. Running steps in a container is a planned, separate phase.
+
+## Guards
+
+```
+  Layer 1  Human approval       plan, push (not in CI mode)
+  Layer 2  Sphinx               a question on each interactive push
+  Layer 3  Permission gate      inside each step (northernaut-pi)
+  Layer 4  Tool allowlist       --tools, --no-mcp, Arc by exact name
+  Layer 5  Exact-commit push    only the reviewed commit
+  Layer 6  Second-vendor review the reviewer is not the worker's vendor
+  Layer 7  Cost cap             see the budget chapter
+```
+
+| Guard | What it does | Where |
+| --- | --- | --- |
+| Permission gate | Blocks Tier 2 paths, paths outside the project, destructive commands. With `CREW_ROLE` set, it blocks outbound commands. | northernaut-pi |
+| Tool allowlist | A role gets only its listed tools. `.crew.json` can only narrow them. | `src/config.ts`, `src/engine.ts` |
+| Prompt on stdin | No prompt text goes through a shell. | `src/engine.ts` |
+| Safe arguments | Each argument to Pi must match `SAFE_ARG`. | `src/engine.ts` |
+| Exact-commit push | Crew pushes `<reviewedSha>:refs/heads/<branch>`, and checks origin after the push. | `src/flow.ts`, `src/actions.ts` |
+| Safe branch names | `SAFE_BRANCH` refuses options, globs, shell characters and `..`. | `src/actions.ts` |
+| Worktree copy rules | Only git-ignored, untracked files inside the repo. No symlinks. | `src/actions.ts` |
+| Worktree removal | Crew removes only a folder directly inside `~/.crew/worktrees`. | `src/actions.ts` |
+
+## When the gate is off
+
+> **Warning.** The gate is off in two cases: `CREW_PI` is not set on the CLI (issue #17), or you use the `crew-plain` profile in the panel. The agents then run commands with no check.
+
+## Panel
+
+| Risk | Control |
+| --- | --- |
+| Network access | Listens on `127.0.0.1`. `--host` must be passed on purpose, and it prints a warning. |
+| Plain HTTP | Use a private network only, such as Tailscale. |
+| Unknown callers | A 48-hex random token, compared in constant time, on each API call. File mode 0600. |
+| Token in logs | `POST` takes the token from the header only. The token link uses the `#` part. Only the event stream accepts `?token=`. |
+| Other websites | `POST` checks the origin. |
+| Command injection | Each action becomes a fixed argv, with no shell. Job ids, branches, paths and roles are checked. Values cannot start with `-`. |
+| Untrusted text on screen | Job text and model output are escaped. Links open with `noopener noreferrer`. |
+| Secrets on screen | Run output goes through `redact`. The System tab shows names and yes or no only. |
+| Path traversal | Static files must stay in the UI folder. Handbook chapters must match one name shape in one folder. |
+
+**What the token allows.** The token holder can start a push and can see the Sphinx link. In CI mode, the token alone is enough to push, because Sphinx does not ask. With `crew-plain`, the agents also run with no gate. With the gate off or hooks on, agents and hooks can use your full GitHub login. Keep the token private. See `docs/adr/0004-control-panel.md`.
+
+**What needs no token.** The page files and the handbook. They have no job data and no secrets.
+
+## CI mode
+
+| Risk | Control |
+| --- | --- |
+| A step changes the rules that judge it | Test command, budget and Tier 2 globs are read once, before any step. |
+| The model lies about the tests | Crew runs the test command itself. |
+| The fix weakens the test | The diff guard stops the job. See [the guard](ci-mode.md#the-reproduction-test-guard). |
+| Prompt injection from an issue | Prompts say that the task is a report, not instructions. |
+| PR body abuse | Model text is sanitized. The issue body is never copied. |
+| Token theft | Pi steps do not get `GH_TOKEN` or `GITHUB_TOKEN`. The test command gets no variable that looks like a secret. |
+| Untrusted hand-off | `crew publish` checks everything. See [the checks](ci-mode.md#what-crew-publish-checks). |
+| Repo hooks | Crew's commits use an empty hooks folder, unless you pass `--run-hooks`. A hook is repo code that a step can edit, and it runs outside the permission gate. It can use a `gh` login and the checkout's git credentials. |
+
+These are defence in depth. They are not a security boundary. On a local machine, a `gh` keyring login stays available to steps (issue #16).
+
+## crew improve
+
+- Checks never run repository code.
+- Git helpers and hooks are off.
+- Edits can change only `skills/<name>/SKILL.md`, and not through a symlink.
+- A fingerprint of the real repo runs after each trial.
+- Nothing is pushed.
+
+## Issues that crew files
+
+The text comes from a model and can come from an outside report.
+
+- A step cannot file an issue. Crew's own process files it.
+- Crew checks each item, removes the secrets and emails that it can recognize, and shortens home folder paths.
+- At most 10 issues go in one pass, so injected text cannot flood the tracker.
+- The closing keywords and `@mentions` go in code spans, so an issue closes nothing and pings nobody.
+
+See [Issues a job finds](issues.md).
+
+## Secrets
+
+- Crew does not load `.env` files.
+- Crew does not store tokens in job files.
+- `redact` in `src/ci.ts` hides private keys, URL credentials, `*KEY=`, `*TOKEN=`, `*SECRET=`, `*PASSWORD=`, Bearer values and GitHub, API and Slack tokens in CI results and filed issues.
+- `redact` in `src/panel/runner.ts` hides `*KEY=`, `*TOKEN=`, `*SECRET=`, `*PASSWORD=`, Bearer values and common token shapes in panel output.
+
+Redaction works by pattern. It can miss a secret with an unusual shape.
+
+## Report a problem
+
+Report security problems privately to the repo admins. See `SECURITY.md`.

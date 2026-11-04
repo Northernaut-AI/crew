@@ -1,0 +1,177 @@
+# Panel HTTP API
+
+The web page uses this API. You can call it from a script. All bodies are JSON. The default address is `http://127.0.0.1:4317`.
+
+## Access rules
+
+| Request | Rule |
+| --- | --- |
+| Static files and `/docs` | No token. Only `GET` and `HEAD`. |
+| `GET /api/...` | Header `x-panel-token`. |
+| `GET /api/events` | The header, or `?token=`, because `EventSource` cannot set headers. |
+| `POST /api/...` | Header `x-panel-token` only. If the request has an `Origin` header, its host must equal the `Host` header. |
+| Any other method | 405. |
+
+```
+curl -H "x-panel-token: $(cat ~/.crew/panel/token)" http://127.0.0.1:4317/api/jobs
+```
+
+## Status codes
+
+| Code | Meaning |
+| --- | --- |
+| 200 | Good. |
+| 202 | Action started. |
+| 400 | Bad body, bad job id, or the action is not allowed. |
+| 401 | Token missing or wrong. |
+| 403 | The request came from another origin. |
+| 404 | Not found. |
+| 405 | Method not allowed. |
+| 409 | `busy`: another action is running for this job or for the board. |
+| 500 | Server error. |
+| 502 | Git could not list the branches on origin. |
+
+Errors have the body `{ "error": "<message>" }`.
+
+## Read endpoints
+
+| Path | Query | Answer |
+| --- | --- | --- |
+| `GET /api/config` | | `{ host, profiles, repos }` |
+| `GET /api/jobs` | `status`, `repo`, `q`, `issue`, `profile` | List of jobs, newest first |
+| `GET /api/jobs/<job>` | | One job |
+| `GET /api/jobs/<job>/branches` | | `{ branches }`: origin's branches, `main` first, without the job's own branch |
+| `GET /api/log` | `jobId`, `role`, `repo`, `limit` | All steps as one list, oldest first. `limit`: default 200, at most 1000. |
+| `GET /api/running` | | Steps with status `running`, with `elapsedMs` |
+| `GET /api/improve` | | Improve runs, newest first |
+| `GET /api/board` | | `{ lock, worktrees, jobs }` |
+| `GET /api/system` | | `{ checks, sessions, skills, branches }` |
+| `GET /api/runs` | | Panel runs, newest first |
+| `GET /api/runs/<run>` | | `{ run, log }`. The log has secrets hidden, and only its last 200 KB. |
+| `GET /api/events` | `token` | Event stream, see below |
+
+### Job view
+
+A job from the API is the [job file](how-it-works.md#the-job-file), plus these computed fields:
+
+| Field | Meaning |
+| --- | --- |
+| `next` | `approve`, `resume`, `reject`, `watch` or `none` |
+| `profile` | `crew` or `crew-plain`, if the panel started an action for this job |
+| `liveRun` | Running statuses only: the id of the live panel run that may drive this job |
+
+## Event stream
+
+`GET /api/events` sends one event when a watched folder changes. The server waits 100 ms and sends one event for each burst.
+
+```
+event: change
+data: {"kind":"jobs"}
+```
+
+`kind` is `jobs`, `improve` or `runs`. A `: ping` comment arrives every 25 seconds.
+
+## Start an action
+
+```
+POST /api/actions
+```
+
+The answer is `202` with `{ "run": <run record> }`. The body has at most 16 KB.
+
+Every body needs `action` and `profile`.
+
+| Field | Values |
+| --- | --- |
+| `action` | `run`, `approve`, `reject`, `resume`, `log`, `board`, `improve`, `issues` |
+| `profile` | `crew` (sets `CREW_PI=northernaut-pi`) or `crew-plain` (sets `CREW_PI=pi`) |
+
+### Fields for each action
+
+| Action | Fields | CLI command |
+| --- | --- | --- |
+| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `costCap` | `crew run [--ci] <task> --repo <repo> [flags]` |
+| `issues` | `jobId` | `crew issues <job> --file` |
+| `approve` | `jobId`, `base` (optional) | `crew approve <job> [--base <base>]` |
+| `reject` | `jobId`, `reason` (optional) | `crew reject <job> [<reason>]` |
+| `resume` | `jobId`, `costCap` (optional) | `crew resume <job> [--cost-cap <usd>]` |
+| `log` | `jobId`, `role` (optional) | `crew log <job> [<role>]` |
+| `improve` | `jobId` | `crew improve <job>` |
+| `board` | `repo`, `max` (optional), `dryRun` (optional) | `crew board --repo <repo> --max <n> [--dry-run]` |
+
+### Field rules
+
+| Field | Rule |
+| --- | --- |
+| `jobId` | `^j\d{12}[a-z0-9]{4}$` |
+| `task` | Text, at most 4000 characters, not starting with `-` |
+| `repo` | Absolute path, at most 500 characters, no `..`, not starting with `-` |
+| `reason` | Text, at most 500 characters, not starting with `-` |
+| `base` | A safe branch name, at most 200 characters |
+| `role` | `planner`, `reproducer`, `worker`, `reviewer` or `coach` |
+| `max` | Integer from 1 to 4. Default 2. |
+| `ci` | `true` or `false`. Only for `run`. |
+| `confirmPr`, `runHooks` | `true` or `false`. Only for `run`, and they need `ci`. |
+| `noIssues` | `true` or `false`. Only for `run`, and not with `ci`. |
+| `fileIssues` | `true` or `false`. Only for `run`, and it needs `ci`. |
+| `issue` | `owner/repo#N`. Only for `run`. It needs `ci`, and no `task`. |
+| `costCap` | Number above 0, at most 50. Only for `run` and `resume`. |
+
+### Examples
+
+Approve a plan:
+
+```json
+{ "action": "approve", "profile": "crew", "jobId": "j202611021906ab12" }
+```
+
+Accept a reviewed job, with a PR into `develop`:
+
+```json
+{ "action": "approve", "profile": "crew", "jobId": "j202611021906ab12", "base": "develop" }
+```
+
+Continue an over-budget job:
+
+```json
+{ "action": "resume", "profile": "crew", "jobId": "j202611021906ab12", "costCap": 10 }
+```
+
+### When an action is refused as busy
+
+An action other than `log` and a dry-run `board` is refused with 409 if one of these is true:
+
+- A live panel run holds the same job, or the board.
+- The job is in a running status, and a live `run` or `board` record may drive it.
+
+The server does not see a CLI run in a terminal (issue #10).
+
+## Run record
+
+```json
+{
+  "id": "rmh3k2x9a1b2c",
+  "action": "approve",
+  "profile": "crew",
+  "argv": ["approve", "j202611021906ab12"],
+  "jobId": "j202611021906ab12",
+  "pid": 12345,
+  "startedAt": "2026-11-02T10:00:00.000Z",
+  "endedAt": "2026-11-02T10:04:00.000Z",
+  "exitCode": 0
+}
+```
+
+`endedAt` and `exitCode` are missing while the run is live. `exitCode` is `null` when the process died with no code.
+
+## Static routes
+
+| Path | Answer |
+| --- | --- |
+| `/` | The panel page |
+| `/app.js`, `/app.css`, `/render.js`, `/sw.js`, `/manifest.webmanifest`, `/icon.svg` | Page files |
+| `/docs` | The handbook page |
+| `/docs.js` | The handbook page script |
+| `/docs/<chapter>.md` | One handbook chapter, from `docs/handbook/` |
+
+The server does not serve anything outside these two folders.

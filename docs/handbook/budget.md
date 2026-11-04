@@ -1,0 +1,147 @@
+# Budget and cost cap
+
+Each job has a **cost cap** in USD. The cap is a stop rule. It stops a job from starting another step when the job has already spent too much.
+
+| Fact | Value |
+| --- | --- |
+| Default cap | $5 |
+| Highest cap of any job | $50 (`MAX_COST_CAP_USD`) |
+| Cap of a `crew improve` run | $5, fixed |
+
+## How the cap works
+
+Before each step, crew compares the money spent with the cap.
+
+```
+  next loop of the flow
+        |
+        v
+  status is "pushing"? ---- yes ---> push (the cap does not apply)
+        | no
+        v
+  costTotal > costCap? ---- yes ---> [over_budget], save resumeFrom
+        | no
+        v
+  run the next step
+        |
+        v
+  add the step's cost to costTotal
+```
+
+This has three results:
+
+- **The cap is a check, not a hard limit.** A step that starts under the cap can finish over it. The last step can go over the cap by its full cost.
+- **Exactly at the cap is not over.** The test is `costTotal > costCap`.
+- **A push is never stopped.** A push costs no model money. Stopping there would throw away a reviewed change.
+
+Crew checks the cap only at the top of its loop. When the planner finishes, the job goes straight to `awaiting_plan_approval`. When the reviewer approves, the job goes straight to `awaiting_push_approval`. No cap check happens at these two stops.
+
+## Where the cap comes from
+
+Crew sets the cap once, when the job starts, and saves it in the job file. A later change to `.crew.json` changes only new jobs.
+
+| Job type | Cap |
+| --- | --- |
+| Normal job | `crew run --cost-cap`, else `.crew.json` `costCapUsd`, else $5 |
+| Board job | `.crew.json` `costCapUsd`, else $5 |
+| CI job, no `--cost-cap` | `product-pack.yml` `budgets.per_ticket_usd` (at most $50), else `.crew.json` `costCapUsd`, else $5 |
+| CI job, with `--cost-cap` | The lowest of `--cost-cap`, `budgets.per_ticket_usd` and `.crew.json` `costCapUsd`, each if set |
+
+`--cost-cap` must be above 0 and at most $50.
+
+The two uses of the flag differ. On a normal job, it replaces the value in `.crew.json`, also with a higher value. On a CI job, the repo can lower your budget, but it cannot raise it, and the $5 default does not apply.
+
+## What counts as cost
+
+The cost is the value that Pi reports: the sum of `usage.cost.total` on each final assistant message of the step. Crew does not calculate prices itself.
+
+> **Gap.** Crew adds a step's cost only when the step finishes well. A step that fails, times out or is cut off by a crash adds nothing, although it spent money. A resume then adds only the cost of the resumed part. Real spend can therefore be higher than `costTotal`. `crew improve` handles this with a fixed estimate. Normal jobs do not.
+
+## When a job goes over
+
+The job stops with status `over_budget` and this note:
+
+```
+cost $5.20 > cap $5
+```
+
+Crew saves the status it stopped at in `resumeFrom`. You have two choices.
+
+### Choice 1: continue with a higher cap
+
+```
+crew resume <job> --cost-cap 10
+```
+
+In the panel: open the job, tap **Resume**, type the new cap, and confirm.
+
+Crew accepts the new cap only if all of these are true:
+
+| Condition | Message if it is false |
+| --- | --- |
+| The job is `over_budget` | `--cost-cap only applies to an over-budget job` |
+| It is not a CI job | `whoever runs it sets its budget when it starts` |
+| It has `resumeFrom` | `went over budget before crew saved where to continue` |
+| New cap > money spent, and at most $50 | `--cost-cap must be above the $... already spent and at most $50` |
+
+Crew takes the higher cap only from a human command. It never reads a new cap from `.crew.json` during a resume, because a worker can write that file.
+
+### Choice 2: stop
+
+```
+crew reject <job>
+```
+
+### Jobs that cannot continue
+
+- **CI jobs.** Whoever runs the job sets its budget when it starts.
+- **Older jobs** that went over budget before crew saved `resumeFrom`. Reject them and start a new job.
+
+`crew resume <job>` with no `--cost-cap` changes nothing: the job stays `over_budget`.
+
+## Example
+
+The cap is $5.
+
+| Step | Cost | Total | What happens next |
+| --- | --- | --- | --- |
+| planner | $0.80 | $0.80 | Stops for plan approval. |
+| worker round 1 | $3.00 | $3.80 | $3.80 is not over $5, so the reviewer runs. |
+| reviewer round 1 | $1.40 | $5.20 | See below. |
+
+The next action depends on the verdict:
+
+| Verdict | Result |
+| --- | --- |
+| `APPROVE` | `awaiting_push_approval`. The approval pushes the job, although $5.20 is over the cap. |
+| `REQUEST CHANGES` | The next round needs the worker, and $5.20 is over $5, so the job goes to `over_budget`, with `resumeFrom: working`. |
+
+## In the panel
+
+- The job page shows the cost and a bar. The bar stops at 100%, also when the job is over the cap.
+- For an over-budget job, **Resume** asks for the new cap. The first value is the money spent, rounded up, plus $5, and at most $50.
+- If the job cannot continue, the page offers only **Reject**, and it says so.
+- New job has an optional **Cost cap** box. It is `--cost-cap` on `crew run`.
+- The API refuses a `costCap` on any action other than `run` and `resume`.
+
+## In CI
+
+- The job ends with result status `over_budget` and exit code 3.
+- A CI job with a review that crosses the cap still opens its draft PR, or writes its hand-off. The PR shows the cost.
+- Set a maximum for your run with `--cost-cap`. See [Operator settings](ci-mode.md#operator-settings).
+
+## On the board
+
+An over-budget job holds its slot until you continue it or reject it. See [Slots](board.md#slots).
+
+## In crew improve
+
+`crew improve` has its own budget, separate from the job's budget.
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `IMPROVE_CAP_USD` | $5 | The cap of the run. You cannot change it with a flag. |
+| `STEP_RESERVE_USD` | $0.25 | A step starts only if the money spent plus this reserve is within the cap. |
+| `FAILED_STEP_ESTIMATE_USD` | $0.10 | Added for a step that failed or timed out, because its real cost is unknown. |
+
+The run ends with status `over_budget` when it reaches the cap. Its cost does not go on the job.
