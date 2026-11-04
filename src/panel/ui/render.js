@@ -170,6 +170,25 @@ export function groupJobs(jobs) {
 	].filter((g) => g.jobs.length);
 }
 
+/** The folder a job works for: a Board job runs in a worktree, but it belongs to the checkout it came from. */
+export const jobFolder = (job) => job.baseRepo ?? job.repo;
+
+export const folderName = (path) => String(path ?? "").split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+
+/** One group per folder, jobs that wait for you first. Grouped by the full path: two folders can share a name. */
+export function groupByFolder(jobs) {
+	const groups = new Map();
+	for (const j of jobs) {
+		const path = jobFolder(j);
+		if (!groups.has(path)) groups.set(path, { title: folderName(path), path, jobs: [] });
+		groups.get(path).jobs.push(j);
+	}
+	return [...groups.values()].map((g) => ({ ...g, jobs: [...g.jobs.filter(isWaiting), ...g.jobs.filter((j) => !isWaiting(j))] }));
+}
+
+/** Folders to offer: those chosen on this device, then those of past jobs. */
+export const recentFolders = (device, past) => [...new Set([...device, ...past])];
+
 /** An age for a list. Past a week the date reads better. */
 export function relTime(t, now = Date.now()) {
 	const at = new Date(t ?? NaN);

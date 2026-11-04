@@ -403,6 +403,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `timeline` | All steps as one list. |
 | `runningSteps` | Steps with status `running`. |
 | `listImprove`, `boardState`, `listWorktrees` | Other read views. |
+| `listFolders`, `FolderList`, `FolderKind` | Folder names under the browse root, for the picker. Refuses paths and links that leave the root. Runs nothing from a folder. |
 | `readJsonDir`, `allJobs` | Helpers. A broken file is skipped. |
 
 ## src/panel/health.ts
@@ -442,6 +443,9 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `nextHint` | The next-step sentence. |
 | `isWaiting` | True when the job's `next` says that a person must act. |
 | `groupJobs` | Sorts the job list into Waiting for you, Running and Finished. |
+| `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |
+| `jobFolder`, `folderName` | The checkout a job belongs to, and its last path part. |
+| `recentFolders` | Folders to offer: this device first, then past jobs. |
 | `relTime` | A time as an age, such as `12m ago`. |
 | `parseRoute` | The screen that an address names. It accepts only a known tab or a job id. |
 | `routeFor` | The address of a screen. |

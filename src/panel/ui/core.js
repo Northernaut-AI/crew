@@ -2,7 +2,7 @@ import { esc, parseRoute, stalled, statusChip } from "/render.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $("#view");
-const state = { tab: "jobs", jobId: null, filters: { status: "", q: "" }, logFilters: { role: "", jobId: "", repo: "", q: "" }, config: { repos: [] }, offline: false, openSteps: {} };
+const state = { tab: "jobs", jobId: null, filters: { status: "", q: "", folder: "" }, logFilters: { role: "", jobId: "", repo: "", q: "" }, config: { repos: [] }, offline: false, openSteps: {} };
 
 // ---- token: arrives once in the URL fragment (never sent to the server), then lives in localStorage ----
 const frag = new URLSearchParams(location.hash.slice(1));
@@ -12,6 +12,23 @@ if (frag.get("token")) {
 }
 Object.assign(state, parseRoute(location.hash));
 const token = () => localStorage.getItem("crew.token") || "";
+
+/** A choice remembered on this device. Storage can be blocked: the page then works, and forgets. */
+function pref(key) {
+	try {
+		return localStorage.getItem(`crew.${key}`) ?? "";
+	} catch {
+		return "";
+	}
+}
+function setPref(key, value) {
+	try {
+		localStorage.setItem(`crew.${key}`, value);
+	} catch {
+		// nothing to do: the choice lasts until the page reloads
+	}
+}
+Object.assign(state, { jobsView: pref("jobsView") || "status", boardRepo: pref("boardRepo") });
 
 async function api(path, body) {
 	const res = await fetch(path, {
@@ -82,4 +99,4 @@ async function perform(req, onError = (message) => notify(message, true)) {
 	}
 }
 
-export { $, api, banner, chip, closeSheet, isSplit, notify, perform, sheet, short, showBanner, state, stuckChip, time, token, view };
+export { $, api, banner, chip, closeSheet, isSplit, notify, perform, pref, setPref, sheet, short, showBanner, state, stuckChip, time, token, view };

@@ -1,13 +1,13 @@
 import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
-import { $, api, closeSheet, notify, perform, sheet, showBanner, state, token, view } from "/core.js";
-import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
+import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
+import { browseFolders, closePicker, confirm, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder } from "/screens.js";
 
 let painted = null;
 
 function focusKey(el) {
 	if (el.id) return `#${CSS.escape(el.id)}`;
 	if (el.matches("a[href]")) return `a[href="${CSS.escape(el.getAttribute("href"))}"]`;
-	for (const attr of ["data-confirm", "data-run"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+	for (const attr of ["data-confirm", "data-run", "data-jobs-view", "data-folder"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
 	return null;
 }
 
@@ -153,6 +153,19 @@ document.addEventListener("click", async (ev) => {
 	const d = t.dataset;
 	// The dialog itself is only hit outside its content: that is the backdrop.
 	if (t.matches("dialog") && ev.target !== t) return;
+	if ("pickFolder" in d) return openPicker(d.pickFolder);
+	if ("browse" in d) return browseFolders(d.browse);
+	if ("pick" in d) return usePickedFolder(d.pick) && render();
+	if ("pickerClose" in d) return closePicker();
+	if (d.jobsView) {
+		state.jobsView = d.jobsView;
+		setPref("jobsView", d.jobsView);
+		return render();
+	}
+	if ("folder" in d) {
+		state.filters.folder = d.folder;
+		return render();
+	}
 	// Live updates skip the page under a sheet, so it may be out of date now.
 	if ("close" in d) {
 		closeSheet();
@@ -200,7 +213,7 @@ document.addEventListener("click", async (ev) => {
 			field?.focus();
 		};
 		if (!task && !issue) return problem("Say what crew should do.", $("#nj-task"));
-		if (!repo) return problem("Give the repo's absolute path.", $("#nj-repo"));
+		if (!repo) return problem("Choose a folder, or give the repo's absolute path.", $("#nj-repo"));
 		problem("");
 		t.disabled = true;
 		t.textContent = "Starting…";
@@ -211,6 +224,7 @@ document.addEventListener("click", async (ev) => {
 			return;
 		}
 		state.draftTask = "";
+		rememberFolder(repo);
 		closeSheet();
 		return followRun(run.id);
 	}
@@ -268,6 +282,7 @@ document.addEventListener("input", (ev) => {
 
 // Esc, and the phone's back gesture, close a sheet with no click.
 document.addEventListener("close", (ev) => {
+	if (ev.target.matches?.("dialog.picker")) return closePicker();
 	if (!ev.target.matches?.("dialog.sheet")) return;
 	closeSheet();
 	render();
@@ -313,4 +328,4 @@ api("/api/config").then((c) => (state.config = c)).catch(() => {}).finally(() =>
 	render();
 	live();
 });
-setInterval(() => !$("#sheet-root").innerHTML && state.tab !== "system" && render(), 30_000);
+setInterval(() => !$("#sheet-root").innerHTML && !$("#picker-root").innerHTML && state.tab !== "system" && render(), 30_000);

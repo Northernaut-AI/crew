@@ -1,5 +1,5 @@
-import { actionLabel, actionsFor, canRaiseCap, confirmCopy, costPercent, esc, filingFlags, filterLog, findingsHtml, formatElapsed, groupJobs, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
-import { $, api, chip, isSplit, sheet, short, state, stuckChip, time } from "/core.js";
+import { actionLabel, actionsFor, canRaiseCap, confirmCopy, costPercent, esc, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, MAX_COST_CAP_USD, newJobNotice, nextHint, recentFolders, relTime, routeFor, statusChip } from "/render.js";
+import { $, api, chip, isSplit, pref, setPref, sheet, short, state, stuckChip, time } from "/core.js";
 
 function confirm(action, job) {
 	const accept = action === "accept";
@@ -39,8 +39,8 @@ function newJobSheet() {
 	sheet(`<h2 id="sheet-title">New job</h2>
 		<label for="nj-task">What should crew do?</label><textarea id="nj-task" class="field" maxlength="4000">${esc(state.draftTask ?? "")}</textarea>
 		<div class="form-2">
-			<div><label for="nj-repo">Repo (absolute path)</label>
-			<input id="nj-repo" class="field" list="repos" value="${esc(state.config.repos[0] ?? "")}" autocapitalize="off" autocorrect="off">
+			<div><label for="nj-repo">Folder (a repo on this machine)</label>
+			<div class="row"><input id="nj-repo" class="field grow" list="repos" value="${esc(pref("lastRepo"))}" autocapitalize="off" autocorrect="off" placeholder="/absolute/path"><button class="btn" type="button" data-pick-folder="nj">Choose folder</button></div>
 			<datalist id="repos">${state.config.repos.map((r) => `<option value="${esc(r)}">`).join("")}</datalist></div>
 			<div><label for="nj-cap">Cost cap in dollars (optional, at most ${MAX_COST_CAP_USD})</label>
 			<input id="nj-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}"></div>
@@ -90,16 +90,88 @@ function updateJobNotice() {
 	el.innerHTML = esc(n.text);
 }
 
+// ---- folder picker: its own dialog over the sheet, so the New job form keeps what you typed ----
+function deviceFolders() {
+	try {
+		const list = JSON.parse(pref("recentFolders") || "[]");
+		return Array.isArray(list) ? list.filter((p) => typeof p === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+function rememberFolder(path) {
+	setPref("lastRepo", path);
+	setPref("recentFolders", JSON.stringify(recentFolders([path], deviceFolders()).slice(0, 8)));
+}
+
+const KIND_TAG = { github: `<span class="chip good">GitHub</span>`, git: `<span class="chip">git, no GitHub</span>`, none: "" };
+
+async function browseFolders(path) {
+	const body = $("#picker-browse");
+	try {
+		const r = await api(`/api/folders${path ? `?${new URLSearchParams({ path })}` : ""}`);
+		body.innerHTML = `<h3>Browse</h3>
+			<div class="pick-row">${r.parent ? `<button class="btn" data-browse="${esc(r.parent)}">Up</button>` : ""}<span class="mono grow">${esc(r.path)}</span></div>
+			${r.entries.map((e) => `<div class="pick-row"><button class="link grow" data-browse="${esc(e.path)}">${esc(e.name)}</button>${KIND_TAG[e.kind]}${e.kind === "none" ? "" : `<button class="btn primary" data-pick="${esc(e.path)}">Use</button>`}</div>`).join("") || `<p class="muted">No folders here.</p>`}
+			${r.more ? `<p class="muted">This folder has more folders. Type the path to reach them.</p>` : ""}`;
+	} catch (e) {
+		body.innerHTML = `<p class="bad-text" role="alert">${esc(e.message)}</p>`;
+	}
+}
+
+/** `target`: "nj" fills the New job field, "board" changes the Board's folder. */
+function openPicker(target) {
+	state.pickFor = target;
+	const recent = recentFolders(deviceFolders(), state.config.repos);
+	const root = $("#picker-root");
+	root.innerHTML = `<dialog class="sheet picker" aria-labelledby="picker-title"><div class="sheet-body">
+		<h2 id="picker-title">Choose folder</h2>
+		${recent.length ? `<h3>Recent</h3>${recent.map((p) => `<div class="pick-row"><button class="link grow" data-pick="${esc(p)}"><b>${esc(folderName(p))}</b><span class="mono meta">${esc(p)}</span></button></div>`).join("")}` : ""}
+		<div id="picker-browse"><p class="muted">Loading…</p></div>
+		<div class="row"><button class="btn" data-picker-close>Close</button></div>
+	</div></dialog>`;
+	root.firstElementChild.showModal();
+	return browseFolders();
+}
+
+function closePicker() {
+	$("#picker-root dialog")?.close();
+	$("#picker-root").innerHTML = "";
+}
+
+/** Returns true when the page under the picker must be drawn again. */
+function usePickedFolder(path) {
+	rememberFolder(path);
+	const target = state.pickFor;
+	closePicker();
+	if (target === "nj") {
+		$("#nj-repo").value = path;
+		return false;
+	}
+	state.boardRepo = path;
+	setPref("boardRepo", path);
+	return true;
+}
+
 // ---- screens ----
 async function jobList() {
-	const { status, q } = state.filters;
+	const { status, q, folder } = state.filters;
 	const jobs = await api(`/api/jobs?${new URLSearchParams({ ...(status && { status }), ...(q && { q }) })}`);
-	const groups = groupJobs(jobs);
-	const none = status || q ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : `<p class="empty">No jobs yet. Start one with New job.</p>`;
+	const byFolder = state.jobsView === "folder";
+	const folders = [...new Set(jobs.map(jobFolder))];
+	const shown = folder && !byFolder ? jobs.filter((j) => jobFolder(j) === folder) : jobs;
+	const groups = byFolder ? groupByFolder(shown) : groupJobs(shown);
+	const groupHead = (g) => `<h2 class="group-title">${esc(g.title)} <span class="count">${g.jobs.length}</span>${g.path ? ` <span class="mono meta" title="${esc(g.path)}">${esc(g.path)}</span>` : ""}</h2>`;
+	const viewBtn = (id, label) => `<button class="seg-btn" data-jobs-view="${id}" aria-pressed="${state.jobsView === id}">${label}</button>`;
+	const pill = (path, label) => `<button class="pill" data-folder="${esc(path)}" aria-pressed="${folder === path}" ${path ? `title="${esc(path)}"` : ""}>${esc(label)}</button>`;
+	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : `<p class="empty">No jobs yet. Start one with New job.</p>`;
 	return `<div class="stack">
 		<div class="row toolbar"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${["awaiting_plan_approval", "awaiting_push_approval", "working", "reviewing", "needs_human", "failed", "done", "cancelled"].map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select>
 		<input class="field grow" id="f-q" type="search" placeholder="Search" value="${esc(q)}" aria-label="Search jobs"><button class="fab" data-new-job>+ New job</button></div>
-		<div class="stack jobs-list" data-results>${groups.map((g) => `<h2 class="group-title">${esc(g.title)} <span class="count">${g.jobs.length}</span></h2>${g.jobs.map(jobCard).join("")}`).join("") || none}</div>
+		<div class="row"><div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>
+		${!byFolder && folders.length > 1 ? `<div class="pills" role="group" aria-label="Folder">${pill("", "All folders")}${folders.map((p) => pill(p, folderName(p))).join("")}</div>` : ""}</div>
+		<div class="stack jobs-list" data-results>${groups.map((g) => `${groupHead(g)}${g.jobs.map(jobCard).join("")}`).join("") || none}</div>
 	</div>`;
 }
 
@@ -111,9 +183,10 @@ async function jobsScreen() {
 }
 
 const jobCard = (j) => `<a class="card tone-${statusChip(j.status).tone}" href="${esc(routeFor({ tab: "jobs", jobId: j.id }))}" ${state.jobId === j.id ? `aria-current="true"` : ""}>
-	<div class="row">${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
+	<div class="row"><span class="chip folder" title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
 	<div class="title">${esc(j.task)}</div>
-	<div class="meta">${esc(short(j.repo))}${j.issue ? ` #${j.issue}` : ""} · <span class="num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span> · round ${j.round}</div>
+	<div class="meta mono">${esc(jobFolder(j))}</div>
+	<div class="meta">${j.issue ? `#${j.issue} · ` : ""}<span class="num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span> · round ${j.round}</div>
 	<div class="meta mono">${esc(j.id)}</div></a>`;
 
 const STEP_TONE = { done: "good", failed: "bad", running: "active" };
@@ -144,7 +217,7 @@ async function jobDetail(id) {
 		<div class="row">${chip(j.status)}${stuckChip(j)}${j.verdict ? `<span class="chip">${esc(j.verdict)}</span>` : ""}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}</div>
 		<h2 id="job-title" class="job-title" tabindex="-1">${esc(j.task)}</h2>
 		${nextStep.trim() ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="Next step">${nextStep}</section>` : ""}
-		<dl class="facts"><dt>Repo</dt><dd>${esc(j.repo)}</dd><dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd>${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}</dl>
+		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd>${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}</dl>
 		${j.note ? `<p>${esc(j.note)}</p>` : ""}
 		${/^https:\/\//.test(j.prUrl ?? "") ? `<p><a href="${esc(j.prUrl)}" rel="noopener noreferrer">Open the pull request</a></p>` : ""}
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
@@ -245,4 +318,4 @@ async function systemScreen() {
 
 const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen };
 
-export { confirm, newJobSheet, SCREENS, updateJobNotice };
+export { browseFolders, closePicker, confirm, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder };

@@ -162,7 +162,7 @@ export function timeline(home = crewHome(), f: TimelineFilter = {}): TimelineEnt
 		if (f.repo && j.repo !== f.repo && j.baseRepo !== f.repo) continue;
 		for (const s of j.steps ?? []) {
 			if (f.role && s.role !== f.role) continue;
-			out.push({ ts: s.startedAt, jobId: j.id, repo: j.repo, role: s.role, round: s.round, status: s.status, model: s.model, cost: s.cost, text: s.output ?? s.error ?? "" });
+			out.push({ ts: s.startedAt, jobId: j.id, repo: j.baseRepo ?? j.repo, role: s.role, round: s.round, status: s.status, model: s.model, cost: s.cost, text: s.output ?? s.error ?? "" });
 		}
 	}
 	out.sort((a, b) => a.ts.localeCompare(b.ts));

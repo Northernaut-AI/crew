@@ -46,6 +46,7 @@ Errors have the body `{ "error": "<message>" }`.
 | `GET /api/improve` | | Improve runs, newest first |
 | `GET /api/board` | | `{ lock, worktrees, jobs }` |
 | `GET /api/system` | | `{ checks, sessions, skills, branches }` |
+| `GET /api/folders` | `path` (optional; default the browse root) | `{ path, parent, entries, more }`. Folder names only, inside the browse root (the user's home). 400 for a path outside it. |
 | `GET /api/runs` | | Panel runs, newest first |
 | `GET /api/runs/<run>` | | `{ run, log }`. The log has secrets hidden, and only its last 200,000 characters. |
 | `GET /api/events` | `token` | Event stream, see below |

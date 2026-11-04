@@ -350,3 +350,18 @@ main.doc { max-width: 760px; }
 }
 @keyframes sheet-in { from { opacity: 0; transform: translateY(1rem); } }
 @keyframes fade-in { from { opacity: 0; } }
+
+/* folders */
+.chip.folder { background: var(--surface-2); color: var(--text); }
+.chip.folder::first-letter { text-transform: none; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.seg-btn { min-height: var(--tap); padding: 0 0.9rem; background: transparent; border: 0; cursor: pointer; }
+.seg-btn[aria-pressed="true"] { background: var(--active-bg); color: var(--active); font-weight: 600; }
+.pills { display: flex; gap: 0.35rem; overflow-x: auto; flex: 1 1 12rem; min-width: 0; }
+.pill { min-height: var(--tap); padding: 0 0.8rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; cursor: pointer; white-space: nowrap; }
+.pill[aria-pressed="true"] { background: var(--active-bg); color: var(--active); border-color: var(--active); font-weight: 600; }
+.pick-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; flex-wrap: wrap; }
+.pick-row .grow { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+button.link { min-height: var(--tap); background: transparent; border: 0; padding: 0.25rem 0; text-align: left; color: var(--active); cursor: pointer; }
+button.link .meta { display: block; color: var(--muted); font-size: 0.85rem; }
+.group-title .meta { color: var(--muted); font-size: 0.8rem; font-weight: 400; overflow-wrap: anywhere; }

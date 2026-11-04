@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, confirmCopy, costPercent, esc, filterLog, formatElapsed, groupJobs, isWaiting, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, confirmCopy, costPercent, esc, filterLog, folderName, formatElapsed, groupByFolder, groupJobs, isWaiting, jobFolder, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 const uiCode = () => ["app.js", "core.js", "screens.js"].map(ui).join("\n");
@@ -366,5 +366,34 @@ describe("panel UI files", () => {
 		const js = uiCode();
 		assert.doesNotMatch(js, /\beval\(|new Function\(/);
 		assert.doesNotMatch(js, /\$\{(?:j|s|e|r|c|k|x|w)\.(?:task|output|error|text|note|prUrl|description|detail|hint|name|why|branch)\}/);
+	});
+});
+
+describe("panel folders", () => {
+	test("a worktree job belongs to the checkout it came from", () => {
+		assert.equal(jobFolder({ repo: "/h/.crew/worktrees/crew-x", baseRepo: "/h/p/app" }), "/h/p/app");
+		assert.equal(jobFolder({ repo: "/h/p/app" }), "/h/p/app");
+	});
+
+	test("a folder's name is its last part, with either slash", () => {
+		assert.equal(folderName("/h/p/app/"), "app");
+		assert.equal(folderName("C:\\p\\app"), "app");
+	});
+
+	test("groups by folder, with the jobs that wait for you first", () => {
+		const j = (id: string, repo: string, next: string) => ({ id, repo, next, status: next === "approve" ? "needs_human" : "working" });
+		const groups = groupByFolder([j("a", "/p/one", "watch"), j("b", "/p/two", "watch"), j("c", "/p/one", "approve")]);
+		assert.deepEqual(groups.map((g: { title: string }) => g.title), ["one", "two"]);
+		assert.deepEqual(groups[0].jobs.map((x: { id: string }) => x.id), ["c", "a"]);
+		assert.equal(groups[0].path, "/p/one");
+	});
+
+	test("two folders with one name stay two groups", () => {
+		const groups = groupByFolder([{ id: "a", repo: "/x/app", next: "watch" }, { id: "b", repo: "/y/app", next: "watch" }]);
+		assert.equal(groups.length, 2);
+	});
+
+	test("recent folders: this device first, no duplicates", () => {
+		assert.deepEqual(recentFolders(["/b", "/a"], ["/a", "/c"]), ["/b", "/a", "/c"]);
 	});
 });

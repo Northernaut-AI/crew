@@ -193,3 +193,13 @@ describe("panel folder browser", () => {
 		assert.equal(r.more, true);
 	});
 });
+
+describe("panel timeline folder", () => {
+	test("a worktree job's entries name the checkout it came from", () => {
+		const h = mkdtempSync(join(tmpdir(), "panel-tl-"));
+		mkdirSync(join(h, "jobs"), { recursive: true });
+		const step = { role: "planner", round: 1, status: "done", model: "m", cost: 0, startedAt: "2026-11-02T10:00:00Z", output: "x" };
+		writeFileSync(join(h, "jobs", "j.json"), JSON.stringify({ id: "j202611021906ab12", task: "t", repo: "/h/worktrees/w", baseRepo: "/h/p/app", branch: "b", status: "done", round: 1, steps: [step], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:00Z", updatedAt: "" }));
+		assert.equal(timeline(h)[0].repo, "/h/p/app");
+	});
+});
