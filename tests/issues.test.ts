@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -78,7 +79,7 @@ describe("reading issue blocks", () => {
 		const [f] = parseFindings(block([leaky])).findings;
 		const text = JSON.stringify(f);
 		for (const leak of ["ghp_", "hunter2", "abc.def.ghi", "alex", "BEGIN PRIVATE", "sk-abc"]) assert.ok(!text.includes(leak), leak);
-		assert.match(f.impact, /`@someone`/);
+		assert.match(f.impact, /@\u200bsomeone/);
 		assert.match(f.impact, /Closes `#4`/);
 		assert.equal(f.where, "~/app/src/a.ts:1");
 	});
@@ -352,11 +353,34 @@ describe("crew files what its steps report", () => {
 	});
 });
 
-describe("GitHub issue actions", () => {
+// Windows cannot run the fake gh script and would find the real gh.exe: real issues, with a real login.
+test("a mention in where or the text stays broken in the filed body, also inside a code span", () => {
+	const [f] = parseFindings(block([{ kind: "bug", title: "Some title", where: "@octocat:1", impact: "`x @octocat`", fix: "_@octocat_" }])).findings;
+	assert.doesNotMatch(issueBody(f, "j1"), /(^|[^A-Za-z0-9])@[A-Za-z0-9]/);
+});
+
+test("an address after an underscore is still removed", () => {
+	const [f] = parseFindings(block([{ kind: "bug", title: "Some title", where: "a.ts:1", impact: "mail john_@example.com", fix: "f" }])).findings;
+	assert.equal(f.impact, "mail [email]");
+});
+
+test("a filing error keeps gh's reason, not the command with the model's title", async () => {
+	const job = { id: "j1", repo: "/r", findings: [{ kind: "bug", title: "Injected title here", where: "a.ts:1", impact: "i", fix: "f" }] };
+	const fail = async () => {
+		throw new Error("gh issue create --title=Injected title here --label bug -> 1: label not found");
+	};
+	const note = await fileFindings({ findIssue: async () => undefined, createIssue: fail }, job as never, () => {});
+	assert.match(note!, /gh exit 1: label not found/);
+	assert.doesNotMatch(note!, /Injected/);
+});
+
+describe("GitHub issue actions", { skip: process.platform === "win32" ? "the fake gh is a shell script; Windows would run the real gh" : false }, () => {
 	const withGh = async (script: string, fn: (calls: string, dir: string) => Promise<void>) => {
 		const dir = mkdtempSync(join(home, "gh-"));
 		const calls = join(dir, "calls");
 		writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> "${calls}"\n${script}\n`, { mode: 0o755 });
+		execFileSync("git", ["init", "-q"], { cwd: dir });
+		execFileSync("git", ["remote", "add", "origin", "https://github.com/o/r.git"], { cwd: dir });
 		const path = process.env.PATH;
 		process.env.PATH = `${dir}${delimiter}${path}`;
 		try {
@@ -373,14 +397,27 @@ describe("GitHub issue actions", () => {
 			assert.equal(await a.findIssue(dir, "totals round"), undefined);
 			const line = readFileSync(calls, "utf8").split("\n")[0];
 			assert.match(line, /issue list --state all/);
-			assert.match(line, /--search=totals round down in:title/);
+			assert.match(line, /--search="totals round down" in:title/);
+			assert.match(line, /--repo github\.com\/o\/r/);
 		});
 	});
 
-	test("findIssue: quotes in a title cannot change the search", async () => {
+	test("findIssue: the title is one quoted phrase, so its quotes and qualifiers cannot change the search", async () => {
 		await withGh("echo '[]'", async (calls, dir) => {
-			await new GitActions().findIssue(dir, 'bad "title" here');
-			assert.ok(!readFileSync(calls, "utf8").includes('"'));
+			await new GitActions().findIssue(dir, 'bad "title" repo:evil/x is:closed');
+			assert.match(readFileSync(calls, "utf8"), /--search="bad {2}title {2}repo:evil\/x is:closed" in:title/);
+		});
+	});
+
+	test("gh gets origin's repo, not what it picks from other remotes", async () => {
+		await withGh("echo '[]'", async (calls, dir) => {
+			for (const [url, want] of [["git@github.com:o/r.git", "github.com/o/r"], ["https://x-token@github.com/o/r", "github.com/o/r"], ["ssh://git@ghe.example.com/team/app.git", "ghe.example.com/team/app"]]) {
+				execFileSync("git", ["remote", "set-url", "origin", url], { cwd: dir });
+				await new GitActions().findIssue(dir, "some title");
+				assert.ok(readFileSync(calls, "utf8").trim().split("\n").at(-1)!.includes(`--repo ${want}`), url);
+			}
+			execFileSync("git", ["remote", "set-url", "origin", "/srv/git/r.git"], { cwd: dir });
+			await assert.rejects(new GitActions().findIssue(dir, "some title"), /not a GitHub/);
 		});
 	});
 
@@ -388,7 +425,9 @@ describe("GitHub issue actions", () => {
 		const copy = 'for a; do [ "$prev" = "--body-file" ] && { echo "$a" > "$(dirname "$0")/path"; cat "$a" > "$(dirname "$0")/body"; }; prev="$a"; done\necho https://github.com/o/r/issues/5';
 		await withGh(copy, async (calls, dir) => {
 			assert.equal(await new GitActions().createIssue(dir, "-x looks like an option", "the body", "bug"), "https://github.com/o/r/issues/5");
-			assert.match(readFileSync(calls, "utf8"), /issue create --title=-x looks like an option --label bug --body-file /);
+			const line = readFileSync(calls, "utf8");
+			assert.match(line, /issue create --title=-x looks like an option --label bug --body-file /);
+			assert.match(line, /--repo github\.com\/o\/r/);
 			assert.equal(readFileSync(join(dir, "body"), "utf8"), "the body");
 			assert.equal(existsSync(readFileSync(join(dir, "path"), "utf8").trim()), false);
 		});

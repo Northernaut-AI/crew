@@ -16,8 +16,8 @@ export const NOT_FILED = "Issues not filed:";
 
 // ponytail: patterns only, so an unknown secret shape or a person's name gets through; a human can edit a filed issue.
 function clean(text: string, max: number): string {
-	return safeMarkdown(text, max)
-		.replace(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g, "[email]")
+	// Addresses before safeMarkdown, which breaks the @ of an address that follows `_`. Secrets before addresses: a URL's password can look like one.
+	return safeMarkdown(redact(text).replace(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g, "[email]"), max)
 		.replace(/(?:\/Users|\/home)\/[^/\s`]+/g, "~")
 		.replace(/\b[A-Za-z]:\\Users\\[^\\\s`]+/g, "~");
 }
@@ -106,7 +106,8 @@ export async function fileFindings(actions: Pick<Actions, "findIssue" | "createI
 			f.issueUrl = existing ?? (await actions.createIssue(repo, f.title, issueBody(f, job.id), f.kind));
 			delete f.error;
 		} catch (e) {
-			f.error = redact(e instanceof Error ? e.message : String(e)).slice(0, 300);
+			// run() quotes the whole command, model title included, and this text reaches the CI result and log.
+			f.error = redact((e instanceof Error ? e.message : String(e)).replace(/^gh [\s\S]* -> (\d+): /, "gh exit $1: ")).slice(0, 300);
 		}
 		save();
 	}

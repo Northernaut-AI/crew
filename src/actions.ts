@@ -38,6 +38,17 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proces
 	return Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k)));
 }
 
+/**
+ * `--repo` for gh: origin, where crew pushes. Left alone, gh picks from the remotes or `gh-resolved` (in a fork clone: upstream).
+ * Read when filing, not saved on the job: it has the same trust as `git push origin`.
+ */
+async function originRepo(repo: string): Promise<string> {
+	const url = await run("git", ["remote", "get-url", "origin"], repo);
+	const m = url.match(/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/);
+	if (!m) throw new Error("origin is not a GitHub repository");
+	return `${m[1]}/${m[2]}`;
+}
+
 /** A branch name safe to pass to git and gh: no option, glob, shell character or `..`. */
 export const SAFE_BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
 
@@ -169,8 +180,10 @@ export class GitActions implements Actions {
 	async remoteSha(repo: string, branch: string): Promise<string | undefined> {
 		if (!SAFE_BRANCH.test(branch)) throw new Error(`refusing to look up branch ${branch}`);
 		// The full ref: a bare name also matches other/<name>.
-		const line = await run("git", ["ls-remote", "--heads", "origin", `refs/heads/${branch}`], repo);
-		return line.split(/\s+/)[0] || undefined;
+		const ref = `refs/heads/${branch}`;
+		const lines = await run("git", ["ls-remote", "--heads", "origin", ref], repo);
+		// git matches the end of a ref, so x/refs/heads/<branch> comes back too.
+		return lines.split("\n").map((l) => l.split(/\s+/)).find(([, name]) => name === ref)?.[0];
 	}
 
 	async push(repo: string, branch: string, sha: string): Promise<void> {
@@ -196,8 +209,9 @@ export class GitActions implements Actions {
 	async findIssue(repo: string, title: string): Promise<string | undefined> {
 		const same = (t: string) => t.trim().toLowerCase();
 		// ponytail: whole title only, so a reworded duplicate gets filed; a person closes it.
-		const search = `${title.replace(/["\\]/g, " ")} in:title`;
-		const found = JSON.parse(await run("gh", ["issue", "list", "--state", "all", "--limit", "30", `--search=${search}`, "--json", "title,url"], repo)) as { title: string; url: string }[];
+		// One quoted phrase: `repo:` or `is:` in model text stays text.
+		const search = `"${title.replace(/["\\]/g, " ")}" in:title`;
+		const found = JSON.parse(await run("gh", ["issue", "list", "--state", "all", "--limit", "30", `--search=${search}`, "--json", "title,url", "--repo", await originRepo(repo)], repo)) as { title: string; url: string }[];
 		return found.find((i) => same(i.title) === same(title))?.url;
 	}
 
@@ -205,7 +219,7 @@ export class GitActions implements Actions {
 		const bodyFile = join(tmpdir(), `crew-issue-${process.pid}-${Date.now()}.md`);
 		writeFileSync(bodyFile, body);
 		try {
-			return await run("gh", ["issue", "create", `--title=${title}`, "--label", label, "--body-file", bodyFile], repo);
+			return await run("gh", ["issue", "create", `--title=${title}`, "--label", label, "--body-file", bodyFile, "--repo", await originRepo(repo)], repo);
 		} finally {
 			rmSync(bodyFile, { force: true });
 		}

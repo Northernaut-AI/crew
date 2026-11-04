@@ -16,10 +16,10 @@ import type { Job } from "./types.ts";
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
   crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues]   start a job (plans, then waits for your approval)
-  crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--no-issues] [--repo <path>] [--result <file>]
+  crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]
                                       headless: reproduce, fix, review, draft PR (--handoff: bundle + handoff.json instead, no token);
                                       --confirm-pr waits for crew approve before pushing; --run-hooks runs repo hooks on crew's commits;
-                                      --no-issues files nothing on push (crew issues <job> --file still can);
+                                      --file-issues files what steps reported after the push (off by default; crew issues <job> --file still can);
                                       exit 0 PR or ready, 2 human/proposal/confirm, 3 over budget, 1 failed
   crew issues <job> [--file]          list the bugs and ideas a job's steps reported; --file files what is left
   crew publish --handoff <dir> --repo <path> [--result <file>]
@@ -61,7 +61,7 @@ function summary(job: Job): string {
 
 /** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
 export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; noIssues?: boolean; costCap?: number } {
-	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
+	for (const flag of ["--confirm-pr", "--run-hooks", "--file-issues"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
 	const task = positional(args, ["--repo", "--cost-cap"]).join(" ").trim();
 	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues]');
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
@@ -95,10 +95,8 @@ export function approveArgs(args: string[]): { id: string; base?: string } {
 /** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
 export function resumeArgs(args: string[]): { id?: string; costCap?: number } {
 	const id = positional(args, ["--cost-cap"])[0];
-	const i = args.indexOf("--cost-cap");
-	if (i < 0) return { id };
-	const costCap = Number(args[i + 1]);
-	if (!(costCap > 0)) throw new Error("--cost-cap must be a number above 0");
+	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
+	if (costCap === undefined) return { id };
 	if (!id) throw new Error("--cost-cap needs a job: crew resume <job> --cost-cap <usd>");
 	return { id, costCap };
 }

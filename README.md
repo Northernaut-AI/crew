@@ -179,8 +179,10 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
 - `--confirm-pr`: every check runs, then the job waits at `awaiting_push_approval`; `crew approve <job>` pushes with
   plain git push and opens the draft PR. Off by default, so unattended runners keep working.
 - `--run-hooks`: crew's commits run the repo's hooks. Off by default: a hook is repo code a step can edit, and it runs
-  outside the permission gate. Variables that look like secrets are removed, but on a machine with a `gh` login a hook
-  can still use that login.
+  outside the permission gate. Variables that look like secrets are removed, but a hook can still use a `gh` login and
+  the checkout's git credentials: the same exposure as the test command.
+- `--file-issues`: after the push, crew files what the steps reported. Off by default: this is model text that can come
+  from an outside report, and it goes to the repo with the operator's token. It files nothing on the `--handoff` path.
 
 ### Operator settings: when you run crew for someone else's repo
 
@@ -225,11 +227,12 @@ The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay 
 A step that finds a bug or idea outside its task does not fix it and does not run `gh issue create`: the permission
 gate blocks that in crew steps. It writes a `crew-issues` block in its output, and crew's own process files it.
 
-- **When:** after the push, or when you ask: `crew issues <job> --file`, at
+- **When:** for a local job, after the push, or when you ask: `crew issues <job> --file`, at
   any status but a running one. So a rejected or failed job can still file what it found. `--no-issues` leaves only
-  the request. A hand-off job has no token, so it files only on request.
+  the request. A CI job files after the push only with `--file-issues`. A hand-off job has no token, so it files only
+  on request; in the hosted hand-off flow nobody asks, so its findings are never filed.
 - **What crew does:** it refuses an item with no file:line, impact or fix; removes secrets and emails it can recognize;
-  looks for an issue, open or closed, with the same title; files with the label `bug` or `enhancement`. The job summary
+  looks for an issue, open or closed, with the same title; files in origin's repo with the label `bug` or `enhancement`. The job summary
   lists the numbers. At most 10 go in one pass, because this text is model output and can come from an outside report.
 - **Limits:** the secret and email removal is patterns only, and only an exact title counts as a duplicate. A filing
   failure never fails a pushed job: the note says what failed, and asking again retries what is left.

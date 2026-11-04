@@ -35,7 +35,7 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  * so crew commits each worker round on the host, as in CI.
  *
  * Steps report bugs and ideas outside their task in a `crew-issues` block; crew files them once the push is
- * done (unless `noIssues`), or on request at any status but a running one (`fileIssues`).
+ * done (a local job unless `noIssues`, a CI job only with `ci.fileIssues`), or on request at any status but a running one (`fileIssues`).
  */
 export class Crew {
 	private readonly store: Store;
@@ -58,7 +58,7 @@ export class Crew {
 	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; noIssues?: boolean; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; noIssues?: boolean; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
 		const cfg = this.configFor(repo);
 		const id = newJobId();
 		const now = new Date().toISOString();
@@ -70,7 +70,7 @@ export class Crew {
 			...(opts.noIssues ? { noIssues: true } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
-			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
+			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 		};
 		this.store.save(job);
 		if (opts.worktree) {
@@ -268,7 +268,8 @@ export class Crew {
 						}
 						await this.pushOnce(job);
 						// After the push: an issue that cannot be filed never costs a pushed, reviewed change its "done".
-						return this.stop(job, "done", job.noIssues ? undefined : await fileFindings(this.actions, job, () => this.store.save(job)));
+						const file = job.ci ? job.ci.fileIssues : !job.noIssues;
+						return this.stop(job, "done", file ? await fileFindings(this.actions, job, () => this.store.save(job)) : undefined);
 					}
 					default:
 						return job;

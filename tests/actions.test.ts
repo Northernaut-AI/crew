@@ -35,6 +35,14 @@ describe("git actions", () => {
 		assert.equal(await a.remoteSha(dir, "missing"), undefined);
 	});
 
+	test("remoteSha: a ref that only ends with the branch's ref does not count", async () => {
+		const { dir, sha } = repo();
+		execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/x/refs/heads/feat"], { cwd: dir });
+		assert.equal(await new GitActions().remoteSha(dir, "feat"), undefined);
+		execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/feat"], { cwd: dir });
+		assert.equal(await new GitActions().remoteSha(dir, "feat"), sha);
+	});
+
 	test("remoteSha: a glob or an option is refused, not passed to git", async () => {
 		const { dir } = repo();
 		const a = new GitActions();

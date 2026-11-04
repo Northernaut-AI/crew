@@ -38,8 +38,8 @@ export interface CiArgs {
 	confirmPr?: boolean;
 	/** `--run-hooks`: crew's commits run the repo's hooks. */
 	runHooks?: boolean;
-	/** `--no-issues`: pushing files nothing. */
-	noIssues?: boolean;
+	/** `--file-issues`: pushing files what the steps reported. */
+	fileIssues?: boolean;
 }
 
 export const ISSUE_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
@@ -60,7 +60,7 @@ export function parseCostCap(text: string | undefined): number | undefined {
 	return cap;
 }
 
-/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--no-issues] [--repo <path>] [--result <file>]` */
+/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]` */
 export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const valueOf = (opt: string) => optionValue(args, opt);
 	const issue = valueOf("--issue");
@@ -71,12 +71,12 @@ export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const task = positionalCi(args).join(" ").trim();
 	if (issue && !ISSUE_REF.test(issue)) throw new Error(`--issue must look like owner/repo#123, got ${issue}`);
 	if ([issue, taskFile, task].filter(Boolean).length !== 1) {
-		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--repo <path>] [--result <file>]');
+		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]');
 	}
 	return {
 		repo: resolve(valueOf("--repo") ?? cwd), ...(issue ? { issue } : {}), ...(taskFile ? { taskFile: resolve(taskFile) } : {}), ...(task ? { task } : {}),
 		...(result ? { result: resolve(result) } : {}), ...(handoff ? { handoff: resolve(handoff) } : {}), ...(costCap !== undefined ? { costCap } : {}),
-		...(args.includes("--confirm-pr") ? { confirmPr: true } : {}), ...(args.includes("--run-hooks") ? { runHooks: true } : {}), ...(args.includes("--no-issues") ? { noIssues: true } : {}),
+		...(args.includes("--confirm-pr") ? { confirmPr: true } : {}), ...(args.includes("--run-hooks") ? { runHooks: true } : {}), ...(args.includes("--file-issues") ? { fileIssues: true } : {}),
 	};
 }
 
@@ -112,6 +112,8 @@ export interface CiResult {
 	proposal?: string;
 	reason?: string;
 	costUsd: number;
+	/** The job's cap. A push is not stopped by it, so `pr_opened` or `ready` can have `costUsd` above it. Absent if no job started. */
+	costCap?: number;
 	tests: { before: { command: string | null; exitCode: number | null }; after: { command: string | null; exitCode: number | null } };
 	steps: { role: string; round: number; status: string; costUsd: number }[];
 }
@@ -126,6 +128,7 @@ export function ciResult(job: Job): CiResult {
 		...(job.ci?.proposal ? { proposal: job.ci.proposal } : {}),
 		...(job.note ? { reason: redact(job.note) } : {}),
 		costUsd: Math.round(job.costTotal * 10_000) / 10_000,
+		costCap: job.costCap,
 		tests: {
 			before: { command, exitCode: job.ci?.tests.before?.exitCode ?? null },
 			after: { command, exitCode: job.ci?.tests.after?.exitCode ?? null },
@@ -252,7 +255,7 @@ export class CiGitActions extends GitActions {
 	}
 
 	async push(repo: string, branch: string, sha: string): Promise<void> {
-		if (!/^[0-9a-f]{40}$/.test(sha) || !/^[\w./-]+$/.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
+		if (!/^[0-9a-f]{40}$/.test(sha) || !SAFE_BRANCH.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
 		// The credentials configured in the checkout; the exact reviewed and tested commit.
 		await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], repo);
 	}
@@ -279,8 +282,7 @@ export async function ciMain(args: string[], makeCrew: () => Crew | Promise<Crew
 		const issue = ci.issue ?? fromFile?.issue;
 		const task = fromFile?.task ?? (ci.issue ? await getIssue(ci.issue) : ci.task!);
 		job = await (await makeCrew()).start(task, ci.repo, {
-			...(ci.noIssues ? { noIssues: true } : {}),
-			ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}), ...(ci.confirmPr ? { confirmPr: true } : {}), ...(ci.runHooks ? { runHooks: true } : {}) },
+			ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}), ...(ci.confirmPr ? { confirmPr: true } : {}), ...(ci.runHooks ? { runHooks: true } : {}), ...(ci.fileIssues ? { fileIssues: true } : {}) },
 		});
 		result = ciResult(job);
 	} catch (e) {
@@ -329,11 +331,11 @@ export async function publishHandoff(repo: string, dir: string, actions = new Ci
 }
 
 /** Cost, tests and steps from the agent job's result file (if any), so the final result tells the whole story. */
-function agentResult(file: string | undefined): Pick<CiResult, "costUsd" | "tests" | "steps"> {
+function agentResult(file: string | undefined): Pick<CiResult, "costUsd" | "costCap" | "tests" | "steps"> {
 	const empty = failedResult("");
 	try {
 		const r = JSON.parse(readFileSync(file!, "utf8"));
-		return { costUsd: typeof r.costUsd === "number" ? r.costUsd : 0, tests: r.tests ?? empty.tests, steps: Array.isArray(r.steps) ? r.steps : [] };
+		return { costUsd: typeof r.costUsd === "number" ? r.costUsd : 0, ...(typeof r.costCap === "number" ? { costCap: r.costCap } : {}), tests: r.tests ?? empty.tests, steps: Array.isArray(r.steps) ? r.steps : [] };
 	} catch {
 		return { costUsd: 0, tests: empty.tests, steps: [] };
 	}

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
 import { approveArgs, partsFor, positional, resumeArgs, runArgs } from "../src/cli.ts";
 
 test("runArgs: task, repo and options, in any order", () => {
-	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: "/r" });
-	assert.deepEqual(runArgs(["--no-issues", "fix", "--cost-cap", "9"], "/cwd"), { task: "fix", repo: "/cwd", noIssues: true, costCap: 9 });
+	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
+	assert.deepEqual(runArgs(["--no-issues", "fix", "--cost-cap", "9"], "/cwd"), { task: "fix", repo: resolve("/cwd"), noIssues: true, costCap: 9 });
 });
 
 test("runArgs: refuses what it cannot honour, instead of ignoring it", () => {
@@ -36,6 +37,10 @@ test("approveArgs: job id with an optional --base, in any order", () => {
 	assert.throws(() => approveArgs(["j1", "--base", "--other"]), /--base/);
 });
 
+test("runArgs: --file-issues needs --ci", () => {
+	assert.throws(() => runArgs(["fix", "--file-issues"], "/cwd"), /--file-issues needs --ci/);
+});
+
 test("resumeArgs: a job with an optional --cost-cap; a bad cap is an error, never a resume at the old one", () => {
 	assert.equal(resumeArgs([]).id, undefined);
 	assert.deepEqual(resumeArgs(["j1"]), { id: "j1" });
@@ -44,6 +49,7 @@ test("resumeArgs: a job with an optional --cost-cap; a bad cap is an error, neve
 	assert.throws(() => resumeArgs(["j1", "--cost-cap"]), /--cost-cap/);
 	assert.throws(() => resumeArgs(["j1", "--cost-cap", "lots"]), /--cost-cap/);
 	assert.throws(() => resumeArgs(["j1", "--cost-cap", "-5"]), /--cost-cap/);
+	assert.throws(() => resumeArgs(["j1", "--cost-cap", "51"]), /at most 50/);
 	assert.throws(() => resumeArgs(["--cost-cap", "10"]), /needs a job/);
 });
 

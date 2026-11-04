@@ -74,7 +74,7 @@ export interface Job {
 	findings?: Finding[];
 	/** Issue blocks crew could not use, and why. */
 	findingProblems?: string[];
-	/** `--no-issues`: pushing files nothing; `crew issues <job> --file` still does. */
+	/** `--no-issues` (local jobs): pushing files nothing; `crew issues <job> --file` still does. */
 	noIssues?: boolean;
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
@@ -132,6 +132,8 @@ export interface CiState {
 	confirmPr?: boolean;
 	/** `--run-hooks`: crew's commits run the repo's hooks, without crew's tokens in their environment. */
 	runHooks?: boolean;
+	/** `--file-issues`: pushing files what the steps reported. Off by default: model text that can come from an outside report, sent with the operator's token. */
+	fileIssues?: boolean;
 }
 
 /** `<dir>/handoff.json`, beside `<dir>/fix.bundle` (base..branch); `crew publish` pushes headSha to branch and opens the draft PR. */
