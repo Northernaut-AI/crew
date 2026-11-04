@@ -1,6 +1,7 @@
 import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
-import { browseFolders, closePicker, confirm, issueSheet, startIssueSheet, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder } from "/screens.js";
+import { acceptSheet, issueSheet, prSheet, startIssueSheet } from "/board.js";
+import { browseFolders, closePicker, confirm, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder } from "/screens.js";
 
 let painted = null;
 
@@ -164,6 +165,20 @@ document.addEventListener("click", async (ev) => {
 	if (d.issue || d.startIssue) {
 		const i = state.boardData?.issues.find((x) => String(x.number) === (d.issue || d.startIssue));
 		return i && (d.issue ? issueSheet(i) : startIssueSheet(i));
+	}
+	if (d.pr || d.accept) {
+		const p = state.boardData?.prs.find((x) => String(x.number) === (d.pr || d.accept));
+		return p && (d.pr ? prSheet(p) : acceptSheet(p, state.boardData.methods));
+	}
+	if (d.prReady) {
+		const run = await perform({ action: "pr-ready", profile: "crew", repo: state.boardRepo, pr: Number(d.prReady) });
+		return run && followRun(run.id);
+	}
+	if (d.doMerge) {
+		const method = $("#merge-method").value;
+		closeSheet();
+		const run = await perform({ action: "merge", profile: "crew", repo: state.boardRepo, pr: Number(d.doMerge), sha: d.sha, method });
+		return run && followRun(run.id);
 	}
 	if (d.doIssue) {
 		closeSheet();

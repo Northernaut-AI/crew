@@ -26,7 +26,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, render.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, board.js, render.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -64,6 +64,7 @@ scripts/setup.sh    hooks and tests
 | `approveArgs` | Parses `crew approve` flags. A missing `--base` value is an error. |
 | `resumeArgs` | Parses `crew resume` flags. A bad `--cost-cap` is an error. |
 | `boardIssueArg` | Reads `--issue <n>` for `crew board`. |
+| `prArgs` | Reads the arguments of `crew merge` and `crew pr-ready`. |
 | `positional` | Returns the arguments that are not flags or flag values. |
 | `need` | Throws if the job id is missing. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
@@ -486,6 +487,10 @@ What the other page files share.
 | `chip`, `stuckChip`, `short`, `time`, `isSplit` | Small render helpers. |
 | `sheet`, `closeSheet` | The sheets: native `<dialog>` elements. |
 | `perform` | Starts an action. |
+
+## src/panel/ui/board.js
+
+The Board screen: columns, issue and PR cards, and the sheets to start a job, see checks, and merge. Text from GitHub goes through `esc`, and a link only through `httpsUrl`.
 
 ## src/panel/ui/screens.js
 

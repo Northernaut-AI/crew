@@ -5,7 +5,7 @@ import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, filterLog, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, jobFolder, jobIssue, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-const uiCode = () => ["app.js", "core.js", "screens.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "screens.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -442,5 +442,19 @@ describe("panel board columns", () => {
 		assert.equal(httpsUrl("https://github.com/o/r"), "https://github.com/o/r");
 		assert.equal(httpsUrl("javascript:alert(1)"), undefined);
 		assert.equal(httpsUrl(undefined), undefined);
+	});
+});
+
+describe("panel board cards", () => {
+	test("text from GitHub goes through esc, and links through httpsUrl", () => {
+		const code = ui("board.js");
+		for (const field of ["i.title", "p.title", "p.author", "p.head", "p.base", "c.name"]) assert.ok(!code.includes(`\${${field}}`), `${field} is not escaped`);
+		assert.match(code, /httpsUrl\(u\) \?/);
+	});
+	test("Accept is off while a PR has blockers, and a merge names the commit the human saw", () => {
+		const code = ui("board.js");
+		assert.match(code, /data-accept="[^"]*" \$\{p\.blockers\.length \? "disabled" : ""\}/);
+		assert.match(code, /data-do-merge="[^"]*" data-sha="\$\{esc\(p\.sha\)\}"/);
+		assert.match(ui("app.js"), /action: "merge".*sha: d\.sha/);
 	});
 });

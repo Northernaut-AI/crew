@@ -29,6 +29,8 @@ export interface RunRecord {
 	issue?: string;
 	/** A `board` run for one issue. */
 	issueNumber?: number;
+	/** A `merge` or `pr-ready` run. */
+	pr?: number;
 	pid?: number;
 	startedAt: string;
 	endedAt?: string;

@@ -84,7 +84,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Field | Values |
 | --- | --- |
-| `action` | `run`, `approve`, `reject`, `resume`, `log`, `board`, `improve`, `issues` |
+| `action` | `run`, `approve`, `reject`, `resume`, `log`, `board`, `improve`, `issues`, `merge`, `pr-ready` |
 | `profile` | `crew` or `crew-plain`. See [Profiles](panel.md#profiles). Optional. For `run` and `board`, the default is `crew`, and `crew-plain` needs `--allow-plain`. A job keeps its own profile, and another value here is refused. |
 
 ### Fields for each action
@@ -94,6 +94,8 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `costCap` | `crew run [--ci] <task> --repo <repo> [flags]` |
 | `issues` | `jobId` | `crew issues <job> --file` |
 | `approve` | `jobId`, `base` (optional) | `crew approve <job> [--base <base>]` |
+| `merge` | `repo`, `pr`, `sha`, `method` (optional) | `crew merge --repo <repo> --pr <n> --sha <commit> [--method <m>]`. Not with `crew-plain`. |
+| `pr-ready` | `repo`, `pr` | `crew pr-ready --repo <repo> --pr <n>`. Not with `crew-plain`. |
 | `reject` | `jobId`, `reason` (optional) | `crew reject <job> [<reason>]` |
 | `resume` | `jobId`, `costCap` (optional) | `crew resume <job> [--cost-cap <usd>]` |
 | `log` | `jobId`, `role` (optional) | `crew log <job> [<role>]` |

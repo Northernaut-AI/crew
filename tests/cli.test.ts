@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
-import { approveArgs, boardIssueArg, panelArgs, partsFor, positional, resumeArgs, runArgs } from "../src/cli.ts";
+import { approveArgs, boardIssueArg, panelArgs, partsFor, positional, prArgs, resumeArgs, runArgs } from "../src/cli.ts";
 
 test("runArgs: task, repo and options, in any order", () => {
 	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
@@ -76,4 +76,12 @@ test("boardIssueArg: a whole number above 0, not with --dry-run", () => {
 	assert.equal(boardIssueArg(["--issue", "7"]), 7);
 	for (const bad of [["--issue"], ["--issue", "x"], ["--issue", "0"], ["--issue", "1.5"]]) assert.throws(() => boardIssueArg(bad), /--issue/);
 	assert.throws(() => boardIssueArg(["--issue", "7", "--dry-run"]), /--dry-run/);
+});
+
+test("prArgs reads a PR and a commit, and refuses what would read as an option", () => {
+	assert.deepEqual(prArgs(["--repo", "/r", "--pr", "7", "--sha", "abc1234", "--method", "merge"]), { repo: "/r", pr: 7, sha: "abc1234", method: "merge" });
+	assert.equal(prArgs(["--repo", "/r", "--pr", "7"]).sha, undefined);
+	for (const bad of [["--repo", "/r"], ["--repo", "/r", "--pr", "x"], ["--pr", "7"]]) assert.throws(() => prArgs(bad), /usage/);
+	assert.throws(() => prArgs(["--repo", "/r", "--pr", "7", "--sha", "--admin"]), /sha/);
+	assert.throws(() => prArgs(["--repo", "/r", "--pr", "7", "--sha", "abc1234", "--method", "--admin"]), /method/);
 });
