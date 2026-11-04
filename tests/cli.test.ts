@@ -1,6 +1,57 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { test } from "node:test";
-import { positional } from "../src/cli.ts";
+import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
+import { approveArgs, partsFor, positional, resumeArgs, runArgs } from "../src/cli.ts";
+
+test("runArgs: task, repo and options, in any order", () => {
+	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
+	assert.deepEqual(runArgs(["--no-issues", "fix", "--cost-cap", "9"], "/cwd"), { task: "fix", repo: resolve("/cwd"), noIssues: true, costCap: 9 });
+});
+
+test("runArgs: refuses what it cannot honour, instead of ignoring it", () => {
+	assert.throws(() => runArgs(["--repo", "/r"], "/cwd"), /usage/);
+	assert.throws(() => runArgs(["x", "--cost-cap", "lots"], "/cwd"), /--cost-cap/);
+	assert.throws(() => runArgs(["x", "--cost-cap"], "/cwd"), /--cost-cap/);
+	assert.throws(() => runArgs(["x", "--confirm-pr"], "/cwd"), /--ci/);
+	assert.throws(() => runArgs(["x", "--run-hooks"], "/cwd"), /--ci/);
+});
+
+test("partsFor: a CI job keeps its rules when a later process approves or resumes it", () => {
+	const plain = partsFor({});
+	assert.ok(!(plain.actions instanceof CiGitActions));
+	assert.deepEqual(plain.dropEnv, []);
+	const ci = partsFor({ ci: { tier2Globs: [], tests: {} }, prBase: "develop" });
+	assert.ok(ci.actions instanceof CiGitActions);
+	assert.equal((ci.actions as CiGitActions).base, "develop");
+	assert.deepEqual(ci.dropEnv, CI_DROP_ENV);
+});
+
+test("approveArgs: job id with an optional --base, in any order", () => {
+	assert.deepEqual(approveArgs(["j1"]), { id: "j1" });
+	assert.deepEqual(approveArgs(["j1", "--base", "develop"]), { id: "j1", base: "develop" });
+	assert.deepEqual(approveArgs(["--base", "develop", "j1"]), { id: "j1", base: "develop" });
+	assert.throws(() => approveArgs([]), /job id/);
+	// Silently falling back to main would open the PR against the wrong branch.
+	assert.throws(() => approveArgs(["j1", "--base"]), /--base/);
+	assert.throws(() => approveArgs(["j1", "--base", "--other"]), /--base/);
+});
+
+test("runArgs: --file-issues needs --ci", () => {
+	assert.throws(() => runArgs(["fix", "--file-issues"], "/cwd"), /--file-issues needs --ci/);
+});
+
+test("resumeArgs: a job with an optional --cost-cap; a bad cap is an error, never a resume at the old one", () => {
+	assert.equal(resumeArgs([]).id, undefined);
+	assert.deepEqual(resumeArgs(["j1"]), { id: "j1" });
+	assert.deepEqual(resumeArgs(["j1", "--cost-cap", "10"]), { id: "j1", costCap: 10 });
+	assert.deepEqual(resumeArgs(["--cost-cap", "10", "j1"]), { id: "j1", costCap: 10 });
+	assert.throws(() => resumeArgs(["j1", "--cost-cap"]), /--cost-cap/);
+	assert.throws(() => resumeArgs(["j1", "--cost-cap", "lots"]), /--cost-cap/);
+	assert.throws(() => resumeArgs(["j1", "--cost-cap", "-5"]), /--cost-cap/);
+	assert.throws(() => resumeArgs(["j1", "--cost-cap", "51"]), /at most 50/);
+	assert.throws(() => resumeArgs(["--cost-cap", "10"]), /needs a job/);
+});
 
 test("positional: options and their values are skipped, first word kept (Phase 4/5 bugs)", () => {
 	assert.deepEqual(positional(["j123"], ["--pi"]), ["j123"]);
@@ -8,3 +59,4 @@ test("positional: options and their values are skipped, first word kept (Phase 4
 	assert.deepEqual(positional(["--pi", "C:/x", "j123"], ["--pi"]), ["j123"]);
 	assert.deepEqual(positional(["Add", "a", "README", "--repo", "C:/r"], ["--repo"]), ["Add", "a", "README"]);
 });
+

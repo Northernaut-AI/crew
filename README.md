@@ -21,7 +21,7 @@ logbook, so a job survives a crash or restart and continues where it stopped.
     crew log <job> planner                              # read the plan
     crew approve <job>                                  # worker + reviewer (up to 3 rounds)
     crew log <job> reviewer                             # read the verdict
-    crew approve <job>                                  # push via git spush (Sphinx link) + open PR
+    crew approve <job> [--base <branch>]                # push via git spush (Sphinx link) + open PR (into main without --base)
     crew status | crew resume [<job>] | crew reject <job> "reason"
 
 `crew stats [--json]` shows step time (p50, p95; nearest-rank) and cost per role over all jobs. Steps still running are counted but left out of the times.
@@ -170,12 +170,20 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
   `gh pr create --draft` against the branch that was checked out. The PR body has an `## Evidence pack` section
   reserved for later.
 - Exit code: 0 draft PR opened, 2 `needs_human` or `proposal`, 3 `over_budget`, 1 failed. `--result` writes
-  `{status, prUrl?, branch?, proposal?, reason?, costUsd, tests: {before, after}, steps}` (tokens redacted).
+  `{status, prUrl?, branch?, proposal?, reason?, costUsd, costCap?, tests: {before, after}, steps}` (tokens redacted).
+  `costUsd` can pass `costCap` when the last review crosses it: the run still pushes and exits 0.
 - Pi steps get `CREW_ALLOWED_COMMANDS`: a JSON array of the product's own commands (`product-pack.yml`
   `commands.*` that are not templates like `<npm ci>` or `... {ticket}`, plus the test command), read at the start.
   The permission gate (northernaut-pi) allows those, alone or with plain extra arguments, without a human or Jev.
 - Pi steps do not get `GH_TOKEN`/`GITHUB_TOKEN`; the test command runs without variables that look like secrets.
   Neither is a security boundary: see "Sandbox (local jobs)" above.
+- `--confirm-pr`: every check runs, then the job waits at `awaiting_push_approval`; `crew approve <job>` pushes with
+  plain git push and opens the draft PR. Off by default, so unattended runners keep working.
+- `--run-hooks`: crew's commits run the repo's hooks. Off by default: a hook is repo code a step can edit, and it runs
+  outside the permission gate. Variables that look like secrets are removed, but a hook can still use a `gh` login and
+  the checkout's git credentials: the same exposure as the test command.
+- `--file-issues`: after the push, crew files what the steps reported. Off by default: this is model text that can come
+  from an outside report, and it goes to the repo with the operator's token. It files nothing on the `--handoff` path.
 
 ### Operator settings: when you run crew for someone else's repo
 
@@ -209,11 +217,27 @@ The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay 
   branch is `crew/<job>`, both commits are 40-hex, `base` and `baseSha` are this checkout's branch and HEAD,
   `git bundle verify` passes, the bundle holds only that branch at `headSha`, and `headSha` descends from `baseSha`.
   Then plain `git push origin <headSha>:refs/heads/<branch>` and `gh pr create --draft --base <base>`.
-  `--result` is read and rewritten: `pr_opened` + `prUrl`, keeping `costUsd`, `tests` and `steps` from the agent
+  `--result` is read and rewritten: `pr_opened` + `prUrl`, keeping `costUsd`, `costCap`, `tests` and `steps` from the agent
   job. Exit 0, or 1 with a `failed` result and a redacted reason.
 - Hand-off needs the default `branchPrefix` (`crew/`) and a job that ran start to finish in one process
   (the base branch name is not saved, so a resumed job fails rather than guess the PR base).
 - Without `--handoff`, `--ci` pushes and opens the PR itself, as before.
+
+## Issues a job finds
+
+A step that finds a bug or idea outside its task does not fix it and does not run `gh issue create`: the permission
+gate blocks that in crew steps. It writes a `crew-issues` block in its output, and crew's own process files it.
+
+- **When:** for a local job, after the push, or when you ask: `crew issues <job> --file`, at
+  any status but a running one. So a rejected or failed job can still file what it found. `--no-issues` leaves only
+  the request. A CI job files after the push only with `--file-issues`. A hand-off job has no token, so it files only
+  on request; in the hosted hand-off flow nobody asks, so its findings are never filed.
+- **What crew does:** it refuses an item with no file:line, impact or fix; removes secrets and emails it can recognize;
+  looks for an issue, open or closed, with the same title; files in origin's repo with the label `bug` or `enhancement`. The job summary
+  lists the numbers. At most 10 go in one pass, because this text is model output and can come from an outside report.
+- **Limits:** the secret and email removal is patterns only, and only an exact title counts as a duplicate. A filing
+  failure never fails a pushed job: the note says what failed, and asking again retries what is left. A zero-width
+  space follows each `@` in model text, also in code such as `@types/node`, so text copied from a PR or issue can break.
 
 ## Tweak per project
 

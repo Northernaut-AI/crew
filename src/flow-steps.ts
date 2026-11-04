@@ -1,10 +1,32 @@
 import { ciPlan, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
-import type { CiState, Job, Role } from "./types.ts";
+import { MAX_COST_CAP_USD } from "./config.ts";
+import { withoutFindings } from "./issues.ts";
+import type { Actions, CiState, Job, Role } from "./types.ts";
 
-/** Pure helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal. */
+/** Helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal, the checks on what a human chooses. */
 
+/** Without issue blocks: this is what later steps, plan checks and PR bodies read. */
 export function lastOutput(job: Job, role: Role, round?: number): string | undefined {
-	return job.steps.filter((s) => s.role === role && s.status === "done" && (round === undefined || s.round === round)).at(-1)?.output;
+	const output = job.steps.filter((s) => s.role === role && s.status === "done" && (round === undefined || s.round === round)).at(-1)?.output;
+	return output === undefined ? undefined : withoutFindings(output);
+}
+
+/** A human's higher cap for an over-budget job; it continues where it stopped. Checked before any change: a refused cap leaves the job as it was. */
+export function raiseCostCap(job: Job, costCap: number): void {
+	if (job.status !== "over_budget") throw new Error(`Job ${job.id} is ${job.status}; --cost-cap only applies to an over-budget job`);
+	if (job.ci) throw new Error(`Job ${job.id} is a CI job: whoever runs it sets its budget when it starts`);
+	if (!job.resumeFrom) throw new Error(`Job ${job.id} went over budget before crew saved where to continue; reject it and start a new job`);
+	if (!(costCap > job.costTotal && costCap <= MAX_COST_CAP_USD)) throw new Error(`--cost-cap must be above the $${job.costTotal.toFixed(2)} already spent and at most $${MAX_COST_CAP_USD}`);
+	job.costCap = costCap;
+	job.status = job.resumeFrom;
+}
+
+/** The branch a human chose for the PR. Called before the status changes: a bad choice leaves the job waiting, ready for a good one. */
+export async function checkedPrBase(job: Job, base: string, actions: Actions): Promise<string> {
+	if (job.status !== "awaiting_push_approval") throw new Error(`Job ${job.id} is ${job.status}; --base only applies when approving the push`);
+	if (base === job.branch) throw new Error(`${base} is this job's own branch; the PR needs another branch to go into`);
+	if (!(await actions.remoteSha(job.repo, base))) throw new Error(`Base branch ${base} not found on origin`);
+	return base;
 }
 
 export function prTitle(job: Job): string {

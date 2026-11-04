@@ -1,0 +1,134 @@
+import { redact, safeMarkdown } from "./ci-pr-body.ts";
+import type { Actions, Finding, Job } from "./types.ts";
+
+/**
+ * Bugs and ideas a step found outside its task. House rule 20 says to file them, but the permission gate stops
+ * a crew step from sending anything out, so a step writes a `crew-issues` block and crew files it after a human
+ * approved the push (or asked with `crew issues <job> --file`). Everything here is model text: checked, then cleaned.
+ */
+
+/** To a closing fence, or to the end of the text when a cut-off step never wrote one. */
+const BLOCK = /^[ \t]*```crew-issues[ \t]*\r?\n([\s\S]*?)(?:^[ \t]*```[ \t]*(?:\r?\n|$)|(?![\s\S]))/gm;
+const WHERE = /^[^\s:,`]+:\d+(?:-\d+)?(?:\s*,\s*[^\s:,`]+:\d+(?:-\d+)?)*$/;
+/** One pass, so text injected through a reported bug cannot flood the tracker. The rest wait for the next pass. */
+const MAX_PER_PASS = 10;
+export const NOT_FILED = "Issues not filed:";
+
+// ponytail: patterns only, so an unknown secret shape or a person's name gets through; a human can edit a filed issue.
+function clean(text: string, max: number): string {
+	// Addresses before safeMarkdown, which breaks the @ of an address that follows `_`. Secrets before addresses: a URL's password can look like one.
+	return safeMarkdown(redact(text).replace(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g, "[email]"), max)
+		.replace(/(?:\/Users|\/home)\/[^/\s`]+/g, "~")
+		.replace(/\b[A-Za-z]:\\Users\\[^\\\s`]+/g, "~");
+}
+
+function checkFinding(item: unknown): Finding | string {
+	if (typeof item !== "object" || item === null) return "an issue must be a JSON object";
+	const { kind, title, where, impact, fix } = item as Record<string, unknown>;
+	const name = typeof title === "string" ? `"${clean(title.slice(0, 80), 200)}"` : "an issue";
+	if (typeof title !== "string" || title.trim().length < 5 || title.length > 120 || /[\r\n]/.test(title)) return `${name}: title must be one line of 5 to 120 characters`;
+	if (kind !== "bug" && kind !== "enhancement") return `${name}: kind must be bug or enhancement`;
+	if (typeof where !== "string" || !WHERE.test(where.trim())) return `${name}: where must be file:line`;
+	if (typeof impact !== "string" || !impact.trim()) return `${name}: impact is required`;
+	if (typeof fix !== "string" || !fix.trim()) return `${name}: fix is required`;
+	return { kind, title: clean(title, 200), where: clean(where.trim(), 500), impact: clean(impact, 2000), fix: clean(fix, 2000) };
+}
+
+export function parseFindings(text: string): { findings: Finding[]; problems: string[] } {
+	const findings: Finding[] = [];
+	const problems: string[] = [];
+	for (const [, raw] of text.matchAll(BLOCK)) {
+		let items: unknown;
+		try {
+			items = JSON.parse(raw);
+		} catch {
+			problems.push("an issues block is not valid JSON");
+			continue;
+		}
+		if (!Array.isArray(items)) {
+			problems.push("an issues block must be a JSON array");
+			continue;
+		}
+		for (const item of items) {
+			const checked = checkFinding(item);
+			if (typeof checked === "string") problems.push(checked);
+			else findings.push(checked);
+		}
+	}
+	return { findings, problems };
+}
+
+/** The report without its blocks: what later steps, verdict parsing and PR bodies read. */
+export const withoutFindings = (text: string): string => text.replace(BLOCK, "").trim();
+
+const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Saves what a step reported, one finding per title across the job. */
+export function addFindings(job: Job, text: string): void {
+	const { findings, problems } = parseFindings(text);
+	if (problems.length) job.findingProblems = [...(job.findingProblems ?? []), ...problems];
+	for (const f of findings) {
+		job.findings ??= [];
+		if (!job.findings.some((o) => sameTitle(o.title, f.title))) job.findings.push(f);
+	}
+}
+
+export const pendingFindings = (job: Job): Finding[] => (job.findings ?? []).filter((f) => !f.issueUrl);
+
+export function issueBody(f: Finding, jobId: string): string {
+	return [
+		"## Where",
+		"",
+		...f.where.split(",").map((w) => `- \`${w.trim()}\``),
+		"",
+		"## Repro / impact",
+		"",
+		f.impact,
+		"",
+		"## Suggested fix",
+		"",
+		f.fix,
+		"",
+		`Found by crew job \`${jobId}\`. It is outside that job's task, so the job did not fix it.`,
+	].join("\n");
+}
+
+/**
+ * Files what is left, up to MAX_PER_PASS. Searches first; a crash between filing and saving is then safe too.
+ * One failure never stops the rest. Returns a note when something is still not filed.
+ */
+export async function fileFindings(actions: Pick<Actions, "findIssue" | "createIssue">, job: Job, save: () => void): Promise<string | undefined> {
+	const repo = job.baseRepo ?? job.repo;
+	for (const f of pendingFindings(job).slice(0, MAX_PER_PASS)) {
+		try {
+			const existing = await actions.findIssue(repo, f.title);
+			if (existing) f.duplicate = true;
+			f.issueUrl = existing ?? (await actions.createIssue(repo, f.title, issueBody(f, job.id), f.kind));
+			delete f.error;
+		} catch (e) {
+			// run() quotes the whole command, model title included, and this text reaches the CI result and log.
+			f.error = redact((e instanceof Error ? e.message : String(e)).replace(/^gh [\s\S]* -> (\d+): /, "gh exit $1: ")).slice(0, 300);
+		}
+		save();
+	}
+	const left = pendingFindings(job);
+	if (!left.length) return undefined;
+	const failed = left.find((f) => f.error);
+	return `${NOT_FILED} ${left.length} issue(s)${failed ? `, first error: ${failed.error}` : ""}. Retry: crew issues ${job.id} --file`;
+}
+
+const number = (f: Finding) => {
+	const n = f.issueUrl?.match(/\/issues\/(\d+)/)?.[1];
+	return n ? `#${n}` : f.issueUrl;
+};
+
+/** One line for the job summary: filed numbers (rule 20), duplicates, and what is left. */
+export function issuesLine(job: Job): string | undefined {
+	const all = job.findings ?? [];
+	if (!all.length) return undefined;
+	const filed = all.filter((f) => f.issueUrl && !f.duplicate).map(number);
+	const dup = all.filter((f) => f.duplicate).map(number);
+	const left = pendingFindings(job).length;
+	const parts = [...(filed.length ? [`filed ${filed.join(", ")}`] : []), ...(dup.length ? [`already exist ${dup.join(", ")}`] : []), ...(left ? [`${left} not filed (crew issues ${job.id} --file)`] : [])];
+	return `issues: ${parts.join("; ")}`;
+}

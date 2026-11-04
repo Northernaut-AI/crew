@@ -2,29 +2,33 @@
 import { resolve } from "node:path";
 import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard } from "./board.ts";
-import { CI_DROP_ENV, CiGitActions, ciMain, publishMain } from "./ci.ts";
+import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { loadConfig, operatorModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
+import { issuesLine } from "./issues.ts";
 import { formatStats, jobStats } from "./stats.ts";
 import { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
-  crew run "<task>" [--repo <path>]   start a job (plans, then waits for your approval)
-  crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--repo <path>] [--result <file>]
+  crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues]   start a job (plans, then waits for your approval)
+  crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]
                                       headless: reproduce, fix, review, draft PR (--handoff: bundle + handoff.json instead, no token);
-                                      exit 0 PR or ready, 2 human/proposal, 3 over budget, 1 failed
+                                      --confirm-pr waits for crew approve before pushing; --run-hooks runs repo hooks on crew's commits;
+                                      --file-issues files what steps reported after the push (off by default; crew issues <job> --file still can);
+                                      exit 0 PR or ready, 2 human/proposal/confirm, 3 over budget, 1 failed
+  crew issues <job> [--file]          list the bugs and ideas a job's steps reported; --file files what is left
   crew publish --handoff <dir> --repo <path> [--result <file>]
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
   crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
-  crew approve <job>                  approve the plan, or the reviewed branch (push + PR)
+  crew approve <job> [--base <branch>]   approve the plan, or the reviewed branch (push + PR into --base, default main)
   crew reject <job> ["reason"]        cancel a job
-  crew resume [<job>]                 continue a job after a crash or restart (default: all unfinished)
+  crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
   crew log <job> [planner|worker|reviewer]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree`;
@@ -34,23 +38,70 @@ const NEXT: Partial<Record<Job["status"], string>> = {
 	awaiting_push_approval: "check the review (crew log <job> reviewer), then: crew approve <job>  (Sphinx will ask you a question)",
 	needs_human: "read crew log <job>; fix it by hand on the job branch, then crew approve <job> (reviews again), or crew reject <job>",
 	failed: "see the note; fix the cause, then crew resume <job>",
-	over_budget: "raise costCapUsd in .crew.json or reject the job",
+	over_budget: "continue with a higher cap: crew resume <job> --cost-cap <usd> (not for CI jobs), or crew reject <job>",
 	proposal: "Tier 2: read the proposal in the job file (ci.proposal); a human makes the change",
 	ready: "hand-off written: crew publish --handoff <dir> --repo <path> pushes it and opens the draft PR",
 };
 
+const CI_PUSH_NEXT = "check the review (crew log <job> reviewer), then: crew approve <job>  (plain git push and a draft PR; Sphinx does not ask)";
+
 function summary(job: Job): string {
+	const next = job.ci && job.status === "awaiting_push_approval" ? CI_PUSH_NEXT : NEXT[job.status];
+	const issues = issuesLine(job);
 	const lines = [
 		`${job.id}  ${job.status}  round ${job.round}  $${job.costTotal.toFixed(2)}/${job.costCap}  ${job.repo}`,
 		`  task: ${job.task}`,
 		...(job.note ? [`  note: ${job.note}`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
-		...(NEXT[job.status] ? [`  next: ${NEXT[job.status]!.replaceAll("<job>", job.id)}`] : []),
+		...(issues ? [`  ${issues}`] : []),
+		...(next ? [`  next: ${next.replaceAll("<job>", job.id)}`] : []),
 	];
 	return lines.join("\n");
 }
 
-const UNFINISHED: Job["status"][] = ["planning", "working", "reviewing", "pushing", "failed"];
+/** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
+export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; noIssues?: boolean; costCap?: number } {
+	for (const flag of ["--confirm-pr", "--run-hooks", "--file-issues"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
+	const task = positional(args, ["--repo", "--cost-cap"]).join(" ").trim();
+	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues]');
+	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
+	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(args.includes("--no-issues") ? { noIssues: true } : {}), ...(costCap !== undefined ? { costCap } : {}) };
+}
+
+/** A CI job keeps its rules in whichever process approves or resumes it: no tokens for Pi, plain push, draft PR, its own base. */
+export function partsFor(job: Pick<Job, "ci" | "prBase">): { actions: GitActions; dropEnv: string[] } {
+	if (!job.ci) return { actions: new GitActions(), dropEnv: [] };
+	const actions = new CiGitActions();
+	actions.base = job.prBase ?? "";
+	return { actions, dropEnv: CI_DROP_ENV };
+}
+
+/** Inside a caller's try: a bad CREW_MODELS becomes that caller's error. */
+function ciConfig() {
+	const models = operatorModels(process.env.CREW_MODELS);
+	return (repo: string) => loadConfig(repo, models);
+}
+
+/** `crew approve` options. A missing --base value is an error: falling back to main would open the PR against the wrong branch. */
+export function approveArgs(args: string[]): { id: string; base?: string } {
+	const id = need(positional(args, ["--base"])[0]);
+	const i = args.indexOf("--base");
+	if (i < 0) return { id };
+	const base = args[i + 1];
+	if (!base || base.startsWith("-")) throw new Error("--base needs a branch name");
+	return { id, base };
+}
+
+/** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
+export function resumeArgs(args: string[]): { id?: string; costCap?: number } {
+	const id = positional(args, ["--cost-cap"])[0];
+	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
+	if (costCap === undefined) return { id };
+	if (!id) throw new Error("--cost-cap needs a job: crew resume <job> --cost-cap <usd>");
+	return { id, costCap };
+}
+
+const UNFINISHED: Job["status"][] =["planning", "working", "reviewing", "pushing", "failed"];
 
 async function main(argv: string[]) {
 	const [cmd, ...rest] = argv;
@@ -58,22 +109,29 @@ async function main(argv: string[]) {
 	// The engine is built on first use, so `crew status` and friends never need CREW_ENGINE to be valid.
 	let crewOnce: Crew | undefined;
 	const getCrew = async () => (crewOnce ??= new Crew(store, await createEngine({ ci: false }), new GitActions()));
+	const crewFor = async (id: string) => {
+		const job = store.load(id);
+		const { actions, dropEnv } = partsFor(job);
+		return new Crew(store, await createEngine({ ci: !!job.ci, dropEnv }), actions, job.ci ? ciConfig() : undefined);
+	};
 	switch (cmd) {
 		case "run": {
 			if (rest.includes("--ci")) {
-				process.exitCode = await ciMain(rest, async () => {
-					// Inside ciMain's try: a bad CREW_MODELS or CREW_ENGINE becomes a failed result, not a crash without one.
-					const models = operatorModels(process.env.CREW_MODELS);
-					return new Crew(store, await createEngine({ ci: true, dropEnv: CI_DROP_ENV }), new CiGitActions(), (repo) => loadConfig(repo, models));
-				});
+				// Inside ciMain's try: a bad CREW_MODELS or CREW_ENGINE becomes a failed result, not a crash without one.
+				process.exitCode = await ciMain(rest, async () => new Crew(store, await createEngine({ ci: true, dropEnv: CI_DROP_ENV }), new CiGitActions(), ciConfig()));
 				return;
 			}
-			const repoIdx = rest.indexOf("--repo");
-			const repo = resolve(repoIdx >= 0 ? rest[repoIdx + 1] : process.cwd());
-			const task = positional(rest, ["--repo"]).join(" ").trim();
-			if (!task) throw new Error('usage: crew run "<task>" [--repo <path>]');
+			const { task, repo, ...opts } = runArgs(rest);
 			console.log(`Planning in ${repo} ...`);
-			console.log(summary(await (await getCrew()).start(task, repo)));
+			console.log(summary(await (await getCrew()).start(task, repo, opts)));
+			return;
+		}
+		case "issues": {
+			const id = need(rest[0]);
+			const job = rest.includes("--file") ? await (await crewFor(id)).fileIssues(id) : store.load(id);
+			for (const f of job.findings ?? []) console.log(`${f.issueUrl ?? (f.error ? `not filed (${f.error})` : "not filed")}  [${f.kind}] ${f.title}  ${f.where}`);
+			for (const p of job.findingProblems ?? []) console.log(`could not use: ${p}`);
+			console.log(issuesLine(job) ?? "no issues reported");
 			return;
 		}
 		case "publish":
@@ -88,16 +146,19 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "approve":
-			console.log(summary(await (await getCrew()).approve(need(rest[0]))));
+			{
+				const { id, base } = approveArgs(rest);
+				console.log(summary(await (await crewFor(id)).approve(id, base)));
+			}
 			return;
 		case "reject":
 			console.log(summary(await (await getCrew()).reject(need(rest[0]), rest.slice(1).join(" ") || undefined)));
 			return;
 		case "resume": {
-			const crew = await getCrew();
-			const ids = rest[0] ? [rest[0]] : store.list().filter((j) => UNFINISHED.includes(j.status)).map((j) => j.id);
+			const { id: only, costCap } = resumeArgs(rest);
+			const ids = only ? [only] : store.list().filter((j) => UNFINISHED.includes(j.status)).map((j) => j.id);
 			if (!ids.length) console.log("nothing to resume");
-			for (const id of ids) console.log(summary(await crew.resume(id)));
+			for (const id of ids) console.log(summary(await (await crewFor(id)).resume(id, costCap)));
 			return;
 		}
 		case "log": {

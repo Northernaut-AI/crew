@@ -67,7 +67,9 @@ class FakeActions implements Actions {
 	}
 	/** Crew's own commit of the dirt (`?? path`, `M path`); messages recorded. */
 	commits: string[] = [];
-	async commitAll(_r: string, message: string) {
+	hookChoices: (boolean | undefined)[] = [];
+	async commitAll(_r: string, message: string, runHooks?: boolean) {
+		this.hookChoices.push(runHooks);
 		if (!this.dirty.length) return false;
 		this.commit(`crew${this.history.length}`, this.dirty.map((l) => l.replace(/^\S+\s+/, "")));
 		this.dirty = [];
@@ -96,9 +98,21 @@ class FakeActions implements Actions {
 	async findPr() {
 		return undefined;
 	}
-	async createPr(_r: string, _b: string, title: string, body: string) {
+	/** The checkout's branch, as CiGitActions learns it in prepareBranch. */
+	base?: string;
+	prBases: (string | undefined)[] = [];
+	async createPr(_r: string, _b: string, title: string, body: string, base?: string) {
 		this.prs.push({ title, body });
+		this.prBases.push(base);
 		return "https://github.com/o/r/pull/9";
+	}
+	async findIssue() {
+		return undefined;
+	}
+	filed: string[] = [];
+	async createIssue(_r: string, title: string): Promise<string> {
+		this.filed.push(title);
+		return "https://github.com/o/r/issues/1";
 	}
 }
 
@@ -283,7 +297,7 @@ describe("crew run --ci: the flow", () => {
 		const body = actions.prs[0].body;
 		const summaryAt = body.indexOf("## Summary\n\nWhat was wrong: totals skip tax.");
 		assert.ok(summaryAt > 0 && summaryAt < body.indexOf("## Evidence"), "the summary leads");
-		assert.match(body, /Fixes `other\/repo#3`, ask `@someone`/, "model text closes no other issue and pings nobody");
+		assert.match(body, /Fixes `other\/repo#3`, ask @\u200bsomeone/, "model text closes no other issue and pings nobody");
 		assert.doesNotMatch(body, /hidden|Waiting for/);
 		assert.match(body, /<summary>Review<\/summary>\n\n## Review: #7\nVerdict: APPROVE\nItems: none\n\n<\/details>/, "the summary is not repeated in the review");
 		assert.equal((body.match(/^Closes /gm) ?? []).length, 1);
@@ -330,8 +344,30 @@ describe("crew run --ci: the flow", () => {
 		assert.ok(TEST_FILE.test("src/cart.test.ts") && TEST_FILE.test("tests/x.py") && TEST_FILE.test("pkg/a_test.go") && !TEST_FILE.test("src/todo.ts"));
 	});
 
+	test("safeMarkdown: a mention stays broken whatever the text around it does", () => {
+		const live = /(^|[^A-Za-z0-9])@[A-Za-z0-9]/;
+		for (const t of ["`x @octocat`", "``@octocat", "_@octocat_", "*@octocat*", "@org/team", "see /@octocat", "[a](https://x.io)@octocat", "<https://x.io>@octocat", "(@octocat)", "`https://x.io/`@octocat", "`https://x.io/`/@octocat", "| https://x.io/|@octocat |", "\"https://x.io/\"@octocat", "'https://x.io/'@octocat"]) {
+			assert.doesNotMatch(safeMarkdown(t, 1000), live, t);
+		}
+	});
+
+	test("safeMarkdown: an entity spelling of @ is no way around that", () => {
+		for (const t of ["&#64;octocat", "&#064;octocat", "&#x40;octocat", "&#X40;octocat", "&commat;octocat", "`https://x.io/`&#64;octocat"]) {
+			assert.ok(safeMarkdown(t, 1000).endsWith("@\u200boctocat"), t);
+		}
+	});
+
+	test("redact: secret names in any case, ordinary code untouched", () => {
+		assert.equal(redact("api_key=abc and Token=xyz --api-key=q PASSWORD=p MY_KEY=k"), "api_key=*** and Token=*** --api-key=*** PASSWORD=*** MY_KEY=***");
+		for (const code of ["monkey=5", "key===x", "token==x", "--sort-key=name", "primary_key=id", "max_tokens=5"]) assert.equal(redact(code), code);
+	});
+
+	test("CiGitActions.push refuses an unsafe branch, as GitActions does", async () => {
+		await assert.rejects(new CiGitActions().push(tmp, "a..b", "a".repeat(40)), /refusing to push/);
+	});
+
 	test("safeMarkdown, splitPrSummary, ciPlan", () => {
-		assert.equal(safeMarkdown("a <details><summary>x</summary> b </details> close #4, resolved: o/r#5 cc @x-y", 1000), "a <summary>x</summary> b  close `#4`, resolved: `o/r#5` cc `@x-y`");
+		assert.equal(safeMarkdown("a <details><summary>x</summary> b </details> close #4, resolved: o/r#5 cc @x-y", 1000), "a <summary>x</summary> b  close `#4`, resolved: `o/r#5` cc @\u200bx-y");
 		assert.equal(safeMarkdown("mail me a@b.com or see https://x.io/@me", 1000), "mail me a@b.com or see https://x.io/@me", "emails and URLs are not mentions");
 		assert.match(safeMarkdown("x".repeat(50), 10), /^x{10}\n\n_\(cut: longer than 10 characters\)_$/);
 		assert.deepEqual(splitPrSummary("r\n**PR summary:**\ns"), { review: "r", summary: "s" });
@@ -486,6 +522,15 @@ describe("crew run --ci: the flow", () => {
 		assert.equal(job.status, "needs_human");
 		assert.match(job.note ?? "", /no test command/);
 		assert.equal(engine.calls.length, 0);
+	});
+
+	test("a review that crosses the budget still opens its draft PR: a push costs no model money", async () => {
+		const { start } = ci({ files: { "product-pack.yml": PACK.replace("2.00", "0.35") } });
+		const job = await start();
+		assert.equal(job.status, "done");
+		assert.ok(job.costTotal > job.costCap);
+		assert.equal(ciExitCode(ciResult(job).status), 0);
+		assert.equal(ciResult(job).costCap, 0.35, "a runner can see that costUsd went past the cap");
 	});
 
 	test("over the product-pack budget: over_budget, exit 3", async () => {
@@ -911,11 +956,117 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 			assert.match(r.reason, err, name);
 			assert.ok(Math.abs(r.costUsd - 0.4) < 1e-9, `${name}: cost kept`);
 			assert.equal(r.tests.after.exitCode, 0, `${name}: tests kept`);
+			assert.equal(typeof r.costCap, "number", `${name}: cap kept`);
 			assert.deepEqual(actions.prs, [], name);
 			assert.equal(crewBranches(a.bare), "", `${name}: nothing pushed`);
 		}
 		const usage = join(tmp, `res${n++}.json`);
 		assert.equal(await publishMain(["--repo", a.dir, "--result", usage], new FakeGhActions()), 1);
 		assert.match(JSON.parse(readFileSync(usage, "utf8")).reason, /usage: crew publish/);
+	});
+});
+
+describe("CI flags", () => {
+	const task = "#7 Totals are wrong\n\nbody";
+
+	test("--no-issues is refused with --ci, not ignored", () => {
+		assert.throws(() => parseCiArgs(["--ci", "t", "--no-issues"]), /--no-issues is for local jobs/);
+	});
+
+	test("parseCiArgs reads the flags; flags not given stay out", () => {
+		const a = parseCiArgs(["--ci", "x", "--confirm-pr", "--run-hooks", "--file-issues"], "/cwd");
+		assert.deepEqual([a.confirmPr, a.runHooks, a.fileIssues, a.task], [true, true, true, "x"]);
+		const b = parseCiArgs(["--ci", "x"], "/cwd");
+		assert.ok(!("confirmPr" in b) && !("runHooks" in b) && !("fileIssues" in b));
+	});
+
+	test("ciMain passes the flags to the job", async () => {
+		let opts: unknown;
+		const crew = {
+			start: async (_t: string, _r: string, o: unknown) => {
+				opts = o;
+				return { status: "done", prUrl: "u", steps: [], costTotal: 0 } as unknown as Job;
+			},
+		} as unknown as Crew;
+		assert.equal(await ciMain(["--ci", "x", "--confirm-pr", "--run-hooks", "--file-issues", "--repo", tmp], () => crew), 0);
+		assert.deepEqual(opts, { ci: { confirmPr: true, runHooks: true, fileIssues: true } });
+	});
+
+	const reported = 'Verdict: APPROVE\n\n```crew-issues\n[{"kind":"bug","title":"Totals round down","where":"a.ts:1","impact":"i","fix":"f"}]\n```';
+
+	test("a CI push files nothing unless asked; a human can still ask", async () => {
+		const { crew, actions, dir } = ci({ replies: { reviewer: [reported] } });
+		const j = await crew.start(task, dir, { ci: {} });
+		assert.equal(j.status, "done");
+		assert.equal(actions.pushes.length, 1);
+		assert.equal(j.findings!.length, 1);
+		assert.deepEqual(actions.filed, []);
+		await crew.fileIssues(j.id);
+		assert.deepEqual(actions.filed, ["Totals round down"]);
+	});
+
+	test("--file-issues: a CI push files what the steps reported", async () => {
+		const { crew, actions, dir } = ci({ replies: { reviewer: [reported] } });
+		const j = await crew.start(task, dir, { ci: { fileIssues: true } });
+		assert.equal(j.status, "done");
+		assert.deepEqual(actions.filed, ["Totals round down"]);
+	});
+
+	test("--file-issues files nothing on the hand-off path: it has no token", async () => {
+		const { crew, actions, dir } = ci({ replies: { reviewer: [reported] } });
+		Object.assign(actions, { handoff: async () => {} });
+		const j = await crew.start(task, dir, { ci: { handoff: join(dir, "handoff"), fileIssues: true } });
+		assert.equal(j.status, "ready");
+		assert.deepEqual(actions.filed, []);
+	});
+
+	test("--confirm-pr: every check runs, then crew waits; nothing is pushed until a human approves", async () => {
+		const { crew, actions, dir } = ci();
+		let j = await crew.start(task, dir, { ci: { confirmPr: true } });
+		assert.equal(j.status, "awaiting_push_approval");
+		assert.equal(j.ci!.tests.after!.exitCode, 0);
+		assert.deepEqual(actions.pushes, []);
+		assert.deepEqual(actions.prs, []);
+		assert.equal(ciStatus(j), "needs_human");
+		j = await crew.approve(j.id);
+		assert.equal(j.status, "done");
+		assert.equal(actions.pushes.length, 1);
+		assert.equal(actions.prs.length, 1);
+	});
+
+	test("--confirm-pr: a failing check still stops at needs_human, never at the approval", async () => {
+		const { crew, actions, dir } = ci({ exits: [1, 1] });
+		const j = await crew.start(task, dir, { ci: { confirmPr: true } });
+		assert.equal(j.status, "needs_human");
+		assert.deepEqual(actions.pushes, []);
+	});
+
+	test("--run-hooks reaches every crew commit; by default it does not", async () => {
+		const off = ci();
+		await off.start();
+		assert.ok(off.actions.hookChoices.length && off.actions.hookChoices.every((c) => !c));
+		const on = ci();
+		await on.crew.start(task, on.dir, { ci: { runHooks: true } });
+		assert.ok(on.actions.hookChoices.length && on.actions.hookChoices.every((c) => c === true));
+	});
+
+	test("the PR base is saved: an approval in a later process opens the PR into the right branch", async () => {
+		const { crew, actions, dir } = ci();
+		actions.base = "develop";
+		const j = await crew.start(task, dir, { ci: { confirmPr: true } });
+		assert.equal(j.prBase, "develop");
+		await crew.approve(j.id);
+		assert.deepEqual(actions.prBases, ["develop"]);
+	});
+
+	test("a job that is not CI takes a cost cap", async () => {
+		const { crew, dir } = ci();
+		const j = await crew.start("t", dir, { costCap: 9 });
+		assert.equal(j.costCap, 9);
+		assert.equal(j.status, "awaiting_plan_approval");
+	});
+
+	test("CiGitActions.createPr refuses when no base is known, rather than a PR to nowhere", async () => {
+		await assert.rejects(new CiGitActions().createPr("/x", "b", "t", "body"), /PR into/);
 	});
 });

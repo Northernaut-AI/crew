@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { GitActions, run } from "./actions.ts";
+import { GitActions, run, SAFE_BRANCH, scrubbedEnv } from "./actions.ts";
 import { type BoardIssue, issueTask } from "./board.ts";
 import { redact } from "./ci-pr-body.ts";
 import { MAX_COST_CAP_USD } from "./config.ts";
@@ -34,12 +34,18 @@ export interface CiArgs {
 	handoff?: string;
 	/** `--cost-cap <usd>`: the operator's budget for this job; the repo may only lower it. */
 	costCap?: number;
+	/** `--confirm-pr`: wait for a human before pushing. */
+	confirmPr?: boolean;
+	/** `--run-hooks`: crew's commits run the repo's hooks. */
+	runHooks?: boolean;
+	/** `--file-issues`: pushing files what the steps reported. */
+	fileIssues?: boolean;
 }
 
-const ISSUE_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
+export const ISSUE_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
 const SHA = /^[0-9a-f]{40}$/;
 
-function optionValue(args: string[], opt: string): string | undefined {
+export function optionValue(args: string[], opt: string): string | undefined {
 	const i = args.indexOf(opt);
 	if (i < 0) return undefined;
 	const v = args[i + 1];
@@ -47,24 +53,31 @@ function optionValue(args: string[], opt: string): string | undefined {
 	return v;
 }
 
-/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--repo <path>] [--result <file>]` */
+export function parseCostCap(text: string | undefined): number | undefined {
+	if (text === undefined) return undefined;
+	const cap = Number(text);
+	if (!(cap > 0 && cap <= MAX_COST_CAP_USD)) throw new Error(`--cost-cap must be a number above 0 and at most ${MAX_COST_CAP_USD}, got ${text}`);
+	return cap;
+}
+
+/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]` */
 export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const valueOf = (opt: string) => optionValue(args, opt);
+	if (args.includes("--no-issues")) throw new Error("--no-issues is for local jobs; a CI job files issues only with --file-issues");
 	const issue = valueOf("--issue");
 	const taskFile = valueOf("--task-file");
 	const result = valueOf("--result");
 	const handoff = valueOf("--handoff");
-	const capArg = valueOf("--cost-cap");
-	const costCap = capArg === undefined ? undefined : Number(capArg);
+	const costCap = parseCostCap(valueOf("--cost-cap"));
 	const task = positionalCi(args).join(" ").trim();
 	if (issue && !ISSUE_REF.test(issue)) throw new Error(`--issue must look like owner/repo#123, got ${issue}`);
-	if (costCap !== undefined && !(costCap > 0 && costCap <= MAX_COST_CAP_USD)) throw new Error(`--cost-cap must be a number above 0 and at most ${MAX_COST_CAP_USD}, got ${capArg}`);
 	if ([issue, taskFile, task].filter(Boolean).length !== 1) {
-		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--repo <path>] [--result <file>]');
+		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]');
 	}
 	return {
 		repo: resolve(valueOf("--repo") ?? cwd), ...(issue ? { issue } : {}), ...(taskFile ? { taskFile: resolve(taskFile) } : {}), ...(task ? { task } : {}),
 		...(result ? { result: resolve(result) } : {}), ...(handoff ? { handoff: resolve(handoff) } : {}), ...(costCap !== undefined ? { costCap } : {}),
+		...(args.includes("--confirm-pr") ? { confirmPr: true } : {}), ...(args.includes("--run-hooks") ? { runHooks: true } : {}), ...(args.includes("--file-issues") ? { fileIssues: true } : {}),
 	};
 }
 
@@ -100,6 +113,8 @@ export interface CiResult {
 	proposal?: string;
 	reason?: string;
 	costUsd: number;
+	/** The job's cap. A push is not stopped by it, so `pr_opened` or `ready` can have `costUsd` above it. Absent if no job started. */
+	costCap?: number;
 	tests: { before: { command: string | null; exitCode: number | null }; after: { command: string | null; exitCode: number | null } };
 	steps: { role: string; round: number; status: string; costUsd: number }[];
 }
@@ -114,6 +129,7 @@ export function ciResult(job: Job): CiResult {
 		...(job.ci?.proposal ? { proposal: job.ci.proposal } : {}),
 		...(job.note ? { reason: redact(job.note) } : {}),
 		costUsd: Math.round(job.costTotal * 10_000) / 10_000,
+		costCap: job.costCap,
 		tests: {
 			before: { command, exitCode: job.ci?.tests.before?.exitCode ?? null },
 			after: { command, exitCode: job.ci?.tests.after?.exitCode ?? null },
@@ -138,14 +154,10 @@ export function failedResult(reason: string): CiResult {
 	return { status: "failed", reason: redact(reason), costUsd: 0, tests: { before: { command: null, exitCode: null }, after: { command: null, exitCode: null } }, steps: [] };
 }
 
-/** Never passed to commands crew runs from the target repo (its tests run agent-written code). Defence in depth, not a boundary. */
-const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY/i;
 /** Dropped from Pi's environment in CI: crew alone pushes and opens the PR. */
 export const CI_DROP_ENV = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
 
-export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-	return Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k)));
-}
+export { scrubbedEnv };
 
 const TEST_TIMEOUT_MS = 30 * 60_000;
 
@@ -233,7 +245,7 @@ export class CiGitActions extends GitActions {
 
 	/** `--handoff`: the branch as `<dir>/fix.bundle` (base..branch, applies on baseSha) plus `<dir>/handoff.json`. Needs no token or network. */
 	async handoff(repo: string, dir: string, h: Omit<Handoff, "base">): Promise<void> {
-		// An empty base means a resumed job (base is not saved): refused here rather than a PR to nowhere.
+		// An empty base means a resumed job from before crew saved it (job.prBase): refused here rather than a PR to nowhere.
 		const full = checkHandoff({ ...h, base: this.base });
 		mkdirSync(dir, { recursive: true });
 		const bundle = join(dir, "fix.bundle");
@@ -244,15 +256,16 @@ export class CiGitActions extends GitActions {
 	}
 
 	async push(repo: string, branch: string, sha: string): Promise<void> {
-		if (!/^[0-9a-f]{40}$/.test(sha) || !/^[\w./-]+$/.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
+		if (!/^[0-9a-f]{40}$/.test(sha) || !SAFE_BRANCH.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
 		// The credentials configured in the checkout; the exact reviewed and tested commit.
 		await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], repo);
 	}
 
-	async createPr(repo: string, branch: string, title: string, body: string): Promise<string> {
+	async createPr(repo: string, branch: string, title: string, body: string, base = this.base): Promise<string> {
+		if (!SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into "${base}"`);
 		const bodyFile = join(tmpdir(), `crew-pr-${Date.now()}.md`);
 		writeFileSync(bodyFile, body);
-		return run("gh", ["pr", "create", "--draft", "--base", this.base, "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo); // `=`: a title starting with "-" stays a value
+		return run("gh", ["pr", "create", "--draft", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo); // `=`: a title starting with "-" stays a value
 	}
 }
 
@@ -269,7 +282,9 @@ export async function ciMain(args: string[], makeCrew: () => Crew | Promise<Crew
 		const fromFile = ci.taskFile ? readTaskFile(ci.taskFile) : undefined;
 		const issue = ci.issue ?? fromFile?.issue;
 		const task = fromFile?.task ?? (ci.issue ? await getIssue(ci.issue) : ci.task!);
-		job = await (await makeCrew()).start(task, ci.repo, { ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}) } });
+		job = await (await makeCrew()).start(task, ci.repo, {
+			ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}), ...(ci.confirmPr ? { confirmPr: true } : {}), ...(ci.runHooks ? { runHooks: true } : {}), ...(ci.fileIssues ? { fileIssues: true } : {}) },
+		});
 		result = ciResult(job);
 	} catch (e) {
 		result = failedResult(e instanceof Error ? e.message : String(e));
@@ -317,11 +332,11 @@ export async function publishHandoff(repo: string, dir: string, actions = new Ci
 }
 
 /** Cost, tests and steps from the agent job's result file (if any), so the final result tells the whole story. */
-function agentResult(file: string | undefined): Pick<CiResult, "costUsd" | "tests" | "steps"> {
+function agentResult(file: string | undefined): Pick<CiResult, "costUsd" | "costCap" | "tests" | "steps"> {
 	const empty = failedResult("");
 	try {
 		const r = JSON.parse(readFileSync(file!, "utf8"));
-		return { costUsd: typeof r.costUsd === "number" ? r.costUsd : 0, tests: r.tests ?? empty.tests, steps: Array.isArray(r.steps) ? r.steps : [] };
+		return { costUsd: typeof r.costUsd === "number" ? r.costUsd : 0, ...(typeof r.costCap === "number" ? { costCap: r.costCap } : {}), tests: r.tests ?? empty.tests, steps: Array.isArray(r.steps) ? r.steps : [] };
 	} catch {
 		return { costUsd: 0, tests: empty.tests, steps: [] };
 	}
