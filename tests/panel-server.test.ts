@@ -16,19 +16,29 @@ after(async () => {
 	for (const s of started) await s.close();
 });
 
-async function boot(opts: { host?: string; exec?: Exec } = {}) {
+async function boot(opts: { host?: string; exec?: Exec; browseRoot?: string } = {}) {
 	const home = mkdtempSync(join(tmpdir(), "panel-srv-"));
 	for (const d of ["jobs", "improve", "panel/runs"]) mkdirSync(join(home, d), { recursive: true });
 	writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify(job));
 	const cli = join(home, "fake.js");
 	writeFileSync(cli, "console.log('ok');");
-	const p = await startPanel({ home, port: 0, piDir: join(home, "pi"), cli, piRepo: join(home, "nopi"), exec: async () => ({ code: 1, out: "" }), ...opts });
+	const p = await startPanel({ home, port: 0, piDir: join(home, "pi"), cli, piRepo: join(home, "nopi"), exec: async () => ({ code: 1, out: "" }), ...opts, browseRoot: opts.browseRoot ?? home });
 	started.push(p);
 	const base = `http://127.0.0.1:${(p.server.address() as AddressInfo).port}`;
 	return { home, p, base, auth: { "x-panel-token": p.token } };
 }
 
 describe("panel server", () => {
+	test("the folder route needs the token, lists inside the root and refuses outside", async () => {
+		const { base, auth, home } = await boot({ browseRoot: undefined });
+		assert.equal((await fetch(`${base}/api/folders`)).status, 401);
+		const inside = await fetch(`${base}/api/folders?path=${encodeURIComponent(home)}`, { headers: auth });
+		assert.equal(inside.status, 200);
+		assert.ok((await inside.json()).entries.some((e: { name: string }) => e.name === "jobs"));
+		const outside = await fetch(`${base}/api/folders?path=${encodeURIComponent(tmpdir())}`, { headers: auth });
+		assert.equal(outside.status, 400);
+	});
+
 	test("binds to 127.0.0.1 by default", async () => {
 		const { p } = await boot();
 		assert.equal((p.server.address() as AddressInfo).address, "127.0.0.1");

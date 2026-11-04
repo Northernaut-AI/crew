@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { SAFE_BRANCH } from "../actions.ts";
 import type { Job, JobStatus, Role, Step } from "../types.ts";
 import type { Exec } from "./health.ts";
@@ -198,4 +198,57 @@ export function listWorktrees(home = crewHome()): { name: string; path: string; 
 			const path = join(root, d.name);
 			return { name: basename(path), path, jobId: jobs.find((j) => j.repo === path)?.id };
 		});
+}
+
+export type FolderKind = "github" | "git" | "none";
+
+export interface FolderList {
+	path: string;
+	parent?: string;
+	entries: { name: string; path: string; kind: FolderKind }[];
+	more: boolean;
+}
+
+const MAX_FOLDERS = 500;
+
+/** From the text of the config: this runs when a list opens, so nothing from the folder may run. A worktree's `.git` is a file, and is a repo with no config here. */
+function folderKind(dir: string): FolderKind {
+	const git = join(dir, ".git");
+	if (!existsSync(git)) return "none";
+	const config = join(git, "config");
+	if (!existsSync(config)) return "git";
+	const origin = /\[remote "origin"\]([^[]*)/.exec(readFileSync(config, "utf8"))?.[1] ?? "";
+	return /url\s*=\s*\S*github/i.test(origin) ? "github" : "git";
+}
+
+/** Folder names under `root`, for the panel's picker. No file names, and a symlink that leaves `root` does not exist here. */
+export function listFolders(path: string | undefined, root: string): FolderList {
+	if (path !== undefined && (!isAbsolute(path) || path.split(/[\\/]/).includes(".."))) throw new Error("path must be absolute, without ..");
+	const top = realpathSync(root);
+	const inside = (p: string) => p === top || p.startsWith(top + sep);
+	let real: string;
+	try {
+		real = realpathSync(path ?? top);
+	} catch {
+		throw new Error("no such folder");
+	}
+	if (!inside(real)) throw new Error("that folder is outside the folders the panel may list");
+	const entries: FolderList["entries"] = [];
+	let more = false;
+	for (const d of readdirSync(real, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+		if (d.name.startsWith(".") || !(d.isDirectory() || d.isSymbolicLink())) continue;
+		const full = join(real, d.name);
+		try {
+			const target = realpathSync(full);
+			if (!inside(target) || !statSync(target).isDirectory()) continue;
+		} catch {
+			continue; // a broken link, or a folder this user cannot read
+		}
+		if (entries.length === MAX_FOLDERS) {
+			more = true;
+			break;
+		}
+		entries.push({ name: d.name, path: full, kind: folderKind(full) });
+	}
+	return { path: real, ...(real === top ? {} : { parent: dirname(real) }), entries, more };
 }

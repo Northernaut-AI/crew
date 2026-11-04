@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redact } from "../ci-pr-body.ts";
-import { boardState, getJob, listImprove, listJobs, listWorktrees, prBases, runningSteps, timeline } from "./data.ts";
+import { boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, prBases, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isWildcard } from "./host.ts";
 import { listPiSessions, listSkills, piBranches } from "./pi.ts";
@@ -22,6 +22,8 @@ export interface PanelOptions {
 	piDir?: string;
 	/** northernaut-pi checkout (skills, improve branches). */
 	piRepo?: string;
+	/** The folder picker lists folders inside this one. Default: the user's home. */
+	browseRoot?: string;
 	uiDir?: string;
 	cli?: string;
 	exec?: Exec;
@@ -104,6 +106,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const piDir = o.piDir ?? defaultPiDir();
 	const piRepo = o.piRepo ?? process.env.CREW_PI_REPO ?? join(process.env.HOME ?? process.env.USERPROFILE ?? homedir(), "dev", "northernaut-pi");
 	const exec = o.exec ?? realExec;
+	const browseRoot = o.browseRoot ?? homedir();
 	const runner = new PanelRunner(home, { cli: o.cli, allowPlain, piRepo });
 	const health = new HealthCache({ home, piDir, exec });
 
@@ -212,6 +215,12 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				});
 			case "/api/runs":
 				return sendJson(res, 200, runner.list());
+			case "/api/folders":
+				try {
+					return sendJson(res, 200, listFolders(s.get("path") ?? undefined, browseRoot));
+				} catch (e) {
+					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
+				}
 		}
 		const bases = /^\/api\/jobs\/([^/]+)\/branches$/.exec(path);
 		if (bases) {
