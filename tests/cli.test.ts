@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
-import { approveArgs, panelArgs, partsFor, positional, resumeArgs, runArgs } from "../src/cli.ts";
+import { approveArgs, boardIssueArg, panelArgs, partsFor, positional, resumeArgs, runArgs } from "../src/cli.ts";
 
 test("runArgs: task, repo and options, in any order", () => {
 	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
@@ -69,4 +69,11 @@ test("panelArgs: localhost and port 4317 by default; --host and --port checked",
 	assert.throws(() => panelArgs(["--port", "70000"]), /port/);
 	assert.throws(() => panelArgs(["--host", "--port"]), /host/);
 	assert.throws(() => panelArgs(["--host", "a b"]), /host/);
+});
+
+test("boardIssueArg: a whole number above 0, not with --dry-run", () => {
+	assert.equal(boardIssueArg(["--repo", "/r"]), undefined);
+	assert.equal(boardIssueArg(["--issue", "7"]), 7);
+	for (const bad of [["--issue"], ["--issue", "x"], ["--issue", "0"], ["--issue", "1.5"]]) assert.throws(() => boardIssueArg(bad), /--issue/);
+	assert.throws(() => boardIssueArg(["--issue", "7", "--dry-run"]), /--dry-run/);
 });

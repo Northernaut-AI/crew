@@ -3,7 +3,7 @@ import {
 	TEST_FILE, tier2Globs, tier2Hits,
 } from "./ci.ts";
 import { loadConfig, type CrewConfig } from "./config.ts";
-import { checkedPrBase, ciProposal, lastOutput, prBody, prTitle, raiseCostCap } from "./flow-steps.ts";
+import { checkedPrBase, ciProposal, lastOutput, prBody, prTitle, raiseCostCap, releaseIssue } from "./flow-steps.ts";
 import { addFindings, fileFindings, NOT_FILED, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, sandboxRoot, type DockerCli } from "./sandbox.ts";
@@ -58,7 +58,7 @@ export class Crew {
 	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; worktree?: boolean; noIssues?: boolean; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
 		const cfg = this.configFor(repo);
 		const id = newJobId();
 		const now = new Date().toISOString();
@@ -67,6 +67,7 @@ export class Crew {
 			id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
 			steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
+			...(opts.assignedByCrew ? { assignedByCrew: true } : {}),
 			...(opts.noIssues ? { noIssues: true } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
@@ -122,8 +123,9 @@ export class Crew {
 	}
 
 	async reject(id: string, note = "rejected by human"): Promise<Job> {
-		const job = this.store.load(id);
-		return this.settle(this.stop(job, "cancelled", note));
+		const job = await this.settle(this.stop(this.store.load(id), "cancelled", note));
+		await releaseIssue(this.actions, job, () => this.store.save(job));
+		return job;
 	}
 
 	/** Files what the steps reported, at any status but a running one: another process would be saving this job too. */

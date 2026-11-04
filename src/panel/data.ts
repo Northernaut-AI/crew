@@ -27,6 +27,8 @@ export interface RunRecord {
 	repo?: string;
 	task?: string;
 	issue?: string;
+	/** A `board` run for one issue. */
+	issueNumber?: number;
 	pid?: number;
 	startedAt: string;
 	endedAt?: string;

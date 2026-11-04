@@ -1,6 +1,6 @@
 import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
-import { browseFolders, closePicker, confirm, issueSheet, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder } from "/screens.js";
+import { browseFolders, closePicker, confirm, issueSheet, startIssueSheet, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder } from "/screens.js";
 
 let painted = null;
 
@@ -161,9 +161,14 @@ document.addEventListener("click", async (ev) => {
 		state.boardFresh = true;
 		return render();
 	}
-	if (d.issue) {
-		const i = state.boardData?.issues.find((x) => String(x.number) === d.issue);
-		return i && issueSheet(i);
+	if (d.issue || d.startIssue) {
+		const i = state.boardData?.issues.find((x) => String(x.number) === (d.issue || d.startIssue));
+		return i && (d.issue ? issueSheet(i) : startIssueSheet(i));
+	}
+	if (d.doIssue) {
+		closeSheet();
+		const run = await perform({ action: "board", profile: "crew", repo: state.boardRepo, issueNumber: Number(d.doIssue) });
+		return run && followRun(run.id);
 	}
 	if (d.jobsView) {
 		state.jobsView = d.jobsView;

@@ -168,3 +168,17 @@ describe("panel runner: process", () => {
 		assert.throws(() => runner.readLog("../../etc/passwd"));
 	});
 });
+
+describe("panel board actions", () => {
+	test("start one issue: the CLI form, in its own busy slot", () => {
+		assert.deepEqual(buildCommand({ action: "board", profile: "crew", repo: "/r", issueNumber: 7 }).args, ["board", "--repo", "/r", "--issue", "7"]);
+	});
+	test("issueNumber must be a whole number above 0, and only for board without dry run", () => {
+		for (const issueNumber of [0, -1, 1.5, "7", "--x"]) assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/r", issueNumber } as never), /issueNumber/);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew", repo: "/r", task: "t", issueNumber: 7 }), /issueNumber/);
+		assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/r", issueNumber: 7, dryRun: true }), /dry/i);
+	});
+	test("an issue needs the permission gate", () => {
+		assert.throws(() => buildCommand({ action: "board", profile: "crew-plain", repo: "/r", issueNumber: 7 }), /gate/);
+	});
+});

@@ -230,6 +230,7 @@ Full guide: [crew improve](improve.md).
 
 ```
 crew board [--repo <path>] [--max <n>] [--dry-run]
+crew board [--repo <path>] --issue <n>
 ```
 
 Does one pass over the open GitHub issues.
@@ -237,6 +238,7 @@ Does one pass over the open GitHub issues.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--repo <path>` | current folder | The repository. |
+| `--issue <n>` | | Starts a job for this one issue, in its own worktree, and assigns the issue to you. It ignores the slots. It refuses a closed issue, an open blocker, and an issue that has a job. |
 | `--max <n>` | 2 | The most jobs at the same time, from 1 to 4. |
 | `--dry-run` | off | Shows what would start. It changes nothing and takes no lock. |
 

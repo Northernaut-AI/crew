@@ -560,3 +560,32 @@ describe("engine and config guards (review round 1)", () => {
 		assert.notEqual(vendor(DEFAULTS.models.worker), vendor(DEFAULTS.models.reviewer));
 	});
 });
+
+describe("the assignment crew made", () => {
+	test("start saves the job before its first await, so a claim can cover it", () => {
+		const { crew } = make({ planner: ["PLAN"] });
+		void crew.start("t", "/repo", { issue: 5, assignedByCrew: true });
+		const saved = (crew as unknown as { store: Store }).store.list().find((j) => j.issue === 5);
+		assert.equal(saved?.assignedByCrew, true);
+	});
+
+	test("reject gives the issue back only if crew assigned it", async () => {
+		const { crew, actions } = make({ planner: ["PLAN", "PLAN"] });
+		const released: string[] = [];
+		(actions as unknown as { releaseIssue: (j: Job) => Promise<void> }).releaseIssue = async (j) => void released.push(j.id);
+		const mine = await crew.start("t", "/repo", { issue: 5, assignedByCrew: true });
+		const theirs = await crew.start("t", "/repo", { issue: 6, assignedByCrew: false });
+		await crew.reject(mine.id);
+		await crew.reject(theirs.id);
+		assert.deepEqual(released, [mine.id]);
+	});
+
+	test("a release that fails is noted, and the job is still cancelled", async () => {
+		const { crew, actions } = make({ planner: ["PLAN"] });
+		(actions as unknown as { releaseIssue: () => Promise<void> }).releaseIssue = async () => Promise.reject(new Error("gh down"));
+		const j = await crew.start("t", "/repo", { issue: 5, assignedByCrew: true });
+		const done = await crew.reject(j.id);
+		assert.equal(done.status, "cancelled");
+		assert.match(done.note ?? "", /gh down/);
+	});
+});

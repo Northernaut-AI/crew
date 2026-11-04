@@ -113,3 +113,12 @@ export function ciPrBody(job: Job, ci: CiState): string {
 		...collapsed("Review", review),
 	].join("\n");
 }
+
+/** A cancelled job takes back the assignment crew made. The job stays cancelled if this fails: the note says so. */
+export async function releaseIssue(actions: Actions, job: Job, save: () => void): Promise<void> {
+	if (!job.assignedByCrew || !actions.releaseIssue) return;
+	await actions.releaseIssue(job).catch((e) => {
+		job.note = `${job.note ?? ""}; the issue is still assigned to you (${e instanceof Error ? e.message : e})`;
+		save();
+	});
+}

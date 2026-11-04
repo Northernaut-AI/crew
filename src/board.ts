@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, rmSync } from "node:fs";
+import { closeSync, existsSync, openSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { noFsmonitorEnv } from "./actions.ts";
 import type { Crew } from "./flow.ts";
@@ -97,6 +97,19 @@ export class GhBoard {
 		);
 	}
 
+	/** Assigns the logged-in user. False when they were assigned already, so a cancel leaves it alone. `slug`: when the issue is not in `repo`'s own GitHub repo. */
+	async assign(repo: string, number: number, slug?: string): Promise<boolean> {
+		const other = slug ? ["-R", slug] : [];
+		const [login, issue] = await Promise.all([gh(["api", "user", "--jq", ".login"], repo), gh(["issue", "view", String(number), ...other, "--json", "assignees"], repo)]);
+		if ((JSON.parse(issue) as { assignees: { login: string }[] }).assignees.some((a) => a.login === login.trim())) return false;
+		await gh(["issue", "edit", String(number), ...other, "--add-assignee", "@me"], repo);
+		return true;
+	}
+
+	async unassign(repo: string, number: number): Promise<void> {
+		await gh(["issue", "edit", String(number), "--remove-assignee", "@me"], repo);
+	}
+
 	/** Moves the issue's card to the given Status option on the (first 10) projects it is on. Best effort. */
 	async setStatus(repo: string, issueUrl: string, status: string): Promise<void> {
 		const q = `query($url: URI!) { resource(url: $url) { ... on Issue { projectItems(first: 10) { nodes { id project { id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } } } } }`;
@@ -109,6 +122,74 @@ export class GhBoard {
 			await gh(["api", "graphql", "-f", `query=${m}`, "-f", `p=${item.project.id}`, "-f", `i=${item.id}`, "-f", `f=${field.id}`, "-f", `o=${option.id}`], repo);
 		}
 	}
+}
+
+const CLAIM_WAIT_MS = 30_000;
+const CLAIM_STALE_MS = 120_000;
+
+/** A short lock on starting a job for an issue. It never covers planning, so one job that is planning does not hold up the next. */
+async function withClaim<T>(home: string, work: () => Promise<T>): Promise<T> {
+	const lock = join(home, "board-claim.lock");
+	const until = Date.now() + CLAIM_WAIT_MS;
+	for (;;) {
+		try {
+			closeSync(openSync(lock, "wx"));
+			break;
+		} catch (e) {
+			if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+			// A process that crashed holding it: the work under this lock takes seconds.
+			if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > CLAIM_STALE_MS) rmSync(lock, { force: true });
+			else if (Date.now() > until) throw new Error(`another start is holding ${lock}: if none is, delete it`);
+			else await new Promise((r) => setTimeout(r, 200));
+		}
+	}
+	try {
+		return await work();
+	} finally {
+		rmSync(lock, { force: true });
+	}
+}
+
+/** The issue a job holds: a board job has its number, a CI job its `owner/repo#N`. */
+const issueOf = (j: Job) => j.issue ?? Number(/#(\d+)$/.exec(j.ci?.issue ?? "")?.[1]);
+
+/**
+ * Assigns and starts a job for the issue, unless the repo already has one for it. Undefined when it has.
+ * The promise comes back in an object, so the claim ends when the job is saved (start does that before its first await), not when planning ends.
+ */
+async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: string, issue: BoardIssue, sharedDb: boolean, warnings: string[]): Promise<{ job: Promise<Job> } | undefined> {
+	return withClaim(dirname(store.dir), async () => {
+		if (store.list().some((j) => (j.baseRepo ?? j.repo) === repo && issueOf(j) === issue.number && j.status !== "cancelled")) return undefined;
+		const assignedByCrew = await github.assign(repo, issue.number).catch((e) => {
+			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
+			return false;
+		});
+		return { job: crew.start(issueTask(issue, sharedDb), repo, { issue: issue.number, worktree: true, assignedByCrew }) };
+	});
+}
+
+/** A job cancelled while it started leaves its issue as it was. */
+async function giveBack(github: GhBoard, repo: string, issue: BoardIssue, job: Job, setStatus: (i: BoardIssue, s: string) => Promise<unknown>, warnings: string[]): Promise<void> {
+	if (job.status !== "cancelled") return;
+	await setStatus(issue, "Todo");
+	if (job.assignedByCrew) await github.unassign(repo, issue.number).catch((e) => warnings.push(`#${issue.number}: still assigned to you (${e.message})`));
+}
+
+/** `crew board --issue <n>`: one issue the human chose, so it ignores slots and order. Still refuses a closed issue, an open blocker and a second job. */
+export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo: string, number: number): Promise<{ job: Job; warnings: string[] }> {
+	const issue = (await github.issues(repo)).find((i) => i.number === number);
+	if (!issue) throw new Error(`#${number} is not open in this repo`);
+	const blockers = issue.blockers.filter((b) => b.open).map((b) => `#${b.number}`);
+	if (blockers.length) throw new Error(`#${number} is blocked by ${blockers.join(", ")}`);
+	const warnings: string[] = [];
+	const setStatus = (i: BoardIssue, s: string) => github.setStatus(repo, i.url, s).catch((e) => warnings.push(`#${i.number}: board status not set to ${s} (${e.message})`));
+	const neighbours = store.list().some((j) => (j.baseRepo ?? j.repo) === repo && holdsSlot(j));
+	const claimed = await claimIssue(crew, store, github, repo, issue, parallelSafe(issue) || neighbours, warnings);
+	if (!claimed) throw new Error(`#${number} already has a job`);
+	await setStatus(issue, "In Progress");
+	const job = await claimed.job;
+	await giveBack(github, repo, issue, job, setStatus, warnings);
+	return { job, warnings };
 }
 
 export interface BoardResult {
@@ -160,14 +241,20 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	if (dryRun || picks.length === 0) return result;
 	const setStatus = (issue: BoardIssue, s: string) =>
 		github.setStatus(repo, issue.url, s).catch((e) => warnings.push(`#${issue.number}: board status not set to ${s} (${e.message})`));
-	result.started = await Promise.all(
+	const started = await Promise.all(
 		picks.map(async (issue) => {
-			await setStatus(issue, "In Progress");
 			// A parallel-safe job may get a neighbour later, so it is told about the shared database from the start.
-			const job = await crew.start(issueTask(issue, parallelSafe(issue) && max > 1), repo, { issue: issue.number, worktree: true });
-			if (job.status === "cancelled") await setStatus(issue, "Todo");
+			const claimed = await claimIssue(crew, store, github, repo, issue, parallelSafe(issue) && max > 1, warnings);
+			if (!claimed) {
+				warnings.push(`#${issue.number} got a job from another start`);
+				return undefined;
+			}
+			await setStatus(issue, "In Progress");
+			const job = await claimed.job;
+			await giveBack(github, repo, issue, job, setStatus, warnings);
 			return job;
 		}),
 	);
+	result.started = started.filter((j): j is Job => !!j);
 	return result;
 }

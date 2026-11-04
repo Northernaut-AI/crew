@@ -63,6 +63,7 @@ scripts/setup.sh    hooks and tests
 | `panelArgs` | Parses `crew panel` flags. |
 | `approveArgs` | Parses `crew approve` flags. A missing `--base` value is an error. |
 | `resumeArgs` | Parses `crew resume` flags. A bad `--cost-cap` is an error. |
+| `boardIssueArg` | Reads `--issue <n>` for `crew board`. |
 | `positional` | Returns the arguments that are not flags or flag values. |
 | `need` | Throws if the job id is missing. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
@@ -95,6 +96,7 @@ Helpers of the dispatcher.
 
 | Name | Purpose |
 | --- | --- |
+| `releaseIssue` | A cancelled job takes back the assignment crew made. If that fails, the job stays cancelled and its note says so. |
 | `lastOutput` | The last finished output of a role, without its issue blocks. |
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
@@ -235,6 +237,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `gh` | Runs the GitHub CLI. |
 | `GhBoard` | `issues` reads open issues and blockers. `setStatus` moves the project card. |
 | `runBoard` | One pass, with the lock. |
+| `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. |
 | `boardPass` | The work of one pass. |
 
 ## src/issues.ts
@@ -444,6 +447,7 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `nextHint` | The next-step sentence. |
 | `isWaiting` | True when the job's `next` says that a person must act. |
 | `groupJobs` | Sorts the job list into Waiting for you, Running and Finished. |
+| `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
 | `boardColumns`, `jobIssue` | The Board's three columns, and the issue a job works on. |
 | `ciChip`, `httpsUrl` | CI state in words, and a link only if it is https. |
 | `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |

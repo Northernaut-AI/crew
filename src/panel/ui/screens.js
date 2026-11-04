@@ -237,7 +237,8 @@ function issueCard(i) {
 		${i.labels.length ? `<div class="row">${i.labels.map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</div>` : ""}
 		${i.assignees.length ? `<div class="meta">Assigned to ${esc(i.assignees.join(", "))}</div>` : ""}
 		${blocked ? `<div class="meta bad-text">${esc(blocked)}</div>` : ""}
-		${i.job ? `<div class="meta">Job <a class="mono" href="${esc(routeFor({ tab: "jobs", jobId: i.job.id }))}">${esc(i.job.id)}</a> is done, with no open PR.</div>` : ""}</div>`;
+		${i.job ? `<div class="meta">Job <a class="mono" href="${esc(routeFor({ tab: "jobs", jobId: i.job.id }))}">${esc(i.job.id)}</a> is done, with no open PR.</div>` : ""}
+		${i.job || blocked ? "" : `<div class="row"><button class="btn primary" data-start-issue="${i.number}">Start job</button></div>`}</div>`;
 }
 
 const boardJobCard = (j) => `<a class="card tone-${statusChip(j.status).tone}" href="${esc(routeFor({ tab: "jobs", jobId: j.id }))}">
@@ -261,6 +262,20 @@ function issueSheet(i) {
 		<div class="row"><button class="btn" data-close>Close</button>${httpsUrl(i.url) ? safeLink(i.url, "Open on GitHub") : ""}</div>`);
 }
 
+function startIssueSheet(i) {
+	const active = state.boardActive ?? 0;
+	const safe = i.labels.includes("parallel-safe") && !i.labels.includes("risk:tier2");
+	const warn = [
+		...(!safe ? ["This issue is not labelled parallel-safe, so a board pass would run it alone."] : []),
+		...(active ? [`${active} other job${active === 1 ? " is" : "s are"} active in this folder.`] : []),
+		...(i.assignees.length ? [`Already assigned to ${i.assignees.join(", ")}.`] : []),
+	];
+	sheet(`<h2 id="sheet-title">Start a job for #${i.number}?</h2><p>${esc(i.title)}</p>
+		<p>Crew works in its own worktree and assigns the issue to you. It stops for you to approve the plan and the push.</p>
+		${warn.map((w) => `<p class="bad-text">${esc(w)}</p>`).join("")}
+		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
+}
+
 async function boardScreen() {
 	const repo = state.boardRepo ?? "";
 	const fresh = state.boardFresh;
@@ -271,6 +286,7 @@ async function boardScreen() {
 	const gh = b.github;
 	state.boardData = gh && !gh.error ? gh : null;
 	const cols = state.boardData ? boardColumns(b.jobs, gh.issues, gh.prs) : null;
+	state.boardActive = cols?.progress.length ?? 0;
 	const main = !repo ? `<p class="empty">Choose a folder to see its issues and pull requests.</p>`
 		: gh?.error ? `<div class="empty"><p class="bad-text" role="alert">${esc(gh.error)}</p><p class="muted">If gh is not logged in, run <code>gh auth login</code> on this machine.</p></div>`
 		: `<p class="meta">${safeLink(gh.url, gh.slug)}</p><div class="kanban">
@@ -359,4 +375,4 @@ async function systemScreen() {
 
 const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen };
 
-export { browseFolders, closePicker, confirm, issueSheet, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder };
+export { browseFolders, closePicker, confirm, issueSheet, startIssueSheet, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder };

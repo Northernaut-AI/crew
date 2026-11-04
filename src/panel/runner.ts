@@ -15,7 +15,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
 const ACTIONS = ["run", "approve", "reject", "resume", "log", "board", "improve", "issues"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "costCap"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "costCap", "issueNumber"];
 
 export interface ActionRequest {
 	action: string;
@@ -41,6 +41,8 @@ export interface ActionRequest {
 	fileIssues?: boolean;
 	/** run with ci: the GitHub issue (owner/repo#N) to work on, in place of a task. */
 	issue?: string;
+	/** board: start a job for this one issue. */
+	issueNumber?: number;
 	/** run: this job's budget. resume: a higher cost cap for an over-budget job. */
 	costCap?: number;
 }
@@ -104,6 +106,11 @@ export function buildCommand(r: ActionRequest): Command {
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
 	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
+	if (r.issueNumber !== undefined) {
+		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
+		if (typeof r.issueNumber !== "number" || !Number.isInteger(r.issueNumber) || r.issueNumber < 1) throw new Error("issueNumber must be a whole number above 0");
+		if (r.dryRun) throw new Error("issueNumber starts one job, so a dry run does not apply");
+	}
 	const cmd = (args: string[], id?: string, cwd?: string): Command => ({ args, env, profile, jobId: id, cwd });
 	switch (r.action) {
 		case "run": {
@@ -147,6 +154,7 @@ export function buildCommand(r: ActionRequest): Command {
 		}
 		default: {
 			const repo = repoPath(r.repo);
+			if (r.issueNumber !== undefined) return cmd(["board", "--repo", repo, "--issue", String(r.issueNumber)]);
 			const max = r.max === undefined ? 2 : r.max;
 			if (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > 4) throw new Error("max must be 1-4");
 			return cmd(["board", "--repo", repo, "--max", String(max), ...(r.dryRun ? ["--dry-run"] : [])]);
@@ -157,7 +165,7 @@ export function buildCommand(r: ActionRequest): Command {
 const defaultCli = () => fileURLToPath(new URL("../cli.ts", import.meta.url));
 
 /** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other). */
-const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo">) => r.jobId ?? (r.action === "board" ? "board" : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
+const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber">) => r.jobId ?? (r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : "board") : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
 
 /** Starts crew CLI runs as detached processes and keeps a record and a log file for each. */
 export class PanelRunner {
@@ -223,7 +231,7 @@ export class PanelRunner {
 		const c = buildCommand(req);
 		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
 		const readOnly = req.action === "log" || (req.action === "board" && req.dryRun);
-		const started = req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : {};
+		const started = req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : {};
 		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
 		if (!readOnly && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
 		// A `run` or `board` record has no job id, so busy() cannot see that it is driving this job.
