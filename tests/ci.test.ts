@@ -346,13 +346,20 @@ describe("crew run --ci: the flow", () => {
 
 	test("safeMarkdown: a mention stays broken whatever the text around it does", () => {
 		const live = /(^|[^A-Za-z0-9])@[A-Za-z0-9]/;
-		for (const t of ["`x @octocat`", "``@octocat", "_@octocat_", "*@octocat*", "@org/team", "see /@octocat", "[a](https://x.io)@octocat", "<https://x.io>@octocat", "(@octocat)"]) {
+		for (const t of ["`x @octocat`", "``@octocat", "_@octocat_", "*@octocat*", "@org/team", "see /@octocat", "[a](https://x.io)@octocat", "<https://x.io>@octocat", "(@octocat)", "`https://x.io/`@octocat", "`https://x.io/`/@octocat", "| https://x.io/|@octocat |", "\"https://x.io/\"@octocat", "'https://x.io/'@octocat"]) {
 			assert.doesNotMatch(safeMarkdown(t, 1000), live, t);
 		}
 	});
 
-	test("redact: NAME_KEY=value in any case", () => {
-		assert.equal(redact("api_key=abc and Token=xyz"), "api_key=*** and Token=***");
+	test("safeMarkdown: an entity spelling of @ is no way around that", () => {
+		for (const t of ["&#64;octocat", "&#064;octocat", "&#x40;octocat", "&#X40;octocat", "&commat;octocat", "`https://x.io/`&#64;octocat"]) {
+			assert.ok(safeMarkdown(t, 1000).endsWith("@\u200boctocat"), t);
+		}
+	});
+
+	test("redact: secret names in any case, ordinary code untouched", () => {
+		assert.equal(redact("api_key=abc and Token=xyz --api-key=q PASSWORD=p MY_KEY=k"), "api_key=*** and Token=*** --api-key=*** PASSWORD=*** MY_KEY=***");
+		for (const code of ["monkey=5", "key===x", "token==x", "--sort-key=name", "primary_key=id", "max_tokens=5"]) assert.equal(redact(code), code);
 	});
 
 	test("CiGitActions.push refuses an unsafe branch, as GitActions does", async () => {
@@ -961,6 +968,10 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 
 describe("CI flags", () => {
 	const task = "#7 Totals are wrong\n\nbody";
+
+	test("--no-issues is refused with --ci, not ignored", () => {
+		assert.throws(() => parseCiArgs(["--ci", "t", "--no-issues"]), /--no-issues is for local jobs/);
+	});
 
 	test("parseCiArgs reads the flags; flags not given stay out", () => {
 		const a = parseCiArgs(["--ci", "x", "--confirm-pr", "--run-hooks", "--file-issues"], "/cwd");

@@ -63,6 +63,7 @@ export function parseCostCap(text: string | undefined): number | undefined {
 /** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]` */
 export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const valueOf = (opt: string) => optionValue(args, opt);
+	if (args.includes("--no-issues")) throw new Error("--no-issues is for local jobs; a CI job files issues only with --file-issues");
 	const issue = valueOf("--issue");
 	const taskFile = valueOf("--task-file");
 	const result = valueOf("--result");

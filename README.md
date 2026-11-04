@@ -170,7 +170,8 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
   `gh pr create --draft` against the branch that was checked out. The PR body has an `## Evidence pack` section
   reserved for later.
 - Exit code: 0 draft PR opened, 2 `needs_human` or `proposal`, 3 `over_budget`, 1 failed. `--result` writes
-  `{status, prUrl?, branch?, proposal?, reason?, costUsd, tests: {before, after}, steps}` (tokens redacted).
+  `{status, prUrl?, branch?, proposal?, reason?, costUsd, costCap?, tests: {before, after}, steps}` (tokens redacted).
+  `costUsd` can pass `costCap` when the last review crosses it: the run still pushes and exits 0.
 - Pi steps get `CREW_ALLOWED_COMMANDS`: a JSON array of the product's own commands (`product-pack.yml`
   `commands.*` that are not templates like `<npm ci>` or `... {ticket}`, plus the test command), read at the start.
   The permission gate (northernaut-pi) allows those, alone or with plain extra arguments, without a human or Jev.
@@ -216,7 +217,7 @@ The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay 
   branch is `crew/<job>`, both commits are 40-hex, `base` and `baseSha` are this checkout's branch and HEAD,
   `git bundle verify` passes, the bundle holds only that branch at `headSha`, and `headSha` descends from `baseSha`.
   Then plain `git push origin <headSha>:refs/heads/<branch>` and `gh pr create --draft --base <base>`.
-  `--result` is read and rewritten: `pr_opened` + `prUrl`, keeping `costUsd`, `tests` and `steps` from the agent
+  `--result` is read and rewritten: `pr_opened` + `prUrl`, keeping `costUsd`, `costCap`, `tests` and `steps` from the agent
   job. Exit 0, or 1 with a `failed` result and a redacted reason.
 - Hand-off needs the default `branchPrefix` (`crew/`) and a job that ran start to finish in one process
   (the base branch name is not saved, so a resumed job fails rather than guess the PR base).
@@ -235,7 +236,8 @@ gate blocks that in crew steps. It writes a `crew-issues` block in its output, a
   looks for an issue, open or closed, with the same title; files in origin's repo with the label `bug` or `enhancement`. The job summary
   lists the numbers. At most 10 go in one pass, because this text is model output and can come from an outside report.
 - **Limits:** the secret and email removal is patterns only, and only an exact title counts as a duplicate. A filing
-  failure never fails a pushed job: the note says what failed, and asking again retries what is left.
+  failure never fails a pushed job: the note says what failed, and asking again retries what is left. A zero-width
+  space follows each `@` in model text, also in code such as `@types/node`, so text copied from a PR or issue can break.
 
 ## Tweak per project
 

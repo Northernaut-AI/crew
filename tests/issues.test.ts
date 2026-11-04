@@ -353,7 +353,6 @@ describe("crew files what its steps report", () => {
 	});
 });
 
-// Windows cannot run the fake gh script and would find the real gh.exe: real issues, with a real login.
 test("a mention in where or the text stays broken in the filed body, also inside a code span", () => {
 	const [f] = parseFindings(block([{ kind: "bug", title: "Some title", where: "@octocat:1", impact: "`x @octocat`", fix: "_@octocat_" }])).findings;
 	assert.doesNotMatch(issueBody(f, "j1"), /(^|[^A-Za-z0-9])@[A-Za-z0-9]/);
@@ -374,6 +373,7 @@ test("a filing error keeps gh's reason, not the command with the model's title",
 	assert.doesNotMatch(note!, /Injected/);
 });
 
+// Windows cannot run the fake gh script and would find the real gh.exe: real issues, with a real login.
 describe("GitHub issue actions", { skip: process.platform === "win32" ? "the fake gh is a shell script; Windows would run the real gh" : false }, () => {
 	const withGh = async (script: string, fn: (calls: string, dir: string) => Promise<void>) => {
 		const dir = mkdtempSync(join(home, "gh-"));

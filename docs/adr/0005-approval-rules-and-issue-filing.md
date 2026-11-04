@@ -26,7 +26,7 @@ These are changes to the approval rules, so CONTRIBUTING asks for an ADR.
 - Do nothing: jobs stay stuck, and findings stay lost.
 
 ## Consequences
-A CI run can now spend past its cap in one case: the last review crosses it and the push still happens. The push itself costs nothing, and the PR shows the cost. The run ends `pr_opened` or `ready` with exit 0, and `costCap` is in the result. A runner that bills or alerts from the result must compare `costUsd` with `costCap`. The contract with fix-runner needs Furkan's sign-off before this merges.
+A CI run can now spend past its cap in one case: the last review crosses it and the push still happens. The push itself costs nothing, and the PR shows the cost. The run ends `pr_opened` or `ready` with exit 0, and `costCap` is in the result. A runner that bills or alerts from the result must compare `costUsd` with `costCap`. Decided: Furkan accepted this contract on #33. fix-runner reads only `.status` from `result.json`, so the extra field is safe there.
 
 `--run-hooks` runs repo code that a step can edit, outside the permission gate. Removing variables is defence in depth, not a boundary: a hook can still use a `gh` login and the checkout's git credentials. This is the same exposure as the test command, which is also agent-editable code run with `scrubbedEnv`. This is why it is off by default. The sandbox does not change this: `--run-hooks` needs `--ci`, and the sandbox is for local jobs only.
 
