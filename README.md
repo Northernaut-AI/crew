@@ -256,16 +256,18 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
 - **Phone setup:** run `crew panel --host <your Tailscale IP>`, open the printed link once on the phone
   (the token is in the `#` part of the link and is not sent to the server). It is kept on the phone.
   The token file is `~/.crew/panel/token` (mode 0600); delete it to make a new one.
-- **Safe by default:** it listens on `127.0.0.1`. `--host` shows a warning: the panel speaks plain http,
-  so use a private network such as Tailscale, not the open internet. Every API call needs the token;
-  changes (POST) also need the same origin.
+- **Safe by default:** it listens on `127.0.0.1`. The panel speaks plain http, so `--host` takes a Tailscale address
+  with no other flag, and any other address needs `--insecure-http`. It refuses `0.0.0.0` and `::`. Every API call
+  needs the token; changes (POST) also need the same origin.
 - **New job:** the form has CI mode, a GitHub issue in place of the text, **Ask me before the PR**, **Run repo hooks**,
-  **File issues automatically**, **Cost cap** and **Skip permissions**. Each one is the CLI flag of the same name. **File issues automatically** is on
+  **File issues automatically**, **Cost cap**, and **Skip permissions** with `--allow-plain`. Each one is the CLI flag of the same name. **File issues automatically** is on
   for a local job and off in CI mode, and it sends `--no-issues` or `--file-issues` to match.
   With the gate off or hooks on, agents and hooks can use your full GitHub login. With `--host`, anyone on that
   network who has the panel token can start such a job.
-- **crew vs crew-plain:** the switch at the top sets `CREW_PI` for the action: `crew` = `northernaut-pi`
-  (permission gate on), `crew-plain` = `pi` (**no gate**, marked in red).
+- **crew vs crew-plain:** each job keeps the profile it started with. `crew` uses your `CREW_PI`, or `northernaut-pi`
+  (permission gate on). `crew-plain` uses `pi` (**no gate**, marked in red). It is off unless you pass `--allow-plain`,
+  which works only on this machine, and never for the board or a GitHub issue. `CREW_ENGINE=durable` does not read
+  `CREW_PI`, so `crew-plain` does not turn off its gate.
 - **It runs the CLI:** every button starts `node src/cli.ts <command>` as its own process (no shell, fixed
   list of commands, checked job ids). Jobs keep running if the panel stops. Output is saved in
   `~/.crew/panel/runs/` with secrets hidden.
@@ -285,15 +287,15 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
   because a resume would plan on whatever branch is checked out.
 - **PR into another branch:** a job branch always starts from `main`, so a PR into another branch can also
   show commits crew did not review, or conflicts. The panel warns you before it starts.
-- **New job options:** the New job dialog has two boxes, both off by default (the second starts on if the
-  header switch is `crew-plain`).
-  - **Run in CI mode** starts `crew run --ci`: no plan or push approval. It switches branch in your own
+- **New job options:**
+  - **Run in CI mode** starts `crew run --ci`: no plan approval, and a push approval only with **Ask me before the
+    PR**, which is on by default. It switches branch in your own
     checkout (no uncommitted changes allowed), pushes with plain `git push` (**Sphinx does not ask**) and opens a
     draft PR. It does not add `--handoff` or `--result`.
-  - **Skip permissions (no gate)** uses the `crew-plain` profile for this run only. Without CI mode it
-    covers only the planner; Approve and Resume later use the header switch. With CI mode it covers every step.
+  - **Skip permissions (no gate)** starts the job on the `crew-plain` profile. The job keeps it, so it covers every
+    step. The box shows only with `--allow-plain`.
   Under each box, the dialog says what happens when the box is off and when it is on. The dialog shows a red
-  warning when either box is on.
+  warning when CI mode, hooks or Skip permissions is on.
 - **Who can push:** anyone with the panel token can start a push and also see the Sphinx link. Keep the token private.
 - **Not yet:** a lock per job (the panel refuses a second action on the same job it started, but a CLI
   run at the same moment is not detected) and live output of a running step (the panel shows a step when it ends).

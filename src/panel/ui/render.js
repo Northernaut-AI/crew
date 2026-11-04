@@ -124,7 +124,7 @@ export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssue
 	if (ci && runHooks) parts.push("Repo hooks run on crew's commits, outside the permission gate, and a step can edit a hook. Token variables are removed, but your keyring login still works on this machine.");
 	if (skipPermissions) parts.push("Skip permissions: agents run with no permission gate (plain Pi).");
 	const filing = noIssues ? " Crew files no issues on push: use File issues on the job page." : fileIssues ? " After the push, crew files what its steps found, with your login. This is model text." : "";
-	if (!parts.length) return { text: `It plans first, then waits for your approval. Approve and Resume use the profile switch in the header.${filing}`, danger: false };
+	if (!parts.length) return { text: `It plans first, then waits for your approval. ${filing.trim()}`, danger: false };
 	return { text: `${parts.join(" ")}${filing}`, danger: true };
 }
 
@@ -281,7 +281,9 @@ export function markdownToHtml(md, chapter = CHAPTERS[0].slug) {
 			// A code block between steps ends the list, so the next part keeps its number.
 			html.push(list[1] ? `<ol start="${esc(list[1])}">${items}</ol>` : `<ul>${items}</ul>`);
 		} else {
-			html.push(`<p>${inline(take((l) => l.trim() && !/^(#{1,4} |```|> |\||[-*] |\d+\. )/.test(l)).join(" "))}</p>`);
+			// This line first: a line that looks like the start of a block, but is not one, must still move on.
+			const first = lines[i++];
+			html.push(`<p>${inline([first, ...take((l) => l.trim() && !/^(#{1,4} |```|> |\||[-*] |\d+\. )/.test(l))].join(" "))}</p>`);
 		}
 	}
 	return html.join("\n");

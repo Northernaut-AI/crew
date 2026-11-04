@@ -1,18 +1,24 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { redact } from "../ci-pr-body.ts";
 import { boardState, getJob, listImprove, listJobs, listWorktrees, prBases, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
+import { hostProblem, isWildcard } from "./host.ts";
 import { listPiSessions, listSkills, piBranches } from "./pi.ts";
-import { JOB_ID, PanelRunner, redact } from "./runner.ts";
+import { JOB_ID, PanelRunner } from "./runner.ts";
 
 export interface PanelOptions {
 	home: string;
 	port?: number;
 	host?: string;
+	/** `--allow-plain`: jobs may run on plain Pi. Only on this machine. */
+	allowPlain?: boolean;
+	/** `--insecure-http`: accept a --host where the token travels as clear text. */
+	insecureHttp?: boolean;
 	piDir?: string;
 	/** northernaut-pi checkout (skills, improve branches). */
 	piRepo?: string;
@@ -66,6 +72,8 @@ const SECURITY_HEADERS = {
 	"x-content-type-options": "nosniff",
 	"referrer-policy": "no-referrer",
 	"cache-control": "no-store",
+	// Inline styles only: the page sets a few widths in its markup. The token is in localStorage, so no script from elsewhere and no framing.
+	"content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'",
 };
 
 function sendJson(res: ServerResponse, status: number, body: unknown) {
@@ -88,12 +96,15 @@ async function readBody(req: IncomingMessage, max = 16_384): Promise<string> {
 export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const home = o.home;
 	const host = o.host ?? "127.0.0.1";
+	const problem = hostProblem(host, o);
+	if (problem) throw new Error(problem);
+	const allowPlain = o.allowPlain ?? false;
 	const token = loadToken(home);
 	const uiDir = resolve(o.uiDir ?? fileURLToPath(new URL("./ui/", import.meta.url)));
 	const piDir = o.piDir ?? defaultPiDir();
 	const piRepo = o.piRepo ?? process.env.CREW_PI_REPO ?? join(process.env.HOME ?? process.env.USERPROFILE ?? homedir(), "dev", "northernaut-pi");
 	const exec = o.exec ?? realExec;
-	const runner = new PanelRunner(home, { cli: o.cli });
+	const runner = new PanelRunner(home, { cli: o.cli, allowPlain, piRepo });
 	const health = new HealthCache({ home, piDir, exec });
 
 	// Server-Sent Events: one debounced "change" event per watched folder.
@@ -103,7 +114,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const folders: [string, string][] = [["jobs", join(home, "jobs")], ["improve", join(home, "improve")], ["runs", join(home, "panel", "runs")]];
 	for (const [kind, dir] of folders) {
 		mkdirSync(dir, { recursive: true });
-		const w = watch(dir, () => {
+		// The real name: on Windows, a short (8.3) name in the path makes fs.watch abort the whole process.
+		const w = watch(realpathSync.native(dir), () => {
 			if (timers.has(kind)) return;
 			timers.set(kind, setTimeout(() => {
 				timers.delete(kind);
@@ -136,6 +148,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			// Header only: a token in the URL ends up in logs and history.
 			if (!sameToken(given, token)) return sendJson(res, 401, { error: "token required" });
 			const origin = req.headers.origin;
+			if (origin && !URL.canParse(origin)) return sendJson(res, 403, { error: "cross-origin request refused" });
 			if (origin && new URL(origin).host !== req.headers.host) return sendJson(res, 403, { error: "cross-origin request refused" });
 		} else if (req.method === "GET") {
 			// EventSource cannot set headers, so the event stream (only) also accepts ?token=.
@@ -171,7 +184,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				return;
 			case "/api/config": {
 				const repos = [...new Set(listJobs(home).map((j) => j.baseRepo ?? j.repo))];
-				return sendJson(res, 200, { host, profiles: [{ id: "crew", note: "permission gate on" }, { id: "crew-plain", note: "no gate" }], repos });
+				return sendJson(res, 200, { host, allowPlain, profiles: [{ id: "crew", note: "permission gate on" }, ...(allowPlain ? [{ id: "crew-plain", note: "no gate" }] : [])], repos });
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");
@@ -256,11 +269,18 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		server.listen(o.port ?? 4317, host, ok);
 	});
 	const addr = server.address();
+	// A name can still resolve to a wildcard: `hostProblem` only sees the name.
+	if (typeof addr === "object" && addr && isWildcard(addr.address)) {
+		server.close();
+		for (const w of watchers) w.close();
+		clearInterval(heartbeat);
+		throw new Error(`--host ${host} listens on every network. Name one address.`);
+	}
 	const port = typeof addr === "object" && addr ? addr.port : (o.port ?? 4317);
 	return {
 		server,
 		token,
-		url: `http://${host}:${port}`,
+		url: `http://${host.includes(":") && !host.startsWith("[") ? `[${host}]` : host}:${port}`,
 		close: () =>
 			new Promise<void>((ok) => {
 				clearInterval(heartbeat);

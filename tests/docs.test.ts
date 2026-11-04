@@ -64,7 +64,7 @@ describe("handbook", () => {
 	});
 
 	test("how-it-works has every job status", () => {
-		const block = /export type JobStatus =([\s\S]*?)\n\n/.exec(read("src/types.ts"))![1];
+		const block = /export type JobStatus =([\s\S]*?)\r?\n\r?\n/.exec(read("src/types.ts"))![1];
 		const statuses = [...block.matchAll(/\| "(\w+)"/g)].map((m) => `\`${m[1]}\``);
 		assert.ok(statuses.length >= 14);
 		assert.deepEqual(missing(statuses, chapter("how-it-works")), []);

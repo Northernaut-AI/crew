@@ -70,7 +70,10 @@ describe("panel server", () => {
 		let asked: string[] = [];
 		const { base, auth, home } = await boot({
 			exec: async (_cmd, args) => {
-				asked = args;
+				if (args.includes("config")) {
+					asked = args;
+					return { code: 0, out: "https://x.io/o/r\n" };
+				}
 				return { code: 0, out: "a\trefs/heads/main\nb\trefs/heads/crew/x\nc\trefs/heads/develop\n" };
 			},
 		});
@@ -85,7 +88,7 @@ describe("panel server", () => {
 	});
 
 	test("branches route: a git failure is a 502 with the reason, secrets hidden", async () => {
-		const { base, auth } = await boot({ exec: async () => ({ code: 128, out: "fatal: bad GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz012345" }) });
+		const { base, auth } = await boot({ exec: async (_cmd, args) => (args.includes("config") ? { code: 0, out: "https://x.io/o/r" } : { code: 128, out: "fatal: bad GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz012345" }) });
 		const r = await fetch(`${base}/api/jobs/${ID}/branches`, { headers: auth });
 		assert.equal(r.status, 502);
 		const { error } = (await r.json()) as { error: string };

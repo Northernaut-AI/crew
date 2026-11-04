@@ -3,9 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { buildCommand, JOB_ID, PanelRunner, redact } from "../src/panel/runner.ts";
+import { redact } from "../src/ci-pr-body.ts";
+import { buildCommand, JOB_ID, PanelRunner } from "../src/panel/runner.ts";
 
 const ID = "j202611021906ab12";
+// The owner's CREW_PI is kept on purpose, so these checks must not see the one on this machine.
+delete process.env.CREW_PI;
 const repo = process.platform === "win32" ? "C:\\work\\app" : "/work/app";
 
 async function waitFor(fn: () => boolean, ms = 5000) {
@@ -92,19 +95,19 @@ describe("panel runner: process", () => {
 			if (cmd === "resume") setTimeout(() => process.exit(0), 600); else process.exit(cmd === "log" ? 3 : 0);
 		`);
 		mkdirSync(join(home, "jobs"), { recursive: true });
-		return { home, runner: new PanelRunner(home, { cli }) };
+		return { home, runner: new PanelRunner(home, { cli, allowPlain: true }) };
 	}
 
 	test("runs the CLI detached, saves output and exit code, redacts secrets", async () => {
 		const { home, runner } = setup();
-		const rec = runner.start({ action: "approve", profile: "crew-plain", jobId: ID });
+		const rec = runner.start({ action: "approve", profile: "crew", jobId: ID });
 		assert.ok(existsSync(join(home, "panel", "runs", `${rec.id}.json`)));
 		await waitFor(() => runner.get(rec.id)?.exitCode === 0);
 		const log = runner.readLog(rec.id);
-		assert.match(log, /cmd=approve pi=pi home=set/);
+		assert.match(log, /cmd=approve pi=northernaut-pi home=set/);
 		assert.doesNotMatch(log, /sk-abcdef/);
 		assert.doesNotMatch(log, /ghp_abcdef/);
-		assert.match(log, /\[redacted\]/);
+		assert.match(log, /\*\*\*/);
 		assert.ok(runner.get(rec.id)?.endedAt);
 		assert.equal(JSON.parse(readFileSync(join(home, "panel", "runs", `${rec.id}.json`), "utf8")).exitCode, 0);
 	});
@@ -154,8 +157,8 @@ describe("panel runner: process", () => {
 	});
 
 	test("redact hides tokens, keys and bearer values", () => {
-		assert.equal(redact("Authorization: Bearer abc.def-123"), "Authorization: Bearer [redacted]");
-		assert.equal(redact("OPENAI_API_KEY=abc123"), "OPENAI_API_KEY=[redacted]");
+		assert.equal(redact("Authorization: Bearer abc.def-123"), "Authorization: Bearer ***");
+		assert.equal(redact("OPENAI_API_KEY=abc123"), "OPENAI_API_KEY=***");
 		assert.equal(redact("plain text"), "plain text");
 	});
 

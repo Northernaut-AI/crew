@@ -1,17 +1,21 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SAFE_BRANCH } from "../actions.ts";
 import { ISSUE_REF } from "../ci.ts";
+import { redact } from "../ci-pr-body.ts";
 import { MAX_COST_CAP_USD } from "../config.ts";
-import { alive, getJob, type Profile, type RunRecord } from "./data.ts";
+import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
 const RUN_ID = /^r[a-z0-9]{12,24}$/;
 const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
 const ACTIONS = ["run", "approve", "reject", "resume", "log", "board", "improve", "issues"];
+/** These start no agent, so a job's profile does not matter to them. */
+const NO_AGENT = ["reject", "log", "issues"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "costCap"];
 
 export interface ActionRequest {
 	action: string;
@@ -71,7 +75,8 @@ function baseBranch(v: unknown): string {
 
 function repoPath(v: unknown): string {
 	const p = text(v, "repo", 500);
-	if (!isAbsolute(p) || p.split(/[\\/]/).includes("..")) throw new Error("repo must be an absolute path without ..");
+	// A UNC path would make the machine reach out to another host.
+	if (!isAbsolute(p) || /^[\\/]{2}/.test(p) || p.split(/[\\/]/).includes("..")) throw new Error("repo must be an absolute local path without ..");
 	return p;
 }
 
@@ -88,11 +93,15 @@ function costCapArgs(v: unknown): string[] {
 
 /** Turns a request into the exact argv for the CLI. Throws on anything outside the allowlist. */
 export function buildCommand(r: ActionRequest): Command {
+	const unknown = Object.keys(r).filter((k) => !FIELDS.includes(k));
+	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	if (r.profile !== "crew" && r.profile !== "crew-plain") throw new Error("profile must be crew or crew-plain");
 	if (!ACTIONS.includes(r.action)) throw new Error(`action not allowed: ${r.action}`);
 	const profile: Profile = r.profile;
 	// crew = northernaut-pi (with the permission gate); crew-plain = plain pi (no gate).
-	const env = { CREW_PI: profile === "crew-plain" ? "pi" : "northernaut-pi" };
+	if (profile === "crew-plain" && r.action === "board") throw new Error("the board reads issues that other people write, so it needs the permission gate");
+	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
+	const env = { CREW_PI: profile === "crew-plain" ? piCommand("pi") : (process.env.CREW_PI ?? piCommand("northernaut-pi")) };
 	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	const cmd = (args: string[], id?: string, cwd?: string): Command => ({ args, env, profile, jobId: id, cwd });
@@ -104,9 +113,10 @@ export function buildCommand(r: ActionRequest): Command {
 			if (fileIssues && !ci) throw new Error("fileIssues needs ci");
 			if (noIssues && ci) throw new Error("noIssues is for local jobs; a CI job files only with fileIssues");
 			if (r.issue !== undefined && (!ci || r.task !== undefined)) throw new Error("issue needs ci and no task");
-			if (r.issue !== undefined && !ISSUE_REF.test(text(r.issue, "issue", 200))) throw new Error("issue must look like owner/repo#123");
+			const issue = r.issue === undefined ? undefined : text(r.issue, "issue", 200);
+			if (issue !== undefined && !ISSUE_REF.test(issue)) throw new Error("issue must look like owner/repo#123");
 			const repo = repoPath(r.repo);
-			const source = r.issue !== undefined ? ["--issue", r.issue] : [text(r.task, "task", 4000)];
+			const source = issue !== undefined ? ["--issue", issue] : [text(r.task, "task", 4000)];
 			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...costCapArgs(r.costCap)], undefined, undefined);
 		}
 		case "issues": {
@@ -144,26 +154,25 @@ export function buildCommand(r: ActionRequest): Command {
 	}
 }
 
-/** Removes things that look like secrets from text shown on screen. */
-export function redact(s: string): string {
-	return s
-		.replace(/\b([A-Za-z][A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD))=\S+/g, "$1=[redacted]")
-		.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[redacted]")
-		.replace(/\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[bp])[-_][A-Za-z0-9_-]{16,}/g, "[redacted]");
-}
-
 const defaultCli = () => fileURLToPath(new URL("../cli.ts", import.meta.url));
+
+/** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other). */
+const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo">) => r.jobId ?? (r.action === "board" ? "board" : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
 
 /** Starts crew CLI runs as detached processes and keeps a record and a log file for each. */
 export class PanelRunner {
 	readonly dir: string;
 	private readonly cli: string;
 	private readonly home: string;
+	private readonly allowPlain: boolean;
+	private readonly piRepo?: string;
 
-	constructor(home: string, opts: { cli?: string } = {}) {
+	constructor(home: string, opts: { cli?: string; allowPlain?: boolean; piRepo?: string } = {}) {
 		this.dir = join(home, "panel", "runs");
 		this.home = home;
 		this.cli = opts.cli ?? defaultCli();
+		this.allowPlain = opts.allowPlain ?? false;
+		this.piRepo = opts.piRepo;
 		mkdirSync(this.dir, { recursive: true });
 	}
 
@@ -189,7 +198,7 @@ export class PanelRunner {
 	private busy(key: string): boolean {
 		let found = false;
 		for (const f of this.records()) {
-			if (f.endedAt || (f.jobId ?? (f.action === "board" ? "board" : undefined)) !== key) continue;
+			if (f.endedAt || busyKey(f) !== key) continue;
 			if (alive(f.pid)) found = true;
 			else this.save({ ...f, endedAt: new Date().toISOString(), exitCode: f.exitCode ?? null });
 		}
@@ -200,15 +209,27 @@ export class PanelRunner {
 		return readdirSafe(this.dir).filter((f) => f.endsWith(".json")).map((f) => this.get(f.slice(0, -5))).filter((r): r is RunRecord => !!r);
 	}
 
-	start(req: ActionRequest): RunRecord {
+	/** A job keeps the profile it started with, so a request can neither change it nor drop the gate later. An unknown job counts as gated. */
+	private profileFor(req: ActionRequest): Profile {
+		const pinned = typeof req.jobId === "string" && JOB_ID.test(req.jobId) ? (getJob(this.home, req.jobId)?.profile ?? "crew") : undefined;
+		if (pinned && req.profile !== undefined && req.profile !== pinned) throw new Error(`this job's profile is ${pinned}, and an action cannot change it`);
+		const profile = pinned ?? req.profile ?? "crew";
+		if (profile === "crew-plain" && !this.allowPlain && !NO_AGENT.includes(req.action)) throw new Error("crew-plain is off: start the panel with --allow-plain, on this machine only");
+		return profile as Profile;
+	}
+
+	start(raw: ActionRequest): RunRecord {
+		const req = { ...raw, profile: this.profileFor(raw) };
 		const c = buildCommand(req);
+		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
 		const readOnly = req.action === "log" || (req.action === "board" && req.dryRun);
-		const key = c.jobId ?? (req.action === "board" ? "board" : undefined);
+		const started = req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : {};
+		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
 		if (!readOnly && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
 		// A `run` or `board` record has no job id, so busy() cannot see that it is driving this job.
 		if (!readOnly && c.jobId && getJob(this.home, c.jobId)?.liveRun) throw new Error(`busy: another action is running for ${c.jobId}`);
 		const id = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.padEnd(13, "0");
-		const rec: RunRecord = { id, action: req.action, profile: c.profile, argv: c.args, jobId: c.jobId, startedAt: new Date().toISOString() };
+		const rec: RunRecord = { id, action: req.action, profile: c.profile, argv: c.args, jobId: c.jobId, ...started, startedAt: new Date().toISOString() };
 		const fd = openSync(this.logFile(id), "a", 0o600);
 		try {
 			const child = spawn(process.execPath, [this.cli, ...c.args], {

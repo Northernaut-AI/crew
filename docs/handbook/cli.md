@@ -245,7 +245,7 @@ Full guide: [GitHub board](board.md).
 ## crew panel
 
 ```
-crew panel [--port 4317] [--host <ip>]
+crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain]
 ```
 
 Starts the web panel. The process stays open.
@@ -253,7 +253,9 @@ Starts the web panel. The process stays open.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--port <n>` | 4317 | The port, from 1 to 65535. |
-| `--host <ip>` | `127.0.0.1` | The address to listen on. Any other address than `127.0.0.1`, `localhost` or `::1` prints a warning. |
+| `--host <ip>` | `127.0.0.1` | The address to listen on. Crew refuses `0.0.0.0` and `::`. An address other than this machine prints a warning. |
+| `--insecure-http` | off | Accepts a `--host` outside the Tailscale ranges, where the token travels as clear text. |
+| `--allow-plain` | off | Jobs can run with no permission gate. See [Profiles](panel.md#profiles). Crew refuses it with `--host` on another address. |
 
 Full guide: [Control panel](panel.md).
 
@@ -281,3 +283,5 @@ Full guide: [Control panel](panel.md).
 | `--dry-run` | `board` |
 | `--port <n>` | `panel` |
 | `--host <ip>` | `panel` |
+| `--insecure-http` | `panel` |
+| `--allow-plain` | `panel` |

@@ -1,6 +1,6 @@
 # Security
 
-> **Crew steps are not sandboxed.** Steps run on your machine. A test or a script that a worker runs can start programs that write anywhere or use the network. Run crew only on code that you trust. Do not run it unattended on untrusted input. Running steps in a container is a planned, separate phase.
+> **By default, crew steps are not sandboxed.** Steps run on your machine. A local job with the `sandbox` key runs `bash` in a Docker container: see [Configuration](configuration.md). A test or a script that a worker runs can start programs that write anywhere or use the network. Run crew only on code that you trust. Do not run it unattended on untrusted input. Running steps in a container is a planned, separate phase.
 
 ## Guards
 
@@ -27,7 +27,7 @@
 
 ## When the gate is off
 
-> **Warning.** The gate is off in two cases: `CREW_PI` is not set on the CLI (issue #17), or you use the `crew-plain` profile in the panel. The agents then run commands with no check.
+> **Warning.** The gate is off in two cases: `CREW_PI` is not set on the CLI (issue #17), or a job has the `crew-plain` profile in the panel, which needs `--allow-plain`. The agents then run commands with no check.
 
 ## Panel
 
@@ -43,7 +43,11 @@
 | Secrets on screen | Run output goes through `redact`. The System tab shows names and yes or no only. |
 | Path traversal | Static files must stay in the UI folder. Handbook chapters must match one name shape in one folder. |
 
-**What the token allows.** The token holder can start a push and can see the Sphinx link. In CI mode, the token alone is enough to push, because Sphinx does not ask. With `crew-plain`, the agents also run with no gate. With the gate off or hooks on, agents and hooks can use your full GitHub login. Keep the token private. See `docs/adr/0004-control-panel.md`.
+**What the token allows.** The token holder can start a push and can see the Sphinx link. In CI mode, the token alone is enough to push, because Sphinx does not ask. With `--allow-plain`, which works only on this machine, the agents can also run with no gate. With the gate off or hooks on, agents and hooks can use your full GitHub login. Keep the token private. See `docs/adr/0004-control-panel.md`.
+
+**What a step can do with the token.** A step can run `bash` on the computer, so it can read `~/.crew/panel/token` and call the panel, also to approve its own job. Do not run a job on text that you do not trust while the panel runs. On Windows, mode 0600 has no effect on the token file.
+
+**Git and the repo's own config.** The branch list reads only the origin URL from the repo, accepts only https and ssh, and runs `git ls-remote` from a neutral folder. So opening a job page runs nothing from the repo's `.git/config`.
 
 **What needs no token.** The page files and the handbook. They have no job data and no secrets.
 

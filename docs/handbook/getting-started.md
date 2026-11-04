@@ -6,12 +6,12 @@
 | --- | --- | --- | --- |
 | Node.js | 24 (`.node-version`), minimum 22.19 | Runs crew. Node runs the `.ts` files directly. | `node --version` |
 | Git | any recent | Branches, worktrees, pushes | `git --version` |
-| Pi | 1.4 or later | Runs each step | `pi --version` |
+| Pi | 1.5 or later | Runs each step | `pi --version` |
 | northernaut-pi | shared package | Pi with the permission gate, the skills and the prompts | `northernaut-pi --version` |
 | GitHub CLI | any recent | Opens PRs, reads issues | `gh auth status` |
 | `git spush` | a Git alias | Pushes through Sphinx | `git config --get alias.spush` |
 
-Crew has no npm dependencies. You do not need `npm install`.
+Crew has two npm dependencies, for the experimental durable engine. The default engine does not use them, so you do not need `npm install` for normal use.
 
 > This repository does not define the `git spush` alias and does not name the Sphinx tool. Issue #13 tracks this. Without the alias, the push step fails and the job goes to `failed`. Everything before the push works.
 
@@ -45,7 +45,7 @@ gh auth login
 export CREW_PI=northernaut-pi
 ```
 
-The panel sets this variable for you, from the profile switch. See [Profiles](panel.md#profiles).
+The panel keeps this variable for the `crew` profile. If it is not set, the panel uses `northernaut-pi`. See [Profiles](panel.md#profiles).
 
 ## Run your first job
 

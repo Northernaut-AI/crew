@@ -8,7 +8,7 @@
 | **Board** | The GitHub issues of a repo, and `crew board`, which starts jobs from them. |
 | **Coach** | The read-only role that proposes skill edits in `crew improve`. |
 | **Cost cap** | The USD limit of a job. See [Budget](budget.md). |
-| **crew-plain** | The panel profile that uses plain `pi`, with no permission gate. |
+| **crew-plain** | The panel profile that uses plain `pi`, with no permission gate. It needs `crew panel --allow-plain`. |
 | **Draft PR** | A PR that cannot merge until a person marks it ready. CI mode opens only these. |
 | **Engine** | The code that runs a step. Today it is `PiEngine`. |
 | **Finding** | A bug or idea that a step reported outside its task. See [Issues a job finds](issues.md). |
@@ -29,7 +29,7 @@
 | **Pi** | The coding agent that runs each step. |
 | **Planner** | The read-only role that writes the plan. |
 | **Product pack** | `product-pack.yml`: the repo's commands and budgets. |
-| **Profile** | `crew` or `crew-plain` in the panel. It sets `CREW_PI`. |
+| **Profile** | `crew` or `crew-plain` in the panel. It sets `CREW_PI`, and a job keeps it. |
 | **Proposal** | A CI outcome for Tier 2 work: a written plan, no code pushed. |
 | **Replay** | In `crew improve`: testing a winner on other finished jobs. |
 | **Reproducer** | The CI role that adds failing tests. |

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { boardState, listWorktrees } from "./data.ts";
+import { boardState, listWorktrees, piCommand } from "./data.ts";
 
 export type Exec = (cmd: string, args: string[]) => Promise<{ code: number; out: string }>;
 
@@ -35,6 +35,10 @@ export const realExec: Exec = (cmd, args) =>
 			resolve({ code, out: out || err.message });
 		});
 	});
+
+/** `execFile` cannot start a .cmd by itself. */
+export const piVersionArgs = (name: string, platform = process.platform): [string, string[]] =>
+	platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", `${piCommand(name, platform)} --version`]] : [name, ["--version"]];
 
 const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";
 
@@ -70,8 +74,8 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 		const r = await exec(cmd, args);
 		out.push(r.code === 0 ? { id, name, status: "ok", detail: firstLine(r.out) || "found" } : { id, name, status: "fail", detail: "not found or failed", hint });
 	};
-	await tool("pi", "Pi", "pi", ["--version"], "Install Pi and check that `pi --version` works in a terminal.");
-	await tool("northernaut-pi", "northernaut-pi", "northernaut-pi", ["--version"], "Install northernaut-pi and put it on PATH (crew profile needs it).");
+	await tool("pi", "Pi", ...piVersionArgs("pi"), "Install Pi and check that `pi --version` works in a terminal.");
+	await tool("northernaut-pi", "northernaut-pi", ...piVersionArgs("northernaut-pi"), "Install northernaut-pi and put it on PATH (crew profile needs it).");
 
 	const providers = providerNames(piDir);
 	out.push(

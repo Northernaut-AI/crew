@@ -48,13 +48,13 @@ Without the link, the page asks you to paste the token. The token is in `~/.crew
 3. Open the printed link on the phone.
 4. Use "Add to Home Screen".
 
-> **Warning.** The panel speaks plain HTTP. Use `--host` only on a private network, such as Tailscale. Do not use it on the open internet. Anyone with the token can approve jobs, start pushes and read the Sphinx link.
+> **Warning.** The panel speaks plain HTTP. `--host` takes a Tailscale address with no other flag, because Tailscale encrypts the traffic. Any other address needs `--insecure-http`, because the token then travels as clear text. Crew refuses `0.0.0.0` and `::`. Anyone with the token can approve jobs, start pushes and read the Sphinx link.
 
 ## Screen layout
 
 ```
   +--------------------------------+
-  | crew  Docs       [crew | plain]|   header: handbook link, profile switch
+  | crew  Docs                     |   header: handbook link
   +--------------------------------+
   | banner (warnings)              |
   |                                |
@@ -75,7 +75,7 @@ The layout changes with the width of the window:
 
 ```
   +------------------------------------------------------+
-  | crew  Docs                            [crew | plain] |
+  | crew  Docs                                           |
   +--------+----------------+----------------------------+
   | Jobs 3 | filters        | the job that you selected  |
   | Board  | Waiting for you|                            |
@@ -89,20 +89,32 @@ The **Jobs** tab and the page title show how many jobs wait for you. **crew** in
 
 The address names the screen: `#jobs`, `#board`, `#logs`, `#improve`, `#system` or `#job/<id>`. The back button, a reload and a saved link all work.
 
-Results and errors show in a message at the bottom. A result goes away after 6 seconds. An error stays until you tap **Dismiss**. The `crew-plain` banner stays on screen while you scroll.
+Results and errors show in a message at the bottom. A result goes away after 6 seconds. An error stays until you tap **Dismiss**. The red `--allow-plain` banner stays on screen while you scroll.
 
 A refresh does not disturb your work. If nothing changed, the page stays as it is. While you use a filter or a form field, only the results change.
 
 ## Profiles
 
-The switch in the header sets `CREW_PI` for each action that you start.
+Each job has one profile. It gets the profile when it starts, and keeps it for each later step.
 
-| Button | Profile | `CREW_PI` | Permission gate |
-| --- | --- | --- | --- |
-| crew | `crew` | `northernaut-pi` | **On** |
-| plain | `crew-plain` | `pi` | **Off**. The page shows a red banner. |
+| Profile | `CREW_PI` | Permission gate |
+| --- | --- | --- |
+| `crew` | Your `CREW_PI` if you set it, else `northernaut-pi` | **On**, if that command has the gate |
+| `crew-plain` | `pi` | **Off**. The job shows a red "no gate" chip. |
 
-The page remembers your choice. A job started in `crew-plain` shows a red "no gate" chip.
+On Windows, the names end in `.cmd`.
+
+`crew-plain` is off by default. Start the panel with `--allow-plain` to turn it on. Then New job shows **Skip permissions** and the page shows a red banner.
+
+Crew refuses `crew-plain` in these cases:
+
+- With `--host` on an address other than this machine.
+- For the board, and for a GitHub issue. Other people write that text.
+- For an action that starts agents on a `crew-plain` job, when the panel runs without `--allow-plain`. You can still reject that job.
+
+An action cannot change the profile of a job. A job that the panel did not start counts as `crew`.
+
+With `CREW_ENGINE=durable`, crew does not use `CREW_PI`, and `crew-plain` does not turn off the gate of `DurableEngine`.
 
 ## Jobs tab
 
@@ -206,7 +218,7 @@ If crew refuses the start, the dialog stays open, shows the reason and keeps wha
 | --- | --- | --- | --- |
 | **Run in CI mode** | off | Crew stops for your approval after the plan and before the push. The push goes through Sphinx. | `crew run --ci`: plain `git push` (**Sphinx does not ask**) and a draft PR. Your checkout changes branch, and it must have no uncommitted changes. |
 | **File issues automatically** | on, off in CI mode | Crew only lists them. You file them with **File issues**. A local job gets `--no-issues`. | After the push, crew files what its steps found. A CI job gets `--file-issues`. |
-| **Skip permissions (no gate)** | off | Agents run on `northernaut-pi`. | Agents run on plain `pi`. Nothing checks their commands. |
+| **Skip permissions (no gate)** | off | Agents run on `northernaut-pi`. | Only with `--allow-plain`. Agents run on plain `pi`. Nothing checks their commands. |
 
 **Cost cap** is an optional number, at most $50. It is `--cost-cap`.
 
@@ -218,7 +230,7 @@ With CI mode on, the dialog shows three more options:
 | **Ask me before the PR** | on | Crew pushes and opens the draft PR without asking. | `--confirm-pr`: every check runs, then you accept. |
 | **Run repo hooks on crew's commits** | off | Hooks do not run on these commits. | `--run-hooks`: hooks run outside the permission gate, and a step can edit a hook. |
 
-Skip permissions starts on when the header switch is `plain`. It applies to this start only. Without CI mode, it covers only the planner: Approve and Resume later use the header switch. With CI mode, it covers every step. A red warning shows when CI mode, hooks or Skip permissions is on.
+The job keeps the Skip permissions choice: Approve and Resume run it the same way, so it covers every step. A red warning shows when CI mode, hooks or Skip permissions is on.
 
 > **Warning.** With the gate off or hooks on, agents and hooks can use your full GitHub login. With `--host`, anyone on that network who has the panel token can start such a job.
 
@@ -282,9 +294,9 @@ Restart `crew panel` after you update crew, for example after a `git pull` or ne
 
 The server keeps the code that it started with, but it reads the UI files from disk for each request. After an update, the page can therefore be newer than the server.
 
-> **Warning.** An older server ignores the options that it does not know. A CI job with **Ask me before the PR** on can then push and open a draft PR with no question. Restart the panel before you start a job.
+An older server refuses a field that it does not know, and the dialog shows the reason. Restart the panel, then start the job again.
 
-Jobs that run continue after a restart, because each one is its own process.
+Jobs that run continue after a restart, because each one is its own process. The panel cannot stop a running action. To stop one, end its process on the computer.
 
 ## Limits
 

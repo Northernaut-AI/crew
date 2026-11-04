@@ -26,7 +26,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, render.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, render.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -369,6 +369,13 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `serveStatic`, `sendFile` | Page files and handbook chapters. |
 | `sameToken`, `sendJson`, `readBody` | Helpers. |
 
+## src/panel/host.ts
+
+| Name | Purpose |
+| --- | --- |
+| `isLoopback`, `isWildcard` | Does an address mean this machine, or every network? |
+| `hostProblem` | Why the panel must not listen on an address with these flags. |
+
 ## src/panel/runner.ts
 
 | Name | Purpose |
@@ -376,7 +383,6 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `JOB_ID` | The job id pattern. |
 | `ActionRequest`, `Command` | Types. |
 | `buildCommand` | Turns a request into an exact argv. Throws on anything outside the list. |
-| `redact` | Hides secrets in text shown on screen. |
 | `PanelRunner` | Starts CLI runs as separate processes. Methods: `start`, `get`, `list`, `readLog`, `busy`, `records`, `save`. |
 | `text`, `jobId`, `baseBranch`, `repoPath`, `flag`, `costCapArgs` | Field checks. |
 | `defaultCli`, `readdirSafe` | Helpers. |
@@ -390,7 +396,8 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `listRuns`, `listJobs`, `getJob` | Read runs and jobs. A job gets `next`, `profile` and `liveRun`. |
 | `alive` | True if a process lives. |
 | `mayDrive` | True if a run may be working on a job. |
-| `prBases` | Origin's branches for a PR. |
+| `prBases` | Origin's branches for a PR. It reads only the URL from the repo, and runs nothing from the repo's config. |
+| `piCommand` | Pi's command name: `.cmd` on Windows. |
 | `timeline` | All steps as one list. |
 | `runningSteps` | Steps with status `running`. |
 | `listImprove`, `boardState`, `listWorktrees` | Other read views. |
@@ -402,6 +409,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | --- | --- |
 | `Exec`, `Check`, `HealthOptions` | Types. |
 | `defaultPiDir` | Pi's folder. |
+| `piVersionArgs` | The command that asks Pi for its version. On Windows it goes through `cmd.exe`. |
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
 | `providerNames`, `mcpServerNames` | Names only, never values. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). |
@@ -451,22 +459,36 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `markdownToHtml` | Turns a chapter into safe HTML. It supports only the Markdown that the handbook uses. |
 | `inlineMarkdown`, `docLink` | Code, bold and links inside a line. A link becomes a link only for the web and for chapters. |
 
-## src/panel/ui/app.js
+## src/panel/ui/core.js
 
-The panel page.
+What the other page files share.
 
 | Name | Purpose |
 | --- | --- |
+| `$`, `view`, `state`, `token` | The page's elements, its state and the token. |
 | `api` | Calls the API with the token. |
-| `banner`, `setProfileUi` | The top warning and the profile switch. |
+| `banner`, `showBanner` | The top warning. |
 | `notify` | The message at the bottom: results and errors. |
 | `chip`, `stuckChip`, `short`, `time`, `isSplit` | Small render helpers. |
-| `sheet`, `closeSheet`, `confirm` | The sheets: native `<dialog>` elements. |
+| `sheet`, `closeSheet` | The sheets: native `<dialog>` elements. |
 | `perform` | Starts an action. |
+
+## src/panel/ui/screens.js
+
+| Name | Purpose |
+| --- | --- |
+| `confirm` | The sheet that asks before an action. |
 | `prBasePicker` | The branch choice for a reviewed job. |
 | `newJobSheet`, `updateJobNotice` | The New job dialog. |
 | `jobsScreen`, `jobList`, `jobCard`, `jobDetail`, `stepBlock` | The Jobs tab. |
-| `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen` | The other tabs. |
+| `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen`, `SCREENS` | The other tabs, and the list of all tabs. |
+
+## src/panel/ui/app.js
+
+The panel page: drawing, the address, events and live updates.
+
+| Name | Purpose |
+| --- | --- |
 | `render`, `markTab`, `showWaiting` | Draws the current tab and the count of jobs that wait. |
 | `paint`, `focusKey` | Puts a screen on the page, and keeps your focus and typing through a refresh. |
 | `showRoute`, `go` | The address names the screen. |
@@ -513,6 +535,7 @@ npm test
 | `tests/cli.test.ts` | Flag parsing |
 | `tests/panel-server.test.ts` | Access rules, routes, handbook routes |
 | `tests/panel-runner.test.ts` | The action allowlist, redaction |
+| `tests/panel-guards.test.ts` | `--allow-plain`, `--host`, the branch list and the repo's git config, Windows commands |
 | `tests/panel-data.test.ts` | Read views |
 | `tests/panel-health.test.ts` | System checks |
 | `tests/panel-pi.test.ts` | Pi read views |

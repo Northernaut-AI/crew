@@ -6,7 +6,7 @@ Deciders: Furkan, oecer
 
 ## Context
 The CLI is the only way to start, approve or watch jobs. The owner wants to do this from a phone,
-in both profiles: crew (`CREW_PI=northernaut-pi`) and crew-plain (`CREW_PI=pi`, no permission gate).
+in both profiles: crew (`CREW_PI=northernaut-pi`, or the owner's value) and crew-plain (`CREW_PI=pi`, no permission gate under the default engine).
 
 ## Decision
 Add `crew panel`: a small web server (`node:http`, no new dependencies) plus a plain HTML/CSS/JS
@@ -18,7 +18,9 @@ mobile-first PWA in `src/panel/ui/`.
 - **Live updates:** Server-Sent Events from `fs.watch` on the jobs, improve and runs folders.
 - **Auth:** binds to `127.0.0.1`; a random token in `~/.crew/panel/token` (mode 0600) is required on
   every request; POST also needs the same origin. `--host` must be passed on purpose (Tailscale/LAN).
-- **Profiles:** crew-plain is the same CLI with `CREW_PI=pi`; the UI labels it "no gate".
+- **Profiles:** crew-plain is the same CLI with `CREW_PI=pi`; the UI labels it "no gate". It is off unless the panel
+  starts with `--allow-plain`, which works only on this machine, and never for the board or a GitHub issue. A job keeps
+  the profile it started with, so the token alone cannot turn off the gate.
 - **Push approval:** the panel starts `crew approve <job> --base <branch>` from an "Accept and create PR"
   button, with the branch chosen from origin's branches. It never answers Sphinx: when output goes through
   pipes, Sphinx prints a browser link, the run log shows it as a tappable link, and the human answers there.
@@ -41,5 +43,5 @@ a comment in `actions.ts` and was tested only with a stand-in for `git spush`, n
 
 The panel can also start `crew run --ci` (New job, "Run in CI mode"). That run has no plan or push approval,
 pushes with plain `git push` (not `git spush`, so Sphinx does not ask) and opens a draft PR. With "Skip permissions"
-(the `crew-plain` profile) the agents run with no gate too. So the panel token alone is now enough to push; the
-dialog shows a red warning.
+(the `crew-plain` profile, with `--allow-plain`) the agents run with no gate too. So the panel token alone is enough to
+push; the dialog shows a red warning.

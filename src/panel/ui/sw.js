@@ -1,6 +1,6 @@
-// Offline reading: the app shell is cached, and the last good answer of each API call is kept.
-const CACHE = "crew-panel-v1";
-const SHELL = ["/", "/app.css", "/app.js", "/render.js", "/manifest.webmanifest", "/icon.svg"];
+// The app shell is cached so the page opens offline. API answers never are: old job data with live buttons is worse than none, and it would be readable with no token.
+const CACHE = "crew-panel-v2";
+const SHELL = ["/", "/app.css", "/app.js", "/core.js", "/screens.js", "/render.js", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (e) => {
 	e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
@@ -12,8 +12,8 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
 	const req = e.request;
 	const url = new URL(req.url);
-	if (req.method !== "GET" || url.origin !== location.origin || url.pathname === "/api/events") return;
-	// Network first, so you never read old state while online; the cache is the fallback.
+	if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+	// Network first, so you never get an old page while online; the cache is the fallback.
 	e.respondWith(
 		fetch(req)
 			.then((res) => {

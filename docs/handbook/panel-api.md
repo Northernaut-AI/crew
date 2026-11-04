@@ -37,7 +37,7 @@ Errors have the body `{ "error": "<message>" }`.
 
 | Path | Query | Answer |
 | --- | --- | --- |
-| `GET /api/config` | | `{ host, profiles, repos }` |
+| `GET /api/config` | | `{ host, allowPlain, profiles, repos }` |
 | `GET /api/jobs` | `status`, `repo`, `q`, `issue`, `profile` | List of jobs, newest first |
 | `GET /api/jobs/<job>` | | One job |
 | `GET /api/jobs/<job>/branches` | | `{ branches }`: origin's branches, `main` first, without the job's own branch |
@@ -47,7 +47,7 @@ Errors have the body `{ "error": "<message>" }`.
 | `GET /api/board` | | `{ lock, worktrees, jobs }` |
 | `GET /api/system` | | `{ checks, sessions, skills, branches }` |
 | `GET /api/runs` | | Panel runs, newest first |
-| `GET /api/runs/<run>` | | `{ run, log }`. The log has secrets hidden, and only its last 200 KB. |
+| `GET /api/runs/<run>` | | `{ run, log }`. The log has secrets hidden, and only its last 200,000 characters. |
 | `GET /api/events` | `token` | Event stream, see below |
 
 ### Job view
@@ -79,12 +79,12 @@ POST /api/actions
 
 The answer is `202` with `{ "run": <run record> }`. The body has at most 16 KB.
 
-Every body needs `action` and `profile`.
+Every body needs `action`. Crew refuses a field that it does not know.
 
 | Field | Values |
 | --- | --- |
 | `action` | `run`, `approve`, `reject`, `resume`, `log`, `board`, `improve`, `issues` |
-| `profile` | `crew` (sets `CREW_PI=northernaut-pi`) or `crew-plain` (sets `CREW_PI=pi`) |
+| `profile` | `crew` or `crew-plain`. See [Profiles](panel.md#profiles). Optional. For `run` and `board`, the default is `crew`, and `crew-plain` needs `--allow-plain`. A job keeps its own profile, and another value here is refused. |
 
 ### Fields for each action
 

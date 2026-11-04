@@ -5,6 +5,7 @@ import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, confirmCopy, costPercent, esc, filterLog, formatElapsed, groupJobs, isWaiting, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
+const uiCode = () => ["app.js", "core.js", "screens.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -207,8 +208,6 @@ describe("panel UI files", () => {
 		assert.match(html, /rel="manifest" href="\/manifest\.webmanifest"/);
 		assert.match(html, /color-scheme/);
 		for (const tab of ["jobs", "board", "logs", "improve", "system"]) assert.match(html, new RegExp(`data-tab="${tab}"`));
-		assert.match(html, /data-profile="crew"/);
-		assert.match(html, /data-profile="crew-plain"/);
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
@@ -222,7 +221,7 @@ describe("panel UI files", () => {
 	});
 
 	test("app.js: branch picker has a label, the chosen branch is sent, run output goes through linkify", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.match(js, /<label for="pr-base">/);
 		assert.match(js, /<select id="pr-base"/);
 		assert.match(js, /d\.base && \{ base: d\.base \}/);
@@ -231,27 +230,27 @@ describe("panel UI files", () => {
 	});
 
 	test("app.js: the resume sheet asks for the new cost cap and sends it, with crew's own limit", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.match(js, /<label for="cost-cap">/);
 		assert.match(js, /costCap && \{ costCap: Number\(costCap\) \}/);
 		assert.equal(MAX_COST_CAP_USD, CONFIG_MAX);
 	});
 
 	test("app.js: Accept never depends on the branch list; crew checks the branch before it pushes", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.match(js, /const acts = actionsFor\(j\);/);
 		assert.match(js, /state\.prBase = j\.prBase \?\? "main"/);
 		assert.match(js, /stops without pushing/);
 	});
 
 	test("app.js: the push output button follows the live run, whichever action started it", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.match(js, /j\.status === "pushing" && j\.liveRun/);
 		assert.doesNotMatch(js, /r\.action === "approve"/);
 	});
 
 	test("app.js: a status change during a render or under a sheet still reaches the screen", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.match(js, /if \(rendering\) \{\s*renderAgain = true;/);
 		assert.match(js, /if \(renderAgain\)/);
 		assert.match(js, /"close" in d\) \{\s*closeSheet\(\);\s*return render\(\);/);
@@ -259,7 +258,7 @@ describe("panel UI files", () => {
 	});
 
 	test("app.js: new job dialog has labelled CI and skip checkboxes and sends them", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.match(js, /<label for="nj-ci">/);
 		assert.match(js, /<label for="nj-skip">/);
 		assert.match(js, /action: "run", repo, ci, \.\.\.flags, profile: skip \? "crew-plain" : "crew"/);
@@ -268,7 +267,7 @@ describe("panel UI files", () => {
 	});
 
 	test("app.js: new job dialog says what each box does when off and when on", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		const help = (id: string) => {
 			assert.match(js, new RegExp(`id="${id}" aria-describedby="${id}-help"`));
 			const text = js.match(new RegExp(`<div id="${id}-help"[^]*?</div>`))?.[0] ?? "";
@@ -290,7 +289,7 @@ describe("panel UI files", () => {
 	});
 
 	test("sheets are native modal dialogs: Esc, focus trap and a page that cannot be reached behind them", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.match(js, /<dialog class="sheet/);
 		assert.match(js, /\.showModal\(\)/);
 		assert.match(js, /querySelector\("\[autofocus\]"\) \?\? root\.querySelector\("button, textarea, input, select"\)\)\?\.focus\(\)/, "focus goes to a control, not the scrolling body");
@@ -299,7 +298,7 @@ describe("panel UI files", () => {
 	});
 
 	test("a refresh keeps what you are doing: filters keep focus, and an unchanged page is not rebuilt", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.match(js, /html === painted/);
 		assert.match(js, /\[data-results\]/);
 		assert.match(js, /\$\("#f-q"\)\.value = "";/, "Clear filters also clears a box that keeps the focus");
@@ -313,7 +312,7 @@ describe("panel UI files", () => {
 	});
 
 	test("a failed start keeps the form and the text you typed", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.match(js, /id="nj-error"/);
 		const start = js.slice(js.indexOf('"startJob" in d'), js.indexOf("if (d.board)"));
 		assert.ok(start.indexOf("closeSheet()") > start.indexOf("await perform("), "the sheet closes only after the start worked");
@@ -321,7 +320,7 @@ describe("panel UI files", () => {
 	});
 
 	test("jobs are real links, nav icons are SVG, and the wide layout drops the phone tab bar", () => {
-		assert.match(ui("app.js"), /<a class="card[^"]*" href="\$\{esc\(routeFor/);
+		assert.match(uiCode(), /<a class="card[^"]*" href="\$\{esc\(routeFor/);
 		const html = ui("index.html");
 		assert.equal((html.match(/<svg/g) ?? []).length, 5);
 		assert.doesNotMatch(html, /[▤◫≡⚙]/);
@@ -364,7 +363,7 @@ describe("panel UI files", () => {
 	});
 
 	test("app.js never writes untrusted text without esc and never uses eval", () => {
-		const js = ui("app.js");
+		const js = uiCode();
 		assert.doesNotMatch(js, /\beval\(|new Function\(/);
 		assert.doesNotMatch(js, /\$\{(?:j|s|e|r|c|k|x|w)\.(?:task|output|error|text|note|prUrl|description|detail|hint|name|why|branch)\}/);
 	});

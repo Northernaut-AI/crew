@@ -159,7 +159,7 @@ describe("new job notice", () => {
 });
 
 test("the New job form has every control, with a label; the question is on by default", () => {
-	const js = readFileSync(new URL("../src/panel/ui/app.js", import.meta.url), "utf8");
+	const js = ["app.js", "core.js", "screens.js"].map((f) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8")).join("\n");
 	for (const id of ["nj-issue", "nj-confirm", "nj-hooks", "nj-issues", "nj-cap"]) assert.match(js, new RegExp(`<label for="${id}">`), id);
 	assert.match(js, /id="nj-confirm"[^>]* checked/);
 	assert.match(js, /id="nj-issues"[^>]* checked/);

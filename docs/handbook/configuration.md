@@ -88,7 +88,7 @@ Crew does not load `.env` files. Set the variables in your shell. See `.env.exam
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CREW_HOME` | `~/.crew` | The folder for jobs, worktrees, trials, improve runs and panel files. |
-| `CREW_PI` | `pi` (`pi.cmd` on Windows) | The command for each step. **The default has no permission gate.** Use `northernaut-pi` for real work. The panel always sets it from the profile. |
+| `CREW_PI` | `pi` (`pi.cmd` on Windows) | The command for each step. **The default has no permission gate.** Use `northernaut-pi` for real work. The panel keeps it for the `crew` profile, and uses `pi` for `crew-plain`. `CREW_ENGINE=durable` does not read it. |
 | `CREW_PI_REPO` | `~/dev/northernaut-pi` | The panel's System tab reads skills and branches from this checkout. `crew improve` does not read it: use `--pi`. |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi's folder. The panel reads `auth.json`, `mcp.json` and `sessions` from it, for names only. |
 | `CREW_ENGINE` | `pi` | The engine for steps. `durable` is the experimental `DurableEngine`, for local jobs only. Crew refuses `durable` with `--ci`, and any other value. |
@@ -176,7 +176,7 @@ Glob rules: `*` matches inside one folder, `**` matches across folders, `?` matc
 | File | Meaning |
 | --- | --- |
 | `.sphinxconfig`, `.sphinxignore` | Settings for the Sphinx check on pushes. |
-| `.githooks/pre-push` | The repo's hook. Its content is commented out now, so it blocks nothing (issue #15). |
+| `.githooks/pre-push` | The repo's hook. It blocks a direct push to `main` or `master`. `ALLOW_MAIN_PUSH=1` lets one through. |
 | `.node-version` | The Node version for CI. |
 
 ## Files on disk

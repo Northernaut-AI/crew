@@ -7,7 +7,7 @@ export function redact(text: string): string {
 		.replace(/\b([\w-]*(?:token|secret|password|(?:api|access|auth|private|secret)[_-]?key))=(?!=)\S+/gi, "$1=***")
 		.replace(/\b([A-Z0-9_]*KEY)=(?!=)\S+/g, "$1=***")
 		.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1***")
-		.replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[bp]-[A-Za-z0-9-]{10,})/g, "***");
+		.replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|[sp]k[-_][A-Za-z0-9_-]{20,}|xox[bp]-[A-Za-z0-9-]{10,})/g, "***");
 }
 
 /**

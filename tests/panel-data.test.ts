@@ -11,18 +11,12 @@ describe("panel PR bases", () => {
 	const refs = ["aaa\trefs/heads/alpha", "bbb\trefs/heads/crew/j1", "ccc\trefs/heads/main", "ddd\trefs/heads/release/1.2", "eee\trefs/heads/bad;name", "warning: something on stderr", ""].join("\n");
 
 	test("origin's branches: main first, own branch and unsafe names left out", async () => {
-		let asked: string[] = [];
-		const bases = await prBases("/r/a", "crew/j1", async (cmd, args) => {
-			asked = [cmd, ...args];
-			return { code: 0, out: refs };
-		});
+		const bases = await prBases("/r/a", "crew/j1", async (_cmd, args) => (args.includes("config") ? { code: 0, out: "https://x.io/o/r\n" } : { code: 0, out: refs }));
 		assert.deepEqual(bases, ["main", "alpha", "release/1.2"]);
-		assert.deepEqual(asked.slice(0, 3), ["git", "-C", "/r/a"]);
-		assert.deepEqual(asked.slice(-3), ["ls-remote", "--heads", "origin"]);
 	});
 
 	test("a git failure is reported, never an empty list", async () => {
-		await assert.rejects(prBases("/r/a", "crew/j1", async () => ({ code: 128, out: "fatal: unable to access origin\nmore" })), /unable to access origin/);
+		await assert.rejects(prBases("/r/a", "crew/j1", async (_cmd, args) => (args.includes("config") ? { code: 0, out: "https://x.io/o/r" } : { code: 128, out: "fatal: unable to access origin\nmore" })), /unable to access origin/);
 	});
 });
 

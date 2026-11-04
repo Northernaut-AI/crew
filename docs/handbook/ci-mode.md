@@ -289,3 +289,4 @@ The **Run in CI mode** box in New job starts `crew run --ci`. It can use a GitHu
 | `handoff` | The `--handoff` folder. |
 | `confirmPr` | `--confirm-pr`. |
 | `runHooks` | `--run-hooks`. |
+| `fileIssues` | `--file-issues`. |
