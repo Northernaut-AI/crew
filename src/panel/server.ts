@@ -184,7 +184,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				return;
 			case "/api/config": {
 				const repos = [...new Set(listJobs(home).map((j) => j.baseRepo ?? j.repo))];
-				return sendJson(res, 200, { host, allowPlain, profiles: [{ id: "crew", note: "permission gate on" }, ...(allowPlain ? [{ id: "crew-plain", note: "no gate" }] : [])], repos });
+				return sendJson(res, 200, { host, allowPlain, profiles: [{ id: "crew", note: "with the permission gate, if Pi loads the northernaut-pi package" }, ...(allowPlain ? [{ id: "crew-plain", note: "no gate" }] : [])], repos });
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");

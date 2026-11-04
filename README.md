@@ -245,12 +245,12 @@ gate blocks that in crew steps. It writes a `crew-issues` block in its output, a
 
 ```
 crew panel                      # http://127.0.0.1:4317, this machine only
-crew panel --host 100.x.y.z     # reachable from your phone (use your Tailscale or LAN address)
+crew panel --host 100.x.y.z     # reachable from your phone (a LAN address also needs --insecure-http)
 ```
 
 A web page built for a phone (installable: "Add to Home Screen"). Tabs: **Jobs** (start, approve, reject,
 resume, steps, cost, PR link), **Board** (dry run, start), **Logs** (all, or by job, agent, repo, text),
-**Improve**, **System** (read-only: Pi, northernaut-pi, provider logins by name, MCP/Arc, gh, Sphinx, Jev yes/no,
+**Improve**, **System** (read-only: Pi, the northernaut-pi package, provider logins by name, MCP/Arc, gh, Sphinx, Jev yes/no,
 worktrees, board lock, Pi sessions, skills, `improve/*` branches).
 
 - **Phone setup:** run `crew panel --host <your Tailscale IP>`, open the printed link once on the phone
@@ -264,9 +264,10 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
   for a local job and off in CI mode, and it sends `--no-issues` or `--file-issues` to match.
   With the gate off or hooks on, agents and hooks can use your full GitHub login. With `--host`, anyone on that
   network who has the panel token can start such a job.
-- **crew vs crew-plain:** each job keeps the profile it started with. `crew` uses your `CREW_PI`, or `northernaut-pi`
-  (permission gate on). `crew-plain` uses `pi` (**no gate**, marked in red). It is off unless you pass `--allow-plain`,
-  which works only on this machine, and never for the board or a GitHub issue. `CREW_ENGINE=durable` does not read
+- **crew vs crew-plain:** each job keeps the profile it started with. `crew` uses your `CREW_PI`, or `pi`,
+  with the permission gate if Pi loads the northernaut-pi package. `crew-plain` uses `pi --no-extensions` (**no gate**,
+  marked in red). It is off unless you pass `--allow-plain`, which needs a listen address on this machine (an ssh tunnel
+  can still reach it, with the token), and never for the board or a GitHub issue. `CREW_ENGINE=durable` does not read
   `CREW_PI`, so `crew-plain` does not turn off its gate.
 - **It runs the CLI:** every button starts `node src/cli.ts <command>` as its own process (no shell, fixed
   list of commands, checked job ids). Jobs keep running if the panel stops. Output is saved in

@@ -72,8 +72,8 @@ function newJobSheet() {
 		</div></div>
 		${state.config.allowPlain ? `<div class="flag"><div class="row"><input type="checkbox" id="nj-skip" aria-describedby="nj-skip-help"><label for="nj-skip">Skip permissions (no gate)</label></div>
 		<div id="nj-skip-help" class="flag-help">
-			<p class="when-off"><b>Off:</b> Agents run on northernaut-pi. Its permission gate can block destructive commands, outbound commands, and work on Tier 2 paths or paths outside the project.</p>
-			<p class="when-on"><b>On:</b> Agents run on plain Pi, with no gate. Nothing checks their commands before they run.</p>
+			<p class="when-off"><b>Off:</b> Agents run on your Pi setup. The permission gate of the northernaut-pi package can block destructive commands, outbound commands, and work on Tier 2 paths or paths outside the project.</p>
+			<p class="when-on"><b>On:</b> Agents run on plain Pi with its extensions off, so with no gate. Nothing checks their commands before they run.</p>
 			<p>The job keeps this choice: Approve and Resume run it the same way, so it covers every step. Not for a GitHub issue: other people write that text.</p>
 		</div></div>` : ""}
 		<div class="sheet-foot"><p id="nj-notice"></p><p id="nj-error" class="bad-text" role="alert"></p>

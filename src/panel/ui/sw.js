@@ -1,6 +1,6 @@
 // The app shell is cached so the page opens offline. API answers never are: old job data with live buttons is worse than none, and it would be readable with no token.
-const CACHE = "crew-panel-v2";
-const SHELL = ["/", "/app.css", "/app.js", "/core.js", "/screens.js", "/render.js", "/manifest.webmanifest", "/icon.svg"];
+const CACHE = "crew-panel-v3";
+const SHELL = ["/", "/app.css", "/app.js", "/core.js", "/screens.js", "/render.js", "/docs", "/docs.js", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (e) => {
 	e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));

@@ -15,6 +15,9 @@ export function piArgs(sessionId: string, model: string, tools: readonly string[
 	return ["--mode", "json", "--session-id", sessionId, "--model", model, "--tools", tools.join(","), ...(mcp.length ? [] : ["--no-mcp"]), "--print"];
 }
 
+/** The panel's crew-plain profile: Pi loads no package, so also not the permission gate. */
+export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW_PI_NO_EXTENSIONS === "1" ? ["--no-extensions"] : []);
+
 /**
  * Runs one role step as a Pi process. Pi brings the user's logins, skills, house rules,
  * permission gate and router. Each step has its own saved Pi session (`--session-id`),
@@ -53,6 +56,7 @@ export class PiEngine implements Engine {
 			if (!SAFE_PATH.test(req.skillsDir)) return Promise.reject(new Error(`Refusing unsafe skills path: ${req.skillsDir}`));
 			args.push("--no-skills", "--skill", req.skillsDir);
 		}
+		args.push(...extensionArgs());
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.
 		// Every argument is quoted; validation above guarantees none contains a quote or % ! ^ characters.

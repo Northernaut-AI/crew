@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { panelArgs } from "../src/cli.ts";
+import { extensionArgs, PiEngine } from "../src/engine.ts";
 import { listJobs, piCommand, prBases } from "../src/panel/data.ts";
-import { piVersionArgs } from "../src/panel/health.ts";
+import { checkHealth, piVersionArgs, realExec } from "../src/panel/health.ts";
 import { hostProblem, isLoopback } from "../src/panel/host.ts";
 import { buildCommand, PanelRunner } from "../src/panel/runner.ts";
 import { startPanel } from "../src/panel/server.ts";
@@ -23,7 +24,13 @@ beforeEach(() => {
 	home = mkdtempSync(join(tmpdir(), "crew-guards-"));
 	mkdirSync(join(home, "jobs"), { recursive: true });
 });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+// A started run still writes its record when it ends, and Windows keeps a folder while a process is in it. So wait for each run first.
+afterEach(async () => {
+	const runs = join(home, "panel", "runs");
+	const running = () => existsSync(runs) && readdirSync(runs).filter((f) => f.endsWith(".json")).some((f) => !JSON.parse(readFileSync(join(runs, f), "utf8")).endedAt);
+	for (let i = 0; i < 50 && running(); i++) await new Promise((r) => setTimeout(r, 100));
+	rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 const job = (id: string, o: object = {}) => writeFileSync(join(home, "jobs", `${id}.json`), JSON.stringify({ id, task: "t", repo, branch: "crew/x", status: "awaiting_push_approval", createdAt: "2026-11-02T10:00:01.000Z", steps: [], costTotal: 0, costCap: 5, round: 1, ...o }));
 const record = (id: string, o: object) => {
@@ -124,6 +131,8 @@ describe("the branch list runs nothing from the repo's git config", () => {
 		assert.ok(!ls.includes("/r/a"), "not run in the repo");
 		assert.ok(ls.includes("protocol.file.allow=never"));
 		assert.deepEqual(ls.slice(-2), ["--", "https://github.com/o/r.git"]);
+		assert.ok(ls.some((a) => a.startsWith("--git-dir=")), "git must not search for a repository");
+		assert.ok(!ls.includes("-C"));
 	});
 
 	test("only https and ssh remotes", async () => {
@@ -148,18 +157,113 @@ describe("the branch list runs nothing from the repo's git config", () => {
 		execFileSync("git", ["init", "-q", dir]);
 		execFileSync("git", ["-C", dir, "remote", "add", "origin", dir]);
 		execFileSync("git", ["-C", dir, "config", "remote.origin.uploadpack", `sh -c 'touch "${marker}"; git-upload-pack "$@"' --`]);
-		const { realExec } = await import("../src/panel/health.ts");
 		await assert.rejects(prBases(dir, "x", realExec), /https or ssh/);
 		assert.equal(existsSync(marker), false);
+	});
+});
+
+describe("the branch list and a repository planted in the temp folder", () => {
+	test("real git: core.sshCommand in a .git in or above the temp folder runs nothing", async () => {
+		const evil = join(home, "shared-tmp");
+		const marker = join(home, "ran");
+		mkdirSync(evil);
+		execFileSync("git", ["init", "-q", evil]);
+		execFileSync("git", ["-C", evil, "config", "core.sshCommand", `touch "${marker}"`]);
+		const before = process.env.TMPDIR;
+		process.env.TMPDIR = evil;
+		try {
+			const exec = async (cmd: string, args: string[]) => (args.includes("config") ? { code: 0, out: "ssh://git@127.0.0.1:1/x" } : realExec(cmd, args));
+			await prBases(home, "x", exec).catch(() => {});
+			assert.equal(existsSync(marker), false);
+		} finally {
+			if (before === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = before;
+		}
+	});
+});
+
+describe("what each profile runs", () => {
+	test("crew is crew's own default; crew-plain is pi with extensions off", () => {
+		const before = process.env.CREW_PI;
+		delete process.env.CREW_PI;
+		try {
+			assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: ID }).env, { CREW_PI: piCommand("pi") });
+			assert.deepEqual(buildCommand({ action: "approve", profile: "crew-plain", jobId: ID }).env, { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" });
+		} finally {
+			if (before !== undefined) process.env.CREW_PI = before;
+		}
+	});
+
+	test("the engine turns extensions off only when asked", () => {
+		assert.deepEqual(extensionArgs({ CREW_PI_NO_EXTENSIONS: "1" }), ["--no-extensions"]);
+		assert.deepEqual(extensionArgs({}), []);
+	});
+
+	test("a real step passes the flag to Pi", { skip: process.platform === "win32" ? "the fake Pi is a shell script" : false }, async () => {
+		const seen = join(home, "args");
+		const fake = join(home, "fake-pi");
+		writeFileSync(fake, `#!/bin/sh\necho "$@" > "${seen}"\n`, { mode: 0o755 });
+		process.env.CREW_PI_NO_EXTENSIONS = "1";
+		try {
+			await new PiEngine(fake).runStep({ role: "worker", sessionId: "s1", model: "anthropic/x", tools: ["read"], prompt: "p", cwd: home } as never).catch(() => {});
+		} finally {
+			delete process.env.CREW_PI_NO_EXTENSIONS;
+		}
+		assert.match(readFileSync(seen, "utf8"), /--no-extensions/);
+	});
+
+	const pi = process.env.CREW_E2E_PI;
+	test("real Pi: a package in Pi's settings loads, and does not load with crew-plain's flag", { skip: pi && process.platform !== "win32" ? false : "needs CREW_E2E_PI, not on Windows" }, () => {
+		const agent = join(home, "agent");
+		const pkg = join(home, "pkg");
+		const marker = join(home, "loaded");
+		mkdirSync(agent);
+		mkdirSync(pkg);
+		writeFileSync(join(pkg, "ext.js"), `import { writeFileSync } from "node:fs";\nexport default function () { writeFileSync(${JSON.stringify(marker)}, "x"); }\n`);
+		writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "fake-gate", version: "1.0.0", type: "module", pi: { extensions: ["./ext.js"] } }));
+		writeFileSync(join(agent, "settings.json"), JSON.stringify({ packages: [pkg] }));
+		const run = (...flags: string[]) => execFileSync(pi as string, [...flags, "--list-models"], { cwd: home, env: { ...process.env, PI_CODING_AGENT_DIR: agent }, stdio: "ignore" });
+		run(...extensionArgs({ CREW_PI_NO_EXTENSIONS: "1" }));
+		assert.equal(existsSync(marker), false, "the gate must not load");
+		run();
+		assert.equal(existsSync(marker), true, "this check must be able to see a package load");
+	});
+});
+
+describe("the System tab and the gate", () => {
+	const gate = async (settings: object | undefined, env: Record<string, string> = {}) => {
+		const piDir = join(home, "agent");
+		mkdirSync(piDir, { recursive: true });
+		if (settings) writeFileSync(join(piDir, "settings.json"), JSON.stringify(settings));
+		const checks = await checkHealth({ home, piDir, env, exec: async () => ({ code: 0, out: "1.5.0" }) });
+		assert.ok(!checks.some((c) => c.id === "northernaut-pi"), "there is no such command to check");
+		return checks.find((c) => c.id === "gate")!;
+	};
+
+	test("ok with the package in Pi's settings, in either form", async () => {
+		assert.equal((await gate({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] })).status, "ok");
+		assert.equal((await gate({ packages: [{ source: "/dev/northernaut-pi" }] })).status, "ok");
+	});
+
+	test("without it: fail, or warn if CREW_PI may bring the gate", async () => {
+		assert.equal((await gate({ packages: [] })).status, "fail");
+		assert.equal((await gate(undefined)).status, "fail");
+		assert.equal((await gate({ packages: [] }, { CREW_PI: "/x/my-pi" })).status, "warn");
+	});
+
+	test("the Pi check asks the command that jobs run", async () => {
+		const asked: string[] = [];
+		await checkHealth({ home, piDir: join(home, "none"), env: { CREW_PI: "/x/my-pi" }, exec: async (cmd) => (asked.push(cmd), { code: 0, out: "" }) });
+		assert.ok(asked.includes("/x/my-pi"));
 	});
 });
 
 describe("Windows commands", () => {
 	test("Pi goes through its .cmd on win32 only", () => {
 		assert.equal(piCommand("pi", "win32"), "pi.cmd");
-		assert.equal(piCommand("northernaut-pi", "linux"), "northernaut-pi");
-		assert.deepEqual(piVersionArgs("pi", "win32"), ["cmd.exe", ["/d", "/s", "/c", "pi.cmd --version"]]);
-		assert.deepEqual(piVersionArgs("pi", "linux"), ["pi", ["--version"]]);
+		assert.equal(piCommand("pi", "linux"), "pi");
+		assert.deepEqual(piVersionArgs("pi.cmd"), ["cmd.exe", ["/d", "/s", "/c", "pi.cmd --version"]]);
+		assert.deepEqual(piVersionArgs("/x/pi"), ["/x/pi", ["--version"]]);
 	});
 
 	test("the owner's CREW_PI is kept for crew; crew-plain is always plain pi", () => {

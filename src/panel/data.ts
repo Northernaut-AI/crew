@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { SAFE_BRANCH } from "../actions.ts";
@@ -119,13 +119,14 @@ const SAFE_REMOTE = /^(?:https:\/\/\S+|ssh:\/\/[^\s-]\S*|\w[\w.-]*@\w[\w.-]*:[^\
 /**
  * Branches on `repo`'s origin a job's PR can target: main first, the job's own branch left out. Throws if git fails.
  * Opening a job page calls this before any approval, and a repo's own config can run commands (`remote.origin.uploadpack`, `core.sshCommand`).
- * So only the URL is read from the repo, and the list comes from a neutral folder.
+ * So only the URL is read from the repo. A fresh, empty --git-dir stops git from looking for a repository, also in or above a shared temp folder.
  */
 export async function prBases(repo: string, own: string, exec: Exec): Promise<string[]> {
 	const origin = await exec("git", ["-C", repo, "config", "--get", "remote.origin.url"]);
 	const url = origin.out.trim();
 	if (origin.code !== 0 || !SAFE_REMOTE.test(url)) throw new Error("origin is not an https or ssh URL, so the panel does not list its branches");
-	const r = await exec("git", ["-C", tmpdir(), "-c", "protocol.file.allow=never", "ls-remote", "--heads", "--", url]);
+	const empty = mkdtempSync(join(tmpdir(), "crew-panel-git-"));
+	const r = await exec("git", [`--git-dir=${empty}`, "-c", "protocol.file.allow=never", "ls-remote", "--heads", "--", url]).finally(() => rmSync(empty, { recursive: true, force: true }));
 	if (r.code !== 0) throw new Error(`could not list the branches on origin: ${r.out.trim().split(/\r?\n/)[0]}`);
 	const names = r.out.split(/\r?\n/).map((l) => /\trefs\/heads\/(.+)$/.exec(l)?.[1]).filter((n): n is string => !!n && n !== own && SAFE_BRANCH.test(n));
 	return names.sort((a, b) => Number(b === "main") - Number(a === "main") || a.localeCompare(b));

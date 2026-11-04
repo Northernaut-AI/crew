@@ -19,17 +19,17 @@ describe("panel health", () => {
 	test("healthy setup: everything ok, provider names only", async () => {
 		const { home, piDir } = fixture();
 		writeFileSync(join(piDir, "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "SECRET-ACCESS-VALUE" }, openai: { key: "SECRET-KEY-VALUE" } }));
+		writeFileSync(join(piDir, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
 		writeFileSync(join(piDir, "mcp.json"), JSON.stringify({ mcpServers: { arc: { url: "http://x", headers: { Authorization: "SECRET-HEADER" } }, other: {} } }));
 		const exec = fakeExec({
-			"pi --version": { code: 0, out: "1.2.3" },
-			"northernaut-pi --version": { code: 0, out: "0.9.0" },
+			"northernaut-pi --version": { code: 0, out: "1.2.3" },
 			"gh auth status": { code: 0, out: "Logged in to github.com" },
 			"git config --get alias.spush": { code: 0, out: "!sphinx push" },
 		});
 		const r = await checkHealth({ home, piDir, exec, env: { CREW_PI: "northernaut-pi", TYPESAFE_API_KEY: "SECRET-JEV", HOME: "/h" } });
 		assert.equal(byId(r, "pi").status, "ok");
 		assert.match(byId(r, "pi").detail, /1\.2\.3/);
-		assert.equal(byId(r, "northernaut-pi").status, "ok");
+		assert.equal(byId(r, "gate").status, "ok");
 		assert.equal(byId(r, "gh").status, "ok");
 		assert.equal(byId(r, "spush").status, "ok");
 		assert.equal(byId(r, "jev").status, "ok");
@@ -44,7 +44,7 @@ describe("panel health", () => {
 	test("missing things are reported with a fix hint", async () => {
 		const { home, piDir } = fixture();
 		const r = await checkHealth({ home, piDir, exec: fakeExec({}), env: {} });
-		for (const id of ["pi", "northernaut-pi", "gh", "spush"]) {
+		for (const id of ["pi", "gate", "gh", "spush"]) {
 			assert.equal(byId(r, id).status, "fail", id);
 			assert.ok(byId(r, id).hint, `${id} hint`);
 		}

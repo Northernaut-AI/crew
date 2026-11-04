@@ -39,13 +39,15 @@ gh auth login
 
 ## Set the permission gate
 
-> **Warning.** If `CREW_PI` is not set, crew runs every step on plain `pi`, with **no permission gate**. Set it before real work. Issue #17 tracks this default.
+> **Warning.** Crew runs every step on `pi`. The permission gate comes from the northernaut-pi package in Pi's settings. **Without that package, the steps have no gate.** Issue #17 tracks this default.
+
+If you start Pi through a command of your own, set `CREW_PI` to it:
 
 ```
-export CREW_PI=northernaut-pi
+export CREW_PI=/path/to/your-pi
 ```
 
-The panel keeps this variable for the `crew` profile. If it is not set, the panel uses `northernaut-pi`. See [Profiles](panel.md#profiles).
+The panel keeps this variable for the `crew` profile. See [Profiles](panel.md#profiles).
 
 ## Run your first job
 

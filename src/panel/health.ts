@@ -36,9 +36,14 @@ export const realExec: Exec = (cmd, args) =>
 		});
 	});
 
-/** `execFile` cannot start a .cmd by itself. */
-export const piVersionArgs = (name: string, platform = process.platform): [string, string[]] =>
-	platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", `${piCommand(name, platform)} --version`]] : [name, ["--version"]];
+/** `execFile` cannot start a .cmd by itself. ponytail: a .cmd path with spaces shows as failed here only; jobs are not affected. */
+export const piVersionArgs = (command: string): [string, string[]] => (command.toLowerCase().endsWith(".cmd") ? ["cmd.exe", ["/d", "/s", "/c", `${command} --version`]] : [command, ["--version"]]);
+
+/** Is the northernaut-pi package, which brings the permission gate, in Pi's settings? Pi lists a package as a string or as `{ source }`. */
+function gatePackageInstalled(piDir: string): boolean {
+	const packages = readJson(join(piDir, "settings.json"))?.packages;
+	return Array.isArray(packages) && packages.some((p) => /northernaut-pi/.test(String(typeof p === "string" ? p : (p as { source?: unknown })?.source)));
+}
 
 const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";
 
@@ -74,8 +79,10 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 		const r = await exec(cmd, args);
 		out.push(r.code === 0 ? { id, name, status: "ok", detail: firstLine(r.out) || "found" } : { id, name, status: "fail", detail: "not found or failed", hint });
 	};
-	await tool("pi", "Pi", ...piVersionArgs("pi"), "Install Pi and check that `pi --version` works in a terminal.");
-	await tool("northernaut-pi", "northernaut-pi", ...piVersionArgs("northernaut-pi"), "Install northernaut-pi and put it on PATH (crew profile needs it).");
+	await tool("pi", "Pi", ...piVersionArgs(env.CREW_PI ?? piCommand("pi")), "Install Pi and check that `pi --version` works in a terminal. If you set CREW_PI, check that command.");
+	if (gatePackageInstalled(piDir)) out.push({ id: "gate", name: "Permission gate", status: "ok", detail: "northernaut-pi package in Pi's settings" });
+	else if (env.CREW_PI) out.push({ id: "gate", name: "Permission gate", status: "warn", detail: "no package in Pi's settings; CREW_PI is set", hint: "Crew cannot see if your CREW_PI command loads the gate. Check it in a terminal." });
+	else out.push({ id: "gate", name: "Permission gate", status: "fail", detail: "no northernaut-pi package in Pi's settings", hint: "Install the northernaut-pi package in Pi. Without it, the crew profile has no permission gate." });
 
 	const providers = providerNames(piDir);
 	out.push(

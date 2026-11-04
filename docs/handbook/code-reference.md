@@ -116,6 +116,7 @@ Helpers of the dispatcher.
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
 | `killTree` | Stops a process and everything that it started. |
 | `stepEnv` | The environment of one step. |
+| `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls and the blocked commands. |
 | `parsePiJson` | Reads a whole stream at once. |
 | `textOf` | The text of a message's content. |
@@ -409,7 +410,8 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | --- | --- |
 | `Exec`, `Check`, `HealthOptions` | Types. |
 | `defaultPiDir` | Pi's folder. |
-| `piVersionArgs` | The command that asks Pi for its version. On Windows it goes through `cmd.exe`. |
+| `piVersionArgs` | The command that asks Pi for its version. A `.cmd` goes through `cmd.exe`. |
+| `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
 | `providerNames`, `mcpServerNames` | Names only, never values. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). |

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { redact } from "../src/ci-pr-body.ts";
+import { piCommand } from "../src/panel/data.ts";
 import { buildCommand, JOB_ID, PanelRunner } from "../src/panel/runner.ts";
 
 const ID = "j202611021906ab12";
@@ -46,15 +47,15 @@ describe("panel runner: argv", () => {
 	});
 
 	test("profile sets CREW_PI; crew-plain is the plain pi", () => {
-		assert.equal(buildCommand({ action: "approve", profile: "crew", jobId: ID }).env.CREW_PI, "northernaut-pi");
-		assert.equal(buildCommand({ action: "approve", profile: "crew-plain", jobId: ID }).env.CREW_PI, "pi");
+		assert.equal(buildCommand({ action: "approve", profile: "crew", jobId: ID }).env.CREW_PI, piCommand("pi"));
+		assert.equal(buildCommand({ action: "approve", profile: "crew-plain", jobId: ID }).env.CREW_PI, piCommand("pi"));
 	});
 
 	test("run with ci adds --ci right after run", () => {
 		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "Add a README", repo, ci: true }).args, ["run", "--ci", "Add a README", "--repo", repo]);
 		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "Add a README", repo, ci: false }).args, ["run", "Add a README", "--repo", repo]);
 		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "Add a README", repo }).args, ["run", "Add a README", "--repo", repo]);
-		assert.equal(buildCommand({ action: "run", profile: "crew-plain", task: "x", repo, ci: true }).env.CREW_PI, "pi");
+		assert.equal(buildCommand({ action: "run", profile: "crew-plain", task: "x", repo, ci: true }).env.CREW_PI, piCommand("pi"));
 	});
 
 	test("ci must be a boolean and only works on run", () => {
@@ -104,7 +105,7 @@ describe("panel runner: process", () => {
 		assert.ok(existsSync(join(home, "panel", "runs", `${rec.id}.json`)));
 		await waitFor(() => runner.get(rec.id)?.exitCode === 0);
 		const log = runner.readLog(rec.id);
-		assert.match(log, /cmd=approve pi=northernaut-pi home=set/);
+		assert.match(log, new RegExp(`cmd=approve pi=${piCommand("pi")} home=set`));
 		assert.doesNotMatch(log, /sk-abcdef/);
 		assert.doesNotMatch(log, /ghp_abcdef/);
 		assert.match(log, /\*\*\*/);

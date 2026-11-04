@@ -98,10 +98,10 @@ export function buildCommand(r: ActionRequest): Command {
 	if (r.profile !== "crew" && r.profile !== "crew-plain") throw new Error("profile must be crew or crew-plain");
 	if (!ACTIONS.includes(r.action)) throw new Error(`action not allowed: ${r.action}`);
 	const profile: Profile = r.profile;
-	// crew = northernaut-pi (with the permission gate); crew-plain = plain pi (no gate).
+	// crew = what the CLI runs by default, and the gate comes with the northernaut-pi package. crew-plain = pi with no package at all.
 	if (profile === "crew-plain" && r.action === "board") throw new Error("the board reads issues that other people write, so it needs the permission gate");
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
-	const env = { CREW_PI: profile === "crew-plain" ? piCommand("pi") : (process.env.CREW_PI ?? piCommand("northernaut-pi")) };
+	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi") };
 	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	const cmd = (args: string[], id?: string, cwd?: string): Command => ({ args, env, profile, jobId: id, cwd });

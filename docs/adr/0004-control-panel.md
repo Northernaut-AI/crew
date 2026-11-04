@@ -6,7 +6,7 @@ Deciders: Furkan, oecer
 
 ## Context
 The CLI is the only way to start, approve or watch jobs. The owner wants to do this from a phone,
-in both profiles: crew (`CREW_PI=northernaut-pi`, or the owner's value) and crew-plain (`CREW_PI=pi`, no permission gate under the default engine).
+in both profiles: crew (the owner's `CREW_PI`, else `pi`, with the gate if Pi loads the northernaut-pi package) and crew-plain (`pi --no-extensions`, no permission gate under the default engine).
 
 ## Decision
 Add `crew panel`: a small web server (`node:http`, no new dependencies) plus a plain HTML/CSS/JS
@@ -18,7 +18,7 @@ mobile-first PWA in `src/panel/ui/`.
 - **Live updates:** Server-Sent Events from `fs.watch` on the jobs, improve and runs folders.
 - **Auth:** binds to `127.0.0.1`; a random token in `~/.crew/panel/token` (mode 0600) is required on
   every request; POST also needs the same origin. `--host` must be passed on purpose (Tailscale/LAN).
-- **Profiles:** crew-plain is the same CLI with `CREW_PI=pi`; the UI labels it "no gate". It is off unless the panel
+- **Profiles:** crew-plain is the same CLI with `CREW_PI=pi` and `CREW_PI_NO_EXTENSIONS=1`; the UI labels it "no gate". It is off unless the panel
   starts with `--allow-plain`, which works only on this machine, and never for the board or a GitHub issue. A job keeps
   the profile it started with, so the token alone cannot turn off the gate.
 - **Push approval:** the panel starts `crew approve <job> --base <branch>` from an "Accept and create PR"
