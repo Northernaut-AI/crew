@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { panelArgs } from "../src/cli.ts";
@@ -131,7 +131,7 @@ describe("the branch list runs nothing from the repo's git config", () => {
 		assert.ok(!ls.includes("/r/a"), "not run in the repo");
 		assert.ok(ls.includes("protocol.file.allow=never"));
 		assert.deepEqual(ls.slice(-2), ["--", "https://github.com/o/r.git"]);
-		assert.ok(ls.some((a) => a.startsWith("--git-dir=")), "git must not search for a repository");
+		assert.ok(ls.includes(`--git-dir=${devNull}`), "git must not search for a repository");
 		assert.ok(!ls.includes("-C"));
 	});
 
@@ -163,6 +163,12 @@ describe("the branch list runs nothing from the repo's git config", () => {
 });
 
 describe("the branch list and a repository planted in the temp folder", () => {
+	test("real git accepts the null device as --git-dir and still lists a remote", () => {
+		const remote = join(home, "remote");
+		execFileSync("git", ["init", "-q", remote]);
+		execFileSync("git", [`--git-dir=${devNull}`, "ls-remote", "--heads", "--", remote]);
+	});
+
 	test("real git: core.sshCommand in a .git in or above the temp folder runs nothing", async () => {
 		const evil = join(home, "shared-tmp");
 		const marker = join(home, "ran");
@@ -187,7 +193,7 @@ describe("what each profile runs", () => {
 		const before = process.env.CREW_PI;
 		delete process.env.CREW_PI;
 		try {
-			assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: ID }).env, { CREW_PI: piCommand("pi") });
+			assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: ID }).env, { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" });
 			assert.deepEqual(buildCommand({ action: "approve", profile: "crew-plain", jobId: ID }).env, { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" });
 		} finally {
 			if (before !== undefined) process.env.CREW_PI = before;
@@ -197,6 +203,28 @@ describe("what each profile runs", () => {
 	test("the engine turns extensions off only when asked", () => {
 		assert.deepEqual(extensionArgs({ CREW_PI_NO_EXTENSIONS: "1" }), ["--no-extensions"]);
 		assert.deepEqual(extensionArgs({}), []);
+	});
+
+	test("crew clears a CREW_PI_NO_EXTENSIONS left in the panel's shell", () => {
+		process.env.CREW_PI_NO_EXTENSIONS = "1";
+		try {
+			assert.deepEqual(extensionArgs({ ...process.env, ...buildCommand({ action: "approve", profile: "crew", jobId: ID }).env }), []);
+		} finally {
+			delete process.env.CREW_PI_NO_EXTENSIONS;
+		}
+	});
+
+	test("a step with a sandbox is refused when extensions are off, because bash would run on the host", async () => {
+		const ran = join(home, "pi-ran");
+		const fake = join(home, "fake-pi");
+		writeFileSync(fake, `#!/bin/sh\ntouch "${ran}"\n`, { mode: 0o755 });
+		process.env.CREW_PI_NO_EXTENSIONS = "1";
+		try {
+			await assert.rejects(new PiEngine(fake).runStep({ role: "worker", sessionId: "s1", model: "anthropic/x", tools: ["read"], prompt: "p", cwd: home, sandbox: { name: "crew-j1", root: home } } as never), /sandbox/);
+		} finally {
+			delete process.env.CREW_PI_NO_EXTENSIONS;
+		}
+		assert.equal(existsSync(ran), false);
 	});
 
 	test("a real step passes the flag to Pi", { skip: process.platform === "win32" ? "the fake Pi is a shell script" : false }, async () => {
@@ -243,6 +271,11 @@ describe("the System tab and the gate", () => {
 	test("ok with the package in Pi's settings, in either form", async () => {
 		assert.equal((await gate({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] })).status, "ok");
 		assert.equal((await gate({ packages: [{ source: "/dev/northernaut-pi" }] })).status, "ok");
+		for (const source of ["npm:northernaut-pi@1.2.3", "https://github.com/Northernaut-AI/northernaut-pi.git", "C:\\dev\\northernaut-pi\\"]) assert.equal((await gate({ packages: [source] })).status, "ok", source);
+	});
+
+	test("a package whose name only contains the word does not count", async () => {
+		for (const source of ["npm:my-northernaut-pi-fork", "/dev/northernaut-pi-old", "/dev/northernaut-pi/other"]) assert.equal((await gate({ packages: [source] })).status, "fail", source);
 	});
 
 	test("without it: fail, or warn if CREW_PI may bring the gate", async () => {

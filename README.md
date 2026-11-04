@@ -65,7 +65,8 @@ Off by default. Turn it on per repo in `.crew.json`:
 - `image`: any image with `bash` and your project's tools (letters, digits and `. _ - / :`). `network`: `"none"`
   (default) or `"bridge"` (needed if commands must download packages).
 - Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension installed in Pi. Without
-  that extension Pi ignores `CREW_SANDBOX` and bash runs on the host; crew cannot detect that.
+  that extension Pi ignores `CREW_SANDBOX` and bash runs on the host; crew cannot detect that. The one case crew
+  knows: the panel's `crew-plain` profile turns extensions off, so crew refuses its steps on a repo with a sandbox.
 - For `crew run`, `crew board` and `crew improve` trials, crew starts one container per job (`crew-<job>`, one per
   trial worktree for improve) before a step: the job's checkout (or worktree) mounted at `/work`, no network,
   all capabilities dropped, `no-new-privileges`, and on Linux or macOS your own user id. Each step gets
@@ -266,7 +267,7 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
   network who has the panel token can start such a job.
 - **crew vs crew-plain:** each job keeps the profile it started with. `crew` uses your `CREW_PI`, or `pi`,
   with the permission gate if Pi loads the northernaut-pi package. `crew-plain` uses `pi --no-extensions` (**no gate**,
-  marked in red). It is off unless you pass `--allow-plain`, which needs a listen address on this machine (an ssh tunnel
+  marked in red; also no MCP tools, and refused on a repo with a sandbox). It is off unless you pass `--allow-plain`, which needs a listen address on this machine (an ssh tunnel
   can still reach it, with the token), and never for the board or a GitHub issue. `CREW_ENGINE=durable` does not read
   `CREW_PI`, so `crew-plain` does not turn off its gate.
 - **It runs the CLI:** every button starts `node src/cli.ts <command>` as its own process (no shell, fixed

@@ -36,13 +36,13 @@ export const realExec: Exec = (cmd, args) =>
 		});
 	});
 
-/** `execFile` cannot start a .cmd by itself. ponytail: a .cmd path with spaces shows as failed here only; jobs are not affected. */
+/** `execFile` cannot start a .cmd by itself. Known limit: a .cmd path with spaces shows as failed here only; jobs are not affected. */
 export const piVersionArgs = (command: string): [string, string[]] => (command.toLowerCase().endsWith(".cmd") ? ["cmd.exe", ["/d", "/s", "/c", `${command} --version`]] : [command, ["--version"]]);
 
 /** Is the northernaut-pi package, which brings the permission gate, in Pi's settings? Pi lists a package as a string or as `{ source }`. */
 function gatePackageInstalled(piDir: string): boolean {
 	const packages = readJson(join(piDir, "settings.json"))?.packages;
-	return Array.isArray(packages) && packages.some((p) => /northernaut-pi/.test(String(typeof p === "string" ? p : (p as { source?: unknown })?.source)));
+	return Array.isArray(packages) && packages.some((p) => /(?:^|[/\\:])northernaut-pi(?:\.git)?(?:@[^/\\]*)?[/\\]?$/.test(String(typeof p === "string" ? p : (p as { source?: unknown })?.source)));
 }
 
 const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";

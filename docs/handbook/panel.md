@@ -100,7 +100,7 @@ Each job has one profile. It gets the profile when it starts, and keeps it for e
 | Profile | `CREW_PI` | Permission gate |
 | --- | --- | --- |
 | `crew` | Your `CREW_PI` if you set it, else `pi` | **On**, if Pi loads the northernaut-pi package |
-| `crew-plain` | `pi` with `--no-extensions` | **Off**. Pi loads no package. The job shows a red "no gate" chip. |
+| `crew-plain` | `pi` with `--no-extensions` | **Off**. Pi loads no package and no extension. The job shows a red "no gate" chip. |
 
 On Windows, the names end in `.cmd`.
 
@@ -111,6 +111,9 @@ Crew refuses `crew-plain` in these cases:
 - With `--host` on an address other than this machine. Crew checks only the address that it listens on: an ssh tunnel or `tailscale serve` can still reach the panel, and the token then still works.
 - For the board, and for a GitHub issue. Other people write that text.
 - For an action that starts agents on a `crew-plain` job, when the panel runs without `--allow-plain`. You can still reject that job.
+- For a step on a repo whose `.crew.json` sets `sandbox`. The sandbox needs the `sandbox-bash` extension, so bash would run on the host. The job fails at its first step.
+
+`--no-extensions` also removes Pi's MCP extension, so `crew-plain` steps have no Arc tools.
 
 An action cannot change the profile of a job. A job that the panel did not start counts as `crew`.
 
@@ -220,7 +223,7 @@ If crew refuses the start, the dialog stays open, shows the reason and keeps wha
 | --- | --- | --- | --- |
 | **Run in CI mode** | off | Crew stops for your approval after the plan and before the push. The push goes through Sphinx. | `crew run --ci`: plain `git push` (**Sphinx does not ask**) and a draft PR. Your checkout changes branch, and it must have no uncommitted changes. |
 | **File issues automatically** | on, off in CI mode | Crew only lists them. You file them with **File issues**. A local job gets `--no-issues`. | After the push, crew files what its steps found. A CI job gets `--file-issues`. |
-| **Skip permissions (no gate)** | off | Agents run on your Pi setup. | Only with `--allow-plain`. Agents run on plain `pi` with its extensions off. Nothing checks their commands. |
+| **Skip permissions (no gate)** | off | Agents run on your Pi setup. | Only with `--allow-plain`. Agents run on plain `pi` with its extensions off. Nothing checks their commands, and they have no MCP tools. A repo with a sandbox refuses it. |
 
 **Cost cap** is an optional number, at most $50. It is `--cost-cap`.
 

@@ -56,6 +56,7 @@ export class PiEngine implements Engine {
 			if (!SAFE_PATH.test(req.skillsDir)) return Promise.reject(new Error(`Refusing unsafe skills path: ${req.skillsDir}`));
 			args.push("--no-skills", "--skill", req.skillsDir);
 		}
+		if (req.sandbox && extensionArgs().length) return Promise.reject(new Error("This repo sets a sandbox, and the sandbox needs northernaut-pi's sandbox-bash extension. With extensions off (crew-plain), bash would run on the host, so crew refuses to start the step. Use the crew profile."));
 		args.push(...extensionArgs());
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.

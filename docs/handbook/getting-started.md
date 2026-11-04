@@ -7,7 +7,7 @@
 | Node.js | 24 (`.node-version`), minimum 22.19 | Runs crew. Node runs the `.ts` files directly. | `node --version` |
 | Git | any recent | Branches, worktrees, pushes | `git --version` |
 | Pi | 1.5 or later | Runs each step | `pi --version` |
-| northernaut-pi | shared package | Pi with the permission gate, the skills and the prompts | `northernaut-pi --version` |
+| northernaut-pi | Pi package | The permission gate, the skills and the prompts | `pi list` |
 | GitHub CLI | any recent | Opens PRs, reads issues | `gh auth status` |
 | `git spush` | a Git alias | Pushes through Sphinx | `git config --get alias.spush` |
 

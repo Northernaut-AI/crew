@@ -19,7 +19,7 @@ mobile-first PWA in `src/panel/ui/`.
 - **Auth:** binds to `127.0.0.1`; a random token in `~/.crew/panel/token` (mode 0600) is required on
   every request; POST also needs the same origin. `--host` must be passed on purpose (Tailscale/LAN).
 - **Profiles:** crew-plain is the same CLI with `CREW_PI=pi` and `CREW_PI_NO_EXTENSIONS=1`; the UI labels it "no gate". It is off unless the panel
-  starts with `--allow-plain`, which works only on this machine, and never for the board or a GitHub issue. A job keeps
+  starts with `--allow-plain`, which needs a listen address on this machine (an ssh tunnel can still reach it, with the token), never for the board, a GitHub issue or a repo with a sandbox. A job keeps
   the profile it started with, so the token alone cannot turn off the gate.
 - **Push approval:** the panel starts `crew approve <job> --base <branch>` from an "Accept and create PR"
   button, with the branch chosen from origin's branches. It never answers Sphinx: when output goes through
