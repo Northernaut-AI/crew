@@ -60,6 +60,7 @@ scripts/setup.sh    hooks and tests
 | `summary` | Formats a job for the terminal. |
 | `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag is an error. |
 | `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
+| `deleteJob` | `crew delete`: removes the job's worktree, then the job file. |
 | `refusedInStep` | Refuses the commands that act for a person (`run`, `approve`, `reject`, `resume`, `delete`, `publish`, `merge`, `pr-ready`, `board`, `fix-pr`, `improve`, `panel`, `issues --file`) when `CREW_ROLE` is set, so a step cannot run them. |
 | `ciConfig`, `crewFor` | Build the config and the `Crew` for a job. |
 | `panelArgs` | Parses `crew panel` flags. |
@@ -124,6 +125,7 @@ Helpers of the dispatcher.
 | --- | --- |
 | `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job. |
 | `DELETABLE` | The statuses that `Store.remove` accepts. |
+| `holdsIssue` | A job that still holds a board or CI issue (any status but `cancelled`): never deleted, so the issue is not started twice. |
 | `newJobId` | Makes a job id. |
 
 ## src/engine.ts

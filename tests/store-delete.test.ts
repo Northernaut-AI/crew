@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { deleteJob } from "../src/cli.ts";
 import { actionsFor, DELETABLE as UI_DELETABLE } from "../src/panel/ui/render.js";
 import { DELETABLE, Store } from "../src/store.ts";
 import type { Job, JobStatus } from "../src/types.ts";
@@ -26,7 +27,50 @@ test("Store.remove deletes a finished job and refuses every other status", () =>
 	assert.throws(() => store.remove("jnone"), /No job/);
 });
 
+test("a job that holds a board issue is rejected first, never deleted: else the issue gets a second job and PR (#79)", () => {
+	const store = new Store(mkdtempSync(join(tmpdir(), "crew-del-")));
+	for (const [i, status] of (["done", "failed", "over_budget"] as JobStatus[]).entries()) {
+		const board = { ...job(`j20260101000${i}bord`, status), issue: 7 };
+		const ci = { ...job(`j20260101000${i}cijb`, status), ci: { issue: "o/r#7", tier2Globs: [], tests: {} } };
+		for (const j of [board, ci]) {
+			store.save(j);
+			assert.throws(() => store.remove(j.id), /holds issue #.*reject it first/, `${status} ${j.id}`);
+			assert.equal(actionsFor(j).includes("delete"), false, `the panel does not offer it: ${status}`);
+		}
+	}
+	const rejected = { ...job("j202601010009canc", "cancelled"), issue: 7 };
+	store.save(rejected);
+	assert.equal(actionsFor(rejected).includes("delete"), true);
+	assert.equal(store.remove(rejected.id).id, rejected.id, "a rejected job has given its issue back");
+});
+
+test("an id that is not a job id never reaches a file path (#79)", () => {
+	const home = mkdtempSync(join(tmpdir(), "crew-del-"));
+	const store = new Store(home);
+	writeFileSync(join(home, "victim.json"), JSON.stringify({ status: "done" }));
+	for (const id of ["../victim", "..\\victim", "j1", "j202601010000aaaa/../../victim"]) assert.throws(() => store.remove(id), /No job/, id);
+	assert.equal(existsSync(join(home, "victim.json")), true);
+});
+
 test("the panel offers Delete for exactly the statuses the store lets go", () => {
 	for (const status of ALL) assert.equal(actionsFor({ id: "j", status, steps: [] }).includes("delete"), DELETABLE.includes(status), status);
 	assert.deepEqual([...UI_DELETABLE].sort(), [...DELETABLE].sort());
+});
+
+test("crew delete removes the job's worktree first, never one of a job it refuses (#79)", async () => {
+	const store = new Store(mkdtempSync(join(tmpdir(), "crew-del-")));
+	const removed: string[] = [];
+	const actions = { removeWorktree: async (_repo: string, dir: string) => void removed.push(dir) };
+	const wt = { ...job("j202601010001wtre", "cancelled"), repo: "/wt/crew-j1", baseRepo: "/main" };
+	store.save(wt);
+	await deleteJob(store, actions, wt.id);
+	assert.deepEqual(removed, ["/wt/crew-j1"]);
+	const held = { ...job("j202601010002held", "done"), repo: "/wt/crew-j2", baseRepo: "/main", issue: 3 };
+	store.save(held);
+	await assert.rejects(deleteJob(store, actions, held.id), /holds issue/);
+	assert.deepEqual(removed, ["/wt/crew-j1"], "a refused delete removes nothing");
+	const local = job("j202601010003locl", "done");
+	store.save(local);
+	await deleteJob(store, actions, local.id);
+	assert.deepEqual(removed, ["/wt/crew-j1"], "a job in your own checkout has no worktree to remove");
 });
