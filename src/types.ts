@@ -72,6 +72,8 @@ export interface Job {
 	assignedByCrew?: boolean;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
 	baseRepo?: string;
+	/** Local jobs: `origin`'s push URL, read from the main checkout before any step, so a step cannot redirect the push (#80). */
+	pushUrl?: string;
 	/** Local jobs: the test command, read once from the main checkout before any step. A worker can edit the job's own copy. */
 	testCommand?: string;
 	/** A person opted in (`runTests` or `crew run --run-tests`): crew runs `testCommand` on the host. Jobs saved without it never do (#76). */
@@ -237,10 +239,12 @@ export interface Actions {
 	changedFiles(repo: string, from: string, to: string): Promise<string[]>;
 	/** CI: `git diff -U0` between two commits, only for `paths` (empty `paths`: empty diff). */
 	diff?(repo: string, from: string, to: string, paths: string[]): Promise<string>;
-	/** Commit the remote branch points at, or undefined if it does not exist. */
-	remoteSha(repo: string, branch: string): Promise<string | undefined>;
-	/** Push exactly `sha` to the branch. */
-	push(repo: string, branch: string, sha: string): Promise<void>;
+	/** Commit the remote branch points at, or undefined if it does not exist. `url`: the job's saved push URL instead of `origin`. */
+	remoteSha(repo: string, branch: string, url?: string): Promise<string | undefined>;
+	/** Push exactly `sha` to the branch. `url`: the job's saved push URL, pushed to without the checkout's config. */
+	push(repo: string, branch: string, sha: string, url?: string): Promise<void>;
+	/** Local jobs: where `origin` pushes, read before any step. */
+	pushUrl?(repo: string): Promise<string | undefined>;
 	findPr(repo: string, branch: string): Promise<string | undefined>;
 	/** `draft`: no person approved the push. */
 	createPr(repo: string, branch: string, title: string, body: string, base?: string, draft?: boolean): Promise<string>;

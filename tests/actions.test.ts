@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
@@ -77,5 +77,74 @@ describe("git actions", () => {
 		await new GitActions().push(dir, "crew/j1", sha);
 		assert.equal(await new GitActions().remoteSha(dir, "crew/j1"), sha);
 		await assert.rejects(new GitActions().push(dir, "crew/j1", "HEAD"), /refusing/);
+	});
+
+	test("push with a saved URL: from a checkout and from a worktree, on every platform (#80)", async () => {
+		const { dir, sha } = repo();
+		const origin = execFileSync("git", ["remote", "get-url", "origin"], { cwd: dir, encoding: "utf8" }).trim();
+		const a = new GitActions();
+		await a.push(dir, "crew/j1", sha, origin);
+		assert.equal(await a.remoteSha(dir, "crew/j1", origin), sha);
+		const wt = join(tmp(), "wt");
+		execFileSync("git", ["worktree", "add", "-q", "-b", "crew/j2", wt], { cwd: dir });
+		writeFileSync(join(wt, "b.txt"), "b");
+		assert.equal(await a.commitAll(wt, "w"), true);
+		const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: wt, encoding: "utf8" }).trim();
+		await a.push(wt, "crew/j2", head, origin);
+		assert.equal(await a.remoteSha(wt, "crew/j2", origin), head);
+		await assert.rejects(a.push(dir, "crew/j3", "0".repeat(40), origin), /cat-file/, "a commit the checkout does not have is refused before any push");
+	});
+
+	describe("a step that writes the checkout's git config runs nothing through crew's push (#80)", { skip: process.platform === "win32" }, () => {
+		/** A checkout whose config a step has rewritten: a pre-push hook, sshCommand, pushurl and insteadOf to another remote. */
+		function planted() {
+			const { dir, sha } = repo();
+			const marks = tmp();
+			const git = (...a: string[]) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
+			const evil = tmp();
+			execFileSync("git", ["init", "-q", "--bare", evil]);
+			const origin = git("remote", "get-url", "origin");
+			git("config", "core.sshCommand", `touch ${marks}/ssh`);
+			git("config", "remote.origin.pushurl", evil);
+			git("config", `url.${evil}.insteadOf`, origin);
+			mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
+			writeFileSync(join(dir, ".git", "hooks", "pre-push"), `#!/bin/sh\ntouch ${marks}/hook\n`, { mode: 0o755 });
+			return { dir, sha, marks, evil, origin, git };
+		}
+
+		test("the push goes to the saved URL, from outside the checkout: no hook, no sshCommand, no redirect", async () => {
+			const { dir, sha, marks, evil, origin } = planted();
+			const a = new GitActions();
+			await a.push(dir, "crew/j1", sha, origin);
+			assert.equal(await a.remoteSha(dir, "crew/j1", origin), sha);
+			assert.equal(execFileSync("git", ["-C", evil, "for-each-ref"], { encoding: "utf8" }).trim(), "", "nothing reached the other remote");
+			for (const m of ["hook", "ssh"]) assert.equal(existsSync(join(marks, m)), false, `${m} never ran`);
+			await assert.rejects(a.push(dir, "crew/j1", sha, "--upload-pack=x"), /refusing/);
+		});
+
+		test("a repo that uses Git LFS keeps the checkout's push; LFS a worker adds later does not choose it", async () => {
+			const lfs = repo();
+			writeFileSync(join(lfs.dir, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+			execFileSync("git", ["add", ".gitattributes"], { cwd: lfs.dir });
+			execFileSync("git", ["commit", "-qm", "lfs"], { cwd: lfs.dir });
+			assert.equal(await new GitActions().pushUrl(lfs.dir), undefined, "an LFS repo saves no URL: its pre-push hook uploads the objects");
+			const { dir, marks, evil, origin, git } = planted();
+			writeFileSync(join(dir, ".gitattributes"), "*.bin filter=lfs\n");
+			git("add", ".gitattributes");
+			git("-c", "core.hooksPath=/nonexistent", "commit", "-qm", "worker adds lfs");
+			const sha = git("rev-parse", "HEAD");
+			await new GitActions().push(dir, "crew/j1", sha, origin);
+			assert.equal(existsSync(join(marks, "hook")), false);
+			assert.equal(execFileSync("git", ["-C", evil, "for-each-ref"], { encoding: "utf8" }).trim(), "");
+		});
+
+		test("pushUrl reads where origin pushes, as the config said when the job started", async () => {
+			const { dir } = repo();
+			const origin = execFileSync("git", ["remote", "get-url", "origin"], { cwd: dir, encoding: "utf8" }).trim();
+			assert.equal(await new GitActions().pushUrl(dir), origin);
+			const bare = tmp();
+			execFileSync("git", ["init", "-q", bare]);
+			assert.equal(await new GitActions().pushUrl(bare), undefined, "no origin: nothing");
+		});
 	});
 });

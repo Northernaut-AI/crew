@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
@@ -61,6 +62,18 @@ export function noFsmonitorEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export const CREW_COMMITTER = { name: "Northernaut fix team", email: "fix-team@users.noreply.github.com" };
 /** An empty folder as core.hooksPath, so no repo hook runs (unlike /dev/null, this works on Windows too). */
 let noHooksDir: string | undefined;
+const noHooks = () => (noHooksDir ??= mkdtempSync(join(tmpdir(), "crew-nohooks-")));
+
+/** The commit's tree routes a path through Git LFS (`filter=lfs` in a .gitattributes). Reads the tree, runs no filter. */
+async function usesLfs(repo: string, sha: string): Promise<boolean> {
+	return run("git", ["grep", "-q", "-e", "filter=lfs", sha, "--", ".gitattributes", ":(glob)**/.gitattributes"], repo).then(
+		() => true,
+		() => false,
+	);
+}
+
+/** A --git-dir that does not exist: git looks for no repository, so no repo config above the folder applies. */
+const missingGitDir = () => join(tmpdir(), `crew-no-git-${randomUUID()}`);
 
 /** Where job worktrees live: ~/.crew/worktrees (or $CREW_HOME/worktrees). */
 export const worktreesRoot = () => join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "worktrees");
@@ -155,9 +168,8 @@ export class GitActions implements Actions {
 
 	async commitAll(repo: string, message: string, runHooks = false): Promise<boolean> {
 		if (!(await this.uncommitted(repo)).length) return false;
-		noHooksDir ??= mkdtempSync(join(tmpdir(), "crew-nohooks-"));
 		const { name, email } = CREW_COMMITTER;
-		const cfg = [...(runHooks ? [] : ["-c", `core.hooksPath=${noHooksDir}`]), "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
+		const cfg = [...(runHooks ? [] : ["-c", `core.hooksPath=${noHooks()}`]), "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
 		// Identity variables beat user.name/user.email, so they are set too. A hook is repo code a step could have edited, so it gets no tokens.
 		const env = { ...(runHooks ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
 		await run("git", [...cfg, "add", "-A"], repo, false, env);
@@ -176,19 +188,46 @@ export class GitActions implements Actions {
 		return run("git", ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U0", from, to, "--", ...paths], repo);
 	}
 
-	async remoteSha(repo: string, branch: string): Promise<string | undefined> {
+	/**
+	 * Where `origin` pushes, as the checkout's config says before any step ran: saved on the job, so a step cannot redirect the push.
+	 * None for a repo that uses Git LFS: LFS uploads its objects from the checkout's pre-push hook, so it pushes from the checkout, as
+	 * before. Decided here, at the start, because a worker could add `filter=lfs` to choose the old push.
+	 */
+	async pushUrl(repo: string): Promise<string | undefined> {
+		if (await usesLfs(repo, "HEAD")) return undefined;
+		const url = (await run("git", ["remote", "get-url", "--push", "origin"], repo).catch(() => "")).trim();
+		return url && !url.startsWith("-") && !/\s/.test(url) ? url : undefined;
+	}
+
+	/** `url`: the job's saved push URL, read from no repository, so the checkout's config (sshCommand, insteadOf, credential.helper) runs nothing. */
+	async remoteSha(repo: string, branch: string, url?: string): Promise<string | undefined> {
 		if (!SAFE_BRANCH.test(branch)) throw new Error(`refusing to look up branch ${branch}`);
 		// The full ref: a bare name also matches other/<name>.
 		const ref = `refs/heads/${branch}`;
-		const lines = await run("git", ["ls-remote", "--heads", "origin", ref], repo);
+		const lines = url ? await run("git", [`--git-dir=${missingGitDir()}`, "ls-remote", "--heads", "--", url, ref], tmpdir()) : await run("git", ["ls-remote", "--heads", "origin", ref], repo);
 		// git matches the end of a ref, so x/refs/heads/<branch> comes back too.
 		return lines.split("\n").map((l) => l.split(/\s+/)).find(([, name]) => name === ref)?.[0];
 	}
 
-	async push(repo: string, branch: string, sha: string): Promise<void> {
+	/**
+	 * The exact reviewed commit, not whatever the branch points at by the time of the push. Output is shown live.
+	 * With `url` (the job's saved push URL), from a new bare repo that borrows the checkout's objects: the checkout's
+	 * config and hooks, which a step can write, take no part (#80). Jobs saved before that push from the checkout.
+	 */
+	async push(repo: string, branch: string, sha: string, url?: string): Promise<void> {
 		if (!/^[0-9a-f]{40}$/.test(sha) || !SAFE_BRANCH.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
-		// The exact reviewed commit, not whatever the branch points at by the time of the push. Output is shown live.
-		await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], repo, true);
+		if (!url) return void (await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], repo, true));
+		if (url.startsWith("-")) throw new Error(`refusing to push to ${url}`);
+		const objects = join(resolve(repo, await run("git", ["rev-parse", "--git-common-dir"], repo)), "objects");
+		const relay = mkdtempSync(join(tmpdir(), "crew-push-"));
+		try {
+			await run("git", ["init", "-q", "--bare", relay], tmpdir());
+			writeFileSync(join(relay, "objects", "info", "alternates"), `${objects}\n`);
+			await run("git", ["cat-file", "-e", `${sha}^{commit}`], relay);
+			await run("git", ["-c", `core.hooksPath=${noHooks()}`, "push", "--", url, `${sha}:refs/heads/${branch}`], relay, true);
+		} finally {
+			rmSync(relay, { recursive: true, force: true });
+		}
 	}
 
 	async findPr(repo: string, branch: string): Promise<string | undefined> {

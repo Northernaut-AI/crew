@@ -90,6 +90,8 @@ export class Crew {
 			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 		};
 		this.store.save(job);
+		// Before any step. CI pushes with its checkout's credentials (actions/checkout), so only local jobs push from outside it (#80).
+		if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) this.store.save(job);
 		if (opts.worktree) {
 			try {
 				job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch);
@@ -134,8 +136,7 @@ export class Crew {
 			job.reviewedSha = undefined;
 			delete job.testFixes;
 		}
-		// A person approved this push: the PR is not a draft for lack of one.
-		if (to === "pushing") delete job.autoPushed;
+		if (to === "pushing") delete job.autoPushed; // a person approved this push: the PR is no draft for lack of one
 		job.status = to;
 		this.store.save(job);
 		return this.advance(job);
@@ -214,8 +215,7 @@ export class Crew {
 						}
 						await this.step(job, "planner", cfg, plannerPrompt(job));
 						if (!job.ci && !skipsPlan(job)) return this.stop(job, "awaiting_plan_approval");
-						// Checked at `crew run` too, but an approve or resume can run in a shell with no gate (#77).
-						if (!job.ci && extensionArgs().length) return this.stop(job, "awaiting_plan_approval", "plan approval is skipped, but this run has no permission gate: a person decides");
+						if (!job.ci && extensionArgs().length) return this.stop(job, "awaiting_plan_approval", "plan approval is skipped, but this run has no permission gate: a person decides"); // also on approve or resume (#77)
 						if (!job.ci) {
 							job.status = "working";
 							this.store.save(job);
