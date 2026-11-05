@@ -173,7 +173,7 @@ export class Crew {
 				this.store.save(job);
 			}
 			if (job.status === "failed" && job.resumeFrom) job.status = job.resumeFrom;
-			return this.advance(job);
+			return this.advance({ ...job, note: undefined }); // the old stop reason is not true while it runs (#74)
 		});
 	}
 

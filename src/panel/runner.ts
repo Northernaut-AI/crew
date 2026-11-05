@@ -268,7 +268,7 @@ export class PanelRunner {
 		for (const f of this.records()) {
 			if (f.endedAt || busyKey(f) !== key) continue;
 			if (alive(f.pid)) found = true;
-			else this.save({ ...f, endedAt: new Date().toISOString(), exitCode: f.exitCode ?? null });
+			else this.closeDead(f);
 		}
 		return found;
 	}
@@ -322,8 +322,17 @@ export class PanelRunner {
 		return rec;
 	}
 
+	/** A run whose process died while the panel was down is closed here, as `busy` does, so Logs does not call it running (#50). */
 	list(): RunRecord[] {
-		return this.records().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+		return this.records()
+			.map((f) => (f.endedAt || alive(f.pid) ? f : this.closeDead(f)))
+			.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+	}
+
+	private closeDead(f: RunRecord): RunRecord {
+		const closed = { ...f, endedAt: new Date().toISOString(), exitCode: f.exitCode ?? null };
+		this.save(closed);
+		return closed;
 	}
 
 	/** The run's output with secrets hidden; only the last `maxBytes` are returned. */

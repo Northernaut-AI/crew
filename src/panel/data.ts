@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { SAFE_BRANCH } from "../actions.ts";
@@ -183,6 +183,8 @@ export function timeline(home = crewHome(), f: TimelineFilter = {}): TimelineEnt
 export function runningSteps(home = crewHome(), now = new Date()) {
 	const out: { jobId: string; role: Role; round: number; startedAt: string; elapsedMs: number }[] = [];
 	for (const j of allJobs(home)) {
+		// A step stays `running` when its job fails, so a resume continues it; nothing runs it then (#37).
+		if (nextAction(j.status) !== "watch") continue;
 		for (const s of j.steps ?? []) {
 			if (s.status === "running") out.push({ jobId: j.id, role: s.role, round: s.round, startedAt: s.startedAt, elapsedMs: now.getTime() - new Date(s.startedAt).getTime() });
 		}
@@ -235,11 +237,22 @@ export interface FolderList {
 const MAX_FOLDERS = 500;
 
 /** From the text of the config: this runs when a list opens, so nothing from the folder may run. A worktree's `.git` is a file, and is a repo with no config here. */
+/** lstat, so a link is never followed to what it points at. */
+function statOrUndefined(p: string) {
+	try {
+		return lstatSync(p);
+	} catch {
+		return undefined;
+	}
+}
+
 function folderKind(dir: string): FolderKind {
 	const git = join(dir, ".git");
 	if (!existsSync(git)) return "none";
 	const config = join(git, "config");
-	if (!existsSync(config)) return "git";
+	// Only a plain, small file is read: a FIFO, or a link to /dev/zero, would hang the whole panel (#78).
+	const st = statOrUndefined(config);
+	if (!st?.isFile() || st.size > 64 * 1024) return "git";
 	const origin = /\[remote "origin"\]([^[]*)/.exec(readFileSync(config, "utf8"))?.[1] ?? "";
 	return /url\s*=\s*\S*github/i.test(origin) ? "github" : "git";
 }
@@ -247,6 +260,8 @@ function folderKind(dir: string): FolderKind {
 /** Folder names under `root`, for the panel's picker. No file names, and a symlink that leaves `root` does not exist here. */
 export function listFolders(path: string | undefined, root: string): FolderList {
 	if (path !== undefined && (!isAbsolute(path) || path.split(/[\\/]/).includes(".."))) throw new Error("path must be absolute, without ..");
+	// Before realpath: on Windows, resolving \\host\share connects over SMB and can send your NTLM hash there (#78).
+	if (path !== undefined && /^[\\/]{2}/.test(path)) throw new Error("path must be a local folder, not a network path");
 	const top = realpathSync(root);
 	const inside = (p: string) => p === top || p.startsWith(top + sep);
 	let real: string;

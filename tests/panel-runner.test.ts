@@ -173,6 +173,15 @@ describe("panel runner: process", () => {
 		assert.equal(redact("plain text"), "plain text");
 	});
 
+	test("a run whose process died while the panel was down is listed as ended (#50)", () => {
+		const { runner } = setup();
+		writeFileSync(join(runner.dir, "rdead00000000.json"), JSON.stringify({ id: "rdead00000000", action: "resume", profile: "crew", pid: 2 ** 22 + 12345, startedAt: "2026-11-02T10:00:00Z" }));
+		const [rec] = runner.list();
+		assert.ok(rec.endedAt, "closed");
+		assert.equal(rec.exitCode, null, "its exit code is lost");
+		assert.ok(JSON.parse(readFileSync(join(runner.dir, "rdead00000000.json"), "utf8")).endedAt, "and saved");
+	});
+
 	test("readLog refuses ids that are not run ids", () => {
 		const { runner } = setup();
 		assert.throws(() => runner.readLog("../../etc/passwd"));
