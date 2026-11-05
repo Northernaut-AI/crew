@@ -109,6 +109,8 @@ Helpers of the dispatcher.
 | `testOnce` | Runs the test command once for a commit. |
 | `ciChecks` | The CI checks after an approving review. |
 | `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved. |
+| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person: `.github/**`, `risk-map.yml`, `product-pack.yml`, `.crew.json`, `package.json`, git hook folders, `.pi/**`. |
+| `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. |

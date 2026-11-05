@@ -51,7 +51,7 @@ The later row wins, for each role:
 
 ### Run without approval
 
-> **Warning.** With the plan skip on, no person reads the plan. With the push skip on, no person reads the change before crew pushes and opens a PR. With both on, nobody reads either. The checks are the reviewer's verdict, which is model text, and the permission gate. Crew does not measure Tier 2 paths or tests itself, as it does in CI mode. Check that the System tab shows the gate before you turn this on.
+> **Warning.** With the plan skip on, no person reads the plan. With the push skip on, no person reads the code before crew pushes and opens a PR, even if a person read the plan. With both on, nobody reads either. The checks are the reviewer's verdict, which is model text, the permission gate, and the stops in the table below. Check that the System tab shows the gate before you turn this on.
 
 Each approval has its own switch. Crew asks for two approvals, and you can skip either one:
 
@@ -63,15 +63,17 @@ Each approval has its own switch. Crew asks for two approvals, and you can skip 
 | Event | With the skip on |
 | --- | --- |
 | The plan is ready | With `skipPlanApproval`, the job goes on. |
-| The review says APPROVE | With `skipPushApproval`, crew pushes the reviewed commit and opens a PR. The PR body says which approval no person gave. |
+| The review says APPROVE | With `skipPushApproval`, crew pushes the reviewed commit and opens a **draft** PR, so auto-merge or a merge queue cannot take it before someone looks. The PR body says which approval no person gave. |
+| The change needs a person | The job stops at `awaiting_push_approval`, with a note that says why, even with `skipPushApproval`: a file in `.github/`, `risk-map.yml`, `product-pack.yml`, `.crew.json`, any `package.json`, a git hook folder or `.pi/` changed, or a Tier 2 path from the main checkout's `risk-map.yml`; crew rewrote a REQUEST CHANGES with no `[must]` item to APPROVE; the job is over its cost cap; crew could not list the changed files; or this run has no permission gate. |
+| The plan is ready, with no permission gate | The job stops at `awaiting_plan_approval`, even with `skipPlanApproval`. |
 | The review says NEEDS HUMAN | The job stops at `awaiting_push_approval`. |
 | No verdict, or REQUEST CHANGES after the last round | The job stops at `needs_human`. |
 | The branch moved after the review, or a step failed | The job stops. |
-| The cost cap | The job stops at `over_budget`. |
+| The cost cap | The job stops at `over_budget` before a step. A job that the last review took over the cap waits at `awaiting_push_approval`. |
 
 Crew never merges. A job reads the setting once, when it starts, and keeps it. `--skip-plan-approval` and `--skip-push-approval` turn one on for one job, `--no-skip-plan-approval` and `--no-skip-push-approval` turn one off. `--auto-approve` and `--no-auto-approve` set both, and a flag for one approval beats them.
 
-The setting does not apply to board jobs, because other people write issues. It does not apply to CI jobs, which use `--confirm-pr`. It does not apply with no permission gate: a skip flag is then an error, and the global setting has no effect.
+The setting does not apply to board jobs, because other people write issues. It does not apply to CI jobs, which use `--confirm-pr`. It does not apply with no permission gate: a skip flag is then an error, the global setting has no effect, and a job that skips an approval stops for it when it is approved or resumed in a shell with no gate.
 
 Crew never reads this setting from `.crew.json`, because a worker can write that file.
 

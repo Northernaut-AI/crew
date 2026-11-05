@@ -1,6 +1,6 @@
 # Security
 
-- crew never pushes or deploys without a human `crew approve`.
+- crew never pushes without a human `crew approve`, unless you turned on Skip push approval (settings or `--skip-push-approval`) for a local job. Then an approving review pushes a draft PR, and crew still stops for a person when the change touches CI config, crew's rules, `package.json` or a Tier 2 path, when crew rewrote the verdict, when the job is over its cost cap, or when the run has no permission gate. CI mode pushes a draft PR with no person unless `--confirm-pr`. Board and fix jobs always ask. See ADR 0008.
 - crew merges only when a human asks, with `crew merge` or **Accept** on the panel's Board. It never overrides branch protection, and it merges only the commit the human saw. Anyone with the panel token can merge, so keep the token private.
 - The permission gate (northernaut-pi) applies inside every step. Report problems privately to the repo admins.
 

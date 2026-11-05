@@ -1,6 +1,7 @@
-import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
+import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Globs, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import { MAX_COST_CAP_USD } from "./config.ts";
+import { extensionArgs } from "./engine.ts";
 import { withoutFindings } from "./issues.ts";
 import type { Actions, CiState, Job, Role, TestRunner } from "./types.ts";
 
@@ -132,6 +133,30 @@ const maySkip = (job: Job) => job.issue === undefined && !job.pushTo;
 export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 
+/** Always a person's call before an unattended push, whatever risk-map.yml says: CI config, crew's own rules, scripts that run on install or test. */
+export const PUSH_GUARD_GLOBS = [".github/**", "risk-map.yml", "**/product-pack.yml", ".crew.json", "package.json", "**/package.json", ".githooks/**", ".husky/**", ".pi/**"];
+
+/**
+ * Why an approving review must still wait for a person when the push approval is skipped (#77), or undefined.
+ * Crew skips only the approvals it can stand behind: no gate, a verdict crew rewrote, a cap passed, or a protected file changed each stop it.
+ */
+export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; changed: string[] | undefined; globs: string[]; gateOff: boolean }): string | undefined {
+	if (opts.gateOff) return "push approval is skipped, but this run has no permission gate: a person decides";
+	if (opts.rewritten) return "the reviewer asked for changes but listed no [must] item; crew counted it as APPROVE, so a person decides";
+	if (job.costTotal > job.costCap) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}: a person decides on the push`;
+	if (!opts.changed) return "crew could not tell which files changed: a person decides";
+	const hits = tier2Hits(opts.changed, [...PUSH_GUARD_GLOBS, ...opts.globs]);
+	if (hits.length) return `the change touches protected files (${hits.slice(0, 5).join(", ")}${hits.length > 5 ? ", ..." : ""}): a person decides`;
+	return undefined;
+}
+
+/** `pushNeedsPerson` for the reviewed commit: the changes since the worker started, against the main checkout's risk-map.yml (the worker does not edit that one). */
+export async function unattendedPushStop(actions: Actions, job: Job, headSha: string, rewritten: boolean): Promise<string | undefined> {
+	const base = job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+	const changed = base ? await Promise.resolve().then(() => actions.changedFiles(job.repo, base, headSha)).catch(() => undefined) : undefined;
+	return pushNeedsPerson(job, { rewritten, changed, globs: tier2Globs(job.baseRepo ?? job.repo), gateOff: extensionArgs().length > 0 });
+}
+
 export function prBody(job: Job): string {
 	if (job.ci) return ciPrBody(job, job.ci);
 	return [
@@ -229,7 +254,8 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void): Pr
 	job.pushedSha = reviewed;
 	save();
 	if (!job.prUrl) {
-		job.prUrl = (await actions.findPr(job.repo, remote)) ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase));
+		// No person approved this push: a draft, so a merge queue or auto-merge cannot take it before someone looks.
+		job.prUrl = (await actions.findPr(job.repo, remote)) ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed));
 		save();
 	}
 }

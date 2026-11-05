@@ -110,11 +110,20 @@ class FakeActions implements Actions {
 	async findPr() {
 		return this.pr;
 	}
+	/** What the job changed, as `git diff --name-only base..head` would list it. */
+	changed: string[] = ["src/a.ts"];
+	changedFrom?: string;
+	async changedFiles(_repo: string, from: string) {
+		this.changedFrom = from;
+		return this.changed;
+	}
 	prBody = "";
 	prBase?: string;
-	async createPr(_repo: string, _branch: string, _title: string, body: string, base?: string) {
+	prDraft?: boolean;
+	async createPr(_repo: string, _branch: string, _title: string, body: string, base?: string, draft?: boolean) {
 		this.prBody = body;
 		this.prBase = base;
+		this.prDraft = draft;
 		this.prsCreated++;
 		this.pr = "https://github.com/x/y/pull/1";
 		return this.pr;
@@ -223,6 +232,70 @@ describe("auto-approve", () => {
 			assert.equal(actions.pushes, 0);
 		});
 	}
+
+	test("an unattended push opens a draft PR; a person's approval does not", async () => {
+		const auto = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		assert.equal(auto.job.status, "done");
+		assert.equal(auto.actions.prDraft, true);
+		assert.equal(auto.actions.changedFrom, "base", "changes are measured from where the worker started");
+		const asked = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {});
+		await asked.crew.approve(asked.job.id);
+		await asked.crew.approve(asked.job.id);
+		assert.equal(asked.actions.prDraft, false);
+	});
+
+	describe("a skipped push still waits for a person when the change needs one (#77)", () => {
+		const stopsAt = async (opts: object, set: (m: ReturnType<typeof make>) => void, reviewer = ["Verdict: APPROVE"]) => {
+			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer });
+			set(m);
+			const job = await m.crew.start("t", "/repo", opts);
+			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(m.actions.pushes, 0);
+			return { job, m };
+		};
+		for (const file of [".github/workflows/ci.yml", "risk-map.yml", "package.json", "web/package.json", ".crew.json", ".githooks/pre-push"]) {
+			test(`a change to ${file}`, async () => {
+				const { job, m } = await stopsAt({ autoApprove: true }, (m) => (m.actions.changed = ["src/a.ts", file]));
+				assert.match(job.note ?? "", new RegExp(`protected files \\(${file.replaceAll(".", "\\.")}`));
+				assert.equal((await m.crew.approve(job.id)).status, "done", "a person can still approve it");
+				assert.equal(m.actions.prDraft, false);
+			});
+		}
+		test("a review crew rewrote from REQUEST CHANGES to APPROVE", async () => {
+			const { job } = await stopsAt({ autoApprove: true }, () => {}, ["Verdict: REQUEST CHANGES\nBlocking: SQL injection in db.ts:10"]);
+			assert.match(job.note ?? "", /listed no \[must\] item/);
+		});
+		test("a job over its cost cap", async () => {
+			const { job } = await stopsAt({ autoApprove: true, costCap: 0.25 }, (m) => {
+				const runStep = m.engine.runStep.bind(m.engine);
+				m.engine.runStep = async (req) => ({ ...(await runStep(req)), costUsd: req.role === "reviewer" ? 0.3 : 0 });
+			});
+			assert.match(job.note ?? "", /cap \$0\.25/);
+		});
+		test("crew cannot tell what changed", async () => {
+			const { job } = await stopsAt({ autoApprove: true }, (m) => {
+				m.actions.changedFiles = async () => {
+					throw new Error("git failed");
+				};
+			});
+			assert.match(job.note ?? "", /could not tell which files changed/);
+		});
+		test("a resume with no permission gate, for the plan and for the push", async () => {
+			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			process.env.CREW_PI_NO_EXTENSIONS = "1";
+			try {
+				const job = await m.crew.start("t", "/repo", { autoApprove: true });
+				assert.equal(job.status, "awaiting_plan_approval");
+				assert.match(job.note ?? "", /no permission gate/);
+				const after = await m.crew.approve(job.id);
+				assert.equal(after.status, "awaiting_push_approval");
+				assert.match(after.note ?? "", /no permission gate/);
+				assert.equal(m.actions.pushes, 0);
+			} finally {
+				delete process.env.CREW_PI_NO_EXTENSIONS;
+			}
+		});
+	});
 
 	test("the cost cap still stops it", async () => {
 		const { job, actions } = await run({ planner: ["PLAN"] }, { autoApprove: true, costCap: 0.05 });

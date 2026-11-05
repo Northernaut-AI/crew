@@ -1,8 +1,9 @@
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, pushOnce, raiseCostCap, releaseIssue, reviewCount, skipsPlan, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, pushOnce, raiseCostCap, releaseIssue, reviewCount, skipsPlan, skipsPush, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { addFindings, fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
+import { extensionArgs } from "./engine.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, sandboxRoot, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
@@ -133,6 +134,8 @@ export class Crew {
 			job.reviewedSha = undefined;
 			delete job.testFixes;
 		}
+		// A person approved this push: the PR is not a draft for lack of one.
+		if (to === "pushing") delete job.autoPushed;
 		job.status = to;
 		this.store.save(job);
 		return this.advance(job);
@@ -211,6 +214,8 @@ export class Crew {
 						}
 						await this.step(job, "planner", cfg, plannerPrompt(job));
 						if (!job.ci && !skipsPlan(job)) return this.stop(job, "awaiting_plan_approval");
+						// Checked at `crew run` too, but an approve or resume can run in a shell with no gate (#77).
+						if (!job.ci && extensionArgs().length) return this.stop(job, "awaiting_plan_approval", "plan approval is skipped, but this run has no permission gate: a person decides");
 						if (!job.ci) {
 							job.status = "working";
 							this.store.save(job);
@@ -302,6 +307,9 @@ export class Crew {
 						}
 						if (verdict === "APPROVE" && !skipsPush(job)) return this.stop(job, "awaiting_push_approval", job.note);
 						if (verdict === "APPROVE") {
+							const guard = await unattendedPushStop(this.actions, job, head.sha, verdict !== parseVerdict(report));
+							if (guard) return this.stop(job, "awaiting_push_approval", guard);
+							job.autoPushed = true;
 							job.status = "pushing";
 							this.store.save(job);
 							break;
