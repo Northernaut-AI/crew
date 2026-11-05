@@ -28,7 +28,7 @@ logbook, so a job survives a crash or restart and continues where it stopped.
 
 `crew stats [--json]` shows step time (p50, p95; nearest-rank) and cost per role over all jobs. Steps still running are counted but left out of the times.
 
-Jobs live in `~/.crew/jobs/<job>.json`. The PR is merged on GitHub after CI (protected `main`).
+Jobs live in `~/.crew/jobs/<job>.json`. Merge the PR on GitHub after CI (protected `main`), or from the panel's Board with **Accept** (`crew merge`).
 
 ## How it works
 
@@ -298,7 +298,7 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
     step. The box shows only with `--allow-plain`.
   Under each box, the dialog says what happens when the box is off and when it is on. The dialog shows a red
   warning when CI mode, hooks or Skip permissions is on.
-- **Who can push:** anyone with the panel token can start a push and also see the Sphinx link. Keep the token private.
+- **Who can push and merge:** anyone with the panel token can start a push, see the Sphinx link, and merge a PR that can merge. A merge does not go through Sphinx. Keep the token private.
 - **Not yet:** a lock per job (the panel refuses a second action on the same job it started, but a CLI
   run at the same moment is not detected) and live output of a running step (the panel shows a step when it ends).
 

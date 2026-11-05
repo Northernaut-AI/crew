@@ -123,6 +123,8 @@ The page always calls the `crew` profile gated, but only Pi knows what it loads.
 
 ## Jobs tab
 
+**By status** groups jobs into Waiting for you, Running and Finished. Each card shows its folder, and the pills filter by folder. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its card shows the checkout it came from, and the job page shows both.
+
 The list has three groups: **Waiting for you**, **Running** and **Finished**. Each group shows its newest job first. Each job shows its status, profile, repo, issue, task, id, round, cost and last change. You can filter by status and search the task, the id and the branch. The status list has 8 statuses (issue #23).
 
 ### Status chips
@@ -215,7 +217,7 @@ The page shows the proposal and says that there is nothing to approve. A person 
 
 ### New job
 
-Tap **+ New job**. The dialog asks for the task (at most 4000 characters) and the repo (an absolute path, with suggestions from past jobs). Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
+Tap **+ New job**. The dialog asks for the task (at most 4000 characters) and the folder. Tap **Choose folder** to see recent folders and browse the folders in your home, or type an absolute path. The field starts with the last folder you chose on this device. Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
 
 If crew refuses the start, the dialog stays open, shows the reason and keeps what you typed. If you close the dialog, the panel keeps the task text until you reload the page.
 
@@ -241,7 +243,30 @@ The job keeps the Skip permissions choice: Approve and Resume run it the same wa
 
 ## Board tab
 
-Choose a repo and the number of jobs at once (1 to 4), then tap **Dry run** or **Start**. The tab also shows the board lock, the last board output, the issues with jobs, and the worktrees. See [GitHub board](board.md).
+Choose a folder with **Choose folder**, or type its path. The Board shows that repo's work in three columns, live from GitHub. On a phone, swipe between the columns. **Refresh** asks GitHub again. Otherwise the page keeps GitHub's answer for 30 seconds.
+
+| Column | Holds | Action |
+|---|---|---|
+| To do | Open issues with no job, at most 100 | **Start job**. A blocked issue shows its blocker and has no button. |
+| In progress | This folder's jobs that are not done or cancelled | Tap to open the job. |
+| Pull requests | All open PRs on the repo, by anyone, at most 100 | **Accept**, and **Mark ready** for a draft. |
+
+Tap an issue to read it. Tap a PR to see each check, with a link to its log.
+
+**Start job** starts a normal job in its own worktree, and assigns the issue to you. It still stops for plan approval and push approval. The sheet warns you if the issue is not `parallel-safe`, if other jobs are active in the folder, or if someone else has the issue, but you can go on. If you reject the job, crew removes the assignment, but only if crew made it.
+
+**Accept** merges the PR, and deletes its branch. The button is off, and the card says why, unless every one of these is true:
+
+- The PR is not a draft, and has no conflicts.
+- GitHub says it can merge, so branch protection is satisfied.
+- Every check passed, not only the required ones.
+- You have permission to merge.
+
+The sheet asks for the merge method, from those the repo allows, and warns you about a PR with no checks and a PR from a fork. Crew asks GitHub again before it merges, and merges only the commit you saw. It never overrides branch protection. Sphinx does not ask about a merge, because a merge is not a push.
+
+A folder with no GitHub origin shows a message. So does `gh` when it is not logged in. To read a page, crew reads only the folder's origin URL, and runs `gh` from another folder, because a repo's own config can run commands.
+
+**Auto-pick and worktrees** holds the older way to start: choose the number of jobs at once (1 to 4), then tap **Dry run** or **Start**. It also shows the board lock, the last board output and the worktrees. See [GitHub board](board.md).
 
 ## Logs tab
 

@@ -97,3 +97,9 @@ Redaction works by pattern. It can miss a secret with an unusual shape.
 ## Report a problem
 
 Report security problems privately to the repo admins. See `SECURITY.md`.
+
+## Merging from the panel
+
+Anyone with the panel token can merge a PR that can merge. Crew never uses `gh pr merge --admin` or `--auto`, so branch protection still applies. It merges only the commit the human saw, and asks GitHub again first. Sphinx does not ask about a merge, because a merge is not a push.
+
+Reading the Board runs nothing from the repo. Crew reads only its origin URL, and runs `gh` from another folder. The folder picker lists folder names inside your home, and never file names. It does not follow a link that leaves your home. Issue and PR text is untrusted, so the page shows it as plain text and uses only `https` links from it.

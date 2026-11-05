@@ -9,6 +9,10 @@ crew board --repo /path/to/repo [--max 2]     # start it
 
 A pass does its work and exits. Run it again when a job finishes or a PR merges.
 
+To start one issue you chose, use `crew board --repo /path/to/repo --issue <n>`, or **Start job** on the panel's Board. It ignores the slots and the order. It refuses a closed issue, an open blocker and an issue that has a job. A short lock, `board-claim.lock` in crew's folder, makes sure that one issue never gets two jobs. Different issues do not wait for each other's plans.
+
+Crew assigns each issue it starts to the logged-in `gh` user. A failed assign is a warning, and the job goes on. When a job is cancelled, crew removes the assignment, but only if crew made it. `crew run --ci --issue` assigns too. A hand-off job does not, because it has no token.
+
 ## What one pass does
 
 ```

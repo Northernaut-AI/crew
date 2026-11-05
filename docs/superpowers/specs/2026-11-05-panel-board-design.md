@@ -1,6 +1,6 @@
 # Panel: folder picker, clearer Jobs, Jira-style Board
 
-Date: 2026-11-05. Status: awaiting approval.
+Date: 2026-11-05. Status: approved by the owner.
 
 Items marked **(call)** are the author's decisions, not the owner's. The owner can overrule them.
 
