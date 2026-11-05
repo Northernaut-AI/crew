@@ -60,6 +60,7 @@ scripts/setup.sh    hooks and tests
 | `summary` | Formats a job for the terminal. |
 | `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag is an error. |
 | `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
+| `refusedInStep` | Refuses the commands that act for a person (`run`, `approve`, `reject`, `resume`, `delete`, `publish`, `merge`, `pr-ready`, `board`, `fix-pr`, `improve`, `panel`, `issues --file`) when `CREW_ROLE` is set, so a step cannot run them. |
 | `ciConfig`, `crewFor` | Build the config and the `Crew` for a job. |
 | `panelArgs` | Parses `crew panel` flags. |
 | `approveArgs` | Parses `crew approve` flags. A missing `--base` value is an error. |

@@ -46,7 +46,7 @@
 
 **Run without approval.** These settings remove the plan approval, the push approval, or both, from new local jobs. Skipping the push approval alone already removes the only human look at the code before the push. Crew still stops for a person when the change touches CI config, crew's rules, package manager files (`package.json`, lockfiles, `.npmrc`), `.gitmodules`, git hooks or a Tier 2 path, when crew rewrote the verdict, when the job is over its cap, and when the run has no gate; an unattended push opens a draft PR. See [Run without approval](configuration.md#run-without-approval). A job reads them once, when the job starts. A step that gets past the permission gate can still edit its own job file, run `crew approve`, write `settings.json` or call the panel with its token, and so skip an approval for its own job or turn the skips on for later jobs: the only control there is the gate. Crew never reads them from a repo.
 
-**What a step can do with the token.** A step can run `bash` on the computer, so it can read `~/.crew/panel/token` and call the panel, also to approve its own job. Do not run a job on text that you do not trust while the panel runs. On Windows, mode 0600 has no effect on the token file.
+**What a step can do with the token.** A step can run `bash` on the computer, so it can read `~/.crew/panel/token` and call the panel, also to approve its own job or merge a PR. Crew refuses `crew merge`, `crew approve` and the other commands that act for a person inside a step (`CREW_ROLE` set). A step can unset that variable, so the permission gate must block these commands and reads of `~/.crew/panel/` too. Do not run a job on text that you do not trust while the panel runs. On Windows, mode 0600 has no effect on the token file.
 
 **Git and the repo's own config.** The branch list reads only the origin URL from the repo, accepts only https and ssh, and runs `git ls-remote` with no repository (a `--git-dir` that does not exist). So opening a job page runs nothing from the repo's `.git/config`.
 
@@ -101,6 +101,6 @@ Report security problems privately to the repo admins. See `SECURITY.md`.
 
 ## Merging from the panel
 
-Anyone with the panel token can merge a PR that can merge. Crew never uses `gh pr merge --admin` or `--auto`, so branch protection still applies. It merges only the commit the human saw, and asks GitHub again first.
+Anyone with the panel token can merge a PR that can merge, and a step can read the token (see above). Crew never uses `gh pr merge --admin` or `--auto`, so branch protection still applies. It merges only the commit the human saw, and asks GitHub again first.
 
 Reading the Board runs nothing from the repo. Crew reads only its origin URL, and runs `gh` from another folder. The folder picker lists folder names inside your home, and never file names. It does not follow a link that leaves your home. Issue, PR and agent text is untrusted. The page shows it as Markdown with all of it escaped, gives it no ids, and uses only `https` links from it.

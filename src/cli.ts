@@ -141,8 +141,23 @@ export function resumeArgs(args: string[]): { id?: string; costCap?: number } {
 
 const UNFINISHED: Job["status"][] =["planning", "working", "reviewing", "pushing", "failed"];
 
+/**
+ * Commands that act for a person: approve, merge, push, start or spend. A crew step (CREW_ROLE set) gets none of them, so an
+ * agent steered by issue text cannot merge a PR or approve its own job (#78). Not a boundary on its own: a step can unset the
+ * variable, so the permission gate blocks these commands too.
+ */
+const PERSON_ONLY = new Set(["run", "approve", "reject", "resume", "delete", "publish", "merge", "pr-ready", "board", "fix-pr", "improve", "panel"]);
+
+export function refusedInStep(cmd: string | undefined, rest: string[], env: NodeJS.ProcessEnv = process.env): string | undefined {
+	if (!env.CREW_ROLE || !cmd) return undefined;
+	if (!PERSON_ONLY.has(cmd) && !(cmd === "issues" && rest.includes("--file"))) return undefined;
+	return `crew ${cmd} is for a person, and this runs inside a crew ${env.CREW_ROLE} step (CREW_ROLE is set)`;
+}
+
 async function main(argv: string[]) {
 	const [cmd, ...rest] = argv;
+	const refused = refusedInStep(cmd, rest);
+	if (refused) throw new Error(refused);
 	const store = new Store();
 	const home = dirname(store.dir);
 	// The engine is built on first use, so `crew status` and friends never need CREW_ENGINE to be valid.
