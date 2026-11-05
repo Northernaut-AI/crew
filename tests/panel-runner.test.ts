@@ -211,6 +211,12 @@ describe("panel PR actions", () => {
 	test("mark ready: the CLI form", () => {
 		assert.deepEqual(buildCommand({ action: "pr-ready", profile: "crew", repo: "/r", pr: 7 }).args, ["pr-ready", "--repo", "/r", "--pr", "7"]);
 	});
+	test("a local run may start from a chosen branch; base is only for approve and run (#41)", () => {
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew", repo: "/r", task: "t", base: "develop" }).args.slice(0, 6), ["run", "t", "--repo", "/r", "--base", "develop"]);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew", repo: "/r", task: "t", base: "a b" }), /base is not a valid branch/);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew", repo: "/r", task: "t", ci: true, base: "develop" }), /base is for local jobs/);
+		assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/r", base: "develop" }), /base is only allowed for approve and run/);
+	});
 	test("fix PR: the CLI form, and it starts an agent so it needs the gate", () => {
 		assert.deepEqual(buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7 }).args, ["fix-pr", "--repo", "/r", "--pr", "7"]);
 		assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew-plain", repo: "/r", pr: 7 }), /gate/);

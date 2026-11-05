@@ -92,6 +92,11 @@ function closeSheet() {
 	// close() first: it gives the focus back to the button that opened the sheet.
 	$("#sheet-root dialog")?.close();
 	$("#sheet-root").innerHTML = "";
+	// A part of the page that loaded while the sheet was open (the PR branch list) shows now.
+	if (state.renderAfterSheet) {
+		state.renderAfterSheet = false;
+		window.dispatchEvent(new Event("crew:render"));
+	}
 }
 
 async function perform(req, onError = (message) => notify(message, true)) {

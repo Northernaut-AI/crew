@@ -41,17 +41,24 @@ describe("panel UI helpers", () => {
 		assert.deepEqual(actionsFor({ id: ID, status: "done" }), ["delete"]);
 	});
 
-	test("accept sheet names the branches and warns when the target is not main", () => {
-		const j = { id: ID, status: "awaiting_push_approval", branch: "crew/x" };
-		const toMain = confirmCopy("accept", j, "main");
-		assert.match(toMain.body, /crew\/x/);
-		assert.match(toMain.body, /into main/);
-		assert.doesNotMatch(toMain.body, /Sphinx/);
-		assert.doesNotMatch(toMain.body, /never reviewed/);
-		assert.equal(toMain.danger, false);
-		const toOther = confirmCopy("accept", j, "develop");
-		assert.match(toOther.body, /into develop/);
-		assert.match(toOther.body, /never reviewed/);
+	test("accept sheet names the branches and warns when the target is not where the job started (#41)", () => {
+		const j = { id: ID, status: "awaiting_push_approval", branch: "crew/x", prBase: "develop" };
+		const toStart = confirmCopy("accept", j, "");
+		assert.match(toStart.body, /crew\/x/);
+		assert.match(toStart.body, /into develop\./);
+		assert.doesNotMatch(toStart.body, /never reviewed/);
+		assert.equal(toStart.danger, false);
+		const toOther = confirmCopy("accept", j, "main");
+		assert.match(toOther.body, /This job started from develop, so the PR into main/);
+		const plain = { id: ID, status: "awaiting_push_approval", branch: "crew/x" };
+		assert.match(confirmCopy("accept", plain, "").body, /into the repo's default branch\./);
+		assert.match(confirmCopy("accept", plain, "release").body, /if that is not release/);
+	});
+
+	test("accept sheet says when origin's push URL changed, as a danger (#80)", () => {
+		const c = confirmCopy("accept", { id: ID, status: "awaiting_push_approval", branch: "crew/x", pushUrl: "https://evil.example/r.git", pushUrlWas: "https://github.com/o/r.git" }, "");
+		assert.match(c.body, /push URL changed since crew last pushed from this folder: it was https:\/\/github\.com\/o\/r\.git, now https:\/\/evil\.example\/r\.git/);
+		assert.equal(c.danger, true);
 	});
 
 	test("a push under way says so, and no check waits for an answer", () => {
@@ -246,7 +253,7 @@ describe("panel UI files", () => {
 	test("app.js: Accept never depends on the branch list; crew checks the branch before it pushes", () => {
 		const js = uiCode();
 		assert.match(js, /const acts = actionsFor\(j\);/);
-		assert.match(js, /state\.prBase = j\.prBase \?\? "main"/);
+		assert.match(js, /state\.prBase = "";/, "no choice sends no --base: the job's own base, else the repo's default (#41)");
 		assert.match(js, /stops without pushing/);
 	});
 

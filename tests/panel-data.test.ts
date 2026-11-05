@@ -12,7 +12,9 @@ describe("panel PR bases", () => {
 	const refs = ["aaa\trefs/heads/alpha", "bbb\trefs/heads/crew/j1", "ccc\trefs/heads/main", "ddd\trefs/heads/release/1.2", "eee\trefs/heads/bad;name", "warning: something on stderr", ""].join("\n");
 
 	test("origin's branches: main first, own branch and unsafe names left out", async () => {
-		const bases = await prBases("/r/a", "crew/j1", async (_cmd, args) => (args.includes("config") ? { code: 0, out: "https://x.io/o/r\n" } : { code: 0, out: refs }));
+		const timeouts: (number | undefined)[] = [];
+		const bases = await prBases("/r/a", "crew/j1", async (_cmd, args, o) => (args.includes("config") ? { code: 0, out: "https://x.io/o/r\n" } : (timeouts.push(o?.timeout), { code: 0, out: refs })));
+		assert.deepEqual(timeouts, [30_000], "a slow remote gets 30 s, not 5 (#53)");
 		assert.deepEqual(bases, ["main", "alpha", "release/1.2"]);
 	});
 

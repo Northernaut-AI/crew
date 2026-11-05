@@ -1,6 +1,6 @@
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { localPlanStop, noCommitsNote, tier2BlockNote } from "./flow-stops.ts";
+import { localPlanStop, noCommitsNote, pushUrlChange, tier2BlockNote, withPushUrlNote } from "./flow-stops.ts";
 import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
@@ -69,7 +69,7 @@ export class Crew {
 	 * `fixBranch` (with `worktree`): start from that branch on origin and push back to it, to fix an open PR.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; tier2?: "proposal"; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
 		const cfg = withJobModels(this.configFor(repo, repo), opts.models);
 		const id = newJobId();
 		const now = new Date().toISOString();
@@ -85,15 +85,14 @@ export class Crew {
 			...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
 			...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
 			...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
-			...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }),
+			...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
 			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 		};
 		this.store.save(job);
 		return withJobLock(this.store.dir, job.id, async () => { // from the first save, before any await (#55): a reject during setup waits
-			// Before any step. CI pushes with its checkout's credentials (actions/checkout), so only local jobs push from outside it (#80).
-			if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) this.store.save(job);
+			if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) { job.pushUrlWas = pushUrlChange(this.store.dir, repo, job.pushUrl); this.store.save(job); } // before any step; CI pushes with its checkout's credentials (#80)
 			if (opts.worktree) {
 				try {
 					job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined);
@@ -103,10 +102,9 @@ export class Crew {
 				this.store.save(job);
 			} else {
 				try {
-					await this.actions.prepareBranch(repo, job.branch);
+					await this.actions.prepareBranch(repo, job.branch, opts.base);
 				} catch (err) {
-					// Cancelled, not left in planning, where a resume would plan on whatever is checked out. The caller still gets the error.
-					this.stop(job, "cancelled", `branch setup failed: ${err instanceof Error ? err.message : err}`);
+					this.stop(job, "cancelled", `branch setup failed: ${err instanceof Error ? err.message : err}`); // not left in planning, where a resume would plan on whatever is checked out
 					throw err;
 				}
 			}
@@ -317,7 +315,7 @@ export class Crew {
 							const loose = await this.actions.uncommitted(job.repo);
 							if (loose.length) return this.stop(job, "needs_human", `uncommitted changes after the review: ${loose.slice(0, 5).join(", ")}: commit or remove them, then approve`);
 						}
-						if (verdict === "APPROVE" && !skipsPush(job)) return this.stop(job, "awaiting_push_approval", job.note);
+						if (verdict === "APPROVE" && !skipsPush(job)) return this.stop(job, "awaiting_push_approval", withPushUrlNote(job, job.note));
 						if (verdict === "APPROVE") {
 							const guard = await unattendedPushStop(this.actions, job, head.sha, verdict !== parseVerdict(report));
 							if (guard) return this.stop(job, "awaiting_push_approval", guard);
@@ -326,7 +324,7 @@ export class Crew {
 							this.store.save(job);
 							break;
 						}
-						if (verdict === "NEEDS HUMAN") return this.stop(job, "awaiting_push_approval", "reviewer: needs human (Tier 2)");
+						if (verdict === "NEEDS HUMAN") return this.stop(job, "awaiting_push_approval", withPushUrlNote(job, "reviewer: needs human (Tier 2)"));
 						if (verdict === undefined) return this.stop(job, "needs_human", "reviewer gave no verdict");
 						if (reviewCount(job) >= cfg.maxReviewRounds) return this.stop(job, "needs_human", `still REQUEST CHANGES after ${reviewCount(job)} rounds`);
 						job.round += 1;
@@ -343,8 +341,8 @@ export class Crew {
 							await handOff(this.actions, job, job.ci, job.ci.handoff);
 							return this.stop(job, "ready");
 						}
-						await pushOnce(this.actions, job, () => this.store.save(job));
-						return this.stop(job, "done");
+						const held = await pushOnce(this.actions, job, () => this.store.save(job), this.store.dir);
+						return held ? this.stop(job, "awaiting_push_approval", withPushUrlNote(job, held)) : this.stop(job, "done");
 					}
 					default:
 						return job;

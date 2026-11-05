@@ -253,6 +253,7 @@ All paths are under `CREW_HOME` (default `~/.crew`).
 ```
 ~/.crew/
   settings.json            your settings, mode 0600
+  push-urls.json           per folder, the push URL crew last pushed to (#80)
   jobs/<job>.json          the logbook, one file for each job
   worktrees/crew-<job>/    board job worktrees
   board-pass-<folder>-<hash>.lock  held during one board pass in that repo

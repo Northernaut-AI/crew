@@ -165,3 +165,10 @@ esac
 		process.env.PATH = path;
 	}
 });
+
+test("an old fix job (no saved PR number) pushes into its PR whatever that PR's base is (#40, #90)", async () => {
+	const { openFixPr } = await import("../src/flow-stops.ts");
+	const { PrBaseMismatch } = await import("../src/types.ts");
+	const actions = { findPr: async () => Promise.reject(new PrBaseMismatch("goes into release/x, not main", "https://github.com/o/r/pull/9")) };
+	assert.equal(await openFixPr(actions as never, { repo: "/w", pushTo: "feature/x" } as Job), "https://github.com/o/r/pull/9");
+});

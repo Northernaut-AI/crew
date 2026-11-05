@@ -356,9 +356,11 @@ export async function publishHandoff(repo: string, dir: string, actions = new Ci
 	await run("git", ["fetch", "--no-tags", bundle, `refs/heads/${h.branch}`], repo);
 	if ((await run("git", ["rev-parse", "FETCH_HEAD"], repo)) !== h.headSha) throw new Error(`refusing: fetched ${h.branch} is not ${h.headSha.slice(0, 7)}`);
 	if (!(await actions.isAncestor(repo, h.baseSha, h.headSha))) throw new Error(`refusing: ${h.headSha.slice(0, 7)} is not based on ${h.baseSha.slice(0, 7)}`);
+	// Before the push: an open PR into another base would already hold the commits after it (#40).
+	const open = await actions.findPr(repo, h.branch, h.base);
 	await actions.push(repo, h.branch, h.headSha);
 	actions.base = h.base;
-	const prUrl = (await actions.findPr(repo, h.branch)) ?? (await actions.createPr(repo, h.branch, h.title, h.body));
+	const prUrl = open ?? (await actions.createPr(repo, h.branch, h.title, h.body));
 	return { branch: h.branch, prUrl };
 }
 

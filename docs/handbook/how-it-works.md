@@ -177,9 +177,9 @@ A timeout stops the whole process tree of the step. Then the step counts as an e
 ## Branches
 
 - The job branch is `<branchPrefix><job>`. The default is `crew/<job>`.
-- `crew run` needs a clean checkout. It switches to `main`, tries `git pull --ff-only`, then creates the branch. A failed pull does not stop it.
+- `crew run` needs a clean checkout. It switches to `--base`, else to origin's default branch (what `git ls-remote --symref origin HEAD` says, else `origin/HEAD`, else `main`), tries `git pull --ff-only`, then creates the branch. A failed pull does not stop it.
 - If the branch setup fails, crew sets the job to `cancelled`, prints the error and exits 1.
-- `crew board` uses a new worktree from `origin/main` for each job. See [GitHub board](board.md#worktrees).
+- `crew board` uses a new worktree from origin's default branch for each job. See [GitHub board](board.md#worktrees).
 
 ## Push and PR
 
@@ -202,14 +202,14 @@ Only a human `crew approve` from `awaiting_push_approval` starts a push.
   open PR for this branch exists? -- yes --> use it
         | no
         v
-  gh pr create --base <prBase or main>
+  gh pr create [--base <prBase>]   (no prBase: the repo's default branch)
 ```
 
 - A resume skips what already happened.
 - Worktree jobs push from the main checkout.
 - The PR title is `crew: ` plus the first 60 characters of the task.
 - The PR body has the job id, `Closes #<issue>` for board jobs, the rounds, the verdict, the cost and the plan. If the job skips an approval, it also says which approval no person gave.
-- If the branch already has an open PR, crew uses it and ignores a new `--base` (issue #6).
+- If the branch already has an open PR into the chosen base, crew uses it. An open PR into another branch stops the push with a note naming both branches: change its base on GitHub, or approve with that `--base` (#40).
 - With [Run without approval](configuration.md#run-without-approval) on, a local job does not wait at `awaiting_plan_approval`, and a review with verdict APPROVE goes straight to the push. Every other stop stays.
 - When a local job stops, it files the issues that the steps reported, once a worker step ran, unless it has `--no-issues`. A CI job files them only after its push, and only with `--file-issues`. A failure here never undoes `done`. See [Issues a job finds](issues.md).
 
@@ -253,7 +253,8 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `verdict` | The last verdict. |
 | `note` | Why the job stopped. Each stop replaces it. |
 | `prUrl` | The PR. |
-| `prBase` | The branch that the PR goes into. Not set means `main`. A CI job saves the branch it started from here. |
+| `prBase` | The branch that the PR goes into: `--base` at the start, or `crew approve --base`. Not set means the repo's default branch. A CI job saves the branch it started from here. |
+| `pushUrlWas` | The push URL crew last pushed to from this folder, when this job's differs. An unattended push stops. |
 | `resumeFrom` | The status to return to, after `failed` or `over_budget`. |
 | `reviewedSha` | The commit that the last review looked at. Only this commit can be pushed. |
 | `pushedSha` | The commit that crew pushed. |

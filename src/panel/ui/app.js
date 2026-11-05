@@ -261,6 +261,7 @@ document.addEventListener("click", async (ev) => {
 			...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
 			...filingFlags(ci, $("#nj-issues").checked),
 			...(ci ? {} : { skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked }),
+			...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
 			...(models && Object.keys(models).length ? { models } : {}),
 			...(cap ? { costCap: Number(cap) } : {}),
 		};
@@ -387,5 +388,10 @@ api("/api/config").then((c) => (state.config = c)).catch(() => {}).finally(() =>
 	showBanner();
 	render();
 	live();
+});
+// A part of a page that loads later (the PR branch list) asks for a render; a sheet or picker on screen is left alone.
+window.addEventListener("crew:render", () => {
+	if ($("#sheet-root").innerHTML || $("#picker-root").innerHTML) state.renderAfterSheet = true;
+	else render();
 });
 setInterval(() => !$("#sheet-root").innerHTML && !$("#picker-root").innerHTML && state.tab !== "system" && state.tab !== "settings" && render(), 30_000);

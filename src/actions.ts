@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
+import { PrBaseMismatch } from "./types.ts";
 import type { Actions, Job } from "./types.ts";
 
 /**
@@ -110,18 +111,29 @@ export function insideRoot(root: string, rel: string, mayNotExist = false): stri
 	return real;
 }
 
+/**
+ * origin's default branch: what origin says now (`ls-remote --symref`, the same answer GitHub gives for a PR with no base),
+ * else this checkout's `origin/HEAD`, else main. A repo whose default is not main works too (#41).
+ */
+async function defaultBranch(repo: string): Promise<string> {
+	const live = await run("git", ["ls-remote", "--symref", "origin", "HEAD"], repo).catch(() => "");
+	const known = /^ref: refs\/heads\/(\S+)\tHEAD/m.exec(live)?.[1] ?? (await run("git", ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repo).catch(() => "")).replace(/^origin\//, "");
+	return known && SAFE_BRANCH.test(known) ? known : "main";
+}
+
 /** Real git and GitHub actions. */
 export class GitActions implements Actions {
-	async prepareBranch(repo: string, branch: string): Promise<void> {
+	async prepareBranch(repo: string, branch: string, base?: string): Promise<void> {
+		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to start from ${base}`);
 		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all"], repo); // a showUntrackedFiles=no config must not hide a file
 		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
-		await run("git", ["switch", "main"], repo);
+		await run("git", ["switch", base ?? (await defaultBranch(repo))], repo);
 		await run("git", ["pull", "--ff-only"], repo).catch(() => undefined);
 		await run("git", ["switch", "-c", branch], repo);
 	}
 
 	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string> {
-		const from = fix?.from ?? "main";
+		const from = fix?.from ?? (await defaultBranch(repo));
 		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
@@ -286,10 +298,16 @@ export class GitActions implements Actions {
 		}
 	}
 
-	async findPr(repo: string, branch: string): Promise<string | undefined> {
+	async findPr(repo: string, branch: string, base?: string): Promise<string | undefined> {
 		// Only an open PR counts: a closed or merged one is not this job's PR.
-		const url = await run("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"], repo);
-		return url || undefined;
+		// A fork's PR with the same branch name is not this branch's PR.
+		const found = await run("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url,baseRefName,isCrossRepository", "--jq", 'map(select(.isCrossRepository | not)) | .[0] | select(.) | .url + " " + .baseRefName'], repo);
+		if (!found) return undefined;
+		const [url, into] = found.split(" ");
+		// A PR someone opened by hand into another branch: reusing it would put the job's work there, not where you chose (#40).
+		const want = base ?? (await run("gh", ["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], repo));
+		if (into !== want) throw new PrBaseMismatch(`the open PR ${url} for ${branch} goes into ${into}, not ${want}: change its base on GitHub, or approve with --base ${into}`, url);
+		return url;
 	}
 
 	async openPr(repo: string, n: number, branch: string): Promise<string | undefined> {
@@ -297,10 +315,10 @@ export class GitActions implements Actions {
 		return pr.state === "OPEN" && !pr.isCrossRepository && pr.headRefName === branch ? pr.url : undefined;
 	}
 
-	async createPr(repo: string, branch: string, title: string, body: string, base = "main", draft = false): Promise<string> {
-		if (!SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into ${base}`);
-		// `=`: a title starting with "-" stays a value.
-		return withBodyFile(body, (bodyFile) => run("gh", ["pr", "create", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile, ...(draft ? ["--draft"] : [])], repo));
+	async createPr(repo: string, branch: string, title: string, body: string, base?: string, draft = false): Promise<string> {
+		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into ${base}`);
+		// No base: gh opens it into the repo's default branch, which need not be main (#41). `=`: a title starting with "-" stays a value.
+		return withBodyFile(body, (bodyFile) => run("gh", ["pr", "create", ...(base ? ["--base", base] : []), "--head", branch, `--title=${title}`, "--body-file", bodyFile, ...(draft ? ["--draft"] : [])], repo));
 	}
 
 	async releaseIssue(job: Job): Promise<void> {

@@ -82,6 +82,8 @@ export interface Job {
 	baseRepo?: string;
 	/** Local jobs: `origin`'s push URL, read from the main checkout before any step, so a step cannot redirect the push (#80). */
 	pushUrl?: string;
+	/** The push URL crew last pushed to from this folder, when `pushUrl` differs from it: an unattended push stops (#80). */
+	pushUrlWas?: string;
 	/** Local jobs: the test command, read once from the main checkout before any step. A worker can edit the job's own copy. */
 	testCommand?: string;
 	/** A person opted in (`runTests` or `crew run --run-tests`): crew runs `testCommand` on the host. Jobs saved without it never do (#76). */
@@ -229,7 +231,8 @@ export interface Engine {
 
 /** Side effects outside the model: git and GitHub. Swappable in tests. */
 export interface Actions {
-	prepareBranch(repo: string, branch: string): Promise<void>;
+	/** A new branch from `base`, else origin's default branch. */
+	prepareBranch(repo: string, branch: string, base?: string): Promise<void>;
 	/** New worktree with `branch` from origin/`from` (main by default), set up per .crew.json; returns its path. Your checkout is untouched. */
 	/** A worktree on a new branch. `fix`: a PR fix job: start from that branch, at `sha` if given, with no setup and no copied files (the PR's code is not trusted yet). */
 	prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string>;
@@ -258,7 +261,8 @@ export interface Actions {
 	push(repo: string, branch: string, sha: string, url?: string): Promise<void>;
 	/** Local jobs: where `origin` pushes, read before any step. */
 	pushUrl?(repo: string): Promise<string | undefined>;
-	findPr(repo: string, branch: string): Promise<string | undefined>;
+	/** The open PR of `branch`. With `base`, an open PR into another branch is refused (#40). */
+	findPr(repo: string, branch: string, base?: string): Promise<string | undefined>;
 	/** The URL of PR `n` when it is open, from this repo (not a fork) and from `branch`. */
 	openPr?(repo: string, n: number, branch: string): Promise<string | undefined>;
 	/** For a host test run: the tree's changes, and undoing only those that came after (#76). */
@@ -274,4 +278,14 @@ export interface Actions {
 	base?: string;
 	/** CI hand-off: writes the branch as a bundle plus handoff.json to `dir`; nothing is pushed. */
 	handoff?(repo: string, dir: string, h: Omit<Handoff, "base">): Promise<void>;
+}
+
+/** `findPr`: the open PR of a job branch goes into another branch than the job's base (#40). The job waits for a person. */
+export class PrBaseMismatch extends Error {
+	/** The open PR that goes into another branch. */
+	readonly url: string;
+	constructor(message: string, url: string) {
+		super(message);
+		this.url = url;
+	}
 }

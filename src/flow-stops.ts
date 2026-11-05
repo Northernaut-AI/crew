@@ -1,7 +1,9 @@
+import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { plannedTier2, tier2Globs } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { skipsPlan } from "./flow-steps.ts";
-import type { Job, Step } from "./types.ts";
+import { type Actions, type Job, PrBaseMismatch, type Step } from "./types.ts";
 
 /**
  * Where a local job stops after its plan (#99, #100). A plan that touches Tier 2 is never passed by a skip: the gate refuses
@@ -35,4 +37,62 @@ export function noCommitsNote(job: Job, step: Step): string {
 	if (!blocked.length) return base;
 	const shown = blocked.slice(0, 3).map((c) => `\`${c}\``).join(", ");
 	return `${base}: the permission gate blocked ${blocked.length} of its command${blocked.length === 1 ? "" : "s"} (${shown}${blocked.length > 3 ? ", ..." : ""}). With no answer from Jev the gate blocks every command it cannot check: see the step's log, then approve to let the worker try again`;
+}
+
+/** `<CREW_HOME>/push-urls.json`: per folder, the push URL crew last pushed to. In crew's state, which the gate keeps steps out of. */
+const pinsFile = (jobsDir: string) => join(dirname(jobsDir), "push-urls.json");
+const readPins = (jobsDir: string): Record<string, string> => {
+	try {
+		return JSON.parse(readFileSync(pinsFile(jobsDir), "utf8"));
+	} catch {
+		return {};
+	}
+};
+
+/**
+ * The URL crew last pushed to from `repo`, when it is not `url`: an earlier job's step could have rewritten the checkout's
+ * config, and this job reads the URL from there (#80). Undefined when they match or nothing was pushed from here yet.
+ */
+export function pushUrlChange(jobsDir: string, repo: string, url: string | undefined): string | undefined {
+	const was = readPins(jobsDir)[pinKey(repo)];
+	return url && was && was !== url ? was : undefined;
+}
+
+/** One key per folder: its real path, and on Windows in lower case. */
+function pinKey(repo: string): string {
+	let p = resolve(repo);
+	try {
+		p = realpathSync.native(p);
+	} catch {
+		// a folder that is gone keeps its plain path
+	}
+	return process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+/** Best effort: a pin that fails must not fail a push that already happened. A tmp file of its own, for passes that push at once. */
+export function pinPushUrl(jobsDir: string, repo: string, url: string): void {
+	try {
+		const pins = { ...readPins(jobsDir), [pinKey(repo)]: url };
+		const tmp = `${pinsFile(jobsDir)}.${process.pid}.${Date.now()}.tmp`;
+		writeFileSync(tmp, `${JSON.stringify(pins, null, 2)}\n`, { mode: 0o600 });
+		renameSync(tmp, pinsFile(jobsDir));
+	} catch {
+		// the next job from this folder finds no pin, as on its first push
+	}
+}
+
+/** The push approval note says when origin's push URL changed since crew last pushed from this folder: a person's push pins it (#80). */
+export function withPushUrlNote(job: Job, note?: string): string | undefined {
+	const url = job.pushUrlWas ? `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): check it before you approve` : undefined;
+	return [note, url].filter(Boolean).join("; ") || undefined;
+}
+
+/** A fix job's PR while it is open: by its number when the job saved one, since a fork's PR can have the same branch name. */
+export async function openFixPr(actions: Actions, job: Job): Promise<string | undefined> {
+	if (job.fixPr !== undefined && actions.openPr) return actions.openPr(job.repo, job.fixPr, job.pushTo!);
+	// A fix job pushes into its PR whatever that PR's base is: the base check is for a job's own PR (#40).
+	return actions.findPr(job.repo, job.pushTo!).catch((e) => {
+		if (e instanceof PrBaseMismatch) return e.url;
+		throw e;
+	});
 }
