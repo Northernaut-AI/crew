@@ -72,6 +72,26 @@ describe("git actions", () => {
 		}
 	});
 
+	test("the PR body goes through a private file that is deleted afterwards; two at once never share one (#39)", { skip: process.platform === "win32" }, async () => {
+		const { dir } = repo();
+		const bin = tmp();
+		const calls = join(bin, "calls.log");
+		// Records the body file's path and content, then answers slowly, so two creates overlap.
+		writeFileSync(join(bin, "gh"), `#!/bin/sh\nwhile [ "$1" != "--body-file" ]; do shift; done\necho "$2 $(cat "$2")" >> "${calls}"\nsleep 0.2\necho https://github.com/x/y/pull/1\n`, { mode: 0o755 });
+		const path = process.env.PATH;
+		process.env.PATH = `${bin}${delimiter}${path}`;
+		try {
+			const a = new GitActions();
+			await Promise.all([a.createPr(dir, "crew/j1", "t", "body one"), a.createPr(dir, "crew/j2", "t", "body two")]);
+			const lines = readFileSync(calls, "utf8").trim().split("\n").map((l) => l.split(" "));
+			assert.deepEqual(lines.map(([, ...b]) => b.join(" ")).sort(), ["body one", "body two"]);
+			assert.notEqual(lines[0][0], lines[1][0], "each create has its own file");
+			for (const [file] of lines) assert.equal(existsSync(file), false, `${file} is deleted`);
+		} finally {
+			process.env.PATH = path;
+		}
+	});
+
 	test("push: sends exactly the given commit with plain git push", async () => {
 		const { dir, sha } = repo();
 		await new GitActions().push(dir, "crew/j1", sha);

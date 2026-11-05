@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { GitActions, run, SAFE_BRANCH, scrubbedEnv } from "./actions.ts";
+import { GitActions, run, SAFE_BRANCH, scrubbedEnv, withBodyFile } from "./actions.ts";
 import { type BoardIssue, GhBoard, issueTask } from "./board.ts";
 import { redact } from "./ci-pr-body.ts";
 import { MAX_COST_CAP_USD, parseModelArgs, type RoleModels } from "./config.ts";
@@ -288,9 +287,8 @@ export class CiGitActions extends GitActions {
 
 	async createPr(repo: string, branch: string, title: string, body: string, base = this.base): Promise<string> {
 		if (!SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into "${base}"`);
-		const bodyFile = join(tmpdir(), `crew-pr-${Date.now()}.md`);
-		writeFileSync(bodyFile, body);
-		return run("gh", ["pr", "create", "--draft", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo); // `=`: a title starting with "-" stays a value
+		// `=`: a title starting with "-" stays a value.
+		return withBodyFile(body, (bodyFile) => run("gh", ["pr", "create", "--draft", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo));
 	}
 }
 

@@ -209,6 +209,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 
 | Name | Purpose |
 | --- | --- |
+| `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. |
 | `run` | Runs a command with no shell. |
 | `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
 | `SAFE_BRANCH` | The branch name pattern. |
