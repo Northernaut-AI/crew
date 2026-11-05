@@ -1,6 +1,6 @@
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, noCommitsNote, prTitle, pushOnce, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
+import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, noCommitsNote, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { extensionArgs } from "./engine.ts";
@@ -69,7 +69,7 @@ export class Crew {
 	 * `fixBranch` (with `worktree`): start from that branch on origin and push back to it, to fix an open PR.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
 		const cfg = withJobModels(this.configFor(repo, repo), opts.models);
 		const id = newJobId();
 		const now = new Date().toISOString();
@@ -79,7 +79,7 @@ export class Crew {
 			steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 			...(opts.assignedByCrew ? { assignedByCrew: true } : {}),
-			...(opts.fixBranch ? { pushTo: opts.fixBranch } : {}),
+			...(opts.fixBranch ? { pushTo: opts.fixBranch, ...(opts.fixPr ? { fixPr: opts.fixPr } : {}) } : {}),
 			...(opts.noIssues ? { noIssues: true } : {}),
 			// Opt-in only: the worker can edit what the test command runs, and crew runs it on the host, outside the gate (#76).
 			...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
@@ -262,7 +262,7 @@ export class Crew {
 					}
 					case "working": {
 						if (testsLocally(job) && job.testsBefore === undefined) {
-							job.testsBefore = (await this.runTests(job.repo, job.testCommand!)).exitCode;
+							job.testsBefore = (await runTestsTidy(this.actions, job.repo, job.testCommand!, this.runTests)).exitCode;
 							this.store.save(job);
 						}
 						const feedback = testsFail(job) ? undefined : lastOutput(job, "reviewer"); // a test-fix round: only the failure, not a review already addressed (#81)

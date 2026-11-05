@@ -66,6 +66,8 @@ export interface Job {
 	pushedSha?: string;
 	/** Fixing a failing PR (`crew fix-pr`): the PR's own branch on origin. Crew pushes here, so the open PR updates; `branch` stays the job's local branch. */
 	pushTo?: string;
+	/** The number of the PR a fix job fixes: its push checks that this PR is still open. */
+	fixPr?: number;
 	/** GitHub issue this job works on (crew board). The PR closes it. */
 	issue?: number;
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
@@ -250,8 +252,11 @@ export interface Actions {
 	/** Local jobs: where `origin` pushes, read before any step. */
 	pushUrl?(repo: string): Promise<string | undefined>;
 	findPr(repo: string, branch: string): Promise<string | undefined>;
-	/** Undoes what a test run left in a tree that was clean before it (#76). */
-	discardChanges?(repo: string): Promise<void>;
+	/** The URL of PR `n` when it is open, from this repo (not a fork) and from `branch`. */
+	openPr?(repo: string, n: number, branch: string): Promise<string | undefined>;
+	/** For a host test run: the tree's changes, and undoing only those that came after (#76). */
+	statusEntries?(repo: string): Promise<string[]>;
+	discardNew?(repo: string, before: string[]): Promise<void>;
 	/** `draft`: no person approved the push. */
 	createPr(repo: string, branch: string, title: string, body: string, base?: string, draft?: boolean): Promise<string>;
 	/** URL of an issue, open or closed, with exactly this title. */

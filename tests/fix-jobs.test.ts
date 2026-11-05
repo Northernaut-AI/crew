@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
-import { testOnce } from "../src/flow-steps.ts";
+import { runTestsTidy, testOnce } from "../src/flow-steps.ts";
 import { reviewBase, reviewerPrompt } from "../src/prompts.ts";
 import type { Job } from "../src/types.ts";
 
@@ -17,7 +17,7 @@ function repos() {
 	const origin = join(root, "origin");
 	git(root, "init", "-q", "-b", "main", origin);
 	writeFileSync(join(origin, "a.txt"), "a\n");
-	writeFileSync(join(origin, ".crew.json"), JSON.stringify({ worktreeSetup: ["git", "status"], worktreeCopy: [".env"] }));
+	writeFileSync(join(origin, ".crew.json"), JSON.stringify({ worktreeSetup: ["git", "tag", "setup-ran"], worktreeCopy: [".env"] }));
 	writeFileSync(join(origin, ".gitignore"), ".env\nnode_modules/\n");
 	git(origin, "add", ".");
 	git(origin, "commit", "-qm", "init");
@@ -41,6 +41,7 @@ describe("PR fix jobs (#90)", () => {
 			const dir = await new GitActions().prepareWorktree(clone, "crew/j1", { from: "feature/x", sha: head });
 			assert.equal(git(dir, "rev-parse", "HEAD"), head);
 			assert.equal(existsSync(join(dir, ".env")), false, "your .env waits until a person has looked");
+			assert.equal(git(clone, "tag", "--list", "setup-ran"), "", "the setup command did not run");
 		} finally {
 			delete process.env.CREW_HOME;
 		}
@@ -71,29 +72,37 @@ describe("PR fix jobs (#90)", () => {
 describe("a host test run (#76, #81)", () => {
 	const local = (repo: string, over: Partial<Job> = {}) => ({ id: "j1", task: "t", repo, branch: "crew/j1", round: 1, status: "reviewing", testCommand: "npm test", runTests: true, steps: [], ...over }) as unknown as Job;
 
-	test("what the run writes is undone in a tree that was clean, and ignored files stay", async () => {
+	test("what the run writes is undone; ignored files and what was there before stay", async () => {
 		const { clone } = repos();
+		writeFileSync(join(clone, "a.txt"), "the worker's edit\n");
+		writeFileSync(join(clone, "notes.txt"), "mine");
 		const job = local(clone);
 		await testOnce(job, "sha1", async (repo) => {
 			writeFileSync(join(repo, "coverage.xml"), "x");
-			writeFileSync(join(repo, "a.txt"), "snapshot changed\n");
+			writeFileSync(join(repo, "b-snapshot.txt"), "new");
+			writeFileSync(join(repo, ".gitignore"), "changed by the run\n");
 			return { exitCode: 0, output: "" };
 		}, () => {}, new GitActions());
 		assert.equal(existsSync(join(clone, "coverage.xml")), false);
-		assert.equal(readFileSync(join(clone, "a.txt"), "utf8"), "a\n");
+		assert.equal(existsSync(join(clone, "b-snapshot.txt")), false);
+		assert.equal(readFileSync(join(clone, ".gitignore"), "utf8"), ".env\nnode_modules/\n", "a tracked file the run changed is restored");
+		assert.equal(readFileSync(join(clone, "a.txt"), "utf8"), "the worker's edit\n");
+		assert.equal(readFileSync(join(clone, "notes.txt"), "utf8"), "mine");
 		assert.equal(existsSync(join(clone, ".env")), true, "git-ignored: left alone");
 		assert.equal(job.tested?.exitCode, 0);
 	});
 
-	test("a tree with changes before the run is left as it is", async () => {
+	test("a status.showUntrackedFiles=no config does not hide a file from the before list", async () => {
 		const { clone } = repos();
-		writeFileSync(join(clone, "a.txt"), "the worker's edit\n");
-		await testOnce(local(clone), "sha1", async (repo) => {
-			writeFileSync(join(repo, "coverage.xml"), "x");
-			return { exitCode: 0, output: "" };
-		}, () => {}, new GitActions());
-		assert.equal(readFileSync(join(clone, "a.txt"), "utf8"), "the worker's edit\n");
-		assert.equal(existsSync(join(clone, "coverage.xml")), true);
+		git(clone, "config", "status.showUntrackedFiles", "no");
+		mkdirSync(join(clone, "notes"));
+		writeFileSync(join(clone, "notes", "mine.txt"), "keep me");
+		await runTestsTidy(new GitActions(), clone, "npm test", async (repo) => {
+			writeFileSync(join(repo, "out.log"), "x");
+			return { exitCode: 1, output: "" };
+		});
+		assert.equal(readFileSync(join(clone, "notes", "mine.txt"), "utf8"), "keep me");
+		assert.equal(existsSync(join(clone, "out.log")), false);
 	});
 
 	test("a pass after the diff changed the test setup or deleted a test is no proof, and the reviewer is told", async () => {
@@ -113,4 +122,27 @@ describe("a host test run (#76, #81)", () => {
 		const plain = local(clone, { tested: { sha, exitCode: 0 } });
 		assert.match(reviewerPrompt(plain), /You need not run it again/);
 	});
+});
+
+// A shell-script gh: not on Windows.
+test("openPr: the URL only for that PR, open, from this repo and from that branch (#90)", { skip: process.platform === "win32" }, async () => {
+	const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
+	const pr = (o: object) => JSON.stringify({ state: "OPEN", url: "https://github.com/o/r/pull/9", headRefName: "feature/x", isCrossRepository: false, ...o });
+	writeFileSync(join(bin, "gh"), `#!/bin/sh
+case "$3" in
+  9) echo '${pr({})}' ;;
+  10) echo '${pr({ state: "MERGED" })}' ;;
+  11) echo '${pr({ isCrossRepository: true })}' ;;
+  12) echo '${pr({ headRefName: "other" })}' ;;
+esac
+`, { mode: 0o755 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}${delimiter}${path}`;
+	try {
+		const a = new GitActions();
+		assert.equal(await a.openPr(bin, 9, "feature/x"), "https://github.com/o/r/pull/9");
+		for (const n of [10, 11, 12]) assert.equal(await a.openPr(bin, n, "feature/x"), undefined, String(n));
+	} finally {
+		process.env.PATH = path;
+	}
 });

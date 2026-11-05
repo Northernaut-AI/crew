@@ -629,6 +629,20 @@ describe("crew flow", () => {
 		assert.equal(actions.worktreeSha, "a".repeat(40));
 	});
 
+	test("a PR fix whose push landed before a crash finishes on resume, even if its PR closed since (#90)", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9 });
+		assert.equal(job.fixPr, 9);
+		job = await crew.approve(job.id);
+		actions.crashAfterPush = true;
+		await crew.approve(job.id);
+		actions.fixPr = undefined;
+		job = await crew.resume(job.id);
+		assert.equal(job.status, "done");
+		assert.equal(actions.pushes, 1);
+		assert.equal(actions.prsCreated, 0);
+	});
+
 	test("a PR fix does not push once its PR is merged or closed (#90)", async () => {
 		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x" });
