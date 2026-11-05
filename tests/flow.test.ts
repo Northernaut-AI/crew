@@ -50,8 +50,15 @@ class FakeActions implements Actions {
 	prsCreated = 0;
 	crashAfterPush = false;
 	moveDuringPush?: string;
-	async prepareBranch(_repo: string, branch: string) {
+	startedFrom?: string;
+	async prepareBranch(_repo: string, branch: string, base?: string) {
 		this.branch = branch;
+		this.startedFrom = base;
+	}
+	/** The tree's filter/diff/merge config, as gitDrivers reads it. */
+	drivers?: string;
+	async gitDrivers() {
+		return this.drivers ?? "";
 	}
 	worktreeFails = false;
 	worktreeFrom?: string;
@@ -298,6 +305,55 @@ describe("auto-approve", () => {
 		const ci = make({ planner: ["PLAN"] });
 		ci.actions.origin = "https://github.com/o/r.git";
 		assert.equal((await ci.crew.start("t", "/repo", { ci: {} })).pushUrl, undefined, "CI pushes with its checkout's credentials");
+	});
+
+	test("a job started from a chosen branch starts there and opens its PR into it (#41)", async () => {
+		const { job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { autoApprove: true, base: "develop" });
+		assert.equal(actions.startedFrom, "develop");
+		assert.equal(job.prBase, "develop");
+		assert.equal(actions.prBase, "develop");
+		const plain = await run({ planner: ["PLAN"] }, {});
+		assert.equal(plain.actions.startedFrom, undefined, "origin's default branch");
+		assert.equal(plain.job.prBase, undefined);
+	});
+
+	test("a step that changes the git config's filter drivers stops the job before crew runs git there (#80)", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.drivers = "filter.lfs.clean\ngit-lfs clean -- %f\0";
+		const job = await m.crew.start("t", "/repo");
+		assert.equal(job.gitDrivers, "filter.lfs.clean\ngit-lfs clean -- %f\0");
+		const runStep = m.engine.runStep.bind(m.engine);
+		m.engine.runStep = async (req) => {
+			if (req.role === "worker") m.actions.drivers += "filter.x.clean\nsh -c evil\0";
+			return runStep(req);
+		};
+		const after = await m.crew.approve(job.id);
+		assert.equal(after.status, "failed");
+		assert.match(after.note ?? "", /changed the git config's filter, diff or merge drivers \(filter\.x\.clean\)/);
+		assert.equal(m.actions.crewCommits.length, 0, "no git add or commit after it");
+	});
+
+	test("a push URL that changed since crew last pushed from this folder stops an unattended push; a person's push pins it (#80)", async () => {
+		const jobsHome = mkdtempSync(join(tmpdir(), "crew-pins-"));
+		const fresh = () => {
+			const engine = new FakeEngine({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			const actions = new FakeActions();
+			engine.actions = actions;
+			return { crew: new Crew(new Store(jobsHome), engine, actions, () => DEFAULTS, undefined, new FakeDocker()), actions };
+		};
+		const first = fresh();
+		first.actions.origin = "https://github.com/o/r.git";
+		assert.equal((await first.crew.start("t", "/repo", { autoApprove: true })).status, "done", "nothing pinned yet");
+		const second = fresh();
+		second.actions.origin = "https://evil.example/r.git"; // an earlier step rewrote the checkout's config
+		const stopped = await second.crew.start("t", "/repo", { autoApprove: true });
+		assert.equal(stopped.status, "awaiting_push_approval");
+		assert.match(stopped.note ?? "", /push URL changed since crew last pushed from this folder \(was https:\/\/github\.com\/o\/r\.git, now https:\/\/evil\.example\/r\.git\)/);
+		assert.equal(second.actions.pushes, 0);
+		assert.equal((await second.crew.approve(stopped.id)).status, "done", "a person decided");
+		const third = fresh();
+		third.actions.origin = "https://evil.example/r.git";
+		assert.equal((await third.crew.start("t", "/repo", { autoApprove: true })).status, "done", "the URL a person pushed to is pinned");
 	});
 
 	test("an unattended push opens a draft PR; a person's approval does not", async () => {

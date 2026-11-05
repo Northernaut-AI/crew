@@ -137,6 +137,7 @@ export function buildCommand(r: ActionRequest): Command {
 	if (r.pr !== undefined && !onPr) throw new Error("pr is only allowed for merge, pr-ready and fix-pr");
 	if (r.sha !== undefined && r.action !== "merge" && r.action !== "fix-pr") throw new Error("sha is only allowed for merge and fix-pr");
 	if (r.method !== undefined && r.action !== "merge") throw new Error("method is only allowed for merge");
+	if (r.base !== undefined && r.action !== "approve" && r.action !== "run") throw new Error("base is only allowed for approve and run");
 	if (r.issueNumber !== undefined) {
 		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
 		if (typeof r.issueNumber !== "number" || !Number.isInteger(r.issueNumber) || r.issueNumber < 1) throw new Error("issueNumber must be a whole number above 0");
@@ -164,7 +165,9 @@ export function buildCommand(r: ActionRequest): Command {
 			if (issue !== undefined && !ISSUE_REF.test(issue)) throw new Error("issue must look like owner/repo#123");
 			const repo = repoPath(r.repo);
 			const source = issue !== undefined ? ["--issue", issue] : [text(r.task, "task", 4000)];
-			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...skipArgs, ...modelArgs(r.models), ...costCapArgs(r.costCap)], undefined, undefined);
+			if (r.base !== undefined && ci) throw new Error("base is for local jobs; a CI job starts from its checkout");
+			const startBase = r.base === undefined ? [] : ["--base", baseBranch(r.base)]; // the branch the job starts from (#41)
+			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...startBase, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...skipArgs, ...modelArgs(r.models), ...costCapArgs(r.costCap)], undefined, undefined);
 		}
 		case "merge":
 		case "pr-ready":

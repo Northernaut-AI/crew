@@ -27,6 +27,12 @@ test("runArgs: refuses what it cannot honour, instead of ignoring it", () => {
 	for (const typo of ["--no-auto-aprove", "--skip-plan", "--no-skip-push", "--dry-run"]) assert.throws(() => runArgs(["x", typo], "/cwd"), new RegExp(`unknown option ${typo}`), typo);
 });
 
+test("runArgs: --base is the branch the job starts from; it must be a branch name (#41)", () => {
+	assert.deepEqual(runArgs(["fix", "--base", "develop"], "/cwd"), { task: "fix", repo: resolve("/cwd"), base: "develop" });
+	assert.throws(() => runArgs(["fix", "--base", "a b"], "/cwd"), /--base must be a branch name/);
+	assert.throws(() => runArgs(["fix", "--base"], "/cwd"), /--base needs a value/);
+});
+
 test("runArgs: each skip has its own choice, and a conflict is an error (#77)", () => {
 	assert.deepEqual(runArgs(["x", "--skip-plan-approval", "--no-skip-push-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipPlanApproval: true, skipPushApproval: false });
 	assert.deepEqual(runArgs(["x", "--no-skip-plan-approval", "--skip-push-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipPlanApproval: false, skipPushApproval: true });

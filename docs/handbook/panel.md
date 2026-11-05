@@ -218,7 +218,7 @@ The page shows the proposal and says that there is nothing to approve. A person 
 
 ### New job
 
-Tap **+ New job**. The dialog asks for the task (at most 4000 characters) and the folder. Tap **Choose folder** to open the [folder picker](#folder-picker), or type an absolute path. The field starts with the last folder you chose on this device. Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
+Tap **+ New job**. The dialog asks for the task (at most 4000 characters) and the folder, and optionally the branch to start from (origin's default branch if empty; not for CI mode). Tap **Choose folder** to open the [folder picker](#folder-picker), or type an absolute path. The field starts with the last folder you chose on this device. Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
 
 If crew refuses the start, the dialog stays open, shows the reason and keeps what you typed. If you close the dialog, the panel keeps the task text until you reload the page.
 

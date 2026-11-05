@@ -59,6 +59,7 @@ Starts a job. The command returns when the plan is ready.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--repo <path>` | current folder | The repository to work in. |
+| `--base <branch>` | origin's default branch | The branch the job starts from. The reviewer reviews against it, and the PR goes into it unless `crew approve --base` names another. Not with `--ci`, which starts from its checkout. |
 | `--cost-cap <usd>` | `.crew.json`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
 | `--no-issues` | settings, else off | The push files no issues. `crew issues <job> --file` still can. |
 | `--file-issues` | settings, else on | The job files what the steps reported when it stops, except when you reject it. Beats a global off. |

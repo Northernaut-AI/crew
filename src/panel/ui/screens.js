@@ -26,15 +26,19 @@ async function prBasePicker(j) {
 		state.prBase = j.prBase ?? "main";
 	}
 	const fallback = `Accept opens the PR into ${esc(state.prBase)}, and stops without pushing if origin has no such branch. To choose another branch, use the command below.`;
+	if (state.bases.error) return `<p class="bad-text">${esc(state.bases.error)}. It tries again on refresh. ${fallback}</p>`;
 	if (!state.bases.branches) {
-		try {
-			const { branches } = await api(`/api/jobs/${j.id}/branches`);
-			state.bases.branches = branches;
-			if (branches.length && !branches.includes(state.prBase)) state.prBase = branches[0];
-		} catch (e) {
-			if (e.auth) throw e;
-			return `<p class="bad-text">${esc(e.message)}. It tries again on refresh. ${fallback}</p>`;
-		}
+		// Loaded after the page shows: a slow remote must not hold up the job page (#53).
+		state.bases.loading ??= api(`/api/jobs/${j.id}/branches`).then(
+			({ branches }) => {
+				state.bases.branches = branches;
+				if (branches.length && !branches.includes(state.prBase)) state.prBase = branches[0];
+			},
+			(e) => {
+				if (state.bases.jobId === j.id) state.bases = { jobId: j.id, error: e.message };
+			},
+		).finally(() => window.dispatchEvent(new Event("crew:render")));
+		return `<p class="muted">Reading origin's branches... ${fallback}</p>`;
 	}
 	const { branches } = state.bases;
 	if (!branches.length) return `<p class="bad-text">Origin has no other branch to open a PR into. ${fallback}</p>`;
@@ -58,6 +62,8 @@ async function newJobSheet() {
 			<datalist id="repos">${state.config.repos.map((r) => `<option value="${esc(r)}">`).join("")}</datalist></div>
 			<div><label for="nj-cap">Cost cap in dollars (optional, at most ${MAX_COST_CAP_USD})</label>
 			<input id="nj-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}"></div>
+			<div><label for="nj-base">Start from branch (optional, not for CI mode)</label>
+			<input id="nj-base" class="field" autocapitalize="off" autocorrect="off" placeholder="origin's default branch" aria-describedby="nj-base-help"><p id="nj-base-help" class="muted">The review and the PR go against this branch.</p></div>
 		</div>
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-ci" aria-describedby="nj-ci-help"><label for="nj-ci">Run in CI mode (crew run --ci)</label></div>
 		<div id="nj-ci-help" class="flag-help">

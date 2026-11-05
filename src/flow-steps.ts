@@ -4,6 +4,7 @@ import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
 import { extensionArgs, type StepError } from "./engine.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { pinPushUrl } from "./flow-stops.ts";
 import { runWatched } from "./job-lock.ts";
 import { sandboxRoot } from "./sandbox.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
@@ -180,6 +181,7 @@ export const PUSH_GUARD_GLOBS = [
  */
 export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; changed: string[] | undefined; globs: string[]; gateOff: boolean }): string | undefined {
 	if (opts.gateOff) return "push approval is skipped, but this run has no permission gate: a person decides";
+	if (job.pushUrlWas) return `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): a person decides`;
 	if (opts.rewritten) return "the reviewer asked for changes but listed no [must] item; crew counted it as APPROVE, so a person decides";
 	if (job.costTotal > job.costCap) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}: a person decides on the push`;
 	if (!opts.changed) return "crew could not tell which files changed: a person decides";
@@ -285,7 +287,7 @@ export async function releaseIssue(actions: Actions, job: Job, save: () => void)
 }
 
 /** Push and open the PR, each at most once: a resume after a crash skips what already happened. */
-export async function pushOnce(actions: Actions, job: Job, save: () => void): Promise<void> {
+export async function pushOnce(actions: Actions, job: Job, save: () => void, jobsDir?: string): Promise<void> {
 	const reviewed = await reviewedHead(actions, job);
 	// A PR fix pushes to the PR's own branch; the local job branch is only a worktree name.
 	const remote = job.pushTo ?? job.branch;
@@ -299,6 +301,8 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void): Pr
 		if (now !== reviewed) throw new Error(`remote ${remote} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
 	}
 	job.pushedSha = reviewed;
+	if (jobsDir && job.pushUrl) pinPushUrl(jobsDir, job.baseRepo ?? job.repo, job.pushUrl); // a person approved a changed URL, or it matched
+	delete job.pushUrlWas;
 	save();
 	if (job.pushTo) {
 		// Never a second PR from someone else's branch.
@@ -307,7 +311,7 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void): Pr
 	}
 	if (!job.prUrl) {
 		// No person approved this push: a draft, so a merge queue or auto-merge cannot take it before someone looks.
-		job.prUrl = (await actions.findPr(job.repo, remote)) ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed));
+		job.prUrl = (await actions.findPr(job.repo, remote, job.prBase)) ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed));
 		save();
 	}
 }

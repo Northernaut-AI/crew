@@ -1,7 +1,9 @@
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { plannedTier2, tier2Globs } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { skipsPlan } from "./flow-steps.ts";
-import type { Job, Step } from "./types.ts";
+import type { Actions, Job, Step } from "./types.ts";
 
 /**
  * Where a local job stops after its plan (#99, #100). A plan that touches Tier 2 is never passed by a skip: the gate refuses
@@ -36,3 +38,41 @@ export function noCommitsNote(job: Job, step: Step): string {
 	const shown = blocked.slice(0, 3).map((c) => `\`${c}\``).join(", ");
 	return `${base}: the permission gate blocked ${blocked.length} of its command${blocked.length === 1 ? "" : "s"} (${shown}${blocked.length > 3 ? ", ..." : ""}). With no answer from Jev the gate blocks every command it cannot check: see the step's log, then approve to let the worker try again`;
 }
+
+/** `<CREW_HOME>/push-urls.json`: per folder, the push URL crew last pushed to. In crew's state, which the gate keeps steps out of. */
+const pinsFile = (jobsDir: string) => join(dirname(jobsDir), "push-urls.json");
+const readPins = (jobsDir: string): Record<string, string> => {
+	try {
+		return JSON.parse(readFileSync(pinsFile(jobsDir), "utf8"));
+	} catch {
+		return {};
+	}
+};
+
+/**
+ * The URL crew last pushed to from `repo`, when it is not `url`: an earlier job's step could have rewritten the checkout's
+ * config, and this job reads the URL from there (#80). Undefined when they match or nothing was pushed from here yet.
+ */
+export function pushUrlChange(jobsDir: string, repo: string, url: string | undefined): string | undefined {
+	const was = readPins(jobsDir)[resolve(repo)];
+	return url && was && was !== url ? was : undefined;
+}
+
+export function pinPushUrl(jobsDir: string, repo: string, url: string): void {
+	const pins = { ...readPins(jobsDir), [resolve(repo)]: url };
+	const tmp = `${pinsFile(jobsDir)}.tmp`;
+	writeFileSync(tmp, `${JSON.stringify(pins, null, 2)}\n`, { mode: 0o600 });
+	renameSync(tmp, pinsFile(jobsDir));
+}
+
+/** Throws when a step changed the tree's filter, diff or merge drivers: crew's own status, add and commit would run them on the host (#80). */
+export async function guardDrivers(actions: Actions, job: Job): Promise<void> {
+	if (job.gitDrivers === undefined || !actions.gitDrivers) return;
+	const now = await actions.gitDrivers(job.repo);
+	if (now === job.gitDrivers) return;
+	const keys = (s: string) => new Set(s.split("\0").filter(Boolean));
+	const before = keys(job.gitDrivers);
+	const changed = [...keys(now)].filter((e) => !before.has(e)).map((e) => e.split("\n")[0]);
+	throw new Error(`a step changed the git config's filter, diff or merge drivers (${changed.slice(0, 3).join(", ") || "removed some"}): crew runs no git in ${job.repo} until you check its .git/config, then resume`);
+}
+

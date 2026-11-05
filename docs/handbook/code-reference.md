@@ -82,6 +82,8 @@ Where a job stops, and the note it leaves.
 | --- | --- |
 | `localPlanStop` | Where a local job stops after its plan. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
+| `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
+| `guardDrivers` | Throws when a step changed the tree's filter, diff or merge config, before crew runs its own git there. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any. |
 
 ## src/flow.ts

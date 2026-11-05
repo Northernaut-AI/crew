@@ -139,7 +139,8 @@ export async function prBases(repo: string, own: string, exec: Exec): Promise<st
 	const origin = await exec("git", ["-C", repo, "config", "--get", "remote.origin.url"]);
 	const url = origin.out.trim();
 	if (origin.code !== 0 || !SAFE_REMOTE.test(url)) throw new Error("origin is not an https or ssh URL, so the panel does not list its branches");
-	const r = await exec("git", [`--git-dir=${missingGitDir()}`, "-c", "protocol.file.allow=never", "ls-remote", "--heads", "--", url]);
+	// 30 s, not the 5 s default: a slow remote or credential helper would fail the list (#53). The page does not wait for it.
+	const r = await exec("git", [`--git-dir=${missingGitDir()}`, "-c", "protocol.file.allow=never", "ls-remote", "--heads", "--", url], { timeout: 30_000 });
 	if (r.code !== 0) throw new Error(`could not list the branches on origin: ${r.out.trim().split(/\r?\n/)[0]}`);
 	const names = r.out.split(/\r?\n/).map((l) => /\trefs\/heads\/(.+)$/.exec(l)?.[1]).filter((n): n is string => !!n && n !== own && SAFE_BRANCH.test(n));
 	return names.sort((a, b) => Number(b === "main") - Number(a === "main") || a.localeCompare(b));
