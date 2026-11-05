@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Fixed
+- The panel Board's In progress card for a started issue now says "Assigned to you" when GitHub has the issue assigned to your login. Before, the issue card left the columns when the job started and nothing on the board showed the assignment.
 - A failed or needs-you job in the panel now says what happened and what to do: a model provider error, the commands the permission gate blocked, and failing tests (with whether they already failed before the job). The job page also shows the issue and whether crew assigned it to you.
 - `crew board` and the panel's Auto-pick and Start job now follow the skip plan approval and skip push approval settings, as `crew run` does. Before, a board job always asked.
 - Auto-pick with "Jobs at once" above 1 starts that many jobs. Only an issue labelled `risk:tier2` runs alone now; the `parallel-safe` label no longer matters.
