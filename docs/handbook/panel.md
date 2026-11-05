@@ -52,6 +52,8 @@ Without the link, the page asks you to paste the token. The token is in `~/.crew
 
 ## Screen layout
 
+The three buttons at the right of the header set the theme: light, dark, or the same as the device. This device remembers your choice, and the handbook uses it too.
+
 ```
   +--------------------------------+
   | crew  Docs                     |   header: handbook link
@@ -216,7 +218,7 @@ The page shows the proposal and says that there is nothing to approve. A person 
 
 ### New job
 
-Tap **+ New job**. The dialog asks for the task (at most 4000 characters) and the folder. Tap **Choose folder** to see recent folders and browse the folders in your home, or type an absolute path. The field starts with the last folder you chose on this device. Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
+Tap **+ New job**. The dialog asks for the task (at most 4000 characters) and the folder. Tap **Choose folder** to open the [folder picker](#folder-picker), or type an absolute path. The field starts with the last folder you chose on this device. Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
 
 If crew refuses the start, the dialog stays open, shows the reason and keeps what you typed. If you close the dialog, the panel keeps the task text until you reload the page.
 
@@ -243,9 +245,28 @@ The job keeps the Skip permissions choice: Approve and Resume run it the same wa
 
 > **Warning.** With the gate off or hooks on, agents and hooks can use your full GitHub login. With `--host`, anyone on that network who has the panel token can start such a job.
 
+## Text on the job page
+
+The first line of a job's task is its title. The rest is in **Task details**. The task, step output, proposals, logs and issues show as Markdown. An error from a step stays plain text.
+
+## Folder picker
+
+New job, the Board and Settings use the same picker. It opens beside the folder you use now.
+
+| To do this | Do this |
+|---|---|
+| Use a recent folder | Tap it in **Recent**. |
+| Use a repo in the list | Tap its row. A repo has a **GitHub** or **Git** tag. |
+| Look inside a repo | Tap **›** at the end of its row. **Use** at the bottom then takes the open folder. |
+| Open another folder | Tap its row. Tap a part of the path above the list to go back up. |
+| Find a folder | Type in the box. It filters **Recent** and the open folder. Enter takes the first match. |
+| Go to a path | Paste it in the box (`~/` works), then press Enter. |
+
+The up and down arrows move through the rows. Esc closes the picker.
+
 ## Board tab
 
-Choose a folder with **Choose folder**, or type its path. The Board shows that repo's work in three columns, live from GitHub. On a phone, swipe between the columns. **Refresh** asks GitHub again. Otherwise the page keeps GitHub's answer for 30 seconds.
+The repo name at the top, with the GitHub mark, is the title of the page. Tap it to open the [folder picker](#folder-picker). The arrow beside it opens the repo on GitHub. The Board shows that repo's work in three columns, live from GitHub. The page stays the size of the screen, and each column scrolls by itself. On a phone, swipe between the columns. **Refresh** asks GitHub again. Otherwise the page keeps GitHub's answer for 30 seconds.
 
 | Column | Holds | Action |
 |---|---|---|
@@ -268,7 +289,7 @@ The sheet asks for the merge method, from those the repo allows, and warns you a
 
 A folder with no GitHub origin shows a message. So does `gh` when it is not logged in. To read a page, crew reads only the folder's origin URL, and runs `gh` from another folder, because a repo's own config can run commands.
 
-**Auto-pick and worktrees** holds the older way to start: choose the number of jobs at once (1 to 4), then tap **Dry run** or **Start**. It also shows the board lock, the last board output and the worktrees. See [GitHub board](board.md).
+**Auto-pick** opens a sheet with the older way to start: choose the number of jobs at once (1 to 4), then tap **Dry run** or **Start**. It also shows the board lock, the last board output and the worktrees. See [GitHub board](board.md).
 
 ## Logs tab
 

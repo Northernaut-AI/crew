@@ -1,8 +1,9 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
-import { acceptSheet, issueSheet, prSheet, startIssueSheet } from "/board.js";
-import { browseFolders, closePicker, confirm, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder } from "/screens.js";
+import { acceptSheet, autoPickSheet, issueSheet, prSheet, startIssueSheet } from "/board.js";
+import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
+import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
 import { JOB_ROLES, readModelRows, saveSettingsForm } from "/settings.js";
 
 let painted = null;
@@ -10,7 +11,7 @@ let painted = null;
 function focusKey(el) {
 	if (el.id) return `#${CSS.escape(el.id)}`;
 	if (el.matches("a[href]")) return `a[href="${CSS.escape(el.getAttribute("href"))}"]`;
-	for (const attr of ["data-confirm", "data-run", "data-jobs-view", "data-folder"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+	for (const attr of ["data-confirm", "data-run", "data-jobs-view", "data-folder", "data-pick-folder", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
 	return null;
 }
 
@@ -23,7 +24,7 @@ function paint(html) {
 	painted = html;
 	const active = document.activeElement;
 	const key = active && view.contains(active) && active !== view ? focusKey(active) : null;
-	const scrolled = [...view.querySelectorAll("[data-scroll]")].map((el) => [el.dataset.scroll, el.scrollTop]);
+	const scrolled = [...view.querySelectorAll("[data-scroll]")].map((el) => [el.dataset.scroll, el.scrollTop, el.scrollLeft]);
 	const next = document.createElement("template");
 	next.innerHTML = html;
 	const fresh = next.content.querySelectorAll("[data-results]");
@@ -34,9 +35,9 @@ function paint(html) {
 		view.replaceChildren(next.content);
 		if (key) view.querySelector(key)?.focus({ preventScroll: true });
 	}
-	for (const [name, top] of scrolled) {
+	for (const [name, top, left] of scrolled) {
 		const el = view.querySelector(`[data-scroll="${name}"]`);
-		if (el) el.scrollTop = top;
+		if (el) el.scrollTo(left, top);
 	}
 }
 
@@ -151,7 +152,7 @@ async function followRun(id) {
 
 // ---- events ----
 document.addEventListener("click", async (ev) => {
-	const t = ev.target.closest("button, [data-close]");
+	const t = ev.target.closest("button, [data-close], [data-picker-close]");
 	if (!t) return;
 	const d = t.dataset;
 	// The dialog itself is only hit outside its content: that is the backdrop.
@@ -162,8 +163,12 @@ document.addEventListener("click", async (ev) => {
 	if ("pickerClose" in d) return closePicker();
 	if ("boardRefresh" in d) {
 		state.boardFresh = true;
+		// GitHub takes a moment, and the page may look the same after: this shows the tap was heard.
+		view.setAttribute("aria-busy", "true");
+		afterRender = () => view.removeAttribute("aria-busy");
 		return render();
 	}
+	if ("boardAuto" in d) return autoPickSheet().catch((e) => notify(e.message, true));
 	if (d.issue || d.startIssue) {
 		const i = state.boardData?.issues.find((x) => String(x.number) === (d.issue || d.startIssue));
 		return i && (d.issue ? issueSheet(i) : startIssueSheet(i));
@@ -273,7 +278,6 @@ document.addEventListener("click", async (ev) => {
 		return followRun(run.id);
 	}
 	if (d.board) {
-		state.boardRepo = $("#b-repo").value.trim();
 		const run = await perform({ action: "board", repo: state.boardRepo, max: Number($("#b-max").value), dryRun: d.board === "dry" });
 		return run && followRun(run.id);
 	}
@@ -300,10 +304,6 @@ document.addEventListener("click", async (ev) => {
 });
 
 document.addEventListener("change", (ev) => {
-	if (ev.target.id === "b-repo") {
-		setPref("boardRepo", state.boardRepo);
-		return render();
-	}
 	const id = ev.target.id;
 	if (id === "f-status") state.filters.status = ev.target.value;
 	else if (id === "l-role") state.logFilters.role = ev.target.value;
@@ -321,13 +321,15 @@ document.addEventListener("change", (ev) => {
 let typing;
 document.addEventListener("input", (ev) => {
 	if (ev.target.id === "nj-task") state.draftTask = ev.target.value;
-	if (ev.target.id === "b-repo") state.boardRepo = ev.target.value.trim();
+	if (ev.target.id === "picker-q") return paintPicker();
 	const m = { "f-q": ["filters", "q"], "l-q": ["logFilters", "q"], "l-job": ["logFilters", "jobId"], "l-repo": ["logFilters", "repo"] }[ev.target.id];
 	if (!m) return;
 	state[m[0]][m[1]] = ev.target.value.trim();
 	clearTimeout(typing);
 	typing = setTimeout(render, 350);
 });
+
+document.addEventListener("keydown", pickerKey);
 
 // Esc, and the phone's back gesture, close a sheet with no click.
 document.addEventListener("close", (ev) => {
@@ -362,7 +364,7 @@ function live() {
 
 // ---- pull to refresh ----
 let y0 = null;
-addEventListener("touchstart", (e) => { y0 = scrollY === 0 ? e.touches[0].clientY : null; }, { passive: true });
+addEventListener("touchstart", (e) => { y0 = scrollY === 0 && !e.target.closest?.("[data-scroll]")?.scrollTop ? e.touches[0].clientY : null; }, { passive: true });
 addEventListener("touchmove", (e) => { if (y0 !== null) $("#ptr").hidden = e.touches[0].clientY - y0 < 80; }, { passive: true });
 addEventListener("touchend", (e) => {
 	if (y0 !== null && e.changedTouches[0].clientY - y0 >= 80) render();

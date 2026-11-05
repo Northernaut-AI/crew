@@ -12,7 +12,7 @@ import { hostProblem, isLoopback } from "../src/panel/host.ts";
 import { buildCommand, PanelRunner } from "../src/panel/runner.ts";
 import { startPanel } from "../src/panel/server.ts";
 // @ts-expect-error plain browser module
-import { markdownToHtml } from "../src/panel/ui/render.js";
+import { markdownToHtml } from "../src/panel/ui/markdown.js";
 
 const repo = resolve("/work/app");
 const ID = "j202611021906ab12";

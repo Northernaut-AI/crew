@@ -165,6 +165,13 @@ describe("panel folder browser", () => {
 		assert.equal(listFolders(join(root, "plain"), root).parent, root);
 	});
 
+	test("says where browsing stops, and whether the open folder is itself a repo", () => {
+		const root = tree();
+		assert.equal(listFolders(join(root, "hub"), root).root, root);
+		assert.equal(listFolders(join(root, "hub"), root).kind, "github");
+		assert.equal(listFolders(join(root, "plain"), root).kind, "none");
+	});
+
 	test("refuses a path outside the root, a relative path and ..", () => {
 		const root = tree();
 		assert.throws(() => listFolders(tmpdir(), root), /outside/);

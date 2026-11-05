@@ -27,7 +27,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, settings.js, models.js, board.js, render.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, board.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -476,6 +476,8 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |
 | `jobFolder`, `folderName` | The checkout a job belongs to, and its last path part. |
 | `recentFolders` | Folders to offer: this device first, then past jobs. |
+| `tildePath`, `folderCrumbs` | A path as `~/p/app`, and one breadcrumb per level below the browse root. |
+| `typedPath`, `matchFolders` | The folder picker's box: a typed path, or a filter over the listed folders. |
 | `relTime` | A time as an age, such as `12m ago`. |
 | `parseRoute` | The screen that an address names. It accepts only a known tab or a job id. |
 | `routeFor` | The address of a screen. |
@@ -492,9 +494,29 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `esc` | Escapes text for HTML. |
 | `linkify` | Makes links tappable in safe HTML. |
 | `CHAPTERS` | The handbook chapters, in reading order. A test keeps the list equal to the folder. |
+| `inlineMarkdown`, `docLink` | Code, bold and links inside a line. A link becomes a link only for the web and for chapters. |
+
+## src/panel/ui/markdown.js
+
+Markdown as safe HTML. It has no DOM access, so the tests load it from disk.
+
+| Name | Purpose |
+| --- | --- |
+| `agentMarkdown` | Text from an agent or an issue as safe HTML: only https links, and no ids. |
+| `taskParts` | A job's task as a title (the first line, with no Markdown marks) and a body. |
 | `headingId` | The anchor of a heading. It gives the same anchor as GitHub. |
 | `markdownToHtml` | Turns a chapter into safe HTML. It supports only the Markdown that the handbook uses. |
-| `inlineMarkdown`, `docLink` | Code, bold and links inside a line. A link becomes a link only for the web and for chapters. |
+
+## src/panel/ui/picker.js
+
+The folder picker, used by New job, the Board and Settings. It is its own dialog over a sheet, so the New job form keeps what you typed.
+
+| Name | Purpose |
+| --- | --- |
+| `openPicker`, `closePicker` | Open the picker beside the folder in use, and close it. |
+| `browseFolders`, `paintPicker` | Load a folder, and draw the lists from what is loaded. A filter needs no network. |
+| `pickerKey` | Enter and the arrow keys. |
+| `usePickedFolder`, `rememberFolder` | Give the chosen folder to the part that asked, and keep it as recent. |
 
 ## src/panel/ui/core.js
 
