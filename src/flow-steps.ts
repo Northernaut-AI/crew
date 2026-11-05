@@ -15,8 +15,12 @@ export function lastOutput(job: Job, role: Role, round?: number): string | undef
 /** Reviews that finished. The round number also counts test fixes and approvals, so it is no measure of reviews. */
 export const reviewCount = (job: Job) => job.steps.filter((s) => s.role === "reviewer" && s.status === "done").length;
 
-/** Crew runs a local job's tests itself. Not in a sandbox: that would run the worker's code on the host, outside the container. */
-export const testsLocally = (job: Job) => !job.ci && !job.sandboxCfg && !!job.testCommand;
+/**
+ * Crew runs a local job's tests itself, on the host, outside the gate: only when a person opted in for this job (#76).
+ * Never in a sandbox (that would run the worker's code outside the container), never for a board or fix job, and never
+ * for a job saved before the opt-in existed (it has `testCommand` but no `runTests`).
+ */
+export const testsLocally = (job: Job) => !job.ci && !job.sandboxCfg && !!job.testCommand && job.runTests === true && job.issue === undefined && !job.pushTo;
 
 /** The tests fail, and they passed before this job started: this job caused it. */
 export const testsFail = (job: Job) => !!job.tested && job.tested.exitCode !== 0 && job.testsBefore === 0;

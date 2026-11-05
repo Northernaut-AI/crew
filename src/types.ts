@@ -74,6 +74,8 @@ export interface Job {
 	baseRepo?: string;
 	/** Local jobs: the test command, read once from the main checkout before any step. A worker can edit the job's own copy. */
 	testCommand?: string;
+	/** A person opted in (`runTests` or `crew run --run-tests`): crew runs `testCommand` on the host. Jobs saved without it never do (#76). */
+	runTests?: boolean;
 	/** Exit code of `testCommand` before the first worker step. Not 0: the suite already failed, so it cannot block this job. */
 	testsBefore?: number;
 	/** The last run of `testCommand` on a job commit. `output` (the end, cleaned) only when it failed. */

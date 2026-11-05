@@ -80,7 +80,7 @@ export class Crew {
 			...(opts.fixBranch ? { pushTo: opts.fixBranch } : {}),
 			...(opts.noIssues ? { noIssues: true } : {}),
 			// Opt-in only: the worker can edit what the test command runs, and crew runs it on the host, outside the gate (#76).
-			...(testCommand && !opts.ci && opts.runTests ? { testCommand } : {}),
+			...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
 			...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
 			...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
 			...(opts.models ? { models: opts.models } : {}),

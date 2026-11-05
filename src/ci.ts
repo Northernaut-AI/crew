@@ -197,10 +197,15 @@ export const shellTestRunner: TestRunner = (repo, command) =>
 			clearTimeout(timer);
 			resolve({ exitCode: code ?? 1, output });
 		};
-		child.on("close", finish);
+		let closed = false;
+		child.on("close", (code) => {
+			closed = true;
+			finish(code);
+		});
 		// A server the tests left running holds the pipes open, so "close" may never come. It holds its port too: stop the whole process tree.
+		// Only when "close" never came: after it, the pid may already belong to another process (Windows reuses them).
 		child.on("exit", (code) => setTimeout(() => {
-			killTree(child.pid);
+			if (!closed) killTree(child.pid);
 			finish(code);
 		}, 2000));
 	});
