@@ -183,7 +183,7 @@ Sanitizing removes HTML comments and `<details>` tags, puts closing keywords and
 | Variables with `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `API_KEY` or `PRIVATE_KEY` in the name | kept (Pi needs its logins) | removed |
 | `CREW_ALLOWED_COMMANDS` | set | not set by crew |
 
-> This is defence in depth, not a security boundary. Dropping the token variables does not remove a `gh` keyring login on a local machine (issue #16). See [Security](security.md).
+> This is defence in depth, not a security boundary. A `--ci` step also gets no GitHub login of yours: `gh` gets an empty config folder (not logged in), and git an empty credential helper list, no prompts, no ssh agent and no ssh keys (#47). An interactive local job keeps your logins. See [Security](security.md).
 
 ## Operator settings
 
