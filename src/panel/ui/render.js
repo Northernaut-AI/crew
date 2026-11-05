@@ -48,6 +48,45 @@ export const MAX_COST_CAP_USD = 50;
 /** Crew refuses a new cap for a CI job, and for an older job that never saved where to continue. */
 export const canRaiseCap = (job) => job.status === "over_budget" && !job.ci && !!job.resumeFrom;
 
+const PROVIDER_DOWN = /connection error|network|econn|etimedout|enotfound|fetch failed|timed? ?out|overloaded|rate.?limit|\b5\d\d\b/i;
+
+/**
+ * Why a failed or needs-you job stopped, and what to do, from what the job saved. Plain sentences, no jargon.
+ * `null` when the job is in another status or nothing saved says why.
+ */
+export function explainStop(job) {
+	if (job.status !== "failed" && job.status !== "needs_human") return null;
+	const steps = job.steps ?? [];
+	const last = steps.at(-1);
+	const points = [];
+	const todo = [];
+	if (job.status === "failed") {
+		const where = last ? `${last.role} step, round ${last.round}` : "setup";
+		const note = job.note ?? "no error text";
+		if (PROVIDER_DOWN.test(note)) {
+			points.push(`The ${where} stopped because the model provider did not answer (${note}). This is a network or provider problem. It says nothing about your code.`);
+			todo.push("Check your connection, then Resume.");
+		} else {
+			points.push(`The ${where} failed: ${note}`);
+			todo.push("Read the error, fix the cause, then Resume.");
+		}
+		if (job.resumeFrom) todo.push(`Resume continues from the ${job.resumeFrom} step.`);
+	}
+	const gated = steps.findLast((s) => s.role === "worker" && s.blocked?.length);
+	if (gated) {
+		const n = gated.blocked.length;
+		const shown = gated.blocked.slice(0, 3).map((c) => `"${c}"`).join(", ");
+		points.push(`The permission gate stopped the worker (round ${gated.round}) from running ${n} command${n === 1 ? "" : "s"}: ${shown}${n > 3 ? ` and ${n - 3} more` : ""}. Nobody can answer the gate during a run, so it denies what needs a person: an edit to a Tier 2 path, or a command outside the allowed list. The worker's report says what it could not finish.`);
+		todo.push(`Do the blocked work by hand in ${job.repo}, or reject this job and start a new one.`);
+	}
+	if (job.tested && job.tested.exitCode !== 0) {
+		const n = /(\d+) fail/.exec(job.tested.output ?? "")?.[1];
+		const count = n ? `${n} test${n === "1" ? "" : "s"} failed` : "The test command failed";
+		points.push(job.testsBefore ? `${count} on the last commit. The suite already failed before this job started (exit code ${job.testsBefore}), so crew did not hold the job for it.` : `${count} on the last commit.`);
+	}
+	return points.length ? { points, todo } : null;
+}
+
 /** Next-step sentence; for the push step also the same action as a terminal command, for when the panel cannot be used. */
 export function nextHint(job, base) {
 	if (job.status === "awaiting_push_approval") {

@@ -146,7 +146,7 @@ The list has three groups: **Waiting for you**, **Running** and **Finished**. Ea
 
 ### Job page
 
-The job page shows the task, next step, repo, branch, id, note, PR link, cost bar, discovered issues, proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
+The job page shows the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
 
 ### Buttons
 

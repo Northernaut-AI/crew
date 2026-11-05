@@ -481,6 +481,7 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `MAX_COST_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
 | `canRaiseCap` | True if a job can continue with a higher cap. |
 | `nextHint` | The next-step sentence. |
+| `explainStop` | Why a failed or needs-you job stopped, and what to do: provider error, commands the gate blocked, failing tests. |
 | `isWaiting` | True when the job's `next` says that a person must act. |
 | `groupJobs` | Sorts the job list into Waiting for you, Running and Finished. |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
