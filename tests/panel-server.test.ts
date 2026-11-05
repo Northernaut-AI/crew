@@ -68,7 +68,7 @@ describe("panel server", () => {
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
 		calls.push({ cmd, cwd: o?.cwd, args });
 		if (cmd === "git") return { code: 0, out: origin };
-		if (args[1] === "graphql") return { code: 0, out: JSON.stringify({ data: { repository: { issues: { nodes: [{ number: 3, title: "<b>x</b>", body: "b", url: "https://github.com/o/r/issues/3", labels: { nodes: [{ name: "bug" }] }, assignees: { nodes: [{ login: "me" }] }, blockedBy: { nodes: [{ number: 1, state: "OPEN" }, { number: 2, state: "CLOSED" }] } }] } } } }) };
+		if (args[1] === "graphql") return { code: 0, out: JSON.stringify({ data: { viewer: { login: "me" }, repository: { issues: { nodes: [{ number: 3, title: "<b>x</b>", body: "b", url: "https://github.com/o/r/issues/3", labels: { nodes: [{ name: "bug" }] }, assignees: { nodes: [{ login: "me" }] }, blockedBy: { nodes: [{ number: 1, state: "OPEN" }, { number: 2, state: "CLOSED" }] } }] } } } }) };
 		if (args[0] === "pr") return { code: 0, out: JSON.stringify([{ number: 7, title: "p", author: { login: "a" }, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", headRefName: "crew/x", headRefOid: "abc1234", baseRefName: "main", isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: [] }]) };
 		return { code: 0, out: JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, viewerPermission: "WRITE" }) };
 	};
@@ -78,6 +78,7 @@ describe("panel server", () => {
 		const { base, auth, home } = await boot({ exec: fakeGitHub(calls) });
 		const r = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}`, { headers: auth })).json();
 		assert.equal(r.github.slug, "o/r");
+		assert.equal(r.github.viewer, "me");
 		assert.deepEqual(r.github.issues[0].blockers, [1]);
 		assert.deepEqual(r.github.issues[0].labels, ["bug"]);
 		assert.deepEqual(r.github.issues[0].assignees, ["me"]);

@@ -461,6 +461,31 @@ describe("panel board columns", () => {
 		assert.equal(c.todo[0].job.id, "j1");
 	});
 
+	test("an issue assigned to me moves from To do to Assigned to me, and the compare ignores case", () => {
+		const mine = (o: object) => ({ ...i(1), assignees: ["Me"], ...o });
+		const other = { ...i(2), assignees: ["bob"] };
+		const c = boardColumns([], [mine({}), other, i(3)], [], "me");
+		assert.deepEqual(c.mine.map((x: { number: number }) => x.number), [1]);
+		assert.deepEqual(c.todo.map((x: { number: number }) => x.number), [2, 3]);
+		assert.deepEqual(boardColumns([], [mine({ assignees: ["bob", "ME"] })], [], "me").mine.length, 1);
+	});
+
+	test("with no known login, Assigned to me is empty and To do keeps every issue", () => {
+		const c = boardColumns([], [{ ...i(1), assignees: ["me"] }, i(2)], []);
+		assert.equal(c.mine.length, 0);
+		assert.equal(c.todo.length, 2);
+		assert.equal(boardColumns([], [{ ...i(1), assignees: ["me"] }], [], "").mine.length, 0);
+	});
+
+	test("an issue held by a job is in neither issue column, and a done job with no PR keeps its note in Assigned to me", () => {
+		const mine = { ...i(1), assignees: ["me"] };
+		const held = boardColumns([j({ issue: 1 })], [mine], [], "me");
+		assert.equal(held.mine.length + held.todo.length, 0);
+		const done = boardColumns([j({ issue: 1, status: "done" })], [mine], [], "me");
+		assert.equal(done.mine[0].job.id, "j1");
+		assert.equal(done.todo.length, 0);
+	});
+
 	test("the CI chip says it in words", () => {
 		assert.deepEqual(ciChip({ state: "passing", checks: [] }), { text: "Checks pass", tone: "good" });
 		assert.deepEqual(ciChip({ state: "failing", checks: [{ state: "failed" }, { state: "passed" }] }), { text: "1 failing", tone: "bad" });
@@ -532,6 +557,13 @@ describe("panel board layout", () => {
 });
 
 describe("panel board cards", () => {
+	test("the Board has an Assigned to me column, and a card marks other people's issues with a chip", () => {
+		const code = ui("board.js");
+		assert.match(code, /boardColumn\("mine", "Assigned to me"/);
+		assert.match(code, /boardColumns\(b\.jobs, gh\.issues, gh\.prs, gh\.viewer\)/);
+		assert.match(code, /<span class="chip attention">Assigned to /);
+		assert.match(ui("app.css"), /repeat\(4, minmax\(0, 1fr\)\)/);
+	});
 	test("text from GitHub goes through esc, and links through httpsUrl", () => {
 		const code = ui("board.js");
 		for (const field of ["i.title", "p.title", "p.author", "p.head", "p.base", "c.name"]) assert.ok(!code.includes(`\${${field}}`), `${field} is not escaped`);
