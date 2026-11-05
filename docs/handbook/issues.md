@@ -57,7 +57,8 @@ Crew refuses an item that breaks a rule. A block with bad JSON, or with no array
 
 | When | Filed? |
 | --- | --- |
-| After a push, normal job | Yes, unless the job has `--no-issues`. |
+| After a push, normal job | Yes, unless the job has `--no-issues`, or the global **File issues automatically** setting is off and the job has no `--file-issues`. |
+| After a push, board job | Yes, unless the global setting is off. |
 | After a push, CI job | Only with `--file-issues`. This is model text that can come from an outside report, and it goes to the repo with the operator's token. |
 | CI hand-off job | Only on request. It has no token. In the hosted hand-off flow nobody asks, so its findings are never filed. |
 | You run `crew issues <job> --file` | Yes, at any status except a running one. |
@@ -101,6 +102,7 @@ Found by crew job `<job>`. It is outside that job's task, so the job did not fix
 crew issues <job>            # list what the steps reported
 crew issues <job> --file     # file what is left
 crew run ... --no-issues     # local job: do not file on push
+crew run ... --file-issues   # local job: file on push, also with the global setting off
 crew run --ci ... --file-issues   # CI job: file on push
 ```
 

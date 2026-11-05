@@ -46,6 +46,7 @@ Errors have the body `{ "error": "<message>" }`.
 | `GET /api/improve` | | Improve runs, newest first |
 | `GET /api/board` | `repo` (absolute path), `fresh=1` skips the 30 second cache | `{ lock, worktrees, jobs, github }`. `jobs`: this folder's jobs. `github`: `{ slug, url, issues, prs, methods }`, or `{ error }` when it cannot be read (still status 200). Each PR has `ci`, `sha` and `blockers`, the reasons it cannot merge. |
 | `GET /api/system` | | `{ checks, sessions, skills, branches }` |
+| `GET /api/settings` | | `{ settings, defaults, modelChoices, modelsError }`. `modelChoices` comes from `pi --list-models`. `modelsError` is there when Pi lists none. |
 | `GET /api/folders` | `path` (optional; default the browse root) | `{ path, parent, entries, more }`. Folder names only, inside the browse root (the user's home). 400 for a path outside it. |
 | `GET /api/runs` | | Panel runs, newest first |
 | `GET /api/runs/<run>` | | `{ run, log }`. The log has secrets hidden, and only its last 200,000 characters. |
@@ -72,6 +73,22 @@ data: {"kind":"jobs"}
 
 `kind` is `jobs`, `improve` or `runs`. A `: ping` comment arrives every 25 seconds.
 
+## Change the settings
+
+```
+POST /api/settings
+```
+
+The answer is `200` with `{ "settings": <the new settings> }`. A refused save is `400` with `{ "error" }`, and it changes nothing. See [settings.json](configuration.md#settingsjson).
+
+| Field | Rule |
+| --- | --- |
+| `autoApprove`, `fileIssues` | `true` or `false`. Optional. |
+| `models` | Object of role to model name. Replaces the models of its scope. Empty clears them. |
+| `repo` | Absolute path, no `..`. The folder that `models` is for. It needs `models`. Without it, `models` is for all folders. |
+
+Crew refuses a field that it does not know, a role that it does not know, a model name that is not safe, and models that break the vendor rule.
+
 ## Start an action
 
 ```
@@ -91,7 +108,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Action | Fields | CLI command |
 | --- | --- | --- |
-| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `costCap` | `crew run [--ci] <task> --repo <repo> [flags]` |
+| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `models`, `costCap` | `crew run [--ci] <task> --repo <repo> [flags]` |
 | `issues` | `jobId` | `crew issues <job> --file` |
 | `approve` | `jobId`, `base` (optional) | `crew approve <job> [--base <base>]` |
 | `merge` | `repo`, `pr`, `sha`, `method` (optional) | `crew merge --repo <repo> --pr <n> --sha <commit> [--method <m>]`. Not with `crew-plain`. |
@@ -117,7 +134,9 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `ci` | `true` or `false`. Only for `run`. |
 | `confirmPr`, `runHooks` | `true` or `false`. Only for `run`, and they need `ci`. |
 | `noIssues` | `true` or `false`. Only for `run`, and not with `ci`. |
-| `fileIssues` | `true` or `false`. Only for `run`, and it needs `ci`. |
+| `fileIssues` | `true` or `false`. Only for `run`, and not with `noIssues`. |
+| `autoApprove` | `true` or `false`. Only for `run`, and not with `ci`. `true` is refused with `crew-plain`. Not set: the job follows the global setting. |
+| `models` | Object of role (`planner`, `reproducer`, `worker`, `reviewer`) to model name. Only for `run`. |
 | `issue` | `owner/repo#N`. Only for `run`. It needs `ci`, and no `task`. |
 | `costCap` | Number above 0, at most 50. Only for `run` and `resume`. |
 

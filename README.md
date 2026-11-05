@@ -250,7 +250,8 @@ crew panel --host 100.x.y.z     # reachable from your phone (a LAN address also 
 
 A web page built for a phone (installable: "Add to Home Screen"). Tabs: **Jobs** (start, approve, reject,
 resume, steps, cost, PR link), **Board** (dry run, start), **Logs** (all, or by job, agent, repo, text),
-**Improve**, **System** (read-only: Pi, the northernaut-pi package, provider logins by name, MCP/Arc, gh, Jev yes/no,
+**Improve**, **Settings** (models and reasoning for each role, for all folders or one folder; **Run without approval**;
+**File issues automatically**), **System** (read-only: Pi, the northernaut-pi package, provider logins by name, MCP/Arc, gh, Jev yes/no,
 worktrees, board lock, Pi sessions, skills, `improve/*` branches).
 
 - **Phone setup:** run `crew panel --host <your Tailscale IP>`, open the printed link once on the phone
@@ -261,7 +262,8 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
   needs the token; changes (POST) also need the same origin.
 - **New job:** the form has CI mode, a GitHub issue in place of the text, **Ask me before the PR**, **Run repo hooks**,
   **File issues automatically**, **Cost cap**, and **Skip permissions** with `--allow-plain`. Each one is the CLI flag of the same name. **File issues automatically** is on
-  for a local job and off in CI mode, and it sends `--no-issues` or `--file-issues` to match.
+  for a local job and off in CI mode, and it sends `--no-issues` or `--file-issues` to match. The form also has
+  **Run without approval** and **Models for this job**. The Settings tab holds the defaults.
   With the gate off or hooks on, agents and hooks can use your full GitHub login. With `--host`, anyone on that
   network who has the panel token can start such a job.
 - **crew vs crew-plain:** each job keeps the profile it started with. `crew` uses your `CREW_PI`, or `pi`,

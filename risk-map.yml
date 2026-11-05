@@ -9,6 +9,8 @@ tier2:
   - "src/actions.ts"
   - "src/engine.ts"
   - "src/config.ts"
+  - "src/settings.ts"
+  - "src/flow-steps.ts"
   - "src/sandbox.ts"
   - "src/engines/**"
   - "package.json"

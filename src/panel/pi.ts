@@ -27,6 +27,11 @@ export function listPiSessions(piDir: string, limit = 50): PiSession[] {
 	return out.sort((a, b) => b.t - a.t).slice(0, limit).map(({ t: _t, ...s }) => s);
 }
 
+/** `pi --list-models` as `provider/model` names. A row has a provider, a model and at least one more column; the header and any notice are left out. */
+export function parseModelList(out: string): string[] {
+	return out.split(/\r?\n/).map((l) => l.trim().split(/\s+/)).filter((c) => c.length >= 3 && c[0] !== "provider").map((c) => `${c[0]}/${c[1]}`);
+}
+
 export function listSkills(piRepo: string): { name: string; description: string }[] {
 	const root = join(piRepo, "skills");
 	if (!existsSync(root)) return [];

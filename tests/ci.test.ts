@@ -155,6 +155,14 @@ function ci(o: { files?: Record<string, string>; exits?: number[]; replies?: Par
 const roles = (e: FakeEngine) => e.calls.map((c) => c.role);
 
 describe("crew run --ci: arguments, outcome, result", () => {
+	test("parseCiArgs: --model is not the task; --auto-approve is refused: CI asks only with --confirm-pr", () => {
+		const a = parseCiArgs(["--ci", "--model", "worker=a/b:high", "Fix", "it"], "/cwd");
+		assert.equal(a.task, "Fix it");
+		assert.deepEqual(a.models, { worker: "a/b:high" });
+		assert.throws(() => parseCiArgs(["--ci", "x", "--model", "boss=a/b"], "/cwd"), /--model/);
+		for (const f of ["--auto-approve", "--no-auto-approve"]) assert.throws(() => parseCiArgs(["--ci", "x", f], "/cwd"), /for local jobs/);
+	});
+
 	test("parseCiArgs: --issue or a task, --repo and --result resolved; bad input refused", () => {
 		const a = parseCiArgs(["--ci", "--issue", "o/r#12", "--repo", "/w/r", "--result", "out.json"], "/cwd");
 		assert.equal(a.issue, "o/r#12");

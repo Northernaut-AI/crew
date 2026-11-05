@@ -54,14 +54,14 @@ export class Improver {
 	private readonly store: Store;
 	private readonly engine: Engine;
 	private readonly env: TrialEnv;
-	private readonly configFor: (repo: string) => CrewConfig;
+	private readonly configFor: (repo: string, base?: string) => CrewConfig;
 	private readonly dir: string;
 	private readonly samples: number;
 	private readonly docker: DockerCli;
 	/** Sandbox container of the current step (one per trial worktree); removed after each step and when the run ends. */
 	private readonly containers = new Set<string>();
 
-	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string) => CrewConfig = loadConfig, samples = SAMPLES, docker: DockerCli = dockerCli) {
+	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string, base?: string) => CrewConfig = (repo) => loadConfig(repo), samples = SAMPLES, docker: DockerCli = dockerCli) {
 		this.store = store;
 		this.engine = engine;
 		this.env = env;
@@ -76,7 +76,7 @@ export class Improver {
 	async run(jobId: string, piRepo: string, baseOverride?: string): Promise<ImproveRun> {
 		const job = this.store.load(jobId);
 		if (!isFinished(job)) throw new Error(`job ${jobId} is ${job.status}; improve learns only from finished, approved jobs`);
-		const cfg = this.configFor(job.repo);
+		const cfg = this.configFor(job.repo, job.baseRepo ?? job.repo);
 		const plan = job.steps.find((s) => s.role === "planner" && s.status === "done")?.output;
 		if (baseOverride !== undefined && !/^[0-9a-f]{7,40}$/.test(baseOverride)) throw new Error(`invalid --base commit: ${baseOverride}`);
 		const baseSha = baseOverride ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;

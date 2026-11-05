@@ -150,6 +150,9 @@ async function withClaim<T>(home: string, work: () => Promise<T>): Promise<T> {
 	}
 }
 
+/** The settings a board job follows. Never auto-approve: other people write issues, so a person reads the plan and the review. */
+export type BoardJobOptions = { noIssues?: boolean };
+
 /** The issue a job holds: a board job has its number, a CI job its `owner/repo#N`. */
 const issueOf = (j: Job) => j.issue ?? Number(/#(\d+)$/.exec(j.ci?.issue ?? "")?.[1]);
 
@@ -157,14 +160,14 @@ const issueOf = (j: Job) => j.issue ?? Number(/#(\d+)$/.exec(j.ci?.issue ?? "")?
  * Assigns and starts a job for the issue, unless the repo already has one for it. Undefined when it has.
  * The promise comes back in an object, so the claim ends when the job is saved (start does that before its first await), not when planning ends.
  */
-async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: string, issue: BoardIssue, sharedDb: boolean, warnings: string[]): Promise<{ job: Promise<Job> } | undefined> {
+async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: string, issue: BoardIssue, sharedDb: boolean, warnings: string[], jobOptions: BoardJobOptions): Promise<{ job: Promise<Job> } | undefined> {
 	return withClaim(dirname(store.dir), async () => {
 		if (store.list().some((j) => (j.baseRepo ?? j.repo) === repo && issueOf(j) === issue.number && j.status !== "cancelled")) return undefined;
 		const assignedByCrew = await github.assign(repo, issue.number).catch((e) => {
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;
 		});
-		return { job: crew.start(issueTask(issue, sharedDb), repo, { issue: issue.number, worktree: true, assignedByCrew }) };
+		return { job: crew.start(issueTask(issue, sharedDb), repo, { ...jobOptions, issue: issue.number, worktree: true, assignedByCrew }) };
 	});
 }
 
@@ -176,7 +179,7 @@ async function giveBack(github: GhBoard, repo: string, issue: BoardIssue, job: J
 }
 
 /** `crew board --issue <n>`: one issue the human chose, so it ignores slots and order. Still refuses a closed issue, an open blocker and a second job. */
-export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo: string, number: number): Promise<{ job: Job; warnings: string[] }> {
+export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions = {}): Promise<{ job: Job; warnings: string[] }> {
 	const issue = (await github.issues(repo)).find((i) => i.number === number);
 	if (!issue) throw new Error(`#${number} is not open in this repo`);
 	const blockers = issue.blockers.filter((b) => b.open).map((b) => `#${b.number}`);
@@ -184,7 +187,7 @@ export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo
 	const warnings: string[] = [];
 	const setStatus = (i: BoardIssue, s: string) => github.setStatus(repo, i.url, s).catch((e) => warnings.push(`#${i.number}: board status not set to ${s} (${e.message})`));
 	const neighbours = store.list().some((j) => (j.baseRepo ?? j.repo) === repo && holdsSlot(j));
-	const claimed = await claimIssue(crew, store, github, repo, issue, parallelSafe(issue) || neighbours, warnings);
+	const claimed = await claimIssue(crew, store, github, repo, issue, parallelSafe(issue) || neighbours, warnings, jobOptions);
 	if (!claimed) throw new Error(`#${number} already has a job`);
 	await setStatus(issue, "In Progress");
 	const job = await claimed.job;
@@ -206,8 +209,8 @@ export interface BoardResult {
  * One board pass: tidy worktrees of pushed jobs, find ready issues, start up to `max` jobs in their own
  * worktrees (each stops at plan approval as usual). With `dryRun`, only reports what it would start.
  */
-export async function runBoard(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun = false): Promise<BoardResult> {
-	if (dryRun) return boardPass(crew, store, actions, github, repo, max, true);
+export async function runBoard(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun = false, jobOptions: BoardJobOptions = {}): Promise<BoardResult> {
+	if (dryRun) return boardPass(crew, store, actions, github, repo, max, true, jobOptions);
 	// One pass at a time: two passes could otherwise both claim an issue or start two serial jobs together.
 	const lock = join(dirname(store.dir), "board.lock");
 	try {
@@ -216,13 +219,13 @@ export async function runBoard(crew: Crew, store: Store, actions: Actions, githu
 		throw new Error(`another crew board pass is running (or crashed): if none is, delete ${lock}`);
 	}
 	try {
-		return await boardPass(crew, store, actions, github, repo, max, false);
+		return await boardPass(crew, store, actions, github, repo, max, false, jobOptions);
 	} finally {
 		rmSync(lock, { force: true });
 	}
 }
 
-async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun: boolean): Promise<BoardResult> {
+async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun: boolean, jobOptions: BoardJobOptions): Promise<BoardResult> {
 	const warnings: string[] = [];
 	const jobs = store.list().filter((j) => (j.baseRepo ?? j.repo) === repo);
 	if (!dryRun) {
@@ -244,7 +247,7 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	const started = await Promise.all(
 		picks.map(async (issue) => {
 			// A parallel-safe job may get a neighbour later, so it is told about the shared database from the start.
-			const claimed = await claimIssue(crew, store, github, repo, issue, parallelSafe(issue) && max > 1, warnings);
+			const claimed = await claimIssue(crew, store, github, repo, issue, parallelSafe(issue) && max > 1, warnings, jobOptions);
 			if (!claimed) {
 				warnings.push(`#${issue.number} got a job from another start`);
 				return undefined;

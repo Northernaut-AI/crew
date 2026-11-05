@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import type { Exec } from "../src/panel/health.ts";
 import { loadToken, startPanel } from "../src/panel/server.ts";
+import { readSettings } from "../src/settings.ts";
 
 const ID = "j202611021906ab12";
 const job = { id: ID, task: "hello <b>", repo: "/r/a", branch: "crew/x", status: "awaiting_plan_approval", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:00Z", updatedAt: "" };
@@ -29,6 +30,41 @@ async function boot(opts: { host?: string; exec?: Exec; browseRoot?: string } = 
 }
 
 describe("panel server", () => {
+	const post = (base: string, body: unknown, headers: Record<string, string>) => fetch(`${base}/api/settings`, { method: "POST", headers, body: JSON.stringify(body) });
+
+	test("settings: read and saved through the API, with the models Pi lists", async () => {
+		const exec: Exec = async (_cmd, args) => (args[0] === "--list-models" ? { code: 0, out: "provider  model  context\nzai  glm-5.3  1M\nanthropic  claude-opus-5-5  1M\n" } : { code: 1, out: "" });
+		const { home, base, auth } = await boot({ exec });
+		const first = await (await fetch(`${base}/api/settings`, { headers: auth })).json();
+		assert.deepEqual(first.settings, {});
+		assert.deepEqual(first.modelChoices, ["zai/glm-5.3", "anthropic/claude-opus-5-5"]);
+		assert.equal(first.defaults.planner, "anthropic/claude-opus-5-5");
+		const saved = await post(base, { autoApprove: true, models: { planner: "zai/glm-5.3:high" } }, auth);
+		assert.equal(saved.status, 200);
+		assert.deepEqual((await saved.json()).settings, { autoApprove: true, models: { planner: "zai/glm-5.3:high" } });
+		assert.deepEqual(readSettings(home), { autoApprove: true, models: { planner: "zai/glm-5.3:high" } });
+	});
+
+	test("settings: no token, another site, or a bad value changes nothing", async () => {
+		const { home, base, auth } = await boot();
+		assert.equal((await fetch(`${base}/api/settings`)).status, 401);
+		assert.equal((await post(base, { autoApprove: true }, {})).status, 401);
+		assert.equal((await post(base, { autoApprove: true }, { ...auth, origin: "https://evil.example" })).status, 403);
+		for (const bad of [{ autoApprove: "yes" }, { nope: 1 }, { models: { worker: "--x" } }, { repo: "relative", models: {} }, { models: { reviewer: "anthropic/claude-opus-5-5" } }]) {
+			const r = await post(base, bad, auth);
+			assert.equal(r.status, 400, JSON.stringify(bad));
+			assert.ok((await r.json()).error);
+		}
+		assert.deepEqual(readSettings(home), {});
+	});
+
+	test("settings: a Pi that cannot list models is reported, and the form still works", async () => {
+		const { base, auth } = await boot();
+		const r = await (await fetch(`${base}/api/settings`, { headers: auth })).json();
+		assert.deepEqual(r.modelChoices, []);
+		assert.match(r.modelsError, /list-models/);
+	});
+
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
 		calls.push({ cmd, cwd: o?.cwd, args });
 		if (cmd === "git") return { code: 0, out: origin };

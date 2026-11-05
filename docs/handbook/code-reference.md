@@ -17,6 +17,7 @@ src/
   actions.ts        git and GitHub
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
+  settings.ts       your settings: settings.json
   types.ts          shared types
   ci.ts             headless mode
   ci-checks.ts      CI: test and Tier 2 checks
@@ -26,7 +27,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, board.js, render.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, settings.js, models.js, board.js, render.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -102,6 +103,8 @@ Helpers of the dispatcher.
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
+| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. |
+| `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
 
 ## src/store.ts
@@ -195,12 +198,25 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `CI_SCENARIOS`, `CI_NOTE`, `CI_COMMIT_NOTE`, `CI_REVIEW` | Text that CI adds to the prompts. |
 | `ISSUES_NOTE` | Tells each step how to report an issue. |
 
+## src/settings.ts
+
+| Name | Purpose |
+| --- | --- |
+| `CrewSettings`, `SettingsUpdate` | The file's type, and what the panel may send. |
+| `settingsFile` | The file's path. |
+| `checkSettings` | Refuses anything outside the file's shape. |
+| `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
+| `updateSettings` | The settings after a save from the panel, refused if no job could run with them. |
+| `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
+| `resolveRunOptions` | The approval and filing of a new job: its own flags, else the settings. |
+
 ## src/config.ts
 
 | Name | Purpose |
 | --- | --- |
 | `CrewConfig` | The settings type. |
 | `SandboxConfig` | The type of the `sandbox` key. |
+| `RoleModels` | A model for each role that it names. |
 | `ARC_TOOLS` | The Arc tools, by exact name. |
 | `ALLOWED_TOOLS` | The most each role can have. |
 | `DEFAULTS` | The default settings. |
@@ -208,7 +224,10 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
 | `validateConfig` | Checks settings. |
 | `repoConfig` | Reads `.crew.json`, with no checks. |
-| `loadConfig` | Returns the defaults, merged with `.crew.json` and the operator's models. |
+| `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
+| `withJobModels` | Puts a job's own models over a config, and checks the result. |
+| `validModelName` | Is this a model name that crew can pass to Pi? |
+| `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
 | `operatorModels` | Parses `CREW_MODELS`. |
 | `vendor` | Finds the vendor of a model. |
@@ -229,6 +248,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 
 | Name | Purpose |
 | --- | --- |
+| `BoardJobOptions` | The settings a board job follows: issue filing, never auto-approve. |
 | `BoardIssue`, `BoardResult` | Types. |
 | `parallelSafe` | True for `parallel-safe` and not `risk:tier2`. |
 | `holdsSlot` | True if a job holds a slot. |
@@ -434,6 +454,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `listPiSessions` | Pi sessions, newest first. Names only. |
 | `listSkills` | The skills in the northernaut-pi checkout. |
 | `piBranches` | The current branch and the `improve/*` branches. |
+| `parseModelList` | `pi --list-models` as `provider/model` names. |
 
 ## src/panel/ui/render.js
 
@@ -492,6 +513,25 @@ What the other page files share.
 ## src/panel/ui/board.js
 
 The Board screen: columns, issue and PR cards, and the sheets to start a job, see checks, and merge. Text from GitHub goes through `esc`, and a link only through `httpsUrl`.
+
+## src/panel/ui/models.js
+
+Pure helpers for the rows of model and reasoning.
+
+| Name | Purpose |
+| --- | --- |
+| `REASONING_LEVELS`, `splitModel`, `joinModel` | The `:level` at the end of a model name, as two controls. |
+| `ROLE_INFO` | What each role does, and its suggested models. |
+| `collectModels`, `modelRows` | Reads and draws the rows. |
+| `scopeValues`, `inheritedModels` | What is set at a scope, and what a blank row gets. |
+
+## src/panel/ui/settings.js
+
+| Name | Purpose |
+| --- | --- |
+| `settingsScreen`, `saveSettingsForm` | The Settings tab, and its Save button. |
+| `jobDefaults` | What the New job boxes start from. |
+| `JOB_ROLES`, `modelChoicesList`, `readModelRows` | The model rows, shared with New job. |
 
 ## src/panel/ui/screens.js
 

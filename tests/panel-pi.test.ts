@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { Exec } from "../src/panel/health.ts";
-import { listPiSessions, listSkills, piBranches } from "../src/panel/pi.ts";
+import { listPiSessions, listSkills, parseModelList, piBranches } from "../src/panel/pi.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "panel-pi-"));
 
@@ -53,4 +53,9 @@ describe("panel pi view", () => {
 		assert.equal(r.current, undefined);
 		assert.deepEqual(r.improve, []);
 	});
+});
+
+test("parseModelList: provider/model per row, the header and anything else left out", () => {
+	assert.deepEqual(parseModelList("provider  model  context\nzai  glm-5.3  1M\n\nnotice\nradius  claude-opus-5-5  1M  128K\n"), ["zai/glm-5.3", "radius/claude-opus-5-5"]);
+	assert.deepEqual(parseModelList(""), []);
 });

@@ -61,7 +61,7 @@ Without the link, the page asks you to paste the token. The token is in `~/.crew
   |  the current tab               |
   |                                |
   +--------------------------------+
-  | Jobs Board Logs Improve System |   tabs
+  | Jobs Board Logs Improve System |   tabs (and Settings)
   +--------------------------------+
 ```
 
@@ -223,10 +223,13 @@ If crew refuses the start, the dialog stays open, shows the reason and keeps wha
 | Option | Default | Off | On |
 | --- | --- | --- | --- |
 | **Run in CI mode** | off | Crew stops for your approval after the plan and before the push. | `crew run --ci`: plain `git push` and a draft PR. Your checkout changes branch, and it must have no uncommitted changes. |
-| **File issues automatically** | on, off in CI mode | Crew only lists them. You file them with **File issues**. A local job gets `--no-issues`. | After the push, crew files what its steps found. A CI job gets `--file-issues`. |
+| **Run without approval** | from [Settings](#settings-tab), hidden in CI mode | Crew stops for you after the plan and before the push. `--no-auto-approve`. | `--auto-approve`: no person approves the plan or an approving review. It never merges. Refused with Skip permissions. |
+| **File issues automatically** | from [Settings](#settings-tab), off in CI mode | Crew only lists them. You file them with **File issues**. A local job gets `--no-issues`. | After the push, crew files what its steps found. A CI job gets `--file-issues`. |
 | **Skip permissions (no gate)** | off | Agents run on your Pi setup. | Only with `--allow-plain`. Agents run on plain `pi` with its extensions off. Nothing checks their commands, and they have no MCP tools. A repo with a sandbox refuses it. |
 
 **Cost cap** is an optional number, at most $50. It is `--cost-cap`.
+
+**Models for this job** opens a row for each role: a model, and a reasoning level. A blank row uses the settings. Each filled row is `--model`.
 
 With CI mode on, the dialog shows three more options:
 
@@ -236,7 +239,7 @@ With CI mode on, the dialog shows three more options:
 | **Ask me before the PR** | on | Crew pushes and opens the draft PR without asking. | `--confirm-pr`: every check runs, then you accept. |
 | **Run repo hooks on crew's commits** | off | Hooks do not run on these commits. | `--run-hooks`: hooks run outside the permission gate, and a step can edit a hook. |
 
-The job keeps the Skip permissions choice: Approve and Resume run it the same way, so it covers every step. A red warning shows when CI mode, hooks or Skip permissions is on.
+The job keeps the Skip permissions choice: Approve and Resume run it the same way, so it covers every step. A red warning shows when CI mode, hooks, Run without approval or Skip permissions is on.
 
 > **Warning.** With the gate off or hooks on, agents and hooks can use your full GitHub login. With `--host`, anyone on that network who has the panel token can start such a job.
 
@@ -279,6 +282,21 @@ A folder with no GitHub origin shows a message. So does `gh` when it is not logg
 ## Improve tab
 
 Choose a `done` job and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
+
+## Settings tab
+
+The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two switches and the models on the screen as one change. See [settings.json](configuration.md#settingsjson).
+
+| Control | Meaning |
+| --- | --- |
+| **Run without approval** | The default for new local jobs. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
+| **File issues automatically** | The default for new local and board jobs. |
+| **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |
+| A row for each role | What the role does, a model and a reasoning level. The list of models comes from `pi --list-models`, and you can type another name. A blank row inherits what it shows. **Use** fills the row with a suggestion. You still tap **Save changes**. The suggestions are a judgement from the role's job and its price, not measured results. |
+
+A folder with no filled rows has no override. A save that breaks the vendor rule is refused, with the reason. The tab sets the coach too, which runs in `crew improve`.
+
+A job with **Run without approval** shows a **no approvals** chip on its page.
 
 ## System tab
 

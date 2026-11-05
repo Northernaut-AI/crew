@@ -2,8 +2,8 @@ import {
 	ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, reproTestEdits, resolveTestCommand, scenarioProblems, shellTestRunner,
 	TEST_FILE, tier2Globs, tier2Hits,
 } from "./ci.ts";
-import { loadConfig, type CrewConfig } from "./config.ts";
-import { checkedPrBase, ciProposal, lastOutput, prBody, prTitle, raiseCostCap, releaseIssue } from "./flow-steps.ts";
+import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
+import { checkedPrBase, ciProposal, handOff, lastOutput, pushOnce, raiseCostCap, releaseIssue } from "./flow-steps.ts";
 import { addFindings, fileFindings, NOT_FILED, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, sandboxRoot, type DockerCli } from "./sandbox.ts";
@@ -23,6 +23,10 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
  * awaiting_push_approval, and only a human `approve` from there pushes.
  *
+ * `job.autoApprove` (local jobs; set at the start from a flag or the settings, never from the repo) skips the two waits:
+ *   planning -> working, and a review with verdict APPROVE -> pushing. It opens a PR and never merges.
+ *   NEEDS HUMAN, no verdict, the last round, a moved branch and the cost cap all still stop the job.
+ *
  * CI jobs (`ci` set) never wait for a human, unless `ci.confirmPr` asks them to (-> awaiting_push_approval before pushing):
  *   planning -> reproducing -> working <-> reviewing -> pushing (draft PR) -> done
  *   Tier 2 (planned or made) -> proposal; no failing test before or no pass after -> needs_human.
@@ -41,11 +45,11 @@ export class Crew {
 	private readonly store: Store;
 	private readonly engine: Engine;
 	private readonly actions: Actions;
-	private readonly configFor: (repo: string) => CrewConfig;
+	private readonly configFor: (repo: string, base?: string) => CrewConfig;
 	private readonly runTests: TestRunner;
 	private readonly docker: DockerCli;
 
-	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string) => CrewConfig = loadConfig, runTests: TestRunner = shellTestRunner, docker: DockerCli = dockerCli) {
+	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string, base?: string) => CrewConfig = (repo) => loadConfig(repo), runTests: TestRunner = shellTestRunner, docker: DockerCli = dockerCli) {
 		this.store = store;
 		this.engine = engine;
 		this.actions = actions;
@@ -58,8 +62,8 @@ export class Crew {
 	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
-		const cfg = this.configFor(repo);
+	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
+		const cfg = withJobModels(this.configFor(repo, repo), opts.models);
 		const id = newJobId();
 		const now = new Date().toISOString();
 		const testCommand = opts.ci ? resolveTestCommand(repo) : undefined;
@@ -69,6 +73,8 @@ export class Crew {
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 			...(opts.assignedByCrew ? { assignedByCrew: true } : {}),
 			...(opts.noIssues ? { noIssues: true } : {}),
+			...(opts.autoApprove && !opts.ci ? { autoApprove: true } : {}),
+			...(opts.models ? { models: opts.models } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
 			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
@@ -172,7 +178,7 @@ export class Crew {
 		if (job.baseRepo !== undefined && job.repo === job.baseRepo) {
 			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
 		}
-		const cfg = this.configFor(job.repo);
+		const cfg = withJobModels(this.configFor(job.repo, job.baseRepo ?? job.repo), job.models);
 		try {
 			while (true) {
 				// Not at pushing: it spends nothing, and stopping there would throw away a reviewed change.
@@ -188,7 +194,12 @@ export class Crew {
 							if (branch !== job.branch) return this.stop(job, "cancelled", `branch setup never finished (on ${branch || "a detached HEAD"}); refusing to plan here`);
 						}
 						await this.step(job, "planner", cfg, plannerPrompt(job));
-						if (!job.ci) return this.stop(job, "awaiting_plan_approval");
+						if (!job.ci && !job.autoApprove) return this.stop(job, "awaiting_plan_approval");
+						if (!job.ci) {
+							job.status = "working";
+							this.store.save(job);
+							break;
+						}
 						const plan = lastOutput(job, "planner") ?? "";
 						const tier2 = plannedTier2(plan, job.ci.tier2Globs);
 						if (tier2.length) return this.propose(job, job.ci, plan, `plan touches Tier 2: ${tier2.join(", ")}`);
@@ -250,7 +261,12 @@ export class Crew {
 							this.store.save(job);
 							break;
 						}
-						if (verdict === "APPROVE") return this.stop(job, "awaiting_push_approval");
+						if (verdict === "APPROVE" && !job.autoApprove) return this.stop(job, "awaiting_push_approval");
+						if (verdict === "APPROVE") {
+							job.status = "pushing";
+							this.store.save(job);
+							break;
+						}
 						if (verdict === "NEEDS HUMAN") return this.stop(job, "awaiting_push_approval", "reviewer: needs human (Tier 2)");
 						if (verdict === undefined) return this.stop(job, "needs_human", "reviewer gave no verdict");
 						if (job.round >= cfg.maxReviewRounds) return this.stop(job, "needs_human", `still REQUEST CHANGES after ${job.round} rounds`);
@@ -265,10 +281,10 @@ export class Crew {
 							return this.stop(job, "needs_human", `branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}): approve to review again`);
 						}
 						if (job.ci?.handoff) {
-							await this.handOff(job, job.ci, job.ci.handoff);
+							await handOff(this.actions, job, job.ci, job.ci.handoff);
 							return this.stop(job, "ready");
 						}
-						await this.pushOnce(job);
+						await pushOnce(this.actions, job, () => this.store.save(job));
 						// After the push: an issue that cannot be filed never costs a pushed, reviewed change its "done".
 						const file = job.ci ? job.ci.fileIssues : !job.noIssues;
 						return this.stop(job, "done", file ? await fileFindings(this.actions, job, () => this.store.save(job)) : undefined);
@@ -281,44 +297,6 @@ export class Crew {
 			job.resumeFrom = job.status;
 			return this.stop(job, "failed", err instanceof Error ? err.message : String(err));
 		}
-	}
-
-	/** Push and open the PR, each at most once: a resume after a crash skips what already happened. */
-	private async pushOnce(job: Job): Promise<void> {
-		const reviewed = await this.reviewedHead(job);
-		if ((await this.actions.remoteSha(job.repo, job.branch)) !== reviewed) {
-			// From the main checkout: worktrees share its commits.
-			await this.actions.push(job.baseRepo ?? job.repo, job.branch, reviewed);
-			const now = await this.actions.remoteSha(job.repo, job.branch);
-			if (now !== reviewed) throw new Error(`remote ${job.branch} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
-		}
-		job.pushedSha = reviewed;
-		this.store.save(job);
-		if (!job.prUrl) {
-			job.prUrl = (await this.actions.findPr(job.repo, job.branch)) ?? (await this.actions.createPr(job.repo, job.branch, prTitle(job), prBody(job), job.prBase));
-			this.store.save(job);
-		}
-	}
-
-	/** The reviewed commit, checked out on the job branch; anything else is refused. */
-	private async reviewedHead(job: Job): Promise<string> {
-		const head = await this.actions.head(job.repo);
-		if (head.branch !== job.branch) throw new Error(`expected ${job.branch} checked out to push, found ${head.branch}`);
-		if (!job.reviewedSha) throw new Error("no completed review; refusing to push");
-		if (head.sha !== job.reviewedSha) {
-			throw new Error(`branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}); run crew approve on the needs_human job to review again`);
-		}
-		return job.reviewedSha;
-	}
-
-	/** CI hand-off: the reviewed commit and the draft PR crew would have opened go to `dir`; the publish job pushes them. */
-	private async handOff(job: Job, ci: CiState, dir: string): Promise<void> {
-		if (!this.actions.handoff) throw new Error("these actions cannot write a hand-off");
-		const headSha = await this.reviewedHead(job);
-		await this.actions.handoff(job.repo, dir, {
-			jobId: job.id, branch: job.branch, baseSha: ci.baseSha!, headSha, title: prTitle(job), body: prBody(job),
-			...(ci.issue ? { closes: ci.issue } : {}),
-		});
 	}
 
 	/** Runs one role step, or continues it if the logbook shows it was cut off. */

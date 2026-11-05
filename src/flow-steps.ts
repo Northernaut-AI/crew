@@ -51,6 +51,7 @@ export function prBody(job: Job): string {
 		"",
 		...(job.issue !== undefined ? [`Closes #${job.issue}`, ""] : []),
 		`Review rounds: ${job.round}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
+		...(job.autoApprove ? ["Plan and push approved automatically: no person looked at this before the PR."] : []),
 		...(job.note ? [`Note: ${job.note}`] : []),
 		"",
 		"<details><summary>Plan</summary>",
@@ -120,5 +121,43 @@ export async function releaseIssue(actions: Actions, job: Job, save: () => void)
 	await actions.releaseIssue(job).catch((e) => {
 		job.note = `${job.note ?? ""}; the issue is still assigned to you (${e instanceof Error ? e.message : e})`;
 		save();
+	});
+}
+
+/** Push and open the PR, each at most once: a resume after a crash skips what already happened. */
+export async function pushOnce(actions: Actions, job: Job, save: () => void): Promise<void> {
+	const reviewed = await reviewedHead(actions, job);
+	if ((await actions.remoteSha(job.repo, job.branch)) !== reviewed) {
+		// From the main checkout: worktrees share its commits.
+		await actions.push(job.baseRepo ?? job.repo, job.branch, reviewed);
+		const now = await actions.remoteSha(job.repo, job.branch);
+		if (now !== reviewed) throw new Error(`remote ${job.branch} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
+	}
+	job.pushedSha = reviewed;
+	save();
+	if (!job.prUrl) {
+		job.prUrl = (await actions.findPr(job.repo, job.branch)) ?? (await actions.createPr(job.repo, job.branch, prTitle(job), prBody(job), job.prBase));
+		save();
+	}
+}
+
+/** The reviewed commit, checked out on the job branch; anything else is refused. */
+async function reviewedHead(actions: Actions, job: Job): Promise<string> {
+	const head = await actions.head(job.repo);
+	if (head.branch !== job.branch) throw new Error(`expected ${job.branch} checked out to push, found ${head.branch}`);
+	if (!job.reviewedSha) throw new Error("no completed review; refusing to push");
+	if (head.sha !== job.reviewedSha) {
+		throw new Error(`branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}); run crew approve on the needs_human job to review again`);
+	}
+	return job.reviewedSha;
+}
+
+/** CI hand-off: the reviewed commit and the draft PR crew would have opened go to `dir`; the publish job pushes them. */
+export async function handOff(actions: Actions, job: Job, ci: CiState, dir: string): Promise<void> {
+	if (!actions.handoff) throw new Error("these actions cannot write a hand-off");
+	const headSha = await reviewedHead(actions, job);
+	await actions.handoff(job.repo, dir, {
+		jobId: job.id, branch: job.branch, baseSha: ci.baseSha!, headSha, title: prTitle(job), body: prBody(job),
+		...(ci.issue ? { closes: ci.issue } : {}),
 	});
 }

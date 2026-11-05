@@ -5,7 +5,7 @@
 ## Guards
 
 ```
-  Layer 1  Human approval       plan, push (not in CI mode)
+  Layer 1  Human approval       plan, push (not in CI mode, not with Run without approval)
   Layer 2  Permission gate      inside each step (northernaut-pi)
   Layer 3  Tool allowlist       --tools, --no-mcp, Arc by exact name
   Layer 4  Exact-commit push    only the reviewed commit
@@ -43,6 +43,8 @@
 | Path traversal | Static files must stay in the UI folder. Handbook chapters must match one name shape in one folder. |
 
 **What the token allows.** The token holder can start a push. In CI mode, the token alone is enough to push. With `--allow-plain`, the agents can also run with no gate. Crew accepts that flag only if the panel listens on this machine, but an ssh tunnel or `tailscale serve` can still reach it with the token. With the gate off or hooks on, agents and hooks can use your full GitHub login. Keep the token private. See `docs/adr/0004-control-panel.md`.
+
+**Run without approval.** This setting removes layer 1 from new local jobs. See [Run without approval](configuration.md#run-without-approval). A job reads it once, when the job starts, so a running job cannot turn it on for itself. A step that gets past the permission gate can write `settings.json` or call the panel with its token, and so turn it on for later jobs. Crew never reads it from a repo.
 
 **What a step can do with the token.** A step can run `bash` on the computer, so it can read `~/.crew/panel/token` and call the panel, also to approve its own job. Do not run a job on text that you do not trust while the panel runs. On Windows, mode 0600 has no effect on the token file.
 

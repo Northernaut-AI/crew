@@ -96,7 +96,12 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | `... still fails after the fix (exit <n>)` | Read the log of the test run on stderr. |
 | `CREW_MODELS needs a valid model name for each of ...` | All four roles, no other key. |
 | `refusing hand-off: ...`, `refusing: ...` | `crew publish` found a mismatch. Check that its checkout is at the base commit. |
-| `--confirm-pr needs --ci`, `--run-hooks needs --ci`, `--file-issues needs --ci` | Add `--ci`, or remove the flag. |
+| `--confirm-pr needs --ci`, `--run-hooks needs --ci` | Add `--ci`, or remove the flag. |
+| `--auto-approve is for local jobs` | Remove the flag. A CI job asks for a person only with `--confirm-pr`. |
+| `--auto-approve needs the permission gate` | Run with the gate on, or remove the flag. |
+| `--model needs <role>=<model>` | Write it as `worker=anthropic/claude-sonnet-5-5:high`. The roles are `planner`, `reproducer`, `worker` and `reviewer`. |
+| `.crew.json or crew settings: reviewer must use a different model vendor` | Choose another vendor for the worker or the reviewer, in the **Settings** tab or in `.crew.json`. |
+| `<...>/settings.json: ...` | Fix the file, or delete it to go back to the defaults. |
 | `--no-issues is for local jobs` | Remove the flag. A CI job files issues only with `--file-issues`. |
 | `every check passed; approve to push and open the draft PR` | The job waits at `--confirm-pr`. Run `crew approve <job>`. |
 | `git ... commit -q -m ... -> 1: <hook output>` | A repo hook failed on crew's commit (`--run-hooks`), and the job is `failed`. The step's changes stay in the working tree. Fix the cause, then `crew resume <job>`: crew commits again. |

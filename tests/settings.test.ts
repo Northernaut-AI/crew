@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, test } from "node:test";
+import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, withJobModels } from "../src/config.ts";
+import { checkSettings, readSettings, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
+
+const root = mkdtempSync(join(tmpdir(), "crew-settings-"));
+after(() => rmSync(root, { recursive: true, force: true }));
+let n = 0;
+const dir = () => {
+	const d = join(root, `d${n++}`);
+	mkdirSync(d);
+	return d;
+};
+
+describe("the settings file", () => {
+	test("no file means no settings", () => {
+		assert.deepEqual(readSettings(dir()), {});
+	});
+
+	test("a save reads back, in a file only you can read", () => {
+		const home = dir();
+		const s = { autoApprove: true, fileIssues: false, models: { worker: "anthropic/claude-sonnet-5-5:high" }, repos: { "/r": { models: { planner: "zai/glm-5.3" } } } };
+		saveSettings(home, s);
+		assert.deepEqual(readSettings(home), s);
+		if (process.platform !== "win32") assert.equal(statSync(settingsFile(home)).mode & 0o777, 0o600);
+	});
+
+	test("a broken file stops the command and names the file: falling back could flip an approval", () => {
+		const home = dir();
+		writeFileSync(settingsFile(home), "{ nope");
+		assert.throws(() => readSettings(home), /settings\.json/);
+	});
+
+	test("refused: anything outside the shape", () => {
+		const bad: [unknown, RegExp][] = [
+			[[], /object/],
+			[{ nope: 1 }, /unknown setting: nope/],
+			[{ autoApprove: "yes" }, /autoApprove/],
+			[{ fileIssues: 1 }, /fileIssues/],
+			[{ models: { boss: "a/b" } }, /boss/],
+			[{ models: { worker: "a b" } }, /worker/],
+			[{ models: { worker: "--api-key" } }, /worker/],
+			[{ models: { worker: 3 } }, /worker/],
+			[{ repos: { "relative/path": {} } }, /absolute/],
+			[{ repos: { "/a/../b": {} } }, /absolute/],
+			[{ repos: { "/r": { models: { worker: "$(id)" } } } }, /worker/],
+			[{ repos: { "/r": { autoApprove: true } } }, /autoApprove/],
+		];
+		for (const [v, why] of bad) assert.throws(() => checkSettings(v), why, JSON.stringify(v));
+	});
+});
+
+describe("which model a step gets", () => {
+	const writeRepo = (models: object) => {
+		const repo = dir();
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ models }));
+		return repo;
+	};
+
+	test("defaults < global < .crew.json < folder", () => {
+		const home = dir();
+		const repo = writeRepo({ planner: "repo/planner", worker: "repo/worker" });
+		saveSettings(home, { models: { planner: "global/planner", worker: "global/worker", coach: "global/coach" }, repos: { [repo]: { models: { worker: "folder/worker" } } } });
+		const cfg = settingsConfigFor(home)(repo);
+		assert.equal(cfg.models.reproducer, DEFAULTS.models.reproducer);
+		assert.equal(cfg.models.coach, "global/coach");
+		assert.equal(cfg.models.planner, "repo/planner");
+		assert.equal(cfg.models.worker, "folder/worker");
+	});
+
+	test("a job in a worktree gets its folder's override, and .crew.json from the worktree", () => {
+		const home = dir();
+		const base = dir();
+		const worktree = writeRepo({ planner: "worktree/planner" });
+		saveSettings(home, { repos: { [base]: { models: { worker: "folder/worker" } } } });
+		const cfg = settingsConfigFor(home)(worktree, base);
+		assert.equal(cfg.models.worker, "folder/worker");
+		assert.equal(cfg.models.planner, "worktree/planner");
+	});
+
+	test("a change to the settings reaches the next step of a running job", () => {
+		const home = dir();
+		const configFor = settingsConfigFor(home);
+		const repo = dir();
+		assert.equal(configFor(repo).models.worker, DEFAULTS.models.worker);
+		saveSettings(home, { models: { worker: "global/worker" } });
+		assert.equal(configFor(repo).models.worker, "global/worker");
+	});
+
+	test("CREW_MODELS replaces every layer", () => {
+		const home = dir();
+		const repo = dir();
+		saveSettings(home, { models: { worker: "global/worker" }, repos: { [repo]: { models: { reviewer: "folder/reviewer" } } } });
+		const ops = operatorModels(JSON.stringify({ planner: "o/p", reproducer: "o/r", worker: "o/w", reviewer: "o/v" }));
+		assert.deepEqual(settingsConfigFor(home, ops)(repo).models, ops);
+	});
+
+	test("the vendor rule holds for settings, and says where to look", () => {
+		const repo = dir();
+		assert.throws(() => loadConfig(repo, undefined, { global: { worker: "openai/gpt-6-sol" } }), /crew settings: reviewer must use a different model vendor/);
+		assert.throws(() => loadConfig(repo, undefined, { folder: { reviewer: "anthropic/claude-opus-5-5" } }), /crew settings: reviewer must use a different model vendor/);
+	});
+
+	test("loadConfig with no layers keeps the shared defaults and the .crew.json wording", () => {
+		assert.equal(loadConfig(dir()), DEFAULTS);
+		const repo = writeRepo({ reviewer: "anthropic/claude-opus-5-5" });
+		assert.throws(() => loadConfig(repo), /^Error: \.crew\.json: reviewer must/);
+	});
+
+	test("job models win, and the vendor rule still holds", () => {
+		assert.equal(withJobModels(DEFAULTS, undefined), DEFAULTS);
+		const cfg = withJobModels(DEFAULTS, { planner: "zai/glm-5.3:max" });
+		assert.equal(cfg.models.planner, "zai/glm-5.3:max");
+		assert.equal(DEFAULTS.models.planner, "anthropic/claude-opus-5-5", "the shared defaults stay as they were");
+		assert.throws(() => withJobModels(DEFAULTS, { reviewer: "anthropic/claude-opus-5-5" }), /job models: reviewer must use a different model vendor/);
+	});
+
+	test("--model role=model: repeatable, checked, and only for roles a job runs", () => {
+		assert.equal(parseModelArgs(["fix", "--repo", "/r"]), undefined);
+		assert.deepEqual(parseModelArgs(["--model", "planner=a/b:high", "x", "--model", "worker=c/d"]), { planner: "a/b:high", worker: "c/d" });
+		for (const bad of [["--model"], ["--model", "worker"], ["--model", "worker="], ["--model", "=a/b"], ["--model", "boss=a/b"], ["--model", "coach=a/b"], ["--model", "worker=a b"], ["--model", "worker=-x"], ["--model", "worker=--api-key"]]) {
+			assert.throws(() => parseModelArgs(bad), /--model/, bad.join(" "));
+		}
+	});
+});
+
+describe("saving from the panel", () => {
+	test("flags, global models and folder models each land in their place", () => {
+		const repo = dir();
+		const s = updateSettings({}, { autoApprove: true, fileIssues: false, models: { worker: "zai/glm-5.3" } });
+		assert.deepEqual(s, { autoApprove: true, fileIssues: false, models: { worker: "zai/glm-5.3" } });
+		const t = updateSettings(s, { repo, models: { planner: "zai/glm-5.2" } });
+		assert.deepEqual(t.repos, { [repo]: { models: { planner: "zai/glm-5.2" } } });
+		assert.deepEqual(t.models, s.models, "a folder save leaves the global models");
+		assert.equal(t.autoApprove, true);
+	});
+
+	test("no models clears that override", () => {
+		const repo = dir();
+		const s = updateSettings({ models: { worker: "zai/glm-5.3" }, repos: { [repo]: { models: { worker: "zai/glm-5.2" } } } }, { repo, models: {} });
+		assert.equal(s.repos, undefined);
+		assert.equal(updateSettings(s, { models: {} }).models, undefined);
+	});
+
+	test("refused: what no job could run with, and what the panel has no business sending", () => {
+		const repo = dir();
+		assert.throws(() => updateSettings({}, { models: { reviewer: "anthropic/claude-opus-5-5" } }), /crew settings: reviewer must/);
+		assert.throws(() => updateSettings({}, { repo, models: { reviewer: "anthropic/claude-opus-5-5" } }), /crew settings: reviewer must/);
+		assert.throws(() => updateSettings({}, { repo }), /repo needs models/);
+		assert.throws(() => updateSettings({}, { repos: {} } as never), /unknown field: repos/);
+		assert.throws(() => updateSettings({}, { autoApprove: "yes" } as never), /autoApprove/);
+		assert.throws(() => updateSettings({}, { repo: "relative", models: {} }), /repo/);
+	});
+
+	test("the file is unchanged when a save is refused", () => {
+		const home = dir();
+		saveSettings(home, { autoApprove: false });
+		const before = readFileSync(settingsFile(home), "utf8");
+		assert.throws(() => saveSettings(home, { autoApprove: "yes" } as never), /autoApprove/);
+		assert.equal(readFileSync(settingsFile(home), "utf8"), before);
+	});
+});
+
+describe("what a new job starts with", () => {
+	test("nothing set: asks for approval and files issues, as before", () => {
+		assert.deepEqual(resolveRunOptions({}, {}), {});
+	});
+
+	test("the global flags are the default", () => {
+		assert.deepEqual(resolveRunOptions({ autoApprove: true, fileIssues: false }, {}), { autoApprove: true, noIssues: true });
+		assert.deepEqual(resolveRunOptions({ autoApprove: false, fileIssues: true }, {}), {});
+	});
+
+	test("the job's own flags beat them, both ways", () => {
+		assert.deepEqual(resolveRunOptions({ autoApprove: true, fileIssues: false }, { autoApprove: false, noIssues: false }), {});
+		assert.deepEqual(resolveRunOptions({}, { autoApprove: true, noIssues: true }), { autoApprove: true, noIssues: true });
+	});
+
+	test("no gate means no auto-approve: the global flag does not apply, and asking for it is refused", () => {
+		assert.deepEqual(resolveRunOptions({ autoApprove: true }, {}, true), {});
+		assert.throws(() => resolveRunOptions({}, { autoApprove: true }, true), /permission gate/);
+	});
+});
