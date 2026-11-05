@@ -32,7 +32,7 @@
 
 | Risk | Control |
 | --- | --- |
-| Network access | Listens on `127.0.0.1`. `--host` must be passed on purpose, and it prints a warning. |
+| Network access | Listens on `127.0.0.1`, and then answers only requests whose `Host` is `127.0.0.1`, `localhost` or `[::1]`, so a site that rebinds its own name to this machine gets a 421. `--host` must be passed on purpose, and it prints a warning. |
 | Plain HTTP | Use a private network only, such as Tailscale. |
 | Unknown callers | A 48-hex random token, compared in constant time, on each API call. File mode 0600. |
 | Token in logs | `POST` takes the token from the header only. The token link uses the `#` part. Only the event stream accepts `?token=`. |

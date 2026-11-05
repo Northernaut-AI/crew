@@ -127,7 +127,7 @@ The page always calls the `crew` profile gated, but only Pi knows what it loads.
 
 **By status** groups jobs into Waiting for you, Running and Finished. Each card shows its folder, and the pills filter by folder. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its card shows the checkout it came from, and the job page shows both.
 
-The list has three groups: **Waiting for you**, **Running** and **Finished**. Each group shows its newest job first. Each job shows its status, profile, repo, issue, task, id, round, cost and last change. You can filter by status and search the task, the id and the branch. The status list has 8 statuses (issue #23).
+The list has three groups: **Waiting for you**, **Running** and **Finished**. Each group shows its newest job first. Each job shows its status, profile, repo, issue, task, id, round, cost and last change. You can filter by any status and search the task, the id and the branch.
 
 ### Status chips
 
@@ -305,7 +305,7 @@ A folder with no GitHub origin shows a message. So does `gh` when it is not logg
 
 ## Improve tab
 
-Choose a `done` job and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
+Choose a job that improve can learn from (done or waiting for push approval, with an approving review) and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
 
 ## Settings tab
 

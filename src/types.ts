@@ -11,7 +11,7 @@ export type JobStatus =
 	| "pushing"
 	| "done"
 	| "needs_human"
-	/** CI only: Tier 2 work; a written proposal, no code pushed. */
+	/** Tier 2 work: a written proposal, no code pushed (CI, or `tier2: proposal`). */
 	| "proposal"
 	/** CI hand-off only: the reviewed, tested fix is in the hand-off folder; `crew publish` pushes it. */
 	| "ready"

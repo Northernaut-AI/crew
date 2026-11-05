@@ -64,7 +64,8 @@ async function render() {
 			paint(`<div class="stack"><h2>Sign in</h2><p>Open the link printed by <code>crew panel</code>, or paste the token:</p><div><label for="tok">Token</label><input id="tok" class="field" autocapitalize="off" autocorrect="off" autocomplete="off"></div><button class="btn primary" data-save-token>Save</button></div>`);
 			return;
 		}
-		const [html, jobs] = await Promise.all([SCREENS[state.tab](), api("/api/jobs")]);
+		state.allJobs = api("/api/jobs"); // one fetch, shared with the job list (#36)
+		const [html, jobs] = await Promise.all([SCREENS[state.tab](), state.allJobs]);
 		paint(html);
 		showWaiting(jobs);
 		state.offline = false;

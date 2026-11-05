@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js"].map(ui).join("\n");
@@ -138,6 +138,7 @@ describe("panel UI helpers", () => {
 	test("new job notice warns about CI mode and skipped permissions", () => {
 		const none = newJobNotice({ ci: false, skipPermissions: false });
 		assert.match(none.text, /plans first/);
+		assert.match(none.text, /no uncommitted changes, untracked files included/, "local jobs need a clean checkout too (#83)");
 		assert.equal(none.danger, false);
 		const ci = newJobNotice({ ci: true, skipPermissions: false });
 		assert.match(ci.text, /no approvals/);
@@ -637,4 +638,24 @@ test("a board job that ended as a proposal can be rejected, which frees its issu
 	assert.ok(actionsFor(proposal).includes("reject"));
 	assert.ok(!actionsFor(proposal).includes("delete"), "it holds its issue");
 	assert.ok(!actionsFor({ ...proposal, issue: undefined }).includes("reject"), "a local proposal is just deleted");
+});
+
+test("the status filter offers every status JobStatus has (#52)", () => {
+	const types = readFileSync(new URL("../src/types.ts", import.meta.url), "utf8");
+	const union = (/export type JobStatus =([\s\S]+?);\n/.exec(types)?.[1] ?? "").replace(/\/\*\*[\s\S]*?\*\//g, "");
+	assert.deepEqual([...union.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort(), [...STATUSES].sort());
+});
+
+test("improvable is crew's own isFinished rule, so the Improve tab lists exactly the jobs crew accepts (#57)", async () => {
+	const { isFinished } = await import("../src/improve/jobs.ts");
+	for (const status of STATUSES) for (const verdict of ["APPROVE", "NEEDS HUMAN", undefined]) {
+		const j = { status, verdict };
+		assert.equal(improvable(j), isFinished(j as never), `${status} ${verdict}`);
+	}
+});
+
+test("a hand-off job's next step is the publish command, as the CLI says (#51)", () => {
+	const h = nextHint({ id: "j1", status: "ready", repo: "/w/r", ci: { handoff: "/tmp/out" } });
+	assert.match(h.text, /hand-off/);
+	assert.equal(h.command, "crew publish --handoff /tmp/out --repo /w/r");
 });
