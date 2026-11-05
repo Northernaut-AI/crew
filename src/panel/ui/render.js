@@ -273,7 +273,10 @@ export function boardColumns(jobs, issues, prs, me = "") {
 	const you = me.toLowerCase();
 	const isMine = (i) => you !== "" && i.assignees?.some((a) => a.toLowerCase() === you);
 	const prFor = new Set(prs.map((p) => p.head));
-	const progress = jobs.filter((j) => j.status !== "done" && j.status !== "cancelled");
+	// The issue card is hidden while its job runs, so the job card says whether GitHub has the issue assigned to you.
+	const progress = jobs
+		.filter((j) => j.status !== "done" && j.status !== "cancelled")
+		.map((j) => ({ ...j, assignedToMe: !!isMine(issues.find((i) => i.number === jobIssue(j)) ?? {}) }));
 	const hidden = new Set([...progress, ...jobs.filter((j) => j.status === "done" && prFor.has(j.branch))].map(jobIssue));
 	const open = issues.filter((i) => !hidden.has(i.number)).map((i) => {
 		const job = jobs.find((j) => j.status === "done" && jobIssue(j) === i.number);
