@@ -259,7 +259,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 
 | Name | Purpose |
 | --- | --- |
-| `BoardJobOptions` | The settings a board job follows: issue filing and the two approval skips. |
+| `BoardJobOptions` | The settings a board job follows: issue filing only. A board job never skips an approval. |
 | `BoardIssue`, `BoardResult` | Types. |
 | `runsAlone` | True for `risk:tier2`. Every other issue may share slots. |
 | `holdsSlot` | True if a job holds a slot. |

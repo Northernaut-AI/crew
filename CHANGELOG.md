@@ -4,7 +4,8 @@
 ### Fixed
 - The panel Board's In progress card for a started issue now says "Assigned to you" when GitHub has the issue assigned to your login. Before, the issue card left the columns when the job started and nothing on the board showed the assignment.
 - A failed or needs-you job in the panel now says what happened and what to do: a model provider error, the commands the permission gate blocked, and failing tests (with whether they already failed before the job). The job page also shows the issue and whether crew assigned it to you.
-- `crew board` and the panel's Auto-pick and Start job now follow the skip plan approval and skip push approval settings, as `crew run` does. Before, a board job always asked.
+- Board jobs (`crew board`, Auto-pick, Start job) and fix jobs (`crew fix-pr`, Fix checks) always stop for plan approval and push approval again, whatever the skip settings say. Other people write issues, and a fix job pushes to someone else's branch with commits shaped by CI logs (#90).
+- `crew fix-pr` refuses a PR whose head is the default branch, `main` or `master`, so a fix job never pushes there (#90).
 - Auto-pick with "Jobs at once" above 1 starts that many jobs. Only an issue labelled `risk:tier2` runs alone now; the `parallel-safe` label no longer matters.
 - A local job no longer loops on reviews of the same code. If the code did not change since the last review, `crew approve` on `needs_human` sends that review to the worker. A change you made goes to the reviewer. Uncommitted edits are committed first.
 - A local worker that the permission gate stops from committing no longer ends the job: crew commits what each round leaves. An approving review over uncommitted changes stops the job, so a push can never leave the reviewed work behind (#71).

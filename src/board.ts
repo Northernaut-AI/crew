@@ -150,8 +150,8 @@ async function withClaim<T>(home: string, work: () => Promise<T>): Promise<T> {
 	}
 }
 
-/** The settings a board job follows: issue filing and the two approval skips, the same as `crew run`. */
-export type BoardJobOptions = { noIssues?: boolean; skipPlanApproval?: true; skipPushApproval?: true };
+/** The settings a board job follows: issue filing only. Never skip an approval: other people write issues, so a person reads the plan and the code before a push (ADR 0008). */
+export type BoardJobOptions = { noIssues?: boolean };
 
 /** The issue a job holds: a board job has its number, a CI job its `owner/repo#N`. */
 const issueOf = (j: Job) => j.issue ?? Number(/#(\d+)$/.exec(j.ci?.issue ?? "")?.[1]);
@@ -167,7 +167,7 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;
 		});
-		return { job: crew.start(issueTask(issue, sharedDb), repo, { ...jobOptions, issue: issue.number, worktree: true, assignedByCrew }) };
+		return { job: crew.start(issueTask(issue, sharedDb), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), issue: issue.number, worktree: true, assignedByCrew }) };
 	});
 }
 

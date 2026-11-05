@@ -8,13 +8,14 @@ const failing = (name: string, id: number) => ({ __typename: "CheckRun", name, s
 const passing = { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: run(1) };
 const view = (o = {}) => ({ number: 7, title: "Add x", state: "OPEN", isCrossRepository: false, headRefName: "feature/x", baseRefName: "main", url: "https://github.com/o/r/pull/7", statusCheckRollup: [passing, failing("test", 2)], ...o });
 
-/** Answers git (origin URL), `gh pr view` and `gh run view`; keeps every call. */
-function fake(pr: object, logs: Record<string, string> = {}) {
+/** Answers git (origin URL), `gh repo view` (default branch), `gh pr view` and `gh run view`; keeps every call. */
+function fake(pr: object, logs: Record<string, string> = {}, defaultBranch = "main") {
 	const calls: string[][] = [];
 	const exec: GhExec = async (cmd, args) => {
 		calls.push([cmd, ...args]);
 		if (cmd === "git") return { code: 0, out: "https://github.com/o/r.git\n" };
 		if (args[0] === "pr") return { code: 0, out: JSON.stringify(pr) };
+		if (args[0] === "repo") return { code: 0, out: `${defaultBranch}\n` };
 		const text = logs[args[2]];
 		return text === undefined ? { code: 1, out: "no logs" } : { code: 0, out: text };
 	};
@@ -49,6 +50,17 @@ describe("readFixablePr", () => {
 		await assert.rejects(bad({ isCrossRepository: true }), /fork/);
 		await assert.rejects(bad({ statusCheckRollup: [passing] }), /no failing check/);
 		await assert.rejects(bad({ statusCheckRollup: [] }), /no failing check/);
+	});
+
+	test("refuses a PR whose head is the default branch, so a fix never pushes to it", async () => {
+		await assert.rejects(readFixablePr("/repo", 7, fake(view({ headRefName: "main", baseRefName: "release" })).exec, "/neutral"), /default branch/);
+		await assert.rejects(readFixablePr("/repo", 7, fake(view({ headRefName: "develop" }), {}, "develop").exec, "/neutral"), /default branch/);
+		await assert.rejects(readFixablePr("/repo", 7, fake(view({ headRefName: "master" }), {}, "trunk").exec, "/neutral"), /default branch/);
+	});
+
+	test("names the PR's author", async () => {
+		const r = await readFixablePr("/repo", 7, fake(view({ author: { login: "octo" } })).exec, "/neutral");
+		assert.equal(r.author, "octo");
 	});
 
 	test("a failure of gh is thrown with its first line", async () => {

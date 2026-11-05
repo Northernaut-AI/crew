@@ -1,6 +1,6 @@
 # GitHub board
 
-`crew board` reads the open issues of a repo and starts a normal crew job for each issue that is ready. Each job stops for plan approval and for push approval, unless your settings skip them (see [Configuration](configuration.md)).
+`crew board` reads the open issues of a repo and starts a normal crew job for each issue that is ready. Each job always stops for plan approval and for push approval: other people write issues, so the skip settings do not apply to board jobs (see [Configuration](configuration.md)).
 
 ```
 crew board --repo /path/to/repo --dry-run     # what would start now

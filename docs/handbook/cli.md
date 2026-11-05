@@ -285,7 +285,7 @@ Takes a PR out of draft. Crew's CI PRs start as drafts, and a draft cannot merge
 crew fix-pr --repo <path> --pr <n>
 ```
 
-Starts a job that fixes the failing checks of an open PR. The job works in its own worktree, started from the PR's branch on origin. Its task holds the failing checks and the end of their log. It follows your settings for skipping the plan approval and the push approval, as [`crew run`](#crew-run) does. With both skips on, it pushes to the PR's branch with no person, so the CI log in its task is text that other code wrote and nobody reads the plan. The push goes to the PR's branch, so the PR updates and its checks run again. Crew opens no second PR.
+Starts a job that fixes the failing checks of an open PR. The job works in its own worktree, started from the PR's branch on origin. Its task holds the failing checks and the end of their log. It always stops for plan approval and push approval, whatever your settings say: it pushes to a branch someone else may own, with commits shaped by CI log text that other code wrote. Crew refuses a PR from a fork, and a PR whose head is the default branch, `main` or `master`. It prints the PR's author before it starts. The push goes to the PR's branch, so the PR updates and its checks run again. Crew opens no second PR.
 
 | Flag | Meaning |
 |---|---|
