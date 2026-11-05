@@ -179,7 +179,7 @@ Only a human `crew approve` from `awaiting_push_approval` starts a push.
 - A resume skips what already happened.
 - Worktree jobs push from the main checkout.
 - The PR title is `crew: ` plus the first 60 characters of the task.
-- The PR body has the job id, `Closes #<issue>` for board jobs, the rounds, the verdict, the cost and the plan. If the job has `autoApprove`, it also says that no person approved it.
+- The PR body has the job id, `Closes #<issue>` for board jobs, the rounds, the verdict, the cost and the plan. If the job skips an approval, it also says which approval no person gave.
 - If the branch already has an open PR, crew uses it and ignores a new `--base` (issue #6).
 - With [Run without approval](configuration.md#run-without-approval) on, a local job does not wait at `awaiting_plan_approval`, and a review with verdict APPROVE goes straight to the push. Every other stop stays.
 - After the push, a local job files the issues that the steps reported, unless it has `--no-issues`. A CI job files them only with `--file-issues`. A failure here never undoes `done`. See [Issues a job finds](issues.md).
@@ -234,7 +234,9 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `findings` | The bugs and ideas that steps reported, see [Issues a job finds](issues.md). |
 | `findingProblems` | Issue blocks that crew could not use, and why. |
 | `noIssues` | `--no-issues`, or the global setting off: the push files nothing. |
-| `autoApprove` | `--auto-approve`, or the global setting at the start: no person approves the plan or an approving review. |
+| `skipPlanApproval` | `--skip-plan-approval`, or the global setting at the start: no person approves the plan. |
+| `skipPushApproval` | `--skip-push-approval`, or the global setting at the start: no person approves an approving review. |
+| `autoApprove` | Only on a job saved before the two skips: it skipped both. |
 | `models` | `--model`: this job's models. |
 
 Each item in `steps`:

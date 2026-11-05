@@ -78,7 +78,11 @@ export interface Job {
 	findingProblems?: string[];
 	/** `--no-issues` (local jobs): pushing files nothing; `crew issues <job> --file` still does. */
 	noIssues?: boolean;
-	/** `--auto-approve` or the global setting, read once at the start, never from the repo: the plan and an approving review pass with no person. */
+	/** The flags or the global settings, read once at the start, never from the repo: the plan passes with no person. */
+	skipPlanApproval?: boolean;
+	/** Same source: an approving review goes on to push and open a PR with no person. */
+	skipPushApproval?: boolean;
+	/** Jobs saved before the two flags above: both approvals skipped. Never set on a new job. */
 	autoApprove?: boolean;
 	/** `--model`: this job's models, over the settings and `.crew.json`. */
 	models?: Partial<Record<Role, string>>;

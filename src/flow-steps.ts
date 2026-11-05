@@ -44,6 +44,10 @@ export function ciProposal(job: Job, tier2: string[]): string {
 	].join("\n");
 }
 
+/** A job saved before the two flags has `autoApprove`: it skipped both. */
+export const skipsPlan = (job: Job) => !!(job.skipPlanApproval ?? job.autoApprove);
+export const skipsPush = (job: Job) => !!(job.skipPushApproval ?? job.autoApprove);
+
 export function prBody(job: Job): string {
 	if (job.ci) return ciPrBody(job, job.ci);
 	return [
@@ -51,7 +55,10 @@ export function prBody(job: Job): string {
 		"",
 		...(job.issue !== undefined ? [`Closes #${job.issue}`, ""] : []),
 		`Review rounds: ${job.round}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
-		...(job.autoApprove ? ["Plan and push approved automatically: no person looked at this before the PR."] : []),
+		...(skipsPlan(job) && skipsPush(job)
+			? ["Plan and push approved automatically: no person looked at this before the PR."]
+			: skipsPlan(job) ? ["Plan approved automatically: no person read it before the work began."]
+			: skipsPush(job) ? ["Push approved automatically: a person read the plan, but no one looked at the review before the PR."] : []),
 		...(job.note ? [`Note: ${job.note}`] : []),
 		"",
 		"<details><summary>Plan</summary>",

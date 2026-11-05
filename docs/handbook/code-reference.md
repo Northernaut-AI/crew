@@ -101,6 +101,7 @@ Helpers of the dispatcher.
 | `releaseIssue` | A cancelled job takes back the assignment crew made. If that fails, the job stays cancelled and its note says so. |
 | `lastOutput` | The last finished output of a role, without its issue blocks. |
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
+| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. |
@@ -208,7 +209,8 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
-| `resolveRunOptions` | The approval and filing of a new job: its own flags, else the settings. |
+| `resolveRunOptions` | The skipped approvals and the filing of a new job: its own flags, else the settings. |
+| `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. |
 
 ## src/config.ts
 
@@ -485,6 +487,7 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `actionLabel` | The text of a button. |
 | `confirmCopy` | The text of a confirm sheet. |
 | `newJobNotice` | The warning under the New job form. |
+| `skipsOf` | Which approvals a settings object or a job skips. |
 | `filingFlags` | The flag of the File issues box: `noIssues` for a local job, `fileIssues` for a CI job. |
 | `pendingFindings` | The findings that are not filed. |
 | `findingsHtml` | The Discovered issues section, as safe HTML. |

@@ -83,7 +83,7 @@ The answer is `200` with `{ "settings": <the new settings> }`. A refused save is
 
 | Field | Rule |
 | --- | --- |
-| `autoApprove`, `fileIssues` | `true` or `false`. Optional. |
+| `skipPlanApproval`, `skipPushApproval`, `autoApprove`, `fileIssues` | `true` or `false`. Optional. Saving a skip drops the old `autoApprove` from the file. |
 | `models` | Object of role to model name. Replaces the models of its scope. Empty clears them. |
 | `repo` | Absolute path, no `..`. The folder that `models` is for. It needs `models`. Without it, `models` is for all folders. |
 
@@ -108,7 +108,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Action | Fields | CLI command |
 | --- | --- | --- |
-| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `models`, `costCap` | `crew run [--ci] <task> --repo <repo> [flags]` |
+| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `skipPlanApproval`, `skipPushApproval`, `models`, `costCap` | `crew run [--ci] <task> --repo <repo> [flags]` |
 | `issues` | `jobId` | `crew issues <job> --file` |
 | `approve` | `jobId`, `base` (optional) | `crew approve <job> [--base <base>]` |
 | `merge` | `repo`, `pr`, `sha`, `method` (optional) | `crew merge --repo <repo> --pr <n> --sha <commit> [--method <m>]`. Not with `crew-plain`. |
@@ -135,7 +135,8 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `confirmPr`, `runHooks` | `true` or `false`. Only for `run`, and they need `ci`. |
 | `noIssues` | `true` or `false`. Only for `run`, and not with `ci`. |
 | `fileIssues` | `true` or `false`. Only for `run`, and not with `noIssues`. |
-| `autoApprove` | `true` or `false`. Only for `run`, and not with `ci`. `true` is refused with `crew-plain`. Not set: the job follows the global setting. |
+| `skipPlanApproval`, `skipPushApproval` | `true` or `false`. Only for `run`, and not with `ci`. `true` is refused with `crew-plain`. Not set: the job follows the global setting. |
+| `autoApprove` | Both of the two above. A flag for one approval beats it. Same rules. |
 | `models` | Object of role (`planner`, `reproducer`, `worker`, `reviewer`) to model name. Only for `run`. |
 | `issue` | `owner/repo#N`. Only for `run`. It needs `ci`, and no `task`. |
 | `costCap` | Number above 0, at most 50. Only for `run` and `resume`. |

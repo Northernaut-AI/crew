@@ -18,8 +18,10 @@ import type { Job } from "./types.ts";
 
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
-  crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--model <role>=<model>]
-                                      start a job (plans, then waits for your approval); --auto-approve: no person approves the plan or an approving review;
+  crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve]
+                 [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--model <role>=<model>]
+                                      start a job (plans, then waits for your approval); --skip-plan-approval: no person approves the plan;
+                                      --skip-push-approval: no person approves an approving review; --auto-approve: both;
                                       --model picks one role's model and reasoning for this job, and can repeat; each flag beats crew's settings
   crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]
                                       headless: reproduce, fix, review, draft PR (--handoff: bundle + handoff.json instead, no token);
@@ -70,19 +72,21 @@ function summary(job: Job): string {
 }
 
 /** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
-export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; noIssues?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number } {
+export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; models?: RoleModels; costCap?: number } {
 	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
 	const choice = (on: string, off: string) => {
 		if (args.includes(on) && args.includes(off)) throw new Error(`choose one of ${on} and ${off}`);
 		return args.includes(on) ? true : args.includes(off) ? false : undefined;
 	};
 	const task = positional(args, ["--repo", "--cost-cap", "--model"]).join(" ").trim();
-	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--model <role>=<model>]');
+	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--model <role>=<model>]');
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
 	const noIssues = choice("--no-issues", "--file-issues");
 	const autoApprove = choice("--auto-approve", "--no-auto-approve");
+	const skipPlanApproval = choice("--skip-plan-approval", "--no-skip-plan-approval");
+	const skipPushApproval = choice("--skip-push-approval", "--no-skip-push-approval");
 	const models = parseModelArgs(args);
-	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}) };
+	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(skipPlanApproval !== undefined ? { skipPlanApproval } : {}), ...(skipPushApproval !== undefined ? { skipPushApproval } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}) };
 }
 
 /** A CI job keeps its rules in whichever process approves or resumes it: no tokens for Pi, plain push, draft PR, its own base. */
@@ -153,10 +157,11 @@ async function main(argv: string[]) {
 				process.exitCode = await ciMain(rest, async () => new Crew(store, await createEngine({ ci: true, dropEnv: CI_DROP_ENV }), new CiGitActions(), ciConfig(home)));
 				return;
 			}
-			const { task, repo, autoApprove, noIssues, ...opts } = runArgs(rest);
-			const chosen = resolveRunOptions(readSettings(home), { autoApprove, noIssues }, process.env.CREW_PI_NO_EXTENSIONS === "1");
+			const { task, repo, autoApprove, skipPlanApproval, skipPushApproval, noIssues, ...opts } = runArgs(rest);
+			const chosen = resolveRunOptions(readSettings(home), { autoApprove, skipPlanApproval, skipPushApproval, noIssues }, process.env.CREW_PI_NO_EXTENSIONS === "1");
 			console.log(`Planning in ${repo} ...`);
-			if (chosen.autoApprove) console.log("Auto-approve is on: no person approves the plan or the push. An approving review opens the PR.");
+			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
+			if (chosen.skipPushApproval) console.log("Push approval is skipped: an approving review opens the PR with no person.");
 			console.log(summary(await (await getCrew()).start(task, repo, { ...opts, ...chosen })));
 			return;
 		}

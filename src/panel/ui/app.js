@@ -251,7 +251,7 @@ document.addEventListener("click", async (ev) => {
 			...(issue ? { issue } : { task }),
 			...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
 			...filingFlags(ci, $("#nj-issues").checked),
-			...(ci ? {} : { autoApprove: $("#nj-auto").checked }),
+			...(ci ? {} : { skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked }),
 			...(models && Object.keys(models).length ? { models } : {}),
 			...(cap ? { costCap: Number(cap) } : {}),
 		};
@@ -314,7 +314,7 @@ document.addEventListener("change", (ev) => {
 	else if (id === "nj-ci") {
 		$("#nj-issues").checked = !ev.target.checked && state.jobDefaults.fileIssues;
 		return updateJobNotice();
-	} else if (["nj-skip", "nj-confirm", "nj-hooks", "nj-issues", "nj-auto"].includes(id)) return updateJobNotice();
+	} else if (["nj-skip", "nj-confirm", "nj-hooks", "nj-issues", "nj-skip-plan", "nj-skip-push"].includes(id)) return updateJobNotice();
 	else return;
 	render();
 });

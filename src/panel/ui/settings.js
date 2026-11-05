@@ -1,5 +1,5 @@
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
-import { esc, folderName } from "/render.js";
+import { esc, folderName, skipsOf } from "/render.js";
 import { $, api, notify, state } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach"];
@@ -18,13 +18,23 @@ export async function settingsScreen() {
 	const scope = state.settingsScope ?? "";
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	const values = scopeValues(settings, scope);
+	const skips = skipsOf(settings);
 	return `<div class="settings">
 		<h2>How jobs run</h2>
+		<h3 id="s-skip-title">Run without approval</h3>
+		<p class="muted">Pick the approvals crew skips. Each one is its own switch.</p>
+		<div class="group" role="group" aria-labelledby="s-skip-title">
+			<div class="setting"><div class="grow"><label for="s-skip-plan">Skip plan approval</label>
+				<p class="when-off" id="s-skip-plan-off">Crew stops for you after the plan, before any work.</p>
+				<p class="when-on warn" id="s-skip-plan-on">Work starts as soon as the plan is written. No person reads it first.</p></div>
+				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on" ${skips.plan ? "checked" : ""}></div>
+			<div class="setting"><div class="grow"><label for="s-skip-push">Skip push approval</label>
+				<p class="when-off" id="s-skip-push-off">Crew stops for you after the review, before the push.</p>
+				<p class="when-on warn" id="s-skip-push-on">Crew pushes and opens a PR when the review says APPROVE. It never merges.</p></div>
+				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on" ${skips.push ? "checked" : ""}></div>
+		</div>
+		<h3>Issues</h3>
 		<div class="group">
-			<div class="setting"><div class="grow"><label for="s-auto">Run without approval</label>
-				<p class="when-off" id="s-auto-off">Crew stops for you after the plan and before the push.</p>
-				<p class="when-on warn" id="s-auto-on">Crew pushes and opens a PR when the review says APPROVE. It never merges.</p></div>
-				<input type="checkbox" role="switch" id="s-auto" class="switch" aria-describedby="s-auto-off s-auto-on" ${settings.autoApprove ? "checked" : ""}></div>
 			<div class="setting"><div class="grow"><label for="s-issues">File issues automatically</label>
 				<p class="when-off" id="s-issues-off">Crew lists what its steps found on the job page. You file them.</p>
 				<p class="when-on" id="s-issues-on">After the push, crew files what its steps found, with your login.</p></div>
@@ -34,7 +44,7 @@ export async function settingsScreen() {
 			<li>A review that says NEEDS HUMAN, or gives no verdict.</li>
 			<li>The last review round, a moved branch, or the cost cap.</li>
 			<li>Board jobs and jobs with no permission gate always ask for approval. Other people write issues.</li>
-			<li>Both switches are defaults for new jobs. New job can change them for one job. CI jobs use their own boxes there.</li>
+			<li>These switches are defaults for new jobs. New job can change them for one job. CI jobs use their own boxes there.</li>
 		</ul></details>
 
 		<h2>Crew models</h2>
@@ -66,7 +76,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { autoApprove: $("#s-auto").checked, fileIssues: $("#s-issues").checked, models, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, models, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {
@@ -79,5 +89,5 @@ export async function saveSettingsForm() {
 /** New job's boxes start from the settings. A failure reaches the caller: the form never guesses an approval. */
 export async function jobDefaults() {
 	const { settings, modelChoices } = await api("/api/settings");
-	return { autoApprove: settings.autoApprove === true, fileIssues: settings.fileIssues !== false, modelChoices };
+	return { skips: skipsOf(settings), fileIssues: settings.fileIssues !== false, modelChoices };
 }

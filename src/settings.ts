@@ -8,7 +8,11 @@ import type { Role } from "./types.ts";
  * worker can write `.crew.json`, so nothing that removes an approval may ever be read from a repo.
  */
 export interface CrewSettings {
-	/** New local jobs pass the plan and an approving review with no person. A job's own flag beats it. */
+	/** New local jobs pass the plan with no person. A job's own flag beats it. */
+	skipPlanApproval?: boolean;
+	/** New local jobs push and open a PR on an approving review with no person. A job's own flag beats it. */
+	skipPushApproval?: boolean;
+	/** Both of the two above, for a settings file from before they existed. An explicit flag of its own beats it. */
 	autoApprove?: boolean;
 	/** New local and board jobs file what their steps reported after the push. Absent: on. A CI job asks with --file-issues instead. */
 	fileIssues?: boolean;
@@ -20,6 +24,8 @@ export interface CrewSettings {
 
 /** What the panel may send to change the settings. */
 export interface SettingsUpdate {
+	skipPlanApproval?: boolean;
+	skipPushApproval?: boolean;
 	autoApprove?: boolean;
 	fileIssues?: boolean;
 	/** Replaces the global models, or the folder's with `repo`. Empty clears them. */
@@ -27,6 +33,7 @@ export interface SettingsUpdate {
 	repo?: string;
 }
 
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues"];
 const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
 export const settingsFile = (home: string) => join(home, "settings.json");
@@ -46,8 +53,8 @@ function checkModels(v: unknown, where: string): RoleModels {
 /** The file's whole shape. Anything else is refused: a setting that is ignored would look like it worked. */
 export function checkSettings(v: unknown): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (!["autoApprove", "fileIssues", "models", "repos"].includes(key)) throw new Error(`unknown setting: ${key}`);
-	for (const key of ["autoApprove", "fileIssues"]) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "models", "repos"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	if (v.models !== undefined) checkModels(v.models, "models");
 	if (v.repos !== undefined) {
 		if (!isPlainObject(v.repos)) throw new Error("repos must be an object of folder: settings");
@@ -83,10 +90,16 @@ export function saveSettings(home: string, settings: CrewSettings): void {
 
 /** The settings after a save from the panel, refused if no job could run with them. */
 export function updateSettings(current: CrewSettings, update: SettingsUpdate): CrewSettings {
-	const unknown = Object.keys(update).filter((k) => !["autoApprove", "fileIssues", "models", "repo"].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "models", "repo"].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.autoApprove !== undefined) next.autoApprove = update.autoApprove;
+	for (const key of ["skipPlanApproval", "skipPushApproval"] as const) {
+		if (update[key] === undefined) continue;
+		next[key] = update[key];
+		// The panel saves both skips, so the old shorthand has nothing left to say: dropping it ends the second source of truth.
+		if (update.autoApprove === undefined) delete next.autoApprove;
+	}
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
 	if (update.repo !== undefined) {
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
@@ -118,13 +131,26 @@ export function settingsConfigFor(home: string, operator?: Record<Role, string>)
 	};
 }
 
+export interface RunFlags {
+	skipPlanApproval?: boolean;
+	skipPushApproval?: boolean;
+	/** Shorthand for both skips. */
+	autoApprove?: boolean;
+	noIssues?: boolean;
+}
+
 /**
- * The approval and filing of a new local job: its own flags, else the settings. `plain`: this run has no permission gate,
- * and a job with neither a gate nor an approval has nothing left to stop it.
+ * The approvals and filing of a new local job. Per approval, the first answer wins: its own flag, the job's `--auto-approve`,
+ * the settings' own skip, the settings' old `autoApprove`. `plain`: this run has no permission gate, and a job with neither a
+ * gate nor an approval has nothing left to stop it.
  */
-export function resolveRunOptions(settings: CrewSettings, flags: { autoApprove?: boolean; noIssues?: boolean }, plain = false): { autoApprove?: true; noIssues?: true } {
-	if (plain && flags.autoApprove) throw new Error("--auto-approve needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
-	const autoApprove = !plain && (flags.autoApprove ?? settings.autoApprove ?? false);
+export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true } {
+	if (plain && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
+	const skip = (own: boolean | undefined, global: boolean | undefined) => !plain && (own ?? flags.autoApprove ?? global ?? settings.autoApprove ?? false);
 	const noIssues = flags.noIssues ?? settings.fileIssues === false;
-	return { ...(autoApprove ? { autoApprove: true } : {}), ...(noIssues ? { noIssues: true } : {}) };
+	return {
+		...(skip(flags.skipPlanApproval, settings.skipPlanApproval) ? { skipPlanApproval: true } : {}),
+		...(skip(flags.skipPushApproval, settings.skipPushApproval) ? { skipPushApproval: true } : {}),
+		...(noIssues ? { noIssues: true } : {}),
+	};
 }
