@@ -107,6 +107,7 @@ Helpers of the dispatcher.
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
 | `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost). |
 | `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. |
+| `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
 | `isRunning` | Another process may be saving a job with this status. |
 | `filesOnStop` | This job files its findings at this stop. |

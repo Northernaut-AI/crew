@@ -1,6 +1,6 @@
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, pushOnce, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
+import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, noCommitsNote, pushOnce, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { extensionArgs } from "./engine.ts";
@@ -275,7 +275,7 @@ export class Crew {
 						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : `fix: worker round ${job.round} (crew)`;
 						if (await this.commitAll(job, message)) head = await this.actions.head(job.repo);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
-						if (!advanced) return this.stop(job, "needs_human", `worker made no new commits in round ${job.round}`);
+						if (!advanced) return this.stop(job, "needs_human", noCommitsNote(job, step));
 						step.headAfter = head.sha;
 						job.status = "reviewing";
 						this.store.save(job);

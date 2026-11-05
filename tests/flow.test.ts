@@ -6,6 +6,7 @@ import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels, vendor } from "../src/config.ts";
 import { parsePiJson, PiEngine, withCost } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
+import { noCommitsNote } from "../src/flow-steps.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, StepRequest, StepResult } from "../src/types.ts";
@@ -883,5 +884,21 @@ describe("a failed step's cost counts (#54)", () => {
 		assert.equal(job.steps.find((s) => s.role === "worker")?.cost, 0.4);
 		assert.ok(job.costTotal >= 0.4, String(job.costTotal));
 		assert.equal((await m.crew.resume(job.id)).status, "over_budget", "the cap counts what the failed step spent");
+	});
+});
+
+describe("the note says why a worker left nothing (#68)", () => {
+	test("commands the gate blocked are named; without any, the note stays short", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["could not"], reviewer: [] });
+		m.engine.commits = false; // the gate blocked every edit and commit
+		const runStep = m.engine.runStep.bind(m.engine);
+		m.engine.runStep = async (req) => {
+			const r = await runStep(req);
+			return req.role === "worker" ? { ...r, blocked: ["git add -A", "bun test", "bunx tsc", "git commit -m x"] } : r;
+		};
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
+		assert.match(job.note ?? "", /^worker made no new commits in round 1: the permission gate blocked 4 of its commands \(`git add -A`, `bun test`, `bunx tsc`, \.\.\.\)\. With no answer from Jev/);
+		assert.equal(noCommitsNote({ ...job, round: 2 }, { role: "worker", round: 2 } as never), "worker made no new commits in round 2");
 	});
 });

@@ -182,12 +182,12 @@ export class Improver {
 				trialPlan = p.text;
 			}
 			const before = await this.env.headOf(cwd);
-			// Sandbox (.git read-only) and DurableEngine (gate blocks git commit): the worker leaves its changes and improve commits them.
-			const crewCommits = !!(ctx.cfg.sandbox || this.engine.crewCommits);
-			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan, undefined, crewCommits)}`, cwd, skillsDir);
+			// As in the job flow (#72): the worker leaves its changes and improve commits them. A sandbox has .git read-only, and the
+			// permission gate can block git commit (Jev unavailable, #69), which used to end every trial "not scored".
+			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan, undefined, true)}`, cwd, skillsDir);
 			s.cost += w.cost;
 			if (ctx.cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("worker created a git repository inside the trial (not scored, not committed)");
-			if (crewCommits) await this.env.commitAll(cwd, "fix: improve trial worker (crew)");
+			await this.env.commitAll(cwd, "fix: improve trial worker (crew)");
 			if ((await this.env.branchOf(cwd)) !== branch) throw new Error("worker left its trial branch (not scored)");
 			if ((await this.env.headOf(cwd)) === before) throw new Error("worker made no commits (not scored)");
 			for (const c of checks) if (await this.env.runCheck(cwd, c)) s.checksPassed++;

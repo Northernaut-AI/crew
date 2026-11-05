@@ -333,3 +333,15 @@ export async function runCounted(engine: Engine, dir: string, job: Job, step: St
 		throw e;
 	}
 }
+
+/**
+ * Why a worker round left nothing to commit (#68). When the permission gate blocked the worker's commands (with no answer
+ * from Jev it blocks every unchecked command), that is the likely cause, so the note says so and names the first ones.
+ */
+export function noCommitsNote(job: Job, step: Step): string {
+	const base = `worker made no new commits in round ${job.round}`;
+	const blocked = step.blocked ?? [];
+	if (!blocked.length) return base;
+	const shown = blocked.slice(0, 3).map((c) => `\`${c}\``).join(", ");
+	return `${base}: the permission gate blocked ${blocked.length} of its command${blocked.length === 1 ? "" : "s"} (${shown}${blocked.length > 3 ? ", ..." : ""}). With no answer from Jev the gate blocks every command it cannot check: see the step's log, then approve to let the worker try again`;
+}
