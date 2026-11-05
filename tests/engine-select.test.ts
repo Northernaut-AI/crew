@@ -80,7 +80,7 @@ describe("dependency fence", () => {
 		cpSync(join(root, "src"), join(tmp, "src"), { recursive: true });
 		cpSync(join(root, "package.json"), join(tmp, "package.json"));
 		const cli = (engine: string, ...args: string[]) =>
-			spawnSync(process.execPath, [join(tmp, "src", "cli.ts"), ...args], { cwd: tmp, env: { ...process.env, CREW_HOME: home, CREW_ENGINE: engine }, encoding: "utf8" });
+			spawnSync(process.execPath, [join(tmp, "src", "cli.ts"), ...args], { cwd: tmp, env: { ...process.env, CREW_HOME: home, CREW_ENGINE: engine, CREW_ROLE: "" }, encoding: "utf8" });
 		const ok = cli("", "status");
 		assert.equal(ok.status, 0, ok.stderr);
 		const status = cli("bogus", "status");

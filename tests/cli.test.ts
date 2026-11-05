@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
-import { approveArgs, boardIssueArg, panelArgs, partsFor, positional, prArgs, resumeArgs, runArgs } from "../src/cli.ts";
+import { approveArgs, boardIssueArg, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs } from "../src/cli.ts";
 
 test("runArgs: task, repo and options, in any order", () => {
 	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
@@ -96,4 +96,16 @@ test("prArgs reads a PR and a commit, and refuses what would read as an option",
 	for (const bad of [["--repo", "/r"], ["--repo", "/r", "--pr", "x"], ["--pr", "7"]]) assert.throws(() => prArgs(bad), /usage/);
 	assert.throws(() => prArgs(["--repo", "/r", "--pr", "7", "--sha", "--admin"]), /sha/);
 	assert.throws(() => prArgs(["--repo", "/r", "--pr", "7", "--sha", "abc1234", "--method", "--admin"]), /method/);
+});
+
+test("a crew step cannot run the commands that act for a person (#78)", () => {
+	const step = { CREW_ROLE: "worker" };
+	for (const cmd of ["merge", "pr-ready", "approve", "reject", "resume", "delete", "publish", "run", "board", "fix-pr", "improve", "panel"]) {
+		assert.match(refusedInStep(cmd, [], step) ?? "", new RegExp(`crew ${cmd} is for a person.*worker step`), cmd);
+	}
+	assert.match(refusedInStep("issues", ["j1", "--file"], step) ?? "", /is for a person/);
+	for (const cmd of ["status", "log", "stats", "help"]) assert.equal(refusedInStep(cmd, [], step), undefined, `${cmd} only reads`);
+	assert.equal(refusedInStep("issues", ["j1"], step), undefined);
+	assert.equal(refusedInStep("merge", [], {}), undefined, "a person's shell has no CREW_ROLE");
+	assert.equal(refusedInStep("merge", [], { CREW_ROLE: "" }), undefined);
 });
