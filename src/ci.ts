@@ -174,7 +174,8 @@ export const shellTestRunner: TestRunner = (repo, command) =>
 	new Promise((resolve, reject) => {
 		const child = spawn(command, {
 			cwd: repo, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
-			detached: process.platform !== "win32", env: scrubbedEnv(),
+			// CI=1: runners that watch for changes outside CI (react-scripts, jest/vitest --watch) exit after one run.
+			detached: process.platform !== "win32", env: { ...scrubbedEnv(), CI: "1" },
 		});
 		// Shown as it runs. The end is kept: a local job hands it to the worker.
 		let output = "";
@@ -197,8 +198,11 @@ export const shellTestRunner: TestRunner = (repo, command) =>
 			resolve({ exitCode: code ?? 1, output });
 		};
 		child.on("close", finish);
-		// A server the tests left running holds the pipes open, so "close" may never come.
-		child.on("exit", (code) => setTimeout(() => finish(code), 2000));
+		// A server the tests left running holds the pipes open, so "close" may never come. It holds its port too: stop the whole process tree.
+		child.on("exit", (code) => setTimeout(() => {
+			killTree(child.pid);
+			finish(code);
+		}, 2000));
 	});
 
 /** The issue as a crew task. Uses GH_TOKEN from the environment (gh reads it itself). */

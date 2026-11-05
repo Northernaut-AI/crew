@@ -31,6 +31,7 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `skipPushApproval` | `false` | New local jobs push and open a PR on an approving review with no person. See [Run without approval](#run-without-approval). |
 | `autoApprove` | none | Both skips at once. An old settings file has it. The panel replaces it with the two skips when you save. |
 | `fileIssues` | `true` | New local and board jobs file what their steps reported when they stop, once a worker step ran. CI jobs ignore it: they need `--file-issues`. |
+| `runTests` | `false` | New local jobs without a sandbox run the repo's test command on this machine, outside the permission gate, before the first worker step and on each new commit. The worker can change what that command runs (`package.json` scripts, test files), so this runs agent-written code with your login. Board and fix jobs never do. Set it by hand in the file: the panel cannot change it. `crew run --no-run-tests` turns it off for one job. |
 | `models` | none | The model of each role, for all folders. |
 | `repos.<folder>.models` | none | The model of each role, for one folder. The key is the absolute path of the main checkout. |
 

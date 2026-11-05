@@ -16,6 +16,12 @@ export interface CrewSettings {
 	autoApprove?: boolean;
 	/** New local and board jobs file what their steps reported after the push. Absent: on. A CI job asks with --file-issues instead. */
 	fileIssues?: boolean;
+	/**
+	 * New local jobs (no sandbox) run the repo's test command on this machine, outside the permission gate. Absent: off.
+	 * The worker can edit what that command runs (package.json scripts, test files), so this runs agent-written code
+	 * with your login. Never for board or fix jobs.
+	 */
+	runTests?: boolean;
 	/** For every repo, under each repo's `.crew.json`. */
 	models?: RoleModels;
 	/** Per folder (the job's main checkout), over `.crew.json`. */
@@ -33,7 +39,7 @@ export interface SettingsUpdate {
 	repo?: string;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests"];
 const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
 export const settingsFile = (home: string) => join(home, "settings.json");
@@ -90,7 +96,8 @@ export function saveSettings(home: string, settings: CrewSettings): void {
 
 /** The settings after a save from the panel, refused if no job could run with them. */
 export function updateSettings(current: CrewSettings, update: SettingsUpdate): CrewSettings {
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "models", "repo"].includes(k));
+	// runTests is set by hand in the file only: a panel token (which a step can read) must not turn on code runs outside the gate.
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "models", "repo"].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.autoApprove !== undefined) next.autoApprove = update.autoApprove;
@@ -137,6 +144,8 @@ export interface RunFlags {
 	/** Shorthand for both skips. */
 	autoApprove?: boolean;
 	noIssues?: boolean;
+	/** Crew runs the test command on this machine (see `CrewSettings.runTests`). */
+	runTests?: boolean;
 }
 
 /**
@@ -144,7 +153,7 @@ export interface RunFlags {
  * the settings' own skip, the settings' old `autoApprove`. `plain`: this run has no permission gate, and a job with neither a
  * gate nor an approval has nothing left to stop it.
  */
-export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true } {
+export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true } {
 	if (plain && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
 	const skip = (own: boolean | undefined, global: boolean | undefined) => !plain && (own ?? flags.autoApprove ?? global ?? settings.autoApprove ?? false);
 	const noIssues = flags.noIssues ?? settings.fileIssues === false;
@@ -152,5 +161,6 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 		...(skip(flags.skipPlanApproval, settings.skipPlanApproval) ? { skipPlanApproval: true } : {}),
 		...(skip(flags.skipPushApproval, settings.skipPushApproval) ? { skipPushApproval: true } : {}),
 		...(noIssues ? { noIssues: true } : {}),
+		...((flags.runTests ?? settings.runTests) ? { runTests: true } : {}),
 	};
 }

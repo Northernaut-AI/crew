@@ -7,6 +7,9 @@ import { approveArgs, boardIssueArg, panelArgs, partsFor, positional, prArgs, re
 test("runArgs: task, repo and options, in any order", () => {
 	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
 	assert.deepEqual(runArgs(["--no-issues", "fix", "--cost-cap", "9"], "/cwd"), { task: "fix", repo: resolve("/cwd"), noIssues: true, costCap: 9 });
+	assert.deepEqual(runArgs(["fix", "--run-tests"], "/cwd"), { task: "fix", repo: resolve("/cwd"), runTests: true });
+	assert.deepEqual(runArgs(["fix", "--no-run-tests"], "/cwd"), { task: "fix", repo: resolve("/cwd"), runTests: false });
+	assert.throws(() => runArgs(["fix", "--run-tests", "--no-run-tests"], "/cwd"), /choose one/);
 });
 
 test("runArgs: refuses what it cannot honour, instead of ignoring it", () => {
