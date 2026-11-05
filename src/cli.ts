@@ -14,7 +14,7 @@ import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
 import { formatStats, jobStats } from "./stats.ts";
-import { Store } from "./store.ts";
+import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
@@ -141,6 +141,13 @@ export function resumeArgs(args: string[]): { id?: string; costCap?: number } {
 
 const UNFINISHED: Job["status"][] =["planning", "working", "reviewing", "pushing", "failed"];
 
+/** `crew delete`. Board passes clean worktrees by walking job files: without the file, nothing would remove its worktree (#79). */
+export async function deleteJob(store: Store, actions: Pick<GitActions, "removeWorktree">, id: string): Promise<Job> {
+	const found = store.list().find((j) => j.id === id);
+	if (found && DELETABLE.includes(found.status) && !holdsIssue(found) && found.baseRepo && found.repo !== found.baseRepo) await actions.removeWorktree(found.baseRepo, found.repo);
+	return store.remove(id);
+}
+
 /**
  * Commands that act for a person: approve, merge, push, start or spend. A crew step (CREW_ROLE set) gets none of them, so an
  * agent steered by issue text cannot merge a PR or approve its own job (#78). Not a boundary on its own: a step can unset the
@@ -213,7 +220,7 @@ async function main(argv: string[]) {
 			console.log(summary(await (await getCrew()).reject(need(rest[0]), rest.slice(1).join(" ") || undefined)));
 			return;
 		case "delete": {
-			const job = store.remove(need(rest[0]));
+			const job = await deleteJob(store, new GitActions(), need(rest[0]));
 			console.log(`deleted ${job.id}  (${job.status})`);
 			return;
 		}

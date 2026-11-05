@@ -186,8 +186,9 @@ crew delete <job>
 
 Deletes the job file. Crew allows this only for a stopped job: `done`, `cancelled`, `proposal`, `ready`, `failed` or `over_budget`. For any other status, reject the job first.
 
+- A job that holds a board issue (`done`, `failed` or `over_budget` with an issue) is never deleted: reject it first. The job file is the only record that the issue is taken, so without it a board pass would start a second job and PR for it.
 - The step logs go with the job file. **This cannot be undone.**
-- The job branch and its worktree stay. `crew board` cleans up worktrees.
+- Crew removes the job's worktree first, if it has one. The job branch stays.
 
 ## crew resume
 

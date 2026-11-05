@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Fixed
+- `crew delete` and the panel's Delete refuse a job that still holds a board issue: deleting a done job freed its issue while its PR was open, so the next board pass started a second job and PR. Reject it first. Delete now removes the job's worktree, and `crew delete` refuses an id that is not a job id, such as `../x` (#79).
 - The host test run (#93) now needs the opt-in saved on the job itself: a local job saved before it, which has a test command but no opt-in, runs no tests on the host on approve or resume. `Crew.start` gives a board or fix job no host test run even when asked. The test run stops a leftover process tree only when the run never closed, so on Windows it cannot hit a reused process id (#76).
 - The panel Board's In progress card for a started issue now says "Assigned to you" when GitHub has the issue assigned to your login. Before, the issue card left the columns when the job started and nothing on the board showed the assignment.
 - A failed or needs-you job in the panel now says what happened and what to do: a model provider error, the commands the permission gate blocked, and failing tests (with whether they already failed before the job). The job page also shows the issue and whether crew assigned it to you.

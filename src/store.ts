@@ -6,6 +6,14 @@ import type { Job, JobStatus } from "./types.ts";
 /** Stopped, with no decision waiting on a human to approve. Kept equal to `DELETABLE` in src/panel/ui/render.js by a test. */
 export const DELETABLE: JobStatus[] = ["done", "cancelled", "proposal", "ready", "failed", "over_budget"];
 
+const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
+
+/**
+ * A job file is the only record that a board issue is taken (#79): deleting a done, failed or over-budget job that holds one
+ * would let the next board pass start a second job and a second PR for it. A rejected (cancelled) job has given it back.
+ */
+export const holdsIssue = (job: Pick<Job, "issue" | "ci" | "status">): boolean => (job.issue !== undefined || !!job.ci?.issue) && job.status !== "cancelled";
+
 /** The logbook: one JSON file per job, written atomically after every change. */
 export class Store {
 	readonly dir: string;
@@ -29,10 +37,13 @@ export class Store {
 		return JSON.parse(readFileSync(file, "utf8")) as Job;
 	}
 
-	/** Removes the job file only. Its worktree and branch stay: `crew board` cleans those. */
+	/** Removes the job file only. The CLI removes its worktree first; its branch stays. */
 	remove(id: string): Job {
+		// The id is part of a file path: `../x` would reach a file outside the jobs folder.
+		if (!JOB_ID.test(id)) throw new Error(`No job ${id}`);
 		const job = this.load(id);
 		if (!DELETABLE.includes(job.status)) throw new Error(`Job ${id} is ${job.status}; only a stopped job can be deleted (reject it first)`);
+		if (holdsIssue(job)) throw new Error(`Job ${id} holds issue #${job.issue ?? job.ci?.issue}; reject it first, so crew gives the issue back and a board pass does not start it twice`);
 		rmSync(join(this.dir, `${id}.json`));
 		return job;
 	}
