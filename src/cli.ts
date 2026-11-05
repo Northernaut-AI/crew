@@ -331,9 +331,9 @@ async function main(argv: string[]) {
 			const { branch, author, task } = await readFixablePr(repo, pr, realExec, home);
 			if (author) console.log(`PR #${pr} is by ${author}: the push adds commits to their branch.`);
 			const crew = await getCrew();
-			const started = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, ...(noIssues ? { noIssues } : {}) }));
-			console.log(summary(await started));
-			process.exitCode = exitCodeFor([await started]);
+			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, ...(noIssues ? { noIssues } : {}) }));
+			console.log(summary(job));
+			process.exitCode = exitCodeFor([job]);
 			return;
 		}
 		case "panel": {

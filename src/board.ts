@@ -4,6 +4,7 @@ import { closeSync, existsSync, openSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { noFsmonitorEnv } from "./actions.ts";
 import type { Crew } from "./flow.ts";
+import { withJobLock } from "./job-lock.ts";
 import type { Store } from "./store.ts";
 import type { Actions, Job } from "./types.ts";
 
@@ -99,13 +100,19 @@ export class GhBoard {
 		return Promise.all(raw.filter((i) => !i.pull_request).map((i) => withBlockers(i, repo)));
 	}
 
-	/** One issue, when it is open and not a PR: starting one issue reads only that one (#78). */
+	/**
+	 * One issue, when it is open, not a PR and still in this repo: starting one issue reads only that one (#78).
+	 * GitHub redirects a moved issue to its new repo, and gh follows, so the answer must name this repo and this number.
+	 */
 	async issue(repo: string, number: number): Promise<BoardIssue | undefined> {
-		const i = JSON.parse(await gh(["api", `repos/{owner}/{repo}/issues/${number}`], repo).catch((e) => {
-			if (/-> 1: .*(Not Found|HTTP 404)/i.test(e.message)) return "null";
+		const notFound = (e: Error) => {
+			if (/-> 1: .*(Not Found|HTTP 404|HTTP 410)/i.test(e.message)) return "null";
 			throw e;
-		}));
-		return i && i.state === "open" && !i.pull_request ? withBlockers(i, repo) : undefined;
+		};
+		const [raw, here] = await Promise.all([gh(["api", `repos/{owner}/{repo}/issues/${number}`], repo).catch(notFound), gh(["api", "repos/{owner}/{repo}", "--jq", ".url"], repo)]);
+		const i = JSON.parse(raw);
+		if (!i || i.number !== number || i.repository_url !== here.trim()) return undefined;
+		return i.state === "open" && !i.pull_request ? withBlockers(i, repo) : undefined;
 	}
 
 	/** Assigns the logged-in user. False when they were assigned already, so a cancel leaves it alone. `slug`: when the issue is not in `repo`'s own GitHub repo. */
@@ -182,11 +189,21 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 	});
 }
 
-/** A job cancelled while it started leaves its issue as it was. */
-async function giveBack(github: GhBoard, repo: string, issue: BoardIssue, job: Job, setStatus: (i: BoardIssue, s: string) => Promise<unknown>, warnings: string[]): Promise<void> {
+/**
+ * A job cancelled while it started leaves its issue as it was. As `releaseIssue`, once: the saved flag decides (a reject in
+ * another process may have given it back already) and is cleared after, so a later reject cannot remove a person who
+ * assigned themselves since (#78).
+ */
+async function giveBack(github: GhBoard, store: Store, repo: string, issue: BoardIssue, job: Job, setStatus: (i: BoardIssue, s: string) => Promise<unknown>, warnings: string[]): Promise<void> {
 	if (job.status !== "cancelled") return;
 	await setStatus(issue, "Todo");
-	if (job.assignedByCrew) await github.unassign(repo, issue.number).catch((e) => warnings.push(`#${issue.number}: still assigned to you (${e.message})`));
+	await withJobLock(store.dir, job.id, async () => {
+		const saved = store.load(job.id);
+		if (!saved.assignedByCrew) return;
+		await github.unassign(repo, issue.number);
+		delete saved.assignedByCrew;
+		store.save(saved);
+	}).catch((e) => warnings.push(`#${issue.number}: still assigned to you (${e.message})`));
 }
 
 /** `crew board --issue <n>`: one issue the human chose, so it ignores slots and order. Still refuses a closed issue, an open blocker and a second job. */
@@ -202,7 +219,7 @@ export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo
 	if (!claimed) throw new Error(`#${number} already has a job`);
 	await setStatus(issue, "In Progress");
 	const job = await claimed.job;
-	await giveBack(github, repo, issue, job, setStatus, warnings);
+	await giveBack(github, store, repo, issue, job, setStatus, warnings);
 	return { job, warnings };
 }
 
@@ -275,7 +292,7 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 			}
 			await setStatus(issue, "In Progress");
 			const job = await claimed.job;
-			await giveBack(github, repo, issue, job, setStatus, warnings);
+			await giveBack(github, store, repo, issue, job, setStatus, warnings);
 			return job;
 		}),
 	);

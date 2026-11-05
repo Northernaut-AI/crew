@@ -99,7 +99,7 @@ function startIssueSheet(i) {
 async function autoPickSheet() {
 	const repo = state.boardRepo ?? "";
 	// The lock is per folder (#61): another folder's pass does not make this one busy.
-	const [b, runs] = await Promise.all([api(`/api/board${repo ? `?${new URLSearchParams({ repo })}` : ""}`), api("/api/runs")]);
+	const [b, runs] = await Promise.all([api(`/api/board${repo ? `?${new URLSearchParams({ repo, lockOnly: "1" })}` : ""}`), api("/api/runs")]);
 	const last = runs.find((r) => r.action === "board");
 	const lastLog = last ? (await api(`/api/runs/${last.id}`)).log || "(no output)" : null;
 	sheet(`<h2 id="sheet-title">Auto-pick and worktrees</h2>

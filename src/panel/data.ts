@@ -192,9 +192,12 @@ export function runningSteps(home = crewHome(), now = new Date()) {
 export const listImprove = (home = crewHome()) =>
 	readJsonDir<{ id: string; status: string; [k: string]: unknown }>(join(home, "improve")).sort((a, b) => String(b.id).localeCompare(String(a.id)));
 
-/** The board pass lock of one repo, or, with no repo, the oldest lock of any repo (#61). `file`: the lock to delete if no pass runs. */
+/**
+ * The board pass lock of one repo, or, with no repo, the oldest lock of any repo (#61), and a `board.lock` left by an older
+ * crew, which nothing removes any more. `file`: the lock to delete if no pass runs.
+ */
 export function boardState(home = crewHome(), repo?: string, now = Date.now()): { locked: boolean; ageMs: number; file?: string } {
-	const files = repo ? [boardLockFile(home, repo)] : existsSync(home) ? readdirSync(home).filter((f) => /^board-pass-.+\.lock$/.test(f)).map((f) => join(home, f)) : [];
+	const files = repo ? [boardLockFile(home, repo)] : existsSync(home) ? readdirSync(home).filter((f) => /^board(-pass-.+)?\.lock$/.test(f)).map((f) => join(home, f)) : [];
 	let oldest: { locked: boolean; ageMs: number; file?: string } = { locked: false, ageMs: 0 };
 	for (const file of files) {
 		if (!existsSync(file)) continue;

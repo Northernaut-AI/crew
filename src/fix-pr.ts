@@ -60,9 +60,10 @@ export async function readFixablePr(repo: string, n: number, exec: GhExec, cwd: 
 
 /**
  * Starts a fix job unless the PR has one. Under the board's claim lock, so two quick taps on Fix checks cannot both pass the
- * check (#90). The lock ends when the job is saved, not when planning ends: the promise comes back in an object.
+ * check (#90). The lock ends when the job is saved (start saves before its first await), not when planning ends; the
+ * returned promise ends with planning.
  */
-export async function startFixJob(store: Store, home: string, repo: string, pr: number, branch: string, start: () => Promise<Job>): Promise<Promise<Job>> {
+export async function startFixJob(store: Store, home: string, repo: string, pr: number, branch: string, start: () => Promise<Job>): Promise<Job> {
 	const { job } = await withClaim(home, async () => {
 		if (store.list().some((j) => (j.baseRepo ?? j.repo) === repo && j.pushTo === branch && j.status !== "done" && j.status !== "cancelled")) throw new Error(`PR #${pr} already has a fix job; finish or reject it first`);
 		return { job: start() };

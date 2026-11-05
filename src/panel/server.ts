@@ -253,6 +253,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}
 				const state = { lock: boardState(home, repo), worktrees: listWorktrees(home) };
+				if (s.get("lockOnly") === "1") return sendJson(res, 200, { ...state, jobs: [] }); // the Auto-pick sheet: no wait on GitHub
 				const jobs = listJobs(home, { repo });
 				try {
 					return sendJson(res, 200, { ...state, jobs, github: await boardData(repo, s.get("fresh") === "1") });

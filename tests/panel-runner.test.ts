@@ -142,7 +142,7 @@ describe("panel runner: process", () => {
 		writeFileSync(join(runner.dir, "rboard0000000.json"), JSON.stringify({ id: "rboard0000000", action: "board", profile: "crew", repo, pid: process.pid, startedAt: "2026-11-02T10:00:00Z" }));
 		assert.throws(() => runner.start({ action: "board", profile: "crew", repo }), /busy/);
 		const other = process.platform === "win32" ? "C:\\work\\other" : "/work/other";
-		const r = runner.start({ action: "board", profile: "crew", repo: other, dryRun: true });
+		const r = runner.start({ action: "board", profile: "crew", repo: other });
 		await waitFor(() => runner.get(r.id)?.exitCode === 0);
 	});
 

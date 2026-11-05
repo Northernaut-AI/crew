@@ -89,6 +89,11 @@ describe("panel server", () => {
 		assert.equal(r.jobs[0].id, ID);
 		const slash = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a/")}`, { headers: auth })).json();
 		assert.equal(slash.jobs[0]?.id, ID, "a trailing slash is the same folder (#78)");
+		const before = calls.length;
+		const lockOnly = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}&lockOnly=1`, { headers: auth })).json();
+		assert.equal(lockOnly.lock.locked, false);
+		assert.equal(lockOnly.github, undefined);
+		assert.equal(calls.length, before, "the Auto-pick sheet does not wait on GitHub");
 		for (const c of calls.filter((x) => x.cmd === "gh")) {
 			assert.equal(c.cwd, home);
 			assert.ok(c.args.includes("-R") || c.args[1] === "graphql" || c.args[1] === "view", c.args.join(" "));
