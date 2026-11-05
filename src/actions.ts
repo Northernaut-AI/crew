@@ -197,11 +197,11 @@ export class GitActions implements Actions {
 		return url || undefined;
 	}
 
-	async createPr(repo: string, branch: string, title: string, body: string, base = "main"): Promise<string> {
+	async createPr(repo: string, branch: string, title: string, body: string, base = "main", draft = false): Promise<string> {
 		if (!SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into ${base}`);
 		const bodyFile = join(tmpdir(), `crew-pr-${Date.now()}.md`);
 		writeFileSync(bodyFile, body);
-		return run("gh", ["pr", "create", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo); // `=`: a title starting with "-" stays a value
+		return run("gh", ["pr", "create", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile, ...(draft ? ["--draft"] : [])], repo); // `=`: a title starting with "-" stays a value
 	}
 
 	async releaseIssue(job: Job): Promise<void> {

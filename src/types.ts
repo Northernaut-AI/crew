@@ -96,6 +96,8 @@ export interface Job {
 	skipPushApproval?: boolean;
 	/** Jobs saved before the two flags above: both approvals skipped. Never set on a new job. */
 	autoApprove?: boolean;
+	/** Crew went on to push with no person approving it (skipped push approval): the PR opens as a draft. */
+	autoPushed?: boolean;
 	/** `--model`: this job's models, over the settings and `.crew.json`. */
 	models?: Partial<Record<Role, string>>;
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
@@ -240,7 +242,8 @@ export interface Actions {
 	/** Push exactly `sha` to the branch. */
 	push(repo: string, branch: string, sha: string): Promise<void>;
 	findPr(repo: string, branch: string): Promise<string | undefined>;
-	createPr(repo: string, branch: string, title: string, body: string, base?: string): Promise<string>;
+	/** `draft`: no person approved the push. */
+	createPr(repo: string, branch: string, title: string, body: string, base?: string, draft?: boolean): Promise<string>;
 	/** URL of an issue, open or closed, with exactly this title. */
 	findIssue(repo: string, title: string): Promise<string | undefined>;
 	/** Opens an issue with one label; returns its URL. */
