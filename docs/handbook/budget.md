@@ -55,7 +55,9 @@ The two uses of the flag differ. On a normal job, it replaces the value in `.cre
 
 The cost is the value that Pi reports: the sum of `usage.cost.total` on each final assistant message of the step. Crew does not calculate prices itself.
 
-> **Gap.** Crew adds a step's cost only when the step finishes well. A step that fails, times out or is cut off by a crash adds nothing, although it spent money. A resume then adds only the cost of the resumed part. Real spend can therefore be higher than `costTotal`. `crew improve` handles this with a fixed estimate. Normal jobs do not.
+A step that fails, times out, or is stopped by a reject still adds what Pi reported until then (every assistant message that finished), so the cap sees it (#54). A resume adds only the resumed part.
+
+> **Gap.** A message cut off before it ended has no cost in Pi's events yet, and a step cut off by a crash of crew itself adds nothing. Real spend can be a little higher than `costTotal`. `crew improve` counts a fixed estimate for a failed trial step.
 
 ## When a job goes over
 

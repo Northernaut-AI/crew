@@ -33,6 +33,16 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  *   allows without a human or Jev.
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
+/** A step's error, with the cost the step reported before it failed (#54). */
+export type StepError = Error & { cost?: number };
+
+/** `e` as an Error that carries `cost` (when above 0), counted toward the job's cap. */
+export function withCost(e: unknown, cost: number): StepError {
+	const err: StepError = e instanceof Error ? e : new Error(String(e));
+	if (cost > 0) err.cost = cost;
+	return err;
+}
+
 /** Pi's agent folder: its settings.json lists the packages Pi loads. */
 export const defaultPiDir = (env: NodeJS.ProcessEnv = process.env) => env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 
@@ -103,38 +113,40 @@ export class PiEngine implements Engine {
 				detached: process.platform !== "win32",
 				env: stepEnv(req, process.env, this.dropEnv),
 			});
+			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
+			const collector = new PiJsonCollector();
+			// A failed or cut-off step has spent model money too: the error carries what Pi reported so far (#54).
+			const fail = (e: unknown) => reject(withCost(e, collector.spent));
 			// A reject from another process: stop this step's whole process group (#55).
 			req.signal?.addEventListener("abort", () => {
 				killTree(child.pid);
-				reject(req.signal!.reason);
+				fail(req.signal!.reason);
 			}, { once: true });
-			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
-			const collector = new PiJsonCollector();
 			let err = "";
 			const limit = req.timeoutMs ?? this.timeoutMs;
 			const timer = setTimeout(() => {
 				killTree(child.pid);
-				reject(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min`));
+				fail(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min`));
 			}, limit);
 			child.stdout.on("data", (d) => collector.push(String(d)));
 			child.stderr.on("data", (d) => (err = (err + d).slice(-4000)));
 			child.on("error", (e) => {
 				clearTimeout(timer);
-				reject(e);
+				fail(e);
 			});
 			child.on("close", (code) => {
 				clearTimeout(timer);
 				try {
-					if (code !== 0) return reject(new Error(`pi exited ${code}: ${err.slice(-500) || collector.tail}`));
+					if (code !== 0) return fail(new Error(`pi exited ${code}: ${err.slice(-500) || collector.tail}`));
 					const result = collector.result();
 					resolve(result);
 				} catch (e) {
-					reject(e);
+					fail(e);
 				}
 			});
 			// Pi may exit before it reads its prompt. The close handler reports that exit code, so the broken pipe is not a second error.
 			child.stdin.on("error", (e: NodeJS.ErrnoException) => {
-				if (e.code !== "EPIPE") reject(e);
+				if (e.code !== "EPIPE") fail(e);
 			});
 			child.stdin.end(req.prompt);
 		});
@@ -226,6 +238,10 @@ const MAX_BLOCKED = 20;
 export class PiJsonCollector {
 	private buf = "";
 	private cost = 0;
+	/** What Pi reported so far, for a step that does not finish. A message cut off before its end has no cost yet. */
+	get spent(): number {
+		return this.cost;
+	}
 	private last: PiEvent["message"] | undefined;
 	private tooLarge = false;
 	private toolCalls = 0;

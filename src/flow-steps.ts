@@ -1,10 +1,11 @@
 import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Globs, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
-import { extensionArgs } from "./engine.ts";
+import { extensionArgs, type StepError } from "./engine.ts";
+import { runWatched } from "./job-lock.ts";
 import { sandboxRoot } from "./sandbox.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
-import type { Actions, CiState, Job, Role, Step, StepRequest, StepResult, TestRunner } from "./types.ts";
+import type { Actions, CiState, Engine, Job, Role, Step, StepRequest, StepResult, TestRunner } from "./types.ts";
 
 /** Helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal, the checks on what a human chooses. */
 
@@ -313,4 +314,22 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 	if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];
 	step.endedAt = new Date().toISOString();
 	job.costTotal += result.cost;
+}
+
+/**
+ * Runs a step that stops when its job is rejected, and records it. A step that fails still spent money: its cost so far
+ * goes to the step and the job before the error goes on (#54), so the cap sees it and a resume adds only the rest.
+ */
+export async function runCounted(engine: Engine, dir: string, job: Job, step: Step, req: StepRequest, save: () => void): Promise<void> {
+	try {
+		recordStep(job, step, await runWatched(engine, dir, job.id, req));
+	} catch (e) {
+		const cost = (e as StepError).cost ?? 0;
+		if (cost > 0) {
+			step.cost += cost;
+			job.costTotal += cost;
+			save();
+		}
+		throw e;
+	}
 }
