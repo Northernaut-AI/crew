@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 ### Fixed
+- `crew run`, `crew approve` and `crew resume` exit 1 when the job ends as `failed`. Before, they exited 0, so a script or a panel run record could not tell (#38).
+- A plain `crew resume` also continues CI jobs cut off in `reproducing` (#49).
+- `crew run` refuses an unknown flag. A typo in an opt-out such as `--no-auto-aprove` was ignored, so the global skip stayed on (#77).
+- `crew merge --sha` and the panel's merge action take only a full commit id. A short one was accepted and then always refused with a false "PR moved" (#78).
 - PR and issue bodies go through a new private file (mode 0600) that crew deletes once `gh` returns. PR bodies, with plans and reviews, no longer pile up in the temp folder, and two PRs opened in the same millisecond no longer share one file (#39).
 - `crew improve` commits what each trial worker leaves, as the job flow does, so a trial is no longer "not scored" when the permission gate blocks `git commit` (no answer from Jev) (#72).
 - When a worker round leaves nothing to commit and the permission gate blocked its commands, the job note says so and names the first ones, instead of only "worker made no new commits" (#68).

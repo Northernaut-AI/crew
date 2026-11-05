@@ -102,6 +102,9 @@ export const REPO_FIELDS = "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAll
 
 export type MergeMethod = "squash" | "merge" | "rebase";
 
+/** A full commit id (SHA-1 or SHA-256). GitHub compares the whole `headRefOid`, so a short id would always read as "PR moved" (#78). */
+export const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 export function mergeMethods(info: RepoInfo): MergeMethod[] {
 	return [info.squashMergeAllowed && "squash", info.mergeCommitAllowed && "merge", info.rebaseMergeAllowed && "rebase"].filter((m): m is MergeMethod => !!m);
 }

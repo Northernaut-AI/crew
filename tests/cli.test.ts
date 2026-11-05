@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
-import { approveArgs, boardIssueArg, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs } from "../src/cli.ts";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { approveArgs, boardIssueArg, exitCodeFor, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs, UNFINISHED } from "../src/cli.ts";
+import type { Job } from "../src/types.ts";
 
 test("runArgs: task, repo and options, in any order", () => {
 	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
@@ -18,6 +23,14 @@ test("runArgs: refuses what it cannot honour, instead of ignoring it", () => {
 	assert.throws(() => runArgs(["x", "--cost-cap"], "/cwd"), /--cost-cap/);
 	assert.throws(() => runArgs(["x", "--confirm-pr"], "/cwd"), /--ci/);
 	assert.throws(() => runArgs(["x", "--run-hooks"], "/cwd"), /--ci/);
+	// A typo in an opt-out must not leave the global skip on (#77).
+	for (const typo of ["--no-auto-aprove", "--skip-plan", "--no-skip-push", "--dry-run"]) assert.throws(() => runArgs(["x", typo], "/cwd"), new RegExp(`unknown option ${typo}`), typo);
+});
+
+test("runArgs: each skip has its own choice, and a conflict is an error (#77)", () => {
+	assert.deepEqual(runArgs(["x", "--skip-plan-approval", "--no-skip-push-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipPlanApproval: true, skipPushApproval: false });
+	assert.deepEqual(runArgs(["x", "--no-skip-plan-approval", "--skip-push-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipPlanApproval: false, skipPushApproval: true });
+	for (const name of ["skip-plan-approval", "skip-push-approval"]) assert.throws(() => runArgs(["x", `--${name}`, `--no-${name}`], "/cwd"), new RegExp(`choose one of --${name} and --no-${name}`));
 });
 
 test("partsFor: a CI job keeps its rules when a later process approves or resumes it", () => {
@@ -51,6 +64,11 @@ test("runArgs: filing, approval and models each have an explicit choice", () => 
 	assert.throws(() => runArgs(["fix", "--no-issues", "--file-issues"], "/cwd"), /--no-issues.*--file-issues/);
 	assert.throws(() => runArgs(["fix", "--auto-approve", "--no-auto-approve"], "/cwd"), /--auto-approve.*--no-auto-approve/);
 	assert.throws(() => runArgs(["fix", "--model", "boss=a/b"], "/cwd"), /--model/);
+});
+
+test("a plain crew resume continues a CI job cut off while reproducing (#49)", () => {
+	assert.ok(UNFINISHED.includes("reproducing"));
+	for (const s of ["awaiting_plan_approval", "over_budget", "done", "cancelled"] as const) assert.ok(!UNFINISHED.includes(s), s);
 });
 
 test("resumeArgs: a job with an optional --cost-cap; a bad cap is an error, never a resume at the old one", () => {
@@ -91,11 +109,14 @@ test("boardIssueArg: a whole number above 0, not with --dry-run", () => {
 });
 
 test("prArgs reads a PR and a commit, and refuses what would read as an option", () => {
-	assert.deepEqual(prArgs(["--repo", "/r", "--pr", "7", "--sha", "abc1234", "--method", "merge"]), { repo: "/r", pr: 7, sha: "abc1234", method: "merge" });
+	const sha = "abc1234".padEnd(40, "0");
+	assert.deepEqual(prArgs(["--repo", "/r", "--pr", "7", "--sha", sha, "--method", "merge"]), { repo: resolve("/r"), pr: 7, sha, method: "merge" });
+	// GitHub compares the full headRefOid: a short id would always read as "PR moved" (#78).
+	for (const short of ["abc1234", sha.slice(0, 39), sha.toUpperCase()]) assert.throws(() => prArgs(["--repo", "/r", "--pr", "7", "--sha", short]), /full commit id/, short);
 	assert.equal(prArgs(["--repo", "/r", "--pr", "7"]).sha, undefined);
 	for (const bad of [["--repo", "/r"], ["--repo", "/r", "--pr", "x"], ["--pr", "7"]]) assert.throws(() => prArgs(bad), /usage/);
 	assert.throws(() => prArgs(["--repo", "/r", "--pr", "7", "--sha", "--admin"]), /sha/);
-	assert.throws(() => prArgs(["--repo", "/r", "--pr", "7", "--sha", "abc1234", "--method", "--admin"]), /method/);
+	assert.throws(() => prArgs(["--repo", "/r", "--pr", "7", "--sha", sha, "--method", "--admin"]), /method/);
 });
 
 test("a crew step cannot run the commands that act for a person (#78)", () => {
@@ -108,4 +129,35 @@ test("a crew step cannot run the commands that act for a person (#78)", () => {
 	assert.equal(refusedInStep("issues", ["j1"], step), undefined);
 	assert.equal(refusedInStep("merge", [], {}), undefined, "a person's shell has no CREW_ROLE");
 	assert.equal(refusedInStep("merge", [], { CREW_ROLE: "" }), undefined);
+});
+
+test("exitCodeFor: 1 when a job ended failed; a stop that waits for a person is not a failure (#38)", () => {
+	const job = (status: Job["status"]) => ({ status }) as Job;
+	assert.equal(exitCodeFor([job("failed")]), 1);
+	assert.equal(exitCodeFor([job("done"), job("failed")]), 1, "a plain resume of several jobs");
+	for (const s of ["done", "awaiting_plan_approval", "awaiting_push_approval", "needs_human", "over_budget", "cancelled"] as const) assert.equal(exitCodeFor([job(s)]), 0, s);
+	assert.equal(exitCodeFor([]), 0, "nothing to resume");
+});
+
+// A shell-script Pi stand-in: not on Windows.
+test("crew run and crew resume exit 1 when the job ends failed (#38)", { skip: process.platform === "win32" }, () => {
+	const tmp = mkdtempSync(join(tmpdir(), "crew-exit-"));
+	const repo = join(tmp, "repo");
+	const git = (...args: string[]) => spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+	spawnSync("git", ["init", "-q", "-b", "main", repo]);
+	writeFileSync(join(repo, "a.txt"), "a\n");
+	git("add", ".");
+	git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
+	const pi = join(tmp, "fake-pi");
+	writeFileSync(pi, "#!/bin/sh\nexit 0\n"); // prints nothing: the planner step fails
+	chmodSync(pi, 0o755);
+	const cli = (...args: string[]) =>
+		spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), ...args], { cwd: tmp, env: { ...process.env, CREW_HOME: join(tmp, "home"), CREW_PI: pi, CREW_ENGINE: "", CREW_ROLE: "" }, encoding: "utf8" });
+	const run = cli("run", "fix it", "--repo", repo, "--no-issues");
+	assert.match(run.stdout, / failed /, run.stdout + run.stderr);
+	assert.equal(run.status, 1);
+	const id = run.stdout.match(/^(j\w+)\s/m)?.[1] ?? "";
+	const resume = cli("resume", id);
+	assert.match(resume.stdout, / failed /, resume.stdout + resume.stderr);
+	assert.equal(resume.status, 1);
 });

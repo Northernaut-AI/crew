@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import { ciState, mergeArgs, mergeBlockers, mergeMethods, mergePr, parseRemote, readyPr } from "../src/pr.ts";
 
 const ok = { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://github.com/o/r/runs/1" };
-const pr = (o = {}) => ({ number: 7, title: "t", author: { login: "a" }, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", headRefName: "crew/x", headRefOid: "abc1234", baseRefName: "main", isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: [ok], ...o });
+const pr = (o = {}) => ({ number: 7, title: "t", author: { login: "a" }, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", headRefName: "crew/x", headRefOid: "abc1234000000000000000000000000000000000", baseRefName: "main", isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: [ok], ...o });
 const info = (o = {}) => ({ squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true, viewerPermission: "WRITE", ...o });
 
 describe("parseRemote", () => {
@@ -69,8 +69,8 @@ test("merge methods: squash, then merge, then rebase, only what the repo allows"
 });
 
 test("merge argv pins the commit and never overrides protection", () => {
-	const a = mergeArgs(7, "o/r", "squash", "abc1234");
-	assert.deepEqual(a, ["pr", "merge", "7", "-R", "o/r", "--squash", "--match-head-commit", "abc1234", "--delete-branch"]);
+	const a = mergeArgs(7, "o/r", "squash", "abc1234000000000000000000000000000000000");
+	assert.deepEqual(a, ["pr", "merge", "7", "-R", "o/r", "--squash", "--match-head-commit", "abc1234000000000000000000000000000000000", "--delete-branch"]);
 	assert.ok(!a.includes("--admin") && !a.includes("--auto"));
 });
 
@@ -90,33 +90,33 @@ describe("mergePr", () => {
 
 	test("merges from the neutral folder, with the first method", async () => {
 		const { calls, exec } = fake();
-		await mergePr("/repo", 7, "abc1234", undefined, exec, "/neutral");
-		assert.deepEqual(calls.find((c) => c.args[1] === "merge")?.args, mergeArgs(7, "o/r", "squash", "abc1234"));
+		await mergePr("/repo", 7, "abc1234000000000000000000000000000000000", undefined, exec, "/neutral");
+		assert.deepEqual(calls.find((c) => c.args[1] === "merge")?.args, mergeArgs(7, "o/r", "squash", "abc1234000000000000000000000000000000000"));
 		for (const c of calls.filter((x) => x.cmd === "gh")) assert.equal(c.cwd, "/neutral");
 	});
 	test("refuses when the branch moved after you looked", async () => {
 		const { calls, exec } = fake();
-		await assert.rejects(mergePr("/repo", 7, "def5678", undefined, exec, "/neutral"), /moved/);
+		await assert.rejects(mergePr("/repo", 7, "def5678".padEnd(40, "0"), undefined, exec, "/neutral"), /moved/);
 		assert.ok(!merged(calls));
 	});
 	test("checks again: refuses what became blocked", async () => {
 		const { calls, exec } = fake(pr({ statusCheckRollup: [{ ...ok, conclusion: "FAILURE" }] }));
-		await assert.rejects(mergePr("/repo", 7, "abc1234", undefined, exec, "/neutral"), /1 check failing/);
+		await assert.rejects(mergePr("/repo", 7, "abc1234000000000000000000000000000000000", undefined, exec, "/neutral"), /1 check failing/);
 		assert.ok(!merged(calls));
 	});
 	test("refuses a method the repo does not allow", async () => {
 		const { calls, exec } = fake(pr(), info({ rebaseMergeAllowed: false }));
-		await assert.rejects(mergePr("/repo", 7, "abc1234", "rebase", exec, "/neutral"), /rebase/);
+		await assert.rejects(mergePr("/repo", 7, "abc1234000000000000000000000000000000000", "rebase", exec, "/neutral"), /rebase/);
 		assert.ok(!merged(calls));
 	});
 	test("says so when gh fails", async () => {
 		const { exec } = fake();
 		const failing = async (c: string, a: string[], o?: { cwd?: string }) => (a[1] === "merge" ? { code: 1, out: "boom\nmore" } : exec(c, a, o));
-		await assert.rejects(mergePr("/repo", 7, "abc1234", undefined, failing, "/neutral"), /boom/);
+		await assert.rejects(mergePr("/repo", 7, "abc1234000000000000000000000000000000000", undefined, failing, "/neutral"), /boom/);
 	});
 	test("a folder without a usable origin is refused", async () => {
 		const exec = async () => ({ code: 0, out: "/tmp/repo" });
-		await assert.rejects(mergePr("/repo", 7, "abc1234", undefined, exec, "/neutral"), /origin/);
+		await assert.rejects(mergePr("/repo", 7, "abc1234000000000000000000000000000000000", undefined, exec, "/neutral"), /origin/);
 	});
 });
 

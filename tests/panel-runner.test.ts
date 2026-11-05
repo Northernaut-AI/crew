@@ -185,14 +185,14 @@ describe("panel board actions", () => {
 });
 
 describe("panel PR actions", () => {
-	const SHA = "abc1234";
+	const SHA = "abc1234000000000000000000000000000000000";
 	test("merge: the CLI form, with the commit the human saw", () => {
 		assert.deepEqual(buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha: SHA }).args, ["merge", "--repo", "/r", "--pr", "7", "--sha", SHA]);
 		assert.deepEqual(buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha: SHA, method: "rebase" }).args, ["merge", "--repo", "/r", "--pr", "7", "--sha", SHA, "--method", "rebase"]);
 	});
 	test("merge refuses a bad number, a bad commit and a method crew does not know", () => {
 		for (const pr of [0, 1.5, "7"]) assert.throws(() => buildCommand({ action: "merge", profile: "crew", repo: "/r", pr, sha: SHA } as never), /pr must/);
-		for (const sha of ["", "--admin", "xyz", undefined]) assert.throws(() => buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha } as never), /sha/);
+		for (const sha of ["", "--admin", "xyz", "abc1234", SHA.toUpperCase(), `${SHA}0`, undefined]) assert.throws(() => buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha } as never), /sha/);
 		assert.throws(() => buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha: SHA, method: "--admin" }), /method/);
 	});
 	test("merge and mark ready refuse crew-plain", () => {

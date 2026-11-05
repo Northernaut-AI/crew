@@ -4,7 +4,7 @@ import { isLoopback } from "./panel/host.ts";
 import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard, startIssue } from "./board.ts";
 import { readFixablePr } from "./fix-pr.ts";
-import { type MergeMethod, mergePr, readyPr } from "./pr.ts";
+import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, type RoleModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
@@ -74,14 +74,22 @@ function summary(job: Job): string {
 	return lines.join("\n");
 }
 
+const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model"];
+const RUN_FLAGS = ["--no-issues", "--file-issues", "--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval", "--run-tests", "--no-run-tests"];
+
 /** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
 export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; runTests?: boolean; models?: RoleModels; costCap?: number } {
 	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
+	// A typo in an opt-out (`--no-auto-aprove`) must not leave the global skip on (#77).
+	for (let i = 0; i < args.length; i++) {
+		if (RUN_VALUE_OPTIONS.includes(args[i])) i++;
+		else if (args[i].startsWith("--") && !RUN_FLAGS.includes(args[i])) throw new Error(`unknown option ${args[i]} (see crew help)`);
+	}
 	const choice = (on: string, off: string) => {
 		if (args.includes(on) && args.includes(off)) throw new Error(`choose one of ${on} and ${off}`);
 		return args.includes(on) ? true : args.includes(off) ? false : undefined;
 	};
-	const task = positional(args, ["--repo", "--cost-cap", "--model"]).join(" ").trim();
+	const task = positional(args, RUN_VALUE_OPTIONS).join(" ").trim();
 	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--run-tests | --no-run-tests] [--model <role>=<model>]');
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
 	const noIssues = choice("--no-issues", "--file-issues");
@@ -140,7 +148,12 @@ export function resumeArgs(args: string[]): { id?: string; costCap?: number } {
 	return { id, costCap };
 }
 
-const UNFINISHED: Job["status"][] =["planning", "working", "reviewing", "pushing", "failed"];
+export const UNFINISHED: Job["status"][] = ["planning", "reproducing", "working", "reviewing", "pushing", "failed"];
+
+/** 1 when a job ended `failed`: the failure is a saved status, not a thrown error, so a script would otherwise see success (#38). */
+export function exitCodeFor(jobs: Job[]): number {
+	return jobs.some((j) => j.status === "failed") ? 1 : 0;
+}
 
 /** `crew delete`. Board passes clean worktrees by walking job files: without the file, nothing would remove its worktree (#79). */
 export async function deleteJob(store: Store, actions: Pick<GitActions, "removeWorktree">, id: string): Promise<Job> {
@@ -191,7 +204,9 @@ async function main(argv: string[]) {
 			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
 			if (chosen.skipPushApproval) console.log("Push approval is skipped: an approving review opens the PR with no person.");
 			if (chosen.runTests) console.log("WARNING: crew runs the repo's test command on this machine, outside the permission gate. The worker can change what it runs (package.json scripts, test files). A sandbox job runs no tests on the host.");
-			console.log(summary(await (await getCrew()).start(task, repo, { ...opts, ...chosen })));
+			const job = await (await getCrew()).start(task, repo, { ...opts, ...chosen });
+			console.log(summary(job));
+			process.exitCode = exitCodeFor([job]);
 			return;
 		}
 		case "issues": {
@@ -216,7 +231,9 @@ async function main(argv: string[]) {
 		case "approve":
 			{
 				const { id, base } = approveArgs(rest);
-				console.log(summary(await (await crewFor(id)).approve(id, base)));
+				const job = await (await crewFor(id)).approve(id, base);
+				console.log(summary(job));
+				process.exitCode = exitCodeFor([job]);
 			}
 			return;
 		case "reject":
@@ -231,7 +248,13 @@ async function main(argv: string[]) {
 			const { id: only, costCap } = resumeArgs(rest);
 			const ids = only ? [only] : store.list().filter((j) => UNFINISHED.includes(j.status)).map((j) => j.id);
 			if (!ids.length) console.log("nothing to resume");
-			for (const id of ids) console.log(summary(await (await crewFor(id)).resume(id, costCap)));
+			const done: Job[] = [];
+			for (const id of ids) {
+				const job = await (await crewFor(id)).resume(id, costCap);
+				console.log(summary(job));
+				done.push(job);
+			}
+			process.exitCode = exitCodeFor(done);
 			return;
 		}
 		case "log": {
@@ -331,7 +354,7 @@ export function prArgs(args: string[]): { repo: string; pr: number; sha?: string
 	const pr = Number(value("--pr"));
 	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready|fix-pr --repo <path> --pr <n>");
 	const sha = value("--sha");
-	if (sha !== undefined && !/^[0-9a-f]{7,64}$/.test(sha)) throw new Error("--sha must be a commit id");
+	if (sha !== undefined && !FULL_SHA.test(sha)) throw new Error("--sha must be a full commit id (40 hex characters)");
 	const method = value("--method");
 	if (method !== undefined && !["squash", "merge", "rebase"].includes(method)) throw new Error("--method must be squash, merge or rebase");
 	return { repo: resolve(repo), pr, ...(sha ? { sha } : {}), ...(method ? { method: method as MergeMethod } : {}) };
