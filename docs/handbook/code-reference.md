@@ -106,6 +106,7 @@ Helpers of the dispatcher.
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
 | `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost). |
+| `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
 | `isRunning` | Another process may be saving a job with this status. |
 | `filesOnStop` | This job files its findings at this stop. |
@@ -151,6 +152,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `killTree` | Stops a process and everything that it started. |
 | `stepEnv` | The environment of one step. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
+| `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `defaultPiDir`, `gatePackageInstalled` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), and whether its `settings.json` lists the northernaut-pi package. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls and the blocked commands. |

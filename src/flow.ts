@@ -1,10 +1,10 @@
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, pushOnce, raiseCostCap, recordStep, releaseIssue, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
+import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, pushOnce, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { extensionArgs } from "./engine.ts";
-import { cancelRequested, requestStop, runWatched, withJobLock } from "./job-lock.ts";
+import { cancelRequested, requestStop, withJobLock } from "./job-lock.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
@@ -373,7 +373,7 @@ export class Crew {
 		}
 		step.status = "running";
 		this.store.save(job);
-		recordStep(job, step, await runWatched(this.engine, this.store.dir, job.id, stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume)));
+		await runCounted(this.engine, this.store.dir, job, step, stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume), () => this.store.save(job));
 		this.store.save(job);
 		return step;
 	}

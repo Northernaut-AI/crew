@@ -123,3 +123,13 @@ test("plain pi with no northernaut-pi package in Pi's settings: no step starts (
 		else process.env.PI_CODING_AGENT_DIR = prev;
 	}
 });
+
+test("a step that fails after a reply carries the cost Pi reported (#54)", { skip: process.platform === "win32" }, async () => {
+	const dir = mkdtempSync(join(tmpdir(), "crew-cost-"));
+	const fake = join(dir, "fake-agent");
+	const ev = JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "half" }], usage: { cost: { total: 0.25 } } } });
+	writeFileSync(fake, `#!/bin/sh\ncat > /dev/null\necho '${ev}'\nexit 1\n`, { mode: 0o755 });
+	const err = await new PiEngine(fake).runStep({ role: "worker", sessionId: "s", model: "m/x", tools: ["read"], cwd: dir, prompt: "p" } as never).then(() => undefined, (e) => e);
+	assert.match(String(err?.message), /pi exited 1/);
+	assert.equal(err.cost, 0.25);
+});

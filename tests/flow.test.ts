@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels, vendor } from "../src/config.ts";
-import { parsePiJson, PiEngine } from "../src/engine.ts";
+import { parsePiJson, PiEngine, withCost } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
@@ -866,5 +866,22 @@ describe("the assignment crew made", () => {
 		const done = await crew.reject(j.id);
 		assert.equal(done.status, "cancelled");
 		assert.match(done.note ?? "", /gh down/);
+	});
+});
+
+describe("a failed step's cost counts (#54)", () => {
+	test("the cost a failed step reported goes to the step and the job, so the cap stops a resume", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const runStep = m.engine.runStep.bind(m.engine);
+		m.engine.runStep = async (req) => {
+			if (req.role === "worker") throw withCost(new Error("pi exited 1: quota"), 0.4);
+			return runStep(req);
+		};
+		const started = await m.crew.start("t", "/repo", { costCap: 0.3 });
+		const job = await m.crew.approve(started.id);
+		assert.equal(job.status, "failed");
+		assert.equal(job.steps.find((s) => s.role === "worker")?.cost, 0.4);
+		assert.ok(job.costTotal >= 0.4, String(job.costTotal));
+		assert.equal((await m.crew.resume(job.id)).status, "over_budget", "the cap counts what the failed step spent");
 	});
 });
