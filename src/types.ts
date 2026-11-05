@@ -78,6 +78,10 @@ export interface Job {
 	findingProblems?: string[];
 	/** `--no-issues` (local jobs): pushing files nothing; `crew issues <job> --file` still does. */
 	noIssues?: boolean;
+	/** `--auto-approve` or the global setting, read once at the start, never from the repo: the plan and an approving review pass with no person. */
+	autoApprove?: boolean;
+	/** `--model`: this job's models, over the settings and `.crew.json`. */
+	models?: Partial<Record<Role, string>>;
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */

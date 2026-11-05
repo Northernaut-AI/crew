@@ -1,0 +1,83 @@
+import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
+import { esc, folderName } from "/render.js";
+import { $, api, notify, state } from "/core.js";
+
+const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach"];
+export const JOB_ROLES = ["planner", "worker", "reviewer", "reproducer"];
+
+/** The choices the model fields offer. Empty when Pi could not list them: the fields still take a typed name. */
+export const modelChoicesList = (choices) => `<datalist id="model-choices">${choices.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`;
+
+/** The role rows of a form, as a `collectModels` answer. */
+export function readModelRows(prefix, roles) {
+	return collectModels(Object.fromEntries(roles.map((r) => [r, { id: $(`#${prefix}-${r}-model`).value, level: $(`#${prefix}-${r}-level`).value }])));
+}
+
+export async function settingsScreen() {
+	const { settings, defaults, modelChoices, modelsError } = await api("/api/settings");
+	const scope = state.settingsScope ?? "";
+	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
+	const values = scopeValues(settings, scope);
+	return `<div class="settings">
+		<h2>How jobs run</h2>
+		<div class="group">
+			<div class="setting"><div class="grow"><label for="s-auto">Run without approval</label>
+				<p class="when-off" id="s-auto-off">Crew stops for you after the plan and before the push.</p>
+				<p class="when-on warn" id="s-auto-on">Crew pushes and opens a PR when the review says APPROVE. It never merges.</p></div>
+				<input type="checkbox" role="switch" id="s-auto" class="switch" aria-describedby="s-auto-off s-auto-on" ${settings.autoApprove ? "checked" : ""}></div>
+			<div class="setting"><div class="grow"><label for="s-issues">File issues automatically</label>
+				<p class="when-off" id="s-issues-off">Crew lists what its steps found on the job page. You file them.</p>
+				<p class="when-on" id="s-issues-on">After the push, crew files what its steps found, with your login.</p></div>
+				<input type="checkbox" role="switch" id="s-issues" class="switch" aria-describedby="s-issues-off s-issues-on" ${settings.fileIssues === false ? "" : "checked"}></div>
+		</div>
+		<details class="more"><summary>What still stops a job</summary><ul>
+			<li>A review that says NEEDS HUMAN, or gives no verdict.</li>
+			<li>The last review round, a moved branch, or the cost cap.</li>
+			<li>Board jobs and jobs with no permission gate always ask for approval. Other people write issues.</li>
+			<li>Both switches are defaults for new jobs. New job can change them for one job. CI jobs use their own boxes there.</li>
+		</ul></details>
+
+		<h2>Crew models</h2>
+		<label for="s-scope">Applies to</label>
+		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>
+		<p class="muted">${scope ? "This folder only. A blank row uses the model shown." : "A blank row uses the model shown."}</p>
+		<div class="group">${modelRows("s", ROLES, values, inheritedModels(defaults, settings, scope), ROLE_INFO)}</div>
+		${modelChoicesList(modelChoices)}
+		${modelsError ? `<p class="muted">${esc(modelsError)}. Type a model name, as provider/model.</p>` : ""}
+		<details class="more"><summary>How crew picks a model</summary><ul>
+			<li>The later one wins: all folders, the repo's .crew.json, this folder, then one job.</li>
+			<li>The reviewer and the worker must be from different vendors.</li>
+			<li>A change reaches the next step of a running job.</li>
+			<li>Suggestions are a judgement from each role's job and price, not test results. Radius charges per use.</li>
+		</ul></details>
+
+		<p id="s-error" class="bad-text" role="alert"></p>
+		<button class="btn primary" data-save-settings>Save changes</button>
+	</div>`;
+}
+
+/** The button sends the flags and the models of the folder on screen, as one save. */
+export async function saveSettingsForm() {
+	const error = $("#s-error");
+	error.textContent = "";
+	const { models, error: rowError } = readModelRows("s", ROLES);
+	if (rowError) {
+		error.textContent = rowError;
+		return false;
+	}
+	try {
+		await api("/api/settings", { autoApprove: $("#s-auto").checked, fileIssues: $("#s-issues").checked, models, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		notify("Changes saved.");
+		return true;
+	} catch (e) {
+		if (e.auth) throw e;
+		error.textContent = e.message;
+		return false;
+	}
+}
+
+/** New job's boxes start from the settings. A failure reaches the caller: the form never guesses an approval. */
+export async function jobDefaults() {
+	const { settings, modelChoices } = await api("/api/settings");
+	return { autoApprove: settings.autoApprove === true, fileIssues: settings.fileIssues !== false, modelChoices };
+}

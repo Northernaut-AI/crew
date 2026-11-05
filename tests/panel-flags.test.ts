@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
+import { DEFAULTS, withJobModels } from "../src/config.ts";
 import { buildCommand } from "../src/panel/runner.ts";
+import { collectModels, inheritedModels, joinModel, modelRows, ROLE_INFO, scopeValues, splitModel } from "../src/panel/ui/models.js";
 import { actionLabel, actionsFor, confirmCopy, findingsHtml, filingFlags, newJobNotice, nextHint, pendingFindings } from "../src/panel/ui/render.js";
 
 const repo = "/work/r";
@@ -12,6 +14,18 @@ describe("new job flags reach the CLI", () => {
 	test("each flag becomes its exact argument", () => {
 		assert.deepEqual(run({ task: "t", ci: true, confirmPr: true, runHooks: true, fileIssues: true, costCap: 9 }).args, ["run", "--ci", "t", "--repo", repo, "--confirm-pr", "--run-hooks", "--file-issues", "--cost-cap", "9"]);
 		assert.deepEqual(run({ task: "t", noIssues: true, costCap: 3.5 }).args, ["run", "t", "--repo", repo, "--no-issues", "--cost-cap", "3.5"]);
+	});
+
+	test("a job can pick its models, and say yes or no to auto-approve and to filing", () => {
+		assert.deepEqual(run({ task: "t", autoApprove: true, models: { worker: "a/b:high", planner: "c/d" } }).args, ["run", "t", "--repo", repo, "--auto-approve", "--model", "worker=a/b:high", "--model", "planner=c/d"]);
+		assert.deepEqual(run({ task: "t", autoApprove: false }).args, ["run", "t", "--repo", repo, "--no-auto-approve"]);
+		assert.deepEqual(run({ task: "t", fileIssues: true }).args, ["run", "t", "--repo", repo, "--file-issues"]);
+		assert.deepEqual(run({ task: "t", ci: true, models: { reproducer: "a/b" } }).args, ["run", "--ci", "t", "--repo", repo, "--model", "reproducer=a/b"]);
+	});
+
+	test("no gate and no approvals together are refused", () => {
+		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", autoApprove: true } as never), /permission gate/);
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", autoApprove: false } as never).args, ["run", "t", "--repo", repo, "--no-auto-approve"]);
 	});
 
 	test("a flag set to false adds nothing", () => {
@@ -36,7 +50,17 @@ describe("new job flags reach the CLI", () => {
 			[{ task: "t", ci: true, runHooks: 1 }, /runHooks/],
 			[{ task: "t", noIssues: "true" }, /noIssues/],
 			[{ task: "t", ci: true, fileIssues: "true" }, /fileIssues/],
-			[{ task: "t", fileIssues: true }, /fileIssues needs ci/],
+			[{ task: "t", noIssues: true, fileIssues: true }, /noIssues and fileIssues/],
+			[{ task: "t", autoApprove: "yes" }, /autoApprove/],
+			[{ task: "t", ci: true, autoApprove: true }, /autoApprove is for local jobs/],
+			[{ task: "t", ci: true, autoApprove: false }, /autoApprove is for local jobs/],
+			[{ task: "t", models: "a/b" }, /models/],
+			[{ task: "t", models: [] }, /models/],
+			[{ task: "t", models: { boss: "a/b" } }, /boss/],
+			[{ task: "t", models: { coach: "a/b" } }, /coach/],
+			[{ task: "t", models: { worker: "a b" } }, /worker/],
+			[{ task: "t", models: { worker: "--api-key" } }, /worker/],
+			[{ task: "t", models: { worker: 3 } }, /worker/],
 			[{ task: "t", ci: true, noIssues: true }, /noIssues is for local jobs/],
 			[{ task: "t", costCap: 0 }, /costCap/],
 			[{ task: "t", costCap: -1 }, /costCap/],
@@ -48,7 +72,7 @@ describe("new job flags reach the CLI", () => {
 	});
 
 	test("run-only flags are refused on other actions", () => {
-		for (const k of ["confirmPr", "runHooks", "noIssues", "fileIssues", "issue"]) {
+		for (const k of ["confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "autoApprove", "models"]) {
 			assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, [k]: true } as never), new RegExp(k));
 		}
 	});
@@ -140,10 +164,95 @@ describe("new job notice", () => {
 	});
 
 	test("the filing box sends the flag of the job's mode", () => {
-		assert.deepEqual(filingFlags(false, true), {});
+		assert.deepEqual(filingFlags(false, true), { fileIssues: true }, "says so: the global flag may be off");
 		assert.deepEqual(filingFlags(false, false), { noIssues: true });
 		assert.deepEqual(filingFlags(true, false), {});
 		assert.deepEqual(filingFlags(true, true), { fileIssues: true });
+	});
+
+	test("auto-approve is said plainly, as a danger, with what still stops it", () => {
+		const n = newJobNotice({ ci: false, autoApprove: true });
+		assert.equal(n.danger, true);
+		assert.match(n.text, /no person/i);
+		assert.match(n.text, /NEEDS HUMAN/);
+		assert.doesNotMatch(n.text, /waits for your approval/);
+	});
+
+	test("a model and its reasoning level are one value to crew, two controls to you", () => {
+		assert.deepEqual(splitModel("anthropic/claude-opus-5-5:high"), { id: "anthropic/claude-opus-5-5", level: "high" });
+		assert.deepEqual(splitModel("anthropic/claude-opus-5-5"), { id: "anthropic/claude-opus-5-5", level: "" });
+		assert.deepEqual(splitModel("x/y:free"), { id: "x/y:free", level: "" }, "not a level: stays part of the name");
+		assert.deepEqual(splitModel(undefined), { id: "", level: "" });
+		assert.equal(joinModel("a/b", "high"), "a/b:high");
+		assert.equal(joinModel("a/b", ""), "a/b");
+		assert.equal(joinModel("", ""), "");
+		assert.equal(joinModel(" a/b ", "low"), "a/b:low");
+	});
+
+	test("model rows: blank means inherit; a level with no model is an error, not a guess", () => {
+		assert.deepEqual(collectModels({ worker: { id: "a/b", level: "max" }, planner: { id: "", level: "" }, reviewer: { id: "c/d", level: "" } }), { models: { worker: "a/b:max", reviewer: "c/d" } });
+		assert.match(collectModels({ worker: { id: "", level: "high" } }).error, /worker/);
+	});
+
+	test("a row shows the inherited model, and escapes what it shows", () => {
+		const html = modelRows("s", ["worker"], { worker: "a/b:high" }, { worker: "x/<y>" });
+		assert.match(html, /id="s-worker-model"/);
+		assert.match(html, /value="a\/b"/);
+		assert.match(html, /<option value="high" selected>/);
+		assert.match(html, /placeholder="x\/&lt;y&gt;"/);
+		assert.match(html, /<label for="s-worker-model"/);
+		assert.match(html, /<label for="s-worker-level"/);
+	});
+
+	test("a row says what its role does in one short line, tied to its field for a screen reader", () => {
+		const html = modelRows("s", ["worker", "planner"], {}, {}, { worker: { does: "Writes <code>" } });
+		assert.match(html, /id="s-worker-help"[^>]*>Writes &lt;code&gt;</);
+		assert.match(html, /id="s-worker-model"[^>]*aria-describedby="s-worker-help"/);
+		assert.doesNotMatch(html, /s-planner-help/, "no text, no empty line and no dangling reference");
+		for (const [role, info] of Object.entries(ROLE_INFO as Record<string, { does: string }>)) assert.ok(info.does.length <= 50, `${role}: keep it to one short line`);
+	});
+
+	test("a suggestion can be used with one button, and says so when it is already in use", () => {
+		const info = { worker: { does: "x", suggest: [["Suggested", "c/d:low"], ["No balance", "e/f:high"]] } };
+		const html = modelRows("s", ["worker"], { worker: "e/f:high" }, {}, info);
+		assert.match(html, /Suggested: c\/d, low/);
+		assert.match(html, /<button type="button"[^>]*data-use-model="c\/d:low"[^>]*data-use-field="s-worker"[^>]*aria-label="Use c\/d, low for worker"/);
+		assert.match(html, /No balance: e\/f, high/);
+		assert.doesNotMatch(html, /data-use-model="e\/f:high"/, "already in use: no button");
+		const js = readFileSync(new URL("../src/panel/ui/app.js", import.meta.url), "utf8");
+		assert.match(js, /d\.useModel/, "the button fills the row");
+	});
+
+	test("the suggested models are valid, pass the vendor rule together, and cover every role Settings offers", () => {
+		const info = ROLE_INFO as Record<string, { suggest: [string, string][] }>;
+		const models = Object.fromEntries(Object.entries(info).map(([role, i]) => [role, i.suggest[0][1]]));
+		assert.deepEqual(models, { planner: "anthropic/claude-opus-5-5:high", worker: "anthropic/claude-sonnet-5-5:medium", reviewer: "radius/gpt-6.1-sol:high", reproducer: "anthropic/claude-sonnet-5-5:medium", coach: "anthropic/claude-opus-5-5:high" });
+		assert.doesNotThrow(() => withJobModels(DEFAULTS, models));
+		assert.equal(info.reviewer.suggest[1][1], "zai/glm-5.3:high", "the choice for an account with no Radius balance");
+		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
+		assert.deepEqual(JSON.parse(/const ROLES = (\[.*?\]);/.exec(js)![1]).sort(), Object.keys(info).sort());
+		assert.match(js, /modelRows\("s", ROLES, values, inheritedModels\(defaults, settings, scope\), ROLE_INFO\)/);
+	});
+
+	test("the Settings flags are named switches, and show only the words for their state", () => {
+		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
+		for (const id of ["s-auto", "s-issues"]) {
+			assert.match(js, new RegExp(`<input type="checkbox" role="switch" id="${id}"`));
+			assert.match(js, new RegExp(`<label for="${id}">`));
+		}
+		const css = readFileSync(new URL("../src/panel/ui/app.css", import.meta.url), "utf8");
+		assert.match(css, /\.setting:has\(\.switch:checked\) \.when-off/);
+		assert.match(css, /\.setting:not\(:has\(\.switch:checked\)\) \.when-on/);
+	});
+
+	test("what each scope inherits", () => {
+		const defaults = { worker: "d/w", planner: "d/p" };
+		const settings = { models: { worker: "g/w" }, repos: { "/r": { models: { planner: "f/p" } } } };
+		assert.deepEqual(scopeValues(settings, ""), { worker: "g/w" });
+		assert.deepEqual(scopeValues(settings, "/r"), { planner: "f/p" });
+		assert.deepEqual(scopeValues(settings, "/none"), {});
+		assert.deepEqual(inheritedModels(defaults, settings, ""), defaults);
+		assert.deepEqual(inheritedModels(defaults, settings, "/r"), { worker: "g/w", planner: "d/p" });
 	});
 
 	test("filing from a CI job is said plainly", () => {
@@ -162,7 +271,9 @@ test("the New job form has every control, with a label; the question is on by de
 	const js = ["app.js", "core.js", "screens.js"].map((f) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8")).join("\n");
 	for (const id of ["nj-issue", "nj-confirm", "nj-hooks", "nj-issues", "nj-cap"]) assert.match(js, new RegExp(`<label for="${id}">`), id);
 	assert.match(js, /id="nj-confirm"[^>]* checked/);
-	assert.match(js, /id="nj-issues"[^>]* checked/);
+	assert.match(js, /id="nj-issues"[^>]*\$\{defaults\.fileIssues \? "checked" : ""\}/, "filing starts from the settings");
+	assert.match(js, /<label for="nj-auto">/);
+	assert.match(js, /id="nj-auto"[^>]*\$\{defaults\.autoApprove \? "checked" : ""\}/, "approval starts from the settings");
 	assert.match(js, /\$\("#nj-issues"\)\.checked = !/, "filing is off by default in CI mode");
 	assert.doesNotMatch(js, /id="nj-hooks"[^>]* checked/);
 	assert.match(js, /findingsHtml\(j\)/);

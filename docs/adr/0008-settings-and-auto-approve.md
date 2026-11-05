@@ -1,0 +1,34 @@
+# 0008. Machine settings and auto-approve
+
+Date: 2026-11-05
+Status: Proposed
+Deciders: Furkan, oecer
+
+## Context
+Models and reasoning could only be set in a repo's `.crew.json`, which is a tracked file, or per CI run with `CREW_MODELS`. There was no way to set them once for all repos, for one folder without a commit, or for one job. Every local job also stopped twice for a person, and filing issues could only be turned off per job.
+
+Removing the two stops changes the approval rules, so CONTRIBUTING asks for an ADR.
+
+## Decision
+- **Settings file:** `<CREW_HOME>/settings.json`, mode 0600, outside every checkout. It holds `autoApprove`, `fileIssues`, `models` and `repos.<folder>.models`. A broken file stops the command, because a fallback could change who approves.
+- **Model order:** defaults, then global settings, then the repo's `.crew.json`, then the folder's settings, then the job's `--model`. `CREW_MODELS` still replaces all layers but the job's. The vendor rule holds for each result.
+- **Auto-approve:** a local job with `autoApprove` passes the plan, and a review with verdict APPROVE goes on to push and open a PR. It comes from `--auto-approve` or the global setting, once, when the job starts, and it is saved on the job. Crew never reads it from a repo.
+- **What still stops such a job:** NEEDS HUMAN, no verdict, the last review round, a moved branch, the cost cap and every failure. It never merges. Its PR body says that no person approved it.
+- **Not for two kinds of job:** board jobs, because other people write issues. Jobs with no permission gate, because then nothing checks what the agents do.
+- **Issue filing:** the global `fileIssues` is the default for local and board jobs. CI jobs keep `--file-issues` (ADR 0005).
+- **Tier 2:** `src/settings.ts` and `src/flow-steps.ts` join Tier 2. The push code moved to `flow-steps.ts` to keep `flow.ts` under the file limit.
+
+## Options considered
+- Read `autoApprove` from `.crew.json`: no new file, but a worker can write that file and remove its own approvals. Rejected.
+- Write the folder's models to its `.crew.json`: no new layer, but it changes a tracked file, and a worktree job does not see it until it is committed. Rejected.
+- Allow auto-approve on board jobs: fully hands-off, but an issue's text from anyone could reach a pushed PR with no person reading the plan. Rejected for now. CI mode is the path for that, with its Tier 2 and test checks.
+- Require a draft PR for auto-approved jobs: safer to read, but a person already marks each one ready or merges it. Not chosen: the PR body says what happened.
+
+## Consequences
+A local auto-approved job has fewer checks than a CI job: crew does not measure Tier 2 paths or tests itself. The checks are the reviewer's verdict, which is model text, and the permission gate. The gate is there only if Pi loads the northernaut-pi package, and crew cannot always see that when `CREW_PI` is set.
+
+A step that gets past the gate can write `settings.json`, or call `POST /api/settings` with the panel token, and turn this on for later jobs. This is the same exposure as the panel token today (see the security chapter): such a step can already call approve. A running job cannot turn it on for itself, because a job reads it once.
+
+The push goes out with the user's login, and the PR can be read by anyone who can read the repo. A person still merges it.
+
+Model settings are read each time a command moves a job, like `.crew.json`, so a change reaches the next step of a running job. A job's own models do not change.

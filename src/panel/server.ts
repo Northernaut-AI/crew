@@ -5,10 +5,12 @@ import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redact } from "../ci-pr-body.ts";
-import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, prBases, readBoard, runningSteps, timeline } from "./data.ts";
+import { DEFAULTS } from "../config.ts";
+import { readSettings, saveSettings, updateSettings } from "../settings.ts";
+import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isWildcard } from "./host.ts";
-import { listPiSessions, listSkills, piBranches } from "./pi.ts";
+import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts";
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 
 export interface PanelOptions {
@@ -122,6 +124,18 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		return data;
 	};
 
+	// Asked once: the Settings form must not change under your typing. A failure is asked again, and the model field still takes a typed name.
+	// ponytail: never refreshed, restart the panel after `pi update` if a new model must show in the list.
+	let modelChoices: string[] | undefined;
+	const listModels = async (): Promise<{ modelChoices: string[]; modelsError?: string }> => {
+		if (modelChoices) return { modelChoices };
+		const r = await exec(piCommand("pi"), ["--list-models"]);
+		const found = r.code === 0 ? parseModelList(r.out) : [];
+		if (!found.length) return { modelChoices: [], modelsError: `pi --list-models gave no models (exit ${r.code})` };
+		modelChoices = found;
+		return { modelChoices };
+	};
+
 	// Server-Sent Events: one debounced "change" event per watched folder.
 	const clients = new Set<ServerResponse>();
 	const watchers: FSWatcher[] = [];
@@ -173,13 +187,22 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		} else return sendJson(res, 405, { error: "method not allowed" });
 
 		if (req.method === "POST") {
-			if (path !== "/api/actions") return sendJson(res, 404, { error: "not found" });
+			if (path !== "/api/actions" && path !== "/api/settings") return sendJson(res, 404, { error: "not found" });
 			let body: Record<string, unknown>;
 			try {
 				body = JSON.parse(await readBody(req));
 				if (!body || typeof body !== "object") throw new Error("not an object");
 			} catch {
 				return sendJson(res, 400, { error: "invalid JSON body" });
+			}
+			if (path === "/api/settings") {
+				try {
+					const settings = updateSettings(readSettings(home), body);
+					saveSettings(home, settings);
+					return sendJson(res, 200, { settings });
+				} catch (e) {
+					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
+				}
 			}
 			try {
 				const run = runner.start(body as never);
@@ -202,6 +225,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const repos = [...new Set(listJobs(home).map((j) => j.baseRepo ?? j.repo))];
 				return sendJson(res, 200, { host, allowPlain, profiles: [{ id: "crew", note: "with the permission gate, if Pi loads the northernaut-pi package" }, ...(allowPlain ? [{ id: "crew-plain", note: "no gate" }] : [])], repos });
 			}
+			case "/api/settings":
+				return sendJson(res, 200, { settings: readSettings(home), defaults: DEFAULTS.models, ...(await listModels()) });
 			case "/api/jobs": {
 				const issue = s.get("issue");
 				return sendJson(res, 200, listJobs(home, {

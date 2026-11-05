@@ -1,15 +1,69 @@
 # Configuration
 
-Crew reads settings from four places.
+Crew reads settings from five places.
 
 | Source | Who owns it | Scope |
 | --- | --- | --- |
+| [`settings.json`](#settingsjson) | You, on this machine | Approvals, issue filing, models for all folders or one folder |
 | [`.crew.json`](#crewjson) | The repo | Models, tools, limits, worktree setup |
 | [Environment variables](#environment-variables) | The operator | Pi command, home folder, CI models |
 | [`product-pack.yml`](#product-packyml) | The repo | CI test command, CI budget |
 | [`risk-map.yml`](#risk-mapyml) | The repo | Tier 2 paths |
 
 Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` when they run.
+
+## settings.json
+
+`<CREW_HOME>/settings.json`, mode 0600. You change it in the panel's [Settings tab](panel.md#settings-tab), or by hand. Crew has no other copy of it. Crew stops with an error that names the file if the file is broken or has a key that it does not know.
+
+```json
+{
+  "autoApprove": false,
+  "fileIssues": true,
+  "models": { "worker": "anthropic/claude-sonnet-5-5:high" },
+  "repos": { "/work/app": { "models": { "reviewer": "zai/glm-5.3:high" } } }
+}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `autoApprove` | `false` | New local jobs pass the plan and an approving review with no person. See [Run without approval](#run-without-approval). |
+| `fileIssues` | `true` | New local and board jobs file what their steps reported after the push. CI jobs ignore it: they need `--file-issues`. |
+| `models` | none | The model of each role, for all folders. |
+| `repos.<folder>.models` | none | The model of each role, for one folder. The key is the absolute path of the main checkout. |
+
+### Which model a step uses
+
+The later row wins, for each role:
+
+| Order | Source | Who sets it |
+| --- | --- | --- |
+| 1 | Defaults | Crew |
+| 2 | `settings.json` `models` | You, for all folders |
+| 3 | `.crew.json` `models` | The repo |
+| 4 | `settings.json` `repos.<folder>.models` | You, for one folder |
+| 5 | `crew run --model <role>=<model>` | You, for one job |
+
+`CREW_MODELS` replaces rows 1 to 4. Crew reads rows 1 to 4 each time a command moves a job, so a change reaches the next step of a running job. The job keeps row 5.
+
+### Run without approval
+
+> **Warning.** With this on, no person reads the plan or the change before crew pushes and opens a PR. The checks are the reviewer's verdict, which is model text, and the permission gate. Crew does not measure Tier 2 paths or tests itself, as it does in CI mode. Check that the System tab shows the gate before you turn this on.
+
+| Event | With `autoApprove` |
+| --- | --- |
+| The plan is ready | The job goes on. |
+| The review says APPROVE | Crew pushes the reviewed commit and opens a PR. The PR body says that no person approved it. |
+| The review says NEEDS HUMAN | The job stops at `awaiting_push_approval`. |
+| No verdict, or REQUEST CHANGES after the last round | The job stops at `needs_human`. |
+| The branch moved after the review, or a step failed | The job stops. |
+| The cost cap | The job stops at `over_budget`. |
+
+Crew never merges. A job reads the setting once, when it starts, and keeps it. `--no-auto-approve` turns it off for one job.
+
+The setting does not apply to board jobs, because other people write issues. It does not apply to CI jobs, which use `--confirm-pr`. It does not apply with no permission gate: `--auto-approve` is then an error, and the global setting has no effect.
+
+Crew never reads this setting from `.crew.json`, because a worker can write that file.
 
 ## .crew.json
 
@@ -32,7 +86,7 @@ Crew ignores keys that it does not know. `.crew.json.example` uses this for its 
 
 - The reviewer's vendor must differ from the worker's vendor.
 - A role cannot get a tool outside its allowed list.
-- A bad value stops the command with an error that starts with `.crew.json:`.
+- A bad value stops the command with an error that starts with `.crew.json:`. It starts with `.crew.json or crew settings:` when settings are in use, and with `job models:` for `--model`.
 
 ### When crew reads the file
 
@@ -185,6 +239,7 @@ All paths are under `CREW_HOME` (default `~/.crew`).
 
 ```
 ~/.crew/
+  settings.json            your settings, mode 0600
   jobs/<job>.json          the logbook, one file for each job
   worktrees/crew-<job>/    board job worktrees
   board.lock               held during one board pass

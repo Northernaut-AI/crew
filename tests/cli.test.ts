@@ -37,8 +37,17 @@ test("approveArgs: job id with an optional --base, in any order", () => {
 	assert.throws(() => approveArgs(["j1", "--base", "--other"]), /--base/);
 });
 
-test("runArgs: --file-issues needs --ci", () => {
-	assert.throws(() => runArgs(["fix", "--file-issues"], "/cwd"), /--file-issues needs --ci/);
+test("runArgs: filing, approval and models each have an explicit choice", () => {
+	assert.equal(runArgs(["fix", "--file-issues"], "/cwd").noIssues, false, "beats a global off");
+	assert.equal(runArgs(["fix", "--auto-approve"], "/cwd").autoApprove, true);
+	assert.equal(runArgs(["fix", "--no-auto-approve"], "/cwd").autoApprove, false, "beats a global on");
+	assert.equal(runArgs(["fix"], "/cwd").autoApprove, undefined);
+	const r = runArgs(["--model", "worker=a/b:high", "fix", "it"], "/cwd");
+	assert.equal(r.task, "fix it", "a model is no part of the task");
+	assert.deepEqual(r.models, { worker: "a/b:high" });
+	assert.throws(() => runArgs(["fix", "--no-issues", "--file-issues"], "/cwd"), /--no-issues.*--file-issues/);
+	assert.throws(() => runArgs(["fix", "--auto-approve", "--no-auto-approve"], "/cwd"), /--auto-approve.*--no-auto-approve/);
+	assert.throws(() => runArgs(["fix", "--model", "boss=a/b"], "/cwd"), /--model/);
 });
 
 test("resumeArgs: a job with an optional --cost-cap; a bad cap is an error, never a resume at the old one", () => {

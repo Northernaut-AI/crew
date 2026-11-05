@@ -1,6 +1,8 @@
 import { boardScreen } from "/board.js";
 import { actionLabel, actionsFor, canRaiseCap, confirmCopy, costPercent, esc, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, MAX_COST_CAP_USD, newJobNotice, nextHint, recentFolders, relTime, routeFor, statusChip } from "/render.js";
-import { $, api, chip, isSplit, pref, setPref, sheet, short, state, stuckChip, time } from "/core.js";
+import { modelRows, ROLE_INFO } from "/models.js";
+import { $, api, chip, isSplit, notify, pref, setPref, sheet, short, state, stuckChip, time } from "/core.js";
+import { JOB_ROLES, jobDefaults, modelChoicesList, settingsScreen } from "/settings.js";
 
 function confirm(action, job) {
 	const accept = action === "accept";
@@ -36,7 +38,14 @@ async function prBasePicker(j) {
 		<select id="pr-base" class="field">${branches.map((b) => `<option ${b === state.prBase ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>`;
 }
 
-function newJobSheet() {
+async function newJobSheet() {
+	let defaults;
+	try {
+		defaults = await jobDefaults();
+	} catch (e) {
+		return notify(e.message, true);
+	}
+	state.jobDefaults = defaults;
 	sheet(`<h2 id="sheet-title">New job</h2>
 		<label for="nj-task">What should crew do?</label><textarea id="nj-task" class="field" maxlength="4000">${esc(state.draftTask ?? "")}</textarea>
 		<div class="form-2">
@@ -66,10 +75,15 @@ function newJobSheet() {
 				<p class="when-on"><b>On:</b> Hooks run, outside the permission gate. A step can edit a hook. Token variables are removed, but your keyring login still works on this machine.</p>
 			</div></div>
 		</div>
-		<div class="flag"><div class="row"><input type="checkbox" id="nj-issues" aria-describedby="nj-issues-help" checked><label for="nj-issues">File issues automatically</label></div>
+		<div id="nj-auto-wrap" class="flag"><div class="row"><input type="checkbox" id="nj-auto" aria-describedby="nj-auto-help" ${defaults.autoApprove ? "checked" : ""}><label for="nj-auto">Run without approval</label></div>
+		<div id="nj-auto-help" class="flag-help">
+			<p class="when-off"><b>Off:</b> Crew stops for you after the plan and before the push.</p>
+			<p class="when-on"><b>On:</b> No person approves the plan or the push. When the review says APPROVE, crew pushes and opens a PR. It never merges. Settings holds the default.</p>
+		</div></div>
+		<div class="flag"><div class="row"><input type="checkbox" id="nj-issues" aria-describedby="nj-issues-help" ${defaults.fileIssues ? "checked" : ""}><label for="nj-issues">File issues automatically</label></div>
 		<div id="nj-issues-help" class="flag-help">
 			<p class="when-off"><b>Off:</b> Crew only lists them on the job page, and files them when you tap File issues.</p>
-			<p class="when-on"><b>On:</b> After the push, crew files the bugs and ideas its steps found outside the task. On by default, but off in CI mode: this is model text, sent with your login.</p>
+			<p class="when-on"><b>On:</b> After the push, crew files the bugs and ideas its steps found outside the task. Settings holds the default for a local job. Off by default in CI mode: this is model text, sent with your login.</p>
 		</div></div>
 		${state.config.allowPlain ? `<div class="flag"><div class="row"><input type="checkbox" id="nj-skip" aria-describedby="nj-skip-help"><label for="nj-skip">Skip permissions (no gate)</label></div>
 		<div id="nj-skip-help" class="flag-help">
@@ -77,6 +91,10 @@ function newJobSheet() {
 			<p class="when-on"><b>On:</b> Agents run on plain Pi with its extensions off, so with no gate and no MCP tools. Nothing checks their commands before they run.</p>
 			<p>The job keeps this choice: Approve and Resume run it the same way, so it covers every step. Not for a GitHub issue: other people write that text. Not for a repo with a sandbox: the sandbox needs an extension, so bash would run on the host, and crew refuses the step.</p>
 		</div></div>` : ""}
+		<details class="flag"><summary>Models for this job (optional)</summary>
+			${modelRows("nj", JOB_ROLES, {}, {}, ROLE_INFO)}
+			${modelChoicesList(defaults.modelChoices)}
+		</details>
 		<div class="sheet-foot"><p id="nj-notice"></p><p id="nj-error" class="bad-text" role="alert"></p>
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-start-job>Start</button></div></div>`, true);
 	updateJobNotice();
@@ -85,7 +103,8 @@ function newJobSheet() {
 function updateJobNotice() {
 	const ci = $("#nj-ci").checked;
 	$("#nj-ci-opts").hidden = !ci;
-	const n = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, ...filingFlags(ci, $("#nj-issues").checked) });
+	$("#nj-auto-wrap").hidden = ci;
+	const n = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, autoApprove: $("#nj-auto").checked, ...filingFlags(ci, $("#nj-issues").checked) });
 	const el = $("#nj-notice");
 	el.className = n.danger ? "bad-text" : "muted";
 	el.innerHTML = esc(n.text);
@@ -149,6 +168,10 @@ function usePickedFolder(path) {
 	if (target === "nj") {
 		$("#nj-repo").value = path;
 		return false;
+	}
+	if (target === "settings") {
+		state.settingsScope = path;
+		return true;
 	}
 	state.boardRepo = path;
 	setPref("boardRepo", path);
@@ -215,7 +238,7 @@ async function jobDetail(id) {
 		${j.status === "pushing" && j.liveRun ? `<button class="btn primary" data-run="${esc(j.liveRun)}">Open the push output</button>` : ""}`;
 	return `<article class="stack job">
 		<button class="btn" data-back>← Jobs</button>
-		<div class="row">${chip(j.status)}${stuckChip(j)}${j.verdict ? `<span class="chip">${esc(j.verdict)}</span>` : ""}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}</div>
+		<div class="row">${chip(j.status)}${stuckChip(j)}${j.verdict ? `<span class="chip">${esc(j.verdict)}</span>` : ""}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${j.autoApprove ? `<span class="chip attention">no approvals</span>` : ""}</div>
 		<h2 id="job-title" class="job-title" tabindex="-1">${esc(j.task)}</h2>
 		${nextStep.trim() ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="Next step">${nextStep}</section>` : ""}
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd>${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}</dl>
@@ -294,6 +317,6 @@ async function systemScreen() {
 	</div>`;
 }
 
-const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen };
+const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen, settings: settingsScreen };
 
 export { browseFolders, closePicker, confirm, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder };

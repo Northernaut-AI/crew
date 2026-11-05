@@ -5,7 +5,7 @@ import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, filterLog, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, jobFolder, jobIssue, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-const uiCode = () => ["app.js", "board.js", "core.js", "screens.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "screens.js", "settings.js", "models.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -192,7 +192,7 @@ describe("panel UI helpers", () => {
 	});
 
 	test("the address is the screen: tabs and jobs round-trip, and anything else is the job list", () => {
-		for (const tab of ["jobs", "board", "logs", "improve", "system"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
+		for (const tab of ["jobs", "board", "logs", "improve", "system", "settings"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
 		assert.deepEqual(parseRoute(`#job/${ID}`), { tab: "jobs", jobId: ID });
 		assert.equal(routeFor({ tab: "logs", jobId: null }), "#logs");
 		assert.equal(routeFor({ tab: "jobs", jobId: ID }), `#job/${ID}`);
@@ -212,7 +212,7 @@ describe("panel UI files", () => {
 		assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/);
 		assert.match(html, /rel="manifest" href="\/manifest\.webmanifest"/);
 		assert.match(html, /color-scheme/);
-		for (const tab of ["jobs", "board", "logs", "improve", "system"]) assert.match(html, new RegExp(`data-tab="${tab}"`));
+		for (const tab of ["jobs", "board", "logs", "improve", "system", "settings"]) assert.match(html, new RegExp(`data-tab="${tab}"`));
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
@@ -327,7 +327,7 @@ describe("panel UI files", () => {
 	test("jobs are real links, nav icons are SVG, and the wide layout drops the phone tab bar", () => {
 		assert.match(uiCode(), /<a class="card[^"]*" href="\$\{esc\(routeFor/);
 		const html = ui("index.html");
-		assert.equal((html.match(/<svg/g) ?? []).length, 5);
+		assert.equal((html.match(/<svg/g) ?? []).length, 6);
 		assert.doesNotMatch(html, /[▤◫≡⚙]/);
 		const css = ui("app.css");
 		assert.match(css, /@media \(min-width: 960px\)[^]*--rail/);

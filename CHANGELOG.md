@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Settings: **Settings** tab in the panel and `<CREW_HOME>/settings.json`. Choose the model and reasoning of each role for all folders or for one folder. `crew run --model <role>=<model>` and New job choose them for one job. See ADR 0008.
+- Run without approval: the global setting or `crew run --auto-approve` lets a new local job pass the plan and an approving review with no person. It never merges, and its PR says no person approved it. Not for board jobs, or with no permission gate. `--no-auto-approve` turns it off for one job.
+- File issues automatically: a global setting for new local and board jobs. `crew run --file-issues` now works on a local job too, and beats a global off.
 ### Removed
 - Sphinx. Crew pushes with plain `git push` (it was `git spush`), the System tab no longer checks for the `git spush` alias, the panel no longer shows or waits for a Sphinx link, and `.sphinxconfig` and `.sphinxignore` are gone. See ADR 0007.
 ### Added

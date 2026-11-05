@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { SAFE_BRANCH } from "../actions.ts";
 import { ISSUE_REF } from "../ci.ts";
 import { redact } from "../ci-pr-body.ts";
-import { MAX_COST_CAP_USD } from "../config.ts";
+import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
 
 /** Same shape as `newJobId` in store.ts. */
@@ -15,7 +15,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "costCap", "issueNumber", "pr", "sha", "method"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method"];
 
 export interface ActionRequest {
 	action: string;
@@ -37,8 +37,12 @@ export interface ActionRequest {
 	runHooks?: boolean;
 	/** run, not with ci: pushing files no issues. */
 	noIssues?: boolean;
-	/** run with ci: pushing files what the steps reported. */
+	/** run: pushing files what the steps reported. */
 	fileIssues?: boolean;
+	/** run, not with ci: true or false beats the global setting; absent follows it. */
+	autoApprove?: boolean;
+	/** run: this job's models, by role. */
+	models?: Record<string, string>;
 	/** run with ci: the GitHub issue (owner/repo#N) to work on, in place of a task. */
 	issue?: string;
 	/** board: start a job for this one issue. */
@@ -93,6 +97,16 @@ function flag(v: unknown, name: string): boolean {
 	return v === true;
 }
 
+function modelArgs(v: unknown): string[] {
+	if (v === undefined) return [];
+	if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("models must be an object of role: model");
+	return Object.entries(v).flatMap(([role, model]) => {
+		if (!(CI_ROLES as string[]).includes(role)) throw new Error(`models: a job has no role named ${role}`);
+		if (typeof model !== "string" || !validModelName(model)) throw new Error(`models: invalid model name for ${role}`);
+		return ["--model", `${role}=${model}`];
+	});
+}
+
 function costCapArgs(v: unknown): string[] {
 	if (v === undefined) return [];
 	if (typeof v !== "number" || !(v > 0 && v <= MAX_COST_CAP_USD)) throw new Error(`costCap must be a number above 0 and at most ${MAX_COST_CAP_USD}`);
@@ -110,7 +124,7 @@ export function buildCommand(r: ActionRequest): Command {
 	if (profile === "crew-plain" && r.action === "board") throw new Error("the board reads issues that other people write, so it needs the permission gate");
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
-	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
+	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "models", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	const onPr = r.action === "merge" || r.action === "pr-ready";
 	if (onPr && profile === "crew-plain") throw new Error("a merge starts no agent, so crew-plain does not apply to it");
@@ -127,14 +141,17 @@ export function buildCommand(r: ActionRequest): Command {
 			const [ci, confirmPr, runHooks, noIssues, fileIssues] = [flag(r.ci, "ci"), flag(r.confirmPr, "confirmPr"), flag(r.runHooks, "runHooks"), flag(r.noIssues, "noIssues"), flag(r.fileIssues, "fileIssues")];
 			if (confirmPr && !ci) throw new Error("confirmPr needs ci");
 			if (runHooks && !ci) throw new Error("runHooks needs ci");
-			if (fileIssues && !ci) throw new Error("fileIssues needs ci");
+			if (noIssues && fileIssues) throw new Error("choose one of noIssues and fileIssues");
 			if (noIssues && ci) throw new Error("noIssues is for local jobs; a CI job files only with fileIssues");
+			const autoApprove = r.autoApprove === undefined ? undefined : flag(r.autoApprove, "autoApprove");
+			if (autoApprove !== undefined && ci) throw new Error("autoApprove is for local jobs; a CI job asks for a person only with confirmPr");
+			if (autoApprove && profile === "crew-plain") throw new Error("auto-approve needs the permission gate: a job with neither has nothing to stop it");
 			if (r.issue !== undefined && (!ci || r.task !== undefined)) throw new Error("issue needs ci and no task");
 			const issue = r.issue === undefined ? undefined : text(r.issue, "issue", 200);
 			if (issue !== undefined && !ISSUE_REF.test(issue)) throw new Error("issue must look like owner/repo#123");
 			const repo = repoPath(r.repo);
 			const source = issue !== undefined ? ["--issue", issue] : [text(r.task, "task", 4000)];
-			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...costCapArgs(r.costCap)], undefined, undefined);
+			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...(autoApprove === undefined ? [] : [autoApprove ? "--auto-approve" : "--no-auto-approve"]), ...modelArgs(r.models), ...costCapArgs(r.costCap)], undefined, undefined);
 		}
 		case "merge":
 		case "pr-ready": {

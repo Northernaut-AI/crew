@@ -173,6 +173,16 @@ describe("start one issue", () => {
 		assert.deepEqual(warnings, []);
 	});
 
+	test("a board job follows the global filing flag, and is never auto-approved: other people write issues", async () => {
+		const s = setup([issue(1)]);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1, { noIssues: true });
+		await settle();
+		s.gates[0]();
+		await run;
+		assert.equal(s.starts[0].opts.noIssues, true);
+		assert.equal(s.starts[0].opts.autoApprove, undefined);
+	});
+
 	test("the same issue started twice at once gets one job", async () => {
 		const s = setup([issue(1)]);
 		const runs = [startIssue(s.crew, s.store, s.github, "/repo", 1), startIssue(s.crew, s.store, s.github, "/repo", 1)];

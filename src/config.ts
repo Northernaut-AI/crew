@@ -20,6 +20,9 @@ export interface CrewConfig {
 	sandbox?: SandboxConfig;
 }
 
+/** A model per role, for the roles it names. */
+export type RoleModels = Partial<Record<Role, string>>;
+
 export interface SandboxConfig {
 	image: string;
 	/** "none" (default): no network inside the container. */
@@ -86,29 +89,29 @@ export const SAFE_ARG = /^[A-Za-z0-9._\-/:]+$/;
 export const SAFE_PATH = /^[A-Za-z0-9._\-/:\\ ~]+$/;
 
 /** `operatorModels`: models crew's operator set (CREW_MODELS), checked there; the vendor rule is for `.crew.json` and defaults. */
-export function validateConfig(cfg: CrewConfig, operatorModels = false): CrewConfig {
+export function validateConfig(cfg: CrewConfig, operatorModels = false, source = ".crew.json"): CrewConfig {
 	for (const role of Object.keys(ALLOWED_TOOLS) as Role[]) {
 		const extra = cfg.tools[role].filter((t) => !ALLOWED_TOOLS[role].includes(t));
-		if (extra.length) throw new Error(`.crew.json: ${role} may not have ${extra.join(", ")} (allowed: ${ALLOWED_TOOLS[role].join(", ")})`);
-		if (!SAFE_ARG.test(cfg.models[role])) throw new Error(`.crew.json: invalid model name for ${role}: ${cfg.models[role]}`);
+		if (extra.length) throw new Error(`${source}: ${role} may not have ${extra.join(", ")} (allowed: ${ALLOWED_TOOLS[role].join(", ")})`);
+		if (!SAFE_ARG.test(cfg.models[role])) throw new Error(`${source}: invalid model name for ${role}: ${cfg.models[role]}`);
 	}
 	if (!operatorModels && vendor(cfg.models.reviewer) === vendor(cfg.models.worker)) {
-		throw new Error(".crew.json: reviewer must use a different model vendor from worker");
+		throw new Error(`${source}: reviewer must use a different model vendor from worker`);
 	}
-	if (!SAFE_ARG.test(cfg.branchPrefix) || !cfg.branchPrefix.endsWith("/")) throw new Error(".crew.json: branchPrefix must look like 'crew/'");
-	if (!(cfg.maxReviewRounds >= 1 && cfg.maxReviewRounds <= 5)) throw new Error(".crew.json: maxReviewRounds must be 1-5");
-	if (!(cfg.costCapUsd > 0 && cfg.costCapUsd <= MAX_COST_CAP_USD)) throw new Error(`.crew.json: costCapUsd must be between 0 and ${MAX_COST_CAP_USD}`);
+	if (!SAFE_ARG.test(cfg.branchPrefix) || !cfg.branchPrefix.endsWith("/")) throw new Error(`${source}: branchPrefix must look like 'crew/'`);
+	if (!(cfg.maxReviewRounds >= 1 && cfg.maxReviewRounds <= 5)) throw new Error(`${source}: maxReviewRounds must be 1-5`);
+	if (!(cfg.costCapUsd > 0 && cfg.costCapUsd <= MAX_COST_CAP_USD)) throw new Error(`${source}: costCapUsd must be between 0 and ${MAX_COST_CAP_USD}`);
 	for (const f of cfg.worktreeCopy) {
 		// Relative paths inside the repo only: copied files must never come from or land outside it.
-		if (!SAFE_ARG.test(f) || f.startsWith("/") || /^[A-Za-z]:/.test(f) || f.split("/").includes("..")) throw new Error(`.crew.json: worktreeCopy entry not allowed: ${f}`);
+		if (!SAFE_ARG.test(f) || f.startsWith("/") || /^[A-Za-z]:/.test(f) || f.split("/").includes("..")) throw new Error(`${source}: worktreeCopy entry not allowed: ${f}`);
 	}
 	// Run without a shell (cmd.exe /c on Windows), so no metacharacters may reach it.
-	if (cfg.worktreeSetup.some((a) => !SAFE_ARG.test(a))) throw new Error(`.crew.json: worktreeSetup may only use letters, digits and . _ - / :`);
+	if (cfg.worktreeSetup.some((a) => !SAFE_ARG.test(a))) throw new Error(`${source}: worktreeSetup may only use letters, digits and . _ - / :`);
 	if (cfg.sandbox !== undefined) {
 		const { image, network } = (cfg.sandbox ?? {}) as Partial<SandboxConfig>;
 		// Never a flag: `docker run` reads the image name as an argument.
-		if (typeof image !== "string" || !SAFE_ARG.test(image) || image.startsWith("-")) throw new Error(".crew.json: sandbox.image must be an image name of letters, digits and . _ - / :");
-		if (network !== "none" && network !== "bridge") throw new Error('.crew.json: sandbox.network must be "none" or "bridge"');
+		if (typeof image !== "string" || !SAFE_ARG.test(image) || image.startsWith("-")) throw new Error(`${source}: sandbox.image must be an image name of letters, digits and . _ - / :`);
+		if (network !== "none" && network !== "bridge") throw new Error(`${source}: sandbox.network must be "none" or "bridge"`);
 	}
 	return cfg;
 }
@@ -123,18 +126,40 @@ export function repoConfig(repo: string): Partial<CrewConfig> | undefined {
  * `models` (CI only, from CREW_MODELS): the operator's models replace the repo's and the defaults, and the
  * repo may not raise maxReviewRounds above the default (each round is spent on the operator's key).
  */
-export function loadConfig(repo: string, models?: Record<Role, string>): CrewConfig {
+export function loadConfig(repo: string, models?: Record<Role, string>, layers: { global?: RoleModels; folder?: RoleModels } = {}): CrewConfig {
 	const local = repoConfig(repo);
-	if (!local && !models) return DEFAULTS;
+	const fromSettings = !!(layers.global || layers.folder);
+	if (!local && !models && !fromSettings) return DEFAULTS;
 	const cfg: CrewConfig = {
 		...DEFAULTS,
 		...local,
-		models: models ?? { ...DEFAULTS.models, ...(local?.models ?? {}) },
+		models: models ?? { ...DEFAULTS.models, ...layers.global, ...(local?.models ?? {}), ...layers.folder },
 		tools: { ...DEFAULTS.tools, ...(local?.tools ?? {}) },
 	};
 	if (cfg.sandbox && typeof cfg.sandbox === "object") cfg.sandbox = { network: "none", ...cfg.sandbox };
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
-	return validateConfig(cfg, !!models);
+	return validateConfig(cfg, !!models, fromSettings ? ".crew.json or crew settings" : ".crew.json");
+}
+
+/** One job's own models, over everything else. They stay with the job, so a later `.crew.json` cannot change them. */
+export function withJobModels(cfg: CrewConfig, models: RoleModels | undefined): CrewConfig {
+	if (!models) return cfg;
+	return validateConfig({ ...cfg, models: { ...cfg.models, ...models } }, false, "job models");
+}
+
+/** A model name crew passes to Pi. Never a flag: Pi reads the value as an argument. */
+export const validModelName = (model: string) => SAFE_ARG.test(model) && !model.startsWith("-");
+
+/** Every `--model <role>=<model>`, undefined with none. Only the roles of a job: the coach runs in `crew improve`. */
+export function parseModelArgs(args: string[]): RoleModels | undefined {
+	const out: RoleModels = {};
+	args.forEach((arg, i) => {
+		if (arg !== "--model") return;
+		const [, role, model] = /^([^=]*)=(.*)$/.exec(args[i + 1] ?? "") ?? [];
+		if (!CI_ROLES.includes(role as Role) || !validModelName(model ?? "")) throw new Error(`--model needs <role>=<model>, with a role of ${CI_ROLES.join(", ")} and a model of letters, digits and . _ - / : (got ${args[i + 1] ?? "nothing"})`);
+		out[role as Role] = model;
+	});
+	return Object.keys(out).length ? out : undefined;
 }
 
 /** Roles a CI job runs; CREW_MODELS must name exactly these (the coach only runs in `crew improve`). */

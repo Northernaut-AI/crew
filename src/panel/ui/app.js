@@ -1,7 +1,9 @@
+import { splitModel } from "/models.js";
 import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
 import { acceptSheet, issueSheet, prSheet, startIssueSheet } from "/board.js";
 import { browseFolders, closePicker, confirm, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder } from "/screens.js";
+import { JOB_ROLES, readModelRows, saveSettingsForm } from "/settings.js";
 
 let painted = null;
 
@@ -225,6 +227,13 @@ document.addEventListener("click", async (ev) => {
 		return;
 	}
 	if ("newJob" in d) return newJobSheet();
+	if (d.useModel) {
+		const { id, level } = splitModel(d.useModel);
+		$(`#${d.useField}-model`).value = id;
+		$(`#${d.useField}-level`).value = level;
+		return;
+	}
+	if ("saveSettings" in d) return (await saveSettingsForm()) && render();
 	if ("startJob" in d) {
 		const task = $("#nj-task").value.trim();
 		const repo = $("#nj-repo").value.trim();
@@ -232,10 +241,13 @@ document.addEventListener("click", async (ev) => {
 		const skip = !!$("#nj-skip")?.checked;
 		const issue = ci ? $("#nj-issue").value.trim() : "";
 		const cap = $("#nj-cap").value.trim();
+		const { models, error: modelError } = readModelRows("nj", JOB_ROLES);
 		const flags = {
 			...(issue ? { issue } : { task }),
 			...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
 			...filingFlags(ci, $("#nj-issues").checked),
+			...(ci ? {} : { autoApprove: $("#nj-auto").checked }),
+			...(models && Object.keys(models).length ? { models } : {}),
 			...(cap ? { costCap: Number(cap) } : {}),
 		};
 		const problem = (message, field) => {
@@ -245,6 +257,7 @@ document.addEventListener("click", async (ev) => {
 		};
 		if (!task && !issue) return problem("Say what crew should do.", $("#nj-task"));
 		if (!repo) return problem("Choose a folder, or give the repo's absolute path.", $("#nj-repo"));
+		if (modelError) return problem(modelError);
 		problem("");
 		t.disabled = true;
 		t.textContent = "Starting…";
@@ -295,12 +308,13 @@ document.addEventListener("change", (ev) => {
 	if (id === "f-status") state.filters.status = ev.target.value;
 	else if (id === "l-role") state.logFilters.role = ev.target.value;
 	else if (id === "pr-base") state.prBase = ev.target.value;
+	else if (id === "s-scope") state.settingsScope = ev.target.value;
 	else if (id === "b-max") return void (state.boardMax = Number(ev.target.value));
 	else if (id === "i-job") return void (state.improveJob = ev.target.value);
 	else if (id === "nj-ci") {
-		$("#nj-issues").checked = !ev.target.checked;
+		$("#nj-issues").checked = !ev.target.checked && state.jobDefaults.fileIssues;
 		return updateJobNotice();
-	} else if (["nj-skip", "nj-confirm", "nj-hooks", "nj-issues"].includes(id)) return updateJobNotice();
+	} else if (["nj-skip", "nj-confirm", "nj-hooks", "nj-issues", "nj-auto"].includes(id)) return updateJobNotice();
 	else return;
 	render();
 });
@@ -363,4 +377,4 @@ api("/api/config").then((c) => (state.config = c)).catch(() => {}).finally(() =>
 	render();
 	live();
 });
-setInterval(() => !$("#sheet-root").innerHTML && !$("#picker-root").innerHTML && state.tab !== "system" && render(), 30_000);
+setInterval(() => !$("#sheet-root").innerHTML && !$("#picker-root").innerHTML && state.tab !== "system" && state.tab !== "settings" && render(), 30_000);

@@ -8,6 +8,6 @@ The tier of the paths a PR touches sets who must approve it. The tiers are in `r
 
 - Tier 0 (`**/*.md`): any reviewer model can approve.
 - Tier 1 (`tests/**`, `src/prompts.ts`, `src/cli.ts`): one human approval.
-- Tier 2 (`src/flow.ts`, `src/actions.ts`, `src/engine.ts`, `src/config.ts`, `src/sandbox.ts`, `src/engines/**`, `package.json`, `.github/**`, `risk-map.yml`): one code owner approves, Furkan (@furkanemirsefa) or oecer (@oecer), whoever answers first. Say `Tier 2: <files>` in the commit body.
+- Tier 2 (`src/flow.ts`, `src/flow-steps.ts`, `src/actions.ts`, `src/engine.ts`, `src/config.ts`, `src/settings.ts`, `src/sandbox.ts`, `src/engines/**`, `package.json`, `.github/**`, `risk-map.yml`): one code owner approves, Furkan (@furkanemirsefa) or oecer (@oecer), whoever answers first. Say `Tier 2: <files>` in the commit body.
 
 Write an ADR first when a change adds a dependency, or changes the gate, the engine, the sandbox or the approval rules. Copy `docs/adr/template.md` to `docs/adr/NNNN-short-title.md` and fill in Context, Decision, Options considered, Consequences, Deciders, Date and Status. The PR that makes the change links the ADR.

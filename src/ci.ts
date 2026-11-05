@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { GitActions, run, SAFE_BRANCH, scrubbedEnv } from "./actions.ts";
 import { type BoardIssue, GhBoard, issueTask } from "./board.ts";
 import { redact } from "./ci-pr-body.ts";
-import { MAX_COST_CAP_USD } from "./config.ts";
+import { MAX_COST_CAP_USD, parseModelArgs, type RoleModels } from "./config.ts";
 import { killTree } from "./engine.ts";
 import type { Crew } from "./flow.ts";
 import type { Handoff, Job, TestRunner } from "./types.ts";
@@ -40,6 +40,8 @@ export interface CiArgs {
 	runHooks?: boolean;
 	/** `--file-issues`: pushing files what the steps reported. */
 	fileIssues?: boolean;
+	/** `--model`: this job's models. */
+	models?: RoleModels;
 }
 
 export const ISSUE_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
@@ -60,10 +62,12 @@ export function parseCostCap(text: string | undefined): number | undefined {
 	return cap;
 }
 
-/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]` */
+/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]` */
 export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const valueOf = (opt: string) => optionValue(args, opt);
 	if (args.includes("--no-issues")) throw new Error("--no-issues is for local jobs; a CI job files issues only with --file-issues");
+	for (const f of ["--auto-approve", "--no-auto-approve"]) if (args.includes(f)) throw new Error(`${f} is for local jobs; a CI job asks for a person only with --confirm-pr`);
+	const models = parseModelArgs(args);
 	const issue = valueOf("--issue");
 	const taskFile = valueOf("--task-file");
 	const result = valueOf("--result");
@@ -72,19 +76,19 @@ export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const task = positionalCi(args).join(" ").trim();
 	if (issue && !ISSUE_REF.test(issue)) throw new Error(`--issue must look like owner/repo#123, got ${issue}`);
 	if ([issue, taskFile, task].filter(Boolean).length !== 1) {
-		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]');
+		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]');
 	}
 	return {
 		repo: resolve(valueOf("--repo") ?? cwd), ...(issue ? { issue } : {}), ...(taskFile ? { taskFile: resolve(taskFile) } : {}), ...(task ? { task } : {}),
 		...(result ? { result: resolve(result) } : {}), ...(handoff ? { handoff: resolve(handoff) } : {}), ...(costCap !== undefined ? { costCap } : {}),
-		...(args.includes("--confirm-pr") ? { confirmPr: true } : {}), ...(args.includes("--run-hooks") ? { runHooks: true } : {}), ...(args.includes("--file-issues") ? { fileIssues: true } : {}),
+		...(args.includes("--confirm-pr") ? { confirmPr: true } : {}), ...(args.includes("--run-hooks") ? { runHooks: true } : {}), ...(args.includes("--file-issues") ? { fileIssues: true } : {}), ...(models ? { models } : {}),
 	};
 }
 
 function positionalCi(args: string[]): string[] {
 	const out: string[] = [];
 	for (let i = 0; i < args.length; i++) {
-		if (["--repo", "--issue", "--task-file", "--result", "--handoff", "--cost-cap"].includes(args[i])) i++;
+		if (["--repo", "--issue", "--task-file", "--result", "--handoff", "--cost-cap", "--model"].includes(args[i])) i++;
 		else if (!args[i].startsWith("--")) out.push(args[i]);
 	}
 	return out;
@@ -296,6 +300,7 @@ export async function ciMain(args: string[], makeCrew: () => Crew | Promise<Crew
 		const assignedByCrew = ci.issue && !ci.handoff ? await assign(ci.repo, ci.issue) : false;
 		job = await (await makeCrew()).start(task, ci.repo, {
 			...(assignedByCrew ? { assignedByCrew: true } : {}),
+			...(ci.models ? { models: ci.models } : {}),
 			ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}), ...(ci.confirmPr ? { confirmPr: true } : {}), ...(ci.runHooks ? { runHooks: true } : {}), ...(ci.fileIssues ? { fileIssues: true } : {}) },
 		});
 		result = ciResult(job);

@@ -5,20 +5,23 @@ import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard, startIssue } from "./board.ts";
 import { type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
-import { loadConfig, operatorModels } from "./config.ts";
+import { operatorModels, parseModelArgs, type RoleModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
+import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
 import { formatStats, jobStats } from "./stats.ts";
 import { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
-  crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues]   start a job (plans, then waits for your approval)
-  crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--repo <path>] [--result <file>]
+  crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--model <role>=<model>]
+                                      start a job (plans, then waits for your approval); --auto-approve: no person approves the plan or an approving review;
+                                      --model picks one role's model and reasoning for this job, and can repeat; each flag beats crew's settings
+  crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]
                                       headless: reproduce, fix, review, draft PR (--handoff: bundle + handoff.json instead, no token);
                                       --confirm-pr waits for crew approve before pushing; --run-hooks runs repo hooks on crew's commits;
                                       --file-issues files what steps reported after the push (off by default; crew issues <job> --file still can);
@@ -67,12 +70,19 @@ function summary(job: Job): string {
 }
 
 /** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
-export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; noIssues?: boolean; costCap?: number } {
-	for (const flag of ["--confirm-pr", "--run-hooks", "--file-issues"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
-	const task = positional(args, ["--repo", "--cost-cap"]).join(" ").trim();
-	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues]');
+export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; noIssues?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number } {
+	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
+	const choice = (on: string, off: string) => {
+		if (args.includes(on) && args.includes(off)) throw new Error(`choose one of ${on} and ${off}`);
+		return args.includes(on) ? true : args.includes(off) ? false : undefined;
+	};
+	const task = positional(args, ["--repo", "--cost-cap", "--model"]).join(" ").trim();
+	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--model <role>=<model>]');
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
-	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(args.includes("--no-issues") ? { noIssues: true } : {}), ...(costCap !== undefined ? { costCap } : {}) };
+	const noIssues = choice("--no-issues", "--file-issues");
+	const autoApprove = choice("--auto-approve", "--no-auto-approve");
+	const models = parseModelArgs(args);
+	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}) };
 }
 
 /** A CI job keeps its rules in whichever process approves or resumes it: no tokens for Pi, plain push, draft PR, its own base. */
@@ -84,9 +94,8 @@ export function partsFor(job: Pick<Job, "ci" | "prBase">): { actions: GitActions
 }
 
 /** Inside a caller's try: a bad CREW_MODELS becomes that caller's error. */
-function ciConfig() {
-	const models = operatorModels(process.env.CREW_MODELS);
-	return (repo: string) => loadConfig(repo, models);
+function ciConfig(home: string) {
+	return settingsConfigFor(home, operatorModels(process.env.CREW_MODELS));
 }
 
 /** `crew panel` options. The host stays on this machine unless you name another one on purpose. */
@@ -128,24 +137,27 @@ const UNFINISHED: Job["status"][] =["planning", "working", "reviewing", "pushing
 async function main(argv: string[]) {
 	const [cmd, ...rest] = argv;
 	const store = new Store();
+	const home = dirname(store.dir);
 	// The engine is built on first use, so `crew status` and friends never need CREW_ENGINE to be valid.
 	let crewOnce: Crew | undefined;
-	const getCrew = async () => (crewOnce ??= new Crew(store, await createEngine({ ci: false }), new GitActions()));
+	const getCrew = async () => (crewOnce ??= new Crew(store, await createEngine({ ci: false }), new GitActions(), settingsConfigFor(home)));
 	const crewFor = async (id: string) => {
 		const job = store.load(id);
 		const { actions, dropEnv } = partsFor(job);
-		return new Crew(store, await createEngine({ ci: !!job.ci, dropEnv }), actions, job.ci ? ciConfig() : undefined);
+		return new Crew(store, await createEngine({ ci: !!job.ci, dropEnv }), actions, job.ci ? ciConfig(home) : settingsConfigFor(home));
 	};
 	switch (cmd) {
 		case "run": {
 			if (rest.includes("--ci")) {
 				// Inside ciMain's try: a bad CREW_MODELS or CREW_ENGINE becomes a failed result, not a crash without one.
-				process.exitCode = await ciMain(rest, async () => new Crew(store, await createEngine({ ci: true, dropEnv: CI_DROP_ENV }), new CiGitActions(), ciConfig()));
+				process.exitCode = await ciMain(rest, async () => new Crew(store, await createEngine({ ci: true, dropEnv: CI_DROP_ENV }), new CiGitActions(), ciConfig(home)));
 				return;
 			}
-			const { task, repo, ...opts } = runArgs(rest);
+			const { task, repo, autoApprove, noIssues, ...opts } = runArgs(rest);
+			const chosen = resolveRunOptions(readSettings(home), { autoApprove, noIssues }, process.env.CREW_PI_NO_EXTENSIONS === "1");
 			console.log(`Planning in ${repo} ...`);
-			console.log(summary(await (await getCrew()).start(task, repo, opts)));
+			if (chosen.autoApprove) console.log("Auto-approve is on: no person approves the plan or the push. An approving review opens the PR.");
+			console.log(summary(await (await getCrew()).start(task, repo, { ...opts, ...chosen })));
 			return;
 		}
 		case "issues": {
@@ -201,7 +213,7 @@ async function main(argv: string[]) {
 			const piRepo = resolve(piIdx >= 0 ? rest[piIdx + 1] : resolve(process.env.USERPROFILE ?? process.env.HOME ?? ".", "dev", "northernaut-pi"));
 			const id = need(positional(rest, ["--pi", "--base"])[0]);
 			console.log(`Improving from job ${id} (skills in ${piRepo}); ${SAMPLES} runs per arm, cost cap $${IMPROVE_CAP_USD} ...`);
-			const run = await new Improver(store, await createEngine({ ci: false }), new GitTrialEnv()).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
+			const run = await new Improver(store, await createEngine({ ci: false }), new GitTrialEnv(), settingsConfigFor(home)).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
 			console.log(`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}${run.note ? `  (${run.note})` : ""}`);
 			run.candidates.forEach((e, i) => console.log(`  edit ${i + 1}: ${e.file}: ${e.reason}`));
 			run.checks.forEach((c) => console.log(`  check: ${c.name}  (${c.command})`));
@@ -219,13 +231,15 @@ async function main(argv: string[]) {
 			if (!(Number.isInteger(max) && max >= 1 && max <= 4)) throw new Error("--max must be 1-4");
 			const dryRun = rest.includes("--dry-run");
 			const issueNumber = boardIssueArg(rest);
+			const { noIssues } = resolveRunOptions(readSettings(home), {});
+			const jobOptions = noIssues ? { noIssues } : {};
 			if (issueNumber !== undefined) {
-				const { job, warnings } = await startIssue(await getCrew(), store, new GhBoard(), repo, issueNumber);
+				const { job, warnings } = await startIssue(await getCrew(), store, new GhBoard(), repo, issueNumber, jobOptions);
 				console.log(summary(job));
 				warnings.forEach((w) => console.log(`  warning: ${w}`));
 				return;
 			}
-			const r = await runBoard(await getCrew(), store, new GitActions(), new GhBoard(), repo, max, dryRun);
+			const r = await runBoard(await getCrew(), store, new GitActions(), new GhBoard(), repo, max, dryRun, jobOptions);
 			console.log(`${repo}: ${r.ready} ready, ${r.active.length} active, ${r.waiting} waiting (blocked or PR open); max ${max} at once`);
 			r.active.forEach((j) => console.log(`  active #${j.issue}: ${j.id} ${j.status}`));
 			if (dryRun) r.picks.forEach((i) => console.log(`  would start #${i.number} ${i.title}`));
@@ -239,7 +253,7 @@ async function main(argv: string[]) {
 			const { repo, pr, sha, method } = prArgs(rest);
 			const { realExec } = await import("./panel/health.ts");
 			// A folder that is not the repo: a repo's own config can run commands.
-			const neutral = dirname(store.dir);
+			const neutral = home;
 			if (cmd === "pr-ready") await readyPr(repo, pr, realExec, neutral);
 			else {
 				if (!sha) throw new Error("crew merge needs --sha: the commit you looked at");

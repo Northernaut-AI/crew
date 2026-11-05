@@ -120,6 +120,127 @@ function make(replies: Record<string, string[]>, cfg = DEFAULTS) {
 	return { crew: new Crew(new Store(home), engine, actions, () => cfg, undefined, new FakeDocker()), engine, actions };
 }
 
+describe("auto-approve", () => {
+	const run = async (replies: Record<string, string[]>, opts: object = { autoApprove: true }, cfg = DEFAULTS) => {
+		const m = make(replies, cfg);
+		return { ...m, job: await m.crew.start("t", "/repo", opts) };
+	};
+
+	test("off by default: the job stops at the plan", async () => {
+		const { job, actions } = await run({ planner: ["PLAN"] }, {});
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.equal(actions.pushes, 0);
+	});
+
+	test("on: plan, work, an approving review, one push and a PR, with no human", async () => {
+		const { job, actions, engine } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		assert.equal(job.status, "done");
+		assert.deepEqual(engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
+		assert.equal(actions.pushes, 1);
+		assert.equal(job.prUrl, actions.pr);
+		assert.match(actions.prBody, /approved automatically/i, "the PR's reader can see no person looked at it");
+		assert.equal(job.autoApprove, true);
+	});
+
+	test("the PR of a job a person approved does not say that", async () => {
+		const { crew, job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {});
+		await crew.approve(job.id);
+		await crew.approve(job.id);
+		assert.doesNotMatch(actions.prBody, /approved automatically/i);
+	});
+
+	test("REQUEST CHANGES still loops, and only the approving round pushes", async () => {
+		const { job, actions } = await run({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES", "Verdict: APPROVE"] });
+		assert.equal(job.status, "done");
+		assert.equal(job.round, 2);
+		assert.equal(actions.pushes, 1);
+	});
+
+	const stops: [string, string[], string][] = [
+		["NEEDS HUMAN (Tier 2) waits for a person", ["Verdict: NEEDS HUMAN"], "awaiting_push_approval"],
+		["a review with no verdict goes to a person", ["no idea"], "needs_human"],
+		["REQUEST CHANGES past the last round goes to a person", ["Verdict: REQUEST CHANGES", "Verdict: REQUEST CHANGES", "Verdict: REQUEST CHANGES"], "needs_human"],
+	];
+	for (const [name, reviewer, status] of stops) {
+		test(name, async () => {
+			const { job, actions } = await run({ planner: ["PLAN"], worker: ["a", "b", "c"], reviewer });
+			assert.equal(job.status, status);
+			assert.equal(actions.pushes, 0);
+		});
+	}
+
+	test("the cost cap still stops it", async () => {
+		const { job, actions } = await run({ planner: ["PLAN"] }, { autoApprove: true, costCap: 0.05 });
+		assert.equal(job.status, "over_budget");
+		assert.equal(actions.pushes, 0);
+	});
+
+	test("a branch that moved after the review is not pushed", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const runStep = m.engine.runStep.bind(m.engine);
+		m.engine.runStep = async (req) => {
+			const r = await runStep(req);
+			if (req.role === "reviewer") m.actions.sha = "moved-by-reviewer";
+			return r;
+		};
+		const job = await m.crew.start("t", "/repo", { autoApprove: true });
+		assert.equal(job.status, "needs_human");
+		assert.equal(m.actions.pushes, 0);
+	});
+
+	test("a repo can never turn it on: a worker can write .crew.json", async () => {
+		const { job } = await run({ planner: ["PLAN"] }, {}, { ...DEFAULTS, autoApprove: true } as typeof DEFAULTS);
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.equal(job.autoApprove, undefined);
+	});
+
+	test("a saved job keeps it across a restart", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		m.engine.crashOn = "worker";
+		const job = await m.crew.start("t", "/repo", { autoApprove: true });
+		assert.equal(job.status, "failed");
+		assert.equal((await m.crew.resume(job.id)).status, "done");
+	});
+});
+
+describe("models for one job", () => {
+	test("the job's choice reaches its steps, the others keep the config's", async () => {
+		const { crew, engine } = make({ planner: ["PLAN"] });
+		const job = await crew.start("t", "/repo", { models: { planner: "zai/glm-5.3:max" } });
+		assert.equal(engine.calls[0].model, "zai/glm-5.3:max");
+		assert.equal(job.steps[0].model, "zai/glm-5.3:max");
+		assert.deepEqual(job.models, { planner: "zai/glm-5.3:max" });
+	});
+
+	test("it holds for later steps, in a later process, over any .crew.json change", async () => {
+		const { crew, engine } = make({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const job = await crew.start("t", "/repo", { models: { worker: "zai/glm-5.3" } });
+		await crew.approve(job.id);
+		assert.equal(engine.calls.find((c) => c.role === "worker")?.model, "zai/glm-5.3");
+		assert.equal(engine.calls.find((c) => c.role === "reviewer")?.model, DEFAULTS.models.reviewer);
+	});
+
+	test("a choice no job could run with is refused before anything is saved", async () => {
+		const { crew, engine, actions } = make({});
+		await assert.rejects(crew.start("t", "/repo", { models: { reviewer: DEFAULTS.models.worker } }), /job models: reviewer must use a different model vendor/);
+		assert.equal(engine.calls.length, 0);
+		assert.equal(actions.branch, "");
+	});
+
+	test("the config is asked with the job's checkout and the folder it came from", async () => {
+		const asked: [string, string | undefined][] = [];
+		const actions = new FakeActions();
+		const engine = new FakeEngine({ planner: ["PLAN"] });
+		const crew = new Crew(new Store(home), engine, actions, (repo, base) => {
+			asked.push([repo, base]);
+			return DEFAULTS;
+		}, undefined, new FakeDocker());
+		const job = await crew.start("t", "/base", { worktree: true });
+		assert.notEqual(job.repo, "/base");
+		assert.deepEqual(asked.at(-1), [job.repo, "/base"]);
+	});
+});
+
 describe("crew flow", () => {
 	test("plan waits for approval; approve runs work+review; second approval pushes once", async () => {
 		const { crew, engine, actions } = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });

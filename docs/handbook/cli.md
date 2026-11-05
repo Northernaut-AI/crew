@@ -47,7 +47,8 @@ j202611021906ab12  awaiting_plan_approval  round 1  $0.42/5  /path/to/repo
 ## crew run
 
 ```
-crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues]
+crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues]
+               [--auto-approve | --no-auto-approve] [--model <role>=<model>]
 ```
 
 Starts a job. The command returns when the plan is ready.
@@ -56,9 +57,13 @@ Starts a job. The command returns when the plan is ready.
 | --- | --- | --- |
 | `--repo <path>` | current folder | The repository to work in. |
 | `--cost-cap <usd>` | `.crew.json`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
-| `--no-issues` | off | The push files no issues. `crew issues <job> --file` still can. |
+| `--no-issues` | settings, else off | The push files no issues. `crew issues <job> --file` still can. |
+| `--file-issues` | settings, else on | The push files what the steps reported. Beats a global off. |
+| `--auto-approve` | settings, else off | No person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |
+| `--no-auto-approve` | | Beats a global on, for this job. |
+| `--model <role>=<model>` | settings, then `.crew.json` | The model and reasoning of one role for this job, such as `worker=anthropic/claude-sonnet-5-5:high`. Roles: `planner`, `reproducer`, `worker`, `reviewer`. Can repeat. |
 
-All words that are not flags become the task. `--confirm-pr`, `--run-hooks` and `--file-issues` need `--ci`: without it, they are an error.
+All words that are not flags become the task. `--confirm-pr` and `--run-hooks` need `--ci`: without it, they are an error.
 
 The checkout must be clean. If it is not clean, crew sets the job to `cancelled`, prints the error and exits 1.
 
@@ -67,6 +72,7 @@ The checkout must be clean. If it is not clean, crew sets the job to `cancelled`
 ```
 crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>")
               [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues]
+              [--model <role>=<model>]
               [--repo <path>] [--result <file>]
 ```
 
@@ -83,6 +89,7 @@ Runs a job to its end with no human, unless you add `--confirm-pr`. You must giv
 | `--confirm-pr` | Every check runs, then the job waits for `crew approve` before it pushes and opens the draft PR. |
 | `--run-hooks` | Crew's commits run the repo's hooks. See [Who commits](ci-mode.md#who-commits). |
 | `--file-issues` | The push files what the steps reported. It is off by default, because this is model text that can come from an outside report. It files nothing on the `--handoff` path. |
+| `--model <role>=<model>` | The model and reasoning of one role for this job. Can repeat. `CREW_MODELS` does not replace it. |
 | `--repo <path>` | The repository. The default is the current folder. |
 | `--result <file>` | Writes the [result JSON](ci-mode.md#result-file) here. Crew writes it even after a usage error. |
 
@@ -314,7 +321,9 @@ Full guide: [Control panel](panel.md).
 | `--confirm-pr` | `run --ci` |
 | `--run-hooks` | `run --ci` |
 | `--no-issues` | `run` |
-| `--file-issues` | `run --ci` |
+| `--file-issues` | `run`, `run --ci` |
+| `--auto-approve`, `--no-auto-approve` | `run` |
+| `--model <role>=<model>` | `run`, `run --ci` |
 | `--file` | `issues` |
 | `--json` | `stats` |
 | `--base <branch>` | `approve` |
