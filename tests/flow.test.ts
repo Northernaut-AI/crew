@@ -807,9 +807,16 @@ describe("crew flow", () => {
 		assert.equal(still.status, "over_budget", "no new cap, no more spending");
 		assert.equal(still.resumeFrom, "working", "it still knows where to continue");
 		assert.equal(engine.calls.length, calls);
+		const seen: (string | undefined)[] = [];
+		const runStep = engine.runStep.bind(engine);
+		engine.runStep = async (req) => {
+			seen.push(new Store(home).load(stopped.id).note);
+			return runStep(req);
+		};
 		const job = await crew.resume(stopped.id, 10);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.equal(job.costCap, 10);
+		assert.deepEqual(seen.slice(0, 1), [undefined], "the old stop reason is gone while the job runs (#74)");
 		assert.equal(job.resumeFrom, undefined);
 	});
 

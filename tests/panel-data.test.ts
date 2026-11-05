@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -115,6 +115,9 @@ describe("panel data", () => {
 		const r = runningSteps(h, new Date("2026-11-02T10:01:30Z"));
 		assert.equal(r.length, 1);
 		assert.equal(r[0].elapsedMs, 90_000);
+		// A failed job keeps its step at running, for a resume: nothing runs it (#37).
+		put(h, job("j202611021000bbbb", { status: "failed", steps: [step("planner", 1, { status: "running", startedAt: "2026-11-02T10:00:00Z" })] }));
+		assert.deepEqual(runningSteps(h, new Date("2026-11-02T10:01:30Z")).map((s) => s.jobId), ["j202611021000aaaa"]);
 	});
 
 	test("improve runs, board lock and worktrees are read", () => {
@@ -180,6 +183,22 @@ describe("panel folder browser", () => {
 		assert.equal(listFolders(join(root, "hub"), root).root, root);
 		assert.equal(listFolders(join(root, "hub"), root).kind, "github");
 		assert.equal(listFolders(join(root, "plain"), root).kind, "none");
+	});
+
+	test("a FIFO or a huge file as .git/config is never read, so the panel cannot hang on it (#78)", { skip: process.platform === "win32" }, () => {
+		const root = tree();
+		mkdirSync(join(root, "fifo", ".git"), { recursive: true });
+		execFileSync("mkfifo", [join(root, "fifo", ".git", "config")]);
+		mkdirSync(join(root, "big", ".git"), { recursive: true });
+		writeFileSync(join(root, "big", ".git", "config"), `[remote "origin"]\n\turl = https://github.com/o/r\n${"#".repeat(70_000)}`);
+		const k = kinds(root);
+		assert.equal(k.fifo, "git");
+		assert.equal(k.big, "github", "a big config is read up to 64 KB");
+	});
+
+	test("refuses a network path before anything touches it (#78)", () => {
+		const root = tree();
+		for (const p of ["//host/share", "/??/UNC/host/share"]) assert.throws(() => listFolders(p, root), /not a network path/, p);
 	});
 
 	test("refuses a path outside the root, a relative path and ..", () => {
