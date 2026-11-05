@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 ### Fixed
+- `crew improve` commits what each trial worker leaves, as the job flow does, so a trial is no longer "not scored" when the permission gate blocks `git commit` (no answer from Jev) (#72).
+- When a worker round leaves nothing to commit and the permission gate blocked its commands, the job note says so and names the first ones, instead of only "worker made no new commits" (#68).
 - A step that fails, times out or is stopped by a reject now adds what it spent so far (Pi's reported cost of each finished message) to the step and the job, so the cost cap sees it. Before, only a step that finished well counted (#54).
 - One crew process at a time runs a job: `<CREW_HOME>/jobs/<id>.lock` names it, and the panel and the CLI both take it. `crew reject` asks the process that runs the job to stop it first: that process stops the step of that job only (a board pass runs several), so it stops spending and its next save can no longer undo the reject. Crew never signals another process: the lock counts only while its holder keeps it fresh, and a stop request is a file the holder checks. A second `crew resume` or `approve` of a running job is refused. The panel shows a job a terminal runs as running, not **Stuck?**, and offers Reject instead of Resume. `crew delete` refuses a job another process runs (#44, #55, #75).
 - `crew delete` and the panel's Delete refuse a job that still holds a board issue: deleting a done job freed its issue while its PR was open, so the next board pass started a second job and PR. Reject it first. Delete now removes the job's worktree, and `crew delete` refuses an id that is not a job id, such as `../x` (#79).
