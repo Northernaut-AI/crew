@@ -196,6 +196,12 @@ describe("auto-approve", () => {
 		});
 	}
 
+	test("a CI job stores no skip, even when asked for one (#77)", async () => {
+		const m = make({ planner: ["PLAN"] });
+		const job = await m.crew.start("t", "/repo", { ci: {}, autoApprove: true, skipPlanApproval: true, skipPushApproval: true });
+		assert.deepEqual([job.skipPlanApproval, job.skipPushApproval, job.autoApprove], [undefined, undefined, undefined]);
+	});
+
 	test("an own skip beats the autoApprove shorthand", async () => {
 		const { job } = await run({ planner: ["PLAN"] }, { autoApprove: true, skipPlanApproval: false });
 		assert.equal(job.status, "awaiting_plan_approval");

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { SAFE_BRANCH } from "../actions.ts";
 import { ISSUE_REF } from "../ci.ts";
 import { redact } from "../ci-pr-body.ts";
+import { FULL_SHA } from "../pr.ts";
 import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
 
@@ -171,7 +172,7 @@ export function buildCommand(r: ActionRequest): Command {
 			if (typeof r.pr !== "number" || !Number.isInteger(r.pr) || r.pr < 1) throw new Error("pr must be a whole number above 0");
 			const base = [r.action, "--repo", repo, "--pr", String(r.pr)];
 			if (r.action !== "merge") return cmd(base);
-			if (typeof r.sha !== "string" || !/^[0-9a-f]{7,64}$/.test(r.sha)) throw new Error("sha must be a commit id");
+			if (typeof r.sha !== "string" || !FULL_SHA.test(r.sha)) throw new Error("sha must be a full commit id");
 			if (r.method !== undefined && !["squash", "merge", "rebase"].includes(r.method)) throw new Error("method must be squash, merge or rebase");
 			return cmd([...base, "--sha", r.sha, ...(r.method ? ["--method", r.method] : [])]);
 		}

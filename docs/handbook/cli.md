@@ -30,7 +30,7 @@ Each command prints `crew: <message>` to stderr and exits 1 on an error that it 
 
 Only `crew run --ci` and `crew publish` have more [exit codes](#ci-exit-codes).
 
-> `crew approve` and `crew resume` exit 0 even when the job ends as `failed`, because the failure is a saved status and not a thrown error (issue #2). Read the printed status.
+`crew run`, `crew approve` and `crew resume` also exit 1 when a job ends as `failed`. A plain `crew resume` exits 1 if any job it continued failed. A job that stops to wait for a person (`awaiting_*`, `needs_human`, `over_budget`) exits 0.
 
 ## What a job summary looks like
 
@@ -72,7 +72,7 @@ Starts a job. The command returns when the plan is ready.
 | `--no-run-tests` | | Beats a global on, for this job. |
 | `--model <role>=<model>` | settings, then `.crew.json` | The model and reasoning of one role for this job, such as `worker=anthropic/claude-sonnet-5-5:high`. Roles: `planner`, `reproducer`, `worker`, `reviewer`. Can repeat. |
 
-All words that are not flags become the task. `--confirm-pr` and `--run-hooks` need `--ci`: without it, they are an error.
+All words that are not flags become the task. `--confirm-pr` and `--run-hooks` need `--ci`: without it, they are an error. Any other unknown flag is an error too, so a typo such as `--no-auto-aprove` cannot leave a skip on.
 
 The checkout must be clean. If it is not clean, crew sets the job to `cancelled`, prints the error and exits 1.
 
@@ -200,7 +200,7 @@ Continues from the last saved point.
 
 | Flag | Meaning |
 | --- | --- |
-| `<job>` | The job. With no job, crew resumes all jobs in `planning`, `working`, `reviewing`, `pushing` or `failed`. |
+| `<job>` | The job. With no job, crew resumes all jobs in `planning`, `reproducing`, `working`, `reviewing`, `pushing` or `failed`. |
 | `--cost-cap <usd>` | A higher cap for an over-budget job. It needs a job id. |
 
 `--cost-cap` is refused unless all of these are true:
@@ -271,7 +271,7 @@ Before it merges, crew asks GitHub again. It refuses if the PR moved past `--sha
 |---|---|
 | `--repo <path>` | The checkout. Required. Crew reads only its origin URL. |
 | `--pr <n>` | The PR number. Required. |
-| `--sha <commit>` | The commit you looked at. Required. |
+| `--sha <commit>` | The full id (40 hex characters) of the commit you looked at. Required. A short id is refused. |
 | `--method <m>` | `squash`, `merge` or `rebase`. |
 
 ## crew pr-ready

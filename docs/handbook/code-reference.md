@@ -59,7 +59,7 @@ scripts/setup.sh    hooks and tests
 | --- | --- |
 | `main` | Reads the command and calls the matching code. |
 | `summary` | Formats a job for the terminal. |
-| `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag is an error. |
+| `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag or an unknown flag is an error. |
 | `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
 | `deleteJob` | `crew delete`: removes the job's worktree, then the job file. |
 | `refusedInStep` | Refuses the commands that act for a person (`run`, `approve`, `reject`, `resume`, `delete`, `publish`, `merge`, `pr-ready`, `board`, `fix-pr`, `improve`, `panel`, `issues --file`) when `CREW_ROLE` is set, so a step cannot run them. |
@@ -71,6 +71,7 @@ scripts/setup.sh    hooks and tests
 | `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
 | `positional` | Returns the arguments that are not flags or flag values. |
 | `need` | Throws if the job id is missing. |
+| `exitCodeFor` | 1 when one of the jobs ended `failed`, so `run`, `approve` and `resume` exit 1. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
 
 ## src/flow.ts
@@ -691,6 +692,7 @@ Pull request rules for the Board and for `crew merge`. Every `gh` call names the
 | `originRepo` | The repo of a checkout. Reads only its origin URL. |
 | `ciState`, `CiState`, `Check`, `RollupEntry` | Check runs and commit statuses as passing, failing, running or none. A link that is not https is dropped. |
 | `PrView`, `PR_FIELDS`, `RepoInfo`, `REPO_FIELDS` | What crew asks `gh` for. |
+| `FULL_SHA` | A full commit id. `crew merge` and the panel's merge action refuse a short one, which GitHub would always see as moved. |
 | `MergeMethod`, `mergeMethods` | The methods the repo allows: squash, then merge, then rebase. |
 | `mergeBlockers` | Why a PR cannot merge now. Every check must pass, not only required ones. A state crew does not know blocks. |
 | `mergeArgs` | The `gh pr merge` arguments: never `--admin` or `--auto`, always `--match-head-commit`. |

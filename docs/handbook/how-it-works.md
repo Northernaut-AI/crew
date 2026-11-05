@@ -161,7 +161,7 @@ Crew saves the job file before and after each step. If the process dies, the job
 - Durability is for each step, not for each tool call. Pi does not run again a tool call that was running at the crash.
 - An error sets the job to `failed` and saves `resumeFrom`. Resume returns to that status.
 - The step stays `running` in the job file after an error. The panel Logs tab therefore can show such a step under "Running now".
-- `crew resume` with no job id continues every job in `planning`, `working`, `reviewing`, `pushing` or `failed`, one after the other. It skips `reproducing` (issue #20).
+- `crew resume` with no job id continues every job in `planning`, `reproducing`, `working`, `reviewing`, `pushing` or `failed`, one after the other.
 
 ## Time limits
 

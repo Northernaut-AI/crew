@@ -160,7 +160,7 @@ describe("crew run --ci: arguments, outcome, result", () => {
 		assert.equal(a.task, "Fix it");
 		assert.deepEqual(a.models, { worker: "a/b:high" });
 		assert.throws(() => parseCiArgs(["--ci", "x", "--model", "boss=a/b"], "/cwd"), /--model/);
-		for (const f of ["--auto-approve", "--no-auto-approve"]) assert.throws(() => parseCiArgs(["--ci", "x", f], "/cwd"), /for local jobs/);
+		for (const f of ["--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval"]) assert.throws(() => parseCiArgs(["--ci", "x", f], "/cwd"), /for local jobs/);
 	});
 
 	test("parseCiArgs: --issue or a task, --repo and --result resolved; bad input refused", () => {
