@@ -7,8 +7,7 @@ import type { Actions, Job } from "./types.ts";
 
 /**
  * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
- * pipes, not the terminal: Sphinx then prints a browser link instead of a terminal prompt
- * (Git Bash cannot pass typing through to Ubuntu).
+ * pipes, not the terminal, so nothing can wait for typing.
  */
 export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv): Promise<string> {
 	// A repo's core.fsmonitor is a command; -c also reaches nested repos' git processes (GIT_CONFIG_PARAMETERS).
@@ -83,7 +82,7 @@ export function insideRoot(root: string, rel: string, mayNotExist = false): stri
 	return real;
 }
 
-/** Real git and GitHub actions. Pushing goes through `git spush`, so the Sphinx check runs. */
+/** Real git and GitHub actions. */
 export class GitActions implements Actions {
 	async prepareBranch(repo: string, branch: string): Promise<void> {
 		const dirty = await run("git", ["status", "--porcelain"], repo);
@@ -188,9 +187,8 @@ export class GitActions implements Actions {
 
 	async push(repo: string, branch: string, sha: string): Promise<void> {
 		if (!/^[0-9a-f]{40}$/.test(sha) || !SAFE_BRANCH.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
-		// The exact reviewed commit, not whatever the branch points at by the time Sphinx is answered.
-		// Shown live: Sphinx prints the questionnaire link here. Open it in a browser to answer.
-		await run("git", ["spush", "origin", `${sha}:refs/heads/${branch}`], repo, true);
+		// The exact reviewed commit, not whatever the branch points at by the time of the push. Output is shown live.
+		await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], repo, true);
 	}
 
 	async findPr(repo: string, branch: string): Promise<string | undefined> {

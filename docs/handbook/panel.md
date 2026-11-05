@@ -48,7 +48,7 @@ Without the link, the page asks you to paste the token. The token is in `~/.crew
 3. Open the printed link on the phone.
 4. Use "Add to Home Screen".
 
-> **Warning.** The panel speaks plain HTTP. `--host` takes a Tailscale address with no other flag, because Tailscale encrypts the traffic. Any other address needs `--insecure-http`, because the token then travels as clear text. Crew refuses `0.0.0.0` and `::`. Anyone with the token can approve jobs, start pushes and read the Sphinx link.
+> **Warning.** The panel speaks plain HTTP. `--host` takes a Tailscale address with no other flag, because Tailscale encrypts the traffic. Any other address needs `--insecure-http`, because the token then travels as clear text. Crew refuses `0.0.0.0` and `::`. Anyone with the token can approve jobs and start pushes.
 
 ## Screen layout
 
@@ -182,8 +182,7 @@ A job in `awaiting_push_approval` shows the branches on origin, `main` first.
 
 1. Choose the branch that the PR goes into.
 2. Tap **Accept and create PR**, and confirm.
-3. Wait for the output. Sphinx prints a link.
-4. Tap the link and answer the question. The panel does not answer it for you.
+3. Wait for the output. Crew then opens the PR.
 
 The push output stays available from the job page while the push runs. The same command is on screen, to copy for a terminal.
 
@@ -191,7 +190,7 @@ If the branch list cannot be read or is empty, the button stays and uses `main`,
 
 > A job branch always starts from `main`. A PR into another branch can also show commits that crew did not review, or conflicts. The confirm sheet warns you.
 
-A CI job that waits at **Ask me before the PR** shows the same button. It pushes with plain `git push` and opens a draft PR, and Sphinx does not ask. Its branch started from the job's own base, so the warning names that branch.
+A CI job that waits at **Ask me before the PR** shows the same button. It pushes with plain `git push` and opens a draft PR. Its branch started from the job's own base, so the warning names that branch.
 
 ### Discovered issues
 
@@ -223,7 +222,7 @@ If crew refuses the start, the dialog stays open, shows the reason and keeps wha
 
 | Option | Default | Off | On |
 | --- | --- | --- | --- |
-| **Run in CI mode** | off | Crew stops for your approval after the plan and before the push. The push goes through Sphinx. | `crew run --ci`: plain `git push` (**Sphinx does not ask**) and a draft PR. Your checkout changes branch, and it must have no uncommitted changes. |
+| **Run in CI mode** | off | Crew stops for your approval after the plan and before the push. | `crew run --ci`: plain `git push` and a draft PR. Your checkout changes branch, and it must have no uncommitted changes. |
 | **File issues automatically** | on, off in CI mode | Crew only lists them. You file them with **File issues**. A local job gets `--no-issues`. | After the push, crew files what its steps found. A CI job gets `--file-issues`. |
 | **Skip permissions (no gate)** | off | Agents run on your Pi setup. | Only with `--allow-plain`. Agents run on plain `pi` with its extensions off. Nothing checks their commands, and they have no MCP tools. A repo with a sandbox refuses it. |
 
@@ -262,7 +261,7 @@ Tap an issue to read it. Tap a PR to see each check, with a link to its log.
 - Every check passed, not only the required ones.
 - You have permission to merge.
 
-The sheet asks for the merge method, from those the repo allows, and warns you about a PR with no checks and a PR from a fork. Crew asks GitHub again before it merges, and merges only the commit you saw. It never overrides branch protection. Sphinx does not ask about a merge, because a merge is not a push.
+The sheet asks for the merge method, from those the repo allows, and warns you about a PR with no checks and a PR from a fork. Crew asks GitHub again before it merges, and merges only the commit you saw. It never overrides branch protection.
 
 A folder with no GitHub origin shows a message. So does `gh` when it is not logged in. To read a page, crew reads only the folder's origin URL, and runs `gh` from another folder, because a repo's own config can run commands.
 
@@ -292,7 +291,6 @@ The tab is read-only. It shows names and yes or no, never a secret value. Result
 | Provider logins | `auth.json` in Pi's folder has a name | fail |
 | MCP servers | `mcp.json` names a server with `arc` | warn |
 | GitHub CLI | `gh auth status` works | fail |
-| Sphinx (`git spush`) | The alias is set | fail |
 | Jev key | `TYPESAFE_API_KEY` is set, or a matching login exists | warn |
 | `CREW_*` variables | Always ok. Shows the names only. | |
 | Board lock | Free, or held for at most 1 hour | warn |

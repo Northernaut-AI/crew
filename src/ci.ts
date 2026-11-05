@@ -233,7 +233,7 @@ async function ciBase(repo: string): Promise<string> {
 	return (await run("git", ["branch", "--show-current"], repo)) || (await run("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repo)).replace(/^origin\//, "");
 }
 
-/** Git and GitHub in CI: branch from the checked-out commit, plain `git push` (never spush), draft PRs to the checkout's branch. */
+/** Git and GitHub in CI: branch from the checked-out commit, plain `git push`, draft PRs to the checkout's branch. */
 export class CiGitActions extends GitActions {
 	base = "";
 

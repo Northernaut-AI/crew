@@ -51,14 +51,14 @@ export const canRaiseCap = (job) => job.status === "over_budget" && !job.ci && !
 /** Next-step sentence; for the push step also the same action as a terminal command, for when the panel cannot be used. */
 export function nextHint(job, base) {
 	if (job.status === "awaiting_push_approval") {
-		const text = job.ci ? "Every check passed. Check the review, choose a branch, then accept: crew pushes with plain git push and opens a draft PR. Sphinx does not ask." : "Check the review, choose a branch, then accept. Sphinx asks a question: its link appears in the output.";
+		const text = job.ci ? "Every check passed. Check the review, choose a branch, then accept: crew pushes with plain git push and opens a draft PR." : "Check the review, choose a branch, then accept: crew pushes the branch and opens a PR.";
 		return { text, command: `crew approve ${job.id}${base ? ` --base ${base}` : ""}` };
 	}
 	if (stalled(job)) {
 		if (!job.steps?.length) return { text: "Crew stopped before the first step, so this job never started. The run output in Logs says why. Reject it, fix the cause and start a new job." };
-		return { text: `No panel run is working on this job. If a terminal is running it, wait${job.status === "pushing" ? ": the Sphinx link is in that terminal" : ""}. If not, resume it or reject it.` };
+		return { text: `No panel run is working on this job. If a terminal is running it, wait. If not, resume it or reject it.` };
 	}
-	if (job.status === "pushing") return { text: job.ci ? "Pushing." : "Pushing. Sphinx may be waiting for your answer: open the output and tap its link." };
+	if (job.status === "pushing") return { text: "Pushing." };
 	if (job.status === "proposal") return { text: "Tier 2: crew did not push anything. Read the proposal below. A person makes this change by hand, so there is nothing to approve here." };
 	const a = nextAction(job.status);
 	if (a === "approve") return { text: job.status === "needs_human" ? "Fix it by hand, then approve to review again, or reject." : "Read the plan, then approve or reject." };
@@ -97,12 +97,12 @@ export function confirmCopy(action, job, base = "main") {
 	}
 	if (action === "accept" && job.ci) {
 		const warning = job.prBase && base !== job.prBase ? ` This job started from ${job.prBase}, so the PR into ${base} can also show commits crew never reviewed, or conflicts.` : "";
-		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} with plain git push and opens a draft PR into ${base}. Sphinx does not ask.${warning}`, confirm: "Push and open PR", danger: false };
+		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} with plain git push and opens a draft PR into ${base}.${warning}`, confirm: "Push and open PR", danger: false };
 	}
 	if (action === "accept") {
 		// Job branches always start from main, so only a PR into main shows exactly what was reviewed.
 		const warning = base === "main" ? "" : ` This job started from main, so the PR into ${base} can also show commits crew never reviewed, or conflicts.`;
-		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} and opens a PR into ${base}. Sphinx asks its question first: tap its link in the output.${warning}`, confirm: "Push and open PR", danger: false };
+		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} and opens a PR into ${base}.${warning}`, confirm: "Push and open PR", danger: false };
 	}
 	if (action === "reject") return { title: "Reject this job?", body: `${job.id} will be cancelled. This cannot be undone.`, confirm: "Reject", danger: true };
 	if (action === "approve") return { title: "Approve this job?", body: job.status === "awaiting_plan_approval" ? "The worker starts on the plan now." : "The reviewer will look at your changes again.", confirm: "Approve", danger: false };
@@ -119,8 +119,8 @@ export function filingFlags(ci, on) {
 /** Warning text under the New job form. Red (danger) when a box removes a safety step. */
 export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssues, fileIssues }) {
 	const parts = [];
-	if (ci && confirmPr) parts.push("CI mode runs every step and check, then asks you before it pushes with plain git push (Sphinx does not ask) and opens a draft PR. Your checkout must have no uncommitted changes.");
-	else if (ci) parts.push("CI mode runs the whole job with no approvals: it pushes the branch with plain git push (Sphinx does not ask) and opens a draft PR. Your checkout must have no uncommitted changes.");
+	if (ci && confirmPr) parts.push("CI mode runs every step and check, then asks you before it pushes with plain git push and opens a draft PR. Your checkout must have no uncommitted changes.");
+	else if (ci) parts.push("CI mode runs the whole job with no approvals: it pushes the branch with plain git push and opens a draft PR. Your checkout must have no uncommitted changes.");
 	if (ci && runHooks) parts.push("Repo hooks run on crew's commits, outside the permission gate, and a step can edit a hook. Token variables are removed, but your keyring login still works on this machine.");
 	if (skipPermissions) parts.push("Skip permissions: agents run with no permission gate (plain Pi).");
 	const filing = noIssues ? " Crew files no issues on push: use File issues on the job page." : fileIssues ? " After the push, crew files what its steps found, with your login. This is model text." : "";
@@ -342,7 +342,7 @@ export function markdownToHtml(md, chapter = CHAPTERS[0].slug) {
 	return html.join("\n");
 }
 
-/** Run output as safe HTML with http(s) links tappable: the push output carries the Sphinx link. */
+/** Run output as safe HTML with http(s) links tappable. */
 export function linkify(text) {
 	// split() with a capture group: odd parts are the links. A link never ends in sentence punctuation.
 	return String(text ?? "").split(/(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/).map((part, i) => (i % 2 ? `<a href="${esc(part)}" target="_blank" rel="noopener noreferrer">${esc(part)}</a>` : esc(part))).join("");

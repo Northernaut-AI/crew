@@ -51,9 +51,9 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | `Base branch ... not found on origin` | `--base` names a missing branch. | Choose another branch. The job still waits. |
 | `... is this job's own branch; the PR needs another branch to go into` | `--base` is the job branch. | Choose another branch. |
 | `--base only applies when approving the push` | The job is not at push approval. | Remove `--base`. |
-| `git spush ... -> <code>: ...` | The alias is missing, or Sphinx refused. | Check `git config --get alias.spush`, then `crew resume <job>`. |
+| `git push ... -> <code>: ...` | Git refused the push. | Read the message after the code (a repo hook or the credentials, for example), fix the cause, then `crew resume <job>`. |
 | `remote ... is ..., expected the reviewed ...` | Origin has another commit. | Check the branch on origin. |
-| The job stays in `pushing` | Sphinx waits for your answer. | Open the link in the run output or in the terminal. |
+| The job stays in `pushing` | The push is slow, or nothing runs it. | Open the run output. If the job shows **Stuck?**, tap Resume. |
 
 ## Budget
 
@@ -123,7 +123,6 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | A job shows **Stuck?** | See [Stuck jobs](panel.md#stuck-jobs). |
 | A New job option does nothing, or `costCap is only allowed for resume` | The panel runs older server code. Restart `crew panel`. See [After you update crew](panel.md#after-you-update-crew). |
 | "Running now" shows a step of a failed job | The step stays `running` in the job file after an error. Ignore it, or resume the job. |
-| The System tab shows `fail` for Sphinx | Set the `git spush` alias. See issue #13. |
 
 ## Tests
 

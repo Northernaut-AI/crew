@@ -71,4 +71,11 @@ describe("git actions", () => {
 			process.env.PATH = path;
 		}
 	});
+
+	test("push: sends exactly the given commit with plain git push", async () => {
+		const { dir, sha } = repo();
+		await new GitActions().push(dir, "crew/j1", sha);
+		assert.equal(await new GitActions().remoteSha(dir, "crew/j1"), sha);
+		await assert.rejects(new GitActions().push(dir, "crew/j1", "HEAD"), /refusing/);
+	});
 });

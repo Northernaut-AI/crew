@@ -48,8 +48,8 @@ function newJobSheet() {
 		</div>
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-ci" aria-describedby="nj-ci-help"><label for="nj-ci">Run in CI mode (crew run --ci)</label></div>
 		<div id="nj-ci-help" class="flag-help">
-			<p class="when-off"><b>Off:</b> Crew stops for your approval after the plan and before the push. The push goes through Sphinx.</p>
-			<p class="when-on"><b>On:</b> Crew plans, adds a failing test, makes the fix and gets a review. Then it pushes with plain git push (Sphinx does not ask) and opens a draft PR. It asks you first only if the box below is on.</p>
+			<p class="when-off"><b>Off:</b> Crew stops for your approval after the plan and before the push.</p>
+			<p class="when-on"><b>On:</b> Crew plans, adds a failing test, makes the fix and gets a review. Then it pushes with plain git push and opens a draft PR. It asks you first only if the box below is on.</p>
 			<p>Crew does not push if the plan or change touches Tier 2 (risky) files, or if the tests do not fail before the fix and pass after it. The repo needs a test command. Crew switches branch in your checkout, so the checkout must have no uncommitted changes.</p>
 		</div></div>
 		<div id="nj-ci-opts" class="indent" hidden>

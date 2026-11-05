@@ -37,7 +37,6 @@
 | **Round** | One worker run and one review. |
 | **Scenario** | A CI test case that a person repeats in staging. |
 | **Session** | A saved Pi conversation. Each step has one. |
-| **Sphinx** | The check on interactive pushes. It asks a question through a link. Crew calls it with `git spush`. |
 | **Slot** | The right of a board job to run. See [Slots](board.md#slots). |
 | **Step** | One run of one role, as one Pi process. |
 | **Stuck** | The panel's word for a running status with no live panel run. |

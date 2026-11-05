@@ -26,7 +26,7 @@ weeks. `.github/workflows/upstream-watch.yml` checks every morning whether a new
 
 The workflow never changes a pin. To adopt, on the PC: bump the pins listed at the bottom of the issue
 (crew, northernaut-pi, fix-runner), run each repo's tests with real Pi (`CREW_E2E_PI=pi.cmd`,
-`NPI_E2E_PI=pi.cmd`, `CREW_E2E_REQUIRED=1`), push through Sphinx and open the PRs with `Closes #<issue>`.
+`NPI_E2E_PI=pi.cmd`, `CREW_E2E_REQUIRED=1`), push and open the PRs with `Closes #<issue>`.
 
 ## Limits
 

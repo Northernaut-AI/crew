@@ -107,7 +107,7 @@ describe("CI job waiting for a person", () => {
 		const c = confirmCopy("accept", job, "develop");
 		assert.match(c.body, /plain git push/);
 		assert.match(c.body, /draft PR into develop/);
-		assert.match(c.body, /Sphinx does not ask/);
+		assert.doesNotMatch(c.body, /Sphinx/);
 		assert.doesNotMatch(c.body, /started from/);
 		const hint = nextHint(job, "develop");
 		assert.doesNotMatch(hint.text, /Sphinx asks/);

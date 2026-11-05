@@ -503,7 +503,7 @@ describe("engine and config guards (review round 1)", () => {
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "done");
 		assert.match(actions.prBody, /^Closes #3$/m);
-		assert.deepEqual(actions.pushedFrom, ["/repo"], "pushed from the main checkout (Sphinx in WSL cannot read a worktree's Windows gitdir)");
+		assert.deepEqual(actions.pushedFrom, ["/repo"], "pushed from the main checkout");
 	});
 	test("worktree setup failure cancels the job (never falls back to your checkout)", async () => {
 		const { crew, engine, actions } = make({ planner: ["PLAN"] });

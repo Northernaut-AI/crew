@@ -6,12 +6,11 @@
 
 ```
   Layer 1  Human approval       plan, push (not in CI mode)
-  Layer 2  Sphinx               a question on each interactive push
-  Layer 3  Permission gate      inside each step (northernaut-pi)
-  Layer 4  Tool allowlist       --tools, --no-mcp, Arc by exact name
-  Layer 5  Exact-commit push    only the reviewed commit
-  Layer 6  Second-vendor review the reviewer is not the worker's vendor
-  Layer 7  Cost cap             see the budget chapter
+  Layer 2  Permission gate      inside each step (northernaut-pi)
+  Layer 3  Tool allowlist       --tools, --no-mcp, Arc by exact name
+  Layer 4  Exact-commit push    only the reviewed commit
+  Layer 5  Second-vendor review the reviewer is not the worker's vendor
+  Layer 6  Cost cap             see the budget chapter
 ```
 
 | Guard | What it does | Where |
@@ -43,7 +42,7 @@
 | Secrets on screen | Run output goes through `redact`. The System tab shows names and yes or no only. |
 | Path traversal | Static files must stay in the UI folder. Handbook chapters must match one name shape in one folder. |
 
-**What the token allows.** The token holder can start a push and can see the Sphinx link. In CI mode, the token alone is enough to push, because Sphinx does not ask. With `--allow-plain`, the agents can also run with no gate. Crew accepts that flag only if the panel listens on this machine, but an ssh tunnel or `tailscale serve` can still reach it with the token. With the gate off or hooks on, agents and hooks can use your full GitHub login. Keep the token private. See `docs/adr/0004-control-panel.md`.
+**What the token allows.** The token holder can start a push. In CI mode, the token alone is enough to push. With `--allow-plain`, the agents can also run with no gate. Crew accepts that flag only if the panel listens on this machine, but an ssh tunnel or `tailscale serve` can still reach it with the token. With the gate off or hooks on, agents and hooks can use your full GitHub login. Keep the token private. See `docs/adr/0004-control-panel.md`.
 
 **What a step can do with the token.** A step can run `bash` on the computer, so it can read `~/.crew/panel/token` and call the panel, also to approve its own job. Do not run a job on text that you do not trust while the panel runs. On Windows, mode 0600 has no effect on the token file.
 
@@ -100,6 +99,6 @@ Report security problems privately to the repo admins. See `SECURITY.md`.
 
 ## Merging from the panel
 
-Anyone with the panel token can merge a PR that can merge. Crew never uses `gh pr merge --admin` or `--auto`, so branch protection still applies. It merges only the commit the human saw, and asks GitHub again first. Sphinx does not ask about a merge, because a merge is not a push.
+Anyone with the panel token can merge a PR that can merge. Crew never uses `gh pr merge --admin` or `--auto`, so branch protection still applies. It merges only the commit the human saw, and asks GitHub again first.
 
 Reading the Board runs nothing from the repo. Crew reads only its origin URL, and runs `gh` from another folder. The folder picker lists folder names inside your home, and never file names. It does not follow a link that leaves your home. Issue and PR text is untrusted, so the page shows it as plain text and uses only `https` links from it.

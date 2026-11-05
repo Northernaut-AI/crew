@@ -137,7 +137,7 @@ async function followRun(id) {
 			}
 			if (ended) break;
 		} catch (e) {
-			// The phone pauses this page while you answer Sphinx in another app: keep trying, unless the token is bad.
+			// The phone pauses this page while another app is in front: keep trying, unless the token is bad.
 			if (e.auth) break;
 		}
 		await new Promise((r) => setTimeout(r, 1500));

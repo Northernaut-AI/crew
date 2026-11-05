@@ -108,7 +108,7 @@ export function report(updates, tests, changelogs) {
 	const verdict = !pass
 		? "**crew's install or tests fail on the new versions.** Our pins stay where they are; nothing breaks until we choose to move. The failing tests are in the workflow run."
 		: found
-			? "**crew's tests pass on the new versions**, and the entries below touch our code. Decide which we want; adopting means bumping the pins in crew, northernaut-pi and fix-runner (list below), testing on the PC and pushing through Sphinx."
+			? "**crew's tests pass on the new versions**, and the entries below touch our code. Decide which we want; adopting means bumping the pins in crew, northernaut-pi and fix-runner (list below), testing on the PC and pushing."
 			: "**crew's tests pass and nothing in the CHANGELOG touches our code.** Closed: no need to adopt now; the next adoption picks this version up.";
 	const body = [
 		verdict,

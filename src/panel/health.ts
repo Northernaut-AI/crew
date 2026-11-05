@@ -98,12 +98,6 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	else out.push({ id: "mcp", name: "MCP servers", status: "ok", detail: servers.join(", ") });
 
 	await tool("gh", "GitHub CLI", "gh", ["auth", "status"], "Run `gh auth login`.");
-	const spush = await exec("git", ["config", "--get", "alias.spush"]);
-	out.push(
-		spush.code === 0 && spush.out.trim()
-			? { id: "spush", name: "Sphinx (git spush)", status: "ok", detail: "alias set" }
-			: { id: "spush", name: "Sphinx (git spush)", status: "fail", detail: "alias missing", hint: "Set up the `git spush` alias (Sphinx) before approving a push." },
-	);
 
 	const jev = !!env.TYPESAFE_API_KEY || !!providers?.some((p) => /typesafe|jev/i.test(p));
 	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? "set" : "missing", hint: jev ? undefined : "Set TYPESAFE_API_KEY for the permission gate classifier." });

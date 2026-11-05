@@ -31,7 +31,7 @@ describe("panel UI helpers", () => {
 		const job = { id: ID, status: "awaiting_push_approval" };
 		assert.equal(nextHint(job).command, `crew approve ${ID}`);
 		assert.equal(nextHint(job, "develop").command, `crew approve ${ID} --base develop`);
-		assert.match(nextHint(job).text, /Sphinx/);
+		assert.doesNotMatch(nextHint(job).text, /Sphinx/);
 		assert.deepEqual(actionsFor(job), ["accept", "reject"]);
 		assert.equal(actionLabel("accept"), "Accept and create PR");
 		assert.equal(actionLabel("reject"), "Reject");
@@ -45,7 +45,7 @@ describe("panel UI helpers", () => {
 		const toMain = confirmCopy("accept", j, "main");
 		assert.match(toMain.body, /crew\/x/);
 		assert.match(toMain.body, /into main/);
-		assert.match(toMain.body, /Sphinx/);
+		assert.doesNotMatch(toMain.body, /Sphinx/);
 		assert.doesNotMatch(toMain.body, /never reviewed/);
 		assert.equal(toMain.danger, false);
 		const toOther = confirmCopy("accept", j, "develop");
@@ -53,10 +53,15 @@ describe("panel UI helpers", () => {
 		assert.match(toOther.body, /never reviewed/);
 	});
 
-	test("a push under way points to its output, where the Sphinx link is", () => {
-		assert.match(nextHint({ id: ID, status: "pushing", liveRun: "r1" }).text, /Sphinx/);
-		assert.doesNotMatch(nextHint({ id: ID, status: "pushing", liveRun: "r1", ci: {} }).text, /Sphinx/, "CI pushes with plain git push");
+	test("a push under way says so, and no check waits for an answer", () => {
+		assert.match(nextHint({ id: ID, status: "pushing", liveRun: "r1" }).text, /^Pushing\.$/);
+		assert.equal(nextHint({ id: ID, status: "pushing", liveRun: "r1", ci: {} }).text, "Pushing.");
 		assert.match(nextHint({ id: ID, status: "working", liveRun: "r1" }).text, /Running/);
+	});
+
+	test("the panel never mentions Sphinx", () => {
+		assert.doesNotMatch(uiCode(), /sphinx/i);
+		assert.doesNotMatch(ui("render.js"), /sphinx/i);
 	});
 
 	test("a running status with no live run is stuck: the hint asks for Resume and the button is there", () => {
@@ -71,7 +76,7 @@ describe("panel UI helpers", () => {
 			assert.deepEqual(actionsFor(live), [], "a live run is not interrupted");
 			assert.doesNotMatch(nextHint(live).text, /resume/i, "no button here, so the hint must not ask for one");
 		}
-		assert.match(nextHint({ id: ID, status: "pushing", steps }).text, /terminal/, "a push started in a terminal has its Sphinx link there");
+		assert.match(nextHint({ id: ID, status: "pushing", steps }).text, /terminal/, "a push started in a terminal is still running there");
 		for (const status of ["awaiting_plan_approval", "needs_human", "failed", "done"]) assert.equal(stalled({ id: ID, status, steps }), false);
 	});
 
@@ -103,8 +108,8 @@ describe("panel UI helpers", () => {
 
 	test("linkify: http(s) links become tappable, everything else stays escaped text", () => {
 		assert.equal(
-			linkify("open https://sphinx.example/q/abc?x=1&y=2."),
-			`open <a href="https://sphinx.example/q/abc?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">https://sphinx.example/q/abc?x=1&amp;y=2</a>.`,
+			linkify("open https://example.test/q/abc?x=1&y=2."),
+			`open <a href="https://example.test/q/abc?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">https://example.test/q/abc?x=1&amp;y=2</a>.`,
 		);
 		assert.equal(linkify(`<img src=x onerror=alert(1)>`), "&lt;img src=x onerror=alert(1)&gt;");
 		for (const unsafe of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x"]) assert.doesNotMatch(linkify(unsafe), /<a /);
@@ -277,7 +282,7 @@ describe("panel UI files", () => {
 		};
 		const ci = help("nj-ci");
 		assert.match(ci, /after the plan and before the push/);
-		assert.match(ci, /Sphinx does not ask/);
+		assert.doesNotMatch(ci, /Sphinx/);
 		assert.match(ci, /draft PR/);
 		assert.match(ci, /Tier 2/);
 		assert.match(ci, /uncommitted/);

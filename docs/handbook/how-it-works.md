@@ -88,7 +88,7 @@ The flow for CI jobs is different. See [CI mode](ci-mode.md#flow). A CI job reac
 | `working` | The worker is running, or was cut off. | Wait, or `crew resume`. | Yes |
 | `reviewing` | The reviewer is running, or was cut off. | Wait, or `crew resume`. | Yes |
 | `awaiting_push_approval` | The review is complete. | Read it, then `crew approve` or `crew reject`. | Yes |
-| `pushing` | Crew is pushing. Sphinx may wait for your answer. | Open the Sphinx link. | Yes |
+| `pushing` | Crew is pushing. | Wait, or `crew resume`. | Yes |
 | `done` | The PR is open. | Merge it on GitHub, or with **Accept** on the panel's Board. | No |
 | `needs_human` | Crew cannot continue alone. The note says why. | Fix it by hand on the job branch, then `crew approve`. Or `crew reject`. | Yes |
 | `proposal` | CI only. Tier 2 work: crew wrote a proposal and pushed no code. | A person makes the change. | No |
@@ -164,7 +164,7 @@ Only a human `crew approve` from `awaiting_push_approval` starts a push.
   origin already has this commit? -- yes --> skip the push
         | no
         v
-  git spush origin <sha>:refs/heads/<branch>      (Sphinx asks here)
+  git push origin <sha>:refs/heads/<branch>
         |
         v
   check: origin now has the reviewed commit
@@ -177,8 +177,7 @@ Only a human `crew approve` from `awaiting_push_approval` starts a push.
 ```
 
 - A resume skips what already happened.
-- Worktree jobs push from the main checkout, because Sphinx in WSL cannot follow a worktree's Windows path.
-- Sphinx prints a browser link, because crew runs it through pipes and not through a terminal.
+- Worktree jobs push from the main checkout.
 - The PR title is `crew: ` plus the first 60 characters of the task.
 - The PR body has the job id, `Closes #<issue>` for board jobs, the rounds, the verdict, the cost and the plan.
 - If the branch already has an open PR, crew uses it and ignores a new `--base` (issue #6).
