@@ -41,7 +41,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
 const NEXT: Partial<Record<Job["status"], string>> = {
 	awaiting_plan_approval: "read the plan (crew log <job> planner), then: crew approve <job>",
-	awaiting_push_approval: "check the review (crew log <job> reviewer), then: crew approve <job>  (Sphinx will ask you a question)",
+	awaiting_push_approval: "check the review (crew log <job> reviewer), then: crew approve <job>",
 	needs_human: "read crew log <job>; fix it by hand on the job branch, then crew approve <job> (reviews again), or crew reject <job>",
 	failed: "see the note; fix the cause, then crew resume <job>",
 	over_budget: "continue with a higher cap: crew resume <job> --cost-cap <usd> (not for CI jobs), or crew reject <job>",
@@ -49,7 +49,7 @@ const NEXT: Partial<Record<Job["status"], string>> = {
 	ready: "hand-off written: crew publish --handoff <dir> --repo <path> pushes it and opens the draft PR",
 };
 
-const CI_PUSH_NEXT = "check the review (crew log <job> reviewer), then: crew approve <job>  (plain git push and a draft PR; Sphinx does not ask)";
+const CI_PUSH_NEXT = "check the review (crew log <job> reviewer), then: crew approve <job>  (plain git push and a draft PR)";
 
 function summary(job: Job): string {
 	const next = job.ci && job.status === "awaiting_push_approval" ? CI_PUSH_NEXT : NEXT[job.status];
@@ -202,7 +202,7 @@ async function main(argv: string[]) {
 			run.rejected.forEach((r) => console.log(`  rejected: ${r.why}`));
 			run.arms.forEach((a) => console.log(`  ${a.label}: ${a.why}${a.edit !== undefined && run.winners.includes(a.edit) ? "  <- wins" : ""}`));
 			run.replay.forEach((r) => console.log(`  replay ${r.jobId} edit ${r.edit + 1}: baseline ${r.baseline ?? "-"}, with edit ${r.withEdit ?? "-"}${r.worse ? " (worse: dropped)" : ""}`));
-			if (run.branch) console.log(`  next: review the commit on ${run.branch} in ${piRepo}, then from that folder: git spush -u origin ${run.branch} && gh pr create --fill`);
+			if (run.branch) console.log(`  next: review the commit on ${run.branch} in ${piRepo}, then from that folder: git push -u origin ${run.branch} && gh pr create --fill`);
 			return;
 		}
 		case "board": {

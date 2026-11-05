@@ -40,7 +40,7 @@ function prSheet(p) {
 
 function acceptSheet(p, methods) {
 	sheet(`<h2 id="sheet-title">Merge #${p.number}?</h2><p>${esc(p.title)}</p>
-		<p>This merges <span class="mono">${esc(p.head)}</span> into <b>${esc(p.base)}</b> and deletes the branch. Sphinx does not ask about a merge. Crew merges only this commit: <span class="mono">${esc(p.sha.slice(0, 7))}</span>.</p>
+		<p>This merges <span class="mono">${esc(p.head)}</span> into <b>${esc(p.base)}</b> and deletes the branch. Crew merges only this commit: <span class="mono">${esc(p.sha.slice(0, 7))}</span>.</p>
 		<p class="meta">By ${esc(p.author)}</p>
 		${p.ci.state === "none" ? `<p class="bad-text">No checks ran on this PR, so nothing has checked this code.</p>` : ""}
 		${p.fork ? `<p class="bad-text">This PR comes from a fork: someone outside this repo wrote it.</p>` : ""}

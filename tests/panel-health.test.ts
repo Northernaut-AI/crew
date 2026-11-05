@@ -24,14 +24,13 @@ describe("panel health", () => {
 		const exec = fakeExec({
 			"northernaut-pi --version": { code: 0, out: "1.2.3" },
 			"gh auth status": { code: 0, out: "Logged in to github.com" },
-			"git config --get alias.spush": { code: 0, out: "!sphinx push" },
 		});
 		const r = await checkHealth({ home, piDir, exec, env: { CREW_PI: "northernaut-pi", TYPESAFE_API_KEY: "SECRET-JEV", HOME: "/h" } });
 		assert.equal(byId(r, "pi").status, "ok");
 		assert.match(byId(r, "pi").detail, /1\.2\.3/);
 		assert.equal(byId(r, "gate").status, "ok");
 		assert.equal(byId(r, "gh").status, "ok");
-		assert.equal(byId(r, "spush").status, "ok");
+		assert.equal(r.find((c) => c.id === "spush"), undefined, "crew no longer checks for a Sphinx alias");
 		assert.equal(byId(r, "jev").status, "ok");
 		assert.match(byId(r, "providers").detail, /anthropic/);
 		assert.match(byId(r, "providers").detail, /openai/);
@@ -44,7 +43,7 @@ describe("panel health", () => {
 	test("missing things are reported with a fix hint", async () => {
 		const { home, piDir } = fixture();
 		const r = await checkHealth({ home, piDir, exec: fakeExec({}), env: {} });
-		for (const id of ["pi", "gate", "gh", "spush"]) {
+		for (const id of ["pi", "gate", "gh"]) {
 			assert.equal(byId(r, id).status, "fail", id);
 			assert.ok(byId(r, id).hint, `${id} hint`);
 		}
