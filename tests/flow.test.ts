@@ -168,6 +168,18 @@ describe("auto-approve", () => {
 		assert.match(actions.prBody, /Push approved automatically/);
 	});
 
+	for (const [kind, opts] of [["board", { issue: 7 }], ["fix", { worktree: true, fixBranch: "feature/x" }]] as const) {
+		test(`a ${kind} job never skips, even one saved with the skips (#90)`, async () => {
+			const { crew, job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { ...opts, autoApprove: true, skipPlanApproval: true, skipPushApproval: true });
+			assert.equal(job.status, "awaiting_plan_approval");
+			const after = await crew.approve(job.id);
+			assert.equal(after.status, "awaiting_push_approval");
+			assert.equal(actions.pushes, 0);
+			assert.equal((await crew.approve(job.id)).status, "done");
+			assert.doesNotMatch(actions.prBody, /approved automatically/i);
+		});
+	}
+
 	test("an own skip beats the autoApprove shorthand", async () => {
 		const { job } = await run({ planner: ["PLAN"] }, { autoApprove: true, skipPlanApproval: false });
 		assert.equal(job.status, "awaiting_plan_approval");

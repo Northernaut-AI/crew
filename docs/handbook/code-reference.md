@@ -108,7 +108,7 @@ Helpers of the dispatcher.
 | `afterHuman` | Where a job goes on from `needs_human`: the reviewer if the code changed, else the worker. |
 | `testOnce` | Runs the test command once for a commit. |
 | `ciChecks` | The CI checks after an approving review. |
-| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. |
+| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. |
