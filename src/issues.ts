@@ -63,14 +63,26 @@ export const withoutFindings = (text: string): string => text.replace(BLOCK, "")
 
 const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** Saves what a step reported, one finding per title across the job. */
+const places = (where: string) => where.split(",").flatMap((w) => {
+	const m = /^(.*):(\d+)(?:-(\d+))?$/.exec(w.trim());
+	return m ? [{ file: m[1], from: Number(m[2]), to: Number(m[3] ?? m[2]) }] : [];
+});
+
+// ponytail: two different bugs on one line count as one, and the first report wins. Within one job only: across jobs, findIssue compares titles.
+const samePlace = (a: string, b: string) => places(a).some((p) => places(b).some((q) => p.file === q.file && p.from <= q.to && q.from <= p.to));
+
+/** Saves what a step reported, one finding per title or per file and line across the job. Reviewers word one problem many ways. */
 export function addFindings(job: Job, text: string): void {
 	const { findings, problems } = parseFindings(text);
 	if (problems.length) job.findingProblems = [...(job.findingProblems ?? []), ...problems];
-	for (const f of findings) {
-		job.findings ??= [];
-		if (!job.findings.some((o) => sameTitle(o.title, f.title))) job.findings.push(f);
-	}
+	if (findings.length) job.findings = uniqueFindings([...(job.findings ?? []), ...findings]);
+}
+
+/** The first report of each problem. Also for a job saved before crew compared file and line, which may hold repeats. */
+export function uniqueFindings(all: Finding[]): Finding[] {
+	const kept: Finding[] = [];
+	for (const f of all) if (!kept.some((o) => sameTitle(o.title, f.title) || samePlace(o.where, f.where))) kept.push(f);
+	return kept;
 }
 
 export const pendingFindings = (job: Job): Finding[] => (job.findings ?? []).filter((f) => !f.issueUrl);
@@ -115,6 +127,12 @@ export async function fileFindings(actions: Pick<Actions, "findIssue" | "createI
 	if (!left.length) return undefined;
 	const failed = left.find((f) => f.error);
 	return `${NOT_FILED} ${left.length} issue(s)${failed ? `, first error: ${failed.error}` : ""}. Retry: crew issues ${job.id} --file`;
+}
+
+/** The stop reason, then what is still not filed. An older filing note goes: this one replaces it. */
+export function withFilingNote(note: string | undefined, filing: string | undefined): string | undefined {
+	const reason = note?.split(NOT_FILED)[0].replace(/; $/, "");
+	return [reason, filing].filter(Boolean).join("; ") || undefined;
 }
 
 const number = (f: Finding) => {

@@ -68,6 +68,9 @@ class FakeActions implements Actions {
 		return { branch: this.branch, sha: this.sha };
 	}
 	dirty = false;
+	async uncommitted() {
+		return this.dirty ? ["a.ts"] : [];
+	}
 	crewCommits: string[] = [];
 	async commitAll(_repo: string, message: string) {
 		if (!this.dirty) return false;
@@ -185,7 +188,7 @@ describe("auto-approve", () => {
 	});
 
 	test("REQUEST CHANGES still loops, and only the approving round pushes", async () => {
-		const { job, actions } = await run({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES", "Verdict: APPROVE"] });
+		const { job, actions } = await run({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
 		assert.equal(job.status, "done");
 		assert.equal(job.round, 2);
 		assert.equal(actions.pushes, 1);
@@ -194,7 +197,7 @@ describe("auto-approve", () => {
 	const stops: [string, string[], string][] = [
 		["NEEDS HUMAN (Tier 2) waits for a person", ["Verdict: NEEDS HUMAN"], "awaiting_push_approval"],
 		["a review with no verdict goes to a person", ["no idea"], "needs_human"],
-		["REQUEST CHANGES past the last round goes to a person", ["Verdict: REQUEST CHANGES", "Verdict: REQUEST CHANGES", "Verdict: REQUEST CHANGES"], "needs_human"],
+		["REQUEST CHANGES past the last round goes to a person", ["Verdict: REQUEST CHANGES\n- [must] x", "Verdict: REQUEST CHANGES\n- [must] x", "Verdict: REQUEST CHANGES\n- [must] x"], "needs_human"],
 	];
 	for (const [name, reviewer, status] of stops) {
 		test(name, async () => {
@@ -354,9 +357,9 @@ describe("crew flow", () => {
 		assert.match(engine.calls.filter((c) => c.role === "worker")[1].prompt, /fix x/);
 	});
 
-	test("needs_human approval re-reviews; it never pushes directly (review round 1)", async () => {
-		const no = "Verdict: REQUEST CHANGES";
-		const { crew, actions } = make({ planner: ["P"], worker: ["w", "w", "w"], reviewer: [no, no, no, "Verdict: APPROVE"] });
+	test("needs_human approval goes through a fresh review; it never pushes directly (review round 1)", async () => {
+		const no = "Verdict: REQUEST CHANGES\n- [must] fix x";
+		const { crew, actions } = make({ planner: ["P"], worker: ["w", "w", "w", "w"], reviewer: [no, no, no, "Verdict: APPROVE"] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 		job = await crew.approve(job.id);
@@ -448,9 +451,9 @@ describe("crew flow", () => {
 		assert.deepEqual(idle.actions.crewCommits, []);
 	});
 
-	test("an engine whose agents cannot commit (DurableEngine): crew commits each worker round; the worker is told not to commit", async () => {
+	test("an agent that cannot commit: crew commits each worker round; the worker is told not to commit", async () => {
 		const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
-		Object.assign(m.engine, { crewCommits: true, commits: false, leavesChanges: true });
+		Object.assign(m.engine, { commits: false, leavesChanges: true });
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		assert.deepEqual(m.actions.crewCommits, ["fix: worker round 1 (crew)"]);
@@ -459,15 +462,13 @@ describe("crew flow", () => {
 		assert.doesNotMatch(w.prompt, /Commit your changes there/);
 	});
 
-	test("no sandbox, no CI: the worker commits itself; crew never commits", async () => {
+	test("no sandbox, no CI: a worker that committed leaves crew nothing to commit", async () => {
 		const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
-		m.actions.dirty = true; // even with changes left over, crew does not commit them for an interactive job
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.deepEqual(m.actions.crewCommits, []);
 		const w = m.engine.calls.find((c) => c.role === "worker")!;
-		assert.match(w.prompt, /Commit your changes there with clear messages/);
-		assert.doesNotMatch(w.prompt, /Do NOT run git add/);
+		assert.match(w.prompt, /Do NOT run git add or git commit/, "crew commits leftovers, so the worker is told so");
 	});
 
 	test("a commit added after the review is never pushed; it goes back for review (review round 2)", async () => {

@@ -37,10 +37,13 @@ The `note` line says why the job stopped. The `next` line says what to do.
 
 | Note | Cause | Fix |
 | --- | --- | --- |
-| `worker made no new commits in round <n>` | The worker did not commit. | Commit by hand on the job branch, then `crew approve <job>`. Or reject. |
+| `worker made no new commits in round <n>` | The worker changed nothing. | `crew approve <job>` runs the worker again. Or fix by hand and approve, or reject. |
 | `worker left branch ...` | The worker changed the branch. | Return to the job branch, then `crew approve <job>`. |
 | `reviewer gave no verdict` | No `Verdict:` line. | `crew log <job> reviewer`, then `crew approve <job>` to review again. |
-| `still REQUEST CHANGES after <n> rounds` | The rounds ran out. | Fix by hand, then `crew approve <job>`. Or reject. |
+| `still REQUEST CHANGES after <n> rounds` | The reviews ran out. | `crew approve <job>` sends the last review to the worker. Or fix by hand and approve, so the reviewer reads your change. Or reject. |
+| `` `<test command>` still fails after 2 fix rounds `` | The worker did not fix the tests. | `crew approve <job>` gives the worker another go. Or fix by hand and approve. Or reject. |
+| `uncommitted changes after the review: ...` | A step left files in the tree, for example test output. | Commit or remove them, then `crew approve <job>`. A local job without a sandbox commits what is left, and the reviewer reads it. |
+| `the reviewer asked for changes but listed no [must] item` | Not an error. Crew counted the review as APPROVE. | Read the review, then accept or reject. |
 | `reviewer: needs human (Tier 2)` | The reviewer found Tier 2 work. | Read the review. You can still accept the push. |
 
 ## Push

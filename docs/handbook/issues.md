@@ -57,7 +57,7 @@ Crew refuses an item that breaks a rule. A block with bad JSON, or with no array
 
 | When | Filed? |
 | --- | --- |
-| After a push, normal job | Yes, unless the job has `--no-issues`, or the global **File issues automatically** setting is off and the job has no `--file-issues`. |
+| When a normal job stops, once a worker step ran | Yes, unless the job has `--no-issues`, or the global **File issues automatically** setting is off and the job has no `--file-issues`. |
 | After a push, board job | Yes, unless the global setting is off. |
 | After a push, CI job | Only with `--file-issues`. This is model text that can come from an outside report, and it goes to the repo with the operator's token. |
 | CI hand-off job | Only on request. It has no token. In the hosted hand-off flow nobody asks, so its findings are never filed. |

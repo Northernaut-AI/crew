@@ -30,7 +30,7 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `skipPlanApproval` | `false` | New local jobs pass the plan with no person. See [Run without approval](#run-without-approval). |
 | `skipPushApproval` | `false` | New local jobs push and open a PR on an approving review with no person. See [Run without approval](#run-without-approval). |
 | `autoApprove` | none | Both skips at once. An old settings file has it. The panel replaces it with the two skips when you save. |
-| `fileIssues` | `true` | New local and board jobs file what their steps reported after the push. CI jobs ignore it: they need `--file-issues`. |
+| `fileIssues` | `true` | New local and board jobs file what their steps reported when they stop, once a worker step ran. CI jobs ignore it: they need `--file-issues`. |
 | `models` | none | The model of each role, for all folders. |
 | `repos.<folder>.models` | none | The model of each role, for one folder. The key is the absolute path of the main checkout. |
 
@@ -82,7 +82,7 @@ An optional file in the root of the project. All keys are optional. Crew merges 
 | --- | --- | --- |
 | `models` | see [Roles](how-it-works.md#roles) | Merged for each role. Letters, digits and `. _ - / :` only. |
 | `tools` | see below | Replaced for each role. Can only narrow the allowed list. |
-| `maxReviewRounds` | 3 | From 1 to 5. |
+| `maxReviewRounds` | 3 | From 1 to 5. Counts finished reviews. |
 | `costCapUsd` | 5 | Above 0, at most 50. Used for new jobs only. |
 | `branchPrefix` | `crew/` | Must end with `/`. CI hand-off needs `crew/`. |
 | `worktreeCopy` | `[]` | `crew board` only. Relative paths inside the repo. Files must be git-ignored and untracked. Symlinks are refused. |

@@ -1,6 +1,14 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+- A local job no longer loops on reviews of the same code. If the code did not change since the last review, `crew approve` on `needs_human` sends that review to the worker. A change you made goes to the reviewer. Uncommitted edits are committed first.
+- A local worker that the permission gate stops from committing no longer ends the job: crew commits what each round leaves. An approving review over uncommitted changes stops the job, so a push can never leave the reviewed work behind (#71).
+- `maxReviewRounds` counts finished reviews. Approvals and test fixes do not use it up.
+### Changed
+- Crew runs a local job's test command itself: before the first worker step, and on each new commit before a review. A failure this job caused goes back to the worker, at most 2 times, before any paid review. Not in a sandbox job.
+- Every reviewer gets the plan, the last review, the diff since then, and the rules for what may block. Only a `[must]` item can request changes; with none, crew counts the review as APPROVE. Other points go to `crew-issues`.
+- A local job files what its steps reported at each stop once a worker step ran, not only after a push. A job that never pushes still leaves its findings. One finding per file and line across a job, not only per title.
 ### Added
 - Settings: **Settings** tab in the panel and `<CREW_HOME>/settings.json`. Choose the model and reasoning of each role for all folders or for one folder. `crew run --model <role>=<model>` and New job choose them for one job. See ADR 0008.
 - Run without approval: the global setting or `crew run --auto-approve` lets a new local job pass the plan and an approving review with no person. It never merges, and its PR says no person approved it. Not for board jobs, or with no permission gate. `--no-auto-approve` turns it off for one job.

@@ -37,7 +37,7 @@ export async function settingsScreen() {
 		<div class="group">
 			<div class="setting"><div class="grow"><label for="s-issues">File issues automatically</label>
 				<p class="when-off" id="s-issues-off">Crew lists what its steps found on the job page. You file them.</p>
-				<p class="when-on" id="s-issues-on">After the push, crew files what its steps found, with your login.</p></div>
+				<p class="when-on" id="s-issues-on">When a job stops, once its plan passed, crew files what its steps found, with your login.</p></div>
 				<input type="checkbox" role="switch" id="s-issues" class="switch" aria-describedby="s-issues-off s-issues-on" ${settings.fileIssues === false ? "" : "checked"}></div>
 		</div>
 		<details class="more"><summary>What still stops a job</summary><ul>

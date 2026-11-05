@@ -1,7 +1,8 @@
-import { ciPlan, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
+import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
+import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import { MAX_COST_CAP_USD } from "./config.ts";
 import { withoutFindings } from "./issues.ts";
-import type { Actions, CiState, Job, Role } from "./types.ts";
+import type { Actions, CiState, Job, Role, TestRunner } from "./types.ts";
 
 /** Helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal, the checks on what a human chooses. */
 
@@ -9,6 +10,80 @@ import type { Actions, CiState, Job, Role } from "./types.ts";
 export function lastOutput(job: Job, role: Role, round?: number): string | undefined {
 	const output = job.steps.filter((s) => s.role === role && s.status === "done" && (round === undefined || s.round === round)).at(-1)?.output;
 	return output === undefined ? undefined : withoutFindings(output);
+}
+
+/** Reviews that finished. The round number also counts test fixes and approvals, so it is no measure of reviews. */
+export const reviewCount = (job: Job) => job.steps.filter((s) => s.role === "reviewer" && s.status === "done").length;
+
+/** Crew runs a local job's tests itself. Not in a sandbox: that would run the worker's code on the host, outside the container. */
+export const testsLocally = (job: Job) => !job.ci && !job.sandboxCfg && !!job.testCommand;
+
+/** The tests fail, and they passed before this job started: this job caused it. */
+export const testsFail = (job: Job) => !!job.tested && job.tested.exitCode !== 0 && job.testsBefore === 0;
+
+const RUNNING: Job["status"][] = ["planning", "reproducing", "working", "reviewing", "pushing"];
+
+/** Another process may be saving a job with this status. */
+export const isRunning = (job: Job) => RUNNING.includes(job.status);
+
+/**
+ * A local job files at every stop once a person or the settings passed its plan: a job that never finishes still leaves its findings.
+ * A CI job's text comes from an outside report, so it files only after its push, and only with `ci.fileIssues`.
+ */
+export function filesOnStop(job: Job): boolean {
+	if (job.ci) return job.status === "done" && !!job.ci.fileIssues;
+	return !job.noIssues && !isRunning(job) && job.steps.some((s) => s.role === "worker");
+}
+
+/**
+ * Where a job goes on from needs_human. New code: the reviewer reads it. No new code: a review would only read the same
+ * code again, so the worker gets what is blocking it. A review with no verdict has nothing to hand over, so it runs again.
+ */
+export async function afterHuman(actions: Actions, job: Job): Promise<"working" | "reviewing"> {
+	// Uncommitted edits would be reviewed but never pushed. A sandbox job's tree stays as it is: a person checks it, then commits (see nestedGitDirs).
+	const before = await actions.head(job.repo);
+	if (!job.ci && !job.sandboxCfg && before.branch === job.branch) {
+		if (!actions.commitAll) throw new Error("these actions cannot commit");
+		await actions.commitAll(job.repo, "fix: changes made by hand (crew)");
+	}
+	const { sha } = await actions.head(job.repo);
+	const worker = job.steps.findLast((s) => s.role === "worker");
+	const rejected = job.reviewedSha === sha && job.verdict === "REQUEST CHANGES";
+	const failing = job.tested?.sha === sha && testsFail(job);
+	const nothingDone = worker?.headBefore === sha && !worker.headAfter;
+	return rejected || failing || nothingDone ? "working" : "reviewing";
+}
+
+/** Runs the test command on this commit, once: a resume or a second review of the same commit reuses the result. */
+export async function testOnce(job: Job, sha: string, runTests: TestRunner, save: () => void): Promise<void> {
+	if (job.tested?.sha === sha) return;
+	const { exitCode, output } = await runTests(job.repo, job.testCommand!);
+	job.tested = { sha, exitCode, ...(exitCode !== 0 && output ? { output: redact(output) } : {}) };
+	save();
+}
+
+/**
+ * CI checks after an approving review, all measured by crew on the reviewed commit: no Tier 2 file changed,
+ * nothing left uncommitted, the reproduction test untouched by the fix, and the test command passes.
+ * Returns why the job stops, with the proposal if it becomes one.
+ */
+export async function ciChecks(actions: Actions, job: Job, ci: CiState, sha: string, runTests: TestRunner, save: () => void): Promise<{ note: string; proposal?: string } | undefined> {
+	ci.changed = await actions.changedFiles(job.repo, ci.baseSha!, sha);
+	const tier2 = tier2Hits(ci.changed, ci.tier2Globs);
+	if (tier2.length) return { proposal: ciProposal(job, tier2), note: `change touches Tier 2: ${tier2.join(", ")}` };
+	const loose = await actions.uncommitted(job.repo);
+	if (loose.length) return { note: `uncommitted changes after the fix: ${loose.join(", ")}` };
+	if (!actions.diff) throw new Error("these actions cannot diff");
+	const reproFiles = await actions.changedFiles(job.repo, ci.baseSha!, ci.reproSha!);
+	const touched = reproTestEdits(await actions.diff(job.repo, ci.reproSha!, sha, reproFiles));
+	if (touched.length) return { note: `the fix changed the reproduction test: ${touched.join(", ")}` };
+	const testFiles = ci.changed.filter((f) => TEST_FILE.test(f) || reproFiles.includes(f));
+	const scenarios = scenarioProblems(await actions.diff(job.repo, ci.baseSha!, sha, testFiles), ci.scenarios ?? []);
+	if (scenarios.length) return { note: `scenario tests: ${scenarios.join("; ")}` };
+	ci.tests.after = { exitCode: (await runTests(job.repo, ci.testCommand!)).exitCode };
+	save();
+	if (ci.tests.after.exitCode !== 0) return { note: `\`${ci.testCommand}\` still fails after the fix (exit ${ci.tests.after.exitCode})` };
+	return undefined;
 }
 
 /** A human's higher cap for an over-budget job; it continues where it stopped. Checked before any change: a refused cap leaves the job as it was. */
@@ -54,7 +129,7 @@ export function prBody(job: Job): string {
 		`Crew job \`${job.id}\`: ${job.task}`,
 		"",
 		...(job.issue !== undefined ? [`Closes #${job.issue}`, ""] : []),
-		`Review rounds: ${job.round}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
+		`Review rounds: ${reviewCount(job)}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
 		...(skipsPlan(job) && skipsPush(job)
 			? ["Plan and push approved automatically: no person looked at this before the PR."]
 			: skipsPlan(job) ? ["Plan approved automatically: no person read it before the work began."]

@@ -61,7 +61,7 @@ export function nextHint(job, base) {
 	if (job.status === "pushing") return { text: "Pushing." };
 	if (job.status === "proposal") return { text: "Tier 2: crew did not push anything. Read the proposal below. A person makes this change by hand, so there is nothing to approve here." };
 	const a = nextAction(job.status);
-	if (a === "approve") return { text: job.status === "needs_human" ? "Fix it by hand, then approve to review again, or reject." : "Read the plan, then approve or reject." };
+	if (a === "approve") return { text: job.status === "needs_human" ? "Approve to send the last review to the worker, or fix it by hand first and approve to review your change. Or reject." : "Read the plan, then approve or reject." };
 	if (a === "resume") return { text: "Fix the cause, then resume." };
 	if (a === "reject") return { text: canRaiseCap(job) ? "This job reached its cost cap. Continue with a higher cap, or reject it." : "This job reached its cost cap and cannot continue. Reject it and start a new one." };
 	if (a === "watch") return { text: "Running. This page updates when it moves on." };
@@ -110,7 +110,7 @@ export function confirmCopy(action, job, base = "main") {
 	}
 	if (action === "reject") return { title: "Reject this job?", body: `${job.id} will be cancelled. This cannot be undone.`, confirm: "Reject", danger: true };
 	if (action === "delete") return { title: "Delete this job?", body: `${job.id} and its step logs are removed from the panel. Its branch and worktree stay. This cannot be undone.`, confirm: "Delete", danger: true };
-	if (action === "approve") return { title: "Approve this job?", body: job.status === "awaiting_plan_approval" ? "The worker starts on the plan now." : "The reviewer will look at your changes again.", confirm: "Approve", danger: false };
+	if (action === "approve") return { title: "Approve this job?", body: job.status === "awaiting_plan_approval" ? "The worker starts on the plan now." : "If you changed the code, the reviewer looks at it. If not, the worker gets the last review.", confirm: "Approve", danger: false };
 	if (job.status === "over_budget") return { title: "Continue with a higher cap?", body: `It has spent $${job.costTotal.toFixed(2)} and continues from where it stopped, up to the new cap.`, confirm: "Resume", danger: false };
 	return { title: "Resume this job?", body: job.status === "failed" ?"It continues from the failed step." : "It continues from the last saved step. If a terminal is still running this job, this starts a second copy.", confirm: "Resume", danger: false };
 }
@@ -133,7 +133,7 @@ export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssue
 	else if (ci) parts.push("CI mode runs the whole job with no approvals: it pushes the branch with plain git push and opens a draft PR. Your checkout must have no uncommitted changes.");
 	if (ci && runHooks) parts.push("Repo hooks run on crew's commits, outside the permission gate, and a step can edit a hook. Token variables are removed, but your keyring login still works on this machine.");
 	if (skipPermissions) parts.push("Skip permissions: agents run with no permission gate (plain Pi).");
-	const filing = noIssues ? " Crew files no issues on push: use File issues on the job page." : fileIssues ? " After the push, crew files what its steps found, with your login. This is model text." : "";
+	const filing = noIssues ? " Crew files no issues by itself: use File issues on the job page." : fileIssues ? ` ${ci ? "After the push" : "When the job stops"}, crew files what its steps found, with your login. This is model text.` : "";
 	if (!parts.length) return { text: `It plans first, then waits for your approval. ${filing.trim()}`, danger: false };
 	return { text: `${parts.join(" ")}${filing}`, danger: true };
 }

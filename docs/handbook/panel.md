@@ -226,7 +226,7 @@ If crew refuses the start, the dialog stays open, shows the reason and keeps wha
 | --- | --- | --- | --- |
 | **Run in CI mode** | off | Crew stops for your approval after the plan and before the push. | `crew run --ci`: plain `git push` and a draft PR. Your checkout changes branch, and it must have no uncommitted changes. |
 | **Run without approval** | from [Settings](#settings-tab), hidden in CI mode | A title over two boxes. Both off: crew stops for you after the plan and before the push. | **Skip plan approval**: no person approves the plan (`--skip-plan-approval`). **Skip push approval**: no person approves an approving review (`--skip-push-approval`). It never merges. Refused with Skip permissions. |
-| **File issues automatically** | from [Settings](#settings-tab), off in CI mode | Crew only lists them. You file them with **File issues**. A local job gets `--no-issues`. | After the push, crew files what its steps found. A CI job gets `--file-issues`. |
+| **File issues automatically** | from [Settings](#settings-tab), off in CI mode | Crew only lists them. You file them with **File issues**. A local job gets `--no-issues`. | When the job stops, crew files what its steps found. A CI job gets `--file-issues`. |
 | **Skip permissions (no gate)** | off | Agents run on your Pi setup. | Only with `--allow-plain`. Agents run on plain `pi` with its extensions off. Nothing checks their commands, and they have no MCP tools. A repo with a sandbox refuses it. |
 
 **Cost cap** is an optional number, at most $50. It is `--cost-cap`.
