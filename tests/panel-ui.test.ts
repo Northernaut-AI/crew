@@ -642,7 +642,7 @@ test("a board job that ended as a proposal can be rejected, which frees its issu
 
 test("the status filter offers every status JobStatus has (#52)", () => {
 	const types = readFileSync(new URL("../src/types.ts", import.meta.url), "utf8");
-	const union = (/export type JobStatus =([\s\S]+?);\n/.exec(types)?.[1] ?? "").replace(/\/\*\*[\s\S]*?\*\//g, "");
+	const union = (/export type JobStatus =([\s\S]+?);\r?\n/.exec(types)?.[1] ?? "").replace(/\/\*\*[\s\S]*?\*\//g, "");
 	assert.deepEqual([...union.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort(), [...STATUSES].sort());
 });
 
