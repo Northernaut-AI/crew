@@ -3,7 +3,7 @@ import { get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import type { Exec } from "../src/panel/health.ts";
 import { loadToken, startPanel } from "../src/panel/server.ts";
@@ -98,7 +98,7 @@ describe("panel server", () => {
 			assert.equal(c.cwd, home);
 			assert.ok(c.args.includes("-R") || c.args[1] === "graphql" || c.args[1] === "view", c.args.join(" "));
 		}
-		for (const c of calls.filter((x) => x.cmd === "git")) assert.deepEqual(c.args, ["-C", "/r/a", "config", "--get", "remote.origin.url"]);
+		for (const c of calls.filter((x) => x.cmd === "git")) assert.deepEqual(c.args, ["-C", resolve("/r/a"), "config", "--get", "remote.origin.url"]);
 	});
 
 	test("the board keeps GitHub's answer for a while; fresh=1 asks again", async () => {
