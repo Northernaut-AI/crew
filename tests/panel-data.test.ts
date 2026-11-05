@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -194,12 +193,12 @@ describe("panel folder browser", () => {
 		writeFileSync(join(root, "big", ".git", "config"), `[remote "origin"]\n\turl = https://github.com/o/r\n${"#".repeat(70_000)}`);
 		const k = kinds(root);
 		assert.equal(k.fifo, "git");
-		assert.equal(k.big, "git");
+		assert.equal(k.big, "github", "a big config is read up to 64 KB");
 	});
 
 	test("refuses a network path before anything touches it (#78)", () => {
 		const root = tree();
-		for (const p of ["\\\\host\\share", "//host/share"]) assert.throws(() => listFolders(p, root), /not a network path|absolute/, p);
+		for (const p of ["//host/share", "/??/UNC/host/share"]) assert.throws(() => listFolders(p, root), /not a network path/, p);
 	});
 
 	test("refuses a path outside the root, a relative path and ..", () => {

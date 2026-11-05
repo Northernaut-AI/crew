@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { SAFE_BRANCH } from "../actions.ts";
@@ -83,8 +83,8 @@ export function alive(pid?: number): boolean {
 	try {
 		process.kill(pid, 0);
 		return true;
-	} catch {
-		return false;
+	} catch (e) {
+		return (e as NodeJS.ErrnoException).code === "EPERM"; // it exists, and belongs to someone else
 	}
 }
 
@@ -236,7 +236,16 @@ export interface FolderList {
 
 const MAX_FOLDERS = 500;
 
-/** From the text of the config: this runs when a list opens, so nothing from the folder may run. A worktree's `.git` is a file, and is a repo with no config here. */
+function headOf(file: string, bytes: number): string {
+	const fd = openSync(file, "r");
+	try {
+		const buf = Buffer.alloc(bytes);
+		return buf.toString("utf8", 0, readSync(fd, buf, 0, bytes, 0));
+	} finally {
+		closeSync(fd);
+	}
+}
+
 /** lstat, so a link is never followed to what it points at. */
 function statOrUndefined(p: string) {
 	try {
@@ -246,14 +255,14 @@ function statOrUndefined(p: string) {
 	}
 }
 
+/** From the text of the config: this runs when a list opens, so nothing from the folder may run. A worktree's `.git` is a file, and is a repo with no config here. */
 function folderKind(dir: string): FolderKind {
 	const git = join(dir, ".git");
 	if (!existsSync(git)) return "none";
 	const config = join(git, "config");
-	// Only a plain, small file is read: a FIFO, or a link to /dev/zero, would hang the whole panel (#78).
-	const st = statOrUndefined(config);
-	if (!st?.isFile() || st.size > 64 * 1024) return "git";
-	const origin = /\[remote "origin"\]([^[]*)/.exec(readFileSync(config, "utf8"))?.[1] ?? "";
+	// Only a plain file, and at most its first 64 KB: a FIFO, or a link to /dev/zero, would hang the whole panel (#78).
+	if (!statOrUndefined(config)?.isFile()) return "git";
+	const origin = /\[remote "origin"\]([^[]*)/.exec(headOf(config, 64 * 1024))?.[1] ?? "";
 	return /url\s*=\s*\S*github/i.test(origin) ? "github" : "git";
 }
 
@@ -261,7 +270,7 @@ function folderKind(dir: string): FolderKind {
 export function listFolders(path: string | undefined, root: string): FolderList {
 	if (path !== undefined && (!isAbsolute(path) || path.split(/[\\/]/).includes(".."))) throw new Error("path must be absolute, without ..");
 	// Before realpath: on Windows, resolving \\host\share connects over SMB and can send your NTLM hash there (#78).
-	if (path !== undefined && /^[\\/]{2}/.test(path)) throw new Error("path must be a local folder, not a network path");
+	if (path !== undefined && /^[\\/]{2}|^[\\/]\?\?[\\/]/.test(path)) throw new Error("path must be a local folder, not a network path");
 	const top = realpathSync(root);
 	const inside = (p: string) => p === top || p.startsWith(top + sep);
 	let real: string;

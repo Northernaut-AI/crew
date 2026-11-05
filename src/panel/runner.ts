@@ -331,7 +331,11 @@ export class PanelRunner {
 
 	private closeDead(f: RunRecord): RunRecord {
 		const closed = { ...f, endedAt: new Date().toISOString(), exitCode: f.exitCode ?? null };
-		this.save(closed);
+		try {
+			this.save(closed);
+		} catch {
+			// a runs folder that cannot be written: the list still says it ended
+		}
 		return closed;
 	}
 
