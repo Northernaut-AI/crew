@@ -19,6 +19,31 @@
 
 See the [Code reference](code-reference.md) for every function.
 
+## What a review can block
+
+A reviewer gets the plan, the task, the test result, and the last review. Crew applies these rules to every job:
+
+| Rule | Effect |
+| --- | --- |
+| Only a `[must]` item blocks. | With no `[must]` item, crew counts the review as APPROVE. A note on the job says so. |
+| A `[must]` item is one of four things. | A defect this diff causes, a test this diff breaks, a required plan step not done, or a security problem in this diff. |
+| After the first review, less can block. | An open `[must]` item of the last review, or a problem that the new changes caused. A new point on code the last review read goes to an issue, unless it is a security problem. |
+| All other points go to `crew-issues`. | Crew files them as issues. See [Issues a job finds](issues.md). |
+
+These rules are text for the model, except the first: crew enforces the first rule itself.
+
+## Local jobs: commits and tests
+
+The permission gate can block `git commit` and test commands in a step, so crew does this work for a local job:
+
+- Crew commits what each worker round leaves, as the fixed crew identity, with repo hooks off. A worker that committed leaves nothing to commit.
+- Crew reads the test command once at the start (`product-pack.yml` `commands.test`, else the `test` script in `package.json`).
+- Crew runs the test command before the first worker step. If it fails there, the suite cannot block the job, and the reviewer is told.
+- Crew runs it again on each new commit, before the review. A failure goes back to the worker, with the end of the output, at most 2 times. Then the job stops at `needs_human`.
+- A job with a `sandbox` does not get these test runs: they would run the worker's code on the host.
+
+`maxReviewRounds` counts finished reviews. Test fixes and approvals do not use it up. After the limit, each `crew approve` buys one worker step and one review.
+
 ## Roles
 
 Each step has one role. A role has a model and a fixed list of tools.
@@ -52,14 +77,16 @@ A project can change the models and can only narrow the tools. See [Configuratio
        |   no new commits, or left the branch ---> [needs_human]
        |             |
        |             v
-       |        [reviewing]  reviewer step
+       |        [reviewing]  crew runs the tests, then the reviewer step
        |             |
        |   no verdict -----------------------------> [needs_human]
        |             |
-       |   REQUEST CHANGES, rounds left: round + 1
+       |   tests fail, and they passed before the job: round + 1, at most 2 times, then [needs_human]
+       |             |
+       |   REQUEST CHANGES, reviews left: round + 1
        +-------------+
                      |
-                     |  REQUEST CHANGES, no rounds left --> [needs_human]
+                     |  REQUEST CHANGES, no reviews left --> [needs_human]
                      |
                      |  APPROVE, or NEEDS HUMAN
                      v
@@ -71,7 +98,9 @@ A project can change the models and can only narrow the tools. See [Configuratio
                      v
                   [done]
 
-  [needs_human] -- crew approve --> round + 1, then [reviewing]  (never straight to a push)
+  [needs_human] -- crew approve --> round + 1, then:
+                                    the code changed since the last review: [reviewing]
+                                    no new code: [working], with the last review  (never straight to a push)
   Before each step: cost over cap --> [over_budget]
   Any error --> [failed], and crew saves where to continue
 ```
@@ -182,7 +211,7 @@ Only a human `crew approve` from `awaiting_push_approval` starts a push.
 - The PR body has the job id, `Closes #<issue>` for board jobs, the rounds, the verdict, the cost and the plan. If the job skips an approval, it also says which approval no person gave.
 - If the branch already has an open PR, crew uses it and ignores a new `--base` (issue #6).
 - With [Run without approval](configuration.md#run-without-approval) on, a local job does not wait at `awaiting_plan_approval`, and a review with verdict APPROVE goes straight to the push. Every other stop stays.
-- After the push, a local job files the issues that the steps reported, unless it has `--no-issues`. A CI job files them only with `--file-issues`. A failure here never undoes `done`. See [Issues a job finds](issues.md).
+- When a local job stops, it files the issues that the steps reported, once a worker step ran, unless it has `--no-issues`. A CI job files them only after its push, and only with `--file-issues`. A failure here never undoes `done`. See [Issues a job finds](issues.md).
 
 ## Inside one step
 

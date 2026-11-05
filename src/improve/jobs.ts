@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { parseVerdict } from "../prompts.ts";
+import { reviewVerdict } from "../prompts.ts";
 import type { Job } from "../types.ts";
 import type { ImproveRun } from "./types.ts";
 
@@ -11,7 +11,7 @@ export function isFinished(job: Job): boolean {
 
 /** Commit after the first worker round that the reviewer rejected (a commit with real problems). */
 export function knownBad(job: Job): string | undefined {
-	return job.steps.find((s) => s.role === "worker" && s.headAfter && job.steps.some((r) => r.role === "reviewer" && r.round === s.round && parseVerdict(r.output ?? "") === "REQUEST CHANGES"))?.headAfter;
+	return job.steps.find((s) => s.role === "worker" && s.headAfter && job.steps.some((r) => r.role === "reviewer" && r.round === s.round && reviewVerdict(r.output ?? "") === "REQUEST CHANGES"))?.headAfter;
 }
 
 /** The commit the final review approved. */

@@ -34,7 +34,7 @@ export interface Step {
 	error?: string;
 	/** Worker only: branch head before the step, to prove this round made new commits. */
 	headBefore?: string;
-	/** Worker only: branch head after the step (lets crew improve replay a round's exact result). */
+	/** Worker: branch head after the step (lets crew improve replay a round's exact result). Reviewer: the commit it looked at. */
 	headAfter?: string;
 	/** Tool calls Pi reported, and the commands the permission gate blocked (one line, at most 120 chars each). */
 	toolCalls?: number;
@@ -70,6 +70,14 @@ export interface Job {
 	assignedByCrew?: boolean;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
 	baseRepo?: string;
+	/** Local jobs: the test command, read once from the main checkout before any step. A worker can edit the job's own copy. */
+	testCommand?: string;
+	/** Exit code of `testCommand` before the first worker step. Not 0: the suite already failed, so it cannot block this job. */
+	testsBefore?: number;
+	/** The last run of `testCommand` on a job commit. `output` (the end, cleaned) only when it failed. */
+	tested?: { sha: string; exitCode: number; output?: string };
+	/** Worker rounds in a row that went to fixing a failing test. */
+	testFixes?: number;
 	/** Set for headless CI jobs (`crew run --ci`). */
 	ci?: CiState;
 	/** What steps reported outside their task. Crew files these: the permission gate keeps steps from sending anything out. */
@@ -162,7 +170,7 @@ export interface Handoff {
 }
 
 /** Runs the target repo's test command; crew's own pass/fail signal, never the model's. */
-export type TestRunner = (repo: string, command: string) => Promise<{ exitCode: number }>;
+export type TestRunner = (repo: string, command: string) => Promise<{ exitCode: number; output?: string }>;
 
 export interface StepRequest {
 	role: Role;
@@ -215,8 +223,8 @@ export interface Actions {
 	/** `git status --porcelain` entries (tracked changes and untracked files); empty when clean. */
 	uncommitted(repo: string): Promise<string[]>;
 	/**
-	 * CI: `git add -A` and commit with `message` as the fixed crew identity, no repo hooks; false when there was
-	 * nothing to commit. The permission gate blocks git add/commit for agents, so crew commits their work.
+	 * `git add -A` and commit with `message` as the fixed crew identity, no repo hooks; false when there was
+	 * nothing to commit. The permission gate can block git add/commit for agents, so crew commits their work.
 	 */
 	commitAll?(repo: string, message: string, runHooks?: boolean): Promise<boolean>;
 	/** Paths changed between two commits (repo-relative, forward slashes). */

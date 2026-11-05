@@ -26,7 +26,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]
                                       headless: reproduce, fix, review, draft PR (--handoff: bundle + handoff.json instead, no token);
                                       --confirm-pr waits for crew approve before pushing; --run-hooks runs repo hooks on crew's commits;
-                                      --file-issues files what steps reported after the push (off by default; crew issues <job> --file still can);
+                                      --file-issues files what steps reported: a CI job after the push (off by default; crew issues <job> --file still can);
                                       exit 0 PR or ready, 2 human/proposal/confirm, 3 over budget, 1 failed
   crew issues <job> [--file]          list the bugs and ideas a job's steps reported; --file files what is left
   crew publish --handoff <dir> --repo <path> [--result <file>]
@@ -48,7 +48,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
 const NEXT: Partial<Record<Job["status"], string>> = {
 	awaiting_plan_approval: "read the plan (crew log <job> planner), then: crew approve <job>",
 	awaiting_push_approval: "check the review (crew log <job> reviewer), then: crew approve <job>",
-	needs_human: "read crew log <job>; fix it by hand on the job branch, then crew approve <job> (reviews again), or crew reject <job>",
+	needs_human: "read crew log <job>; crew approve <job> sends the last review to the worker, or fix it by hand first and approve to review your change; or crew reject <job>",
 	failed: "see the note; fix the cause, then crew resume <job>",
 	over_budget: "continue with a higher cap: crew resume <job> --cost-cap <usd> (not for CI jobs), or crew reject <job>",
 	proposal: "Tier 2: read the proposal in the job file (ci.proposal); a human makes the change",

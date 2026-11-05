@@ -91,7 +91,7 @@ async function newJobSheet() {
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-issues" aria-describedby="nj-issues-help" ${defaults.fileIssues ? "checked" : ""}><label for="nj-issues">File issues automatically</label></div>
 		<div id="nj-issues-help" class="flag-help">
 			<p class="when-off"><b>Off:</b> Crew only lists them on the job page, and files them when you tap File issues.</p>
-			<p class="when-on"><b>On:</b> After the push, crew files the bugs and ideas its steps found outside the task. Settings holds the default for a local job. Off by default in CI mode: this is model text, sent with your login.</p>
+			<p class="when-on"><b>On:</b> When the job stops, once its plan passed (CI mode: after the push), crew files the bugs and ideas its steps found outside the task. Settings holds the default for a local job. Off by default in CI mode: this is model text, sent with your login.</p>
 		</div></div>
 		${state.config.allowPlain ? `<div class="flag"><div class="row"><input type="checkbox" id="nj-skip" aria-describedby="nj-skip-help"><label for="nj-skip">Skip permissions (no gate)</label></div>
 		<div id="nj-skip-help" class="flag-help">

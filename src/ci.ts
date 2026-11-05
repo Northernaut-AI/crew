@@ -164,6 +164,7 @@ export const CI_DROP_ENV = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "
 export { scrubbedEnv };
 
 const TEST_TIMEOUT_MS = 30 * 60_000;
+const TEST_OUTPUT_CHARS = 4000;
 
 /**
  * Runs the repo's test command as its own CI would: through the platform shell (sh; cmd.exe on Windows).
@@ -172,9 +173,17 @@ const TEST_TIMEOUT_MS = 30 * 60_000;
 export const shellTestRunner: TestRunner = (repo, command) =>
 	new Promise((resolve, reject) => {
 		const child = spawn(command, {
-			cwd: repo, shell: true, windowsHide: true, stdio: ["ignore", 2, 2],
+			cwd: repo, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
 			detached: process.platform !== "win32", env: scrubbedEnv(),
 		});
+		// Shown as it runs. The end is kept: a local job hands it to the worker.
+		let output = "";
+		const keep = (d: Buffer) => {
+			process.stderr.write(d);
+			output = (output + d).slice(-TEST_OUTPUT_CHARS);
+		};
+		child.stdout.on("data", keep);
+		child.stderr.on("data", keep);
 		const timer = setTimeout(() => {
 			killTree(child.pid);
 			reject(new Error(`test command timed out after ${TEST_TIMEOUT_MS / 60_000} min: ${command}`));
@@ -183,10 +192,13 @@ export const shellTestRunner: TestRunner = (repo, command) =>
 			clearTimeout(timer);
 			reject(e);
 		});
-		child.on("close", (code) => {
+		const finish = (code: number | null) => {
 			clearTimeout(timer);
-			resolve({ exitCode: code ?? 1 });
-		});
+			resolve({ exitCode: code ?? 1, output });
+		};
+		child.on("close", finish);
+		// A server the tests left running holds the pipes open, so "close" may never come.
+		child.on("exit", (code) => setTimeout(() => finish(code), 2000));
 	});
 
 /** The issue as a crew task. Uses GH_TOKEN from the environment (gh reads it itself). */

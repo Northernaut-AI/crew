@@ -86,7 +86,7 @@ Class `Crew`: the dispatcher. Its constructor takes a store, an engine, actions,
 | `reviewedHead` | Returns the reviewed commit. Refuses anything else. |
 | `handOff` | Writes the CI hand-off. |
 | `step` | Runs one role step, or continues it if the logbook shows it was cut off. |
-| `commitAll` | CI: commits what a step left. |
+| `commitAll` | Commits what a step left. |
 | `stop` | Sets the status and the note. |
 | `ciChecks` | CI checks after an approving review. |
 | `propose` | CI: the Tier 2 proposal. |
@@ -101,6 +101,13 @@ Helpers of the dispatcher.
 | `releaseIssue` | A cancelled job takes back the assignment crew made. If that fails, the job stays cancelled and its note says so. |
 | `lastOutput` | The last finished output of a role, without its issue blocks. |
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
+| `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
+| `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
+| `isRunning` | Another process may be saving a job with this status. |
+| `filesOnStop` | This job files its findings at this stop. |
+| `afterHuman` | Where a job goes on from `needs_human`: the reviewer if the code changed, else the worker. |
+| `testOnce` | Runs the test command once for a commit. |
+| `ciChecks` | The CI checks after an approving review. |
 | `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
@@ -196,7 +203,9 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |
+| `reviewVerdict` | The verdict under crew's rule: only a `[must]` item can send work back. |
 | `CI_SCENARIOS`, `CI_NOTE`, `CI_COMMIT_NOTE`, `CI_REVIEW` | Text that CI adds to the prompts. |
+| `REVIEW_RULES`, `testsNote`, `laterReviewNote` | What may block a change, what crew measured, and what earlier reviews said. Every reviewer gets these. |
 | `ISSUES_NOTE` | Tells each step how to report an issue. |
 
 ## src/settings.ts
@@ -275,6 +284,8 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `pendingFindings` | The findings that are not filed. |
 | `issueBody` | The text of a filed issue. |
 | `fileFindings` | Files what is left, at most 10. Returns a note if some are left. |
+| `withFilingNote` | The stop reason, then what is still not filed. |
+| `uniqueFindings` | The first report of each problem, by title or by file and line. |
 | `issuesLine` | One line for the job summary. |
 | `clean`, `checkFinding`, `sameTitle`, `number` | Helpers. |
 | `BLOCK`, `WHERE`, `MAX_PER_PASS` | Patterns and the limit. |

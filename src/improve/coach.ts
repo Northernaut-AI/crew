@@ -1,3 +1,4 @@
+import { reviewCount } from "../flow-steps.ts";
 import type { Job } from "../types.ts";
 import { validateCheck } from "./checks.ts";
 import type { Check, Edit, EditKind } from "./types.ts";
@@ -37,7 +38,7 @@ export function coachPrompt(job: Job, skillFiles: string[]): string {
 		`Editable skill files: ${skillFiles.join(", ")}`,
 		"",
 		`Job ${job.id}: ${job.task}`,
-		`Review rounds: ${job.round}. Final verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
+		`Review rounds: ${reviewCount(job)}. Final verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
 		"",
 		steps,
 	].join("\n");

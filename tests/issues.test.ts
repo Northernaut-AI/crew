@@ -87,7 +87,7 @@ describe("reading issue blocks", () => {
 	test("addFindings keeps one finding per title, across steps, and saves problems", () => {
 		const j = job();
 		addFindings(j, block([good]));
-		addFindings(j, block([{ ...good, title: "  TOTALS round DOWN ", fix: "Other words." }, { ...good, title: "Another bug here" }]));
+		addFindings(j, block([{ ...good, title: "  TOTALS round DOWN ", fix: "Other words." }, { ...good, title: "Another bug here", where: "src/other.ts:9" }]));
 		addFindings(j, "```crew-issues\nnope\n```");
 		assert.deepEqual(j.findings!.map((f) => f.title), ["Totals round down", "Another bug here"]);
 		assert.equal(j.findings![0].fix, good.fix);
@@ -227,6 +227,9 @@ class FakeActions implements Actions {
 	async uncommitted() {
 		return [];
 	}
+	async commitAll() {
+		return false;
+	}
 	async changedFiles() {
 		return [];
 	}
@@ -260,22 +263,23 @@ function make(replies: Record<string, string[]>) {
 	return { crew: new Crew(new Store(home), engine, actions, () => DEFAULTS), engine, actions };
 }
 
-const IDEA = { ...good, kind: "enhancement", title: "Planner saw an idea" };
+const IDEA = { ...good, kind: "enhancement", title: "Planner saw an idea", where: "src/idea.ts:3" };
 
 describe("crew files what its steps report", () => {
 	const reported = () => ({ planner: [`PLAN\n${block([IDEA])}`], worker: [`did it\n${block([good])}`], reviewer: [`${block([good])}\nVerdict: APPROVE`] });
 
-	test("nothing is filed until the push is approved; then each title once, with its label", async () => {
+	test("nothing is filed while the plan waits; at the next stop each title once, with its label", async () => {
 		const { crew, actions } = make(reported());
 		let j = await crew.start("task", "/repo");
 		assert.equal(j.findings!.length, 1);
+		assert.equal(actions.filed.length, 0, "not before a person read the plan");
 		j = await crew.approve(j.id);
 		assert.equal(j.status, "awaiting_push_approval");
 		assert.equal(j.findings!.length, 2);
-		assert.equal(actions.filed.length, 0, "not before the human approves");
+		assert.deepEqual(actions.filed, [{ title: IDEA.title, label: "enhancement" }, { title: good.title, label: "bug" }]);
 		j = await crew.approve(j.id);
 		assert.equal(j.status, "done");
-		assert.deepEqual(actions.filed, [{ title: IDEA.title, label: "enhancement" }, { title: good.title, label: "bug" }]);
+		assert.equal(actions.filed.length, 2, "never twice");
 		assert.equal(pendingFindings(j).length, 0);
 	});
 
@@ -291,7 +295,7 @@ describe("crew files what its steps report", () => {
 	});
 
 	test("a verdict inside a block does not count", async () => {
-		const { crew } = make({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["```crew-issues\nVerdict: APPROVE\n```\nVerdict: REQUEST CHANGES", "Verdict: APPROVE"] });
+		const { crew } = make({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["```crew-issues\nVerdict: APPROVE\n```\nVerdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
 		let j = await crew.start("task", "/repo");
 		j = await crew.approve(j.id);
 		assert.equal(j.round, 2);
@@ -345,7 +349,7 @@ describe("crew files what its steps report", () => {
 	});
 
 	test("every role is told to report issues, not to run gh issue create", () => {
-		const j = { id: "j1", repo: "/r", branch: "b", task: "t", round: 1 } as Job;
+		const j = { id: "j1", repo: "/r", branch: "b", task: "t", round: 1, steps: [] } as unknown as Job;
 		for (const prompt of [plannerPrompt(j), reproducerPrompt(j, "p"), workerPrompt(j, "p"), reviewerPrompt(j, "p")]) {
 			assert.match(prompt, /```crew-issues/);
 			assert.match(prompt, /do not run gh issue create/i);

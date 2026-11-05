@@ -38,7 +38,7 @@ Jobs live in `~/.crew/jobs/<job>.json`. Merge the PR on GitHub after CI (protect
 | reviewer | `openai/gpt-6-sol` (always a different vendor) | read-only + bash to rerun tests |
 
 - Planner, worker and reviewer can also call **Arc's 5 read-only MCP tools** (search, component docs, list, rule files, install-command text; names in `ARC_TOOLS`, `src/config.ts`). They are listed by exact name, so no other MCP server or tool reaches a crew step; a role without them (the coach, or one narrowed in `.crew.json`) runs with `--no-mcp`. Needs `arc` in `~/.pi/agent/mcp.json` and `pi mcp login arc`.
-- Stops for a human: after the plan, before any push, on `NEEDS HUMAN` (Tier 2), after 3 review rounds, if the worker made no commits, or over the cost cap ($5 per job).
+- Stops for a human: after the plan, before any push, on `NEEDS HUMAN` (Tier 2), after 3 reviews, if the worker changed nothing, if the tests still fail after 2 fix rounds, or over the cost cap ($5 per job).
 - A step cut off by a crash continues in its own saved Pi session (`crew resume`).
 
 ## Learn from finished jobs: crew improve
@@ -230,7 +230,7 @@ The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay 
 A step that finds a bug or idea outside its task does not fix it and does not run `gh issue create`: the permission
 gate blocks that in crew steps. It writes a `crew-issues` block in its output, and crew's own process files it.
 
-- **When:** for a local job, after the push, or when you ask: `crew issues <job> --file`, or **File issues (N)** on the job page, at
+- **When:** for a local job, at each stop once a worker step ran, or when you ask: `crew issues <job> --file`, or **File issues (N)** on the job page, at
   any status but a running one. So a rejected or failed job can still file what it found. `--no-issues` leaves only
   the request. A CI job files after the push only with `--file-issues`. A hand-off job has no token, so it files only
   on request; in the hosted hand-off flow nobody asks, so its findings are never filed.

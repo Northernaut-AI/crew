@@ -57,7 +57,7 @@ Read this handbook here, in `docs/handbook/`, or in the panel at `/docs`.
                  +---------> worker
                  |              |
        REQUEST   |              v
-       CHANGES   +---------- reviewer  (up to 3 rounds)
+       CHANGES   +---------- reviewer  (up to 3 reviews)
                                 |  APPROVE
                                 v
                           STOP: a human checks the review
