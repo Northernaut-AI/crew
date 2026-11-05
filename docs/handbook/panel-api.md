@@ -101,7 +101,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Field | Values |
 | --- | --- |
-| `action` | `run`, `approve`, `reject`, `delete`, `resume`, `log`, `board`, `improve`, `issues`, `merge`, `pr-ready` |
+| `action` | `run`, `approve`, `reject`, `delete`, `resume`, `log`, `board`, `improve`, `issues`, `merge`, `pr-ready`, `fix-pr` |
 | `profile` | `crew` or `crew-plain`. See [Profiles](panel.md#profiles). Optional. For `run` and `board`, the default is `crew`, and `crew-plain` needs `--allow-plain`. A job keeps its own profile, and another value here is refused. |
 
 ### Fields for each action
@@ -113,6 +113,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `approve` | `jobId`, `base` (optional) | `crew approve <job> [--base <base>]` |
 | `merge` | `repo`, `pr`, `sha`, `method` (optional) | `crew merge --repo <repo> --pr <n> --sha <commit> [--method <m>]`. Not with `crew-plain`. |
 | `pr-ready` | `repo`, `pr` | `crew pr-ready --repo <repo> --pr <n>`. Not with `crew-plain`. |
+| `fix-pr` | `repo`, `pr` | `crew fix-pr --repo <repo> --pr <n>`. Not with `crew-plain`: a check log is text that other code writes. |
 | `reject` | `jobId`, `reason` (optional) | `crew reject <job> [<reason>]` |
 | `delete` | `jobId` | `crew delete <job>`. Only for `done`, `cancelled`, `proposal`, `ready`, `failed` or `over_budget`. |
 | `resume` | `jobId`, `costCap` (optional) | `crew resume <job> [--cost-cap <usd>]` |

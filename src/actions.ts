@@ -92,14 +92,14 @@ export class GitActions implements Actions {
 		await run("git", ["switch", "-c", branch], repo);
 	}
 
-	async prepareWorktree(repo: string, branch: string): Promise<string> {
-		if (!SAFE_BRANCH.test(branch)) throw new Error(`refusing worktree for branch ${branch}`);
+	async prepareWorktree(repo: string, branch: string, from = "main"): Promise<string> {
+		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from)) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
-		await run("git", ["fetch", "origin", "main"], repo);
+		await run("git", ["fetch", "origin", from], repo);
 		try {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
-			await run("git", ["worktree", "add", "-b", branch, dir, "origin/main"], repo);
+			await run("git", ["worktree", "add", "-b", branch, dir, `origin/${from}`], repo);
 			for (const f of cfg.worktreeCopy) {
 				if (!existsSync(join(repo, f))) continue;
 				// Git-ignored and untracked only: a copied tracked file could carry local edits into a commit and the PR.

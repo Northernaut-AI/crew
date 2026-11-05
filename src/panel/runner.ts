@@ -12,7 +12,7 @@ import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.t
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
 const RUN_ID = /^r[a-z0-9]{12,24}$/;
 const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
-const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready"];
+const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
 const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method"];
@@ -51,7 +51,7 @@ export interface ActionRequest {
 	issue?: string;
 	/** board: start a job for this one issue. */
 	issueNumber?: number;
-	/** merge, pr-ready: the pull request. */
+	/** merge, pr-ready, fix-pr: the pull request. */
 	pr?: number;
 	/** merge: the commit the human saw. */
 	sha?: string;
@@ -130,9 +130,10 @@ export function buildCommand(r: ActionRequest): Command {
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
 	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
-	const onPr = r.action === "merge" || r.action === "pr-ready";
-	if (onPr && profile === "crew-plain") throw new Error("a merge starts no agent, so crew-plain does not apply to it");
-	if (r.pr !== undefined && !onPr) throw new Error("pr is only allowed for merge and pr-ready");
+	const onPr = r.action === "merge" || r.action === "pr-ready" || r.action === "fix-pr";
+	if (onPr && r.action !== "fix-pr" && profile === "crew-plain") throw new Error("a merge starts no agent, so crew-plain does not apply to it");
+	if (profile === "crew-plain" && r.action === "fix-pr") throw new Error("a failing check's log is text that other code writes, so fix-pr needs the permission gate");
+	if (r.pr !== undefined && !onPr) throw new Error("pr is only allowed for merge, pr-ready and fix-pr");
 	for (const k of ["sha", "method"] as const) if (r[k] !== undefined && r.action !== "merge") throw new Error(`${k} is only allowed for merge`);
 	if (r.issueNumber !== undefined) {
 		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
@@ -164,11 +165,12 @@ export function buildCommand(r: ActionRequest): Command {
 			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...skipArgs, ...modelArgs(r.models), ...costCapArgs(r.costCap)], undefined, undefined);
 		}
 		case "merge":
-		case "pr-ready": {
+		case "pr-ready":
+		case "fix-pr": {
 			const repo = repoPath(r.repo);
 			if (typeof r.pr !== "number" || !Number.isInteger(r.pr) || r.pr < 1) throw new Error("pr must be a whole number above 0");
 			const base = [r.action, "--repo", repo, "--pr", String(r.pr)];
-			if (r.action === "pr-ready") return cmd(base);
+			if (r.action !== "merge") return cmd(base);
 			if (typeof r.sha !== "string" || !/^[0-9a-f]{7,64}$/.test(r.sha)) throw new Error("sha must be a commit id");
 			if (r.method !== undefined && !["squash", "merge", "rebase"].includes(r.method)) throw new Error("method must be squash, merge or rebase");
 			return cmd([...base, "--sha", r.sha, ...(r.method ? ["--method", r.method] : [])]);

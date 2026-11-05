@@ -10,6 +10,7 @@
 - Every reviewer gets the plan, the last review, the diff since then, and the rules for what may block. Only a `[must]` item can request changes; with none, crew counts the review as APPROVE. Other points go to `crew-issues`.
 - A local job files what its steps reported at each stop once a worker step ran, not only after a push. A job that never pushes still leaves its findings. One finding per file and line across a job, not only per title.
 ### Added
+- Board: **Fix checks** on a PR with a failing check, and `crew fix-pr --repo <path> --pr <n>`. It starts a job on the PR's branch with the failing checks and their log, and pushes the fix to that PR after you approve (or with no person, when your settings skip the approvals), so its checks run again. A job gets `pushTo` (older jobs need no change).
 - Board: an **Assigned to me** column for open issues assigned to your `gh` login. They no longer show in To do. In To do, an issue assigned to someone else has an **Assigned to** chip.
 - Settings: **Settings** tab in the panel and `<CREW_HOME>/settings.json`. Choose the model and reasoning of each role for all folders or for one folder. `crew run --model <role>=<model>` and New job choose them for one job. See ADR 0008.
 - Run without approval: the global setting or `crew run --auto-approve` lets a new local job pass the plan and an approving review with no person. It never merges, and its PR says no person approved it. Not for board jobs, or with no permission gate. `--no-auto-approve` turns it off for one job.

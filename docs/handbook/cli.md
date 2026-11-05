@@ -21,6 +21,7 @@ Run `crew` with no command to see the short help.
 | [`crew board`](#crew-board) | Starts jobs for ready GitHub issues, or one issue you chose. |
 | [`crew merge`](#crew-merge) | Merges a PR at the commit you looked at. |
 | [`crew pr-ready`](#crew-pr-ready) | Takes a PR out of draft. |
+| [`crew fix-pr`](#crew-fix-pr) | Starts a job that fixes the failing checks of an open PR. |
 | [`crew panel`](#crew-panel) | Starts the web control panel. |
 
 ## Errors and exit codes
@@ -277,6 +278,21 @@ crew pr-ready --repo <path> --pr <n>
 ```
 
 Takes a PR out of draft. Crew's CI PRs start as drafts, and a draft cannot merge.
+
+## crew fix-pr
+
+```
+crew fix-pr --repo <path> --pr <n>
+```
+
+Starts a job that fixes the failing checks of an open PR. The job works in its own worktree, started from the PR's branch on origin. Its task holds the failing checks and the end of their log. It follows your settings for skipping the plan approval and the push approval, as [`crew run`](#crew-run) does. With both skips on, it pushes to the PR's branch with no person, so the CI log in its task is text that other code wrote and nobody reads the plan. The push goes to the PR's branch, so the PR updates and its checks run again. Crew opens no second PR.
+
+| Flag | Meaning |
+|---|---|
+| `--repo <path>` | The checkout. Crew reads only its origin URL. Required. |
+| `--pr <n>` | The PR number. Required. |
+
+Crew refuses a PR that is closed, from a fork, or with no failing check, and a PR that already has a fix job that is not done or cancelled. If the branch moved since the job started, the push fails; start a new fix job.
 
 ## crew board
 
