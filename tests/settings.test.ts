@@ -181,6 +181,14 @@ describe("what a new job starts with", () => {
 		assert.deepEqual(resolveRunOptions({ autoApprove: true, skipPushApproval: false }, {}), { skipPlanApproval: true }, "the settings' own skip beats the old shorthand");
 	});
 
+	test("crew runs the tests on the host only when asked: the setting, or the job's own flag (#76)", () => {
+		assert.deepEqual(resolveRunOptions({ runTests: true }, {}), { runTests: true });
+		assert.deepEqual(resolveRunOptions({}, { runTests: true }), { runTests: true });
+		assert.deepEqual(resolveRunOptions({ runTests: true }, { runTests: false }), {}, "the job's own flag beats the setting");
+		assert.throws(() => checkSettings({ runTests: "yes" }), /runTests must be true or false/);
+		assert.throws(() => updateSettings({}, { runTests: true } as never), /unknown field: runTests/, "the panel cannot turn it on");
+	});
+
 	test("the job's own flags beat them, both ways", () => {
 		assert.deepEqual(resolveRunOptions({ skipPlanApproval: true, skipPushApproval: true, fileIssues: false }, { autoApprove: false, noIssues: false }), {});
 		assert.deepEqual(resolveRunOptions({}, { autoApprove: true, noIssues: true }), { skipPlanApproval: true, skipPushApproval: true, noIssues: true });

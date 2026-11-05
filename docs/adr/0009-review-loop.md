@@ -26,6 +26,8 @@ These are changes to the approval rules, so CONTRIBUTING asks for an ADR.
 - File only after a person accepts the push: the old rule. A job that never pushes loses its findings. Rejected.
 
 ## Consequences
+**Update (#76):** the host test run is opt-in now: `runTests` in settings, or `crew run --run-tests`. Off by default, never for board or fix jobs, and never for a sandbox job. The run sets `CI=1` and stops the whole process tree when it ends. The paragraph below is what the run exposes when it is on.
+
 **Crew now runs code that a worker wrote on your machine, outside the permission gate, in a local job with a test command.** This is the same exposure as CI and `--run-hooks`. Removing variables that look like secrets is defence in depth, not a boundary: a test can still use a `gh` login and the checkout's git credentials. A job with a `sandbox` does not do this. Use a sandbox for a task that you do not trust.
 
 Crew's commits skip repo hooks. A hook is repo code that a step could have edited. The test run replaces part of what a pre-commit hook checks.
