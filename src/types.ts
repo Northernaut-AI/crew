@@ -39,6 +39,8 @@ export interface Step {
 	/** Tool calls Pi reported, and the commands the permission gate blocked (one line, at most 120 chars each). */
 	toolCalls?: number;
 	blocked?: string[];
+	/** Tier 2 paths the permission gate refused to let the step change (#99). */
+	tier2Blocked?: string[];
 }
 
 export interface Job {
@@ -66,6 +68,10 @@ export interface Job {
 	pushedSha?: string;
 	/** Fixing a failing PR (`crew fix-pr`): the PR's own branch on origin. Crew pushes here, so the open PR updates; `branch` stays the job's local branch. */
 	pushTo?: string;
+	/** `proposal`: a plan that touches Tier 2 ends the job as a proposal, with no code written (settings `tier2`, #100). */
+	tier2?: "proposal";
+	/** Local jobs: commands the permission gate allows without Jev, as in CI: the repo's pack commands and test command (#69). */
+	allowedCommands?: string[];
 	/** The number of the PR a fix job fixes: its push checks that this PR is still open. */
 	fixPr?: number;
 	/** GitHub issue this job works on (crew board). The PR closes it. */
@@ -198,7 +204,7 @@ export interface StepRequest {
 	timeoutMs?: number;
 	/** Aborts the step: its job was rejected from another process (#55). */
 	signal?: AbortSignal;
-	/** CI only: commands the permission gate allows without Jev (passed to Pi as CREW_ALLOWED_COMMANDS). */
+	/** Commands the permission gate allows without Jev (passed to Pi as CREW_ALLOWED_COMMANDS): CI, and local jobs (#69). */
 	allowedCommands?: string[];
 	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */
 	sandbox?: { name: string; root: string };
@@ -209,6 +215,7 @@ export interface StepResult {
 	cost: number;
 	toolCalls?: number;
 	blocked?: string[];
+	tier2Blocked?: string[];
 }
 
 /** The only thing the flow needs from an engine. Pi today; Pi Durable later. */

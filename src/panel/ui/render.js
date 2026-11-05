@@ -116,7 +116,7 @@ export function actionsFor(job) {
 	if (job.status === "awaiting_plan_approval" || job.status === "needs_human") a.push("approve");
 	if (job.status === "awaiting_push_approval") a.push("accept");
 	// A job another crew process runs can be rejected: crew stops that process first (#55).
-	if (stalled(job) || job.runner || ["awaiting_plan_approval", "awaiting_push_approval", "needs_human", "over_budget", "failed"].includes(job.status)) a.push("reject");
+	if (stalled(job) || job.runner || ["awaiting_plan_approval", "awaiting_push_approval", "needs_human", "over_budget", "failed"].includes(job.status) || (job.status === "proposal" && job.issue !== undefined)) a.push("reject"); // a board proposal holds its issue: reject frees it
 	// No steps: setup failed (a dirty checkout, say), so the job's branch may not exist and a resume would plan on whatever is checked out.
 	if (job.status === "failed" || canRaiseCap(job) || (stalled(job) && job.steps?.length)) a.push("resume");
 	// Not while it runs: crew refuses, because two processes would be saving the job.

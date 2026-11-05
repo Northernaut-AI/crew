@@ -5,6 +5,9 @@ import { modelRows, ROLE_INFO } from "/models.js";
 import { $, api, chip, isSplit, notify, pref, sheet, short, skipChip, state, stuckChip, time } from "/core.js";
 import { JOB_ROLES, jobDefaults, modelChoicesList, settingsScreen } from "/settings.js";
 
+/** A CI proposal, or for a local or board job that ended as one (#100), its plan. */
+const proposalOf = (j) => j.ci?.proposal ?? (j.status === "proposal" ? j.steps?.filter((s) => s.role === "planner").at(-1)?.output : undefined);
+
 function confirm(action, job) {
 	const accept = action === "accept";
 	const c = confirmCopy(action, job, state.prBase);
@@ -191,7 +194,7 @@ async function jobDetail(id) {
 		${/^https:\/\//.test(j.prUrl ?? "") ? `<p><a href="${esc(j.prUrl)}" rel="noopener noreferrer">Open the pull request</a></p>` : ""}
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${findingsHtml(j)}
-		${j.ci?.proposal ? `<h2>Proposal</h2><div class="doc md">${agentMarkdown(j.ci.proposal)}</div>` : ""}
+		${proposalOf(j) ? `<h2>Proposal</h2><div class="doc md">${agentMarkdown(proposalOf(j))}</div>` : ""}
 		<h2>Steps</h2>
 		${j.steps.length ? j.steps.map((s, i) => stepBlock(j, s, i)).reverse().join("") : `<p class="muted">No steps yet.</p>`}
 		${acts.length ? `<div class="action-bar">${[...acts.filter(isMain), ...acts.filter((a) => !isMain(a))].map((a) => `<button class="btn ${isMain(a) ? "primary" : a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}">${esc(actionLabel(a, j))}</button>`).join("")}</div>` : ""}

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { gateDecision } from "../src/engines/durable-gate.ts";
+import { gateDecision, tier2Refused } from "../src/engines/durable-gate.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 
 const GATE_BLOCK = /blocked|may not send work outside|not approved/i;
@@ -63,4 +63,14 @@ describe("gateDecision (permission-gate rules minus Jev)", () => {
 		assert.ok(blocks.length >= 8);
 		for (const b of blocks) assert.match(b.reason, GATE_BLOCK);
 	});
+});
+
+test("tier2Refused reads the path out of the gate's Tier 2 reason, and nothing else (#99)", () => {
+	assert.deepEqual(tier2Refused("Tier 2 file (blocked: no UI to confirm): src/auth/a.ts"), ["src/auth/a.ts"]);
+	assert.deepEqual(tier2Refused("Command touches Tier 2 or unchecked path(s): m/1.sql, ../x (outside the project) (blocked: no UI to confirm): rm m/1.sql ../x"), ["m/1.sql"]);
+	// An everyday command the gate cannot check is no Tier 2 change: it must not stop the round.
+	assert.deepEqual(tier2Refused("Command touches Tier 2 or unchecked path(s): /tmp (outside the project) (blocked: no UI to confirm): cd /tmp"), []);
+	assert.deepEqual(tier2Refused("Command touches Tier 2 or unchecked path(s): $HOME (built from a variable, cannot be checked) (blocked: no UI to confirm): echo $HOME"), []);
+	assert.deepEqual(tier2Refused("Unchecked command (Jev unavailable) (blocked: no UI to confirm): git add -A"), []);
+	assert.deepEqual(tier2Refused("Tier 2 file: not approved"), []);
 });

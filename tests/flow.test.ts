@@ -6,7 +6,7 @@ import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels, vendor } from "../src/config.ts";
 import { parsePiJson, PiEngine, withCost } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
-import { noCommitsNote } from "../src/flow-steps.ts";
+import { noCommitsNote } from "../src/flow-stops.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, StepRequest, StepResult } from "../src/types.ts";
@@ -209,6 +209,37 @@ describe("auto-approve", () => {
 		const m = make({ planner: ["PLAN"] });
 		const job = await m.crew.start("t", "/repo", { ci: {}, autoApprove: true, skipPlanApproval: true, skipPushApproval: true });
 		assert.deepEqual([job.skipPlanApproval, job.skipPushApproval, job.autoApprove], [undefined, undefined, undefined]);
+	});
+
+	test("a Tier 2 plan is never passed by a skip: the job stops for a person, and says why (#99)", async () => {
+		const plan = "1. Edit the login check. TIER 2 - needs human approval\nWaiting for \"go\"";
+		const { job, engine } = await run({ planner: [plan], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.match(job.note ?? "", /plan touches Tier 2 \(a step marked TIER 2\): a crew step cannot change Tier 2 files/);
+		assert.deepEqual(engine.calls.map((c) => c.role), ["planner"], "no worker round spent on work that cannot land");
+		const asked = await run({ planner: [plan] }, {});
+		assert.match(asked.job.note ?? "", /plan touches Tier 2/, "also said when the plan waits anyway");
+		const plain = await run({ planner: ["1. Edit the readme"], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
+		assert.notEqual(plain.job.status, "awaiting_plan_approval", "a plan with no Tier 2 still passes");
+	});
+
+	test("tier2: proposal ends a job with a Tier 2 plan as a proposal, with no code (#100)", async () => {
+		const { job, engine } = await run({ planner: ["1. Change auth. TIER 2 - needs human"] }, { tier2: "proposal" });
+		assert.equal(job.status, "proposal");
+		assert.equal(job.tier2, "proposal");
+		assert.match(job.note ?? "", /no code written \(tier2: proposal\)/);
+		assert.deepEqual(engine.calls.map((c) => c.role), ["planner"]);
+	});
+
+	test("a worker round the gate stopped from changing Tier 2 files stops at once, with the paths (#99)", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["could not edit"], reviewer: ["Verdict: APPROVE"] });
+		const runStep = m.engine.runStep.bind(m.engine);
+		m.engine.runStep = async (req) => ({ ...(await runStep(req)), ...(req.role === "worker" ? { tier2Blocked: ["src/auth/login.ts"] } : {}) });
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
+		assert.match(job.note ?? "", /refused the worker's change to, or command on, Tier 2 file \(src\/auth\/login\.ts\)/);
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker"], "no review of work that cannot land");
+		assert.deepEqual(job.steps.at(-1)?.tier2Blocked, ["src/auth/login.ts"]);
 	});
 
 	test("an own skip beats the autoApprove shorthand", async () => {
@@ -963,4 +994,16 @@ describe("the note says why a worker left nothing (#68)", () => {
 		assert.match(job.note ?? "", /^worker made no new commits in round 1: the permission gate blocked 4 of its commands \(`git add -A`, `bun test`, `bunx tsc`, \.\.\.\)\. With no answer from Jev/);
 		assert.equal(noCommitsNote({ ...job, round: 2 }, { role: "worker", round: 2 } as never), "worker made no new commits in round 2");
 	});
+});
+
+test("the gate's allowed list reaches a local job only in a sandbox with no network, or with runTests on (#69)", async () => {
+	const { stepRequest } = await import("../src/flow-steps.ts");
+	const base = { id: "j1", task: "t", repo: "/r", branch: "crew/j1", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", allowedCommands: ["npm test"], testCommand: "npm test" } as Job;
+	const step = { role: "worker", round: 1, model: "m", status: "running", cost: 0 } as Job["steps"][number];
+	const allowed = (over: Partial<Job>) => stepRequest({ ...base, ...over }, step, DEFAULTS, "p", false).allowedCommands;
+	assert.equal(allowed({}), undefined);
+	assert.deepEqual(allowed({ runTests: true }), ["npm test"]);
+	assert.equal(allowed({ runTests: true, issue: 7 }), undefined, "never a board job on the host");
+	assert.deepEqual(allowed({ sandboxCfg: { image: "node:24", network: "none" }, issue: 7 }), ["npm test"], "a container nothing can leave");
+	assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "bridge" }, issue: 7 }), undefined, "a copied .env could leave over the network");
 });

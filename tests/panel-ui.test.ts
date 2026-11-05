@@ -624,3 +624,10 @@ test("issuesCutNote: the Board says how many open issues it does not show (#85)"
 	assert.match(issuesCutNote(1), /newest 100 open issues\. 1 older issue is not shown/);
 	assert.match(issuesCutNote(42), /42 older issues are not shown.*crew board --issue/);
 });
+
+test("a board job that ended as a proposal can be rejected, which frees its issue (#100)", () => {
+	const proposal = { id: "j1", status: "proposal", issue: 7, steps: [] };
+	assert.ok(actionsFor(proposal).includes("reject"));
+	assert.ok(!actionsFor(proposal).includes("delete"), "it holds its issue");
+	assert.ok(!actionsFor({ ...proposal, issue: undefined }).includes("reject"), "a local proposal is just deleted");
+});

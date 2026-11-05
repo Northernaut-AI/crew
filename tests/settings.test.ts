@@ -207,3 +207,13 @@ describe("what a new job starts with", () => {
 		assert.throws(() => updateSettings({}, { skipPlanApproval: "yes" } as never), /skipPlanApproval/);
 	});
 });
+
+test("tier2: ask, proposal or skip; the panel may set it; only proposal is saved on a job (#100)", () => {
+	assert.deepEqual(checkSettings({ tier2: "skip" }), { tier2: "skip" });
+	assert.throws(() => checkSettings({ tier2: "draft-pr" }), /tier2 must be one of ask, proposal, skip/);
+	assert.deepEqual(updateSettings({}, { tier2: "proposal" }), { tier2: "proposal" });
+	assert.deepEqual(updateSettings({ tier2: "proposal" }, { tier2: "ask" }), {}, "ask is the default: nothing saved");
+	assert.throws(() => updateSettings({}, { tier2: "yes" } as never), /tier2 must be/);
+	assert.deepEqual(resolveRunOptions({ tier2: "proposal" }, {}), { tier2: "proposal" });
+	assert.deepEqual(resolveRunOptions({ tier2: "skip" }, {}), {}, "skip is for board passes");
+});

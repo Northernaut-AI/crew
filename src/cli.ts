@@ -54,7 +54,7 @@ const NEXT: Partial<Record<Job["status"], string>> = {
 	needs_human: "read crew log <job>; crew approve <job> sends the last review to the worker, or fix it by hand first and approve to review your change; or crew reject <job>",
 	failed: "see the note; fix the cause, then crew resume <job>",
 	over_budget: "continue with a higher cap: crew resume <job> --cost-cap <usd> (not for CI jobs), or crew reject <job>",
-	proposal: "Tier 2: read the proposal in the job file (ci.proposal); a human makes the change",
+	proposal: "Tier 2: read the proposal (CI: ci.proposal in the job file; else the plan, crew log <job> planner); a human makes the change",
 	ready: "hand-off written: crew publish --handoff <dir> --repo <path> pushes it and opens the draft PR",
 };
 
@@ -292,8 +292,8 @@ async function main(argv: string[]) {
 			const dryRun = rest.includes("--dry-run");
 			const issueNumber = boardIssueArg(rest);
 			// Board jobs never skip an approval: other people write issues (ADR 0008).
-			const { noIssues } = resolveRunOptions(readSettings(home), {});
-			const jobOptions = noIssues ? { noIssues } : {};
+			const settings = readSettings(home);
+			const jobOptions = { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}) };
 			if (issueNumber !== undefined) {
 				const { job, warnings } = await startIssue(await getCrew(), store, new GhBoard(), repo, issueNumber, jobOptions);
 				console.log(summary(job));
@@ -301,7 +301,7 @@ async function main(argv: string[]) {
 				return;
 			}
 			const r = await runBoard(await getCrew(), store, new GitActions(), new GhBoard(), repo, max, dryRun, jobOptions);
-			console.log(`${repo}: ${r.ready} ready, ${r.active.length} active, ${r.waiting} waiting (blocked or PR open); max ${max} at once`);
+			console.log(`${repo}: ${r.ready} ready, ${r.active.length} active, ${r.waiting} waiting (blocked or PR open)${r.skipped ? `, ${r.skipped} Tier 2 left to people (tier2: skip)` : ""}; max ${max} at once`);
 			r.active.forEach((j) => console.log(`  active #${j.issue}: ${j.id} ${j.status}`));
 			if (dryRun) r.picks.forEach((i) => console.log(`  would start #${i.number} ${i.title}`));
 			if (!r.picks.length) console.log("  nothing to start now");

@@ -13,7 +13,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
-import { gateDecision, type GateRules } from "./durable-gate.ts";
+import { gateDecision, type GateRules, tier2Refused } from "./durable-gate.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const MAX_BLOCKED = 20;
@@ -63,6 +63,7 @@ export class DurableEngine implements Engine {
 
 		let toolCalls = 0;
 		const blocked = new Set<string>();
+		const tier2 = new Set<string>();
 		const Crew = defineExtension({
 			name: "crew",
 			sections: [
@@ -79,6 +80,7 @@ export class DurableEngine implements Engine {
 						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands }, rules);
 						if (!decision) return undefined;
 						if (command !== undefined && blocked.size < MAX_BLOCKED) blocked.add(command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120));
+						for (const p of tier2Refused(decision.reason)) if (tier2.size < MAX_BLOCKED) tier2.add(p);
 						return { block: decision.reason };
 					},
 				}),
@@ -117,7 +119,7 @@ export class DurableEngine implements Engine {
 			const pending = (await harness.inspect(ctx)).submissions.find((s) => s.conversationId === conv.id);
 			if (!pending && req.resume) {
 				const answer = await lastAnswer(conv);
-				if (answer) return { text: answer, cost: await cost(harness, conv), toolCalls, blocked: [...blocked] };
+				if (answer) return { text: answer, cost: await cost(harness, conv), toolCalls, blocked: [...blocked], ...(tier2.size ? { tier2Blocked: [...tier2] } : {}) };
 			}
 			const submission = pending ? (await harness.submission(pending.id, ctx))! : await conv.submit({ type: "input", content: req.prompt }, ctx);
 			harness.resume();
@@ -141,7 +143,7 @@ export class DurableEngine implements Engine {
 			}
 			const text = textOf(message.content);
 			if (!text.trim()) throw new Error("durable run's final message has no text");
-			return { text, cost: (await cost(harness, conv)) - costBefore, toolCalls, blocked: [...blocked] };
+			return { text, cost: (await cost(harness, conv)) - costBefore, toolCalls, blocked: [...blocked], ...(tier2.size ? { tier2Blocked: [...tier2] } : {}) };
 		} finally {
 			clearTimeout(timer);
 			this.open.delete(harness);

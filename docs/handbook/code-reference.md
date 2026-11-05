@@ -74,6 +74,16 @@ scripts/setup.sh    hooks and tests
 | `exitCodeFor` | 1 when one of the jobs ended `failed`, so `run`, `approve` and `resume` exit 1. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
 
+## src/flow-stops.ts
+
+Where a job stops, and the note it leaves.
+
+| Name | Purpose |
+| --- | --- |
+| `localPlanStop` | Where a local job stops after its plan. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
+| `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
+| `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any. |
+
 ## src/flow.ts
 
 Class `Crew`: the dispatcher. Its constructor takes a store, an engine, actions, a config reader, a test runner and a Docker client.
@@ -108,7 +118,6 @@ Helpers of the dispatcher.
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
 | `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost). |
 | `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. |
-| `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
 | `isRunning` | Another process may be saving a job with this status. |
 | `filesOnStop` | This job files its findings at this stop. |
@@ -183,6 +192,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | --- | --- |
 | `GateRules`, `GateInput` | Types: the rules of the permission gate, and one tool call. |
 | `gateDecision` | Runs the rules on one tool call. Returns the reason if the gate blocks it. |
+| `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
 
 ## src/sandbox.ts
 
@@ -248,7 +258,8 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
-| `resolveRunOptions` | The skipped approvals and the filing of a new job: its own flags, else the settings. |
+| `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. |
+| `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. |
 
 ## src/config.ts

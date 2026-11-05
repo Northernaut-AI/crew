@@ -31,6 +31,7 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `skipPushApproval` | `false` | New local jobs push and open a PR on an approving review with no person. See [Run without approval](#run-without-approval). |
 | `autoApprove` | none | Both skips at once. An old settings file has it. The panel replaces it with the two skips when you save. |
 | `fileIssues` | `true` | New local and board jobs file what their steps reported when they stop, once a worker step ran. Not when you reject the job; a board or fix job files only after its push. CI jobs ignore it: they need `--file-issues`. |
+| `tier2` | `ask` | What a job does when its plan touches Tier 2. A crew step can never change Tier 2 files: the permission gate refuses them, and there is no one to ask. `ask`: stop at plan approval and say so, even with `skipPlanApproval`. `proposal`: end the job as `proposal`, with the plan and no code. `skip`: as `ask`, and board passes (Auto-pick) do not pick `risk:tier2` issues. A worker round that the gate stops from changing a Tier 2 file stops at once, whatever the mode. The panel can change it: each value only makes jobs stop earlier. |
 | `runTests` | `false` | New local jobs without a sandbox run the repo's test command on this machine, outside the permission gate, before the first worker step and on each new commit. The worker can change what that command runs (`package.json` scripts, test files), so this runs agent-written code with your login. Board and fix jobs never do. Set it by hand in the file: the panel cannot change it. `crew run --no-run-tests` turns it off for one job. |
 | `models` | none | The model of each role, for all folders. |
 | `repos.<folder>.models` | none | The model of each role, for one folder. The key is the absolute path of the main checkout. |
@@ -181,13 +182,13 @@ Do not set these by hand.
 | Variable | Meaning |
 | --- | --- |
 | `CREW_ROLE` | The role of the step. The permission gate blocks outbound commands when it is set. |
-| `CREW_ALLOWED_COMMANDS` | CI only. JSON list of the product's commands, which the gate allows. Crew removes any value inherited from its own environment. |
+| `CREW_ALLOWED_COMMANDS` | JSON list of the product's commands (`product-pack.yml` `commands`) and the job's test command, which the gate allows without Jev. CI jobs, and local jobs in a sandbox with no network (`network: none`) or with `runTests` on (#69). Never board or fix jobs without a sandbox. Crew removes any value inherited from its own environment. |
 | `CREW_SANDBOX`, `CREW_SANDBOX_ROOT` | Sandbox jobs only. The container, and the host folder that it mounts. |
 | `GIT_CONFIG_COUNT` | Crew adds `core.fsmonitor=false` to it when it runs `gh`, and keeps any entries that are already set. |
 
 ## product-pack.yml
 
-An optional file in the root of the repo. Crew reads it in CI only, once, before any step.
+An optional file in the root of the repo. Crew reads it once, when a job starts, from the main checkout. CI uses all of it. A local job uses only its `commands`, as the gate's allowed list, and only in a sandbox with no network or with `runTests` on.
 
 ```yaml
 commands:
