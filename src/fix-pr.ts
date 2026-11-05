@@ -12,6 +12,8 @@ const RUN_ID = /\/actions\/runs\/(\d+)/;
 export interface FixablePr {
 	/** The PR's head branch on origin: where the job pushes. */
 	branch: string;
+	/** Who opened the PR: the push adds commits to their branch. */
+	author?: string;
 	task: string;
 }
 
@@ -30,7 +32,7 @@ export function fixPrTask(pr: Pick<PrView, "number" | "title" | "url" | "headRef
 	].join("\n");
 }
 
-/** Throws when the PR is not one crew can fix: not open, from a fork, or with no failing check. */
+/** Throws when the PR is not one crew can fix: not open, from a fork, from the default branch, or with no failing check. */
 export async function readFixablePr(repo: string, n: number, exec: GhExec, cwd: string): Promise<FixablePr> {
 	const { slug } = await originRepo(repo, exec);
 	const gh = async (args: string[]) => {
@@ -41,11 +43,14 @@ export async function readFixablePr(repo: string, n: number, exec: GhExec, cwd: 
 	const pr = JSON.parse(await gh(["pr", "view", String(n), "-R", slug, "--json", `${PR_FIELDS},state`])) as PrView & { state: string };
 	if (pr.state !== "OPEN") throw new Error(`PR #${n} is not open`);
 	if (pr.isCrossRepository) throw new Error(`PR #${n} comes from a fork: crew cannot push to it`);
+	// A fix job pushes to the PR's head branch. Never the default branch (a main -> release PR), whatever branch protection says.
+	const defaultBranch = (await gh(["repo", "view", slug, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"])).trim();
+	if ([defaultBranch, "main", "master"].includes(pr.headRefName)) throw new Error(`PR #${n} is from ${pr.headRefName}: crew never pushes to the default branch, main or master`);
 	const failed = ciState(pr.statusCheckRollup ?? []).checks.filter((c) => c.state === "failed");
 	if (!failed.length) throw new Error(`PR #${n} has no failing check`);
 	const runs = [...new Set(failed.map((c) => RUN_ID.exec(c.url ?? "")?.[1]).filter((id): id is string => !!id))].slice(0, MAX_RUNS);
 	// Best effort: a check from outside GitHub Actions has no run, and the worker can still run the tests itself.
 	const logs = await Promise.all(runs.map((id) => gh(["run", "view", id, "-R", slug, "--log-failed"]).catch(() => "")));
 	const log = redact(logs.join("\n")).trim();
-	return { branch: pr.headRefName, task: fixPrTask(pr, failed, log.slice(-LOG_CHARS)) };
+	return { branch: pr.headRefName, ...(pr.author?.login ? { author: pr.author.login } : {}), task: fixPrTask(pr, failed, log.slice(-LOG_CHARS)) };
 }

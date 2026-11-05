@@ -272,14 +272,14 @@ The repo name at the top, with the GitHub mark, is the title of the page. Tap it
 |---|---|---|
 | To do | Open issues with no job that are not assigned to you, at most 100. An issue for someone else has an **Assigned to** chip. | **Start job**. A blocked issue shows its blocker and has no button. |
 | Assigned to me | Open issues assigned to your `gh` login with no job, at most 100 | **Start job**. A blocked issue shows its blocker and has no button. |
-| In progress | This folder's jobs that are not done or cancelled | Tap to open the job. |
+| In progress | This folder's jobs that are not done or cancelled. A job whose issue is assigned to you has an **Assigned to you** chip. | Tap to open the job. |
 | Pull requests | All open PRs on the repo, by anyone, at most 100 | **Accept**, **Mark ready** for a draft, and **Fix checks** for a PR with a failing check. |
 
 Tap an issue to read it. Tap a PR to see each check, with a link to its log.
 
-**Start job** starts a normal job in its own worktree, and assigns the issue to you. It stops for plan approval and push approval unless your settings skip them. The sheet warns you if the issue is `risk:tier2`, if other jobs are active in the folder, or if someone else has the issue, but you can go on. If you reject the job, crew removes the assignment, but only if crew made it.
+**Start job** starts a normal job in its own worktree, and assigns the issue to you. It always stops for plan approval and push approval, whatever Settings say. The sheet warns you if the issue is `risk:tier2`, if other jobs are active in the folder, or if someone else has the issue, but you can go on. If you reject the job, crew removes the assignment, but only if crew made it.
 
-**Fix checks** shows on a PR that has a failing check and does not come from a fork. It starts a job on the PR's own branch, with the failing checks and the end of their log as the task. The job stops for plan approval and push approval unless your settings skip them, as **Start job** does. When you approve the push, crew adds its commits to the PR, and GitHub runs the checks again. The card shows **Fixing** while that job is open. If the checks fail again, tap **Fix checks** again. See [`crew fix-pr`](cli.md#crew-fix-pr).
+**Fix checks** shows on a PR that has a failing check and does not come from a fork. It starts a job on the PR's own branch, with the failing checks and the end of their log as the task. The job always stops for plan approval and push approval, as **Start job** does. Crew refuses a PR whose head is the default branch. When you approve the push, crew adds its commits to the PR, and GitHub runs the checks again. The card shows **Fixing** while that job is open. If the checks fail again, tap **Fix checks** again. See [`crew fix-pr`](cli.md#crew-fix-pr).
 
 **Accept** merges the PR, and deletes its branch. The button is off, and the card says why, unless every one of these is true:
 

@@ -240,9 +240,9 @@ async function main(argv: string[]) {
 			if (!(Number.isInteger(max) && max >= 1 && max <= 4)) throw new Error("--max must be 1-4");
 			const dryRun = rest.includes("--dry-run");
 			const issueNumber = boardIssueArg(rest);
-			const jobOptions = resolveRunOptions(readSettings(home), {}, process.env.CREW_PI_NO_EXTENSIONS === "1");
-			if (!dryRun && jobOptions.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
-			if (!dryRun && jobOptions.skipPushApproval) console.log("Push approval is skipped: an approving review opens the PR with no person.");
+			// Board jobs never skip an approval: other people write issues (ADR 0008).
+			const { noIssues } = resolveRunOptions(readSettings(home), {});
+			const jobOptions = noIssues ? { noIssues } : {};
 			if (issueNumber !== undefined) {
 				const { job, warnings } = await startIssue(await getCrew(), store, new GhBoard(), repo, issueNumber, jobOptions);
 				console.log(summary(job));
@@ -275,12 +275,12 @@ async function main(argv: string[]) {
 		case "fix-pr": {
 			const { repo, pr } = prArgs(rest);
 			const { realExec } = await import("./panel/health.ts");
-			const chosen = resolveRunOptions(readSettings(home), {}, process.env.CREW_PI_NO_EXTENSIONS === "1");
-			const { branch, task } = await readFixablePr(repo, pr, realExec, home);
+			// A fix job never skips an approval: it pushes to a branch someone else may own, with commits shaped by CI log text.
+			const { noIssues } = resolveRunOptions(readSettings(home), {});
+			const { branch, author, task } = await readFixablePr(repo, pr, realExec, home);
 			if (store.list().some((j) => (j.baseRepo ?? j.repo) === repo && j.pushTo === branch && j.status !== "done" && j.status !== "cancelled")) throw new Error(`PR #${pr} already has a fix job; finish or reject it first`);
-			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
-			if (chosen.skipPushApproval) console.log("Push approval is skipped: an approving review pushes to the PR's branch with no person.");
-			console.log(summary(await (await getCrew()).start(task, repo, { worktree: true, fixBranch: branch, ...chosen })));
+			if (author) console.log(`PR #${pr} is by ${author}: the push adds commits to their branch.`);
+			console.log(summary(await (await getCrew()).start(task, repo, { worktree: true, fixBranch: branch, ...(noIssues ? { noIssues } : {}) })));
 			return;
 		}
 		case "panel": {

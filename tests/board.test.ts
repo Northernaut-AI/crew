@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, insideRoot } from "../src/actions.ts";
-import { type BoardIssue, type GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
+import { type BoardIssue, type BoardJobOptions, type GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Job } from "../src/types.ts";
@@ -178,15 +178,17 @@ describe("start one issue", () => {
 		assert.deepEqual(warnings, []);
 	});
 
-	test("a board job follows the filing flag and the approval skips from the settings", async () => {
+	test("a board job follows the filing flag, and never skips an approval: other people write issues", async () => {
 		const s = setup([issue(1)]);
-		const run = startIssue(s.crew, s.store, s.github, "/repo", 1, { noIssues: true, skipPlanApproval: true, skipPushApproval: true });
+		// Even a caller that passes the skips (untyped) does not get them through.
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1, { noIssues: true, skipPlanApproval: true, skipPushApproval: true, autoApprove: true } as BoardJobOptions);
 		await settle();
 		s.gates[0]();
 		await run;
 		assert.equal(s.starts[0].opts.noIssues, true);
-		assert.equal(s.starts[0].opts.skipPlanApproval, true);
-		assert.equal(s.starts[0].opts.skipPushApproval, true);
+		assert.equal(s.starts[0].opts.skipPlanApproval, undefined);
+		assert.equal(s.starts[0].opts.skipPushApproval, undefined);
+		assert.equal((s.starts[0].opts as { autoApprove?: boolean }).autoApprove, undefined);
 	});
 
 	test("a board job with no skips asks for both approvals", async () => {
@@ -199,10 +201,10 @@ describe("start one issue", () => {
 		assert.equal(s.starts[0].opts.skipPushApproval, undefined);
 	});
 
-	test("a pass with max 2 starts two unlabelled issues, assigns both and passes the skips", async () => {
+	test("a pass with max 2 starts two unlabelled issues, assigns both, and skips no approval", async () => {
 		const bare = (n: number) => issue(n, { labels: ["bug"] });
 		const s = setup([bare(1), bare(2), bare(3)]);
-		const run = runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, false, { skipPlanApproval: true });
+		const run = runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, false, { skipPlanApproval: true } as BoardJobOptions);
 		// The second start waits on the claim lock, so its gate opens after the first one is released.
 		for (let i = 0; i < 2; i++) {
 			while (s.gates.length <= i) await settle();
@@ -210,7 +212,7 @@ describe("start one issue", () => {
 		}
 		const r = await run;
 		assert.deepEqual(r.started.map((j) => j.issue).sort(), [1, 2]);
-		assert.deepEqual(s.starts.map((x) => [x.opts.issue, x.opts.assignedByCrew, x.opts.skipPlanApproval]).sort(), [[1, true, true], [2, true, true]]);
+		assert.deepEqual(s.starts.map((x) => [x.opts.issue, x.opts.assignedByCrew, x.opts.skipPlanApproval]).sort(), [[1, true, undefined], [2, true, undefined]]);
 		rmSync(s.home, { recursive: true, force: true });
 	});
 
