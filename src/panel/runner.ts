@@ -12,9 +12,9 @@ import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.t
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
 const RUN_ID = /^r[a-z0-9]{12,24}$/;
 const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
-const ACTIONS = ["run", "approve", "reject", "resume", "log", "board", "improve", "issues", "merge", "pr-ready"];
+const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready"];
 /** These start no agent, so a job's profile does not matter to them. */
-const NO_AGENT = ["reject", "log", "issues"];
+const NO_AGENT = ["reject", "delete", "log", "issues"];
 const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "costCap", "issueNumber", "pr", "sha", "method"];
 
 export interface ActionRequest {
@@ -161,6 +161,10 @@ export function buildCommand(r: ActionRequest): Command {
 		case "reject": {
 			const id = jobId(r.jobId);
 			return cmd(r.reason ? ["reject", id, text(r.reason, "reason", 500)] : ["reject", id], id);
+		}
+		case "delete": {
+			const id = jobId(r.jobId);
+			return cmd(["delete", id], id);
 		}
 		case "log": {
 			const id = jobId(r.jobId);

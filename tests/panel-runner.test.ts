@@ -32,6 +32,7 @@ describe("panel runner: argv", () => {
 		assert.deepEqual(buildCommand({ action: "resume", profile: "crew", jobId: ID }).args, ["resume", ID]);
 		assert.deepEqual(buildCommand({ action: "reject", profile: "crew", jobId: ID, reason: "not needed" }).args, ["reject", ID, "not needed"]);
 		assert.deepEqual(buildCommand({ action: "reject", profile: "crew", jobId: ID }).args, ["reject", ID]);
+		assert.deepEqual(buildCommand({ action: "delete", profile: "crew", jobId: ID }).args, ["delete", ID]);
 		assert.deepEqual(buildCommand({ action: "log", profile: "crew", jobId: ID, role: "worker" }).args, ["log", ID, "worker"]);
 		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "Add a README", repo }).args, ["run", "Add a README", "--repo", repo]);
 		assert.deepEqual(buildCommand({ action: "board", profile: "crew", repo, max: 3, dryRun: true }).args, ["board", "--repo", repo, "--max", "3", "--dry-run"]);

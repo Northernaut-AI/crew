@@ -1,7 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Job } from "./types.ts";
+import type { Job, JobStatus } from "./types.ts";
+
+/** Stopped, with no decision waiting on a human to approve. Kept equal to `DELETABLE` in src/panel/ui/render.js by a test. */
+export const DELETABLE: JobStatus[] = ["done", "cancelled", "proposal", "ready", "failed", "over_budget"];
 
 /** The logbook: one JSON file per job, written atomically after every change. */
 export class Store {
@@ -24,6 +27,14 @@ export class Store {
 		const file = join(this.dir, `${id}.json`);
 		if (!existsSync(file)) throw new Error(`No job ${id}`);
 		return JSON.parse(readFileSync(file, "utf8")) as Job;
+	}
+
+	/** Removes the job file only. Its worktree and branch stay: `crew board` cleans those. */
+	remove(id: string): Job {
+		const job = this.load(id);
+		if (!DELETABLE.includes(job.status)) throw new Error(`Job ${id} is ${job.status}; only a stopped job can be deleted (reject it first)`);
+		rmSync(join(this.dir, `${id}.json`));
+		return job;
 	}
 
 	list(): Job[] {

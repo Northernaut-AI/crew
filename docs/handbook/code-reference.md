@@ -108,7 +108,8 @@ Helpers of the dispatcher.
 
 | Name | Purpose |
 | --- | --- |
-| `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first. |
+| `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job. |
+| `DELETABLE` | The statuses that `Store.remove` accepts. |
 | `newJobId` | Makes a job id. |
 
 ## src/engine.ts
