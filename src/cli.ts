@@ -14,6 +14,7 @@ import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
 import { formatStats, jobStats } from "./stats.ts";
+import { lockHolder } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -143,6 +144,8 @@ const UNFINISHED: Job["status"][] =["planning", "working", "reviewing", "pushing
 
 /** `crew delete`. Board passes clean worktrees by walking job files: without the file, nothing would remove its worktree (#79). */
 export async function deleteJob(store: Store, actions: Pick<GitActions, "removeWorktree">, id: string): Promise<Job> {
+	const pid = lockHolder(store.dir, id);
+	if (pid) throw new Error(`Job ${id} is being run by crew process ${pid}; reject it first`);
 	const found = store.list().find((j) => j.id === id);
 	if (found && DELETABLE.includes(found.status) && !holdsIssue(found) && found.baseRepo && found.repo !== found.baseRepo) await actions.removeWorktree(found.baseRepo, found.repo);
 	return store.remove(id);

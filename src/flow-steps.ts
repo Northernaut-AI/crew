@@ -1,9 +1,10 @@
 import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Globs, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
-import { MAX_COST_CAP_USD } from "./config.ts";
+import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
 import { extensionArgs } from "./engine.ts";
-import { withoutFindings } from "./issues.ts";
-import type { Actions, CiState, Job, Role, TestRunner } from "./types.ts";
+import { sandboxRoot } from "./sandbox.ts";
+import { addFindings, withoutFindings } from "./issues.ts";
+import type { Actions, CiState, Job, Role, Step, StepRequest, StepResult, TestRunner } from "./types.ts";
 
 /** Helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal, the checks on what a human chooses. */
 
@@ -290,4 +291,26 @@ export async function handOff(actions: Actions, job: Job, ci: CiState, dir: stri
 		jobId: job.id, branch: job.branch, baseSha: ci.baseSha!, headSha, title: prTitle(job), body: prBody(job),
 		...(ci.issue ? { closes: ci.issue } : {}),
 	});
+}
+
+/** The engine request for a step: CI allowlist and sandbox come only from the job. */
+export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean): StepRequest {
+	return {
+		role: step.role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[step.role],
+		prompt, cwd: job.repo, resume,
+		...(job.ci?.allowedCommands ? { allowedCommands: job.ci.allowedCommands } : {}),
+		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo) } } : {}),
+	};
+}
+
+/** A finished step's output, findings, tool counts and cost, on the step and the job. */
+export function recordStep(job: Job, step: Step, result: StepResult): void {
+	step.status = "done";
+	step.output = result.text;
+	addFindings(job, result.text);
+	step.cost += result.cost;
+	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
+	if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];
+	step.endedAt = new Date().toISOString();
+	job.costTotal += result.cost;
 }

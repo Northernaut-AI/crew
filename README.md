@@ -283,9 +283,9 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
   same is `crew resume <job> --cost-cap <usd>`. Editing `costCapUsd` in `.crew.json` changes only new jobs. CI jobs
   and jobs that went over budget before this option existed cannot be continued. A push is never stopped by the
   cap, because it costs no model money.
-- **Stuck jobs:** a job in a running status with no live panel run shows **Stuck?** with Resume and Reject. The
-  panel cannot see a terminal, so if a terminal is running that job, Resume starts a second copy; the confirm
-  sheet says so. A job that stopped before its first step (a dirty checkout, for example) offers only Reject,
+- **Stuck jobs:** a job in a running status with no live panel run and no crew process holding its lock shows
+  **Stuck?** with Resume and Reject. A job a terminal runs shows as running, with Reject, which asks that process to
+  stop the job first; crew refuses a second copy. A job that stopped before its first step (a dirty checkout, for example) offers only Reject,
   because a resume would plan on whatever branch is checked out.
 - **PR into another branch:** a job branch always starts from `main`, so a PR into another branch can also
   show commits crew did not review, or conflicts. The panel warns you before it starts.

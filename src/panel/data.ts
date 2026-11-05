@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { SAFE_BRANCH } from "../actions.ts";
+import { lockHolder } from "../job-lock.ts";
 import { type CiState, ciState, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo, SAFE_REMOTE } from "../pr.ts";
 import type { Job, JobStatus, Role, Step } from "../types.ts";
 import type { Exec } from "./health.ts";
@@ -42,6 +43,8 @@ export interface JobView extends Job {
 	profile?: Profile;
 	/** Running statuses only: the live panel run that may be driving this job. Computed, never saved. */
 	liveRun?: string;
+	/** The pid of a live crew process that holds the job's lock (a terminal run, or a panel run). Computed, never saved. */
+	runner?: number;
 }
 
 export interface JobFilter {
@@ -109,6 +112,7 @@ export function listJobs(home = crewHome(), f: JobFilter = {}): JobView[] {
 			const view: JobView = { ...j, next: nextAction(j.status), profile: profileOf(runs, j) };
 			if (view.next === "watch") {
 				view.liveRun = live.find((r) => mayDrive(r, j))?.id;
+				view.runner = lockHolder(join(home, "jobs"), j.id); // a run from a terminal is not stuck (#75)
 				if (stalled(view)) view.next = "resume";
 			}
 			return view;

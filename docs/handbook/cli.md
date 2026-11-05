@@ -175,7 +175,7 @@ crew reject <job> ["reason"]
 Sets the job to `cancelled`. The reason becomes the note. The default note is `rejected by human`.
 
 - This works from any status, also from `done`.
-- This changes only the job file. **It does not stop a running step.** A process that is still working on the job can overwrite the status when it saves.
+- If another crew process runs the job (a terminal, the panel or a board pass), crew asks it to stop that job's step first and waits up to 20 seconds, then cancels the job. Crew never signals that process: it checks for the request twice a second. The stopped step's cost is not counted (#54).
 - For a board job, this frees the issue.
 
 ## crew delete

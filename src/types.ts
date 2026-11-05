@@ -193,6 +193,8 @@ export interface StepRequest {
 	skillsDir?: string;
 	/** Per-step time limit; the engine default applies when unset. */
 	timeoutMs?: number;
+	/** Aborts the step: its job was rejected from another process (#55). */
+	signal?: AbortSignal;
 	/** CI only: commands the permission gate allows without Jev (passed to Pi as CREW_ALLOWED_COMMANDS). */
 	allowedCommands?: string[];
 	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */

@@ -40,7 +40,7 @@ export function statusChip(status) {
 }
 
 /** A running status with no live panel run: the process died, or a terminal runs it (the panel cannot see terminals). */
-export const stalled = (job) => nextAction(job.status) === "watch" && !job.liveRun;
+export const stalled = (job) => nextAction(job.status) === "watch" && !job.liveRun && !job.runner;
 
 /** Same limit as config.ts, which the browser cannot import; a test keeps them equal. */
 export const MAX_COST_CAP_USD = 50;
@@ -115,7 +115,8 @@ export function actionsFor(job) {
 	const a = [];
 	if (job.status === "awaiting_plan_approval" || job.status === "needs_human") a.push("approve");
 	if (job.status === "awaiting_push_approval") a.push("accept");
-	if (stalled(job) || ["awaiting_plan_approval", "awaiting_push_approval", "needs_human", "over_budget", "failed"].includes(job.status)) a.push("reject");
+	// A job another crew process runs can be rejected: crew stops that process first (#55).
+	if (stalled(job) || job.runner || ["awaiting_plan_approval", "awaiting_push_approval", "needs_human", "over_budget", "failed"].includes(job.status)) a.push("reject");
 	// No steps: setup failed (a dirty checkout, say), so the job's branch may not exist and a resume would plan on whatever is checked out.
 	if (job.status === "failed" || canRaiseCap(job) || (stalled(job) && job.steps?.length)) a.push("resume");
 	// Not while it runs: crew refuses, because two processes would be saving the job.
@@ -152,7 +153,7 @@ export function confirmCopy(action, job, base = "main") {
 	if (action === "delete") return { title: "Delete this job?", body: `${job.id} and its step logs are removed from the panel, and its worktree if it has one. Its branch stays. This cannot be undone.`, confirm: "Delete", danger: true };
 	if (action === "approve") return { title: "Approve this job?", body: job.status === "awaiting_plan_approval" ? "The worker starts on the plan now." : "If you changed the code, the reviewer looks at it. If not, the worker gets the last review.", confirm: "Approve", danger: false };
 	if (job.status === "over_budget") return { title: "Continue with a higher cap?", body: `It has spent $${job.costTotal.toFixed(2)} and continues from where it stopped, up to the new cap.`, confirm: "Resume", danger: false };
-	return { title: "Resume this job?", body: job.status === "failed" ?"It continues from the failed step." : "It continues from the last saved step. If a terminal is still running this job, this starts a second copy.", confirm: "Resume", danger: false };
+	return { title: "Resume this job?", body: job.status === "failed" ?"It continues from the failed step." : "It continues from the last saved step. Crew refuses if another process still runs this job.", confirm: "Resume", danger: false };
 }
 
 /** Which approvals a settings object or a job skips. A file from before the two skips has `autoApprove`: it skipped both. */
