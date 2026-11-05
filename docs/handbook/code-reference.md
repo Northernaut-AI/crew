@@ -113,6 +113,7 @@ Helpers of the dispatcher.
 | `isRunning` | Another process may be saving a job with this status. |
 | `filesOnStop` | This job files its findings at this stop. |
 | `afterHuman` | Where a job goes on from `needs_human`: the reviewer if the code changed, else the worker. |
+| `fewFiles` | A short file list for a job note: the first 10 and a count. |
 | `runTestsTidy` | Runs the test command, then undoes only the files the run changed or created. |
 | `testOnce` | Runs the test command once for a commit (tidy), and notes test setup files the diff changed. |
 | `openFixPr` | A fix job's PR while it is open, by its saved number. |

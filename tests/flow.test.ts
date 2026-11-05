@@ -121,6 +121,11 @@ class FakeActions implements Actions {
 	async findPr(_repo: string, branch: string) {
 		return branch === this.worktreeFrom ? this.fixPr : this.pr;
 	}
+	openPrCalls: number[] = [];
+	async openPr(_repo: string, n: number) {
+		this.openPrCalls.push(n);
+		return this.fixPr;
+	}
 	/** What the job changed, as `git diff --name-only base..head` would list it. */
 	changed: string[] = ["src/a.ts"];
 	changedFrom?: string;
@@ -633,9 +638,11 @@ describe("crew flow", () => {
 		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9 });
 		assert.equal(job.fixPr, 9);
+		assert.deepEqual(actions.openPrCalls, [], "nothing checked before a push is due");
 		job = await crew.approve(job.id);
 		actions.crashAfterPush = true;
 		await crew.approve(job.id);
+		assert.deepEqual(actions.openPrCalls, [9], "the PR is checked by its number before the push");
 		actions.fixPr = undefined;
 		job = await crew.resume(job.id);
 		assert.equal(job.status, "done");

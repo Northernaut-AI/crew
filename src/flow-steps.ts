@@ -71,15 +71,20 @@ export async function afterHuman(actions: Actions, job: Job): Promise<"working" 
 /** What a pass of the test command does not prove when the diff changed it: what it runs, its config, or deleted test files (#81). */
 const TEST_SETUP = /(^|\/)(package\.json|(jest|vitest|playwright|karma|cypress|ava|wdio)\.config\.[a-z]+|\.mocharc[^/]*|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|bunfig\.toml|deno\.jsonc?|Makefile)$/;
 
+/** A note-sized file list: an untracked folder can hold thousands of files. */
+export const fewFiles = (files: string[]): string => `${files.slice(0, 10).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}`;
+
 type TidyActions = Pick<Actions, "statusEntries" | "discardNew">;
 
 /** Runs the test command, then undoes what the run wrote: snapshots, coverage or a test database must not reach the review, a commit or the PR (#76). */
 export async function runTestsTidy(actions: TidyActions | undefined, repo: string, command: string, runTests: TestRunner): Promise<Awaited<ReturnType<TestRunner>>> {
-	const before = actions?.statusEntries && actions.discardNew ? await actions.statusEntries(repo) : undefined;
+	const before = actions?.statusEntries && actions.discardNew ? await actions.statusEntries(repo).catch(() => undefined) : undefined;
+	const since = Date.now();
 	try {
 		return await runTests(repo, command);
 	} finally {
-		if (before) await actions!.discardNew!(repo, before);
+		// Best effort: what stays is seen by the uncommitted-changes checks, and the test result still counts.
+		if (before) await actions!.discardNew!(repo, before, since).catch(() => undefined);
 	}
 }
 
@@ -103,7 +108,7 @@ export async function ciChecks(actions: Actions, job: Job, ci: CiState, sha: str
 	const tier2 = tier2Hits(ci.changed, ci.tier2Globs);
 	if (tier2.length) return { proposal: ciProposal(job, tier2), note: `change touches Tier 2: ${tier2.join(", ")}` };
 	const loose = await actions.uncommitted(job.repo);
-	if (loose.length) return { note: `uncommitted changes after the fix: ${loose.join(", ")}` };
+	if (loose.length) return { note: `uncommitted changes after the fix: ${fewFiles(loose)}` };
 	if (!actions.diff) throw new Error("these actions cannot diff");
 	const reproFiles = await actions.changedFiles(job.repo, ci.baseSha!, ci.reproSha!);
 	const touched = reproTestEdits(await actions.diff(job.repo, ci.reproSha!, sha, reproFiles));

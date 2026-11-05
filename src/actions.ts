@@ -204,15 +204,18 @@ export class GitActions implements Actions {
 	 * then a new untracked file is removed. Restoring first: a run that edited .gitignore must not make an ignored .env look new.
 	 * Anything already changed or untracked before stays as it was (#76).
 	 */
-	async discardNew(repo: string, before: string[]): Promise<void> {
+	async discardNew(repo: string, before: string[], since = 0): Promise<void> {
 		const had = new Set(before.map((e) => e.slice(2)));
 		const fresh = async (kind: string) => (await this.statusEntries(repo)).filter((e) => e.startsWith(kind) && !had.has(e.slice(2))).map((e) => e.slice(2));
 		for (const path of await fresh("M ")) await run("git", ["checkout", "--", path], repo).catch(() => undefined);
 		for (const path of await fresh("? ")) {
 			try {
 				const target = join(repo, path);
+				const stat = lstatSync(target);
+				// Older than the run: a file the run un-ignored (a .gitignore edit), such as your .env, not one it wrote.
+				if (stat.mtimeMs < since - 1000) continue;
 				// A link the run made is removed itself, never followed.
-				rmSync(lstatSync(target).isSymbolicLink() ? target : insideRoot(repo, path, true), { force: true });
+				rmSync(stat.isSymbolicLink() ? target : insideRoot(repo, path, true), { force: true });
 			} catch {
 				// Best effort: what stays is still seen by the uncommitted-changes checks.
 			}

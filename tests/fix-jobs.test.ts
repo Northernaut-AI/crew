@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
@@ -85,11 +85,30 @@ describe("a host test run (#76, #81)", () => {
 		}, () => {}, new GitActions());
 		assert.equal(existsSync(join(clone, "coverage.xml")), false);
 		assert.equal(existsSync(join(clone, "b-snapshot.txt")), false);
-		assert.equal(readFileSync(join(clone, ".gitignore"), "utf8"), ".env\nnode_modules/\n", "a tracked file the run changed is restored");
+		assert.equal(readFileSync(join(clone, ".gitignore"), "utf8").replaceAll("\r\n", "\n"), ".env\nnode_modules/\n", "a tracked file the run changed is restored (core.autocrlf may add CRs)");
 		assert.equal(readFileSync(join(clone, "a.txt"), "utf8"), "the worker's edit\n");
 		assert.equal(readFileSync(join(clone, "notes.txt"), "utf8"), "mine");
 		assert.equal(existsSync(join(clone, ".env")), true, "git-ignored: left alone");
 		assert.equal(job.tested?.exitCode, 0);
+	});
+
+	test("a file older than the run that the run un-ignored, such as your .env, stays", async () => {
+		const { clone } = repos();
+		writeFileSync(join(clone, ".gitignore"), ".env\nnode_modules/\n# your own edit\n");
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(join(clone, ".env"), old, old);
+		await runTestsTidy(new GitActions(), clone, "npm test", async (repo) => {
+			writeFileSync(join(repo, ".gitignore"), "node_modules/\n"); // .env is no longer ignored
+			writeFileSync(join(repo, "out.log"), "x");
+			return { exitCode: 0, output: "" };
+		});
+		assert.equal(readFileSync(join(clone, ".env"), "utf8"), "SECRET=1\n");
+		assert.equal(existsSync(join(clone, "out.log")), false);
+	});
+
+	test("a tidy step that fails does not replace the test result", async () => {
+		const failing = { statusEntries: async () => [], discardNew: async () => Promise.reject(new Error("git broke")) };
+		assert.equal((await runTestsTidy(failing, "/r", "npm test", async () => ({ exitCode: 3, output: "" }))).exitCode, 3);
 	});
 
 	test("a status.showUntrackedFiles=no config does not hide a file from the before list", async () => {

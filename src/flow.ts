@@ -1,6 +1,6 @@
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, noCommitsNote, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
+import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, noCommitsNote, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { extensionArgs } from "./engine.ts";
@@ -252,7 +252,7 @@ export class Crew {
 						if (!committed) return this.stop(job, "needs_human", "could not reproduce: the reproducer made no changes");
 						ci.reproSha = head.sha;
 						const loose = await this.actions.uncommitted(job.repo);
-						if (loose.length) return this.stop(job, "needs_human", `reproducer left uncommitted changes: ${loose.join(", ")}`);
+						if (loose.length) return this.stop(job, "needs_human", `reproducer left uncommitted changes: ${fewFiles(loose)}`);
 						ci.tests.before = { exitCode: (await this.runTests(job.repo, ci.testCommand!)).exitCode };
 						this.store.save(job);
 						if (ci.tests.before.exitCode === 0) return this.stop(job, "needs_human", `could not reproduce: \`${ci.testCommand}\` passes with the reproduction test`);

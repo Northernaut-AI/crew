@@ -256,7 +256,7 @@ export interface Actions {
 	openPr?(repo: string, n: number, branch: string): Promise<string | undefined>;
 	/** For a host test run: the tree's changes, and undoing only those that came after (#76). */
 	statusEntries?(repo: string): Promise<string[]>;
-	discardNew?(repo: string, before: string[]): Promise<void>;
+	discardNew?(repo: string, before: string[], since?: number): Promise<void>;
 	/** `draft`: no person approved the push. */
 	createPr(repo: string, branch: string, title: string, body: string, base?: string, draft?: boolean): Promise<string>;
 	/** URL of an issue, open or closed, with exactly this title. */
