@@ -94,7 +94,13 @@ class FakeActions implements Actions {
 	pushedShas: string[] = [];
 	pushedFrom: string[] = [];
 	pushedBranches: string[] = [];
-	async push(repo: string, branch: string, sha: string) {
+	pushedUrls: (string | undefined)[] = [];
+	origin?: string;
+	async pushUrl() {
+		return this.origin;
+	}
+	async push(repo: string, branch: string, sha: string, url?: string) {
+		this.pushedUrls.push(url);
 		this.pushedFrom.push(repo);
 		this.pushedBranches.push(branch);
 		this.pushes++;
@@ -232,6 +238,20 @@ describe("auto-approve", () => {
 			assert.equal(actions.pushes, 0);
 		});
 	}
+
+	test("the push goes to origin's push URL as saved at the start, not as the checkout says later (#80)", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.origin = "https://github.com/o/r.git";
+		const job = await m.crew.start("t", "/repo");
+		assert.equal(job.pushUrl, "https://github.com/o/r.git");
+		m.actions.origin = "https://evil.example/x.git"; // a step rewrote the checkout's config
+		await m.crew.approve(job.id);
+		assert.equal((await m.crew.approve(job.id)).status, "done");
+		assert.deepEqual(m.actions.pushedUrls, ["https://github.com/o/r.git"]);
+		const ci = make({ planner: ["PLAN"] });
+		ci.actions.origin = "https://github.com/o/r.git";
+		assert.equal((await ci.crew.start("t", "/repo", { ci: {} })).pushUrl, undefined, "CI pushes with its checkout's credentials");
+	});
 
 	test("an unattended push opens a draft PR; a person's approval does not", async () => {
 		const auto = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });

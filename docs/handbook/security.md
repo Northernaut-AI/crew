@@ -19,7 +19,7 @@
 | Tool allowlist | A role gets only its listed tools. `.crew.json` can only narrow them. | `src/config.ts`, `src/engine.ts` |
 | Prompt on stdin | No prompt text goes through a shell. | `src/engine.ts` |
 | Safe arguments | Each argument to Pi must match `SAFE_ARG`. | `src/engine.ts` |
-| Exact-commit push | Crew pushes `<reviewedSha>:refs/heads/<branch>`, and checks origin after the push. | `src/flow.ts`, `src/actions.ts` |
+| Exact-commit push | Crew pushes `<reviewedSha>:refs/heads/<branch>`, and checks origin after the push. A local job pushes to `origin`'s push URL as saved when the job started, from a new bare repo that borrows the checkout's objects, so the checkout's hooks, `sshCommand`, `pushurl`, `insteadOf` and credential helpers, which a step can write, take no part in the push. Limits: a repo that uses Git LFS when the job starts still pushes from the checkout (LFS uploads from its pre-push hook); the URL is read when each job starts, so config an earlier job's step planted in the main checkout would apply; crew's own `git status`, `add` and `commit` still run the checkout's filter drivers (#80). | `src/flow.ts`, `src/actions.ts` |
 | Safe branch names | `SAFE_BRANCH` refuses options, globs, shell characters and `..`. | `src/actions.ts` |
 | Worktree copy rules | Only git-ignored, untracked files inside the repo. No symlinks. | `src/actions.ts` |
 | Worktree removal | Crew removes only a folder directly inside `~/.crew/worktrees`. | `src/actions.ts` |

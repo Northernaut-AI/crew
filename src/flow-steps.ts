@@ -105,7 +105,7 @@ export function raiseCostCap(job: Job, costCap: number): void {
 export async function checkedPrBase(job: Job, base: string, actions: Actions): Promise<string> {
 	if (job.status !== "awaiting_push_approval") throw new Error(`Job ${job.id} is ${job.status}; --base only applies when approving the push`);
 	if (base === job.branch) throw new Error(`${base} is this job's own branch; the PR needs another branch to go into`);
-	if (!(await actions.remoteSha(job.repo, base))) throw new Error(`Base branch ${base} not found on origin`);
+	if (!(await actions.remoteSha(job.repo, base, job.pushUrl))) throw new Error(`Base branch ${base} not found on origin`);
 	return base;
 }
 
@@ -252,10 +252,10 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void): Pr
 	const reviewed = await reviewedHead(actions, job);
 	// A PR fix pushes to the PR's own branch; the local job branch is only a worktree name.
 	const remote = job.pushTo ?? job.branch;
-	if ((await actions.remoteSha(job.repo, remote)) !== reviewed) {
+	if ((await actions.remoteSha(job.repo, remote, job.pushUrl)) !== reviewed) {
 		// From the main checkout: worktrees share its commits.
-		await actions.push(job.baseRepo ?? job.repo, remote, reviewed);
-		const now = await actions.remoteSha(job.repo, remote);
+		await actions.push(job.baseRepo ?? job.repo, remote, reviewed, job.pushUrl);
+		const now = await actions.remoteSha(job.repo, remote, job.pushUrl);
 		if (now !== reviewed) throw new Error(`remote ${remote} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
 	}
 	job.pushedSha = reviewed;
