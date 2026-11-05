@@ -139,7 +139,42 @@ describe("auto-approve", () => {
 		assert.equal(actions.pushes, 1);
 		assert.equal(job.prUrl, actions.pr);
 		assert.match(actions.prBody, /approved automatically/i, "the PR's reader can see no person looked at it");
-		assert.equal(job.autoApprove, true);
+		assert.deepEqual([job.skipPlanApproval, job.skipPushApproval], [true, true]);
+	});
+
+	test("skipPlanApproval alone: the plan passes, the push still waits for a person", async () => {
+		const { crew, job, actions, engine } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.deepEqual(engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
+		assert.equal(actions.pushes, 0);
+		assert.equal((await crew.approve(job.id)).status, "done");
+		assert.match(actions.prBody, /Plan approved automatically/);
+		assert.doesNotMatch(actions.prBody, /Push approved automatically|Plan and push/);
+	});
+
+	test("skipPushApproval alone: a person reads the plan, then an approving review pushes", async () => {
+		const { crew, job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPushApproval: true });
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.equal((await crew.approve(job.id)).status, "done");
+		assert.equal(actions.pushes, 1);
+		assert.match(actions.prBody, /Push approved automatically/);
+	});
+
+	test("an own skip beats the autoApprove shorthand", async () => {
+		const { job } = await run({ planner: ["PLAN"] }, { autoApprove: true, skipPlanApproval: false });
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.equal(job.skipPlanApproval, undefined);
+		assert.equal(job.skipPushApproval, true);
+	});
+
+	test("a job saved with the old autoApprove still skips both", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const job = await m.crew.start("t", "/repo", { skipPlanApproval: false });
+		assert.equal(job.status, "awaiting_plan_approval");
+		const store = new Store(home);
+		store.save({ ...store.load(job.id), autoApprove: true });
+		assert.equal((await m.crew.approve(job.id)).status, "done");
+		assert.match(m.actions.prBody, /Plan and push approved automatically/);
 	});
 
 	test("the PR of a job a person approved does not say that", async () => {
@@ -191,7 +226,7 @@ describe("auto-approve", () => {
 	test("a repo can never turn it on: a worker can write .crew.json", async () => {
 		const { job } = await run({ planner: ["PLAN"] }, {}, { ...DEFAULTS, autoApprove: true } as typeof DEFAULTS);
 		assert.equal(job.status, "awaiting_plan_approval");
-		assert.equal(job.autoApprove, undefined);
+		assert.equal(job.skipPlanApproval, undefined);
 	});
 
 	test("a saved job keeps it across a restart", async () => {

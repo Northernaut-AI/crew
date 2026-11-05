@@ -2,7 +2,7 @@ import { boardScreen } from "/board.js";
 import { actionLabel, actionsFor, canRaiseCap, confirmCopy, costPercent, esc, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { modelRows, ROLE_INFO } from "/models.js";
-import { $, api, chip, isSplit, notify, pref, sheet, short, state, stuckChip, time } from "/core.js";
+import { $, api, chip, isSplit, notify, pref, sheet, short, skipChip, state, stuckChip, time } from "/core.js";
 import { JOB_ROLES, jobDefaults, modelChoicesList, settingsScreen } from "/settings.js";
 
 function confirm(action, job) {
@@ -76,11 +76,18 @@ async function newJobSheet() {
 				<p class="when-on"><b>On:</b> Hooks run, outside the permission gate. A step can edit a hook. Token variables are removed, but your keyring login still works on this machine.</p>
 			</div></div>
 		</div>
-		<div id="nj-auto-wrap" class="flag"><div class="row"><input type="checkbox" id="nj-auto" aria-describedby="nj-auto-help" ${defaults.autoApprove ? "checked" : ""}><label for="nj-auto">Run without approval</label></div>
-		<div id="nj-auto-help" class="flag-help">
-			<p class="when-off"><b>Off:</b> Crew stops for you after the plan and before the push.</p>
-			<p class="when-on"><b>On:</b> No person approves the plan or the push. When the review says APPROVE, crew pushes and opens a PR. It never merges. Settings holds the default.</p>
-		</div></div>
+		<fieldset id="nj-auto-wrap" class="approvals"><legend>Run without approval</legend>
+			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-plan" aria-describedby="nj-skip-plan-help" ${defaults.skips.plan ? "checked" : ""}><label for="nj-skip-plan">Skip plan approval</label></div>
+			<div id="nj-skip-plan-help" class="flag-help">
+				<p class="when-off"><b>Off:</b> Crew stops for you after the plan, before any work.</p>
+				<p class="when-on"><b>On:</b> Work starts as soon as the plan is written. No person reads it first.</p>
+			</div></div>
+			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-push" aria-describedby="nj-skip-push-help" ${defaults.skips.push ? "checked" : ""}><label for="nj-skip-push">Skip push approval</label></div>
+			<div id="nj-skip-push-help" class="flag-help">
+				<p class="when-off"><b>Off:</b> Crew stops for you after the review, before the push.</p>
+				<p class="when-on"><b>On:</b> When the review says APPROVE, crew pushes and opens a PR. It never merges. Settings holds the defaults.</p>
+			</div></div>
+		</fieldset>
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-issues" aria-describedby="nj-issues-help" ${defaults.fileIssues ? "checked" : ""}><label for="nj-issues">File issues automatically</label></div>
 		<div id="nj-issues-help" class="flag-help">
 			<p class="when-off"><b>Off:</b> Crew only lists them on the job page, and files them when you tap File issues.</p>
@@ -105,7 +112,7 @@ function updateJobNotice() {
 	const ci = $("#nj-ci").checked;
 	$("#nj-ci-opts").hidden = !ci;
 	$("#nj-auto-wrap").hidden = ci;
-	const n = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, autoApprove: $("#nj-auto").checked, ...filingFlags(ci, $("#nj-issues").checked) });
+	const n = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked, ...filingFlags(ci, $("#nj-issues").checked) });
 	const el = $("#nj-notice");
 	el.className = n.danger ? "bad-text" : "muted";
 	el.innerHTML = esc(n.text);
@@ -173,7 +180,7 @@ async function jobDetail(id) {
 		${j.status === "pushing" && j.liveRun ? `<button class="btn primary" data-run="${esc(j.liveRun)}">Open the push output</button>` : ""}`;
 	return `<article class="stack job">
 		<button class="btn" data-back>← Jobs</button>
-		<div class="row">${chip(j.status)}${stuckChip(j)}${j.verdict ? `<span class="chip">${esc(j.verdict)}</span>` : ""}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${j.autoApprove ? `<span class="chip attention">no approvals</span>` : ""}</div>
+		<div class="row">${chip(j.status)}${stuckChip(j)}${j.verdict ? `<span class="chip">${esc(j.verdict)}</span>` : ""}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${skipChip(j)}</div>
 		<h2 id="job-title" class="job-title" tabindex="-1">${esc(task.title)}</h2>
 		${nextStep.trim() ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="Next step">${nextStep}</section>` : ""}
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd>${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}</dl>

@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 import { DEFAULTS, withJobModels } from "../src/config.ts";
 import { buildCommand } from "../src/panel/runner.ts";
 import { collectModels, inheritedModels, joinModel, modelRows, ROLE_INFO, scopeValues, splitModel } from "../src/panel/ui/models.js";
-import { actionLabel, actionsFor, confirmCopy, findingsHtml, filingFlags, newJobNotice, nextHint, pendingFindings } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, confirmCopy, findingsHtml, filingFlags, newJobNotice, nextHint, pendingFindings, skipsOf } from "../src/panel/ui/render.js";
 
 const repo = "/work/r";
 const ID = "j202611021906ab12";
@@ -19,12 +19,15 @@ describe("new job flags reach the CLI", () => {
 	test("a job can pick its models, and say yes or no to auto-approve and to filing", () => {
 		assert.deepEqual(run({ task: "t", autoApprove: true, models: { worker: "a/b:high", planner: "c/d" } }).args, ["run", "t", "--repo", repo, "--auto-approve", "--model", "worker=a/b:high", "--model", "planner=c/d"]);
 		assert.deepEqual(run({ task: "t", autoApprove: false }).args, ["run", "t", "--repo", repo, "--no-auto-approve"]);
+		assert.deepEqual(run({ task: "t", skipPlanApproval: true, skipPushApproval: false }).args, ["run", "t", "--repo", repo, "--skip-plan-approval", "--no-skip-push-approval"]);
+		assert.deepEqual(run({ task: "t", skipPushApproval: true }).args, ["run", "t", "--repo", repo, "--skip-push-approval"]);
 		assert.deepEqual(run({ task: "t", fileIssues: true }).args, ["run", "t", "--repo", repo, "--file-issues"]);
 		assert.deepEqual(run({ task: "t", ci: true, models: { reproducer: "a/b" } }).args, ["run", "--ci", "t", "--repo", repo, "--model", "reproducer=a/b"]);
 	});
 
 	test("no gate and no approvals together are refused", () => {
 		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", autoApprove: true } as never), /permission gate/);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", skipPushApproval: true } as never), /permission gate/);
 		assert.deepEqual(buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", autoApprove: false } as never).args, ["run", "t", "--repo", repo, "--no-auto-approve"]);
 	});
 
@@ -54,6 +57,8 @@ describe("new job flags reach the CLI", () => {
 			[{ task: "t", autoApprove: "yes" }, /autoApprove/],
 			[{ task: "t", ci: true, autoApprove: true }, /autoApprove is for local jobs/],
 			[{ task: "t", ci: true, autoApprove: false }, /autoApprove is for local jobs/],
+			[{ task: "t", skipPlanApproval: "yes" }, /skipPlanApproval/],
+			[{ task: "t", ci: true, skipPushApproval: true }, /skipPushApproval is for local jobs/],
 			[{ task: "t", models: "a/b" }, /models/],
 			[{ task: "t", models: [] }, /models/],
 			[{ task: "t", models: { boss: "a/b" } }, /boss/],
@@ -72,7 +77,7 @@ describe("new job flags reach the CLI", () => {
 	});
 
 	test("run-only flags are refused on other actions", () => {
-		for (const k of ["confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "autoApprove", "models"]) {
+		for (const k of ["confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "autoApprove", "skipPlanApproval", "skipPushApproval", "models"]) {
 			assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, [k]: true } as never), new RegExp(k));
 		}
 	});
@@ -171,11 +176,16 @@ describe("new job notice", () => {
 	});
 
 	test("auto-approve is said plainly, as a danger, with what still stops it", () => {
-		const n = newJobNotice({ ci: false, autoApprove: true });
-		assert.equal(n.danger, true);
-		assert.match(n.text, /no person/i);
-		assert.match(n.text, /NEEDS HUMAN/);
-		assert.doesNotMatch(n.text, /waits for your approval/);
+		const push = newJobNotice({ ci: false, skipPushApproval: true });
+		assert.equal(push.danger, true);
+		assert.match(push.text, /no person/i);
+		assert.match(push.text, /NEEDS HUMAN/);
+		assert.doesNotMatch(push.text, /waits for your approval/);
+		const plan = newJobNotice({ ci: false, skipPlanApproval: true });
+		assert.match(plan.text, /Plan approval skipped/);
+		assert.doesNotMatch(plan.text, /Push approval skipped/);
+		assert.deepEqual(skipsOf({ autoApprove: true }), { plan: true, push: true }, "an old settings file shows both on");
+		assert.deepEqual(skipsOf({ autoApprove: true, skipPushApproval: false }), { plan: true, push: false });
 	});
 
 	test("a model and its reasoning level are one value to crew, two controls to you", () => {
@@ -236,7 +246,7 @@ describe("new job notice", () => {
 
 	test("the Settings flags are named switches, and show only the words for their state", () => {
 		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
-		for (const id of ["s-auto", "s-issues"]) {
+		for (const id of ["s-skip-plan", "s-skip-push", "s-issues"]) {
 			assert.match(js, new RegExp(`<input type="checkbox" role="switch" id="${id}"`));
 			assert.match(js, new RegExp(`<label for="${id}">`));
 		}
@@ -272,8 +282,11 @@ test("the New job form has every control, with a label; the question is on by de
 	for (const id of ["nj-issue", "nj-confirm", "nj-hooks", "nj-issues", "nj-cap"]) assert.match(js, new RegExp(`<label for="${id}">`), id);
 	assert.match(js, /id="nj-confirm"[^>]* checked/);
 	assert.match(js, /id="nj-issues"[^>]*\$\{defaults\.fileIssues \? "checked" : ""\}/, "filing starts from the settings");
-	assert.match(js, /<label for="nj-auto">/);
-	assert.match(js, /id="nj-auto"[^>]*\$\{defaults\.autoApprove \? "checked" : ""\}/, "approval starts from the settings");
+	assert.match(js, /<legend>Run without approval<\/legend>/, "one title over the skips");
+	for (const [id, step] of [["nj-skip-plan", "plan"], ["nj-skip-push", "push"]]) {
+		assert.match(js, new RegExp(`<label for="${id}">`), id);
+		assert.match(js, new RegExp(`id="${id}"[^>]*\\$\\{defaults\\.skips\\.${step} \\? "checked" : ""\\}`), `${step} approval starts from the settings`);
+	}
 	assert.match(js, /\$\("#nj-issues"\)\.checked = !/, "filing is off by default in CI mode");
 	assert.doesNotMatch(js, /id="nj-hooks"[^>]* checked/);
 	assert.match(js, /findingsHtml\(j\)/);

@@ -170,17 +170,32 @@ describe("what a new job starts with", () => {
 	});
 
 	test("the global flags are the default", () => {
-		assert.deepEqual(resolveRunOptions({ autoApprove: true, fileIssues: false }, {}), { autoApprove: true, noIssues: true });
-		assert.deepEqual(resolveRunOptions({ autoApprove: false, fileIssues: true }, {}), {});
+		assert.deepEqual(resolveRunOptions({ skipPlanApproval: true, skipPushApproval: true, fileIssues: false }, {}), { skipPlanApproval: true, skipPushApproval: true, noIssues: true });
+		assert.deepEqual(resolveRunOptions({ skipPlanApproval: false, fileIssues: true }, {}), {});
+	});
+
+	test("each approval has its own default, and the old autoApprove means both", () => {
+		assert.deepEqual(resolveRunOptions({ skipPlanApproval: true }, {}), { skipPlanApproval: true });
+		assert.deepEqual(resolveRunOptions({ skipPushApproval: true }, {}), { skipPushApproval: true });
+		assert.deepEqual(resolveRunOptions({ autoApprove: true }, {}), { skipPlanApproval: true, skipPushApproval: true });
+		assert.deepEqual(resolveRunOptions({ autoApprove: true, skipPushApproval: false }, {}), { skipPlanApproval: true }, "the settings' own skip beats the old shorthand");
 	});
 
 	test("the job's own flags beat them, both ways", () => {
-		assert.deepEqual(resolveRunOptions({ autoApprove: true, fileIssues: false }, { autoApprove: false, noIssues: false }), {});
-		assert.deepEqual(resolveRunOptions({}, { autoApprove: true, noIssues: true }), { autoApprove: true, noIssues: true });
+		assert.deepEqual(resolveRunOptions({ skipPlanApproval: true, skipPushApproval: true, fileIssues: false }, { autoApprove: false, noIssues: false }), {});
+		assert.deepEqual(resolveRunOptions({}, { autoApprove: true, noIssues: true }), { skipPlanApproval: true, skipPushApproval: true, noIssues: true });
+		assert.deepEqual(resolveRunOptions({ skipPlanApproval: true }, { skipPlanApproval: false, skipPushApproval: true }), { skipPushApproval: true });
+		assert.deepEqual(resolveRunOptions({}, { autoApprove: true, skipPlanApproval: false }), { skipPushApproval: true }, "an own flag beats the job's shorthand");
 	});
 
-	test("no gate means no auto-approve: the global flag does not apply, and asking for it is refused", () => {
-		assert.deepEqual(resolveRunOptions({ autoApprove: true }, {}, true), {});
-		assert.throws(() => resolveRunOptions({}, { autoApprove: true }, true), /permission gate/);
+	test("no gate means no skipped approval: the global flag does not apply, and asking for it is refused", () => {
+		assert.deepEqual(resolveRunOptions({ autoApprove: true, skipPlanApproval: true }, {}, true), {});
+		for (const flags of [{ autoApprove: true }, { skipPlanApproval: true }, { skipPushApproval: true }]) assert.throws(() => resolveRunOptions({}, flags, true), /permission gate/);
+	});
+
+	test("a save from the panel with the two skips replaces the old autoApprove", () => {
+		const s = updateSettings({ autoApprove: true }, { skipPlanApproval: false, skipPushApproval: true });
+		assert.deepEqual(s, { skipPlanApproval: false, skipPushApproval: true });
+		assert.throws(() => updateSettings({}, { skipPlanApproval: "yes" } as never), /skipPlanApproval/);
 	});
 });

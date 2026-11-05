@@ -48,7 +48,9 @@ j202611021906ab12  awaiting_plan_approval  round 1  $0.42/5  /path/to/repo
 
 ```
 crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues]
-               [--auto-approve | --no-auto-approve] [--model <role>=<model>]
+               [--auto-approve | --no-auto-approve]
+               [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval]
+               [--model <role>=<model>]
 ```
 
 Starts a job. The command returns when the plan is ready.
@@ -59,8 +61,12 @@ Starts a job. The command returns when the plan is ready.
 | `--cost-cap <usd>` | `.crew.json`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
 | `--no-issues` | settings, else off | The push files no issues. `crew issues <job> --file` still can. |
 | `--file-issues` | settings, else on | The push files what the steps reported. Beats a global off. |
-| `--auto-approve` | settings, else off | No person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |
+| `--auto-approve` | settings, else off | Both skips: no person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |
 | `--no-auto-approve` | | Beats a global on, for this job. |
+| `--skip-plan-approval` | settings, else off | No person approves the plan. Beats `--auto-approve`. Refused with no permission gate. |
+| `--no-skip-plan-approval` | | Beats a global on, for this job. |
+| `--skip-push-approval` | settings, else off | No person approves an approving review: crew pushes and opens a PR. Beats `--auto-approve`. Refused with no permission gate. |
+| `--no-skip-push-approval` | | Beats a global on, for this job. |
 | `--model <role>=<model>` | settings, then `.crew.json` | The model and reasoning of one role for this job, such as `worker=anthropic/claude-sonnet-5-5:high`. Roles: `planner`, `reproducer`, `worker`, `reviewer`. Can repeat. |
 
 All words that are not flags become the task. `--confirm-pr` and `--run-hooks` need `--ci`: without it, they are an error.
@@ -323,6 +329,8 @@ Full guide: [Control panel](panel.md).
 | `--no-issues` | `run` |
 | `--file-issues` | `run`, `run --ci` |
 | `--auto-approve`, `--no-auto-approve` | `run` |
+| `--skip-plan-approval`, `--no-skip-plan-approval` | `run` |
+| `--skip-push-approval`, `--no-skip-push-approval` | `run` |
 | `--model <role>=<model>` | `run`, `run --ci` |
 | `--file` | `issues` |
 | `--json` | `stats` |

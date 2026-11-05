@@ -242,6 +242,14 @@ describe("what each profile runs", () => {
 		assert.match(readFileSync(seen, "utf8"), /--no-extensions/);
 	});
 
+	test("a Pi that exits before it reads its prompt is a failed step, not a crash", { skip: process.platform === "win32" ? "the fake Pi is a shell script" : false }, async () => {
+		const fake = join(home, "fake-pi-exits");
+		writeFileSync(fake, "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+		// Big enough that the write cannot finish before the child is gone.
+		const prompt = "x".repeat(8 * 1024 * 1024);
+		await assert.rejects(new PiEngine(fake).runStep({ role: "worker", sessionId: "s1", model: "anthropic/x", tools: ["read"], prompt, cwd: home } as never), /pi exited 3/);
+	});
+
 	const pi = process.env.CREW_E2E_PI;
 	test("real Pi: a package in Pi's settings loads, and does not load with crew-plain's flag", { skip: pi && process.platform !== "win32" ? false : "needs CREW_E2E_PI, not on Windows" }, () => {
 		const agent = join(home, "agent");

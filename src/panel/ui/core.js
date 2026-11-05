@@ -1,4 +1,4 @@
-import { esc, parseRoute, stalled, statusChip } from "/render.js";
+import { esc, parseRoute, skipsOf, stalled, statusChip } from "/render.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $("#view");
@@ -69,6 +69,12 @@ const chip = (status) => {
 	const c = statusChip(status);
 	return `<span class="chip ${c.tone}">${esc(c.text)}</span>`;
 };
+/** What no person approved on this job. */
+const skipChip = (j) => {
+	const { plan, push } = skipsOf(j);
+	const text = plan && push ? "no approvals" : plan ? "plan not approved" : push ? "push not approved" : "";
+	return text ? `<span class="chip attention">${text}</span>` : "";
+};
 const stuckChip = (j) => (stalled(j) ? `<span class="chip attention">Stuck?</span>` : "");
 const short = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 const time = (t) => (t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
@@ -99,4 +105,4 @@ async function perform(req, onError = (message) => notify(message, true)) {
 	}
 }
 
-export { $, api, banner, chip, closeSheet, isSplit, notify, perform, pref, setPref, sheet, short, showBanner, state, stuckChip, time, token, view };
+export { $, api, banner, chip, closeSheet, isSplit, notify, perform, pref, setPref, sheet, short, showBanner, skipChip, state, stuckChip, time, token, view };

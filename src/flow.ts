@@ -3,7 +3,7 @@ import {
 	TEST_FILE, tier2Globs, tier2Hits,
 } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { checkedPrBase, ciProposal, handOff, lastOutput, pushOnce, raiseCostCap, releaseIssue } from "./flow-steps.ts";
+import { checkedPrBase, ciProposal, handOff, lastOutput, pushOnce, raiseCostCap, releaseIssue, skipsPlan, skipsPush } from "./flow-steps.ts";
 import { addFindings, fileFindings, NOT_FILED, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, workerPrompt } from "./prompts.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, sandboxRoot, type DockerCli } from "./sandbox.ts";
@@ -23,7 +23,7 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
  * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
  * awaiting_push_approval, and only a human `approve` from there pushes.
  *
- * `job.autoApprove` (local jobs; set at the start from a flag or the settings, never from the repo) skips the two waits:
+ * `job.skipPlanApproval` and `job.skipPushApproval` (local jobs; set at the start from flags or the settings, never from the repo) skip one wait each:
  *   planning -> working, and a review with verdict APPROVE -> pushing. It opens a PR and never merges.
  *   NEEDS HUMAN, no verdict, the last round, a moved branch and the cost cap all still stop the job.
  *
@@ -62,7 +62,7 @@ export class Crew {
 	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
 		const cfg = withJobModels(this.configFor(repo, repo), opts.models);
 		const id = newJobId();
 		const now = new Date().toISOString();
@@ -73,7 +73,8 @@ export class Crew {
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 			...(opts.assignedByCrew ? { assignedByCrew: true } : {}),
 			...(opts.noIssues ? { noIssues: true } : {}),
-			...(opts.autoApprove && !opts.ci ? { autoApprove: true } : {}),
+			...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
+			...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
 			...(opts.models ? { models: opts.models } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
@@ -194,7 +195,7 @@ export class Crew {
 							if (branch !== job.branch) return this.stop(job, "cancelled", `branch setup never finished (on ${branch || "a detached HEAD"}); refusing to plan here`);
 						}
 						await this.step(job, "planner", cfg, plannerPrompt(job));
-						if (!job.ci && !job.autoApprove) return this.stop(job, "awaiting_plan_approval");
+						if (!job.ci && !skipsPlan(job)) return this.stop(job, "awaiting_plan_approval");
 						if (!job.ci) {
 							job.status = "working";
 							this.store.save(job);
@@ -261,7 +262,7 @@ export class Crew {
 							this.store.save(job);
 							break;
 						}
-						if (verdict === "APPROVE" && !job.autoApprove) return this.stop(job, "awaiting_push_approval");
+						if (verdict === "APPROVE" && !skipsPush(job)) return this.stop(job, "awaiting_push_approval");
 						if (verdict === "APPROVE") {
 							job.status = "pushing";
 							this.store.save(job);

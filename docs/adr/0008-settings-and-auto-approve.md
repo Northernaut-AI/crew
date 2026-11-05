@@ -10,9 +10,9 @@ Models and reasoning could only be set in a repo's `.crew.json`, which is a trac
 Removing the two stops changes the approval rules, so CONTRIBUTING asks for an ADR.
 
 ## Decision
-- **Settings file:** `<CREW_HOME>/settings.json`, mode 0600, outside every checkout. It holds `autoApprove`, `fileIssues`, `models` and `repos.<folder>.models`. A broken file stops the command, because a fallback could change who approves.
+- **Settings file:** `<CREW_HOME>/settings.json`, mode 0600, outside every checkout. It holds `skipPlanApproval`, `skipPushApproval` (and `autoApprove`, the old shorthand for both), `fileIssues`, `models` and `repos.<folder>.models`. A broken file stops the command, because a fallback could change who approves.
 - **Model order:** defaults, then global settings, then the repo's `.crew.json`, then the folder's settings, then the job's `--model`. `CREW_MODELS` still replaces all layers but the job's. The vendor rule holds for each result.
-- **Auto-approve:** a local job with `autoApprove` passes the plan, and a review with verdict APPROVE goes on to push and open a PR. It comes from `--auto-approve` or the global setting, once, when the job starts, and it is saved on the job. Crew never reads it from a repo.
+- **Auto-approve:** a local job with `skipPlanApproval` passes the plan, and one with `skipPushApproval` goes on to push and open a PR on a review with verdict APPROVE. Each comes from its own flag, `--auto-approve` (both) or the global setting, once, when the job starts, and it is saved on the job. Crew never reads it from a repo.
 - **What still stops such a job:** NEEDS HUMAN, no verdict, the last review round, a moved branch, the cost cap and every failure. It never merges. Its PR body says that no person approved it.
 - **Not for two kinds of job:** board jobs, because other people write issues. Jobs with no permission gate, because then nothing checks what the agents do.
 - **Issue filing:** the global `fileIssues` is the default for local and board jobs. CI jobs keep `--file-issues` (ADR 0005).

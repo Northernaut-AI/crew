@@ -115,6 +115,9 @@ export function confirmCopy(action, job, base = "main") {
 	return { title: "Resume this job?", body: job.status === "failed" ?"It continues from the failed step." : "It continues from the last saved step. If a terminal is still running this job, this starts a second copy.", confirm: "Resume", danger: false };
 }
 
+/** Which approvals a settings object or a job skips. A file from before the two skips has `autoApprove`: it skipped both. */
+export const skipsOf = (o) => ({ plan: o.skipPlanApproval ?? o.autoApprove === true, push: o.skipPushApproval ?? o.autoApprove === true });
+
 /** The flag of the File issues box. A local job files unless told not to; a CI job files only if told to. */
 export function filingFlags(ci, on) {
 	if (ci) return on ? { fileIssues: true } : {};
@@ -122,9 +125,10 @@ export function filingFlags(ci, on) {
 }
 
 /** Warning text under the New job form. Red (danger) when a box removes a safety step. */
-export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssues, fileIssues, autoApprove }) {
+export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssues, fileIssues, skipPlanApproval, skipPushApproval }) {
 	const parts = [];
-	if (!ci && autoApprove) parts.push("Auto-approve: no person approves the plan or the push. When the review says APPROVE, crew pushes and opens a PR. A review that says NEEDS HUMAN, a review with no verdict, a moved branch and the cost cap still stop it.");
+	if (!ci && skipPlanApproval) parts.push("Plan approval skipped: no person reads the plan before the work begins.");
+	if (!ci && skipPushApproval) parts.push("Push approval skipped: when the review says APPROVE, crew pushes and opens a PR with no person. A review that says NEEDS HUMAN, a review with no verdict, a moved branch and the cost cap still stop it.");
 	if (ci && confirmPr) parts.push("CI mode runs every step and check, then asks you before it pushes with plain git push and opens a draft PR. Your checkout must have no uncommitted changes.");
 	else if (ci) parts.push("CI mode runs the whole job with no approvals: it pushes the branch with plain git push and opens a draft PR. Your checkout must have no uncommitted changes.");
 	if (ci && runHooks) parts.push("Repo hooks run on crew's commits, outside the permission gate, and a step can edit a hook. Token variables are removed, but your keyring login still works on this machine.");
