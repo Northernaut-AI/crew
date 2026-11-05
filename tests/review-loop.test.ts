@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -284,6 +284,48 @@ describe("crew runs the tests of a local job", () => {
 		assert.equal(job.testCommand, undefined);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.doesNotMatch(m.last("reviewer"), /Crew ran `npm test`/);
+	});
+
+	test("a board or fix job never runs tests on the host, even when asked (#76)", async () => {
+		for (const opts of [{ issue: 7 }, { worktree: true, fixBranch: "feature/x" }]) {
+			const m = make({ planner: ["P"], worker: ["w"], reviewer: [OK] }, { tests: [0, 0] });
+			const job = await m.crew.approve((await m.crew.start("t", testedRepo, { ...opts, runTests: true })).id);
+			assert.deepEqual(m.testRuns, [], JSON.stringify(opts));
+			assert.equal(job.runTests, undefined);
+		}
+	});
+
+	test("a job saved before the opt-in (testCommand but no runTests) runs no tests on approve or resume (#76)", async () => {
+		const m = make({ planner: ["P"], worker: ["w"], reviewer: [OK] }, { tests: [0, 0] });
+		const started = await m.crew.start("t", testedRepo);
+		const store = new Store(home);
+		store.save({ ...store.load(started.id), testCommand: "npm test" });
+		const job = await m.crew.approve(started.id);
+		assert.deepEqual(m.testRuns, []);
+		assert.equal(job.status, "awaiting_push_approval");
+	});
+
+	test("the real runner stops a process the tests left running, and only then", { skip: process.platform === "win32" }, async () => {
+		const pidFile = join(home, "bg.pid");
+		// The background child keeps stdout open, so "close" never comes; the runner settles on "exit" and stops the tree.
+		const r = await shellTestRunner(home, `node -e "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)" ${JSON.stringify(pidFile)} & sleep 0.3; exit 0`);
+		assert.equal(r.exitCode, 0);
+		const pid = Number(readFileSync(pidFile, "utf8"));
+		await new Promise((res) => setTimeout(res, 200));
+		// Gone, or a zombie nobody reaped yet (a container whose init does not reap).
+		const alive = () => {
+			try {
+				process.kill(pid, 0);
+			} catch {
+				return false;
+			}
+			try {
+				return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+			} catch {
+				return true;
+			}
+		};
+		assert.equal(alive(), false, "the leftover process is gone");
 	});
 
 	test("the real runner sets CI=1, so watch-mode runners exit", async () => {
