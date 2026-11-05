@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH } from "./config.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -30,6 +33,32 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  *   allows without a human or Jev.
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
+/** Pi's agent folder: its settings.json lists the packages Pi loads. */
+export const defaultPiDir = (env: NodeJS.ProcessEnv = process.env) => env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+
+/** Is the northernaut-pi package, which brings the permission gate, in Pi's settings? Pi lists a package as a string or as `{ source }`. */
+export function gatePackageInstalled(piDir: string): boolean {
+	let packages: unknown;
+	try {
+		packages = JSON.parse(readFileSync(join(piDir, "settings.json"), "utf8"))?.packages;
+	} catch {
+		return false;
+	}
+	return Array.isArray(packages) && packages.some((p) => /(?:^|[/\\:])northernaut-pi(?:\.git)?(?:@[^/\\]*)?[/\\]?$/.test(String(typeof p === "string" ? p : (p as { source?: unknown })?.source)));
+}
+
+/**
+ * Why a step must not start with no permission gate (#48), or undefined. Plain `pi` loads the gate only through the package in
+ * Pi's settings, so without it every step would run ungated while crew still reports a gate. Allowed: crew-plain on purpose
+ * (CREW_PI_NO_EXTENSIONS=1), and a command of your own (CREW_PI not named pi), which crew cannot look into.
+ */
+export function missingGate(command: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+	if (extensionArgs(env).length || !/^pi(\.cmd|\.exe)?$/i.test(command.split(/[\\/]/).pop() ?? "")) return undefined;
+	const dir = defaultPiDir(env);
+	if (gatePackageInstalled(dir)) return undefined;
+	return `Pi's settings (${join(dir, "settings.json")}) have no northernaut-pi package, so this step would run with no permission gate. Install it (pi install git:github.com/Northernaut-AI/northernaut-pi), or set CREW_PI to a command that loads it.`;
+}
+
 export class PiEngine implements Engine {
 	private readonly command: string;
 	private readonly timeoutMs: number;
@@ -56,6 +85,8 @@ export class PiEngine implements Engine {
 			if (!SAFE_PATH.test(req.skillsDir)) return Promise.reject(new Error(`Refusing unsafe skills path: ${req.skillsDir}`));
 			args.push("--no-skills", "--skill", req.skillsDir);
 		}
+		const noGate = missingGate(this.command);
+		if (noGate) return Promise.reject(new Error(noGate));
 		if (req.sandbox && extensionArgs().length) return Promise.reject(new Error("This repo sets a sandbox, and the sandbox needs northernaut-pi's sandbox-bash extension. With extensions off (crew-plain), bash would run on the host, so crew refuses to start the step. Use the crew profile."));
 		args.push(...extensionArgs());
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");

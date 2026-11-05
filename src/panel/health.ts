@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { defaultPiDir, gatePackageInstalled } from "../engine.ts";
 import type { GhExec } from "../pr.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
@@ -24,7 +24,7 @@ export interface HealthOptions {
 	env?: Record<string, string | undefined>;
 }
 
-export const defaultPiDir = () => process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+export { defaultPiDir };
 
 /** Runs a command with no shell and a short time limit. */
 export const realExec: Exec = (cmd, args, o = {}) =>
@@ -39,12 +39,6 @@ export const realExec: Exec = (cmd, args, o = {}) =>
 
 /** `execFile` cannot start a .cmd by itself. Known limit: a .cmd path with spaces shows as failed here only; jobs are not affected. */
 export const piVersionArgs = (command: string): [string, string[]] => (command.toLowerCase().endsWith(".cmd") ? ["cmd.exe", ["/d", "/s", "/c", `${command} --version`]] : [command, ["--version"]]);
-
-/** Is the northernaut-pi package, which brings the permission gate, in Pi's settings? Pi lists a package as a string or as `{ source }`. */
-function gatePackageInstalled(piDir: string): boolean {
-	const packages = readJson(join(piDir, "settings.json"))?.packages;
-	return Array.isArray(packages) && packages.some((p) => /(?:^|[/\\:])northernaut-pi(?:\.git)?(?:@[^/\\]*)?[/\\]?$/.test(String(typeof p === "string" ? p : (p as { source?: unknown })?.source)));
-}
 
 const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";
 

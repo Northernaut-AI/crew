@@ -8,8 +8,23 @@ export type FauxReply = { text: string } | { tool: string; args: Record<string, 
 /** Replies per CREW_ROLE, in order. */
 export type FauxScript = Record<string, FauxReply[]>;
 
-/** Path to a real Pi binary for end-to-end tests (CREW_E2E_PI), or undefined. */
-export const piCommand = (): string | undefined => process.env.CREW_E2E_PI || undefined;
+let wrapper: string | undefined;
+
+/**
+ * A command that runs the real Pi of the end-to-end tests (CREW_E2E_PI), or undefined. A wrapper of our own, not named pi:
+ * these steps run with no permission gate on purpose (an isolated Pi home with only the faux extension), and crew starts
+ * plain `pi` only when Pi's settings load the gate (#48).
+ */
+export function piCommand(): string | undefined {
+	const pi = process.env.CREW_E2E_PI;
+	if (!pi) return undefined;
+	if (!wrapper) {
+		const dir = mkdtempSync(join(tmpdir(), "crew-e2e-pi-"));
+		wrapper = join(dir, process.platform === "win32" ? "pi-e2e.cmd" : "pi-e2e");
+		writeFileSync(wrapper, process.platform === "win32" ? `@call "${pi}" %*\r\n` : `#!/bin/sh\nexec "${pi}" "$@"\n`, { mode: 0o755 });
+	}
+	return wrapper;
+}
 
 /** Skips the test; with CREW_E2E_REQUIRED=1 (CI) a missing Pi or Docker fails instead. */
 export function skipOrFail(t: TestContext, reason: string): void {
