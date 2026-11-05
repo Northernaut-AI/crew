@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH } from "./config.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
@@ -136,15 +136,45 @@ export class PiEngine implements Engine {
 	}
 }
 
+let emptyGhConfig: string | undefined;
+/** A new empty folder; a read-only temp folder gets a path that does not exist, which gh reads as empty too. */
+function emptyDir(): string {
+	try {
+		return mkdtempSync(join(tmpdir(), "crew-no-gh-"));
+	} catch {
+		return join(tmpdir(), `crew-no-gh-${process.pid}-${Date.now()}`);
+	}
+}
+
 /**
- * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE.
+ * No GitHub login of yours, for a step that drops tokens (CI, also run locally with --ci): dropping GH_TOKEN left gh's
+ * keyring login and git's credential helpers working (#47). gh gets an empty config folder (not logged in), git an empty
+ * credential helper list (an empty value resets it, at command-line scope, so it beats every config file, Apple's and
+ * Git Credential Manager's included), no prompts, no ssh agent and no ssh keys. Defence in depth: the gate still blocks outbound commands.
+ */
+function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const { SSH_AUTH_SOCK: _agent, GIT_ASKPASS: _askpass, SSH_ASKPASS: _sshAskpass, ...rest } = env;
+	return {
+		...rest,
+		GH_CONFIG_DIR: (emptyGhConfig ??= emptyDir()),
+		// One variable with a non-empty value: Windows and some shells drop an empty one, and GIT_CONFIG_COUNT with a missing value breaks every git call.
+		GIT_CONFIG_PARAMETERS: [rest.GIT_CONFIG_PARAMETERS, "'credential.helper='"].filter(Boolean).join(" "),
+		GIT_TERMINAL_PROMPT: "0",
+		GCM_INTERACTIVE: "never",
+		GIT_SSH_COMMAND: "ssh -F none -o IdentitiesOnly=yes -o IdentityFile=none -o IdentityAgent=none -o BatchMode=yes",
+	};
+}
+
+/**
+ * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
  * CREW_ALLOWED_COMMANDS (CI) and CREW_SANDBOX/CREW_SANDBOX_ROOT (local sandbox) come only from the job,
  * never from crew's own environment.
  */
 export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[]): NodeJS.ProcessEnv {
 	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
+	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropEnv.includes(k) && !fromJob.includes(k)));
 	return {
-		...Object.fromEntries(Object.entries(base).filter(([k]) => !dropEnv.includes(k) && !fromJob.includes(k))),
+		...(dropEnv.length ? noGitHubLogin(kept) : kept),
 		CREW_ROLE: req.role,
 		...(req.allowedCommands ? { CREW_ALLOWED_COMMANDS: JSON.stringify(req.allowedCommands) } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),

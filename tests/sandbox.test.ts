@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -235,6 +235,25 @@ describe("sandbox (local jobs)", () => {
 		assert.equal(plain.CREW_SANDBOX, undefined);
 		assert.equal(plain.CREW_SANDBOX_ROOT, undefined);
 		assert.equal(plain.CREW_ALLOWED_COMMANDS, undefined);
+		assert.equal(plain.GH_CONFIG_DIR, undefined, "a local job keeps your gh as it is");
+	});
+
+	test("a step that drops tokens (--ci) gets no GitHub login: not gh's, not git's (#47)", () => {
+		const req: StepRequest = { role: "worker", sessionId: "s", model: "m/x", tools: [], prompt: "p", cwd: "/repo", resume: false };
+		const env = stepEnv(req, { PATH: process.env.PATH, HOME: process.env.HOME, SSH_AUTH_SOCK: "/tmp/agent.sock", GIT_ASKPASS: "/x/askpass", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false" }, ["GH_TOKEN"]);
+		assert.equal(env.SSH_AUTH_SOCK, undefined);
+		assert.equal(env.GIT_ASKPASS, undefined);
+		assert.equal(env.GIT_TERMINAL_PROMPT, "0");
+		assert.equal(env.GIT_CONFIG_PARAMETERS, "'credential.helper='");
+		assert.deepEqual([env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0], ["1", "core.fsmonitor"], "what was set stays");
+		assert.equal(stepEnv(req, { GIT_CONFIG_PARAMETERS: "'core.fsmonitor=false'" }, ["GH_TOKEN"]).GIT_CONFIG_PARAMETERS, "'core.fsmonitor=false' 'credential.helper='");
+		assert.deepEqual(readdirSync(env.GH_CONFIG_DIR!), [], "gh sees an empty config: not logged in");
+		// A helper from a config file answers for github.com; the step's git never asks it.
+		const cfg = join(mkdtempSync(join(tmpdir(), "crew-gitcfg-")), "gitconfig");
+		writeFileSync(cfg, '[credential]\n\thelper = "!f() { echo username=me; echo password=from-your-keyring; }; f"\n');
+		const fill = (e: NodeJS.ProcessEnv) => spawnSync("git", ["credential", "fill"], { input: "protocol=https\nhost=github.com\n\n", env: { ...e, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" }, encoding: "utf8" }).stdout;
+		assert.match(fill({ PATH: process.env.PATH, HOME: process.env.HOME }), /from-your-keyring/, "the helper works outside a step");
+		assert.doesNotMatch(fill(env), /from-your-keyring/);
 	});
 
 	test("config validates: image is a safe name (never a flag); network only none|bridge, default none", () => {
