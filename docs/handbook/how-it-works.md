@@ -255,7 +255,6 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `prUrl` | The PR. |
 | `prBase` | The branch that the PR goes into: `--base` at the start, or `crew approve --base`. Not set means the repo's default branch. A CI job saves the branch it started from here. |
 | `pushUrlWas` | The push URL crew last pushed to from this folder, when this job's differs. An unattended push stops. |
-| `gitDrivers` | The tree's filter, diff and merge config at the start. A step that changes it stops the job. |
 | `resumeFrom` | The status to return to, after `failed` or `over_budget`. |
 | `reviewedSha` | The commit that the last review looked at. Only this commit can be pushed. |
 | `pushedSha` | The commit that crew pushed. |

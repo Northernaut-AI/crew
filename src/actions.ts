@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
+import { PrBaseMismatch } from "./types.ts";
 import type { Actions, Job } from "./types.ts";
 
 /**
@@ -110,11 +111,14 @@ export function insideRoot(root: string, rel: string, mayNotExist = false): stri
 	return real;
 }
 
-/** origin's default branch as this checkout knows it (`origin/HEAD`), else main: a repo whose default is not main works too (#41). */
+/**
+ * origin's default branch: what origin says now (`ls-remote --symref`, the same answer GitHub gives for a PR with no base),
+ * else this checkout's `origin/HEAD`, else main. A repo whose default is not main works too (#41).
+ */
 async function defaultBranch(repo: string): Promise<string> {
-	const head = await run("git", ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repo).catch(() => "");
-	const name = head.replace(/^origin\//, "");
-	return name && SAFE_BRANCH.test(name) ? name : "main";
+	const live = await run("git", ["ls-remote", "--symref", "origin", "HEAD"], repo).catch(() => "");
+	const known = /^ref: refs\/heads\/(\S+)\tHEAD/m.exec(live)?.[1] ?? (await run("git", ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repo).catch(() => "")).replace(/^origin\//, "");
+	return known && SAFE_BRANCH.test(known) ? known : "main";
 }
 
 /** Real git and GitHub actions. */
@@ -296,17 +300,14 @@ export class GitActions implements Actions {
 
 	async findPr(repo: string, branch: string, base?: string): Promise<string | undefined> {
 		// Only an open PR counts: a closed or merged one is not this job's PR.
-		const found = await run("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url,baseRefName", "--jq", '.[0] | select(.) | .url + " " + .baseRefName'], repo);
+		// A fork's PR with the same branch name is not this branch's PR.
+		const found = await run("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url,baseRefName,isCrossRepository", "--jq", 'map(select(.isCrossRepository | not)) | .[0] | select(.) | .url + " " + .baseRefName'], repo);
 		if (!found) return undefined;
 		const [url, into] = found.split(" ");
 		// A PR someone opened by hand into another branch: reusing it would put the job's work there, not where you chose (#40).
-		if (base && into !== base) throw new Error(`the open PR ${url} for ${branch} goes into ${into}, not ${base}: change its base on GitHub, or approve with --base ${into}`);
+		const want = base ?? (await run("gh", ["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], repo));
+		if (into !== want) throw new PrBaseMismatch(`the open PR ${url} for ${branch} goes into ${into}, not ${want}: change its base on GitHub, or approve with --base ${into}`);
 		return url;
-	}
-
-	/** The git config entries that name programs crew's own status, add and commit could run in this tree (#80). */
-	async gitDrivers(repo: string): Promise<string> {
-		return run("git", ["config", "--null", "--get-regexp", "^(filter|diff|merge)\\."], repo).catch(() => ""); // exit 1: none
 	}
 
 	async openPr(repo: string, n: number, branch: string): Promise<string | undefined> {

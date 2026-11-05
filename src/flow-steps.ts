@@ -4,11 +4,11 @@ import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
 import { extensionArgs, type StepError } from "./engine.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { pinPushUrl } from "./flow-stops.ts";
+import { openFixPr, pinPushUrl } from "./flow-stops.ts";
 import { runWatched } from "./job-lock.ts";
 import { sandboxRoot } from "./sandbox.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
-import type { Actions, CiState, Engine, Job, Role, Step, StepRequest, StepResult, TestRunner } from "./types.ts";
+import { type Actions, type CiState, type Engine, type Job, PrBaseMismatch, type Role, type Step, type StepRequest, type StepResult, type TestRunner } from "./types.ts";
 
 /** Helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal, the checks on what a human chooses. */
 
@@ -287,11 +287,20 @@ export async function releaseIssue(actions: Actions, job: Job, save: () => void)
 }
 
 /** Push and open the PR, each at most once: a resume after a crash skips what already happened. */
-export async function pushOnce(actions: Actions, job: Job, save: () => void, jobsDir?: string): Promise<void> {
+/** Returns why the push waits for a person instead (an open PR into another base, #40), else pushes. */
+export async function pushOnce(actions: Actions, job: Job, save: () => void, jobsDir?: string): Promise<string | undefined> {
 	const reviewed = await reviewedHead(actions, job);
 	// A PR fix pushes to the PR's own branch; the local job branch is only a worktree name.
 	const remote = job.pushTo ?? job.branch;
 	let fixPr: string | undefined;
+	let open: string | undefined;
+	try {
+		// Before the push: once pushed, the commits are already in a hand-opened PR into another branch (#40).
+		if (!job.pushTo && !job.prUrl) open = await actions.findPr(job.repo, remote, job.prBase);
+	} catch (e) {
+		if (e instanceof PrBaseMismatch) return e.message;
+		throw e;
+	}
 	if ((await actions.remoteSha(job.repo, remote, job.pushUrl)) !== reviewed) {
 		// A PR fix pushes only into its open PR: never a branch recreated after its PR was merged or closed (#90).
 		if (job.pushTo && !(fixPr = await openFixPr(actions, job))) throw new Error(`the PR from ${remote} is no longer open (merged or closed): crew does not push to it. Reject this job.`);
@@ -301,25 +310,20 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void, job
 		if (now !== reviewed) throw new Error(`remote ${remote} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
 	}
 	job.pushedSha = reviewed;
-	if (jobsDir && job.pushUrl) pinPushUrl(jobsDir, job.baseRepo ?? job.repo, job.pushUrl); // a person approved a changed URL, or it matched
+	if (jobsDir && job.pushUrl) pinPushUrl(jobsDir, job.baseRepo ?? job.repo, job.pushUrl); // a person approved a changed URL, or it matched (best effort)
 	delete job.pushUrlWas;
 	save();
 	if (job.pushTo) {
 		// Never a second PR from someone else's branch.
 		if (!job.prUrl && (job.prUrl = fixPr ?? (await openFixPr(actions, job)))) save();
-		return;
+		return undefined;
 	}
 	if (!job.prUrl) {
 		// No person approved this push: a draft, so a merge queue or auto-merge cannot take it before someone looks.
-		job.prUrl = (await actions.findPr(job.repo, remote, job.prBase)) ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed));
+		job.prUrl = open ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed));
 		save();
 	}
-}
-
-/** A fix job's PR while it is open: by its number when the job saved one, since a fork's PR can have the same branch name. */
-async function openFixPr(actions: Actions, job: Job): Promise<string | undefined> {
-	if (job.fixPr !== undefined && actions.openPr) return actions.openPr(job.repo, job.fixPr, job.pushTo!);
-	return actions.findPr(job.repo, job.pushTo!);
+	return undefined;
 }
 
 /** The reviewed commit, checked out on the job branch; anything else is refused. */

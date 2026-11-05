@@ -84,8 +84,6 @@ export interface Job {
 	pushUrl?: string;
 	/** The push URL crew last pushed to from this folder, when `pushUrl` differs from it: an unattended push stops (#80). */
 	pushUrlWas?: string;
-	/** The tree's filter, diff and merge config at the start: if a step changes it, crew runs no git there (#80). */
-	gitDrivers?: string;
 	/** Local jobs: the test command, read once from the main checkout before any step. A worker can edit the job's own copy. */
 	testCommand?: string;
 	/** A person opted in (`runTests` or `crew run --run-tests`): crew runs `testCommand` on the host. Jobs saved without it never do (#76). */
@@ -265,8 +263,6 @@ export interface Actions {
 	pushUrl?(repo: string): Promise<string | undefined>;
 	/** The open PR of `branch`. With `base`, an open PR into another branch is refused (#40). */
 	findPr(repo: string, branch: string, base?: string): Promise<string | undefined>;
-	/** Config entries naming programs crew's own git commands could run (#80). */
-	gitDrivers?(repo: string): Promise<string>;
 	/** The URL of PR `n` when it is open, from this repo (not a fork) and from `branch`. */
 	openPr?(repo: string, n: number, branch: string): Promise<string | undefined>;
 	/** For a host test run: the tree's changes, and undoing only those that came after (#76). */
@@ -283,3 +279,6 @@ export interface Actions {
 	/** CI hand-off: writes the branch as a bundle plus handoff.json to `dir`; nothing is pushed. */
 	handoff?(repo: string, dir: string, h: Omit<Handoff, "base">): Promise<void>;
 }
+
+/** `findPr`: the open PR of a job branch goes into another branch than the job's base (#40). The job waits for a person. */
+export class PrBaseMismatch extends Error {}

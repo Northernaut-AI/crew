@@ -177,39 +177,34 @@ describe("git actions", () => {
 		assert.equal(git("rev-parse", "--abbrev-ref", "HEAD"), "crew/j1");
 		assert.equal(git("rev-parse", "crew/j1"), git("rev-parse", "develop"));
 		git("switch", "-q", "develop");
-		git("branch", "-D", "main"); // a repo whose default is develop has no main
-		git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/other/only");
+		git("branch", "-D", "main"); // a repo whose default is not main has no main
+		const bare = git("remote", "get-url", "origin");
+		execFileSync("git", ["-C", bare, "symbolic-ref", "HEAD", "refs/heads/other/only"]); // what origin says now, not a stale origin/HEAD
+		git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
 		git("branch", "other/only", "origin/other/only");
 		await a.prepareBranch(dir, "crew/j2");
 		assert.equal(git("rev-parse", "crew/j2"), git("rev-parse", "other/only"));
 		await assert.rejects(a.prepareBranch(dir, "crew/j3", "--orphan"), /refusing to start from --orphan/);
 	});
 
-	test("gitDrivers: the filter, diff and merge entries of the config, read without running them (#80)", async () => {
-		const { dir } = repo();
-		const a = new GitActions();
-		const before = await a.gitDrivers(dir); // the global config may set some (git-lfs)
-		execFileSync("git", ["config", "filter.x.clean", "touch ran"], { cwd: dir });
-		const drivers = await a.gitDrivers(dir);
-		assert.notEqual(drivers, before);
-		assert.ok(drivers.includes("filter.x.clean\ntouch ran\0"));
-		assert.equal(existsSync(join(dir, "ran")), false);
-	});
-
 	// A shell-script gh: not on Windows.
 	test("findPr: an open PR into another branch than the one chosen is refused (#40)", { skip: process.platform === "win32" }, async () => {
 		const { dir } = repo();
 		const bin = tmp();
-		writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "https://github.com/x/y/pull/3 release"\n`, { mode: 0o755 });
+		writeFileSync(join(bin, "gh"), `#!/bin/sh\nif [ "$1" = repo ]; then echo "\${DEFAULT_BRANCH}"; else echo "https://github.com/x/y/pull/3 release"; fi\n`, { mode: 0o755 });
 		const path = process.env.PATH;
 		process.env.PATH = `${bin}${delimiter}${path}`;
 		try {
 			const a = new GitActions();
-			assert.equal(await a.findPr(dir, "crew/j1"), "https://github.com/x/y/pull/3");
+			process.env.DEFAULT_BRANCH = "release";
+			assert.equal(await a.findPr(dir, "crew/j1"), "https://github.com/x/y/pull/3", "no base chosen: into the repo's default branch is right");
+			process.env.DEFAULT_BRANCH = "main";
+			await assert.rejects(a.findPr(dir, "crew/j1"), /goes into release, not main/, "no base chosen: a PR into another branch than the default is refused too");
 			assert.equal(await a.findPr(dir, "crew/j1", "release"), "https://github.com/x/y/pull/3");
 			await assert.rejects(a.findPr(dir, "crew/j1", "main"), /goes into release, not main: change its base on GitHub, or approve with --base release/);
 		} finally {
 			process.env.PATH = path;
+			delete process.env.DEFAULT_BRANCH;
 		}
 	});
 

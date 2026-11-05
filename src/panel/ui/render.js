@@ -135,19 +135,23 @@ export const actionLabel = (a, job) => {
 };
 
 /** Words for the confirm sheet shown before accept, approve or reject. */
-export function confirmCopy(action, job, base = "main") {
+export function confirmCopy(action, job, base = "") {
 	if (action === "issues") {
 		const n = pendingFindings(job).length;
 		return { title: `File ${n} issue${n === 1 ? "" : "s"} on GitHub?`, body: "Crew looks for an issue with the same title first, adds the bug or enhancement label, and removes the secrets and emails it can recognize. A model wrote this text, so read it first. At most 10 go in one pass.", confirm: "File issues", danger: false };
 	}
 	if (action === "accept" && job.ci) {
+		base ||= job.prBase ?? "main";
 		const warning = job.prBase && base !== job.prBase ? ` This job started from ${job.prBase}, so the PR into ${base} can also show commits crew never reviewed, or conflicts.` : "";
 		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} with plain git push and opens a draft PR into ${base}.${warning}`, confirm: "Push and open PR", danger: false };
 	}
 	if (action === "accept") {
-		// Job branches always start from main, so only a PR into main shows exactly what was reviewed.
-		const warning = base === "main" ? "" : ` This job started from main, so the PR into ${base} can also show commits crew never reviewed, or conflicts.`;
-		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} and opens a PR into ${base}.${warning}`, confirm: "Push and open PR", danger: false };
+		// Only a PR into the branch the job started from shows exactly what was reviewed (#41).
+		const from = job.prBase ?? "the repo's default branch";
+		const into = base || from;
+		const warning = !base || base === job.prBase ? "" : job.prBase ? ` This job started from ${from}, so the PR into ${base} can also show commits crew never reviewed, or conflicts.` : ` This job started from ${from}: if that is not ${base}, the PR can also show commits crew never reviewed, or conflicts.`;
+		const url = job.pushUrlWas ? ` Origin's push URL changed since crew last pushed from this folder: it was ${job.pushUrlWas}, now ${job.pushUrl}.` : "";
+		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} and opens a PR into ${into}.${warning}${url}`, confirm: "Push and open PR", danger: !!url };
 	}
 	if (action === "reject") return { title: "Reject this job?", body: `${job.id} will be cancelled. This cannot be undone.`, confirm: "Reject", danger: true };
 	if (action === "delete") return { title: "Delete this job?", body: `${job.id} and its step logs are removed from the panel, and its worktree if it has one. Its branch stays. This cannot be undone.`, confirm: "Delete", danger: true };

@@ -358,7 +358,7 @@ export async function publishHandoff(repo: string, dir: string, actions = new Ci
 	if (!(await actions.isAncestor(repo, h.baseSha, h.headSha))) throw new Error(`refusing: ${h.headSha.slice(0, 7)} is not based on ${h.baseSha.slice(0, 7)}`);
 	await actions.push(repo, h.branch, h.headSha);
 	actions.base = h.base;
-	const prUrl = (await actions.findPr(repo, h.branch)) ?? (await actions.createPr(repo, h.branch, h.title, h.body));
+	const prUrl = (await actions.findPr(repo, h.branch, h.base)) ?? (await actions.createPr(repo, h.branch, h.title, h.body));
 	return { branch: h.branch, prUrl };
 }
 

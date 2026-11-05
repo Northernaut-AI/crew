@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { plannedTier2, tier2Globs } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
@@ -54,25 +54,41 @@ const readPins = (jobsDir: string): Record<string, string> => {
  * config, and this job reads the URL from there (#80). Undefined when they match or nothing was pushed from here yet.
  */
 export function pushUrlChange(jobsDir: string, repo: string, url: string | undefined): string | undefined {
-	const was = readPins(jobsDir)[resolve(repo)];
+	const was = readPins(jobsDir)[pinKey(repo)];
 	return url && was && was !== url ? was : undefined;
 }
 
+/** One key per folder: its real path, and on Windows in lower case. */
+function pinKey(repo: string): string {
+	let p = resolve(repo);
+	try {
+		p = realpathSync.native(p);
+	} catch {
+		// a folder that is gone keeps its plain path
+	}
+	return process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+/** Best effort: a pin that fails must not fail a push that already happened. A tmp file of its own, for passes that push at once. */
 export function pinPushUrl(jobsDir: string, repo: string, url: string): void {
-	const pins = { ...readPins(jobsDir), [resolve(repo)]: url };
-	const tmp = `${pinsFile(jobsDir)}.tmp`;
-	writeFileSync(tmp, `${JSON.stringify(pins, null, 2)}\n`, { mode: 0o600 });
-	renameSync(tmp, pinsFile(jobsDir));
+	try {
+		const pins = { ...readPins(jobsDir), [pinKey(repo)]: url };
+		const tmp = `${pinsFile(jobsDir)}.${process.pid}.${Date.now()}.tmp`;
+		writeFileSync(tmp, `${JSON.stringify(pins, null, 2)}\n`, { mode: 0o600 });
+		renameSync(tmp, pinsFile(jobsDir));
+	} catch {
+		// the next job from this folder finds no pin, as on its first push
+	}
 }
 
-/** Throws when a step changed the tree's filter, diff or merge drivers: crew's own status, add and commit would run them on the host (#80). */
-export async function guardDrivers(actions: Actions, job: Job): Promise<void> {
-	if (job.gitDrivers === undefined || !actions.gitDrivers) return;
-	const now = await actions.gitDrivers(job.repo);
-	if (now === job.gitDrivers) return;
-	const keys = (s: string) => new Set(s.split("\0").filter(Boolean));
-	const before = keys(job.gitDrivers);
-	const changed = [...keys(now)].filter((e) => !before.has(e)).map((e) => e.split("\n")[0]);
-	throw new Error(`a step changed the git config's filter, diff or merge drivers (${changed.slice(0, 3).join(", ") || "removed some"}): crew runs no git in ${job.repo} until you check its .git/config, then resume`);
+/** The push approval note says when origin's push URL changed since crew last pushed from this folder: a person's push pins it (#80). */
+export function withPushUrlNote(job: Job, note?: string): string | undefined {
+	const url = job.pushUrlWas ? `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): check it before you approve` : undefined;
+	return [note, url].filter(Boolean).join("; ") || undefined;
 }
 
+/** A fix job's PR while it is open: by its number when the job saved one, since a fork's PR can have the same branch name. */
+export async function openFixPr(actions: Actions, job: Job): Promise<string | undefined> {
+	if (job.fixPr !== undefined && actions.openPr) return actions.openPr(job.repo, job.fixPr, job.pushTo!);
+	return actions.findPr(job.repo, job.pushTo!);
+}

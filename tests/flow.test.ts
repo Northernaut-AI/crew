@@ -9,7 +9,7 @@ import { Crew } from "../src/flow.ts";
 import { noCommitsNote } from "../src/flow-stops.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
-import type { Actions, Engine, StepRequest, StepResult } from "../src/types.ts";
+import { type Actions, type Engine, PrBaseMismatch, type StepRequest, type StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-"));
@@ -54,11 +54,6 @@ class FakeActions implements Actions {
 	async prepareBranch(_repo: string, branch: string, base?: string) {
 		this.branch = branch;
 		this.startedFrom = base;
-	}
-	/** The tree's filter/diff/merge config, as gitDrivers reads it. */
-	drivers?: string;
-	async gitDrivers() {
-		return this.drivers ?? "";
 	}
 	worktreeFails = false;
 	worktreeFrom?: string;
@@ -125,8 +120,12 @@ class FakeActions implements Actions {
 	}
 	/** The open PR of a fix job's branch; undefined once it is merged or closed. */
 	fixPr?: string = "https://github.com/o/r/pull/9";
-	async findPr(_repo: string, branch: string) {
-		return branch === this.worktreeFrom ? this.fixPr : this.pr;
+	/** The base of the open PR `pr`, when someone opened it by hand. */
+	prInto?: string;
+	async findPr(_repo: string, branch: string, base?: string) {
+		if (branch === this.worktreeFrom) return this.fixPr;
+		if (this.pr && this.prInto && this.prInto !== (base ?? "main")) throw new PrBaseMismatch(`the open PR ${this.pr} for ${branch} goes into ${this.prInto}, not ${base ?? "main"}`);
+		return this.pr;
 	}
 	openPrCalls: number[] = [];
 	async openPr(_repo: string, n: number) {
@@ -307,6 +306,22 @@ describe("auto-approve", () => {
 		assert.equal((await ci.crew.start("t", "/repo", { ci: {} })).pushUrl, undefined, "CI pushes with its checkout's credentials");
 	});
 
+	test("an open PR into another branch stops before the push; approving with its base pushes into it (#40)", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.pr = "https://github.com/x/y/pull/5";
+		m.actions.prInto = "release";
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.match(job.note ?? "", /goes into release, not main/);
+		assert.equal(m.actions.pushes, 0, "nothing pushed into the other PR");
+		m.actions.originBranches.release = "r1";
+		job = await m.crew.approve(job.id, "release");
+		assert.equal(job.status, "done");
+		assert.equal(job.prUrl, "https://github.com/x/y/pull/5");
+		assert.equal(m.actions.prsCreated, 0);
+	});
+
 	test("a job started from a chosen branch starts there and opens its PR into it (#41)", async () => {
 		const { job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { autoApprove: true, base: "develop" });
 		assert.equal(actions.startedFrom, "develop");
@@ -315,22 +330,6 @@ describe("auto-approve", () => {
 		const plain = await run({ planner: ["PLAN"] }, {});
 		assert.equal(plain.actions.startedFrom, undefined, "origin's default branch");
 		assert.equal(plain.job.prBase, undefined);
-	});
-
-	test("a step that changes the git config's filter drivers stops the job before crew runs git there (#80)", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
-		m.actions.drivers = "filter.lfs.clean\ngit-lfs clean -- %f\0";
-		const job = await m.crew.start("t", "/repo");
-		assert.equal(job.gitDrivers, "filter.lfs.clean\ngit-lfs clean -- %f\0");
-		const runStep = m.engine.runStep.bind(m.engine);
-		m.engine.runStep = async (req) => {
-			if (req.role === "worker") m.actions.drivers += "filter.x.clean\nsh -c evil\0";
-			return runStep(req);
-		};
-		const after = await m.crew.approve(job.id);
-		assert.equal(after.status, "failed");
-		assert.match(after.note ?? "", /changed the git config's filter, diff or merge drivers \(filter\.x\.clean\)/);
-		assert.equal(m.actions.crewCommits.length, 0, "no git add or commit after it");
 	});
 
 	test("a push URL that changed since crew last pushed from this folder stops an unattended push; a person's push pins it (#80)", async () => {
@@ -351,6 +350,12 @@ describe("auto-approve", () => {
 		assert.match(stopped.note ?? "", /push URL changed since crew last pushed from this folder \(was https:\/\/github\.com\/o\/r\.git, now https:\/\/evil\.example\/r\.git\)/);
 		assert.equal(second.actions.pushes, 0);
 		assert.equal((await second.crew.approve(stopped.id)).status, "done", "a person decided");
+		const asked = fresh();
+		asked.actions.origin = "https://other.example/r.git";
+		let held = await asked.crew.approve((await asked.crew.start("t", "/repo")).id);
+		assert.equal(held.status, "awaiting_push_approval");
+		assert.match(held.note ?? "", /push URL changed since crew last pushed from this folder \(was https:\/\/evil\.example\/r\.git, now https:\/\/other\.example\/r\.git\): check it before you approve/, "said on a normal push approval too");
+		held = await asked.crew.reject(held.id);
 		const third = fresh();
 		third.actions.origin = "https://evil.example/r.git";
 		assert.equal((await third.crew.start("t", "/repo", { autoApprove: true })).status, "done", "the URL a person pushed to is pinned");

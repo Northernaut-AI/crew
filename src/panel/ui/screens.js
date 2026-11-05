@@ -18,24 +18,29 @@ function confirm(action, job) {
 		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(state.prBase)}"` : ""}>${esc(c.confirm)}</button></div>`);
 }
 
-/** The branch choice for a reviewed job. Asked once per visit: each re-render would otherwise go to the network and lose the choice. */
+/**
+ * The branch choice for a reviewed job. Asked once per visit: each re-render would otherwise go to the network and lose the
+ * choice. An empty choice sends no --base: the job's own base, else the repo's default branch (#41).
+ */
 async function prBasePicker(j) {
 	if (state.bases?.jobId !== j.id) {
 		// The CLI's default, so Accept never depends on this list: `crew approve --base` checks the branch on origin before anything changes.
 		state.bases = { jobId: j.id };
-		state.prBase = j.prBase ?? "main";
+		state.prBase = "";
 	}
-	const fallback = `Accept opens the PR into ${esc(state.prBase)}, and stops without pushing if origin has no such branch. To choose another branch, use the command below.`;
-	if (state.bases.error) return `<p class="bad-text">${esc(state.bases.error)}. It tries again on refresh. ${fallback}</p>`;
+	const into = state.prBase || j.prBase || "the repo's default branch";
+	const fallback = `Accept opens the PR into ${esc(into)}, and stops without pushing if origin has no such branch. To choose another branch, use the command below.`;
+	if (state.bases.error && Date.now() - state.bases.failedAt > 30_000) state.bases = { jobId: j.id }; // the 30 s refresh tries again
+	if (state.bases.error) return `<p class="bad-text">${esc(state.bases.error)}. It tries again within a minute. ${fallback}</p>`;
 	if (!state.bases.branches) {
 		// Loaded after the page shows: a slow remote must not hold up the job page (#53).
-		state.bases.loading ??= api(`/api/jobs/${j.id}/branches`).then(
+		const mine = state.bases;
+		mine.loading ??= api(`/api/jobs/${j.id}/branches`).then(
 			({ branches }) => {
-				state.bases.branches = branches;
-				if (branches.length && !branches.includes(state.prBase)) state.prBase = branches[0];
+				if (state.bases === mine) mine.branches = branches;
 			},
 			(e) => {
-				if (state.bases.jobId === j.id) state.bases = { jobId: j.id, error: e.message };
+				if (state.bases === mine) Object.assign(mine, { error: e.message, failedAt: Date.now() });
 			},
 		).finally(() => window.dispatchEvent(new Event("crew:render")));
 		return `<p class="muted">Reading origin's branches... ${fallback}</p>`;
@@ -43,7 +48,7 @@ async function prBasePicker(j) {
 	const { branches } = state.bases;
 	if (!branches.length) return `<p class="bad-text">Origin has no other branch to open a PR into. ${fallback}</p>`;
 	return `<label for="pr-base">Open the PR into</label>
-		<select id="pr-base" class="field">${branches.map((b) => `<option ${b === state.prBase ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>`;
+		<select id="pr-base" class="field"><option value="" ${state.prBase ? "" : "selected"}>${esc(j.prBase ? `${j.prBase} (where it started)` : "the repo's default branch")}</option>${branches.filter((b) => b !== j.prBase).map((b) => `<option ${b === state.prBase ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>`;
 }
 
 async function newJobSheet() {

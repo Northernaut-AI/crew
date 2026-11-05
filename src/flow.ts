@@ -1,6 +1,6 @@
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { guardDrivers, localPlanStop, noCommitsNote, pushUrlChange, tier2BlockNote } from "./flow-stops.ts";
+import { localPlanStop, noCommitsNote, pushUrlChange, tier2BlockNote, withPushUrlNote } from "./flow-stops.ts";
 import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
@@ -108,7 +108,6 @@ export class Crew {
 					throw err;
 				}
 			}
-			if (!job.ci && this.actions.gitDrivers) job.gitDrivers = await this.actions.gitDrivers(job.repo); // before any step (#80)
 			if (job.ci) {
 				if (this.actions.base) job.prBase = this.actions.base; // saved: a later approve or resume has no other way to know the PR's base
 				job.ci.baseSha = (await this.actions.head(job.repo)).sha;
@@ -316,7 +315,7 @@ export class Crew {
 							const loose = await this.actions.uncommitted(job.repo);
 							if (loose.length) return this.stop(job, "needs_human", `uncommitted changes after the review: ${loose.slice(0, 5).join(", ")}: commit or remove them, then approve`);
 						}
-						if (verdict === "APPROVE" && !skipsPush(job)) return this.stop(job, "awaiting_push_approval", job.note);
+						if (verdict === "APPROVE" && !skipsPush(job)) return this.stop(job, "awaiting_push_approval", withPushUrlNote(job, job.note));
 						if (verdict === "APPROVE") {
 							const guard = await unattendedPushStop(this.actions, job, head.sha, verdict !== parseVerdict(report));
 							if (guard) return this.stop(job, "awaiting_push_approval", guard);
@@ -325,7 +324,7 @@ export class Crew {
 							this.store.save(job);
 							break;
 						}
-						if (verdict === "NEEDS HUMAN") return this.stop(job, "awaiting_push_approval", "reviewer: needs human (Tier 2)");
+						if (verdict === "NEEDS HUMAN") return this.stop(job, "awaiting_push_approval", withPushUrlNote(job, "reviewer: needs human (Tier 2)"));
 						if (verdict === undefined) return this.stop(job, "needs_human", "reviewer gave no verdict");
 						if (reviewCount(job) >= cfg.maxReviewRounds) return this.stop(job, "needs_human", `still REQUEST CHANGES after ${reviewCount(job)} rounds`);
 						job.round += 1;
@@ -342,8 +341,8 @@ export class Crew {
 							await handOff(this.actions, job, job.ci, job.ci.handoff);
 							return this.stop(job, "ready");
 						}
-						await pushOnce(this.actions, job, () => this.store.save(job), this.store.dir);
-						return this.stop(job, "done");
+						const held = await pushOnce(this.actions, job, () => this.store.save(job), this.store.dir);
+						return held ? this.stop(job, "awaiting_push_approval", held) : this.stop(job, "done");
 					}
 					default:
 						return job;
@@ -373,7 +372,6 @@ export class Crew {
 		step.status = "running";
 		this.store.save(job);
 		await runCounted(this.engine, this.store.dir, job, step, stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume), () => this.store.save(job));
-		await guardDrivers(this.actions, job);
 		this.store.save(job);
 		return step;
 	}
