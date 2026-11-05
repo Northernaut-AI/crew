@@ -72,6 +72,21 @@ async function usesLfs(repo: string, sha: string): Promise<boolean> {
 	);
 }
 
+/**
+ * Runs `use` with `text` in a new private file, then deletes it (#39). PR bodies hold plans and reviews: they no longer pile up in
+ * the shared temp folder with default permissions, and two PRs opened in the same millisecond no longer share one file.
+ */
+export async function withBodyFile<T>(text: string, use: (file: string) => Promise<T>): Promise<T> {
+	const dir = mkdtempSync(join(tmpdir(), "crew-body-"));
+	const file = join(dir, "body.md");
+	try {
+		writeFileSync(file, text, { mode: 0o600 });
+		return await use(file);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
 /** A --git-dir that does not exist: git looks for no repository, so no repo config above the folder applies. */
 const missingGitDir = () => join(tmpdir(), `crew-no-git-${randomUUID()}`);
 
@@ -238,9 +253,8 @@ export class GitActions implements Actions {
 
 	async createPr(repo: string, branch: string, title: string, body: string, base = "main", draft = false): Promise<string> {
 		if (!SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into ${base}`);
-		const bodyFile = join(tmpdir(), `crew-pr-${Date.now()}.md`);
-		writeFileSync(bodyFile, body);
-		return run("gh", ["pr", "create", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile, ...(draft ? ["--draft"] : [])], repo); // `=`: a title starting with "-" stays a value
+		// `=`: a title starting with "-" stays a value.
+		return withBodyFile(body, (bodyFile) => run("gh", ["pr", "create", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile, ...(draft ? ["--draft"] : [])], repo));
 	}
 
 	async releaseIssue(job: Job): Promise<void> {
@@ -260,12 +274,7 @@ export class GitActions implements Actions {
 	}
 
 	async createIssue(repo: string, title: string, body: string, label: string): Promise<string> {
-		const bodyFile = join(tmpdir(), `crew-issue-${process.pid}-${Date.now()}.md`);
-		writeFileSync(bodyFile, body);
-		try {
-			return await run("gh", ["issue", "create", `--title=${title}`, "--label", label, "--body-file", bodyFile, "--repo", await originRepo(repo)], repo);
-		} finally {
-			rmSync(bodyFile, { force: true });
-		}
+		const slug = await originRepo(repo);
+		return withBodyFile(body, (bodyFile) => run("gh", ["issue", "create", `--title=${title}`, "--label", label, "--body-file", bodyFile, "--repo", slug], repo));
 	}
 }

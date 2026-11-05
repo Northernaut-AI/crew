@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Fixed
+- PR and issue bodies go through a new private file (mode 0600) that crew deletes once `gh` returns. PR bodies, with plans and reviews, no longer pile up in the temp folder, and two PRs opened in the same millisecond no longer share one file (#39).
 - `crew improve` commits what each trial worker leaves, as the job flow does, so a trial is no longer "not scored" when the permission gate blocks `git commit` (no answer from Jev) (#72).
 - When a worker round leaves nothing to commit and the permission gate blocked its commands, the job note says so and names the first ones, instead of only "worker made no new commits" (#68).
 - A step that fails, times out or is stopped by a reject now adds what it spent so far (Pi's reported cost of each finished message) to the step and the job, so the cost cap sees it. Before, only a step that finished well counted (#54).
