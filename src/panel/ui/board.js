@@ -1,4 +1,4 @@
-import { boardColumns, ciChip, esc, folderName, httpsUrl, jobIssue, routeFor, statusChip } from "/render.js";
+import { boardColumns, ciChip, esc, folderName, httpsUrl, issuesCutNote, jobIssue, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { api, chip, sheet, state, stuckChip } from "/core.js";
 
@@ -69,9 +69,9 @@ function acceptSheet(p, methods) {
 }
 
 /** The head stays put and only the body scrolls. `data-scroll` keeps your place through a refresh; the id keeps the keyboard focus. */
-const boardColumn = (key, title, cards, empty) => `<section class="board-col" aria-labelledby="col-${key}-title">
+const boardColumn = (key, title, cards, empty, note = "") => `<section class="board-col" aria-labelledby="col-${key}-title">
 	<h2 id="col-${key}-title" class="board-col-head">${esc(title)} <span class="count">${cards.length}</span></h2>
-	<div id="col-${key}" class="board-col-body" data-scroll="col-${key}" tabindex="0" aria-labelledby="col-${key}-title">${cards.join("") || `<p class="muted board-col-empty">${esc(empty)}</p>`}</div>
+	<div id="col-${key}" class="board-col-body" data-scroll="col-${key}" tabindex="0" aria-labelledby="col-${key}-title">${note ? `<p class="meta">${esc(note)}</p>` : ""}${cards.join("") || `<p class="muted board-col-empty">${esc(empty)}</p>`}</div>
 </section>`;
 
 function issueSheet(i) {
@@ -97,12 +97,13 @@ function startIssueSheet(i) {
 
 /** Asks the server each time it opens: the board lock and the worktrees do not belong to one folder. */
 async function autoPickSheet() {
-	const [b, runs] = await Promise.all([api("/api/board"), api("/api/runs")]);
+	const repo = state.boardRepo ?? "";
+	// The lock is per folder (#61): another folder's pass does not make this one busy.
+	const [b, runs] = await Promise.all([api(`/api/board${repo ? `?${new URLSearchParams({ repo, lockOnly: "1" })}` : ""}`), api("/api/runs")]);
 	const last = runs.find((r) => r.action === "board");
 	const lastLog = last ? (await api(`/api/runs/${last.id}`)).log || "(no output)" : null;
-	const repo = state.boardRepo ?? "";
 	sheet(`<h2 id="sheet-title">Auto-pick and worktrees</h2>
-		<p class="muted">${b.lock.locked ? "A board pass is running." : "Board is free."} Starts the issues that are ready, up to the number below. Dry run shows what would start.</p>
+		<p class="muted">${b.lock.locked ? (repo ? "A board pass is running in this folder." : "A board pass is running.") : "Board is free."} Starts the issues that are ready, up to the number below. Dry run shows what would start.</p>
 		${repo ? "" : `<p class="bad-text">Choose a folder first.</p>`}
 		<div class="row row-end"><div><label for="b-max">Jobs at once</label><select id="b-max" class="field">${[1, 2, 3, 4].map((n) => `<option ${n === (state.boardMax ?? 2) ? "selected" : ""}>${n}</option>`).join("")}</select></div>
 		<button class="btn grow" data-board="dry" ${repo ? "" : "disabled"}>Dry run</button><button class="btn primary grow" data-board="start" ${repo ? "" : "disabled"}>Start</button></div>
@@ -118,7 +119,8 @@ async function boardScreen() {
 	state.boardFresh = false;
 	const b = await api(`/api/board${repo ? `?${new URLSearchParams({ repo, ...(fresh && { fresh: "1" }) })}` : ""}`);
 	const gh = b.github;
-	state.boardData = gh && !gh.error ? gh : null;
+	// The folder goes with the cards: an action on a card must name the repo whose cards are on screen (#78).
+	state.boardData = gh && !gh.error ? { ...gh, repo } : null;
 	const cols = state.boardData ? boardColumns(b.jobs, gh.issues, gh.prs, gh.viewer) : null;
 	state.boardActive = cols?.progress.length ?? 0;
 	if (!repo) {
@@ -126,8 +128,8 @@ async function boardScreen() {
 	}
 	const main = gh?.error ? `<div class="empty"><p class="bad-text" role="alert">${esc(gh.error)}</p><p class="muted">If gh is not logged in, run <code>gh auth login</code> on this machine.</p></div>`
 		: `<div class="kanban" data-scroll="kanban">
-			${boardColumn("todo", "To do", cols.todo.map((i) => issueCard(i, gh.viewer)), "No open issues to start.")}
-			${boardColumn("mine", "Assigned to me", cols.mine.map((i) => issueCard(i, gh.viewer)), "No open issues are assigned to you.")}
+			${boardColumn("todo", "To do", cols.todo.map((i) => issueCard(i, gh.viewer)), "No open issues to start.", issuesCutNote(gh.issuesNotShown))}
+			${boardColumn("mine", "Assigned to me", cols.mine.map((i) => issueCard(i, gh.viewer)), "No open issues are assigned to you.", issuesCutNote(gh.issuesNotShown))}
 			${boardColumn("progress", "In progress", cols.progress.map(boardJobCard), "No job is running here.")}
 			${boardColumn("prs", "Pull requests", cols.prs.map(prCard), "No open pull requests.")}</div>`;
 	const onGithub = state.boardData !== null;

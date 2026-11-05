@@ -102,7 +102,7 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	const lock = boardState(o.home);
 	out.push(
 		lock.locked && lock.ageMs > 3600_000
-			? { id: "board-lock", name: "Board lock", status: "warn", detail: `held for ${Math.round(lock.ageMs / 60_000)} min`, hint: `If no board run is active, delete ${join(o.home, "board.lock")}.` }
+			? { id: "board-lock", name: "Board lock", status: "warn", detail: `held for ${Math.round(lock.ageMs / 60_000)} min`, hint: `If no board run is active, delete ${lock.file}.` }
 			: { id: "board-lock", name: "Board lock", status: "ok", detail: lock.locked ? "a board pass is running" : "free" },
 	);
 

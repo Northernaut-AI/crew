@@ -137,6 +137,15 @@ describe("panel runner: process", () => {
 		assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, costCap: 10 }), /costCap/);
 	});
 
+	test("a board pass is busy for its own folder only (#61)", async () => {
+		const { runner } = setup();
+		writeFileSync(join(runner.dir, "rboard0000000.json"), JSON.stringify({ id: "rboard0000000", action: "board", profile: "crew", repo, pid: process.pid, startedAt: "2026-11-02T10:00:00Z" }));
+		assert.throws(() => runner.start({ action: "board", profile: "crew", repo }), /busy/);
+		const other = process.platform === "win32" ? "C:\\work\\other" : "/work/other";
+		const r = runner.start({ action: "board", profile: "crew", repo: other });
+		await waitFor(() => runner.get(r.id)?.exitCode === 0);
+	});
+
 	test("an action on a job that a live `crew run` may be driving is refused, and free once that run ends", async () => {
 		const { home, runner } = setup();
 		writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify({ id: ID, task: "t", repo, branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:01Z", updatedAt: "" }));

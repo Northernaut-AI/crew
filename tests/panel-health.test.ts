@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { boardLockFile } from "../src/board.ts";
 import { checkHealth, type Exec, HealthCache } from "../src/panel/health.ts";
 
 function fixture() {
@@ -68,15 +69,16 @@ describe("panel health", () => {
 		assert.equal(byId(r, "pi").status, "fail");
 	});
 
-	test("stale board.lock and orphan worktrees are flagged", async () => {
+	test("a stale board pass lock and orphan worktrees are flagged", async () => {
 		const { home, piDir } = fixture();
-		writeFileSync(join(home, "board.lock"), "");
+		const lock = boardLockFile(home, "/w/a");
+		writeFileSync(lock, "");
 		const old = new Date(Date.now() - 3 * 3600_000);
-		utimesSync(join(home, "board.lock"), old, old);
+		utimesSync(lock, old, old);
 		mkdirSync(join(home, "worktrees", "orphan"));
 		const r = await checkHealth({ home, piDir, exec: fakeExec({}), env: {} });
 		assert.equal(byId(r, "board-lock").status, "warn");
-		assert.match(byId(r, "board-lock").hint ?? "", /board\.lock/);
+		assert.match(byId(r, "board-lock").hint ?? "", /board-pass-a-[0-9a-f]+\.lock/);
 		assert.equal(byId(r, "worktrees").status, "warn");
 		assert.match(byId(r, "worktrees").detail, /orphan/);
 	});

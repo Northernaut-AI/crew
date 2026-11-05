@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { boardLockFile } from "../src/board.ts";
 import { boardState, listFolders, listImprove, listJobs, listRuns, listWorktrees, prBases, runningSteps, timeline } from "../src/panel/data.ts";
 import type { Job, Step } from "../src/types.ts";
 
@@ -119,11 +120,18 @@ describe("panel data", () => {
 		writeFileSync(join(h, "improve", "i1.json"), JSON.stringify({ id: "i1", status: "done", winners: [0], branch: "improve/x" }));
 		assert.equal(listImprove(h)[0].id, "i1");
 		assert.equal(boardState(h).locked, false);
-		writeFileSync(join(h, "board.lock"), "");
-		utimesSync(join(h, "board.lock"), new Date(Date.now() - 7200_000), new Date(Date.now() - 7200_000));
+		const lock = boardLockFile(h, "/w/a");
+		writeFileSync(lock, "");
+		utimesSync(lock, new Date(Date.now() - 7200_000), new Date(Date.now() - 7200_000));
 		const b = boardState(h);
-		assert.equal(b.locked, true);
+		assert.equal(b.locked, true, "any repo's pass, with no repo named");
 		assert.ok(b.ageMs > 3600_000);
+		assert.equal(b.file, lock);
+		assert.equal(boardState(h, "/w/a").locked, true);
+		assert.equal(boardState(h, "/w/b").locked, false, "another repo's pass does not lock this one (#61)");
+		rmSync(lock);
+		writeFileSync(join(h, "board.lock"), "");
+		assert.equal(boardState(h).file, join(h, "board.lock"), "an older crew's lock is still reported, so health can say to delete it");
 		mkdirSync(join(h, "worktrees", "crew-j1"));
 		put(h, job("j202611021000aaaa", { repo: join(h, "worktrees", "crew-j1") }));
 		const w = listWorktrees(h);

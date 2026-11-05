@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard, startIssue } from "./board.ts";
-import { readFixablePr } from "./fix-pr.ts";
+import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, type RoleModels } from "./config.ts";
@@ -14,7 +14,7 @@ import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
 import { formatStats, jobStats } from "./stats.ts";
-import { lockHolder } from "./job-lock.ts";
+import { withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -155,13 +155,16 @@ export function exitCodeFor(jobs: Job[]): number {
 	return jobs.some((j) => j.status === "failed") ? 1 : 0;
 }
 
-/** `crew delete`. Board passes clean worktrees by walking job files: without the file, nothing would remove its worktree (#79). */
+/**
+ * `crew delete`. Board passes clean worktrees by walking job files: without the file, nothing would remove its worktree (#79).
+ * Under the job's lock, so a resume or approve cannot start on the job while it is deleted.
+ */
 export async function deleteJob(store: Store, actions: Pick<GitActions, "removeWorktree">, id: string): Promise<Job> {
-	const pid = lockHolder(store.dir, id);
-	if (pid) throw new Error(`Job ${id} is being run by crew process ${pid}; reject it first`);
-	const found = store.list().find((j) => j.id === id);
-	if (found && DELETABLE.includes(found.status) && !holdsIssue(found) && found.baseRepo && found.repo !== found.baseRepo) await actions.removeWorktree(found.baseRepo, found.repo);
-	return store.remove(id);
+	return withJobLock(store.dir, id, async () => {
+		const found = store.list().find((j) => j.id === id);
+		if (found && DELETABLE.includes(found.status) && !holdsIssue(found) && found.baseRepo && found.repo !== found.baseRepo) await actions.removeWorktree(found.baseRepo, found.repo);
+		return store.remove(id);
+	});
 }
 
 /**
@@ -326,9 +329,11 @@ async function main(argv: string[]) {
 			// A fix job never skips an approval: it pushes to a branch someone else may own, with commits shaped by CI log text.
 			const { noIssues } = resolveRunOptions(readSettings(home), {});
 			const { branch, author, task } = await readFixablePr(repo, pr, realExec, home);
-			if (store.list().some((j) => (j.baseRepo ?? j.repo) === repo && j.pushTo === branch && j.status !== "done" && j.status !== "cancelled")) throw new Error(`PR #${pr} already has a fix job; finish or reject it first`);
 			if (author) console.log(`PR #${pr} is by ${author}: the push adds commits to their branch.`);
-			console.log(summary(await (await getCrew()).start(task, repo, { worktree: true, fixBranch: branch, ...(noIssues ? { noIssues } : {}) })));
+			const crew = await getCrew();
+			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, ...(noIssues ? { noIssues } : {}) }));
+			console.log(summary(job));
+			process.exitCode = exitCodeFor([job]);
 			return;
 		}
 		case "panel": {

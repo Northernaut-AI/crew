@@ -3,7 +3,7 @@ import { get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import type { Exec } from "../src/panel/health.ts";
 import { loadToken, startPanel } from "../src/panel/server.ts";
@@ -68,7 +68,7 @@ describe("panel server", () => {
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
 		calls.push({ cmd, cwd: o?.cwd, args });
 		if (cmd === "git") return { code: 0, out: origin };
-		if (args[1] === "graphql") return { code: 0, out: JSON.stringify({ data: { viewer: { login: "me" }, repository: { issues: { nodes: [{ number: 3, title: "<b>x</b>", body: "b", url: "https://github.com/o/r/issues/3", labels: { nodes: [{ name: "bug" }] }, assignees: { nodes: [{ login: "me" }] }, blockedBy: { nodes: [{ number: 1, state: "OPEN" }, { number: 2, state: "CLOSED" }] } }] } } } }) };
+		if (args[1] === "graphql") return { code: 0, out: JSON.stringify({ data: { viewer: { login: "me" }, repository: { issues: { totalCount: 103, nodes: [{ number: 3, title: "<b>x</b>", body: "b", url: "https://github.com/o/r/issues/3", labels: { nodes: [{ name: "bug" }] }, assignees: { nodes: [{ login: "me" }] }, blockedBy: { nodes: [{ number: 1, state: "OPEN" }, { number: 2, state: "CLOSED" }] } }] } } } }) };
 		if (args[0] === "pr") return { code: 0, out: JSON.stringify([{ number: 7, title: "p", author: { login: "a" }, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", headRefName: "crew/x", headRefOid: "abc1234000000000000000000000000000000000", baseRefName: "main", isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: [] }]) };
 		return { code: 0, out: JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, viewerPermission: "WRITE" }) };
 	};
@@ -85,12 +85,20 @@ describe("panel server", () => {
 		assert.deepEqual(r.github.prs[0].blockers, []);
 		assert.equal(r.github.prs[0].sha, "abc1234000000000000000000000000000000000");
 		assert.deepEqual(r.github.methods, ["squash"]);
+		assert.equal(r.github.issuesNotShown, 102, "103 open, 1 read: the Board says the list is cut (#85)");
 		assert.equal(r.jobs[0].id, ID);
+		const slash = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a/")}`, { headers: auth })).json();
+		assert.equal(slash.jobs[0]?.id, ID, "a trailing slash is the same folder (#78)");
+		const before = calls.length;
+		const lockOnly = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}&lockOnly=1`, { headers: auth })).json();
+		assert.equal(lockOnly.lock.locked, false);
+		assert.equal(lockOnly.github, undefined);
+		assert.equal(calls.length, before, "the Auto-pick sheet does not wait on GitHub");
 		for (const c of calls.filter((x) => x.cmd === "gh")) {
 			assert.equal(c.cwd, home);
 			assert.ok(c.args.includes("-R") || c.args[1] === "graphql" || c.args[1] === "view", c.args.join(" "));
 		}
-		for (const c of calls.filter((x) => x.cmd === "git")) assert.deepEqual(c.args, ["-C", "/r/a", "config", "--get", "remote.origin.url"]);
+		for (const c of calls.filter((x) => x.cmd === "git")) assert.deepEqual(c.args, ["-C", resolve("/r/a"), "config", "--get", "remote.origin.url"]);
 	});
 
 	test("the board keeps GitHub's answer for a while; fresh=1 asks again", async () => {

@@ -18,7 +18,7 @@ crew panel --host 100.x.y.z     # reachable from your phone
      | read side               | write side
      v                         v
   ~/.crew/jobs, improve,    node src/cli.ts <command>
-  worktrees, board.lock     a separate process for each action,
+  worktrees, board locks    a separate process for each action,
   (it never writes there)   no shell, fixed list of commands
                                |
                                v
@@ -270,8 +270,8 @@ The repo name at the top, with the GitHub mark, is the title of the page. Tap it
 
 | Column | Holds | Action |
 |---|---|---|
-| To do | Open issues with no job that are not assigned to you, at most 100. An issue for someone else has an **Assigned to** chip. | **Start job**. A blocked issue shows its blocker and has no button. |
-| Assigned to me | Open issues assigned to your `gh` login with no job, at most 100 | **Start job**. A blocked issue shows its blocker and has no button. |
+| To do | Open issues with no job that are not assigned to you, from the newest 100. With more open, a note says how many are not shown. An issue for someone else has an **Assigned to** chip. | **Start job**. A blocked issue shows its blocker and has no button. |
+| Assigned to me | Open issues assigned to your `gh` login with no job, from the newest 100, with the same note | **Start job**. A blocked issue shows its blocker and has no button. |
 | In progress | This folder's jobs that are not done or cancelled. A job whose issue is assigned to you has an **Assigned to you** chip. | Tap to open the job. |
 | Pull requests | All open PRs on the repo, by anyone, at most 100 | **Accept**, **Mark ready** for a draft, and **Fix checks** for a PR with a failing check. |
 
@@ -292,7 +292,7 @@ The sheet asks for the merge method, from those the repo allows, and warns you a
 
 A folder with no GitHub origin shows a message. So does `gh` when it is not logged in. To read a page, crew reads only the folder's origin URL, and runs `gh` from another folder, because a repo's own config can run commands.
 
-**Auto-pick** opens a sheet with the older way to start: choose the number of jobs at once (1 to 4), then tap **Dry run** or **Start**. It also shows the board lock, the last board output and the worktrees. See [GitHub board](board.md).
+**Auto-pick** opens a sheet with the older way to start: choose the number of jobs at once (1 to 4), then tap **Dry run** or **Start**. It also shows whether a pass runs in this folder, the last board output and the worktrees. See [GitHub board](board.md).
 
 ## Logs tab
 

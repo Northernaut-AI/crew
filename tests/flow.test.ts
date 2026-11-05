@@ -866,6 +866,16 @@ describe("the assignment crew made", () => {
 		assert.deepEqual(released, [mine.id]);
 	});
 
+	test("crew gives an issue back once: a second reject does not remove a person who assigned themselves since (#78)", async () => {
+		const { crew, actions } = make({ planner: ["PLAN"] });
+		let released = 0;
+		(actions as unknown as { releaseIssue: () => Promise<void> }).releaseIssue = async () => void released++;
+		const j = await crew.start("t", "/repo", { issue: 5, assignedByCrew: true });
+		assert.equal((await crew.reject(j.id)).assignedByCrew, undefined);
+		await crew.reject(j.id);
+		assert.equal(released, 1);
+	});
+
 	test("a release that fails is noted, and the job is still cancelled", async () => {
 		const { crew, actions } = make({ planner: ["PLAN"] });
 		(actions as unknown as { releaseIssue: () => Promise<void> }).releaseIssue = async () => Promise.reject(new Error("gh down"));
@@ -873,6 +883,7 @@ describe("the assignment crew made", () => {
 		const done = await crew.reject(j.id);
 		assert.equal(done.status, "cancelled");
 		assert.match(done.note ?? "", /gh down/);
+		assert.equal(done.assignedByCrew, true, "kept, so a later reject tries again");
 	});
 });
 

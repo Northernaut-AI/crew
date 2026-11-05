@@ -183,22 +183,22 @@ document.addEventListener("click", async (ev) => {
 	}
 	if (d.doFixPr) {
 		closeSheet();
-		const run = await perform({ action: "fix-pr", profile: "crew", repo: state.boardRepo, pr: Number(d.doFixPr) });
+		const run = await perform({ action: "fix-pr", profile: "crew", repo: state.boardData?.repo, pr: Number(d.doFixPr) });
 		return run && followRun(run.id);
 	}
 	if (d.prReady) {
-		const run = await perform({ action: "pr-ready", profile: "crew", repo: state.boardRepo, pr: Number(d.prReady) });
+		const run = await perform({ action: "pr-ready", profile: "crew", repo: state.boardData?.repo, pr: Number(d.prReady) });
 		return run && followRun(run.id);
 	}
 	if (d.doMerge) {
 		const method = $("#merge-method").value;
 		closeSheet();
-		const run = await perform({ action: "merge", profile: "crew", repo: state.boardRepo, pr: Number(d.doMerge), sha: d.sha, method });
+		const run = await perform({ action: "merge", profile: "crew", repo: state.boardData?.repo, pr: Number(d.doMerge), sha: d.sha, method });
 		return run && followRun(run.id);
 	}
 	if (d.doIssue) {
 		closeSheet();
-		const run = await perform({ action: "board", profile: "crew", repo: state.boardRepo, issueNumber: Number(d.doIssue) });
+		const run = await perform({ action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: Number(d.doIssue) });
 		return run && followRun(run.id);
 	}
 	if (d.jobsView) {

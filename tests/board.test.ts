@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, insideRoot } from "../src/actions.ts";
-import { type BoardIssue, type BoardJobOptions, type GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
+import { type BoardIssue, type BoardJobOptions, boardLockFile, GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Job } from "../src/types.ts";
@@ -69,17 +69,26 @@ describe("crew board", () => {
 		assert.deepEqual(pickIssues([issue(1)], [serial(9)], 2), [], "nothing starts beside an active serial job");
 	});
 
-	test("only one board pass at a time (lock), and it is released afterwards", async () => {
+	test("one board pass per repo at a time (lock), released afterwards; another repo is not held up (#61)", async () => {
 		const home = mkdtempSync(join(tmpdir(), "crew-board-"));
 		const store = new Store(home);
 		const github = { issues: async () => [], setStatus: async () => {} } as unknown as GhBoard;
-		writeFileSync(join(home, "board.lock"), "");
-		await assert.rejects(runBoard({} as Crew, store, {} as Actions, github, "/repo", 2), /another crew board pass/);
-		rmSync(join(home, "board.lock"));
+		const lock = boardLockFile(home, "/repo");
+		writeFileSync(lock, "");
+		await assert.rejects(runBoard({} as Crew, store, {} as Actions, github, "/repo", 2), /another crew board pass is running in this repo/);
+		assert.equal((await runBoard({} as Crew, store, {} as Actions, github, "/other", 2)).started.length, 0, "a pass in another repo runs");
+		rmSync(lock);
 		const r = await runBoard({} as Crew, store, {} as Actions, github, "/repo", 2);
 		assert.equal(r.started.length, 0);
-		assert.equal(existsSync(join(home, "board.lock")), false);
+		assert.equal(existsSync(lock), false);
 		rmSync(home, { recursive: true, force: true });
+	});
+
+	test("boardLockFile: one file per folder, whatever its spelling", () => {
+		assert.equal(boardLockFile("/h", "/w/repo"), boardLockFile("/h", "/w/repo/"));
+		assert.equal(boardLockFile("/h", "/w/repo"), boardLockFile("/h", "/w/x/../repo"));
+		assert.notEqual(boardLockFile("/h", "/w/repo"), boardLockFile("/h", "/v/repo"), "same name, other folder");
+		assert.match(boardLockFile("/h", "/w/my repo!"), /board-pass-my_repo_-[0-9a-f]{12}\.lock$/);
 	});
 
 	test("worktreeCopy refuses symlinks and paths that resolve outside the root", () => {
@@ -155,13 +164,18 @@ describe("start one issue", () => {
 				return new Promise<Job>((done) => gates.push(() => done(j)));
 			},
 		} as unknown as Crew;
+		const read = { all: 0 };
 		const github = {
-			issues: async () => issues,
+			issues: async () => {
+				read.all++;
+				return issues;
+			},
+			issue: async (_r: string, n: number) => issues.find((i) => i.number === n),
 			setStatus: async (_r: string, url: string, s: string) => void log.push(`${url.split("/").pop()}:${s}`),
 			assign: o.assign ?? (async () => true),
 			unassign: async (_r: string, n: number) => void log.push(`unassign:${n}`),
 		} as unknown as GhBoard;
-		return { home, store, crew, github, log, gates, starts };
+		return { home, store, crew, github, log, gates, starts, read };
 	}
 	const settle = () => new Promise((r) => setTimeout(r, 50));
 
@@ -300,8 +314,33 @@ describe("start one issue", () => {
 			s.gates[0]();
 			return { ...(await pending), status: "cancelled" };
 		}) as never;
-		await startIssue(s.crew, s.store, s.github, "/repo", 1);
+		const { job } = await startIssue(s.crew, s.store, s.github, "/repo", 1);
 		assert.deepEqual(s.log, ["1:In Progress", "1:Todo", "unassign:1"]);
+		assert.equal(s.store.load(job.id).assignedByCrew, undefined, "given back once: a later reject leaves the issue alone (#78)");
+	});
+
+	test("a job cancelled at the start that another process already gave back is not unassigned again (#78)", async () => {
+		const s = setup([issue(1)]);
+		const start = s.crew.start.bind(s.crew);
+		s.crew.start = (async (t: string, r: string, o: { issue?: number; assignedByCrew?: boolean }) => {
+			const pending = start(t, r, o as never);
+			s.gates[0]();
+			const j = await pending;
+			const { assignedByCrew: _, ...released } = s.store.load(j.id); // a reject elsewhere released it
+			s.store.save(released as Job);
+			return { ...j, status: "cancelled" };
+		}) as never;
+		await startIssue(s.crew, s.store, s.github, "/repo", 1);
+		assert.deepEqual(s.log, ["1:In Progress", "1:Todo"]);
+	});
+
+	test("reads only the issue it starts, not every open issue (#78)", async () => {
+		const s = setup([issue(1), issue(2)]);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 2);
+		await settle();
+		s.gates[0]();
+		assert.equal((await run).job.issue, 2);
+		assert.equal(s.read.all, 0);
 	});
 
 	test("a lock left by a crash is taken over; a fresh one is waited for", async () => {
@@ -316,4 +355,35 @@ describe("start one issue", () => {
 		assert.equal((await run).job.issue, 1);
 		assert.equal(existsSync(lock), false);
 	});
+});
+
+// A shell-script gh: not on Windows.
+test("GhBoard.issue: an open issue of this repo, else nothing: closed, a PR, gone, or moved to another repo (#78)", { skip: process.platform === "win32" }, async () => {
+	const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
+	const here = "https://api.github.com/repos/o/r";
+	const one = (o: object) => JSON.stringify({ number: 5, state: "open", title: "t", body: "b", html_url: "https://github.com/o/r/issues/5", labels: [{ name: "bug" }], repository_url: here, ...o });
+	writeFileSync(join(bin, "gh"), `#!/bin/sh
+case "$2" in
+  --paginate) echo '[[{"number": 2, "state": "open"}]]' ;;
+  'repos/{owner}/{repo}') echo '${here}' ;;
+  'repos/{owner}/{repo}/issues/5') echo '${one({})}' ;;
+  'repos/{owner}/{repo}/issues/6') echo '${one({ number: 6, state: "closed" })}' ;;
+  'repos/{owner}/{repo}/issues/7') echo '${one({ number: 7, pull_request: {} })}' ;;
+  'repos/{owner}/{repo}/issues/8') echo '${one({ number: 3, repository_url: "https://api.github.com/repos/o/other" })}' ;;
+  'repos/{owner}/{repo}/issues/10') echo '${one({ number: 10, repository_url: "https://api.github.com/repos/o/other" })}' ;;
+  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}${delimiter}${path}`;
+	try {
+		const gh = new GhBoard();
+		const found = await gh.issue(bin, 5);
+		assert.equal(found?.number, 5);
+		assert.deepEqual(found?.labels, ["bug"]);
+		assert.deepEqual(found?.blockers, [{ number: 2, open: true }]);
+		for (const n of [6, 7, 8, 9, 10]) assert.equal(await gh.issue(bin, n), undefined, String(n));
+	} finally {
+		process.env.PATH = path;
+	}
 });

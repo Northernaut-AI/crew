@@ -16,7 +16,7 @@ Crew assigns each issue it starts to the logged-in `gh` user. A failed assign is
 ## What one pass does
 
 ```
-  take ~/.crew/board.lock  (not for a dry run)
+  take this repo's board pass lock  (not for a dry run)
         |
         v
   remove the worktrees of done and cancelled jobs  (not for a dry run)
@@ -119,7 +119,7 @@ The PR body says `Closes #<issue>`.
 | --- | --- |
 | You closed a PR without merging | Run `crew reject <job>`, so the issue can be picked again. |
 | You want to stop a board job | Run `crew reject <job>`. This frees the issue and the slot. |
-| A pass says "another crew board pass is running (or crashed)" | If no pass runs, delete `~/.crew/board.lock`. |
+| A pass says "another crew board pass is running in this repo (or crashed)" | If no pass runs in that repo, delete the file the message names. A pass in another repo does not stop this one. |
 
 ## Limit: one shared database
 

@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { noFsmonitorEnv } from "./actions.ts";
 import type { Crew } from "./flow.ts";
+import { withJobLock } from "./job-lock.ts";
 import type { Store } from "./store.ts";
 import type { Actions, Job } from "./types.ts";
 
@@ -79,22 +81,38 @@ function gh(args: string[], cwd: string): Promise<string> {
 	});
 }
 
+/** Every page: a missed issue, or a missed blocker that makes an issue look ready, would break the board. */
+const allPages = async (path: string, repo: string) => (JSON.parse(await gh(["api", "--paginate", "--slurp", path], repo)) as any[][]).flat();
+
+async function withBlockers(i: any, repo: string): Promise<BoardIssue> {
+	const deps = await allPages(`repos/{owner}/{repo}/issues/${i.number}/dependencies/blocked_by?per_page=100`, repo);
+	return {
+		number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
+		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number,
+		blockers: deps.map((d) => ({ number: d.number, open: d.state === "open" })),
+	};
+}
+
 /** GitHub side of the board: open issues with their blockers, and the Project "Status" field. */
 export class GhBoard {
 	async issues(repo: string): Promise<BoardIssue[]> {
-		// Every page: a missed issue, or a missed blocker that makes an issue look ready, would break the board.
-		const all = async (path: string) => (JSON.parse(await gh(["api", "--paginate", "--slurp", path], repo)) as any[][]).flat();
-		const raw = await all("repos/{owner}/{repo}/issues?state=open&per_page=100");
-		return Promise.all(
-			raw.filter((i) => !i.pull_request).map(async (i) => {
-				const deps = await all(`repos/{owner}/{repo}/issues/${i.number}/dependencies/blocked_by?per_page=100`);
-				return {
-					number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
-					labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number,
-					blockers: deps.map((d) => ({ number: d.number, open: d.state === "open" })),
-				};
-			}),
-		);
+		const raw = await allPages("repos/{owner}/{repo}/issues?state=open&per_page=100", repo);
+		return Promise.all(raw.filter((i) => !i.pull_request).map((i) => withBlockers(i, repo)));
+	}
+
+	/**
+	 * One issue, when it is open, not a PR and still in this repo: starting one issue reads only that one (#78).
+	 * GitHub redirects a moved issue to its new repo, and gh follows, so the answer must name this repo and this number.
+	 */
+	async issue(repo: string, number: number): Promise<BoardIssue | undefined> {
+		const notFound = (e: Error) => {
+			if (/-> 1: .*(Not Found|HTTP 404|HTTP 410)/i.test(e.message)) return "null";
+			throw e;
+		};
+		const [raw, here] = await Promise.all([gh(["api", `repos/{owner}/{repo}/issues/${number}`], repo).catch(notFound), gh(["api", "repos/{owner}/{repo}", "--jq", ".url"], repo)]);
+		const i = JSON.parse(raw);
+		if (!i || i.number !== number || i.repository_url !== here.trim()) return undefined;
+		return i.state === "open" && !i.pull_request ? withBlockers(i, repo) : undefined;
 	}
 
 	/** Assigns the logged-in user. False when they were assigned already, so a cancel leaves it alone. `slug`: when the issue is not in `repo`'s own GitHub repo. */
@@ -127,8 +145,8 @@ export class GhBoard {
 const CLAIM_WAIT_MS = 30_000;
 const CLAIM_STALE_MS = 120_000;
 
-/** A short lock on starting a job for an issue. It never covers planning, so one job that is planning does not hold up the next. */
-async function withClaim<T>(home: string, work: () => Promise<T>): Promise<T> {
+/** A short lock on starting a job for an issue or a PR fix. It never covers planning, so one job that is planning does not hold up the next. */
+export async function withClaim<T>(home: string, work: () => Promise<T>): Promise<T> {
 	const lock = join(home, "board-claim.lock");
 	const until = Date.now() + CLAIM_WAIT_MS;
 	for (;;) {
@@ -171,16 +189,26 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 	});
 }
 
-/** A job cancelled while it started leaves its issue as it was. */
-async function giveBack(github: GhBoard, repo: string, issue: BoardIssue, job: Job, setStatus: (i: BoardIssue, s: string) => Promise<unknown>, warnings: string[]): Promise<void> {
+/**
+ * A job cancelled while it started leaves its issue as it was. As `releaseIssue`, once: the saved flag decides (a reject in
+ * another process may have given it back already) and is cleared after, so a later reject cannot remove a person who
+ * assigned themselves since (#78).
+ */
+async function giveBack(github: GhBoard, store: Store, repo: string, issue: BoardIssue, job: Job, setStatus: (i: BoardIssue, s: string) => Promise<unknown>, warnings: string[]): Promise<void> {
 	if (job.status !== "cancelled") return;
 	await setStatus(issue, "Todo");
-	if (job.assignedByCrew) await github.unassign(repo, issue.number).catch((e) => warnings.push(`#${issue.number}: still assigned to you (${e.message})`));
+	await withJobLock(store.dir, job.id, async () => {
+		const saved = store.load(job.id);
+		if (!saved.assignedByCrew) return;
+		await github.unassign(repo, issue.number);
+		delete saved.assignedByCrew;
+		store.save(saved);
+	}).catch((e) => warnings.push(`#${issue.number}: still assigned to you (${e.message})`));
 }
 
 /** `crew board --issue <n>`: one issue the human chose, so it ignores slots and order. Still refuses a closed issue, an open blocker and a second job. */
 export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions = {}): Promise<{ job: Job; warnings: string[] }> {
-	const issue = (await github.issues(repo)).find((i) => i.number === number);
+	const issue = await github.issue(repo, number);
 	if (!issue) throw new Error(`#${number} is not open in this repo`);
 	const blockers = issue.blockers.filter((b) => b.open).map((b) => `#${b.number}`);
 	if (blockers.length) throw new Error(`#${number} is blocked by ${blockers.join(", ")}`);
@@ -191,7 +219,7 @@ export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo
 	if (!claimed) throw new Error(`#${number} already has a job`);
 	await setStatus(issue, "In Progress");
 	const job = await claimed.job;
-	await giveBack(github, repo, issue, job, setStatus, warnings);
+	await giveBack(github, store, repo, issue, job, setStatus, warnings);
 	return { job, warnings };
 }
 
@@ -209,14 +237,24 @@ export interface BoardResult {
  * One board pass: tidy worktrees of pushed jobs, find ready issues, start up to `max` jobs in their own
  * worktrees (each stops at plan approval as usual). With `dryRun`, only reports what it would start.
  */
+/**
+ * One board pass per repo at a time (#61): two passes in one repo could start two serial jobs together. Passes in other repos
+ * share no issues, and `withClaim` keeps one issue to one job. The name hashes the folder, so any path fits.
+ */
+export function boardLockFile(home: string, repo: string): string {
+	const full = resolve(repo);
+	const key = process.platform === "win32" ? full.toLowerCase() : full;
+	const name = basename(full).replace(/[^\w.-]/g, "_").slice(0, 40);
+	return join(home, `board-pass-${name}-${createHash("sha256").update(key).digest("hex").slice(0, 12)}.lock`);
+}
+
 export async function runBoard(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun = false, jobOptions: BoardJobOptions = {}): Promise<BoardResult> {
 	if (dryRun) return boardPass(crew, store, actions, github, repo, max, true, jobOptions);
-	// One pass at a time: two passes could otherwise both claim an issue or start two serial jobs together.
-	const lock = join(dirname(store.dir), "board.lock");
+	const lock = boardLockFile(dirname(store.dir), repo);
 	try {
 		closeSync(openSync(lock, "wx"));
 	} catch {
-		throw new Error(`another crew board pass is running (or crashed): if none is, delete ${lock}`);
+		throw new Error(`another crew board pass is running in this repo (or crashed): if none is, delete ${lock}`);
 	}
 	try {
 		return await boardPass(crew, store, actions, github, repo, max, false, jobOptions);
@@ -254,7 +292,7 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 			}
 			await setStatus(issue, "In Progress");
 			const job = await claimed.job;
-			await giveBack(github, repo, issue, job, setStatus, warnings);
+			await giveBack(github, store, repo, issue, job, setStatus, warnings);
 			return job;
 		}),
 	);

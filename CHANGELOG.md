@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 ### Fixed
+- A board pass in one repo no longer blocks passes in other repos. The pass lock is now one file per repo (`~/.crew/board-pass-<folder>-<hash>.lock`), and the panel's busy check and Auto-pick sheet are per folder too. `board-claim.lock` still keeps one issue to one job (#61). An old `~/.crew/board.lock` is no longer used: delete it when no older crew runs a pass. The panel's health check still flags a stale one.
+- The panel Board says when a repo has more than 100 open issues: To do and Assigned to me show the newest 100 and a note with how many are not shown (#85).
+- `crew delete` takes the job's lock, so a resume or approve cannot start on a job while it is deleted (#79).
+- Starting one issue (`crew board --issue`, Start job) reads only that issue, not every open issue with a call per blocker. `/api/board` reads one spelling per folder, so a trailing slash or `C:/x` for `C:\x` no longer shows an empty In progress and a Start job button on taken issues. Board actions use the folder of the cards on screen, not one picked since. Starting one issue refuses an issue moved to another repo. A reject, or a job cancelled while it started, gives an issue back once: a later reject no longer removes you if you assigned yourself since (#78).
+- Two quick taps on Fix checks, or two `crew fix-pr` runs, no longer start two fix jobs for one PR: the check and the start share the board's claim lock (#90).
 - `crew run`, `crew approve` and `crew resume` exit 1 when the job ends as `failed`. Before, they exited 0, so a script or a panel run record could not tell (#38).
 - A plain `crew resume` also continues CI jobs cut off in `reproducing` (#49).
 - `crew run` refuses an unknown flag. A typo in an opt-out such as `--no-auto-aprove` was ignored, so the global skip stayed on (#77).

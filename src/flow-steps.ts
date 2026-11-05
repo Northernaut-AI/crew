@@ -244,10 +244,16 @@ export function ciPrBody(job: Job, ci: CiState): string {
 	].join("\n");
 }
 
-/** A cancelled job takes back the assignment crew made. The job stays cancelled if this fails: the note says so. */
+/**
+ * A cancelled job takes back the assignment crew made, once: a later reject must not remove a person who assigned
+ * themselves since (#78). The job stays cancelled if this fails: the note says so, and the flag stays for a retry.
+ */
 export async function releaseIssue(actions: Actions, job: Job, save: () => void): Promise<void> {
 	if (!job.assignedByCrew || !actions.releaseIssue) return;
-	await actions.releaseIssue(job).catch((e) => {
+	await actions.releaseIssue(job).then(() => {
+		delete job.assignedByCrew;
+		save();
+	}, (e) => {
 		job.note = `${job.note ?? ""}; the issue is still assigned to you (${e instanceof Error ? e.message : e})`;
 		save();
 	});

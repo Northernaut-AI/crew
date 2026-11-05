@@ -61,7 +61,7 @@ scripts/setup.sh    hooks and tests
 | `summary` | Formats a job for the terminal. |
 | `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag or an unknown flag is an error. |
 | `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
-| `deleteJob` | `crew delete`: removes the job's worktree, then the job file. |
+| `deleteJob` | `crew delete`: under the job's lock, removes the job's worktree, then the job file. |
 | `refusedInStep` | Refuses the commands that act for a person (`run`, `approve`, `reject`, `resume`, `delete`, `publish`, `merge`, `pr-ready`, `board`, `fix-pr`, `improve`, `panel`, `issues --file`) when `CREW_ROLE` is set, so a step cannot run them. |
 | `ciConfig`, `crewFor` | Build the config and the `Crew` for a job. |
 | `panelArgs` | Parses `crew panel` flags. |
@@ -102,7 +102,7 @@ Helpers of the dispatcher.
 
 | Name | Purpose |
 | --- | --- |
-| `releaseIssue` | A cancelled job takes back the assignment crew made. If that fails, the job stays cancelled and its note says so. |
+| `releaseIssue` | A cancelled job takes back the assignment crew made, once: the flag is cleared after. If that fails, the job stays cancelled and its note says so. |
 | `lastOutput` | The last finished output of a role, without its issue blocks. |
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
@@ -294,8 +294,10 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `pickIssues` | Chooses what to start now. |
 | `issueTask` | Turns an issue into a task. |
 | `gh` | Runs the GitHub CLI. |
-| `GhBoard` | `issues` reads open issues and blockers. `setStatus` moves the project card. |
-| `runBoard` | One pass, with the lock. |
+| `GhBoard`, `allPages`, `withBlockers` | `issues` reads open issues and blockers, `issue` only one issue. `setStatus` moves the project card. |
+| `withClaim` | A short lock on starting a job for an issue or a PR fix, so one issue or PR gets one job. |
+| `boardLockFile` | The board pass lock of one repo. |
+| `runBoard` | One pass, with that repo's lock. |
 | `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. |
 | `boardPass` | The work of one pass. |
 
@@ -466,7 +468,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `piCommand` | Pi's command name: `.cmd` on Windows. |
 | `timeline` | All steps as one list. |
 | `runningSteps` | Steps with status `running`. |
-| `listImprove`, `boardState`, `listWorktrees` | Other read views. |
+| `listImprove`, `boardState`, `listWorktrees` | Other read views. `boardState` reads one repo's board lock, or the oldest of all. |
 | `readBoard`, `BoardData`, `BoardCardIssue`, `BoardCardPr` | A repo's open issues and PRs for a page view. Reads only the origin URL from the repo, and runs `gh` from another folder. |
 | `listFolders`, `FolderList`, `FolderKind` | Folder names under the browse root, for the picker. Refuses paths and links that leave the root. Runs nothing from a folder. |
 | `readJsonDir`, `allJobs` | Helpers. A broken file is skipped. |
@@ -511,6 +513,7 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `isWaiting` | True when the job's `next` says that a person must act. |
 | `groupJobs` | Sorts the job list into Waiting for you, Running and Finished. |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
+| `issuesCutNote` | The Board's note when more than 100 issues are open. |
 | `boardColumns`, `jobIssue` | The Board's four columns, and the issue a job works on. |
 | `ciChip`, `httpsUrl` | CI state in words, and a link only if it is https. |
 | `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |
@@ -706,4 +709,5 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 | Name | What it does |
 |---|---|
 | `readFixablePr`, `FixablePr` | Reads the PR and gives its branch and the task. Refuses a PR that is closed, from a fork, or with no failing check. Adds the end of the log of up to 3 failed GitHub Actions runs, with secrets hidden. |
+| `startFixJob` | Starts a fix job unless the PR has one, under `withClaim`. |
 | `fixPrTask` | The task text: the failing checks, the log marked as data, and the rule to never skip or weaken a test. |

@@ -243,15 +243,17 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			case "/api/improve":
 				return sendJson(res, 200, listImprove(home));
 			case "/api/board": {
-				const state = { lock: boardState(home), worktrees: listWorktrees(home) };
 				const given = s.get("repo");
-				if (!given) return sendJson(res, 200, { ...state, jobs: [] });
+				if (!given) return sendJson(res, 200, { lock: boardState(home), worktrees: listWorktrees(home), jobs: [] });
 				let repo: string;
 				try {
-					repo = repoPath(given);
+					// One spelling per folder: a trailing slash or C:/x for C:\x would match no job (#78).
+					repo = resolve(repoPath(given));
 				} catch (e) {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}
+				const state = { lock: boardState(home, repo), worktrees: listWorktrees(home) };
+				if (s.get("lockOnly") === "1") return sendJson(res, 200, { ...state, jobs: [] }); // the Auto-pick sheet: no wait on GitHub
 				const jobs = listJobs(home, { repo });
 				try {
 					return sendJson(res, 200, { ...state, jobs, github: await boardData(repo, s.get("fresh") === "1") });

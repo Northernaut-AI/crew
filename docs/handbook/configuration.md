@@ -254,7 +254,8 @@ All paths are under `CREW_HOME` (default `~/.crew`).
   settings.json            your settings, mode 0600
   jobs/<job>.json          the logbook, one file for each job
   worktrees/crew-<job>/    board job worktrees
-  board.lock               held during one board pass
+  board-pass-<folder>-<hash>.lock  held during one board pass in that repo
+  board-claim.lock         held for seconds while a job for an issue or a PR fix starts
   improve/<run>.json       improve run records
   trials/                  improve trial worktrees and skill copies, kept for inspection
   panel/
