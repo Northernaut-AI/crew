@@ -222,7 +222,7 @@ Only a human `crew approve` from `awaiting_push_approval` starts a push.
   PiEngine.runStep()
     pi --mode json --session-id <id> --model <model> --tools <list> [--no-mcp] --print
     stdin:  the prompt (no prompt text goes through a shell)
-    env:    CREW_ROLE=<role>, and CREW_ALLOWED_COMMANDS in CI
+    env:    CREW_ROLE=<role>, and CREW_ALLOWED_COMMANDS (the repo's own commands)
     |
     v
   PiJsonCollector reads the event stream, line by line

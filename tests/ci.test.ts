@@ -556,7 +556,7 @@ describe("crew run --ci: the flow", () => {
 		assert.equal(job.ci, undefined);
 		assert.equal(job.costCap, DEFAULTS.costCapUsd);
 		assert.deepEqual(roles(engine), ["planner"]);
-		assert.equal(engine.calls[0].allowedCommands, undefined, "no allowlist outside CI");
+		assert.deepEqual(engine.calls[0].allowedCommands, ["npm ci", "npm test"], "the repo's own commands, as in CI: with no answer from Jev, tests can still run (#69)");
 		assert.deepEqual(testRuns, []);
 		const worker = workerPrompt(job, "plan");
 		assert.match(worker, /Commit your changes there with clear messages\./, "interactive workers still commit themselves");

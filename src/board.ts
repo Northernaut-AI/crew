@@ -25,7 +25,8 @@ export interface BoardIssue {
 export const runsAlone = (i: { labels: string[] }) => i.labels.includes("risk:tier2");
 
 /** Jobs that still hold a slot: everything except finished (PR open) and cancelled ones. */
-export const holdsSlot = (j: Job) => j.issue !== undefined && j.status !== "done" && j.status !== "cancelled";
+/** A proposal is finished work for a person, so it holds its issue (no second job) but no slot. */
+export const holdsSlot = (j: Job) => j.issue !== undefined && j.status !== "done" && j.status !== "cancelled" && j.status !== "proposal";
 
 const urgent = (i: BoardIssue) => (i.labels.includes("priority:high") ? 0 : 1);
 
@@ -168,8 +169,12 @@ export async function withClaim<T>(home: string, work: () => Promise<T>): Promis
 	}
 }
 
-/** The settings a board job follows: issue filing only. Never skip an approval: other people write issues, so a person reads the plan and the code before a push (ADR 0008). */
-export type BoardJobOptions = { noIssues?: boolean };
+/**
+ * The settings a board job follows: issue filing and the Tier 2 mode (#100). Never skip an approval: other people write
+ * issues, so a person reads the plan and the code before a push (ADR 0008). `tier2: skip` only keeps passes off
+ * `risk:tier2` issues; one a person starts asks as usual.
+ */
+export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip" };
 
 /** The issue a job holds: a board job has its number, a CI job its `owner/repo#N`. */
 const issueOf = (j: Job) => j.issue ?? Number(/#(\d+)$/.exec(j.ci?.issue ?? "")?.[1]);
@@ -185,7 +190,7 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;
 		});
-		return { job: crew.start(issueTask(issue, sharedDb), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), issue: issue.number, worktree: true, assignedByCrew }) };
+		return { job: crew.start(issueTask(issue, sharedDb), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, worktree: true, assignedByCrew }) };
 	});
 }
 
@@ -276,7 +281,7 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	const byNumber = new Map(issues.map((i) => [i.number, i]));
 	const active = jobs.filter(holdsSlot);
 	const activeLabels = active.map((j) => byNumber.get(j.issue!) ?? { labels: [] as string[] });
-	const ready = readyIssues(issues, jobs);
+	const ready = readyIssues(issues, jobs).filter((i) => jobOptions.tier2 !== "skip" || !runsAlone(i));
 	const picks = pickIssues(ready, activeLabels, max);
 	const result: BoardResult = { ready: ready.length, waiting: issues.length - ready.length - active.length, active, started: [], picks, warnings };
 	if (dryRun || picks.length === 0) return result;

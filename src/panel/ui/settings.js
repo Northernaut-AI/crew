@@ -40,6 +40,12 @@ export async function settingsScreen() {
 				<p class="when-on" id="s-issues-on">When a job stops, once its plan passed, crew files what its steps found, with your login.</p></div>
 				<input type="checkbox" role="switch" id="s-issues" class="switch" aria-describedby="s-issues-off s-issues-on" ${settings.fileIssues === false ? "" : "checked"}></div>
 		</div>
+		<h3>Tier 2</h3>
+		<div class="group">
+			<div class="setting"><div class="grow"><label for="s-tier2">When a plan touches Tier 2</label>
+				<p class="muted" id="s-tier2-help">A crew step can never change Tier 2 files. Ask stops for you, even with plan approval skipped. Proposal ends the job with the plan, and no code. Skip also keeps Auto-pick off risk:tier2 issues.</p></div>
+				<select id="s-tier2" class="field" aria-describedby="s-tier2-help">${[["ask", "Ask me"], ["proposal", "Proposal only"], ["skip", "Skip on Auto-pick"]].map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+		</div>
 		<details class="more"><summary>What still stops a job</summary><ul>
 			<li>A review that says NEEDS HUMAN, or gives no verdict.</li>
 			<li>The last review round, a moved branch, or the cost cap.</li>
@@ -76,7 +82,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, models, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, tier2: $("#s-tier2").value, models, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {

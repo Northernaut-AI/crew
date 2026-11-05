@@ -1,7 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- A `tier2` setting (`ask`, `proposal` or `skip`), in `settings.json` and the panel's Settings tab. It decides what a job does when its plan touches Tier 2: stop for you (`ask`, the default), end as a proposal with no code (`proposal`), or also keep Auto-pick off `risk:tier2` issues (`skip`). See ADR 0010 (#100).
 ### Fixed
+- A plan that touches Tier 2 is no longer passed by a skipped plan approval. The gate refuses every Tier 2 change in a crew step, so the job used to spend all its review rounds on work that could not land. A worker round that the gate stops from changing a Tier 2 file now stops at once, with the paths in the note (#99).
+- Local jobs give the permission gate the repo's own commands, as CI jobs do: the `product-pack.yml` commands and the test command run with no answer from Jev, so a worker or reviewer can run the tests on a machine where Jev gives no answer (#69).
 - PR fix jobs (`crew fix-pr`, Fix checks) start at the PR commit you looked at, and refuse if the PR moved since. They run no `worktreeSetup` and copy no `worktreeCopy` files: the PR's install scripts and your `.env` files wait for a person. A fix job pushes only while its PR (checked by number) is open, so it never recreates a branch after its PR was merged, and it never opens a second PR from someone's branch. The fetch works in a single-branch clone (#90).
 - The reviewer reviews the diff from where the worker started, not from `main`: for a fix job, the PR's earlier commits are someone else's, and `main` may have moved for any job (#90).
 - A job's first worker commit is named after the task, so a one-commit PR's squash title is no longer "fix: worker round 1 (crew)" (#90).

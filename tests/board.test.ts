@@ -230,6 +230,25 @@ describe("start one issue", () => {
 		rmSync(s.home, { recursive: true, force: true });
 	});
 
+	test("tier2: skip keeps a pass off risk:tier2 issues; proposal goes on the job; a proposal holds its issue but no slot (#100)", async () => {
+		const s = setup([serial(1), issue(2, { labels: ["bug"] })]);
+		const run = runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, false, { tier2: "skip" });
+		while (s.gates.length < 1) await settle();
+		s.gates[0]();
+		const r = await run;
+		assert.deepEqual(r.started.map((j) => j.issue), [2]);
+		const p = setup([issue(3)]);
+		const one = startIssue(p.crew, p.store, p.github, "/repo", 3, { tier2: "proposal" });
+		await settle();
+		p.gates[0]();
+		await one;
+		assert.equal((p.starts[0].opts as { tier2?: string }).tier2, "proposal");
+		const proposal = { ...job(3, "proposal") };
+		assert.equal(holdsSlot(proposal), false);
+		assert.deepEqual(readyIssues([issue(3)], [proposal]), [], "and no second job for it");
+		rmSync(s.home, { recursive: true, force: true });
+	});
+
 	test("the same issue started twice at once gets one job", async () => {
 		const s = setup([issue(1)]);
 		const runs = [startIssue(s.crew, s.store, s.github, "/repo", 1), startIssue(s.crew, s.store, s.github, "/repo", 1)];

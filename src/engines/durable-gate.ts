@@ -44,3 +44,7 @@ export function gateDecision(input: GateInput, rules: GateRules): { block: true;
 	}
 	return undefined;
 }
+
+/** The gate's reason for a Tier 2 refusal, for a file change or a command: `Tier 2 file (blocked: no UI to confirm): <path>` (#99). */
+const TIER2_BLOCK = /Tier 2[^\n]*?\(blocked: no UI to confirm\):\s*([^\n]+)/;
+export const tier2Refused = (reason: string): string | undefined => TIER2_BLOCK.exec(reason)?.[1].trim().slice(0, 120);

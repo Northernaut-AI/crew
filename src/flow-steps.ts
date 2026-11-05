@@ -344,7 +344,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 	return {
 		role: step.role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[step.role],
 		prompt, cwd: job.repo, resume,
-		...(job.ci?.allowedCommands ? { allowedCommands: job.ci.allowedCommands } : {}),
+		...((job.ci?.allowedCommands ?? job.allowedCommands)?.length ? { allowedCommands: job.ci?.allowedCommands ?? job.allowedCommands } : {}),
 		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo) } } : {}),
 	};
 }
@@ -357,6 +357,7 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 	step.cost += result.cost;
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];
+	if (result.tier2Blocked?.length) step.tier2Blocked = [...new Set([...(step.tier2Blocked ?? []), ...result.tier2Blocked])];
 	step.endedAt = new Date().toISOString();
 	job.costTotal += result.cost;
 }
@@ -377,16 +378,4 @@ export async function runCounted(engine: Engine, dir: string, job: Job, step: St
 		}
 		throw e;
 	}
-}
-
-/**
- * Why a worker round left nothing to commit (#68). When the permission gate blocked the worker's commands (with no answer
- * from Jev it blocks every unchecked command), that is the likely cause, so the note says so and names the first ones.
- */
-export function noCommitsNote(job: Job, step: Step): string {
-	const base = `worker made no new commits in round ${job.round}`;
-	const blocked = step.blocked ?? [];
-	if (!blocked.length) return base;
-	const shown = blocked.slice(0, 3).map((c) => `\`${c}\``).join(", ");
-	return `${base}: the permission gate blocked ${blocked.length} of its command${blocked.length === 1 ? "" : "s"} (${shown}${blocked.length > 3 ? ", ..." : ""}). With no answer from Jev the gate blocks every command it cannot check: see the step's log, then approve to let the worker try again`;
 }

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH } from "./config.ts";
+import { tier2Refused } from "./engines/durable-gate.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
 /**
@@ -29,8 +30,8 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  * - The prompt goes in on stdin, so no prompt text passes through any shell.
  * - CREW_ROLE is set, so the permission gate blocks every outbound command (push, PR, POST)
  *   inside the step: only the crew pushes, after a human approves.
- * - CI only: CREW_ALLOWED_COMMANDS (JSON) lists the product's own commands, which the gate then
- *   allows without a human or Jev.
+ * - CREW_ALLOWED_COMMANDS (JSON) lists the product's own commands and the test command, which the gate
+ *   then allows without a human or Jev (CI, and local jobs since #69).
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
 /** A step's error, with the cost the step reported before it failed (#54). */
@@ -248,6 +249,9 @@ export class PiJsonCollector {
 	/** Shell commands started and not yet ended, by tool call id. */
 	private commands = new Map<string, string>();
 	private blocked = new Set<string>();
+	/** Every tool call started and not yet ended, so a Tier 2 refusal of a file change is seen too. */
+	private open = new Set<string>();
+	private tier2 = new Set<string>();
 	tail = "";
 
 	push(chunk: string): void {
@@ -287,7 +291,7 @@ export class PiJsonCollector {
 
 	private tool(line: string): void {
 		const start = line.startsWith('{"type":"tool_execution_start"');
-		if (!start && (!line.startsWith('{"type":"tool_execution_end"') || !this.commands.size)) return;
+		if (!start && (!line.startsWith('{"type":"tool_execution_end"') || !this.open.size)) return;
 		let ev: { toolCallId?: string; toolName?: string; args?: { command?: unknown }; isError?: boolean; durationMs?: number; result?: { content?: unknown } };
 		try {
 			ev = JSON.parse(line);
@@ -297,14 +301,18 @@ export class PiJsonCollector {
 		const id = String(ev.toolCallId);
 		if (start) {
 			this.toolCalls++;
+			this.open.add(id);
 			const command = ev.args?.command;
 			if ((ev.toolName === "bash" || ev.toolName === "powershell") && typeof command === "string") {
 				this.commands.set(id, command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120));
 			}
 			return;
 		}
+		if (!this.open.delete(id)) return;
 		const command = this.commands.get(id);
 		this.commands.delete(id);
+		const refused = ev.isError && ev.durationMs === undefined ? tier2Refused(textOf(ev.result?.content)) : undefined;
+		if (refused && this.tier2.size < MAX_BLOCKED) this.tier2.add(refused);
 		if (command !== undefined && ev.isError && ev.durationMs === undefined && GATE_BLOCK.test(textOf(ev.result?.content)) && this.blocked.size < MAX_BLOCKED) {
 			this.blocked.add(command);
 		}
@@ -321,7 +329,7 @@ export class PiJsonCollector {
 		}
 		const text = textOf(last.content);
 		if (!text.trim()) throw new Error("pi's final message has no text");
-		return { text, cost: this.cost, toolCalls: this.toolCalls, blocked: [...this.blocked] };
+		return { text, cost: this.cost, toolCalls: this.toolCalls, blocked: [...this.blocked], ...(this.tier2.size ? { tier2Blocked: [...this.tier2] } : {}) };
 	}
 }
 

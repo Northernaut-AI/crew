@@ -315,6 +315,7 @@ The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two swit
 | --- | --- |
 | **Run without approval** | A title over **Skip plan approval** and **Skip push approval**, one switch each. The defaults for new local jobs. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
 | **File issues automatically** | The default for new local and board jobs. |
+| **When a plan touches Tier 2** | Ask me (stop for you), Proposal only (end the job with the plan, no code), or Skip on Auto-pick (also leave `risk:tier2` issues to people). See `tier2` in [Configuration](configuration.md#settingsjson). |
 | **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |
 | A row for each role | What the role does, a model and a reasoning level. The list of models comes from `pi --list-models`, and you can type another name. A blank row inherits what it shows. **Use** fills the row with a suggestion. You still tap **Save changes**. The suggestions are a judgement from the role's job and its price, not measured results. |
 

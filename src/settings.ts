@@ -22,6 +22,12 @@ export interface CrewSettings {
 	 * with your login. Never for board or fix jobs.
 	 */
 	runTests?: boolean;
+	/**
+	 * What a job does when its plan touches Tier 2, which the permission gate never lets a crew step change (#100).
+	 * `ask` (absent): stop for a person, even with plan approval skipped. `proposal`: end the job with the plan as a proposal,
+	 * with no code written. `skip`: as `ask`, and board passes do not pick `risk:tier2` issues.
+	 */
+	tier2?: Tier2Mode;
 	/** For every repo, under each repo's `.crew.json`. */
 	models?: RoleModels;
 	/** Per folder (the job's main checkout), over `.crew.json`. */
@@ -34,12 +40,18 @@ export interface SettingsUpdate {
 	skipPushApproval?: boolean;
 	autoApprove?: boolean;
 	fileIssues?: boolean;
+	tier2?: Tier2Mode;
 	/** Replaces the global models, or the folder's with `repo`. Empty clears them. */
 	models?: RoleModels;
 	repo?: string;
 }
 
 const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests"];
+export const TIER2_MODES = ["ask", "proposal", "skip"] as const;
+export type Tier2Mode = (typeof TIER2_MODES)[number];
+const checkTier2 = (v: unknown) => {
+	if (v !== undefined && !TIER2_MODES.includes(v as Tier2Mode)) throw new Error(`tier2 must be one of ${TIER2_MODES.join(", ")}`);
+};
 const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
 export const settingsFile = (home: string) => join(home, "settings.json");
@@ -59,8 +71,9 @@ function checkModels(v: unknown, where: string): RoleModels {
 /** The file's whole shape. Anything else is refused: a setting that is ignored would look like it worked. */
 export function checkSettings(v: unknown): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "models", "repos"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "models", "repos"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
+	checkTier2(v.tier2);
 	if (v.models !== undefined) checkModels(v.models, "models");
 	if (v.repos !== undefined) {
 		if (!isPlainObject(v.repos)) throw new Error("repos must be an object of folder: settings");
@@ -97,7 +110,8 @@ export function saveSettings(home: string, settings: CrewSettings): void {
 /** The settings after a save from the panel, refused if no job could run with them. */
 export function updateSettings(current: CrewSettings, update: SettingsUpdate): CrewSettings {
 	// runTests is set by hand in the file only: a panel token (which a step can read) must not turn on code runs outside the gate.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "models", "repo"].includes(k));
+	// tier2 only makes jobs stop earlier, so the panel may set it.
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "models", "repo"].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.autoApprove !== undefined) next.autoApprove = update.autoApprove;
@@ -108,6 +122,11 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		if (update.autoApprove === undefined) delete next.autoApprove;
 	}
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
+	if (update.tier2 !== undefined) {
+		checkTier2(update.tier2);
+		if (update.tier2 === "ask") delete next.tier2;
+		else next.tier2 = update.tier2;
+	}
 	if (update.repo !== undefined) {
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
 		if (update.models === undefined) throw new Error("repo needs models");
@@ -153,7 +172,7 @@ export interface RunFlags {
  * the settings' own skip, the settings' old `autoApprove`. `plain`: this run has no permission gate, and a job with neither a
  * gate nor an approval has nothing left to stop it.
  */
-export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true } {
+export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal" } {
 	if (plain && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
 	const skip = (own: boolean | undefined, global: boolean | undefined) => !plain && (own ?? flags.autoApprove ?? global ?? settings.autoApprove ?? false);
 	const noIssues = flags.noIssues ?? settings.fileIssues === false;
@@ -162,5 +181,7 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 		...(skip(flags.skipPushApproval, settings.skipPushApproval) ? { skipPushApproval: true } : {}),
 		...(noIssues ? { noIssues: true } : {}),
 		...((flags.runTests ?? settings.runTests) ? { runTests: true } : {}),
+		// Saved on the job: a Tier 2 plan then ends as a proposal. `skip` is for board passes; a job someone started asks.
+		...(settings.tier2 === "proposal" ? { tier2: "proposal" as const } : {}),
 	};
 }

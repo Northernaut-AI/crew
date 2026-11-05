@@ -292,8 +292,8 @@ async function main(argv: string[]) {
 			const dryRun = rest.includes("--dry-run");
 			const issueNumber = boardIssueArg(rest);
 			// Board jobs never skip an approval: other people write issues (ADR 0008).
-			const { noIssues } = resolveRunOptions(readSettings(home), {});
-			const jobOptions = noIssues ? { noIssues } : {};
+			const settings = readSettings(home);
+			const jobOptions = { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}) };
 			if (issueNumber !== undefined) {
 				const { job, warnings } = await startIssue(await getCrew(), store, new GhBoard(), repo, issueNumber, jobOptions);
 				console.log(summary(job));
