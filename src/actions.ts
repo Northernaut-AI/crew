@@ -306,7 +306,7 @@ export class GitActions implements Actions {
 		const [url, into] = found.split(" ");
 		// A PR someone opened by hand into another branch: reusing it would put the job's work there, not where you chose (#40).
 		const want = base ?? (await run("gh", ["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], repo));
-		if (into !== want) throw new PrBaseMismatch(`the open PR ${url} for ${branch} goes into ${into}, not ${want}: change its base on GitHub, or approve with --base ${into}`);
+		if (into !== want) throw new PrBaseMismatch(`the open PR ${url} for ${branch} goes into ${into}, not ${want}: change its base on GitHub, or approve with --base ${into}`, url);
 		return url;
 	}
 

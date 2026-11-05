@@ -390,5 +390,8 @@ api("/api/config").then((c) => (state.config = c)).catch(() => {}).finally(() =>
 	live();
 });
 // A part of a page that loads later (the PR branch list) asks for a render; a sheet or picker on screen is left alone.
-window.addEventListener("crew:render", () => !$("#sheet-root").innerHTML && !$("#picker-root").innerHTML && render());
+window.addEventListener("crew:render", () => {
+	if ($("#sheet-root").innerHTML || $("#picker-root").innerHTML) state.renderAfterSheet = true;
+	else render();
+});
 setInterval(() => !$("#sheet-root").innerHTML && !$("#picker-root").innerHTML && state.tab !== "system" && state.tab !== "settings" && render(), 30_000);

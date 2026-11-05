@@ -177,7 +177,7 @@ A timeout stops the whole process tree of the step. Then the step counts as an e
 ## Branches
 
 - The job branch is `<branchPrefix><job>`. The default is `crew/<job>`.
-- `crew run` needs a clean checkout. It switches to `--base`, else to origin's default branch (`origin/HEAD`, else `main`), tries `git pull --ff-only`, then creates the branch. A failed pull does not stop it.
+- `crew run` needs a clean checkout. It switches to `--base`, else to origin's default branch (what `git ls-remote --symref origin HEAD` says, else `origin/HEAD`, else `main`), tries `git pull --ff-only`, then creates the branch. A failed pull does not stop it.
 - If the branch setup fails, crew sets the job to `cancelled`, prints the error and exits 1.
 - `crew board` uses a new worktree from origin's default branch for each job. See [GitHub board](board.md#worktrees).
 

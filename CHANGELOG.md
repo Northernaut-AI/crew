@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 ### Added
-- `crew run --base <branch>` and **Start from branch** in New job: a local job starts from that branch, the reviewer reviews against it, and the PR goes into it. Without it, a job starts from origin's default branch (`origin/HEAD`), which need not be `main`, and a PR with no chosen base goes to the repo's default branch (#41).
+- `crew run --base <branch>` and **Start from branch** in New job: a local job starts from that branch, the reviewer reviews against it, and the PR goes into it. Without it, a job starts from origin's default branch (what origin says, else `origin/HEAD`, else `main`), which need not be `main`, and a PR with no chosen base goes to the repo's default branch (#41).
 - A `tier2` setting (`ask`, `proposal` or `skip`), in `settings.json` and the panel's Settings tab. It decides what a job does when its plan touches Tier 2: stop for you (`ask`, the default), end as a proposal with no code (`proposal`), or also keep Auto-pick off `risk:tier2` issues (`skip`). See ADR 0010 (#100).
 ### Fixed
 - An open PR for the job branch that someone opened by hand into another branch than the job's base (or, with no base, the repo's default branch) is no longer reused silently: before the push, the job waits at push approval with a note naming both branches. Approve with that `--base`, or change the PR's base on GitHub. A fork's PR with the same branch name no longer counts (#40).

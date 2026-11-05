@@ -281,4 +281,11 @@ export interface Actions {
 }
 
 /** `findPr`: the open PR of a job branch goes into another branch than the job's base (#40). The job waits for a person. */
-export class PrBaseMismatch extends Error {}
+export class PrBaseMismatch extends Error {
+	/** The open PR that goes into another branch. */
+	readonly url: string;
+	constructor(message: string, url: string) {
+		super(message);
+		this.url = url;
+	}
+}

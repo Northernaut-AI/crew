@@ -342,7 +342,7 @@ export class Crew {
 							return this.stop(job, "ready");
 						}
 						const held = await pushOnce(this.actions, job, () => this.store.save(job), this.store.dir);
-						return held ? this.stop(job, "awaiting_push_approval", held) : this.stop(job, "done");
+						return held ? this.stop(job, "awaiting_push_approval", withPushUrlNote(job, held)) : this.stop(job, "done");
 					}
 					default:
 						return job;

@@ -124,7 +124,7 @@ class FakeActions implements Actions {
 	prInto?: string;
 	async findPr(_repo: string, branch: string, base?: string) {
 		if (branch === this.worktreeFrom) return this.fixPr;
-		if (this.pr && this.prInto && this.prInto !== (base ?? "main")) throw new PrBaseMismatch(`the open PR ${this.pr} for ${branch} goes into ${this.prInto}, not ${base ?? "main"}`);
+		if (this.pr && this.prInto && this.prInto !== (base ?? "main")) throw new PrBaseMismatch(`the open PR ${this.pr} for ${branch} goes into ${this.prInto}, not ${base ?? "main"}`, this.pr);
 		return this.pr;
 	}
 	openPrCalls: number[] = [];

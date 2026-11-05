@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { plannedTier2, tier2Globs } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { skipsPlan } from "./flow-steps.ts";
-import type { Actions, Job, Step } from "./types.ts";
+import { type Actions, type Job, PrBaseMismatch, type Step } from "./types.ts";
 
 /**
  * Where a local job stops after its plan (#99, #100). A plan that touches Tier 2 is never passed by a skip: the gate refuses
@@ -90,5 +90,9 @@ export function withPushUrlNote(job: Job, note?: string): string | undefined {
 /** A fix job's PR while it is open: by its number when the job saved one, since a fork's PR can have the same branch name. */
 export async function openFixPr(actions: Actions, job: Job): Promise<string | undefined> {
 	if (job.fixPr !== undefined && actions.openPr) return actions.openPr(job.repo, job.fixPr, job.pushTo!);
-	return actions.findPr(job.repo, job.pushTo!);
+	// A fix job pushes into its PR whatever that PR's base is: the base check is for a job's own PR (#40).
+	return actions.findPr(job.repo, job.pushTo!).catch((e) => {
+		if (e instanceof PrBaseMismatch) return e.url;
+		throw e;
+	});
 }
