@@ -64,6 +64,8 @@ export interface Job {
 	reviewedSha?: string;
 	/** Commit that was pushed (push is skipped on resume once set and still current). */
 	pushedSha?: string;
+	/** Fixing a failing PR (`crew fix-pr`): the PR's own branch on origin. Crew pushes here, so the open PR updates; `branch` stays the job's local branch. */
+	pushTo?: string;
 	/** GitHub issue this job works on (crew board). The PR closes it. */
 	issue?: number;
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
@@ -210,8 +212,8 @@ export interface Engine {
 /** Side effects outside the model: git and GitHub. Swappable in tests. */
 export interface Actions {
 	prepareBranch(repo: string, branch: string): Promise<void>;
-	/** New worktree with `branch` from origin/main, set up per .crew.json; returns its path. Your checkout is untouched. */
-	prepareWorktree(repo: string, branch: string): Promise<string>;
+	/** New worktree with `branch` from origin/`from` (main by default), set up per .crew.json; returns its path. Your checkout is untouched. */
+	prepareWorktree(repo: string, branch: string, from?: string): Promise<string>;
 	/** Removes the assignment crew made on the job's issue. */
 	releaseIssue?(job: Job): Promise<void>;
 	/** Removes a job's worktree (only after its branch is pushed). */

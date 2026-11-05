@@ -64,9 +64,10 @@ export class Crew {
 
 	/**
 	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
+	 * `fixBranch` (with `worktree`): start from that branch on origin and push back to it, to fix an open PR.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
 		const cfg = withJobModels(this.configFor(repo, repo), opts.models);
 		const id = newJobId();
 		const now = new Date().toISOString();
@@ -76,6 +77,7 @@ export class Crew {
 			steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 			...(opts.assignedByCrew ? { assignedByCrew: true } : {}),
+			...(opts.fixBranch ? { pushTo: opts.fixBranch } : {}),
 			...(opts.noIssues ? { noIssues: true } : {}),
 			...(testCommand && !opts.ci ? { testCommand } : {}),
 			...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
@@ -88,7 +90,7 @@ export class Crew {
 		this.store.save(job);
 		if (opts.worktree) {
 			try {
-				job.repo = await this.actions.prepareWorktree(repo, job.branch);
+				job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch);
 			} catch (err) {
 				// Cancelled, not failed: a resume must never fall back to running in your checkout.
 				return this.stop(job, "cancelled", `worktree setup failed: ${err instanceof Error ? err.message : err}`);

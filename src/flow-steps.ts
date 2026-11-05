@@ -209,16 +209,18 @@ export async function releaseIssue(actions: Actions, job: Job, save: () => void)
 /** Push and open the PR, each at most once: a resume after a crash skips what already happened. */
 export async function pushOnce(actions: Actions, job: Job, save: () => void): Promise<void> {
 	const reviewed = await reviewedHead(actions, job);
-	if ((await actions.remoteSha(job.repo, job.branch)) !== reviewed) {
+	// A PR fix pushes to the PR's own branch; the local job branch is only a worktree name.
+	const remote = job.pushTo ?? job.branch;
+	if ((await actions.remoteSha(job.repo, remote)) !== reviewed) {
 		// From the main checkout: worktrees share its commits.
-		await actions.push(job.baseRepo ?? job.repo, job.branch, reviewed);
-		const now = await actions.remoteSha(job.repo, job.branch);
-		if (now !== reviewed) throw new Error(`remote ${job.branch} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
+		await actions.push(job.baseRepo ?? job.repo, remote, reviewed);
+		const now = await actions.remoteSha(job.repo, remote);
+		if (now !== reviewed) throw new Error(`remote ${remote} is ${now?.slice(0, 7) ?? "missing"}, expected the reviewed ${reviewed.slice(0, 7)}`);
 	}
 	job.pushedSha = reviewed;
 	save();
 	if (!job.prUrl) {
-		job.prUrl = (await actions.findPr(job.repo, job.branch)) ?? (await actions.createPr(job.repo, job.branch, prTitle(job), prBody(job), job.prBase));
+		job.prUrl = (await actions.findPr(job.repo, remote)) ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase));
 		save();
 	}
 }

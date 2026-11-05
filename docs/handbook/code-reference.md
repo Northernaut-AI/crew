@@ -65,7 +65,7 @@ scripts/setup.sh    hooks and tests
 | `approveArgs` | Parses `crew approve` flags. A missing `--base` value is an error. |
 | `resumeArgs` | Parses `crew resume` flags. A bad `--cost-cap` is an error. |
 | `boardIssueArg` | Reads `--issue <n>` for `crew board`. |
-| `prArgs` | Reads the arguments of `crew merge` and `crew pr-ready`. |
+| `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
 | `positional` | Returns the arguments that are not flags or flag values. |
 | `need` | Throws if the job id is missing. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
@@ -670,3 +670,12 @@ Pull request rules for the Board and for `crew merge`. Every `gh` call names the
 | `mergeArgs` | The `gh pr merge` arguments: never `--admin` or `--auto`, always `--match-head-commit`. |
 | `mergePr` | Checks everything again, then merges exactly the commit you saw. |
 | `readyPr` | Takes a PR out of draft. |
+
+## `src/fix-pr.ts`
+
+The task for `crew fix-pr`: a job that repairs the failing checks of an open PR. Reads through `gh` from a folder that is not the repo.
+
+| Name | What it does |
+|---|---|
+| `readFixablePr`, `FixablePr` | Reads the PR and gives its branch and the task. Refuses a PR that is closed, from a fork, or with no failing check. Adds the end of the log of up to 3 failed GitHub Actions runs, with secrets hidden. |
+| `fixPrTask` | The task text: the failing checks, the log marked as data, and the rule to never skip or weaken a test. |

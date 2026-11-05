@@ -246,7 +246,9 @@ export function boardColumns(jobs, issues, prs, me = "") {
 		progress,
 		prs: prs.map((p) => {
 			const job = jobs.find((j) => j.branch === p.head);
-			return job ? { ...p, job } : p;
+			// A fix job pushes to the PR's branch, so it is a live job for the PR even though its own branch differs.
+			const fixing = progress.some((j) => j.pushTo === p.head);
+			return { ...p, ...(job ? { job } : {}), fixing };
 		}),
 	};
 }

@@ -202,6 +202,12 @@ describe("panel PR actions", () => {
 	test("mark ready: the CLI form", () => {
 		assert.deepEqual(buildCommand({ action: "pr-ready", profile: "crew", repo: "/r", pr: 7 }).args, ["pr-ready", "--repo", "/r", "--pr", "7"]);
 	});
+	test("fix PR: the CLI form, and it starts an agent so it needs the gate", () => {
+		assert.deepEqual(buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7 }).args, ["fix-pr", "--repo", "/r", "--pr", "7"]);
+		assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew-plain", repo: "/r", pr: 7 }), /gate/);
+		for (const pr of [0, -1, 1.5, "7"]) assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr } as never), /pr must/);
+		assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, sha: SHA }), /sha is only/);
+	});
 	test("those fields belong to those actions", () => {
 		assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/r", pr: 7 }), /pr is only/);
 		assert.throws(() => buildCommand({ action: "pr-ready", profile: "crew", repo: "/r", pr: 7, sha: SHA }), /sha is only/);

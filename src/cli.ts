@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions } from "./actions.ts";
 import { GhBoard, runBoard, startIssue } from "./board.ts";
+import { readFixablePr } from "./fix-pr.ts";
 import { type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, type RoleModels } from "./config.ts";
@@ -42,6 +43,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
+  crew fix-pr --repo <path> --pr <n>   start a job that fixes the failing checks of an open PR, on the PR's own branch (approve it to push)
   crew board [--repo <path>] --issue <n>   start a job for one issue you chose, in its own worktree, and assign it to you
   crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain]   web control panel for your phone (localhost only unless you pass --host)`;
 
@@ -267,6 +269,17 @@ async function main(argv: string[]) {
 			console.log(`${cmd === "merge" ? "Merged" : "Marked ready"}: PR #${pr}`);
 			return;
 		}
+		case "fix-pr": {
+			const { repo, pr } = prArgs(rest);
+			const { realExec } = await import("./panel/health.ts");
+			const chosen = resolveRunOptions(readSettings(home), {}, process.env.CREW_PI_NO_EXTENSIONS === "1");
+			const { branch, task } = await readFixablePr(repo, pr, realExec, home);
+			if (store.list().some((j) => (j.baseRepo ?? j.repo) === repo && j.pushTo === branch && j.status !== "done" && j.status !== "cancelled")) throw new Error(`PR #${pr} already has a fix job; finish or reject it first`);
+			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
+			if (chosen.skipPushApproval) console.log("Push approval is skipped: an approving review pushes to the PR's branch with no person.");
+			console.log(summary(await (await getCrew()).start(task, repo, { worktree: true, fixBranch: branch, ...chosen })));
+			return;
+		}
 		case "panel": {
 			const { port, host, exposed, allowPlain, insecureHttp } = panelArgs(rest);
 			const { startPanel } = await import("./panel/server.ts");
@@ -288,7 +301,7 @@ export function prArgs(args: string[]): { repo: string; pr: number; sha?: string
 	const value = (name: string) => optionValue(args, name);
 	const repo = value("--repo");
 	const pr = Number(value("--pr"));
-	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]");
+	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready|fix-pr --repo <path> --pr <n>");
 	const sha = value("--sha");
 	if (sha !== undefined && !/^[0-9a-f]{7,64}$/.test(sha)) throw new Error("--sha must be a commit id");
 	const method = value("--method");

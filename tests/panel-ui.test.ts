@@ -444,6 +444,11 @@ describe("panel board columns", () => {
 		assert.deepEqual(boardColumns([j({ issue: 1, status: "cancelled" })], [i(1)], []).todo.map((x: { number: number }) => x.number), [1]);
 	});
 
+	test("a PR is marked fixing while a fix job pushes to its branch", () => {
+		const c = boardColumns([j({ branch: "crew/9", pushTo: "feat" }), j({ id: "j2", branch: "crew/2", pushTo: "old", status: "done" })], [], [p(1, "feat"), p(2, "old"), p(3, "other")]);
+		assert.deepEqual(c.prs.map((x: { fixing: boolean }) => x.fixing), [true, false, false]);
+	});
+
 	test("a CI job's issue counts too", () => {
 		assert.equal(jobIssue({ ci: { issue: "o/r#12" } }), 12);
 		assert.equal(boardColumns([j({ ci: { issue: "o/r#1" } })], [i(1)], []).todo.length, 0);

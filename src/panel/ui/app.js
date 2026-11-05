@@ -1,7 +1,7 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
-import { acceptSheet, autoPickSheet, issueSheet, prSheet, startIssueSheet } from "/board.js";
+import { acceptSheet, autoPickSheet, fixSheet, issueSheet, prSheet, startIssueSheet } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
 import { JOB_ROLES, readModelRows, saveSettingsForm } from "/settings.js";
@@ -176,6 +176,15 @@ document.addEventListener("click", async (ev) => {
 	if (d.pr || d.accept) {
 		const p = state.boardData?.prs.find((x) => String(x.number) === (d.pr || d.accept));
 		return p && (d.pr ? prSheet(p) : acceptSheet(p, state.boardData.methods));
+	}
+	if (d.fixPr) {
+		const p = state.boardData?.prs.find((x) => String(x.number) === d.fixPr);
+		return p && fixSheet(p);
+	}
+	if (d.doFixPr) {
+		closeSheet();
+		const run = await perform({ action: "fix-pr", profile: "crew", repo: state.boardRepo, pr: Number(d.doFixPr) });
+		return run && followRun(run.id);
 	}
 	if (d.prReady) {
 		const run = await perform({ action: "pr-ready", profile: "crew", repo: state.boardRepo, pr: Number(d.prReady) });

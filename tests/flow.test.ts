@@ -53,9 +53,11 @@ class FakeActions implements Actions {
 		this.branch = branch;
 	}
 	worktreeFails = false;
-	async prepareWorktree(_repo: string, branch: string) {
+	worktreeFrom?: string;
+	async prepareWorktree(_repo: string, branch: string, from?: string) {
 		if (this.worktreeFails) throw new Error("worktree add failed");
 		this.branch = branch;
+		this.worktreeFrom = from;
 		return `/worktrees/${branch.replaceAll("/", "-")}`;
 	}
 	async removeWorktree() {}
@@ -91,11 +93,14 @@ class FakeActions implements Actions {
 	}
 	pushedShas: string[] = [];
 	pushedFrom: string[] = [];
-	async push(repo: string, _branch: string, sha: string) {
+	pushedBranches: string[] = [];
+	async push(repo: string, branch: string, sha: string) {
 		this.pushedFrom.push(repo);
+		this.pushedBranches.push(branch);
 		this.pushes++;
 		this.pushedShas.push(sha);
 		this.remote = this.moveDuringPush ?? sha;
+		this.originBranches[branch] = this.remote;
 		this.moveDuringPush = undefined;
 		if (this.crashAfterPush) {
 			this.crashAfterPush = false;
@@ -486,6 +491,18 @@ describe("crew flow", () => {
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "done");
 		assert.equal(actions.pushes, 1);
+	});
+
+	test("a PR fix starts from the PR's branch and pushes back to it, not to its own branch", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x" });
+		assert.equal(actions.worktreeFrom, "feature/x");
+		assert.equal(job.pushTo, "feature/x");
+		assert.notEqual(job.branch, "feature/x");
+		job = await crew.approve(job.id);
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.deepEqual(actions.pushedBranches, ["feature/x"]);
 	});
 
 	test("pushes the exact reviewed commit and verifies the remote (review round 3)", async () => {
