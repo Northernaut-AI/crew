@@ -170,6 +170,59 @@ export function groupJobs(jobs) {
 	].filter((g) => g.jobs.length);
 }
 
+/** The folder a job works for: a Board job runs in a worktree, but it belongs to the checkout it came from. */
+export const jobFolder = (job) => job.baseRepo ?? job.repo;
+
+export const folderName = (path) => String(path ?? "").split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+
+/** One group per folder, jobs that wait for you first. Grouped by the full path: two folders can share a name. */
+export function groupByFolder(jobs) {
+	const groups = new Map();
+	for (const j of jobs) {
+		const path = jobFolder(j);
+		if (!groups.has(path)) groups.set(path, { title: folderName(path), path, jobs: [] });
+		groups.get(path).jobs.push(j);
+	}
+	return [...groups.values()].map((g) => ({ ...g, jobs: [...g.jobs.filter(isWaiting), ...g.jobs.filter((j) => !isWaiting(j))] }));
+}
+
+/** Folders to offer: those chosen on this device, then those of past jobs. */
+export const recentFolders = (device, past) => [...new Set([...device, ...past])];
+
+/** The issue a job works on: a board job has its number, a CI job its `owner/repo#N`. */
+export const jobIssue = (job) => job.issue ?? (/#(\d+)$/.exec(job.ci?.issue ?? "") ? Number(/#(\d+)$/.exec(job.ci.issue)[1]) : undefined);
+
+/**
+ * The Board's three columns. A job holds its issue, a `done` job only while its PR is open: with no open PR it is
+ * shown in To do with `job`, so you see why it cannot start again.
+ */
+export function boardColumns(jobs, issues, prs) {
+	const prFor = new Set(prs.map((p) => p.head));
+	const progress = jobs.filter((j) => j.status !== "done" && j.status !== "cancelled");
+	const hidden = new Set([...progress, ...jobs.filter((j) => j.status === "done" && prFor.has(j.branch))].map(jobIssue));
+	return {
+		todo: issues.filter((i) => !hidden.has(i.number)).map((i) => {
+			const job = jobs.find((j) => j.status === "done" && jobIssue(j) === i.number);
+			return job ? { ...i, job } : i;
+		}),
+		progress,
+		prs: prs.map((p) => {
+			const job = jobs.find((j) => j.branch === p.head);
+			return job ? { ...p, job } : p;
+		}),
+	};
+}
+
+/** CI in words: colour is never the only signal. */
+export function ciChip(ci) {
+	if (ci.state === "failing") return { text: `${ci.checks.filter((c) => c.state === "failed").length} failing`, tone: "bad" };
+	if (ci.state === "running") return { text: "Checks running", tone: "active" };
+	return ci.state === "passing" ? { text: "Checks pass", tone: "good" } : { text: "No checks", tone: "muted" };
+}
+
+/** A link from GitHub's text is used only if it is https. */
+export const httpsUrl = (u) => (typeof u === "string" && u.startsWith("https://") ? u : undefined);
+
 /** An age for a list. Past a week the date reads better. */
 export function relTime(t, now = Date.now()) {
 	const at = new Date(t ?? NaN);

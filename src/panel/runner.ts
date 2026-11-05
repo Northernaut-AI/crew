@@ -12,10 +12,10 @@ import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.t
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
 const RUN_ID = /^r[a-z0-9]{12,24}$/;
 const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
-const ACTIONS = ["run", "approve", "reject", "resume", "log", "board", "improve", "issues"];
+const ACTIONS = ["run", "approve", "reject", "resume", "log", "board", "improve", "issues", "merge", "pr-ready"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "costCap"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "costCap", "issueNumber", "pr", "sha", "method"];
 
 export interface ActionRequest {
 	action: string;
@@ -41,6 +41,14 @@ export interface ActionRequest {
 	fileIssues?: boolean;
 	/** run with ci: the GitHub issue (owner/repo#N) to work on, in place of a task. */
 	issue?: string;
+	/** board: start a job for this one issue. */
+	issueNumber?: number;
+	/** merge, pr-ready: the pull request. */
+	pr?: number;
+	/** merge: the commit the human saw. */
+	sha?: string;
+	/** merge: squash, merge or rebase. */
+	method?: string;
 	/** run: this job's budget. resume: a higher cost cap for an over-budget job. */
 	costCap?: number;
 }
@@ -73,7 +81,7 @@ function baseBranch(v: unknown): string {
 	return b;
 }
 
-function repoPath(v: unknown): string {
+export function repoPath(v: unknown): string {
 	const p = text(v, "repo", 500);
 	// A UNC path would make the machine reach out to another host.
 	if (!isAbsolute(p) || /^[\\/]{2}/.test(p) || p.split(/[\\/]/).includes("..")) throw new Error("repo must be an absolute local path without ..");
@@ -104,6 +112,15 @@ export function buildCommand(r: ActionRequest): Command {
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
 	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
+	const onPr = r.action === "merge" || r.action === "pr-ready";
+	if (onPr && profile === "crew-plain") throw new Error("a merge starts no agent, so crew-plain does not apply to it");
+	if (r.pr !== undefined && !onPr) throw new Error("pr is only allowed for merge and pr-ready");
+	for (const k of ["sha", "method"] as const) if (r[k] !== undefined && r.action !== "merge") throw new Error(`${k} is only allowed for merge`);
+	if (r.issueNumber !== undefined) {
+		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
+		if (typeof r.issueNumber !== "number" || !Number.isInteger(r.issueNumber) || r.issueNumber < 1) throw new Error("issueNumber must be a whole number above 0");
+		if (r.dryRun) throw new Error("issueNumber starts one job, so a dry run does not apply");
+	}
 	const cmd = (args: string[], id?: string, cwd?: string): Command => ({ args, env, profile, jobId: id, cwd });
 	switch (r.action) {
 		case "run": {
@@ -118,6 +135,16 @@ export function buildCommand(r: ActionRequest): Command {
 			const repo = repoPath(r.repo);
 			const source = issue !== undefined ? ["--issue", issue] : [text(r.task, "task", 4000)];
 			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...costCapArgs(r.costCap)], undefined, undefined);
+		}
+		case "merge":
+		case "pr-ready": {
+			const repo = repoPath(r.repo);
+			if (typeof r.pr !== "number" || !Number.isInteger(r.pr) || r.pr < 1) throw new Error("pr must be a whole number above 0");
+			const base = [r.action, "--repo", repo, "--pr", String(r.pr)];
+			if (r.action === "pr-ready") return cmd(base);
+			if (typeof r.sha !== "string" || !/^[0-9a-f]{7,64}$/.test(r.sha)) throw new Error("sha must be a commit id");
+			if (r.method !== undefined && !["squash", "merge", "rebase"].includes(r.method)) throw new Error("method must be squash, merge or rebase");
+			return cmd([...base, "--sha", r.sha, ...(r.method ? ["--method", r.method] : [])]);
 		}
 		case "issues": {
 			const id = jobId(r.jobId);
@@ -147,6 +174,7 @@ export function buildCommand(r: ActionRequest): Command {
 		}
 		default: {
 			const repo = repoPath(r.repo);
+			if (r.issueNumber !== undefined) return cmd(["board", "--repo", repo, "--issue", String(r.issueNumber)]);
 			const max = r.max === undefined ? 2 : r.max;
 			if (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > 4) throw new Error("max must be 1-4");
 			return cmd(["board", "--repo", repo, "--max", String(max), ...(r.dryRun ? ["--dry-run"] : [])]);
@@ -157,7 +185,7 @@ export function buildCommand(r: ActionRequest): Command {
 const defaultCli = () => fileURLToPath(new URL("../cli.ts", import.meta.url));
 
 /** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other). */
-const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo">) => r.jobId ?? (r.action === "board" ? "board" : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
+const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr">) => r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : "board") : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
 
 /** Starts crew CLI runs as detached processes and keeps a record and a log file for each. */
 export class PanelRunner {
@@ -223,7 +251,7 @@ export class PanelRunner {
 		const c = buildCommand(req);
 		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
 		const readOnly = req.action === "log" || (req.action === "board" && req.dryRun);
-		const started = req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : {};
+		const started = req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : {};
 		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
 		if (!readOnly && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
 		// A `run` or `board` record has no job id, so busy() cannot see that it is driving this job.

@@ -17,7 +17,9 @@ Run `crew` with no command to see the short help.
 | [`crew log`](#crew-log) | Shows the outputs of steps. |
 | [`crew issues`](#crew-issues) | Lists the bugs and ideas that a job's steps reported, and can file them. |
 | [`crew improve`](#crew-improve) | Tests skill edits from a finished job. |
-| [`crew board`](#crew-board) | Starts jobs for ready GitHub issues. |
+| [`crew board`](#crew-board) | Starts jobs for ready GitHub issues, or one issue you chose. |
+| [`crew merge`](#crew-merge) | Merges a PR at the commit you looked at. |
+| [`crew pr-ready`](#crew-pr-ready) | Takes a PR out of draft. |
 | [`crew panel`](#crew-panel) | Starts the web control panel. |
 
 ## Errors and exit codes
@@ -226,10 +228,36 @@ Tests skill edits from a finished job. Winners go on a local branch. Nothing is 
 
 Full guide: [crew improve](improve.md).
 
+## crew merge
+
+```
+crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]
+```
+
+Merges a PR, and deletes its branch. A human starts this, from this command or from **Accept** on the panel's Board. Sphinx does not ask, because a merge is not a push.
+
+Before it merges, crew asks GitHub again. It refuses if the PR moved past `--sha`, is a draft, has conflicts, is blocked by branch protection, or any check did not pass. It never uses `gh pr merge --admin` or `--auto`. A PR with no checks can merge. The default method is the first the repo allows: squash, merge, rebase.
+
+| Flag | Meaning |
+|---|---|
+| `--repo <path>` | The checkout. Required. Crew reads only its origin URL. |
+| `--pr <n>` | The PR number. Required. |
+| `--sha <commit>` | The commit you looked at. Required. |
+| `--method <m>` | `squash`, `merge` or `rebase`. |
+
+## crew pr-ready
+
+```
+crew pr-ready --repo <path> --pr <n>
+```
+
+Takes a PR out of draft. Crew's CI PRs start as drafts, and a draft cannot merge.
+
 ## crew board
 
 ```
 crew board [--repo <path>] [--max <n>] [--dry-run]
+crew board [--repo <path>] --issue <n>
 ```
 
 Does one pass over the open GitHub issues.
@@ -237,6 +265,7 @@ Does one pass over the open GitHub issues.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--repo <path>` | current folder | The repository. |
+| `--issue <n>` | | Starts a job for this one issue, in its own worktree, and assigns the issue to you. It ignores the slots. It refuses a closed issue, an open blocker, and an issue that has a job. |
 | `--max <n>` | 2 | The most jobs at the same time, from 1 to 4. |
 | `--dry-run` | off | Shows what would start. It changes nothing and takes no lock. |
 

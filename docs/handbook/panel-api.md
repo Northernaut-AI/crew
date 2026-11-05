@@ -44,8 +44,9 @@ Errors have the body `{ "error": "<message>" }`.
 | `GET /api/log` | `jobId`, `role`, `repo`, `limit` | All steps as one list, oldest first. `limit`: default 200, at most 1000. |
 | `GET /api/running` | | Steps with status `running`, with `elapsedMs` |
 | `GET /api/improve` | | Improve runs, newest first |
-| `GET /api/board` | | `{ lock, worktrees, jobs }` |
+| `GET /api/board` | `repo` (absolute path), `fresh=1` skips the 30 second cache | `{ lock, worktrees, jobs, github }`. `jobs`: this folder's jobs. `github`: `{ slug, url, issues, prs, methods }`, or `{ error }` when it cannot be read (still status 200). Each PR has `ci`, `sha` and `blockers`, the reasons it cannot merge. |
 | `GET /api/system` | | `{ checks, sessions, skills, branches }` |
+| `GET /api/folders` | `path` (optional; default the browse root) | `{ path, parent, entries, more }`. Folder names only, inside the browse root (the user's home). 400 for a path outside it. |
 | `GET /api/runs` | | Panel runs, newest first |
 | `GET /api/runs/<run>` | | `{ run, log }`. The log has secrets hidden, and only its last 200,000 characters. |
 | `GET /api/events` | `token` | Event stream, see below |
@@ -83,7 +84,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Field | Values |
 | --- | --- |
-| `action` | `run`, `approve`, `reject`, `resume`, `log`, `board`, `improve`, `issues` |
+| `action` | `run`, `approve`, `reject`, `resume`, `log`, `board`, `improve`, `issues`, `merge`, `pr-ready` |
 | `profile` | `crew` or `crew-plain`. See [Profiles](panel.md#profiles). Optional. For `run` and `board`, the default is `crew`, and `crew-plain` needs `--allow-plain`. A job keeps its own profile, and another value here is refused. |
 
 ### Fields for each action
@@ -93,6 +94,8 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `costCap` | `crew run [--ci] <task> --repo <repo> [flags]` |
 | `issues` | `jobId` | `crew issues <job> --file` |
 | `approve` | `jobId`, `base` (optional) | `crew approve <job> [--base <base>]` |
+| `merge` | `repo`, `pr`, `sha`, `method` (optional) | `crew merge --repo <repo> --pr <n> --sha <commit> [--method <m>]`. Not with `crew-plain`. |
+| `pr-ready` | `repo`, `pr` | `crew pr-ready --repo <repo> --pr <n>`. Not with `crew-plain`. |
 | `reject` | `jobId`, `reason` (optional) | `crew reject <job> [<reason>]` |
 | `resume` | `jobId`, `costCap` (optional) | `crew resume <job> [--cost-cap <usd>]` |
 | `log` | `jobId`, `role` (optional) | `crew log <job> [<role>]` |

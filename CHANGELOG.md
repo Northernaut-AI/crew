@@ -1,7 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Panel folder picker in New job and on the Board, and two Jobs views: by status or by folder.
+- Panel Board: a folder's open issues and PRs in Jira-style columns, live from GitHub, with CI for each PR.
+- `crew board --issue <n>` and **Start job**: start one chosen issue. Crew assigns an issue it starts to you (`assignedByCrew` on the job; older jobs need no change).
+- `crew merge` and `crew pr-ready`, and **Accept** and **Mark ready** on the Board. See ADR 0006.
 ### Changed
+- A Board job's card shows the checkout it came from, not its worktree.
 - Tested on Pi 1.5.0: CI and the Release workflow install `@earendil-works/pi-coding-agent@1.5.0` (was 1.4.0). Pi 1.5.0 brings an `undici` security update, a glob denial-of-service fix, `pi.exec()` no longer hanging when a command ignores SIGTERM, and Windows paths compared without case. Its breaking change (tool arguments checked by `pi-schema` instead of TypeBox) does not touch crew; the end-to-end tests pass on it.
 ### Added
 - Panel guards: `crew-plain` is off unless `crew panel --allow-plain`, needs a listen address on this machine (an ssh tunnel can still reach it, with the token), and is refused for the board, a GitHub issue and a repo with a sandbox. A job keeps the profile it started with. `--host` refuses wildcards, and an address outside the Tailscale ranges needs `--insecure-http`. The branch list runs nothing from the repo's git config.

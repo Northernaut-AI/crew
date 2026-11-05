@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, insideRoot } from "../src/actions.ts";
-import { type BoardIssue, type GhBoard, holdsSlot, issueTask, parallelSafe, pickIssues, readyIssues, runBoard } from "../src/board.ts";
+import { type BoardIssue, type GhBoard, holdsSlot, issueTask, parallelSafe, pickIssues, readyIssues, runBoard, startIssue } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Job } from "../src/types.ts";
@@ -131,5 +131,146 @@ describe("crew board", () => {
 		assert.match(t, /Move Date\.now out of render\./);
 		assert.doesNotMatch(t, /db:reset/);
 		assert.match(issueTask(issue(3), true), /do not run `bun run db:reset`/);
+	});
+});
+
+describe("start one issue", () => {
+	/** A crew that saves its job at once, as the real start does, then "plans" until released. */
+	function setup(issues: BoardIssue[], o: { assign?: () => Promise<boolean> } = {}) {
+		const home = mkdtempSync(join(tmpdir(), "crew-start-"));
+		const store = new Store(home);
+		const log: string[] = [];
+		const gates: (() => void)[] = [];
+		const starts: { opts: { assignedByCrew?: boolean; worktree?: boolean; issue?: number }; task: string }[] = [];
+		const crew = {
+			start: (task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean }) => {
+				const j = { ...job(opts.issue!, "planning"), id: `j${opts.issue}${starts.length}`, baseRepo: repo, assignedByCrew: opts.assignedByCrew };
+				store.save(j);
+				starts.push({ opts, task });
+				return new Promise<Job>((done) => gates.push(() => done(j)));
+			},
+		} as unknown as Crew;
+		const github = {
+			issues: async () => issues,
+			setStatus: async (_r: string, url: string, s: string) => void log.push(`${url.split("/").pop()}:${s}`),
+			assign: o.assign ?? (async () => true),
+			unassign: async (_r: string, n: number) => void log.push(`unassign:${n}`),
+		} as unknown as GhBoard;
+		return { home, store, crew, github, log, gates, starts };
+	}
+	const settle = () => new Promise((r) => setTimeout(r, 50));
+
+	test("starts in a worktree, assigned, and moves the card", async () => {
+		const s = setup([issue(1)]);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1);
+		await settle();
+		s.gates[0]();
+		const { job: j, warnings } = await run;
+		assert.equal(j.issue, 1);
+		assert.equal(s.starts[0].opts.worktree, true);
+		assert.equal(s.starts[0].opts.assignedByCrew, true);
+		assert.deepEqual(s.log, ["1:In Progress"]);
+		assert.deepEqual(warnings, []);
+	});
+
+	test("the same issue started twice at once gets one job", async () => {
+		const s = setup([issue(1)]);
+		const runs = [startIssue(s.crew, s.store, s.github, "/repo", 1), startIssue(s.crew, s.store, s.github, "/repo", 1)];
+		await settle();
+		await settle();
+		s.gates.forEach((g) => g());
+		const results = await Promise.allSettled(runs);
+		assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+		assert.match(String((results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason), /already has a job/);
+		assert.equal(s.starts.length, 1);
+	});
+
+	test("a second issue starts while the first is still planning", async () => {
+		const s = setup([issue(1), issue(2)]);
+		const first = startIssue(s.crew, s.store, s.github, "/repo", 1);
+		await settle();
+		assert.equal(s.starts.length, 1, "the first is planning");
+		const second = startIssue(s.crew, s.store, s.github, "/repo", 2);
+		await settle();
+		assert.equal(s.starts.length, 2, "the second did not wait for it");
+		s.gates.forEach((g) => g());
+		await Promise.all([first, second]);
+	});
+
+	test("a cancelled job does not hold the issue", async () => {
+		const s = setup([issue(1)]);
+		s.store.save({ ...job(1, "cancelled"), baseRepo: "/repo" });
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1);
+		await settle();
+		s.gates[0]();
+		assert.equal((await run).job.issue, 1);
+	});
+
+	test("the same number in another repo is another issue", async () => {
+		const s = setup([issue(1)]);
+		s.store.save({ ...job(1, "working"), baseRepo: "/other" });
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1);
+		await settle();
+		s.gates[0]();
+		assert.equal((await run).job.issue, 1);
+	});
+
+	test("refuses a closed or missing issue, and an open blocker", async () => {
+		const s = setup([issue(2, { blockers: [{ number: 1, open: true }] })]);
+		await assert.rejects(startIssue(s.crew, s.store, s.github, "/repo", 9), /#9 is not open/);
+		await assert.rejects(startIssue(s.crew, s.store, s.github, "/repo", 2), /blocked by #1/);
+		assert.equal(s.starts.length, 0);
+	});
+
+	test("a closed blocker does not stop it", async () => {
+		const s = setup([issue(2, { blockers: [{ number: 1, open: false }] })]);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 2);
+		await settle();
+		s.gates[0]();
+		assert.equal((await run).job.issue, 2);
+	});
+
+	test("an assign that fails is a warning, and the job still starts", async () => {
+		const s = setup([issue(1)], { assign: async () => Promise.reject(new Error("no permission")) });
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1);
+		await settle();
+		s.gates[0]();
+		const { warnings } = await run;
+		assert.match(warnings.join(), /no permission/);
+		assert.equal(s.starts[0].opts.assignedByCrew, false);
+	});
+
+	test("a user already assigned is not marked as crew's assignment", async () => {
+		const s = setup([issue(1)], { assign: async () => false });
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1);
+		await settle();
+		s.gates[0]();
+		await run;
+		assert.equal(s.starts[0].opts.assignedByCrew, false);
+	});
+
+	test("a job cancelled at the start gives the issue back", async () => {
+		const s = setup([issue(1)]);
+		const start = s.crew.start.bind(s.crew);
+		s.crew.start = (async (t: string, r: string, o: { issue?: number; assignedByCrew?: boolean }) => {
+			const pending = start(t, r, o as never);
+			s.gates[0]();
+			return { ...(await pending), status: "cancelled" };
+		}) as never;
+		await startIssue(s.crew, s.store, s.github, "/repo", 1);
+		assert.deepEqual(s.log, ["1:In Progress", "1:Todo", "unassign:1"]);
+	});
+
+	test("a lock left by a crash is taken over; a fresh one is waited for", async () => {
+		const s = setup([issue(1)]);
+		const lock = join(s.home, "board-claim.lock");
+		writeFileSync(lock, "");
+		const old = new Date(Date.now() - 5 * 60_000);
+		utimesSync(lock, old, old);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1);
+		await settle();
+		s.gates[0]();
+		assert.equal((await run).job.issue, 1);
+		assert.equal(existsSync(lock), false);
 	});
 });

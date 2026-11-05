@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { boardState, listImprove, listJobs, listRuns, listWorktrees, prBases, runningSteps, timeline } from "../src/panel/data.ts";
+import { boardState, listFolders, listImprove, listJobs, listRuns, listWorktrees, prBases, runningSteps, timeline } from "../src/panel/data.ts";
 import type { Job, Step } from "../src/types.ts";
 
 describe("panel PR bases", () => {
@@ -138,5 +138,68 @@ describe("panel data", () => {
 		writeFileSync(join(h, "panel/runs/r1.json"), JSON.stringify({ id: "r1", startedAt: "2026-11-02T10:00:00Z" }));
 		writeFileSync(join(h, "panel/runs/r2.json"), JSON.stringify({ id: "r2", startedAt: "2026-11-02T11:00:00Z" }));
 		assert.deepEqual(listRuns(h).map((r) => r.id), ["r2", "r1"]);
+	});
+});
+
+describe("panel folder browser", () => {
+	const tree = () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "panel-folders-")));
+		for (const d of ["plain", ".hidden", "hub/.git", "lab/.git", "wt"]) mkdirSync(join(root, d), { recursive: true });
+		writeFileSync(join(root, "hub/.git/config"), '[remote "origin"]\n\turl = https://github.com/acme/hub.git\n');
+		writeFileSync(join(root, "lab/.git/config"), '[remote "origin"]\n\turl = https://gitlab.example/acme/lab.git\n');
+		writeFileSync(join(root, "wt/.git"), "gitdir: /elsewhere\n");
+		writeFileSync(join(root, "secret.txt"), "x");
+		return root;
+	};
+	const kinds = (root: string, path?: string) => Object.fromEntries(listFolders(path, root).entries.map((e) => [e.name, e.kind]));
+
+	test("lists folders only, hides dot folders, and tags repos from their config text", () => {
+		const root = tree();
+		assert.deepEqual(kinds(root), { hub: "github", lab: "git", plain: "none", wt: "git" });
+	});
+
+	test("starts at the root, which has no parent; a folder inside has one", () => {
+		const root = tree();
+		assert.equal(listFolders(undefined, root).path, root);
+		assert.equal(listFolders(undefined, root).parent, undefined);
+		assert.equal(listFolders(join(root, "plain"), root).parent, root);
+	});
+
+	test("refuses a path outside the root, a relative path and ..", () => {
+		const root = tree();
+		assert.throws(() => listFolders(tmpdir(), root), /outside/);
+		assert.throws(() => listFolders("plain", root), /absolute/);
+		assert.throws(() => listFolders(`${root}/plain/../..`, root), /absolute/);
+	});
+
+	test("a symlink that leaves the root is not listed and cannot be opened", () => {
+		const root = tree();
+		const out = realpathSync(mkdtempSync(join(tmpdir(), "panel-out-")));
+		symlinkSync(out, join(root, "escape"));
+		symlinkSync(join(root, "plain"), join(root, "inside"));
+		assert.deepEqual(Object.keys(kinds(root)).sort(), ["hub", "inside", "lab", "plain", "wt"]);
+		assert.throws(() => listFolders(join(root, "escape"), root), /outside/);
+	});
+
+	test("a missing folder gives a readable error", () => {
+		assert.throws(() => listFolders(join(tree(), "nope"), tree()), /no such folder|outside/);
+	});
+
+	test("stops at 500 folders and says so", () => {
+		const root = tree();
+		for (let i = 0; i < 510; i++) mkdirSync(join(root, "plain", `d${i}`));
+		const r = listFolders(join(root, "plain"), root);
+		assert.equal(r.entries.length, 500);
+		assert.equal(r.more, true);
+	});
+});
+
+describe("panel timeline folder", () => {
+	test("a worktree job's entries name the checkout it came from", () => {
+		const h = mkdtempSync(join(tmpdir(), "panel-tl-"));
+		mkdirSync(join(h, "jobs"), { recursive: true });
+		const step = { role: "planner", round: 1, status: "done", model: "m", cost: 0, startedAt: "2026-11-02T10:00:00Z", output: "x" };
+		writeFileSync(join(h, "jobs", "j.json"), JSON.stringify({ id: "j202611021906ab12", task: "t", repo: "/h/worktrees/w", baseRepo: "/h/p/app", branch: "b", status: "done", round: 1, steps: [step], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:00Z", updatedAt: "" }));
+		assert.equal(timeline(h)[0].repo, "/h/p/app");
 	});
 });

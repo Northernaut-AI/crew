@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { GitActions, run, SAFE_BRANCH, scrubbedEnv } from "./actions.ts";
-import { type BoardIssue, issueTask } from "./board.ts";
+import { type BoardIssue, GhBoard, issueTask } from "./board.ts";
 import { redact } from "./ci-pr-body.ts";
 import { MAX_COST_CAP_USD } from "./config.ts";
 import { killTree } from "./engine.ts";
@@ -273,7 +273,17 @@ export class CiGitActions extends GitActions {
  * `crew run --ci ...`: runs the job to the end, writes `--result` JSON, prints one line, returns the exit code.
  * Any error becomes a "failed" result, so the caller always gets a result file.
  */
-export async function ciMain(args: string[], makeCrew: () => Crew | Promise<Crew>, getIssue = fetchIssue): Promise<number> {
+/** Takes the issue for the logged-in user. A warning if it cannot: the job does not depend on it. */
+async function assignIssue(repo: string, ref: string): Promise<boolean> {
+	const m = /^(.+)#(\d+)$/.exec(ref)!;
+	return new GhBoard().assign(repo, Number(m[2]), m[1]).catch((e) => {
+		console.error(`crew ci: ${ref} not assigned to you (${e.message})`);
+		return false;
+	});
+}
+
+/** `assign` is skipped when a test gives its own `getIssue`: real gh calls must not run on a made-up issue. */
+export async function ciMain(args: string[], makeCrew: () => Crew | Promise<Crew>, getIssue = fetchIssue, assign = getIssue === fetchIssue ? assignIssue : async () => false): Promise<number> {
 	const resultFile = resultPath(args);
 	let result: CiResult;
 	let job: Job | undefined;
@@ -282,7 +292,10 @@ export async function ciMain(args: string[], makeCrew: () => Crew | Promise<Crew
 		const fromFile = ci.taskFile ? readTaskFile(ci.taskFile) : undefined;
 		const issue = ci.issue ?? fromFile?.issue;
 		const task = fromFile?.task ?? (ci.issue ? await getIssue(ci.issue) : ci.task!);
+		// Not in a hand-off: that job has no token, by design.
+		const assignedByCrew = ci.issue && !ci.handoff ? await assign(ci.repo, ci.issue) : false;
 		job = await (await makeCrew()).start(task, ci.repo, {
+			...(assignedByCrew ? { assignedByCrew: true } : {}),
 			ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}), ...(ci.confirmPr ? { confirmPr: true } : {}), ...(ci.runHooks ? { runHooks: true } : {}), ...(ci.fileIssues ? { fileIssues: true } : {}) },
 		});
 		result = ciResult(job);

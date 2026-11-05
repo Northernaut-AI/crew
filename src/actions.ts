@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSy
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
-import type { Actions } from "./types.ts";
+import type { Actions, Job } from "./types.ts";
 
 /**
  * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
@@ -204,6 +204,13 @@ export class GitActions implements Actions {
 		const bodyFile = join(tmpdir(), `crew-pr-${Date.now()}.md`);
 		writeFileSync(bodyFile, body);
 		return run("gh", ["pr", "create", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo); // `=`: a title starting with "-" stays a value
+	}
+
+	async releaseIssue(job: Job): Promise<void> {
+		const number = job.issue ?? Number(/#(\d+)$/.exec(job.ci?.issue ?? "")?.[1]);
+		if (!number) return;
+		const other = job.ci?.issue ? ["-R", job.ci.issue.replace(/#\d+$/, "")] : [];
+		await run("gh", ["issue", "edit", String(number), ...other, "--remove-assignee", "@me"], job.baseRepo ?? job.repo);
 	}
 
 	async findIssue(repo: string, title: string): Promise<string | undefined> {

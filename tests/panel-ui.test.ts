@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, confirmCopy, costPercent, esc, filterLog, formatElapsed, groupJobs, isWaiting, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, filterLog, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, jobFolder, jobIssue, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-const uiCode = () => ["app.js", "core.js", "screens.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "screens.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -366,5 +366,95 @@ describe("panel UI files", () => {
 		const js = uiCode();
 		assert.doesNotMatch(js, /\beval\(|new Function\(/);
 		assert.doesNotMatch(js, /\$\{(?:j|s|e|r|c|k|x|w)\.(?:task|output|error|text|note|prUrl|description|detail|hint|name|why|branch)\}/);
+	});
+});
+
+describe("panel folders", () => {
+	test("a worktree job belongs to the checkout it came from", () => {
+		assert.equal(jobFolder({ repo: "/h/.crew/worktrees/crew-x", baseRepo: "/h/p/app" }), "/h/p/app");
+		assert.equal(jobFolder({ repo: "/h/p/app" }), "/h/p/app");
+	});
+
+	test("a folder's name is its last part, with either slash", () => {
+		assert.equal(folderName("/h/p/app/"), "app");
+		assert.equal(folderName("C:\\p\\app"), "app");
+	});
+
+	test("groups by folder, with the jobs that wait for you first", () => {
+		const j = (id: string, repo: string, next: string) => ({ id, repo, next, status: next === "approve" ? "needs_human" : "working" });
+		const groups = groupByFolder([j("a", "/p/one", "watch"), j("b", "/p/two", "watch"), j("c", "/p/one", "approve")]);
+		assert.deepEqual(groups.map((g: { title: string }) => g.title), ["one", "two"]);
+		assert.deepEqual(groups[0].jobs.map((x: { id: string }) => x.id), ["c", "a"]);
+		assert.equal(groups[0].path, "/p/one");
+	});
+
+	test("two folders with one name stay two groups", () => {
+		const groups = groupByFolder([{ id: "a", repo: "/x/app", next: "watch" }, { id: "b", repo: "/y/app", next: "watch" }]);
+		assert.equal(groups.length, 2);
+	});
+
+	test("recent folders: this device first, no duplicates", () => {
+		assert.deepEqual(recentFolders(["/b", "/a"], ["/a", "/c"]), ["/b", "/a", "/c"]);
+	});
+});
+
+describe("panel board columns", () => {
+	const j = (o: object) => ({ id: "j1", repo: "/r", branch: "crew/1", status: "working", costTotal: 0, costCap: 5, ...o });
+	const i = (number: number) => ({ number, title: `i${number}`, blockers: [] });
+	const p = (number: number, head: string) => ({ number, head });
+
+	test("every job status has a column", () => {
+		for (const status of ["planning", "awaiting_plan_approval", "reproducing", "working", "reviewing", "awaiting_push_approval", "pushing", "needs_human", "proposal", "ready", "over_budget", "failed"]) {
+			assert.equal(boardColumns([j({ status })], [], []).progress.length, 1, status);
+		}
+		for (const status of ["done", "cancelled"]) assert.equal(boardColumns([j({ status })], [], []).progress.length, 0, status);
+	});
+
+	test("an issue leaves To do while a job works on it, and comes back when it is cancelled", () => {
+		assert.deepEqual(boardColumns([j({ issue: 1 })], [i(1), i(2)], []).todo.map((x: { number: number }) => x.number), [2]);
+		assert.deepEqual(boardColumns([j({ issue: 1, status: "cancelled" })], [i(1)], []).todo.map((x: { number: number }) => x.number), [1]);
+	});
+
+	test("a CI job's issue counts too", () => {
+		assert.equal(jobIssue({ ci: { issue: "o/r#12" } }), 12);
+		assert.equal(boardColumns([j({ ci: { issue: "o/r#1" } })], [i(1)], []).todo.length, 0);
+	});
+
+	test("a done job's issue shows only as its PR, and the PR links the job", () => {
+		const c = boardColumns([j({ issue: 1, status: "done" })], [i(1)], [p(7, "crew/1"), p(8, "other")]);
+		assert.equal(c.todo.length, 0);
+		assert.equal(c.prs[0].job.id, "j1");
+		assert.equal(c.prs[1].job, undefined);
+	});
+
+	test("a done job with no open PR leaves the issue in To do, marked so it cannot start again", () => {
+		const c = boardColumns([j({ issue: 1, status: "done" })], [i(1)], []);
+		assert.equal(c.todo[0].job.id, "j1");
+	});
+
+	test("the CI chip says it in words", () => {
+		assert.deepEqual(ciChip({ state: "passing", checks: [] }), { text: "Checks pass", tone: "good" });
+		assert.deepEqual(ciChip({ state: "failing", checks: [{ state: "failed" }, { state: "passed" }] }), { text: "1 failing", tone: "bad" });
+		assert.equal(ciChip({ state: "none", checks: [] }).text, "No checks");
+	});
+
+	test("only https links survive", () => {
+		assert.equal(httpsUrl("https://github.com/o/r"), "https://github.com/o/r");
+		assert.equal(httpsUrl("javascript:alert(1)"), undefined);
+		assert.equal(httpsUrl(undefined), undefined);
+	});
+});
+
+describe("panel board cards", () => {
+	test("text from GitHub goes through esc, and links through httpsUrl", () => {
+		const code = ui("board.js");
+		for (const field of ["i.title", "p.title", "p.author", "p.head", "p.base", "c.name"]) assert.ok(!code.includes(`\${${field}}`), `${field} is not escaped`);
+		assert.match(code, /httpsUrl\(u\) \?/);
+	});
+	test("Accept is off while a PR has blockers, and a merge names the commit the human saw", () => {
+		const code = ui("board.js");
+		assert.match(code, /data-accept="[^"]*" \$\{p\.blockers\.length \? "disabled" : ""\}/);
+		assert.match(code, /data-do-merge="[^"]*" data-sha="\$\{esc\(p\.sha\)\}"/);
+		assert.match(ui("app.js"), /action: "merge".*sha: d\.sha/);
 	});
 });

@@ -89,7 +89,7 @@ The flow for CI jobs is different. See [CI mode](ci-mode.md#flow). A CI job reac
 | `reviewing` | The reviewer is running, or was cut off. | Wait, or `crew resume`. | Yes |
 | `awaiting_push_approval` | The review is complete. | Read it, then `crew approve` or `crew reject`. | Yes |
 | `pushing` | Crew is pushing. Sphinx may wait for your answer. | Open the Sphinx link. | Yes |
-| `done` | The PR is open. | Merge it on GitHub. | No |
+| `done` | The PR is open. | Merge it on GitHub, or with **Accept** on the panel's Board. | No |
 | `needs_human` | Crew cannot continue alone. The note says why. | Fix it by hand on the job branch, then `crew approve`. Or `crew reject`. | Yes |
 | `proposal` | CI only. Tier 2 work: crew wrote a proposal and pushed no code. | A person makes the change. | No |
 | `ready` | CI hand-off only. The fix is in the hand-off folder. | Run `crew publish`. | No |

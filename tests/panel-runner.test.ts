@@ -168,3 +168,41 @@ describe("panel runner: process", () => {
 		assert.throws(() => runner.readLog("../../etc/passwd"));
 	});
 });
+
+describe("panel board actions", () => {
+	test("start one issue: the CLI form, in its own busy slot", () => {
+		assert.deepEqual(buildCommand({ action: "board", profile: "crew", repo: "/r", issueNumber: 7 }).args, ["board", "--repo", "/r", "--issue", "7"]);
+	});
+	test("issueNumber must be a whole number above 0, and only for board without dry run", () => {
+		for (const issueNumber of [0, -1, 1.5, "7", "--x"]) assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/r", issueNumber } as never), /issueNumber/);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew", repo: "/r", task: "t", issueNumber: 7 }), /issueNumber/);
+		assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/r", issueNumber: 7, dryRun: true }), /dry/i);
+	});
+	test("an issue needs the permission gate", () => {
+		assert.throws(() => buildCommand({ action: "board", profile: "crew-plain", repo: "/r", issueNumber: 7 }), /gate/);
+	});
+});
+
+describe("panel PR actions", () => {
+	const SHA = "abc1234";
+	test("merge: the CLI form, with the commit the human saw", () => {
+		assert.deepEqual(buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha: SHA }).args, ["merge", "--repo", "/r", "--pr", "7", "--sha", SHA]);
+		assert.deepEqual(buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha: SHA, method: "rebase" }).args, ["merge", "--repo", "/r", "--pr", "7", "--sha", SHA, "--method", "rebase"]);
+	});
+	test("merge refuses a bad number, a bad commit and a method crew does not know", () => {
+		for (const pr of [0, 1.5, "7"]) assert.throws(() => buildCommand({ action: "merge", profile: "crew", repo: "/r", pr, sha: SHA } as never), /pr must/);
+		for (const sha of ["", "--admin", "xyz", undefined]) assert.throws(() => buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha } as never), /sha/);
+		assert.throws(() => buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha: SHA, method: "--admin" }), /method/);
+	});
+	test("merge and mark ready refuse crew-plain", () => {
+		assert.throws(() => buildCommand({ action: "merge", profile: "crew-plain", repo: "/r", pr: 7, sha: SHA }), /crew-plain|gate/);
+		assert.throws(() => buildCommand({ action: "pr-ready", profile: "crew-plain", repo: "/r", pr: 7 }), /crew-plain|gate/);
+	});
+	test("mark ready: the CLI form", () => {
+		assert.deepEqual(buildCommand({ action: "pr-ready", profile: "crew", repo: "/r", pr: 7 }).args, ["pr-ready", "--repo", "/r", "--pr", "7"]);
+	});
+	test("those fields belong to those actions", () => {
+		assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/r", pr: 7 }), /pr is only/);
+		assert.throws(() => buildCommand({ action: "pr-ready", profile: "crew", repo: "/r", pr: 7, sha: SHA }), /sha is only/);
+	});
+});

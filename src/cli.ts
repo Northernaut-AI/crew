@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions } from "./actions.ts";
-import { GhBoard, runBoard } from "./board.ts";
+import { GhBoard, runBoard, startIssue } from "./board.ts";
+import { type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { loadConfig, operatorModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
@@ -33,6 +34,9 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew log <job> [planner|worker|reviewer]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
+  crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
+  crew pr-ready --repo <path> --pr <n>   take a PR out of draft
+  crew board [--repo <path>] --issue <n>   start a job for one issue you chose, in its own worktree, and assign it to you
   crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain]   web control panel for your phone (localhost only unless you pass --host)`;
 
 const NEXT: Partial<Record<Job["status"], string>> = {
@@ -208,6 +212,13 @@ async function main(argv: string[]) {
 			const max = maxIdx >= 0 ? Number(rest[maxIdx + 1]) : 2;
 			if (!(Number.isInteger(max) && max >= 1 && max <= 4)) throw new Error("--max must be 1-4");
 			const dryRun = rest.includes("--dry-run");
+			const issueNumber = boardIssueArg(rest);
+			if (issueNumber !== undefined) {
+				const { job, warnings } = await startIssue(await getCrew(), store, new GhBoard(), repo, issueNumber);
+				console.log(summary(job));
+				warnings.forEach((w) => console.log(`  warning: ${w}`));
+				return;
+			}
 			const r = await runBoard(await getCrew(), store, new GitActions(), new GhBoard(), repo, max, dryRun);
 			console.log(`${repo}: ${r.ready} ready, ${r.active.length} active, ${r.waiting} waiting (blocked or PR open); max ${max} at once`);
 			r.active.forEach((j) => console.log(`  active #${j.issue}: ${j.id} ${j.status}`));
@@ -215,6 +226,20 @@ async function main(argv: string[]) {
 			if (!r.picks.length) console.log("  nothing to start now");
 			r.started.forEach((j) => console.log(summary(j)));
 			r.warnings.forEach((w) => console.log(`  warning: ${w}`));
+			return;
+		}
+		case "merge":
+		case "pr-ready": {
+			const { repo, pr, sha, method } = prArgs(rest);
+			const { realExec } = await import("./panel/health.ts");
+			// A folder that is not the repo: a repo's own config can run commands.
+			const neutral = dirname(store.dir);
+			if (cmd === "pr-ready") await readyPr(repo, pr, realExec, neutral);
+			else {
+				if (!sha) throw new Error("crew merge needs --sha: the commit you looked at");
+				await mergePr(repo, pr, sha, method, realExec, neutral);
+			}
+			console.log(`${cmd === "merge" ? "Merged" : "Marked ready"}: PR #${pr}`);
 			return;
 		}
 		case "panel": {
@@ -231,6 +256,29 @@ async function main(argv: string[]) {
 		default:
 			console.log(HELP);
 	}
+}
+
+/** `crew merge` and `crew pr-ready`. The repo is never the current folder here: a merge names what it merges. */
+export function prArgs(args: string[]): { repo: string; pr: number; sha?: string; method?: MergeMethod } {
+	const value = (name: string) => optionValue(args, name);
+	const repo = value("--repo");
+	const pr = Number(value("--pr"));
+	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]");
+	const sha = value("--sha");
+	if (sha !== undefined && !/^[0-9a-f]{7,64}$/.test(sha)) throw new Error("--sha must be a commit id");
+	const method = value("--method");
+	if (method !== undefined && !["squash", "merge", "rebase"].includes(method)) throw new Error("--method must be squash, merge or rebase");
+	return { repo: resolve(repo), pr, ...(sha ? { sha } : {}), ...(method ? { method: method as MergeMethod } : {}) };
+}
+
+/** `crew board --issue <n>`: the issue to start, if any. */
+export function boardIssueArg(args: string[]): number | undefined {
+	const at = args.indexOf("--issue");
+	if (at < 0) return undefined;
+	if (args.includes("--dry-run")) throw new Error("--issue starts one job, so --dry-run does not apply");
+	const n = Number(args[at + 1]);
+	if (!(Number.isInteger(n) && n > 0)) throw new Error("--issue must be an issue number");
+	return n;
 }
 
 /** Arguments that are not options or option values (options listed take one value). */

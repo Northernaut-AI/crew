@@ -66,6 +66,8 @@ export interface Job {
 	pushedSha?: string;
 	/** GitHub issue this job works on (crew board). The PR closes it. */
 	issue?: number;
+	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
+	assignedByCrew?: boolean;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
 	baseRepo?: string;
 	/** Set for headless CI jobs (`crew run --ci`). */
@@ -194,6 +196,8 @@ export interface Actions {
 	prepareBranch(repo: string, branch: string): Promise<void>;
 	/** New worktree with `branch` from origin/main, set up per .crew.json; returns its path. Your checkout is untouched. */
 	prepareWorktree(repo: string, branch: string): Promise<string>;
+	/** Removes the assignment crew made on the job's issue. */
+	releaseIssue?(job: Job): Promise<void>;
 	/** Removes a job's worktree (only after its branch is pushed). */
 	removeWorktree(repo: string, dir: string): Promise<void>;
 	/** Checked-out branch and its head commit. */
