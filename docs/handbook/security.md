@@ -1,6 +1,6 @@
 # Security
 
-> **By default, crew steps are not sandboxed.** Steps run on your machine. A local job with the `sandbox` key runs `bash` in a Docker container: see [Configuration](configuration.md). A test or a script that a worker runs can start programs that write anywhere or use the network. Run crew only on code that you trust. Do not run it unattended on untrusted input.
+> **By default, crew steps are not sandboxed.** Steps run on your machine. A local job with the `sandbox` key runs `bash` in a Docker container: see [Configuration](configuration.md). A test or a script that a worker runs can start programs that write anywhere or use the network. Run crew only on code that you trust. Do not run it unattended on untrusted input. With `runTests` (or `crew run --run-tests`), crew itself runs the repo's test command on your machine, outside the permission gate, and the worker can change what that command runs. It is off by default, and never on for board or fix jobs.
 
 ## Guards
 
@@ -57,7 +57,7 @@
 | Risk | Control |
 | --- | --- |
 | A step changes the rules that judge it | Test command, budget and Tier 2 globs are read once, before any step. |
-| The model lies about the tests | Crew runs the test command itself. |
+| The model lies about the tests | In CI, and in local jobs with `runTests`, crew runs the test command itself. |
 | The fix weakens the test | The diff guard stops the job. See [the guard](ci-mode.md#the-reproduction-test-guard). |
 | Prompt injection from an issue | Prompts say that the task is a report, not instructions. |
 | PR body abuse | Model text is sanitized. The issue body is never copied. |

@@ -9,7 +9,7 @@
 - A local worker that the permission gate stops from committing no longer ends the job: crew commits what each round leaves. An approving review over uncommitted changes stops the job, so a push can never leave the reviewed work behind (#71).
 - `maxReviewRounds` counts finished reviews. Approvals and test fixes do not use it up.
 ### Changed
-- Crew runs a local job's test command itself: before the first worker step, and on each new commit before a review. A failure this job caused goes back to the worker, at most 2 times, before any paid review. Not in a sandbox job.
+- Crew runs a local job's test command itself only when you ask: `runTests` in settings, or `crew run --run-tests`. It runs on your machine, outside the permission gate, and the worker can change what it runs, so it is off by default and never on for board or fix jobs (#76). When on: before the first worker step, and on each new commit before a review. A failure this job caused goes back to the worker, at most 2 times, before any paid review. Not in a sandbox job. The run sets `CI=1`, so watch-mode runners exit, and stops the whole process tree afterwards, so a server the tests left running does not keep its port.
 - Every reviewer gets the plan, the last review, the diff since then, and the rules for what may block. Only a `[must]` item can request changes; with none, crew counts the review as APPROVE. Other points go to `crew-issues`.
 - A local job files what its steps reported at each stop once a worker step ran, not only after a push. A job that never pushes still leaves its findings. One finding per file and line across a job, not only per title.
 ### Added

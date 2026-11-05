@@ -224,7 +224,7 @@ describe("what a reviewer gets", () => {
 describe("crew runs the tests of a local job", () => {
 	test("a failure goes back to the worker with its output, before any paid review", async () => {
 		const m = make({ planner: ["P"], worker: ["w", "w"], reviewer: [OK] }, { tests: [0, 1, 0] });
-		const job = await m.crew.approve((await m.crew.start("t", testedRepo)).id);
+		const job = await m.crew.approve((await m.crew.start("t", testedRepo, { runTests: true })).id);
 		assert.deepEqual(m.roles(), ["worker", "worker", "reviewer"]);
 		assert.match(m.calls.filter((c) => c.role === "worker")[1].prompt, /npm test[\s\S]*boom exit 1/);
 		assert.equal(job.status, "awaiting_push_approval");
@@ -235,7 +235,7 @@ describe("crew runs the tests of a local job", () => {
 
 	test("the worker's test fixes are limited, then a person decides; approve gives the worker another go", async () => {
 		const m = make({ planner: ["P"], worker: ["w", "w", "w", "w"], reviewer: [OK] }, { tests: [0, 1, 1, 1, 0] });
-		let job = await m.crew.approve((await m.crew.start("t", testedRepo)).id);
+		let job = await m.crew.approve((await m.crew.start("t", testedRepo, { runTests: true })).id);
 		assert.equal(job.status, "needs_human");
 		assert.match(job.note ?? "", /`npm test` still fails after 2 fix rounds/);
 		assert.deepEqual(m.roles(), ["worker", "worker", "worker"]);
@@ -247,14 +247,14 @@ describe("crew runs the tests of a local job", () => {
 
 	test("test fix rounds do not use up review rounds", async () => {
 		const m = make({ planner: ["P"], worker: ["w", "w", "w"], reviewer: [NO, OK] }, { tests: [0, 1, 0, 0] });
-		const job = await m.crew.approve((await m.crew.start("t", testedRepo)).id);
+		const job = await m.crew.approve((await m.crew.start("t", testedRepo, { runTests: true })).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		assert.deepEqual(m.roles(), ["worker", "worker", "reviewer", "worker", "reviewer"]);
 	});
 
 	test("a suite that already failed before the job does not block it; the reviewer is told", async () => {
 		const m = make({ planner: ["P"], worker: ["w"], reviewer: [OK] }, { tests: [1, 1] });
-		const job = await m.crew.approve((await m.crew.start("t", testedRepo)).id);
+		const job = await m.crew.approve((await m.crew.start("t", testedRepo, { runTests: true })).id);
 		assert.deepEqual(m.roles(), ["worker", "reviewer"]);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.match(m.last("reviewer"), /also failed before this job started/);
@@ -262,7 +262,7 @@ describe("crew runs the tests of a local job", () => {
 
 	test("a crash after the tests does not run them again on the same commit", async () => {
 		const m = make({ planner: ["P"], worker: ["w"], reviewer: ["no idea", OK] }, { tests: [0, 0] });
-		let job = await m.crew.approve((await m.crew.start("t", testedRepo)).id);
+		let job = await m.crew.approve((await m.crew.start("t", testedRepo, { runTests: true })).id);
 		job = await m.crew.approve(job.id);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.equal(m.testRuns.length, 2);
@@ -273,8 +273,22 @@ describe("crew runs the tests of a local job", () => {
 		mkdirSync(join(repo, ".git"), { recursive: true });
 		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "t" } }));
 		const m = make({ planner: ["P"], worker: ["w"], reviewer: [OK] }, { cfg: { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } } });
-		await m.crew.approve((await m.crew.start("t", repo)).id);
+		await m.crew.approve((await m.crew.start("t", repo, { runTests: true })).id);
 		assert.deepEqual(m.testRuns, []);
+	});
+
+	test("without the opt-in crew runs no tests on the host: the worker can edit what they run (#76)", async () => {
+		const m = make({ planner: ["P"], worker: ["w"], reviewer: [OK] }, { tests: [0, 0] });
+		const job = await m.crew.approve((await m.crew.start("t", testedRepo)).id);
+		assert.deepEqual(m.testRuns, []);
+		assert.equal(job.testCommand, undefined);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.doesNotMatch(m.last("reviewer"), /Crew ran `npm test`/);
+	});
+
+	test("the real runner sets CI=1, so watch-mode runners exit", async () => {
+		const r = await shellTestRunner(home, `node -e "process.exit(process.env.CI === '1' ? 0 : 5)"`);
+		assert.equal(r.exitCode, 0);
 	});
 
 	test("the real runner keeps the end of the output and the exit code", async () => {
