@@ -286,6 +286,8 @@ export interface BoardCardPr {
 }
 
 export interface BoardData {
+	/** The gh login on this machine; empty when GitHub did not say. */
+	viewer: string;
 	slug: string;
 	url: string;
 	issues: BoardCardIssue[];
@@ -294,7 +296,7 @@ export interface BoardData {
 }
 
 /** One query, so the page does not make a call per issue. */
-const ISSUES_QUERY = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {
+const ISSUES_QUERY = `query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {
 	number title body url labels(first: 20) { nodes { name } } assignees(first: 10) { nodes { login } } blockedBy(first: 50) { nodes { number state } }
 } } } }`;
 
@@ -321,11 +323,12 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 	};
 	const hostname = r.host === "github.com" ? [] : ["--hostname", r.host];
 	const [issues, prs, info] = await Promise.all([
-		gh(["api", "graphql", ...hostname, "-f", `query=${ISSUES_QUERY}`, "-f", `owner=${r.owner}`, "-f", `name=${r.name}`]) as Promise<{ data: { repository: { issues: { nodes: IssueNode[] } } } }>,
+		gh(["api", "graphql", ...hostname, "-f", `query=${ISSUES_QUERY}`, "-f", `owner=${r.owner}`, "-f", `name=${r.name}`]) as Promise<{ data: { viewer?: { login: string }; repository: { issues: { nodes: IssueNode[] } } } }>,
 		gh(["pr", "list", "-R", r.slug, "--state", "open", "--limit", "100", "--json", PR_FIELDS]) as Promise<PrView[]>,
 		gh(["repo", "view", r.slug, "--json", REPO_FIELDS]) as Promise<RepoInfo>,
 	]);
 	return {
+		viewer: issues.data.viewer?.login ?? "",
 		slug: r.slug,
 		url: `https://${r.host}/${r.owner}/${r.name}`,
 		issues: issues.data.repository.issues.nodes.map((i) => ({

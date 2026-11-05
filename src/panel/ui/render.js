@@ -226,18 +226,23 @@ export const matchFolders = (items, text, of = (x) => x) => items.filter((x) => 
 export const jobIssue = (job) => job.issue ?? (/#(\d+)$/.exec(job.ci?.issue ?? "") ? Number(/#(\d+)$/.exec(job.ci.issue)[1]) : undefined);
 
 /**
- * The Board's three columns. A job holds its issue, a `done` job only while its PR is open: with no open PR it is
- * shown in To do with `job`, so you see why it cannot start again.
+ * The Board's four columns. A job holds its issue, a `done` job only while its PR is open: with no open PR it is
+ * shown with `job` in Assigned to me or To do, so you see why it cannot start again. `me` is the gh login; an issue
+ * assigned to it (case does not matter) goes to `mine`, and an empty `me` matches nothing.
  */
-export function boardColumns(jobs, issues, prs) {
+export function boardColumns(jobs, issues, prs, me = "") {
+	const you = me.toLowerCase();
+	const isMine = (i) => you !== "" && i.assignees?.some((a) => a.toLowerCase() === you);
 	const prFor = new Set(prs.map((p) => p.head));
 	const progress = jobs.filter((j) => j.status !== "done" && j.status !== "cancelled");
 	const hidden = new Set([...progress, ...jobs.filter((j) => j.status === "done" && prFor.has(j.branch))].map(jobIssue));
+	const open = issues.filter((i) => !hidden.has(i.number)).map((i) => {
+		const job = jobs.find((j) => j.status === "done" && jobIssue(j) === i.number);
+		return job ? { ...i, job } : i;
+	});
 	return {
-		todo: issues.filter((i) => !hidden.has(i.number)).map((i) => {
-			const job = jobs.find((j) => j.status === "done" && jobIssue(j) === i.number);
-			return job ? { ...i, job } : i;
-		}),
+		mine: open.filter(isMine),
+		todo: open.filter((i) => !isMine(i)),
 		progress,
 		prs: prs.map((p) => {
 			const job = jobs.find((j) => j.branch === p.head);

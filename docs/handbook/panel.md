@@ -266,11 +266,12 @@ The up and down arrows move through the rows. Esc closes the picker.
 
 ## Board tab
 
-The repo name at the top, with the GitHub mark, is the title of the page. Tap it to open the [folder picker](#folder-picker). The arrow beside it opens the repo on GitHub. The Board shows that repo's work in three columns, live from GitHub. The page stays the size of the screen, and each column scrolls by itself. On a phone, swipe between the columns. **Refresh** asks GitHub again. Otherwise the page keeps GitHub's answer for 30 seconds.
+The repo name at the top, with the GitHub mark, is the title of the page. Tap it to open the [folder picker](#folder-picker). The arrow beside it opens the repo on GitHub. The Board shows that repo's work in four columns, live from GitHub. The page stays the size of the screen, and each column scrolls by itself. On a phone, swipe between the columns. **Refresh** asks GitHub again. Otherwise the page keeps GitHub's answer for 30 seconds.
 
 | Column | Holds | Action |
 |---|---|---|
-| To do | Open issues with no job, at most 100 | **Start job**. A blocked issue shows its blocker and has no button. |
+| Assigned to me | Open issues assigned to your `gh` login with no job, at most 100 | **Start job**. A blocked issue shows its blocker and has no button. |
+| To do | Open issues with no job that are not assigned to you, at most 100. An issue for someone else has an **Assigned to** chip. | **Start job**. A blocked issue shows its blocker and has no button. |
 | In progress | This folder's jobs that are not done or cancelled | Tap to open the job. |
 | Pull requests | All open PRs on the repo, by anyone, at most 100 | **Accept**, and **Mark ready** for a draft. |
 

@@ -484,7 +484,7 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `isWaiting` | True when the job's `next` says that a person must act. |
 | `groupJobs` | Sorts the job list into Waiting for you, Running and Finished. |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
-| `boardColumns`, `jobIssue` | The Board's three columns, and the issue a job works on. |
+| `boardColumns`, `jobIssue` | The Board's four columns, and the issue a job works on. |
 | `ciChip`, `httpsUrl` | CI state in words, and a link only if it is https. |
 | `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |
 | `jobFolder`, `folderName` | The checkout a job belongs to, and its last path part. |

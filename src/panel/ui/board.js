@@ -10,11 +10,15 @@ const FOLDER_MARK = `<svg class="repo-mark line" viewBox="0 0 24 24" aria-hidden
 /** Titles read as text, not as a wall of links. The title opens the full text in a sheet, so a long one can be cut here. */
 const cardTitle = (attr, n, title) => `<button class="link bcard-title" ${attr}="${n}"><span class="bcard-num">#${n}</span> ${esc(title)}</button>`;
 
-function issueCard(i) {
+/** Logins that are not the viewer. Case does not matter. */
+const othersThan = (assignees, me) => assignees.filter((a) => a.toLowerCase() !== (me ?? "").toLowerCase());
+
+function issueCard(i, me) {
+	const others = othersThan(i.assignees, me);
 	const blocked = i.blockers.length ? `Blocked by ${i.blockers.map((n) => `#${n}`).join(", ")}` : "";
 	const start = i.job || blocked ? "" : `<button class="btn small" data-start-issue="${i.number}">Start job</button>`;
 	return `<article class="card plain bcard">${cardTitle("data-issue", i.number, i.title)}
-		${i.assignees.length ? `<div class="meta">Assigned to ${esc(i.assignees.join(", "))}</div>` : ""}
+		${others.length ? `<div class="row"><span class="chip attention">Assigned to ${esc(others.join(", "))}</span></div>` : ""}
 		${blocked ? `<div class="meta bad-text">${esc(blocked)}</div>` : ""}
 		${i.job ? `<div class="meta">Job <a class="mono" href="${esc(routeFor({ tab: "jobs", jobId: i.job.id }))}">${esc(i.job.id)}</a> is done, with no open PR.</div>` : ""}
 		${i.labels.length || start ? `<div class="bcard-foot"><div class="row">${i.labels.map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</div>${start}</div>` : ""}</article>`;
@@ -69,12 +73,13 @@ function issueSheet(i) {
 }
 
 function startIssueSheet(i) {
+	const others = othersThan(i.assignees, state.boardData?.viewer);
 	const active = state.boardActive ?? 0;
 	const safe = i.labels.includes("parallel-safe") && !i.labels.includes("risk:tier2");
 	const warn = [
 		...(!safe ? ["This issue is not labelled parallel-safe, so a board pass would run it alone."] : []),
 		...(active ? [`${active} other job${active === 1 ? " is" : "s are"} active in this folder.`] : []),
-		...(i.assignees.length ? [`Already assigned to ${i.assignees.join(", ")}.`] : []),
+		...(others.length ? [`Already assigned to ${others.join(", ")}.`] : []),
 	];
 	sheet(`<h2 id="sheet-title">Start a job for #${i.number}?</h2><p>${esc(i.title)}</p>
 		<p>Crew works in its own worktree and assigns the issue to you. It stops for you to approve the plan and the push.</p>
@@ -106,14 +111,15 @@ async function boardScreen() {
 	const b = await api(`/api/board${repo ? `?${new URLSearchParams({ repo, ...(fresh && { fresh: "1" }) })}` : ""}`);
 	const gh = b.github;
 	state.boardData = gh && !gh.error ? gh : null;
-	const cols = state.boardData ? boardColumns(b.jobs, gh.issues, gh.prs) : null;
+	const cols = state.boardData ? boardColumns(b.jobs, gh.issues, gh.prs, gh.viewer) : null;
 	state.boardActive = cols?.progress.length ?? 0;
 	if (!repo) {
 		return `<div class="board"><div class="empty"><p>Choose a folder to see its issues and pull requests.</p><button class="btn primary" data-pick-folder="board">Choose folder</button></div></div>`;
 	}
 	const main = gh?.error ? `<div class="empty"><p class="bad-text" role="alert">${esc(gh.error)}</p><p class="muted">If gh is not logged in, run <code>gh auth login</code> on this machine.</p></div>`
 		: `<div class="kanban" data-scroll="kanban">
-			${boardColumn("todo", "To do", cols.todo.map(issueCard), "No open issues to start.")}
+			${boardColumn("mine", "Assigned to me", cols.mine.map((i) => issueCard(i, gh.viewer)), "No open issues are assigned to you.")}
+			${boardColumn("todo", "To do", cols.todo.map((i) => issueCard(i, gh.viewer)), "No open issues to start.")}
 			${boardColumn("progress", "In progress", cols.progress.map(boardJobCard), "No job is running here.")}
 			${boardColumn("prs", "Pull requests", cols.prs.map(prCard), "No open pull requests.")}</div>`;
 	const onGithub = state.boardData !== null;
