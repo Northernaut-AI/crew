@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, insideRoot } from "../src/actions.ts";
-import { type BoardIssue, type GhBoard, holdsSlot, issueTask, parallelSafe, pickIssues, readyIssues, runBoard, startIssue } from "../src/board.ts";
+import { type BoardIssue, type GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Job } from "../src/types.ts";
@@ -21,10 +21,10 @@ const job = (issueNo: number, status: Job["status"]): Job => ({
 });
 
 describe("crew board", () => {
-	test("parallel-safe needs the label and no Tier 2", () => {
-		assert.equal(parallelSafe(issue(1)), true);
-		assert.equal(parallelSafe(issue(1, { labels: ["parallel-safe", "risk:tier2"] })), false);
-		assert.equal(parallelSafe(issue(1, { labels: [] })), false);
+	test("only a Tier 2 issue runs alone", () => {
+		assert.equal(runsAlone(issue(1)), false);
+		assert.equal(runsAlone(issue(1, { labels: ["parallel-safe", "risk:tier2"] })), true);
+		assert.equal(runsAlone(issue(1, { labels: [] })), false, "no label is enough to share slots");
 	});
 
 	test("ready: blockers closed, not taken, MVP first then by number", () => {
@@ -51,7 +51,12 @@ describe("crew board", () => {
 		assert.equal(holdsSlot({ ...job(1, "working"), issue: undefined }), false, "plain crew run jobs never hold board slots");
 	});
 
-	test("pick: parallel-safe issues fill up to max", () => {
+	test("pick: issues without labels fill up to max too", () => {
+		const bare = (n: number) => issue(n, { labels: ["bug"] });
+		assert.deepEqual(pickIssues([bare(1), bare(2), bare(3)], [], 2).map((i) => i.number), [1, 2]);
+	});
+
+	test("pick: issues fill up to max", () => {
 		assert.deepEqual(pickIssues([issue(1), issue(2), issue(3)], [], 2).map((i) => i.number), [1, 2]);
 		assert.deepEqual(pickIssues([issue(1), issue(2)], [issue(9)], 2).map((i) => i.number), [1]);
 		assert.deepEqual(pickIssues([issue(1)], [issue(8), issue(9)], 2), []);
@@ -141,9 +146,9 @@ describe("start one issue", () => {
 		const store = new Store(home);
 		const log: string[] = [];
 		const gates: (() => void)[] = [];
-		const starts: { opts: { assignedByCrew?: boolean; worktree?: boolean; issue?: number }; task: string }[] = [];
+		const starts: { opts: { assignedByCrew?: boolean; worktree?: boolean; issue?: number; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean }; task: string }[] = [];
 		const crew = {
-			start: (task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean }) => {
+			start: (task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean }) => {
 				const j = { ...job(opts.issue!, "planning"), id: `j${opts.issue}${starts.length}`, baseRepo: repo, assignedByCrew: opts.assignedByCrew };
 				store.save(j);
 				starts.push({ opts, task });
@@ -173,14 +178,40 @@ describe("start one issue", () => {
 		assert.deepEqual(warnings, []);
 	});
 
-	test("a board job follows the global filing flag, and is never auto-approved: other people write issues", async () => {
+	test("a board job follows the filing flag and the approval skips from the settings", async () => {
 		const s = setup([issue(1)]);
-		const run = startIssue(s.crew, s.store, s.github, "/repo", 1, { noIssues: true });
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1, { noIssues: true, skipPlanApproval: true, skipPushApproval: true });
 		await settle();
 		s.gates[0]();
 		await run;
 		assert.equal(s.starts[0].opts.noIssues, true);
-		assert.equal(s.starts[0].opts.autoApprove, undefined);
+		assert.equal(s.starts[0].opts.skipPlanApproval, true);
+		assert.equal(s.starts[0].opts.skipPushApproval, true);
+	});
+
+	test("a board job with no skips asks for both approvals", async () => {
+		const s = setup([issue(1)]);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1, {});
+		await settle();
+		s.gates[0]();
+		await run;
+		assert.equal(s.starts[0].opts.skipPlanApproval, undefined);
+		assert.equal(s.starts[0].opts.skipPushApproval, undefined);
+	});
+
+	test("a pass with max 2 starts two unlabelled issues, assigns both and passes the skips", async () => {
+		const bare = (n: number) => issue(n, { labels: ["bug"] });
+		const s = setup([bare(1), bare(2), bare(3)]);
+		const run = runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, false, { skipPlanApproval: true });
+		// The second start waits on the claim lock, so its gate opens after the first one is released.
+		for (let i = 0; i < 2; i++) {
+			while (s.gates.length <= i) await settle();
+			s.gates[i]();
+		}
+		const r = await run;
+		assert.deepEqual(r.started.map((j) => j.issue).sort(), [1, 2]);
+		assert.deepEqual(s.starts.map((x) => [x.opts.issue, x.opts.assignedByCrew, x.opts.skipPlanApproval]).sort(), [[1, true, true], [2, true, true]]);
+		rmSync(s.home, { recursive: true, force: true });
 	});
 
 	test("the same issue started twice at once gets one job", async () => {

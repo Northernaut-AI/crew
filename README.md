@@ -123,9 +123,9 @@ Each pass reads the repo's open issues and their GitHub "blocked by" links, and 
 (plan, your approval, work, review, your approval, PR) for every issue that is ready:
 - **Ready:** every blocker is closed and no job has the issue yet. Order: label `priority:high` first,
   then milestone (lowest number first), then issue number.
-- **Parallel or serial:** an issue labelled `parallel-safe` and not `risk:tier2` may run beside other
-  parallel-safe jobs, up to `--max` (1-4, default 2). Anything else runs alone, and a serial issue at the
-  front of the queue waits rather than let later issues jump ahead.
+- **Parallel or serial:** an issue not labelled `risk:tier2` may run beside other jobs, up to `--max`
+  (1-4, default 2). A `risk:tier2` issue runs alone, and it waits at the front of the queue rather than
+  let later issues jump ahead.
 - **Own worktree per job** in `~/.crew/worktrees/`, from `origin/main`: your checkout is never touched.
   `.crew.json` `worktreeCopy` lists git-ignored files to copy in (e.g. `.env.test`) and `worktreeSetup` a
   command to run there (e.g. `["bun", "install", "--frozen-lockfile"]`). Its worktree is removed on a later

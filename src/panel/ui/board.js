@@ -52,7 +52,7 @@ function prSheet(p) {
 function fixSheet(p) {
 	const failed = p.ci.checks.filter((c) => c.state === "failed");
 	sheet(`<h2 id="sheet-title">Fix the checks of #${p.number}?</h2><p>${esc(p.title)}</p>
-		<p>Crew starts a job on <span class="mono">${esc(p.head)}</span> with the failing checks and their log. It stops for you to approve the plan and the push. A push updates this PR, and its checks run again.</p>
+		<p>Crew starts a job on <span class="mono">${esc(p.head)}</span> with the failing checks and their log. It asks you to approve the plan and the push unless Settings skip them. A push updates this PR, and its checks run again.</p>
 		<p class="meta">Failing: ${esc(failed.map((c) => c.name).join(", "))}</p>
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-fix-pr="${p.number}">Start job</button></div>`);
 }
@@ -83,14 +83,14 @@ function issueSheet(i) {
 function startIssueSheet(i) {
 	const others = othersThan(i.assignees, state.boardData?.viewer);
 	const active = state.boardActive ?? 0;
-	const safe = i.labels.includes("parallel-safe") && !i.labels.includes("risk:tier2");
+	const alone = i.labels.includes("risk:tier2");
 	const warn = [
-		...(!safe ? ["This issue is not labelled parallel-safe, so a board pass would run it alone."] : []),
+		...(alone ? ["This issue is labelled risk:tier2, so a board pass would run it alone."] : []),
 		...(active ? [`${active} other job${active === 1 ? " is" : "s are"} active in this folder.`] : []),
 		...(others.length ? [`Already assigned to ${others.join(", ")}.`] : []),
 	];
 	sheet(`<h2 id="sheet-title">Start a job for #${i.number}?</h2><p>${esc(i.title)}</p>
-		<p>Crew works in its own worktree and assigns the issue to you. It stops for you to approve the plan and the push.</p>
+		<p>Crew works in its own worktree and assigns the issue to you. It asks you to approve the plan and the push unless Settings skip them.</p>
 		${warn.map((w) => `<p class="bad-text">${esc(w)}</p>`).join("")}
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
 }

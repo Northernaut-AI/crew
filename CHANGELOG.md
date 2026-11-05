@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 ### Fixed
+- `crew board` and the panel's Auto-pick and Start job now follow the skip plan approval and skip push approval settings, as `crew run` does. Before, a board job always asked.
+- Auto-pick with "Jobs at once" above 1 starts that many jobs. Only an issue labelled `risk:tier2` runs alone now; the `parallel-safe` label no longer matters.
 - A local job no longer loops on reviews of the same code. If the code did not change since the last review, `crew approve` on `needs_human` sends that review to the worker. A change you made goes to the reviewer. Uncommitted edits are committed first.
 - A local worker that the permission gate stops from committing no longer ends the job: crew commits what each round leaves. An approving review over uncommitted changes stops the job, so a push can never leave the reviewed work behind (#71).
 - `maxReviewRounds` counts finished reviews. Approvals and test fixes do not use it up.

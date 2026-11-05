@@ -19,8 +19,8 @@ export interface BoardIssue {
 	blockers: { number: number; open: boolean }[];
 }
 
-/** Runs alongside other jobs only if labelled parallel-safe and not Tier 2. */
-export const parallelSafe = (i: { labels: string[] }) => i.labels.includes("parallel-safe") && !i.labels.includes("risk:tier2");
+/** Only a Tier 2 issue runs alone. Every other issue may share slots: the person who picks a `--max` above 1 asked for jobs side by side. */
+export const runsAlone = (i: { labels: string[] }) => i.labels.includes("risk:tier2");
 
 /** Jobs that still hold a slot: everything except finished (PR open) and cancelled ones. */
 export const holdsSlot = (j: Job) => j.issue !== undefined && j.status !== "done" && j.status !== "cancelled";
@@ -37,16 +37,16 @@ export function readyIssues(issues: BoardIssue[], jobs: Job[]): BoardIssue[] {
 }
 
 /**
- * Picks what to start now. A Tier 2 or not-parallel-safe issue runs alone: only when nothing else is active,
- * and nothing starts beside it. Parallel-safe issues share up to `max` slots. Order is kept: a waiting
- * serial issue at the front blocks later ones from jumping ahead of it.
+ * Picks what to start now. A Tier 2 issue runs alone: only when nothing else is active,
+ * and nothing starts beside it. Every other issue shares up to `max` slots. Order is kept: a waiting
+ * Tier 2 issue at the front blocks later ones from jumping ahead of it.
  */
 export function pickIssues(ready: BoardIssue[], active: { labels: string[] }[], max: number): BoardIssue[] {
-	if (active.some((a) => !parallelSafe(a))) return [];
+	if (active.some(runsAlone)) return [];
 	const picks: BoardIssue[] = [];
 	for (const issue of ready) {
 		if (active.length + picks.length >= max) break;
-		if (!parallelSafe(issue)) {
+		if (runsAlone(issue)) {
 			if (active.length === 0 && picks.length === 0) picks.push(issue);
 			break;
 		}
@@ -150,8 +150,8 @@ async function withClaim<T>(home: string, work: () => Promise<T>): Promise<T> {
 	}
 }
 
-/** The settings a board job follows. Never auto-approve: other people write issues, so a person reads the plan and the review. */
-export type BoardJobOptions = { noIssues?: boolean };
+/** The settings a board job follows: issue filing and the two approval skips, the same as `crew run`. */
+export type BoardJobOptions = { noIssues?: boolean; skipPlanApproval?: true; skipPushApproval?: true };
 
 /** The issue a job holds: a board job has its number, a CI job its `owner/repo#N`. */
 const issueOf = (j: Job) => j.issue ?? Number(/#(\d+)$/.exec(j.ci?.issue ?? "")?.[1]);
@@ -187,7 +187,7 @@ export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo
 	const warnings: string[] = [];
 	const setStatus = (i: BoardIssue, s: string) => github.setStatus(repo, i.url, s).catch((e) => warnings.push(`#${i.number}: board status not set to ${s} (${e.message})`));
 	const neighbours = store.list().some((j) => (j.baseRepo ?? j.repo) === repo && holdsSlot(j));
-	const claimed = await claimIssue(crew, store, github, repo, issue, parallelSafe(issue) || neighbours, warnings, jobOptions);
+	const claimed = await claimIssue(crew, store, github, repo, issue, !runsAlone(issue) || neighbours, warnings, jobOptions);
 	if (!claimed) throw new Error(`#${number} already has a job`);
 	await setStatus(issue, "In Progress");
 	const job = await claimed.job;
@@ -246,8 +246,8 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 		github.setStatus(repo, issue.url, s).catch((e) => warnings.push(`#${issue.number}: board status not set to ${s} (${e.message})`));
 	const started = await Promise.all(
 		picks.map(async (issue) => {
-			// A parallel-safe job may get a neighbour later, so it is told about the shared database from the start.
-			const claimed = await claimIssue(crew, store, github, repo, issue, parallelSafe(issue) && max > 1, warnings, jobOptions);
+			// A job that shares slots may get a neighbour later, so it is told about the shared database from the start.
+			const claimed = await claimIssue(crew, store, github, repo, issue, !runsAlone(issue) && max > 1, warnings, jobOptions);
 			if (!claimed) {
 				warnings.push(`#${issue.number} got a job from another start`);
 				return undefined;

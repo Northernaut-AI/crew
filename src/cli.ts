@@ -238,8 +238,9 @@ async function main(argv: string[]) {
 			if (!(Number.isInteger(max) && max >= 1 && max <= 4)) throw new Error("--max must be 1-4");
 			const dryRun = rest.includes("--dry-run");
 			const issueNumber = boardIssueArg(rest);
-			const { noIssues } = resolveRunOptions(readSettings(home), {});
-			const jobOptions = noIssues ? { noIssues } : {};
+			const jobOptions = resolveRunOptions(readSettings(home), {}, process.env.CREW_PI_NO_EXTENSIONS === "1");
+			if (!dryRun && jobOptions.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
+			if (!dryRun && jobOptions.skipPushApproval) console.log("Push approval is skipped: an approving review opens the PR with no person.");
 			if (issueNumber !== undefined) {
 				const { job, warnings } = await startIssue(await getCrew(), store, new GhBoard(), repo, issueNumber, jobOptions);
 				console.log(summary(job));
