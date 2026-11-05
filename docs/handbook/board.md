@@ -1,6 +1,6 @@
 # GitHub board
 
-`crew board` reads the open issues of a repo and starts a normal crew job for each issue that is ready. Each job still stops for plan approval and for push approval.
+`crew board` reads the open issues of a repo and starts a normal crew job for each issue that is ready. Each job stops for plan approval and for push approval, unless your settings skip them (see [Configuration](configuration.md)).
 
 ```
 crew board --repo /path/to/repo --dry-run     # what would start now
@@ -62,28 +62,29 @@ Crew reads the GitHub "blocked by" links, across all pages.
 | Label | Effect |
 | --- | --- |
 | `priority:high` | Goes to the front of the queue. |
-| `parallel-safe` | Can run beside other parallel-safe jobs. |
-| `risk:tier2` | Always runs alone, also with `parallel-safe`. |
+| `risk:tier2` | Always runs alone. |
+
+The `parallel-safe` label has no effect. Every issue without `risk:tier2` can run beside others, up to `--max`.
 
 ## Slots
 
 A job holds a slot until its PR is open or it is cancelled.
 
 ```
-  Is any active job not parallel-safe?  --yes-->  start nothing
+  Is any active job risk:tier2?  --yes-->  start nothing
         | no
         v
   for each ready issue, in order:
         no free slot                   --> stop
-        issue is parallel-safe         --> start it, next issue
-        issue is not parallel-safe:
+        issue is not risk:tier2        --> start it, next issue
+        issue is risk:tier2:
             nothing active and no pick --> start it alone, stop
             otherwise                  --> stop (later issues do not jump ahead)
 ```
 
 `--max` is from 1 to 4. The default is 2.
 
-A serial issue at the front of the queue waits. It does not let later issues pass.
+A Tier 2 issue at the front of the queue waits. It does not let later issues pass.
 
 ## Worktrees
 
@@ -122,7 +123,7 @@ The PR body says `Closes #<issue>`.
 
 ## Limit: one shared database
 
-All worktrees share one local database. A parallel-safe job gets this instruction from the start, when `--max` is above 1: do not run `bun run db:reset` or the full DB suite, and run only the tests that the change touches. Serial issues never overlap. Every migration should be Tier 2, and therefore serial.
+All worktrees share one local database. A job that can share slots gets this instruction from the start, when `--max` is above 1: do not run `bun run db:reset` or the full DB suite, and run only the tests that the change touches. Tier 2 issues never overlap. Every migration should be Tier 2, and therefore serial.
 
 ## In the panel
 

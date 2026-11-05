@@ -277,7 +277,7 @@ The repo name at the top, with the GitHub mark, is the title of the page. Tap it
 
 Tap an issue to read it. Tap a PR to see each check, with a link to its log.
 
-**Start job** starts a normal job in its own worktree, and assigns the issue to you. It still stops for plan approval and push approval. The sheet warns you if the issue is not `parallel-safe`, if other jobs are active in the folder, or if someone else has the issue, but you can go on. If you reject the job, crew removes the assignment, but only if crew made it.
+**Start job** starts a normal job in its own worktree, and assigns the issue to you. It stops for plan approval and push approval unless your settings skip them. The sheet warns you if the issue is `risk:tier2`, if other jobs are active in the folder, or if someone else has the issue, but you can go on. If you reject the job, crew removes the assignment, but only if crew made it.
 
 **Fix checks** shows on a PR that has a failing check and does not come from a fork. It starts a job on the PR's own branch, with the failing checks and the end of their log as the task. The job stops for plan approval and push approval unless your settings skip them, as **Start job** does. When you approve the push, crew adds its commits to the PR, and GitHub runs the checks again. The card shows **Fixing** while that job is open. If the checks fail again, tap **Fix checks** again. See [`crew fix-pr`](cli.md#crew-fix-pr).
 
