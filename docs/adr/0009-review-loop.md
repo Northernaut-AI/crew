@@ -17,7 +17,7 @@ These are changes to the approval rules, so CONTRIBUTING asks for an ADR.
 - **Tests:** crew runs a local job's test command before the first worker step and on each new commit before a review. A failure that this job caused goes back to the worker, at most 2 times. A suite that already failed cannot block.
 - **Round limit:** `maxReviewRounds` counts finished reviews. After the limit, each approve buys one worker step and one review.
 - **What can block:** only a `[must]` item. Crew enforces this: REQUEST CHANGES with no `[must]` item counts as APPROVE, and a note says so. The prompt limits a `[must]` item to a defect this diff causes, a test it breaks, a required plan step not done, or a security problem in it. After the first review, only an open `[must]` item or a problem that the new changes caused can block.
-- **Issue filing:** a local job files at each stop once a worker step ran, unless `--no-issues`. A CI job is unchanged: after its push, only with `--file-issues`. Within a job, one finding per title or per file and line.
+- **Issue filing:** a local job files at each stop once a worker step ran, unless `--no-issues`. Update (#81): not when a person rejects it, and a board or fix job files only after its push, because other people wrote its issue or CI log; `crew issues <job> --file` still files on request. A CI job is unchanged: after its push, only with `--file-issues`. Within a job, one finding per title or per file and line.
 
 ## Options considered
 - Give local jobs the CI allowed-command list, so the worker can commit and test: it opens the gate for commands that a model chooses. Crew's own commit and test run needs no gate change. Rejected.
