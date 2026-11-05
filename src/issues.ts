@@ -68,8 +68,12 @@ const places = (where: string) => where.split(",").flatMap((w) => {
 	return m ? [{ file: m[1], from: Number(m[2]), to: Number(m[3] ?? m[2]) }] : [];
 });
 
-// ponytail: two different bugs on one line count as one, and the first report wins. Within one job only: across jobs, findIssue compares titles.
-const samePlace = (a: string, b: string) => places(a).some((p) => places(b).some((q) => p.file === q.file && p.from <= q.to && q.from <= p.to));
+/** Longest range that still names one place: a worker could report `a.ts:1-999999` and so hide every later finding in that file (#81). */
+const MAX_PLACE_LINES = 20;
+
+// shortcut: two different bugs on one line count as one, and the first report wins. Within one job only: across jobs, findIssue compares titles.
+const samePlace = (a: string, b: string) =>
+	places(a).some((p) => places(b).some((q) => p.file === q.file && (p.from === q.from || (p.to - p.from <= MAX_PLACE_LINES && q.to - q.from <= MAX_PLACE_LINES && p.from <= q.to && q.from <= p.to))));
 
 /** Saves what a step reported, one finding per title or per file and line across the job. Reviewers word one problem many ways. */
 export function addFindings(job: Job, text: string): void {

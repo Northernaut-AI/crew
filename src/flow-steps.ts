@@ -33,11 +33,15 @@ export const isRunning = (job: Job) => RUNNING.includes(job.status);
 
 /**
  * A local job files at every stop once a person or the settings passed its plan: a job that never finishes still leaves its findings.
- * A CI job's text comes from an outside report, so it files only after its push, and only with `ci.fileIssues`.
+ * Never when a person rejected it (#81): what they threw away is not filed under their login.
+ * A CI job's text comes from an outside report, so it files only after its push, and only with `ci.fileIssues`. So does a board or
+ * fix job (other people wrote its issue or its CI log); `crew issues <job> --file` still files on request.
  */
 export function filesOnStop(job: Job): boolean {
 	if (job.ci) return job.status === "done" && !!job.ci.fileIssues;
-	return !job.noIssues && !isRunning(job) && job.steps.some((s) => s.role === "worker");
+	if (job.noIssues || job.status === "cancelled" || isRunning(job)) return false;
+	if (job.issue !== undefined || job.pushTo) return job.status === "done";
+	return job.steps.some((s) => s.role === "worker");
 }
 
 /**

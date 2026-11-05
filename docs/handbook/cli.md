@@ -61,7 +61,7 @@ Starts a job. The command returns when the plan is ready.
 | `--repo <path>` | current folder | The repository to work in. |
 | `--cost-cap <usd>` | `.crew.json`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
 | `--no-issues` | settings, else off | The push files no issues. `crew issues <job> --file` still can. |
-| `--file-issues` | settings, else on | The job files what the steps reported when it stops. Beats a global off. |
+| `--file-issues` | settings, else on | The job files what the steps reported when it stops, except when you reject it. Beats a global off. |
 | `--auto-approve` | settings, else off | Both skips: no person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |
 | `--no-auto-approve` | | Beats a global on, for this job. |
 | `--skip-plan-approval` | settings, else off | No person approves the plan. Beats `--auto-approve`. Refused with no permission gate. |

@@ -230,7 +230,7 @@ The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay 
 A step that finds a bug or idea outside its task does not fix it and does not run `gh issue create`: the permission
 gate blocks that in crew steps. It writes a `crew-issues` block in its output, and crew's own process files it.
 
-- **When:** for a local job, at each stop once a worker step ran, or when you ask: `crew issues <job> --file`, or **File issues (N)** on the job page, at
+- **When:** for a local job, at each stop once a worker step ran, except when you reject it; a board or fix job files only after its push, or when you ask: `crew issues <job> --file`, or **File issues (N)** on the job page, at
   any status but a running one. So a rejected or failed job can still file what it found. `--no-issues` leaves only
   the request. A CI job files after the push only with `--file-issues`. A hand-off job has no token, so it files only
   on request; in the hosted hand-off flow nobody asks, so its findings are never filed.
