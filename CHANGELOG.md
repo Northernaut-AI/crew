@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Fixed
+- The panel Board's In progress card for a started issue now says "Assigned to you" when GitHub has the issue assigned to your login. Before, the issue card left the columns when the job started and nothing on the board showed the assignment.
 - A failed or needs-you job in the panel now says what happened and what to do: a model provider error, the commands the permission gate blocked, and failing tests (with whether they already failed before the job). The job page also shows the issue and whether crew assigned it to you.
 - Board jobs (`crew board`, Auto-pick, Start job) and fix jobs (`crew fix-pr`, Fix checks) always stop for plan approval and push approval again, whatever the skip settings say. Other people write issues, and a fix job pushes to someone else's branch with commits shaped by CI logs (#90).
 - `crew fix-pr` refuses a PR whose head is the default branch, `main` or `master`, so a fix job never pushes there (#90).

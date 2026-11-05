@@ -491,6 +491,17 @@ describe("panel board columns", () => {
 		assert.equal(done.todo.length, 0);
 	});
 
+	test("an in-progress job says whether its issue is assigned to me, from GitHub's assignees", () => {
+		const issues = [{ ...i(1), assignees: ["Me"] }, { ...i(2), assignees: ["bob"] }, i(3)];
+		const c = boardColumns([j({ id: "a", issue: 1 }), j({ id: "b", issue: 2 }), j({ id: "c", issue: 3 }), j({ id: "d" })], issues, [], "me");
+		assert.deepEqual(c.progress.map((x: { assignedToMe: boolean }) => x.assignedToMe), [true, false, false, false]);
+		assert.equal(boardColumns([j({ issue: 1 })], issues, [], "").progress[0].assignedToMe, false);
+	});
+
+	test("the in-progress card shows the assigned chip", () => {
+		assert.match(ui("board.js"), /j\.assignedToMe \?[^\n]*Assigned to you/);
+	});
+
 	test("the CI chip says it in words", () => {
 		assert.deepEqual(ciChip({ state: "passing", checks: [] }), { text: "Checks pass", tone: "good" });
 		assert.deepEqual(ciChip({ state: "failing", checks: [{ state: "failed" }, { state: "passed" }] }), { text: "1 failing", tone: "bad" });
