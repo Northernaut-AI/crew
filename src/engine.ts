@@ -96,6 +96,10 @@ export class PiEngine implements Engine {
 					reject(e);
 				}
 			});
+			// Pi may exit before it reads its prompt. The close handler reports that exit code, so the broken pipe is not a second error.
+			child.stdin.on("error", (e: NodeJS.ErrnoException) => {
+				if (e.code !== "EPIPE") reject(e);
+			});
 			child.stdin.end(req.prompt);
 		});
 	}
