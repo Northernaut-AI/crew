@@ -3,7 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CHAPTERS, headingId, markdownToHtml } from "../src/panel/ui/render.js";
+import { agentMarkdown, headingId, markdownToHtml, taskParts } from "../src/panel/ui/markdown.js";
+import { CHAPTERS } from "../src/panel/ui/render.js";
 
 /** The handbook against the code, so a new command, flag, variable, route or export cannot go undocumented. */
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -144,5 +145,51 @@ describe("handbook renderer", () => {
 			const html = markdownToHtml(chapter(s), s).replace(/<pre>[\s\S]*?<\/pre>|<code>[\s\S]*?<\/code>/g, "");
 			assert.doesNotMatch(html, /\*\*|^#{1,4} |\]\(/m, s);
 		}
+	});
+});
+
+describe("text from agents and issues", () => {
+	test("is escaped, in every place Markdown can put text", () => {
+		const html = agentMarkdown("# <img src=x onerror=a>\n\n<script>x</script> **<b>** *<i>* `<u>`\n\n- <s>\n  - <q>\n\n| <a> |\n| --- |\n| <e> |\n\n> <f>\n\n```\n<g>\n```\n\n[<h>](https://x.dev)");
+		assert.doesNotMatch(html.replaceAll(/<\/?(h4|p|strong|em|code|ul|li|div|table|thead|tbody|tr|th|td|blockquote|pre)( [^>]*)?>|<a href="https:\/\/x\.dev" target="_blank" rel="noopener noreferrer">|<\/a>|<div class="table">/g, ""), /<[a-z/]/i);
+	});
+	test("a link works only if it is https: it cannot run code, nor point into the panel", () => {
+		assert.match(agentMarkdown("[a](https://x.dev/p)"), /<a href="https:\/\/x\.dev\/p" target="_blank" rel="noopener noreferrer">a<\/a>/);
+		for (const href of ["javascript:alert(1)", "http://x.dev", "settings.md", "#jobs", "data:text/html,x", "//x.dev"]) assert.doesNotMatch(agentMarkdown(`[a](${href})`), /<a /, href);
+		assert.match(agentMarkdown('[a](https://x.dev/"onclick="b)'), /&quot;onclick=&quot;/);
+	});
+	test("a heading has no id, so it cannot take the place of a part of the page, and sits below the page's own levels", () => {
+		assert.equal(agentMarkdown("# sheet-root"), "<h4>sheet-root</h4>");
+		assert.equal(agentMarkdown("###### x"), "<h6>x</h6>");
+		assert.match(markdownToHtml("# sheet-root"), /<h1 id="sheet-root">/, "a chapter keeps its anchors");
+	});
+	test("line breaks stay here, and a chapter still joins its lines", () => {
+		assert.equal(agentMarkdown("VERDICT: APPROVE\nAll good"), "<p>VERDICT: APPROVE\nAll good</p>");
+		assert.equal(markdownToHtml("a\nb"), "<p>a b</p>");
+	});
+	test("italics, rules and a nested list, with the numbers of the outer list kept", () => {
+		assert.equal(agentMarkdown("*a* **b** 2 * 3 * 4"), "<p><em>a</em> <strong>b</strong> 2 * 3 * 4</p>");
+		assert.equal(agentMarkdown("a\n---\nb"), "<p>a</p>\n<hr>\n<p>b</p>");
+		assert.equal(agentMarkdown("1. a\n   - b\n2. c"), '<ol start="1"><li>a<ul><li>b</li></ul></li><li>c</li></ol>');
+	});
+	test("an unclosed bracket in a long text does not slow the page", () => {
+		const started = Date.now();
+		agentMarkdown("[a ".repeat(50_000));
+		assert.ok(Date.now() - started < 1000);
+	});
+	test("nothing to show is empty, not a crash", () => {
+		assert.equal(agentMarkdown(undefined), "");
+	});
+});
+
+describe("a job's task", () => {
+	test("the first line names it, with no Markdown marks; the rest is its body", () => {
+		assert.deepEqual(taskParts("#1 Forms wipe `input`\n\n## Why\ntext\n"), { title: "#1 Forms wipe input", body: "## Why\ntext" });
+		assert.deepEqual(taskParts("# **Title**"), { title: "Title", body: "" });
+		assert.deepEqual(taskParts("one line"), { title: "one line", body: "" });
+		assert.deepEqual(taskParts(undefined), { title: "", body: "" });
+	});
+	test("no page prints the raw task", () => {
+		for (const f of ["board.js", "screens.js"]) assert.doesNotMatch(readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8"), /esc\(j\.task/, f);
 	});
 });

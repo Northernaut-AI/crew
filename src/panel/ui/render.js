@@ -195,6 +195,29 @@ export function groupByFolder(jobs) {
 /** Folders to offer: those chosen on this device, then those of past jobs. */
 export const recentFolders = (device, past) => [...new Set([...device, ...past])];
 
+/** A path as you would say it: `~/p/app`. A path outside the root stays whole. */
+export const tildePath = (path, root) => (path === root ? "~" : path.startsWith(root) && /[\\/]/.test(path[root.length]) ? `~${path.slice(root.length)}` : path);
+
+/** One link per level from the root down to `path`. Each keeps the slashes the server sent. */
+export function folderCrumbs(path, root) {
+	const crumbs = [{ name: "~", path: root }];
+	let end = root.length;
+	for (const name of path.slice(root.length).split(/[\\/]/).filter(Boolean)) {
+		end = path.indexOf(name, end) + name.length;
+		crumbs.push({ name, path: path.slice(0, end) });
+	}
+	return crumbs;
+}
+
+/** The box in the picker takes a path as well as a filter. Returns the absolute path, or null for a filter. */
+export function typedPath(text, root) {
+	if (/^~([\\/]|$)/.test(text)) return root + text.slice(1);
+	return /^([\\/]|[A-Za-z]:[\\/])/.test(text) ? text : null;
+}
+
+/** Case does not matter. `of` picks the text to search in. */
+export const matchFolders = (items, text, of = (x) => x) => items.filter((x) => of(x).toLowerCase().includes(text.toLowerCase()));
+
 /** The issue a job works on: a board job has its number, a CI job its `owner/repo#N`. */
 export const jobIssue = (job) => job.issue ?? (/#(\d+)$/.exec(job.ci?.issue ?? "") ? Number(/#(\d+)$/.exec(job.ci.issue)[1]) : undefined);
 
@@ -277,76 +300,6 @@ export const CHAPTERS = [
 	{ slug: "code-reference", title: "Code reference" },
 	{ slug: "glossary", title: "Glossary" },
 ];
-
-/** A heading's anchor: the one GitHub makes, so a chapter's links work in both places. */
-export const headingId = (text) => text.toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s/g, "-");
-
-function docLink(label, href, chapter) {
-	if (/^https?:\/\//.test(href)) return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-	const m = /^(?:([A-Za-z0-9-]+)\.md)?(?:#([\w-]+))?$/.exec(href);
-	// Another file of the repo (the panel does not serve it), or anything else: the words alone.
-	if (!m || !(m[1] || m[2])) return label;
-	return `<a href="#${esc([m[1] ?? chapter, ...(m[2] ? [m[2]] : [])].join("/"))}">${label}</a>`;
-}
-
-function inlineMarkdown(text, chapter) {
-	return text.split(/(`[^`]+`|\*\*.+?\*\*|\[[^\]]+\]\([^)\s]+\))/).map((part, i) => {
-		if (i % 2 === 0) return esc(part);
-		if (part[0] === "`") return `<code>${esc(part.slice(1, -1))}</code>`;
-		if (part[0] === "*") return `<strong>${inlineMarkdown(part.slice(2, -2), chapter)}</strong>`;
-		const [, label, href] = /^\[(.+)\]\((.+)\)$/.exec(part);
-		return docLink(inlineMarkdown(label, chapter), href, chapter);
-	}).join("");
-}
-
-/**
- * A handbook chapter as safe HTML. Only the Markdown the handbook uses: headings, code fences, tables, flat lists,
- * quotes, paragraphs, and inline code, bold and links. All text is escaped, and only web and chapter links become links.
- */
-export function markdownToHtml(md, chapter = CHAPTERS[0].slug) {
-	const lines = md.split(/\r?\n/);
-	const inline = (t) => inlineMarkdown(t, chapter);
-	const cells = (row) => row.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replaceAll("\\|", "|"));
-	const take = (test) => {
-		const out = [];
-		while (i < lines.length && test(lines[i])) out.push(lines[i++]);
-		return out;
-	};
-	const html = [];
-	let i = 0;
-	while (i < lines.length) {
-		const line = lines[i];
-		const heading = /^(#{1,4}) (.+)$/.exec(line);
-		const list = /^(?:[-*]|(\d+)\.) /.exec(line);
-		if (!line.trim()) i++;
-		else if (line.startsWith("```")) {
-			i++;
-			const code = take((l) => !l.startsWith("```"));
-			i++;
-			html.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
-		} else if (heading) {
-			const n = heading[1].length;
-			html.push(`<h${n} id="${esc(headingId(heading[2].replace(/[`*]/g, "")))}">${inline(heading[2])}</h${n}>`);
-			i++;
-		} else if (line.startsWith("|")) {
-			const [head, , ...body] = take((l) => l.startsWith("|"));
-			const row = (r, tag) => `<tr>${cells(r).map((c) => `<${tag}>${inline(c)}</${tag}>`).join("")}</tr>`;
-			html.push(`<div class="table"><table><thead>${row(head, "th")}</thead><tbody>${body.map((r) => row(r, "td")).join("")}</tbody></table></div>`);
-		} else if (line.startsWith("> ")) {
-			html.push(`<blockquote><p>${inline(take((l) => l.startsWith("> ")).map((l) => l.slice(2)).join(" "))}</p></blockquote>`);
-		} else if (list) {
-			const item = list[1] ? /^\d+\. / : /^[-*] /;
-			const items = take((l) => item.test(l)).map((l) => `<li>${inline(l.replace(item, ""))}</li>`).join("");
-			// A code block between steps ends the list, so the next part keeps its number.
-			html.push(list[1] ? `<ol start="${esc(list[1])}">${items}</ol>` : `<ul>${items}</ul>`);
-		} else {
-			// This line first: a line that looks like the start of a block, but is not one, must still move on.
-			const first = lines[i++];
-			html.push(`<p>${inline([first, ...take((l) => l.trim() && !/^(#{1,4} |```|> |\||[-*] |\d+\. )/.test(l))].join(" "))}</p>`);
-		}
-	}
-	return html.join("\n");
-}
 
 /** Run output as safe HTML with http(s) links tappable. */
 export function linkify(text) {

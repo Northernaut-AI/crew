@@ -1,4 +1,5 @@
-import { CHAPTERS, esc, markdownToHtml } from "/render.js";
+import { CHAPTERS, esc } from "/render.js";
+import { markdownToHtml } from "/markdown.js";
 
 const doc = document.querySelector("#doc");
 const picker = document.querySelector("#chapter");

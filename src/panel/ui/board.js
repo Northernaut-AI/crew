@@ -1,30 +1,37 @@
-import { boardColumns, ciChip, esc, httpsUrl, jobIssue, routeFor, statusChip } from "/render.js";
+import { boardColumns, ciChip, esc, folderName, httpsUrl, jobIssue, routeFor, statusChip } from "/render.js";
+import { agentMarkdown, taskParts } from "/markdown.js";
 import { api, chip, sheet, state, stuckChip } from "/core.js";
 
 const safeLink = (u, text) => (httpsUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
 
+const GITHUB_MARK = `<svg class="repo-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>`;
+const FOLDER_MARK = `<svg class="repo-mark line" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`;
+
+/** Titles read as text, not as a wall of links. The title opens the full text in a sheet, so a long one can be cut here. */
+const cardTitle = (attr, n, title) => `<button class="link bcard-title" ${attr}="${n}"><span class="bcard-num">#${n}</span> ${esc(title)}</button>`;
+
 function issueCard(i) {
 	const blocked = i.blockers.length ? `Blocked by ${i.blockers.map((n) => `#${n}`).join(", ")}` : "";
-	return `<div class="card plain"><button class="link" data-issue="${i.number}"><b>#${i.number} ${esc(i.title)}</b></button>
-		${i.labels.length ? `<div class="row">${i.labels.map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</div>` : ""}
+	const start = i.job || blocked ? "" : `<button class="btn small" data-start-issue="${i.number}">Start job</button>`;
+	return `<article class="card plain bcard">${cardTitle("data-issue", i.number, i.title)}
 		${i.assignees.length ? `<div class="meta">Assigned to ${esc(i.assignees.join(", "))}</div>` : ""}
 		${blocked ? `<div class="meta bad-text">${esc(blocked)}</div>` : ""}
 		${i.job ? `<div class="meta">Job <a class="mono" href="${esc(routeFor({ tab: "jobs", jobId: i.job.id }))}">${esc(i.job.id)}</a> is done, with no open PR.</div>` : ""}
-		${i.job || blocked ? "" : `<div class="row"><button class="btn primary" data-start-issue="${i.number}">Start job</button></div>`}</div>`;
+		${i.labels.length || start ? `<div class="bcard-foot"><div class="row">${i.labels.map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</div>${start}</div>` : ""}</article>`;
 }
 
-const boardJobCard = (j) => `<a class="card tone-${statusChip(j.status).tone}" href="${esc(routeFor({ tab: "jobs", jobId: j.id }))}">
+const boardJobCard = (j) => `<a class="card bcard tone-${statusChip(j.status).tone}" href="${esc(routeFor({ tab: "jobs", jobId: j.id }))}">
 	<div class="row">${chip(j.status)}${stuckChip(j)}</div>
-	<div class="title">${esc(j.task)}</div>
+	<div class="title">${esc(taskParts(j.task).title)}</div>
 	<div class="meta">${jobIssue(j) ? `#${jobIssue(j)} · ` : ""}<span class="num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span> · round ${j.round}</div></a>`;
 
 function prCard(p) {
 	const c = ciChip(p.ci);
-	return `<div class="card plain"><button class="link" data-pr="${p.number}"><b>#${p.number} ${esc(p.title)}</b></button>
+	return `<article class="card plain bcard tone-${esc(c.tone)}">${cardTitle("data-pr", p.number, p.title)}
 		<div class="row"><span class="chip ${c.tone}">${esc(c.text)}</span>${p.draft ? `<span class="chip attention">Draft</span>` : ""}${p.fork ? `<span class="chip attention">Fork</span>` : ""}${p.job ? `<a class="chip active" href="${esc(routeFor({ tab: "jobs", jobId: p.job.id }))}">Crew</a>` : ""}${p.review === "APPROVED" ? `<span class="chip good">Approved</span>` : p.review === "CHANGES_REQUESTED" ? `<span class="chip bad">Changes asked</span>` : ""}</div>
 		<div class="meta">${esc(p.author)} · ${esc(p.head)} into ${esc(p.base)}</div>
 		${p.blockers.length ? `<div class="meta">${esc(p.blockers.join("; "))}</div>` : ""}
-		<div class="row">${p.draft ? `<button class="btn" data-pr-ready="${p.number}">Mark ready</button>` : ""}<button class="btn primary" data-accept="${p.number}" ${p.blockers.length ? "disabled" : ""}>Accept</button></div></div>`;
+		<div class="bcard-do">${p.draft ? `<button class="btn small" data-pr-ready="${p.number}">Mark ready</button>` : ""}<button class="btn small ${p.blockers.length ? "" : "primary"}" data-accept="${p.number}" ${p.blockers.length ? "disabled" : ""}>Accept</button></div></article>`;
 }
 
 const CHECK_TONE = { passed: "good", failed: "bad", running: "active" };
@@ -49,11 +56,15 @@ function acceptSheet(p, methods) {
 		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn danger" data-do-merge="${p.number}" data-sha="${esc(p.sha)}">Merge</button></div>`);
 }
 
-const boardColumn = (title, cards, empty) => `<section class="board-col" aria-label="${esc(title)}"><h2 class="group-title">${esc(title)} <span class="count">${cards.length}</span></h2>${cards.join("") || `<p class="muted">${esc(empty)}</p>`}</section>`;
+/** The head stays put and only the body scrolls. `data-scroll` keeps your place through a refresh; the id keeps the keyboard focus. */
+const boardColumn = (key, title, cards, empty) => `<section class="board-col" aria-labelledby="col-${key}-title">
+	<h2 id="col-${key}-title" class="board-col-head">${esc(title)} <span class="count">${cards.length}</span></h2>
+	<div id="col-${key}" class="board-col-body" data-scroll="col-${key}" tabindex="0" aria-labelledby="col-${key}-title">${cards.join("") || `<p class="muted board-col-empty">${esc(empty)}</p>`}</div>
+</section>`;
 
 function issueSheet(i) {
 	sheet(`<h2 id="sheet-title">#${i.number} ${esc(i.title)}</h2>
-		<pre class="issue-body">${esc(i.body || "(no text)")}</pre>
+		${i.body ? `<div class="doc md">${agentMarkdown(i.body)}</div>` : `<p class="muted">No text.</p>`}
 		<div class="row"><button class="btn" data-close>Close</button>${httpsUrl(i.url) ? safeLink(i.url, "Open on GitHub") : ""}</div>`);
 }
 
@@ -71,37 +82,57 @@ function startIssueSheet(i) {
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
 }
 
+/** Asks the server each time it opens: the board lock and the worktrees do not belong to one folder. */
+async function autoPickSheet() {
+	const [b, runs] = await Promise.all([api("/api/board"), api("/api/runs")]);
+	const last = runs.find((r) => r.action === "board");
+	const lastLog = last ? (await api(`/api/runs/${last.id}`)).log || "(no output)" : null;
+	const repo = state.boardRepo ?? "";
+	sheet(`<h2 id="sheet-title">Auto-pick and worktrees</h2>
+		<p class="muted">${b.lock.locked ? "A board pass is running." : "Board is free."} Starts the issues that are ready, up to the number below. Dry run shows what would start.</p>
+		${repo ? "" : `<p class="bad-text">Choose a folder first.</p>`}
+		<div class="row row-end"><div><label for="b-max">Jobs at once</label><select id="b-max" class="field">${[1, 2, 3, 4].map((n) => `<option ${n === (state.boardMax ?? 2) ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+		<button class="btn grow" data-board="dry" ${repo ? "" : "disabled"}>Dry run</button><button class="btn primary grow" data-board="start" ${repo ? "" : "disabled"}>Start</button></div>
+		${last ? `<h3>Last board output</h3><pre>${esc(lastLog)}</pre>` : ""}
+		<h3>Worktrees</h3>
+		${b.worktrees.length ? b.worktrees.map((w) => `<div class="card plain">${esc(w.name)}<div class="meta">${w.jobId ? esc(w.jobId) : "no job"}</div></div>`).join("") : `<p class="muted">None.</p>`}
+		<div class="row"><button class="btn" data-close>Close</button></div>`);
+}
+
 async function boardScreen() {
 	const repo = state.boardRepo ?? "";
 	const fresh = state.boardFresh;
 	state.boardFresh = false;
-	const [b, runs] = await Promise.all([api(`/api/board${repo ? `?${new URLSearchParams({ repo, ...(fresh && { fresh: "1" }) })}` : ""}`), api("/api/runs")]);
-	const last = runs.find((r) => r.action === "board");
-	const lastLog = last ? (await api(`/api/runs/${last.id}`)).log || "(no output)" : null;
+	const b = await api(`/api/board${repo ? `?${new URLSearchParams({ repo, ...(fresh && { fresh: "1" }) })}` : ""}`);
 	const gh = b.github;
 	state.boardData = gh && !gh.error ? gh : null;
 	const cols = state.boardData ? boardColumns(b.jobs, gh.issues, gh.prs) : null;
 	state.boardActive = cols?.progress.length ?? 0;
-	const main = !repo ? `<p class="empty">Choose a folder to see its issues and pull requests.</p>`
-		: gh?.error ? `<div class="empty"><p class="bad-text" role="alert">${esc(gh.error)}</p><p class="muted">If gh is not logged in, run <code>gh auth login</code> on this machine.</p></div>`
-		: `<p class="meta">${safeLink(gh.url, gh.slug)}</p><div class="kanban">
-			${boardColumn("To do", cols.todo.map(issueCard), "No open issues to start.")}
-			${boardColumn("In progress", cols.progress.map(boardJobCard), "No job is running here.")}
-			${boardColumn("Pull requests", cols.prs.map(prCard), "No open pull requests.")}</div>`;
-	return `<div class="stack">
-		<div><label for="b-repo">Folder</label>
-		<div class="row"><input id="b-repo" class="field grow" list="repos" value="${esc(repo)}" autocapitalize="off" autocorrect="off" placeholder="/absolute/path"><button class="btn" data-pick-folder="board">Choose folder</button><button class="btn" data-board-refresh>Refresh</button></div>
-		<datalist id="repos">${state.config.repos.map((r) => `<option value="${esc(r)}">`).join("")}</datalist></div>
-		<div data-results>${main}</div>
-		<details class="entry" data-step="board:auto" ${state.openSteps["board:auto"] ? "open" : ""}><summary><h3>Auto-pick and worktrees</h3></summary>
-			<div class="row row-end"><div><label for="b-max">Jobs at once</label><select id="b-max" class="field">${[1, 2, 3, 4].map((n) => `<option ${n === (state.boardMax ?? 2) ? "selected" : ""}>${n}</option>`).join("")}</select></div>
-			<button class="btn grow" data-board="dry">Dry run</button><button class="btn primary grow" data-board="start">Start</button></div>
-			<div class="stack" data-results><p class="muted">${b.lock.locked ? "A board pass is running." : "Board is free."} Starts the issues that are ready, up to the number above. Dry run shows what would start.</p>
-			${last ? `<h3>Last board output</h3><pre>${esc(lastLog)}</pre>` : ""}
-			<h3>Worktrees</h3>
-			${b.worktrees.length ? b.worktrees.map((w) => `<div class="card plain">${esc(w.name)}<div class="meta">${w.jobId ? esc(w.jobId) : "no job"}</div></div>`).join("") : `<p class="muted">None.</p>`}</div>
-		</details>
+	if (!repo) {
+		return `<div class="board"><div class="empty"><p>Choose a folder to see its issues and pull requests.</p><button class="btn primary" data-pick-folder="board">Choose folder</button></div></div>`;
+	}
+	const main = gh?.error ? `<div class="empty"><p class="bad-text" role="alert">${esc(gh.error)}</p><p class="muted">If gh is not logged in, run <code>gh auth login</code> on this machine.</p></div>`
+		: `<div class="kanban" data-scroll="kanban">
+			${boardColumn("todo", "To do", cols.todo.map(issueCard), "No open issues to start.")}
+			${boardColumn("progress", "In progress", cols.progress.map(boardJobCard), "No job is running here.")}
+			${boardColumn("prs", "Pull requests", cols.prs.map(prCard), "No open pull requests.")}</div>`;
+	const onGithub = state.boardData !== null;
+	const cut = onGithub ? gh.slug.lastIndexOf("/") : -1;
+	const label = onGithub ? gh.slug : folderName(repo);
+	return `<div class="board">
+		<div class="board-head">
+			<button class="repo-switch" data-pick-folder="board" aria-label="Change folder. Now ${esc(label)}" title="${esc(repo)}">
+				${onGithub ? GITHUB_MARK : FOLDER_MARK}
+				${onGithub ? `<span class="repo-owner">${esc(gh.slug.slice(0, cut))} /</span>` : ""}
+				<span class="repo-name">${esc(onGithub ? gh.slug.slice(cut + 1) : label)}</span>
+				<svg class="repo-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>
+			</button>
+			${onGithub && httpsUrl(gh.url) ? `<a class="btn small icon" href="${esc(gh.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(gh.slug)} on GitHub" title="Open on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 17 7M9 7h8v8"/></svg></a>` : ""}
+			<button class="btn small" data-board-auto title="Start the issues that are ready, up to a number you choose">Auto-pick</button>
+			<button class="btn small" data-board-refresh>Refresh</button>
+		</div>
+		${main}
 	</div>`;
 }
 
-export { acceptSheet, boardScreen, issueSheet, prSheet, startIssueSheet };
+export { acceptSheet, autoPickSheet, boardScreen, issueSheet, prSheet, startIssueSheet };

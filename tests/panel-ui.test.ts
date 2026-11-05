@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, filterLog, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, jobFolder, jobIssue, linkify, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-const uiCode = () => ["app.js", "board.js", "core.js", "screens.js", "settings.js", "models.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -218,7 +219,8 @@ describe("panel UI files", () => {
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
 		const css = ui("app.css");
 		assert.match(css, /env\(safe-area-inset-bottom\)/);
-		assert.match(css, /prefers-color-scheme: dark/);
+		assert.match(css, /--bg: light-dark\(/);
+		assert.match(css, /:root\[data-theme="dark"\] \{ color-scheme: dark; \}/);
 		assert.match(css, /--tap: 44px/);
 		const fixed = [...css.matchAll(/(?<=[\s;{])(?:min-)?width:\s*(\d+)px/g)].map((m) => Number(m[1]));
 		assert.ok(fixed.every((w) => w <= 320), `fixed widths: ${fixed}`);
@@ -307,7 +309,7 @@ describe("panel UI files", () => {
 		assert.match(js, /html === painted/);
 		assert.match(js, /\[data-results\]/);
 		assert.match(js, /\$\("#f-q"\)\.value = "";/, "Clear filters also clears a box that keeps the focus");
-		for (const id of ["b-repo", "b-max", "i-job"]) assert.match(js, new RegExp(`"${id}"`), `${id} survives a refresh`);
+		for (const id of ["b-max", "i-job"]) assert.match(js, new RegExp(`"${id}"`), `${id} survives a refresh`);
 	});
 
 	test("the whole page is not a live region; short messages are", () => {
@@ -327,7 +329,7 @@ describe("panel UI files", () => {
 	test("jobs are real links, nav icons are SVG, and the wide layout drops the phone tab bar", () => {
 		assert.match(uiCode(), /<a class="card[^"]*" href="\$\{esc\(routeFor/);
 		const html = ui("index.html");
-		assert.equal((html.match(/<svg/g) ?? []).length, 6);
+		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, 6);
 		assert.doesNotMatch(html, /[▤◫≡⚙]/);
 		const css = ui("app.css");
 		assert.match(css, /@media \(min-width: 960px\)[^]*--rail/);
@@ -398,6 +400,28 @@ describe("panel folders", () => {
 		assert.equal(groups.length, 2);
 	});
 
+	test("a path under the root is shortened; a look-alike or an outside path is not", () => {
+		assert.equal(tildePath("/h/omi/p/app", "/h/omi"), "~/p/app");
+		assert.equal(tildePath("/h/omi", "/h/omi"), "~");
+		assert.equal(tildePath("/h/omi2/app", "/h/omi"), "/h/omi2/app");
+		assert.equal(tildePath("/srv/app", "/h/omi"), "/srv/app");
+	});
+
+	test("breadcrumbs stop at the root, and each one opens its own level", () => {
+		assert.deepEqual(folderCrumbs("/h/omi", "/h/omi"), [{ name: "~", path: "/h/omi" }]);
+		assert.deepEqual(folderCrumbs("/h/omi/p/p", "/h/omi"), [{ name: "~", path: "/h/omi" }, { name: "p", path: "/h/omi/p" }, { name: "p", path: "/h/omi/p/p" }]);
+	});
+
+	test("the picker's box: a path goes there, any other text filters", () => {
+		assert.equal(typedPath("~/p/app", "/h/omi"), "/h/omi/p/app");
+		assert.equal(typedPath("~", "/h/omi"), "/h/omi");
+		assert.equal(typedPath("/srv/app", "/h/omi"), "/srv/app");
+		assert.equal(typedPath("C:\\p", "/h/omi"), "C:\\p");
+		assert.equal(typedPath("app", "/h/omi"), null);
+		assert.equal(typedPath("~app", "/h/omi"), null);
+		assert.deepEqual(matchFolders(["Crew", "flash"], "cre"), ["Crew"]);
+	});
+
 	test("recent folders: this device first, no duplicates", () => {
 		assert.deepEqual(recentFolders(["/b", "/a"], ["/a", "/c"]), ["/b", "/a", "/c"]);
 	});
@@ -447,6 +471,63 @@ describe("panel board columns", () => {
 		assert.equal(httpsUrl("https://github.com/o/r"), "https://github.com/o/r");
 		assert.equal(httpsUrl("javascript:alert(1)"), undefined);
 		assert.equal(httpsUrl(undefined), undefined);
+	});
+});
+
+describe("panel theme", () => {
+	/** Runs the real script against a stand-in page. */
+	const boot = (stored: string | null) => {
+		const store = new Map(stored === null ? [] : [["crew.theme", stored]]);
+		const handlers: Record<string, (ev?: unknown) => void> = {};
+		const documentElement = { dataset: {} as Record<string, string> };
+		const meta = { content: "", media: "(prefers-color-scheme: dark)" };
+		const document = { documentElement, querySelectorAll: (q: string) => (q.includes("meta") ? [meta] : []), addEventListener: (name: string, fn: (ev?: unknown) => void) => (handlers[name] = fn) };
+		const localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
+		runInNewContext(ui("theme.js"), { document, localStorage });
+		const click = (choice: string) => handlers.click({ target: { closest: () => ({ dataset: { themeChoice: choice } }) } });
+		return { documentElement, meta, store, click };
+	};
+
+	test("a saved theme applies at once; nothing saved, or anything unknown, leaves it to the system", () => {
+		assert.equal(boot("dark").documentElement.dataset.theme, "dark");
+		assert.equal(boot("dark").meta.content, "#14161a");
+		assert.equal(boot(null).documentElement.dataset.theme, undefined);
+		assert.equal(boot("x\" onload=").documentElement.dataset.theme, undefined);
+		assert.equal(boot(null).meta.content, "#14161a", "system: this meta keeps its own colour for its media query");
+	});
+
+	test("a choice is saved, and System goes back to following the device", () => {
+		const page = boot("light");
+		page.click("dark");
+		assert.equal(page.documentElement.dataset.theme, "dark");
+		assert.equal(page.store.get("crew.theme"), "dark");
+		page.click("system");
+		assert.equal(page.documentElement.dataset.theme, undefined);
+		assert.equal(page.store.get("crew.theme"), "system");
+	});
+
+	test("both pages load it before they draw, with all three choices in the header", () => {
+		for (const page of ["index.html", "docs.html"]) {
+			const html = ui(page);
+			assert.ok(html.indexOf('src="/theme.js"') < html.indexOf("</head>"), page);
+			assert.doesNotMatch(html, /<script src="\/theme\.js"[^>]*(defer|async|module)/, page);
+			for (const choice of ["light", "dark", "system"]) assert.match(html, new RegExp(`data-theme-choice="${choice}"`), page);
+		}
+		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/theme\.js"/);
+	});
+});
+
+describe("panel board layout", () => {
+	test("the page stops at the screen and each column scrolls by itself, keeping its place through a refresh", () => {
+		const css = ui("app.css");
+		assert.match(css, /body:has\(\.board\) \{ height: 100dvh; overflow: hidden;/);
+		assert.match(css, /\.board-col-body \{[^}]*min-height: 0; overflow-y: auto;/);
+		assert.match(ui("board.js"), /class="board-col-body" data-scroll="col-\$\{key\}"/);
+		assert.match(ui("board.js"), /class="kanban" data-scroll="kanban"/);
+		assert.match(ui("app.js"), /el\.scrollTo\(left, top\)/);
+	});
+	test("pulling down inside a scrolled column scrolls it, and does not reload the page", () => {
+		assert.match(ui("app.js"), /closest\?\.\("\[data-scroll\]"\)\?\.scrollTop/);
 	});
 });
 

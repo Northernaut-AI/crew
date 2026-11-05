@@ -1,7 +1,8 @@
 import { boardScreen } from "/board.js";
-import { actionLabel, actionsFor, canRaiseCap, confirmCopy, costPercent, esc, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, MAX_COST_CAP_USD, newJobNotice, nextHint, recentFolders, relTime, routeFor, statusChip } from "/render.js";
+import { actionLabel, actionsFor, canRaiseCap, confirmCopy, costPercent, esc, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
+import { agentMarkdown, taskParts } from "/markdown.js";
 import { modelRows, ROLE_INFO } from "/models.js";
-import { $, api, chip, isSplit, notify, pref, setPref, sheet, short, state, stuckChip, time } from "/core.js";
+import { $, api, chip, isSplit, notify, pref, sheet, short, state, stuckChip, time } from "/core.js";
 import { JOB_ROLES, jobDefaults, modelChoicesList, settingsScreen } from "/settings.js";
 
 function confirm(action, job) {
@@ -110,74 +111,6 @@ function updateJobNotice() {
 	el.innerHTML = esc(n.text);
 }
 
-// ---- folder picker: its own dialog over the sheet, so the New job form keeps what you typed ----
-function deviceFolders() {
-	try {
-		const list = JSON.parse(pref("recentFolders") || "[]");
-		return Array.isArray(list) ? list.filter((p) => typeof p === "string") : [];
-	} catch {
-		return [];
-	}
-}
-
-function rememberFolder(path) {
-	setPref("lastRepo", path);
-	setPref("recentFolders", JSON.stringify(recentFolders([path], deviceFolders()).slice(0, 8)));
-}
-
-const KIND_TAG = { github: `<span class="chip good">GitHub</span>`, git: `<span class="chip">git, no GitHub</span>`, none: "" };
-
-async function browseFolders(path) {
-	const body = $("#picker-browse");
-	try {
-		const r = await api(`/api/folders${path ? `?${new URLSearchParams({ path })}` : ""}`);
-		body.innerHTML = `<h3>Browse</h3>
-			<div class="pick-row">${r.parent ? `<button class="btn" data-browse="${esc(r.parent)}">Up</button>` : ""}<span class="mono grow">${esc(r.path)}</span></div>
-			${r.entries.map((e) => `<div class="pick-row"><button class="link grow" data-browse="${esc(e.path)}">${esc(e.name)}</button>${KIND_TAG[e.kind]}${e.kind === "none" ? "" : `<button class="btn primary" data-pick="${esc(e.path)}">Use</button>`}</div>`).join("") || `<p class="muted">No folders here.</p>`}
-			${r.more ? `<p class="muted">This folder has more folders. Type the path to reach them.</p>` : ""}`;
-	} catch (e) {
-		body.innerHTML = `<p class="bad-text" role="alert">${esc(e.message)}</p>`;
-	}
-}
-
-/** `target`: "nj" fills the New job field, "board" changes the Board's folder. */
-function openPicker(target) {
-	state.pickFor = target;
-	const recent = recentFolders(deviceFolders(), state.config.repos);
-	const root = $("#picker-root");
-	root.innerHTML = `<dialog class="sheet picker" aria-labelledby="picker-title"><div class="sheet-body">
-		<h2 id="picker-title">Choose folder</h2>
-		${recent.length ? `<h3>Recent</h3>${recent.map((p) => `<div class="pick-row"><button class="link grow" data-pick="${esc(p)}"><b>${esc(folderName(p))}</b><span class="mono meta">${esc(p)}</span></button></div>`).join("")}` : ""}
-		<div id="picker-browse"><p class="muted">Loading…</p></div>
-		<div class="row"><button class="btn" data-picker-close>Close</button></div>
-	</div></dialog>`;
-	root.firstElementChild.showModal();
-	return browseFolders();
-}
-
-function closePicker() {
-	$("#picker-root dialog")?.close();
-	$("#picker-root").innerHTML = "";
-}
-
-/** Returns true when the page under the picker must be drawn again. */
-function usePickedFolder(path) {
-	rememberFolder(path);
-	const target = state.pickFor;
-	closePicker();
-	if (target === "nj") {
-		$("#nj-repo").value = path;
-		return false;
-	}
-	if (target === "settings") {
-		state.settingsScope = path;
-		return true;
-	}
-	state.boardRepo = path;
-	setPref("boardRepo", path);
-	return true;
-}
-
 // ---- screens ----
 async function jobList() {
 	const { status, q, folder } = state.filters;
@@ -208,7 +141,7 @@ async function jobsScreen() {
 
 const jobCard = (j) => `<a class="card tone-${statusChip(j.status).tone}" href="${esc(routeFor({ tab: "jobs", jobId: j.id }))}" ${state.jobId === j.id ? `aria-current="true"` : ""}>
 	<div class="row"><span class="chip folder" title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
-	<div class="title">${esc(j.task)}</div>
+	<div class="title">${esc(taskParts(j.task).title)}</div>
 	<div class="meta mono">${esc(jobFolder(j))}</div>
 	<div class="meta">${j.issue ? `#${j.issue} · ` : ""}<span class="num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span> · round ${j.round}</div>
 	<div class="meta mono">${esc(j.id)}</div></a>`;
@@ -222,7 +155,7 @@ function stepBlock(j, s, i) {
 	const head = `<h3>${esc(s.role)} · round ${s.round}</h3> <span class="chip ${STEP_TONE[s.status] ?? ""}">${esc(s.status)}</span>
 		<span class="meta">${esc(s.model)} · <span class="num">$${s.cost.toFixed(3)}</span> · ${esc(time(s.startedAt))}${s.status === "running" ? ` · ${formatElapsed(Date.now() - new Date(s.startedAt))}` : ""}${s.blocked?.length ? ` · <b class="bad-text">${s.blocked.length} blocked</b>` : ""}</span>`;
 	if (!s.output && !s.error) return `<div class="entry ${esc(s.status)}">${head}</div>`;
-	return `<details class="entry ${esc(s.status)}" data-step="${esc(key)}" ${open ? "open" : ""}><summary>${head}</summary><pre data-scroll="step-${i}">${esc(s.output || s.error)}</pre></details>`;
+	return `<details class="entry ${esc(s.status)}" data-step="${esc(key)}" ${open ? "open" : ""}><summary>${head}</summary>${s.output ? `<div class="doc md" data-scroll="step-${i}">${agentMarkdown(s.output)}</div>` : `<pre data-scroll="step-${i}">${esc(s.error)}</pre>`}</details>`;
 }
 
 async function jobDetail(id) {
@@ -232,6 +165,8 @@ async function jobDetail(id) {
 	const acts = actionsFor(j);
 	const isMain = (a) => a === "approve" || a === "accept" || a === "resume";
 	const tone = statusChip(j.status).tone;
+	const task = taskParts(j.task);
+	const taskKey = `task:${j.id}`;
 	const nextStep = `${hint.text ? `<p>${esc(hint.text)}</p>` : ""}
 		${picker}
 		${hint.command ? `<div class="cmd"><code>${esc(hint.command)}</code><button class="btn" data-copy="${esc(hint.command)}">Copy</button></div>` : ""}
@@ -239,14 +174,15 @@ async function jobDetail(id) {
 	return `<article class="stack job">
 		<button class="btn" data-back>← Jobs</button>
 		<div class="row">${chip(j.status)}${stuckChip(j)}${j.verdict ? `<span class="chip">${esc(j.verdict)}</span>` : ""}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${j.autoApprove ? `<span class="chip attention">no approvals</span>` : ""}</div>
-		<h2 id="job-title" class="job-title" tabindex="-1">${esc(j.task)}</h2>
+		<h2 id="job-title" class="job-title" tabindex="-1">${esc(task.title)}</h2>
 		${nextStep.trim() ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="Next step">${nextStep}</section>` : ""}
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd>${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}</dl>
+		${task.body ? `<details class="flag" data-step="${esc(taskKey)}" ${state.openSteps[taskKey] ?? true ? "open" : ""}><summary>Task details</summary><div class="doc md" data-scroll="task">${agentMarkdown(task.body)}</div></details>` : ""}
 		${j.note ? `<p>${esc(j.note)}</p>` : ""}
 		${/^https:\/\//.test(j.prUrl ?? "") ? `<p><a href="${esc(j.prUrl)}" rel="noopener noreferrer">Open the pull request</a></p>` : ""}
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${findingsHtml(j)}
-		${j.ci?.proposal ? `<h2>Proposal</h2><pre>${esc(j.ci.proposal)}</pre>` : ""}
+		${j.ci?.proposal ? `<h2>Proposal</h2><div class="doc md">${agentMarkdown(j.ci.proposal)}</div>` : ""}
 		<h2>Steps</h2>
 		${j.steps.length ? j.steps.map((s, i) => stepBlock(j, s, i)).reverse().join("") : `<p class="muted">No steps yet.</p>`}
 		${acts.length ? `<div class="action-bar">${[...acts.filter(isMain), ...acts.filter((a) => !isMain(a))].map((a) => `<button class="btn ${isMain(a) ? "primary" : a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}">${esc(actionLabel(a, j))}</button>`).join("")}</div>` : ""}
@@ -258,7 +194,7 @@ function logEntry(e, opened) {
 	const head = `<h3>${esc(e.role)} · round ${e.round}</h3> <span class="chip ${STEP_TONE[e.status] ?? ""}">${esc(e.status)}</span>
 		<span class="meta"><a href="${esc(routeFor({ tab: "jobs", jobId: e.jobId }))}" class="mono">${esc(e.jobId)}</a> · ${esc(short(e.repo))} · ${esc(time(e.ts))}</span>`;
 	if (!e.text) return `<div class="entry ${esc(e.status)}">${head}</div>`;
-	return `<details class="entry ${esc(e.status)}" data-step="${esc(key)}" ${state.openSteps[key] ?? opened ? "open" : ""}><summary>${head}</summary><pre>${esc(e.text.slice(0, 4000))}</pre></details>`;
+	return `<details class="entry ${esc(e.status)}" data-step="${esc(key)}" ${state.openSteps[key] ?? opened ? "open" : ""}><summary>${head}</summary><div class="doc md">${agentMarkdown(e.text.slice(0, 4000))}</div></details>`;
 }
 
 async function logsScreen() {
@@ -289,7 +225,7 @@ async function improveScreen() {
 	return `<div class="columns">
 		<div class="stack">
 			<div><label for="i-job">Learn from a finished job</label>
-			<select id="i-job" class="field">${jobs.map((j) => `<option value="${esc(j.id)}" ${state.improveJob === j.id ? "selected" : ""}>${esc(j.id)} · ${esc(j.task.slice(0, 40))}</option>`).join("") || `<option value="">No finished jobs</option>`}</select></div>
+			<select id="i-job" class="field">${jobs.map((j) => `<option value="${esc(j.id)}" ${state.improveJob === j.id ? "selected" : ""}>${esc(j.id)} · ${esc(taskParts(j.task).title.slice(0, 40))}</option>`).join("") || `<option value="">No finished jobs</option>`}</select></div>
 			<button class="btn primary" data-improve ${jobs.length ? "" : "disabled"}>Start improve</button>
 			<p class="muted">It tries skill edits and keeps winners on a local branch in northernaut-pi. Costs money (capped).</p>
 		</div>
@@ -319,4 +255,4 @@ async function systemScreen() {
 
 const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen, settings: settingsScreen };
 
-export { browseFolders, closePicker, confirm, newJobSheet, openPicker, rememberFolder, SCREENS, updateJobNotice, usePickedFolder };
+export { confirm, newJobSheet, SCREENS, updateJobNotice };

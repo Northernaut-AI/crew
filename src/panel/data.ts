@@ -206,6 +206,9 @@ export type FolderKind = "github" | "git" | "none";
 
 export interface FolderList {
 	path: string;
+	/** Where browsing stops: the picker draws its breadcrumbs from here. */
+	root: string;
+	kind: FolderKind;
 	parent?: string;
 	entries: { name: string; path: string; kind: FolderKind }[];
 	more: boolean;
@@ -252,7 +255,7 @@ export function listFolders(path: string | undefined, root: string): FolderList 
 		}
 		entries.push({ name: d.name, path: full, kind: folderKind(full) });
 	}
-	return { path: real, ...(real === top ? {} : { parent: dirname(real) }), entries, more };
+	return { path: real, root: top, kind: folderKind(real), ...(real === top ? {} : { parent: dirname(real) }), entries, more };
 }
 
 export interface BoardCardIssue {
