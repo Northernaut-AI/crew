@@ -10,6 +10,7 @@ src/
   flow.ts           the dispatcher (class Crew)
   flow-steps.ts     helpers of the dispatcher
   store.ts          the logbook
+  job-lock.ts       one process per job
   engine.ts         runs Pi
   engines/          select.ts, durable.ts, durable-gate.ts
   sandbox.ts        Docker sandbox for local jobs
@@ -104,6 +105,7 @@ Helpers of the dispatcher.
 | `lastOutput` | The last finished output of a role, without its issue blocks. |
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
+| `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost). |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
 | `isRunning` | Another process may be saving a job with this status. |
 | `filesOnStop` | This job files its findings at this stop. |
@@ -127,6 +129,18 @@ Helpers of the dispatcher.
 | `DELETABLE` | The statuses that `Store.remove` accepts. |
 | `holdsIssue` | A job that still holds a board or CI issue (any status but `cancelled`): never deleted, so the issue is not started twice. |
 | `newJobId` | Makes a job id. |
+
+## src/job-lock.ts
+
+One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches every 5 seconds. A lock not touched for 30 seconds is stale. Crew never signals another process: a reject leaves `<jobs>/<id>.cancel` for the holder.
+
+| Name | Purpose |
+| --- | --- |
+| `withJobLock` | Runs work holding the job's lock and keeping it fresh. A stale lock is taken over (moved aside first, so only one process wins); a fresh one is an error. It is released only if it is still ours. Nested calls in one process share it. |
+| `lockHolder` | The pid in a fresh lock another process holds, or nothing. The panel uses it to tell a running job from a stuck one. |
+| `requestStop` | For `crew reject`: leaves the cancel request and waits until the holder lets go. |
+| `cancelRequested`, `clearCancel` | Whether someone asked to stop the job, and clearing that request. |
+| `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
 
 ## src/engine.ts
 

@@ -103,6 +103,11 @@ export class PiEngine implements Engine {
 				detached: process.platform !== "win32",
 				env: stepEnv(req, process.env, this.dropEnv),
 			});
+			// A reject from another process: stop this step's whole process group (#55).
+			req.signal?.addEventListener("abort", () => {
+				killTree(child.pid);
+				reject(req.signal!.reason);
+			}, { once: true });
 			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
 			const collector = new PiJsonCollector();
 			let err = "";

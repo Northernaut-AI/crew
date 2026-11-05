@@ -206,9 +206,9 @@ This section lists the bugs and ideas that the steps reported outside their task
 
 ### Stuck jobs
 
-A job in a running status with no live panel run shows **Stuck?**.
+A job in a running status with no live panel run, and no crew process holding its lock, shows **Stuck?**.
 
-> The panel cannot see a terminal. If a terminal is running that job, **Resume starts a second copy**. The confirm sheet says so.
+A job that a terminal runs holds its lock (`<CREW_HOME>/jobs/<id>.lock`, kept fresh while it runs), so the panel shows it as running and offers **Reject**, which asks that process to stop the job's step first. Crew refuses to run a second copy of a job, from the panel or a terminal.
 
 A job that stopped before its first step (a dirty checkout, for example) offers only Reject, because a resume would plan on whatever branch is checked out.
 
@@ -370,7 +370,7 @@ Jobs that run continue after a restart, because each one is its own process. The
 
 ## Limits
 
-- **No lock for each job.** The panel refuses a second action on a job that it started itself. It cannot detect a CLI run at the same moment (issue #10).
+- **One process per job.** Each job has a lock that names the crew process running it, shared by the panel and the CLI. Its holder touches it every 5 seconds; a lock older than 30 seconds (a crash, Ctrl-C) is taken over. It works on one machine only.
 - **No live output of a step.** The panel shows a step when it ends.
 - **The run output sheet follows a run for 15 minutes.** After that, it stops following. The run continues, and you can open it again.
 - **Output files.** The panel shows only the last 200 KB of a run.

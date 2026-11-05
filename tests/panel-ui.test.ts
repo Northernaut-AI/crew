@@ -102,9 +102,9 @@ describe("panel UI helpers", () => {
 		assert.deepEqual(actionsFor({ id: ID, status: "proposal" }), ["delete"]);
 	});
 
-	test("resume sheet warns about a second copy unless the job failed", () => {
+	test("resume sheet says crew refuses a second copy, unless the job failed", () => {
 		assert.match(confirmCopy("resume", { id: ID, status: "failed" }).body, /failed step/);
-		assert.match(confirmCopy("resume", { id: ID, status: "working" }).body, /second copy/);
+		assert.match(confirmCopy("resume", { id: ID, status: "working" }).body, /refuses if another process still runs this job/);
 	});
 
 	test("linkify: http(s) links become tappable, everything else stays escaped text", () => {

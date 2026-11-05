@@ -1,0 +1,127 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Engine, StepRequest, StepResult } from "./types.ts";
+
+/**
+ * One process at a time moves a job (#44, #55, #75): `<jobs>/<id>.lock`. The process that holds it touches it every few
+ * seconds, so a lock counts as held only while it is fresh: a crash, Ctrl-C or a reboot leaves one that goes stale, with
+ * no need to ask the system who owns a pid (pids are reused). The panel and the CLI both take it.
+ *
+ * Crew never signals another process. `crew reject` of a job another process runs leaves `<jobs>/<id>.cancel`; that process
+ * sees it within a second, stops the step of that job only (a board pass runs several jobs in one process), and lets go.
+ */
+
+const FRESH_MS = 30_000;
+const BEAT_MS = 5_000;
+const POLL_MS = 500;
+
+const held = new Map<string, string>();
+const lockFile = (dir: string, id: string) => join(dir, `${id}.lock`);
+const cancelFile = (dir: string, id: string) => join(dir, `${id}.cancel`);
+
+/** The pid in a lock that another process holds and keeps fresh (-1 if unreadable), or undefined. For messages and the panel. */
+export function lockHolder(dir: string, id: string): number | undefined {
+	if (held.has(id)) return undefined;
+	try {
+		if (Date.now() - statSync(lockFile(dir, id)).mtimeMs >= FRESH_MS) return undefined;
+		const pid = Number(JSON.parse(readFileSync(lockFile(dir, id), "utf8")).pid);
+		return Number.isInteger(pid) && pid > 0 ? pid : -1;
+	} catch (e) {
+		return (e as NodeJS.ErrnoException).code === "ENOENT" ? undefined : -1; // half written: being taken right now
+	}
+}
+
+function take(dir: string, id: string, token: string): void {
+	const file = lockFile(dir, id);
+	for (let attempt = 0; attempt < 3; attempt++) {
+		try {
+			writeFileSync(file, JSON.stringify({ token, pid: process.pid, startedAt: new Date().toISOString() }), { flag: "wx" });
+			return;
+		} catch (e) {
+			if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+			const pid = lockHolder(dir, id);
+			if (pid) throw new Error(`Job ${id} is being run by another crew process${pid > 0 ? ` (pid ${pid})` : ""}. Wait for it to stop, or reject the job to stop it.`);
+			// Stale: move it aside first. Of two processes that both saw it stale, only one rename succeeds, and the file it creates is new.
+			try {
+				renameSync(file, `${file}.${token}.stale`);
+				rmSync(`${file}.${token}.stale`, { force: true });
+			} catch {
+				// the other process moved it: try to create ours again
+			}
+		}
+	}
+	throw new Error(`Job ${id}: could not take its lock`);
+}
+
+function release(dir: string, id: string, token: string): void {
+	const file = lockFile(dir, id);
+	try {
+		// Only our own: after a long pause another process may have taken over a lock that went stale.
+		if (JSON.parse(readFileSync(file, "utf8")).token === token) rmSync(file, { force: true });
+	} catch {
+		// gone already
+	}
+}
+
+/** Runs `work` holding the job's lock, keeping it fresh. Nested calls in the same process (approve, then advance) share it. */
+export async function withJobLock<T>(dir: string, id: string, work: () => Promise<T>): Promise<T> {
+	if (held.has(id)) return work();
+	const token = randomUUID();
+	take(dir, id, token);
+	const timer = setInterval(() => {
+		try {
+			const now = new Date();
+			utimesSync(lockFile(dir, id), now, now);
+		} catch {
+			// the file went away: nothing to keep fresh
+		}
+	}, BEAT_MS);
+	timer.unref();
+	held.set(id, token);
+	try {
+		return await work();
+	} finally {
+		clearInterval(timer);
+		held.delete(id);
+		release(dir, id, token);
+	}
+}
+
+export const cancelRequested = (dir: string, id: string): boolean => existsSync(cancelFile(dir, id));
+export const clearCancel = (dir: string, id: string): void => rmSync(cancelFile(dir, id), { force: true });
+
+/**
+ * Asks the process that runs this job to stop it, and waits until it lets go (up to `waitMs`). True when no other process
+ * holds it any more; the request is then cleared, so it cannot stop a later run. False: the request stays for that process.
+ */
+export async function requestStop(dir: string, id: string, waitMs = 20_000): Promise<boolean> {
+	if (lockHolder(dir, id)) {
+		writeFileSync(cancelFile(dir, id), new Date().toISOString());
+		const until = Date.now() + waitMs;
+		while (lockHolder(dir, id) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+		if (lockHolder(dir, id)) return false;
+	}
+	clearCancel(dir, id);
+	return true;
+}
+
+/** An AbortSignal that fires when someone asks to stop this job; `stop()` ends the watch. */
+export function watchCancel(dir: string, id: string): { signal: AbortSignal; stop: () => void } {
+	const controller = new AbortController();
+	const timer = setInterval(() => {
+		if (cancelRequested(dir, id)) controller.abort(new Error(`job ${id} was rejected`));
+	}, POLL_MS);
+	timer.unref();
+	return { signal: controller.signal, stop: () => clearInterval(timer) };
+}
+
+/** Runs a step that stops when its job is rejected from another process. */
+export async function runWatched(engine: Engine, dir: string, id: string, req: StepRequest): Promise<StepResult> {
+	const watch = watchCancel(dir, id);
+	try {
+		return await engine.runStep({ ...req, signal: watch.signal });
+	} finally {
+		watch.stop();
+	}
+}
