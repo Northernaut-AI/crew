@@ -98,9 +98,10 @@ async function readBody(req: IncomingMessage, max = 16_384): Promise<string> {
 	return Buffer.concat(chunks).toString("utf8");
 }
 
-/** Starts the control panel. Binds to 127.0.0.1 unless `host` is given on purpose. */
 /** The Host a browser sends for a panel on this machine. */
-const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const LOCAL_HOST = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost\.?|\[::1\])(:\d+)?$/i;
+
+/** Starts the control panel. Binds to 127.0.0.1 unless `host` is given on purpose. */
 
 export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const home = o.home;

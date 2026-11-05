@@ -658,4 +658,7 @@ test("a hand-off job's next step is the publish command, as the CLI says (#51)",
 	const h = nextHint({ id: "j1", status: "ready", repo: "/w/r", ci: { handoff: "/tmp/out" } });
 	assert.match(h.text, /hand-off/);
 	assert.equal(h.command, "crew publish --handoff /tmp/out --repo /w/r");
+	assert.equal(nextHint({ ...h, id: "j1", status: "ready", repo: "C:\\Users\\First Last\\r", ci: { handoff: "C:\\out dir" } }).command, 'crew publish --handoff "C:\\out dir" --repo "C:\\Users\\First Last\\r"', "spaces are quoted");
+	for (const bad of ["/w/$(rm -rf x)", "/w/a;b", '/w/a"b', "/w/`x`"]) assert.equal(nextHint({ id: "j1", status: "ready", repo: bad, ci: { handoff: "/tmp/out" } }).command, undefined, `nothing to paste for ${bad}`);
+	assert.equal(nextHint({ id: "j1", status: "ready", repo: "/w/r" }).command, undefined, "no hand-off folder saved: no placeholder to copy");
 });

@@ -42,7 +42,8 @@ describe("panel server", () => {
 				r.end();
 			});
 		assert.equal(await status("evil.example:4317"), 421);
-		for (const h of ["127.0.0.1:4317", "localhost:4317", "[::1]:4317", "LOCALHOST"]) assert.equal(await status(h), 200, h);
+		for (const h of ["127.0.0.1:4317", "127.0.0.2", "localhost:4317", "localhost.", "[::1]:4317", "LOCALHOST"]) assert.equal(await status(h), 200, h);
+		for (const h of ["evil.example", "127.0.0.1.evil.example", "localhost.evil.example"]) assert.equal(await status(h), 421, h);
 	});
 
 	const post = (base: string, body: unknown, headers: Record<string, string>) => fetch(`${base}/api/settings`, { method: "POST", headers, body: JSON.stringify(body) });

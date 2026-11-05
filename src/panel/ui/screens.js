@@ -249,7 +249,7 @@ async function logsScreen() {
 }
 
 async function improveScreen() {
-	const [runs, all] = await Promise.all([api("/api/improve"), api("/api/jobs")]);
+	const [runs, all] = await Promise.all([api("/api/improve"), state.allJobs ?? api("/api/jobs")]);
 	const jobs = all.filter(improvable); // the jobs crew accepts, no more and no fewer (#57)
 	return `<div class="columns">
 		<div class="stack">

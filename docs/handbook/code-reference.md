@@ -531,6 +531,7 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `isWaiting` | True when the job's `next` says that a person must act. |
 | `groupJobs` | Sorts the job list into Waiting for you, Running and Finished. |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
+| `pathArg` | A path from a job file, ready to paste into a shell, or nothing if it holds shell characters. |
 | `STATUSES` | Every job status, for the status filter. A test keeps it equal to `JobStatus`. |
 | `improvable` | A job improve learns from: the same rule as `isFinished`. |
 | `issuesCutNote` | The Board's note when more than 100 issues are open. |

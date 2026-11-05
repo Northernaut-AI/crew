@@ -34,6 +34,15 @@ const LABELS = {
 	proposal: ["Proposal", "muted"],
 };
 
+/**
+ * A path from a job file, ready to paste into any shell, or undefined. Only plain path characters: a quote, `$`, `;` or a
+ * backtick would run in the shell it is pasted into. Spaces get double quotes, which bash, cmd and PowerShell all read.
+ */
+export function pathArg(p) {
+	if (typeof p !== "string" || !p || !/^[\w@%+=:,./\\ -]+$/.test(p)) return undefined;
+	return p.includes(" ") ? `"${p}"` : p;
+}
+
 /** Every job status, in the order a job moves through them (the panel's status filter, #52). A test keeps it equal to JobStatus. */
 export const STATUSES = ["planning", "awaiting_plan_approval", "reproducing", "working", "reviewing", "awaiting_push_approval", "pushing", "needs_human", "over_budget", "failed", "proposal", "ready", "done", "cancelled"];
 
@@ -105,7 +114,11 @@ export function nextHint(job, base) {
 	}
 	if (job.status === "pushing") return { text: "Pushing." };
 	// The panel has no publish button: a hand-off is pushed from a machine with a GitHub token (#51).
-	if (job.status === "ready") return { text: "The fix is written as a hand-off. On a machine with a GitHub token, this pushes it and opens the draft PR:", command: `crew publish --handoff ${job.ci?.handoff ?? "<dir>"} --repo ${job.baseRepo ?? job.repo}` };
+	if (job.status === "ready") {
+		const text = "The fix is written as a hand-off. On a machine with a GitHub token, crew publish pushes it and opens the draft PR.";
+		const [dir, repo] = [pathArg(job.ci?.handoff), pathArg(job.baseRepo ?? job.repo)];
+		return dir && repo ? { text, command: `crew publish --handoff ${dir} --repo ${repo}` } : { text };
+	}
 	if (job.status === "proposal") return { text: "Tier 2: crew did not push anything. Read the proposal below. A person makes this change by hand, so there is nothing to approve here." };
 	const a = nextAction(job.status);
 	if (a === "approve") return { text: job.status === "needs_human" ? "Approve to send the last review to the worker, or fix it by hand first and approve to review your change. Or reject." : "Read the plan, then approve or reject." };
