@@ -80,8 +80,7 @@ export class DurableEngine implements Engine {
 						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands }, rules);
 						if (!decision) return undefined;
 						if (command !== undefined && blocked.size < MAX_BLOCKED) blocked.add(command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120));
-						const refused = tier2Refused(decision.reason);
-						if (refused && tier2.size < MAX_BLOCKED) tier2.add(refused);
+						for (const p of tier2Refused(decision.reason)) if (tier2.size < MAX_BLOCKED) tier2.add(p);
 						return { block: decision.reason };
 					},
 				}),

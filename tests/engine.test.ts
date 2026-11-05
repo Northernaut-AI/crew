@@ -145,8 +145,9 @@ test("PiJsonCollector names the Tier 2 paths the gate refused, for a file change
 	call("1", "edit", { path: "src/auth/login.ts", oldText: "a", newText: "b" }, "Tier 2 file (blocked: no UI to confirm): src/auth/login.ts");
 	call("2", "write", { path: "src/auth/login.ts", content: "x" }, "Tier 2 file (blocked: no UI to confirm): src/auth/login.ts");
 	call("3", "bash", { command: "sed -i s/a/b/ migrations/1.sql" }, "Command touches Tier 2 or unchecked path(s): migrations/1.sql (blocked: no UI to confirm): sed -i s/a/b/ migrations/1.sql");
+	call("4", "bash", { command: "cd /tmp" }, "Command touches Tier 2 or unchecked path(s): /tmp (outside the project) (blocked: no UI to confirm): cd /tmp");
 	ev({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "done" }], stopReason: "stop" } });
 	const r = c.result();
-	assert.deepEqual(r.tier2Blocked, ["src/auth/login.ts", "sed -i s/a/b/ migrations/1.sql"]);
-	assert.deepEqual(r.blocked, ["sed -i s/a/b/ migrations/1.sql"]);
+	assert.deepEqual(r.tier2Blocked, ["src/auth/login.ts", "migrations/1.sql"], "the paths, not the command; not a path outside the project");
+	assert.deepEqual(r.blocked, ["sed -i s/a/b/ migrations/1.sql", "cd /tmp"]);
 });

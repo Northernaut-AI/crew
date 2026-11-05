@@ -311,8 +311,7 @@ export class PiJsonCollector {
 		if (!this.open.delete(id)) return;
 		const command = this.commands.get(id);
 		this.commands.delete(id);
-		const refused = ev.isError && ev.durationMs === undefined ? tier2Refused(textOf(ev.result?.content)) : undefined;
-		if (refused && this.tier2.size < MAX_BLOCKED) this.tier2.add(refused);
+		if (ev.isError && ev.durationMs === undefined) for (const p of tier2Refused(textOf(ev.result?.content))) if (this.tier2.size < MAX_BLOCKED) this.tier2.add(p);
 		if (command !== undefined && ev.isError && ev.durationMs === undefined && GATE_BLOCK.test(textOf(ev.result?.content)) && this.blocked.size < MAX_BLOCKED) {
 			this.blocked.add(command);
 		}

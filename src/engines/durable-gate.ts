@@ -45,6 +45,13 @@ export function gateDecision(input: GateInput, rules: GateRules): { block: true;
 	return undefined;
 }
 
-/** The gate's reason for a Tier 2 refusal, for a file change or a command: `Tier 2 file (blocked: no UI to confirm): <path>` (#99). */
-const TIER2_BLOCK = /Tier 2[^\n]*?\(blocked: no UI to confirm\):\s*([^\n]+)/;
-export const tier2Refused = (reason: string): string | undefined => TIER2_BLOCK.exec(reason)?.[1].trim().slice(0, 120);
+/**
+ * The Tier 2 paths in the gate's refusal (#99): the path of a refused file change, or the plain paths a refused command
+ * names. A path outside the project or built from a variable is refused too, but it is no Tier 2 file, so it is left out.
+ */
+export function tier2Refused(reason: string): string[] {
+	const file = /^Tier 2 file \(blocked: no UI to confirm\): ([^\n]+)/.exec(reason);
+	if (file) return [file[1].trim().slice(0, 120)];
+	const command = /^Command touches Tier 2 or unchecked path\(s\): (.*?) \(blocked: no UI to confirm\): /.exec(reason);
+	return command ? command[1].split(/, (?![^(]*\))/).filter((p) => p && !/\((outside the project|built from a variable[^)]*)\)$/.test(p)).map((p) => p.slice(0, 120)) : [];
+}

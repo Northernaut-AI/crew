@@ -232,6 +232,8 @@ export interface BoardResult {
 	ready: number;
 	/** Open issues neither ready nor active: blocked, or with a PR waiting to merge. */
 	waiting: number;
+	/** Ready `risk:tier2` issues left to people (`tier2: skip`). */
+	skipped: number;
 	active: Job[];
 	started: Job[];
 	picks: BoardIssue[];
@@ -281,9 +283,11 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	const byNumber = new Map(issues.map((i) => [i.number, i]));
 	const active = jobs.filter(holdsSlot);
 	const activeLabels = active.map((j) => byNumber.get(j.issue!) ?? { labels: [] as string[] });
-	const ready = readyIssues(issues, jobs).filter((i) => jobOptions.tier2 !== "skip" || !runsAlone(i));
+	const all = readyIssues(issues, jobs);
+	const ready = all.filter((i) => jobOptions.tier2 !== "skip" || !runsAlone(i));
 	const picks = pickIssues(ready, activeLabels, max);
-	const result: BoardResult = { ready: ready.length, waiting: issues.length - ready.length - active.length, active, started: [], picks, warnings };
+	const proposals = jobs.filter((j) => j.status === "proposal" && j.issue !== undefined && byNumber.has(j.issue)).length;
+	const result: BoardResult = { ready: ready.length, waiting: issues.length - all.length - active.length - proposals, skipped: all.length - ready.length, active, started: [], picks, warnings };
 	if (dryRun || picks.length === 0) return result;
 	const setStatus = (issue: BoardIssue, s: string) =>
 		github.setStatus(repo, issue.url, s).catch((e) => warnings.push(`#${issue.number}: board status not set to ${s} (${e.message})`));

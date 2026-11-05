@@ -66,8 +66,11 @@ describe("gateDecision (permission-gate rules minus Jev)", () => {
 });
 
 test("tier2Refused reads the path out of the gate's Tier 2 reason, and nothing else (#99)", () => {
-	assert.equal(tier2Refused("Tier 2 file (blocked: no UI to confirm): src/auth/a.ts"), "src/auth/a.ts");
-	assert.equal(tier2Refused("Command touches Tier 2 or unchecked path(s): m/1.sql (blocked: no UI to confirm): rm m/1.sql"), "rm m/1.sql");
-	assert.equal(tier2Refused("Unchecked command (Jev unavailable) (blocked: no UI to confirm): git add -A"), undefined);
-	assert.equal(tier2Refused("Tier 2 file: not approved"), undefined);
+	assert.deepEqual(tier2Refused("Tier 2 file (blocked: no UI to confirm): src/auth/a.ts"), ["src/auth/a.ts"]);
+	assert.deepEqual(tier2Refused("Command touches Tier 2 or unchecked path(s): m/1.sql, ../x (outside the project) (blocked: no UI to confirm): rm m/1.sql ../x"), ["m/1.sql"]);
+	// An everyday command the gate cannot check is no Tier 2 change: it must not stop the round.
+	assert.deepEqual(tier2Refused("Command touches Tier 2 or unchecked path(s): /tmp (outside the project) (blocked: no UI to confirm): cd /tmp"), []);
+	assert.deepEqual(tier2Refused("Command touches Tier 2 or unchecked path(s): $HOME (built from a variable, cannot be checked) (blocked: no UI to confirm): echo $HOME"), []);
+	assert.deepEqual(tier2Refused("Unchecked command (Jev unavailable) (blocked: no UI to confirm): git add -A"), []);
+	assert.deepEqual(tier2Refused("Tier 2 file: not approved"), []);
 });

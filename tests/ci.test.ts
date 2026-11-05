@@ -556,7 +556,13 @@ describe("crew run --ci: the flow", () => {
 		assert.equal(job.ci, undefined);
 		assert.equal(job.costCap, DEFAULTS.costCapUsd);
 		assert.deepEqual(roles(engine), ["planner"]);
-		assert.deepEqual(engine.calls[0].allowedCommands, ["npm ci", "npm test"], "the repo's own commands, as in CI: with no answer from Jev, tests can still run (#69)");
+		assert.equal(engine.calls[0].allowedCommands, undefined, "no allowlist without a sandbox or the runTests opt-in: an allowed command runs worker-written files (#69)");
+		const opted = ci();
+		await opted.crew.start("t", opted.dir, { runTests: true });
+		assert.deepEqual(opted.engine.calls[0].allowedCommands, ["npm ci", "npm test"], "with runTests on, the repo's own commands, as in CI (#69)");
+		const board = ci();
+		await board.crew.start("t", board.dir, { runTests: true, issue: 7 });
+		assert.equal(board.engine.calls[0].allowedCommands, undefined, "never a board job: other people write its issue");
 		assert.deepEqual(testRuns, []);
 		const worker = workerPrompt(job, "plan");
 		assert.match(worker, /Commit your changes there with clear messages\./, "interactive workers still commit themselves");

@@ -237,6 +237,7 @@ describe("start one issue", () => {
 		s.gates[0]();
 		const r = await run;
 		assert.deepEqual(r.started.map((j) => j.issue), [2]);
+		assert.equal(r.skipped, 1);
 		const p = setup([issue(3)]);
 		const one = startIssue(p.crew, p.store, p.github, "/repo", 3, { tier2: "proposal" });
 		await settle();
