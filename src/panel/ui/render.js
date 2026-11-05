@@ -68,6 +68,9 @@ export function nextHint(job, base) {
 	return { text: "" };
 }
 
+/** Same list as DELETABLE in src/store.ts, which the browser cannot import; a test keeps them equal. */
+export const DELETABLE = ["done", "cancelled", "proposal", "ready", "failed", "over_budget"];
+
 /** Which action buttons to show. "accept" is `crew approve` of a reviewed branch: it pushes and opens the PR. */
 export function actionsFor(job) {
 	const a = [];
@@ -78,6 +81,7 @@ export function actionsFor(job) {
 	if (job.status === "failed" || canRaiseCap(job) || (stalled(job) && job.steps?.length)) a.push("resume");
 	// Not while it runs: crew refuses, because two processes would be saving the job.
 	if (nextAction(job.status) !== "watch" && pendingFindings(job).length) a.push("issues");
+	if (DELETABLE.includes(job.status)) a.push("delete");
 	return a;
 }
 
@@ -105,6 +109,7 @@ export function confirmCopy(action, job, base = "main") {
 		return { title: "Accept and create the PR?", body: `Pushes ${job.branch} and opens a PR into ${base}.${warning}`, confirm: "Push and open PR", danger: false };
 	}
 	if (action === "reject") return { title: "Reject this job?", body: `${job.id} will be cancelled. This cannot be undone.`, confirm: "Reject", danger: true };
+	if (action === "delete") return { title: "Delete this job?", body: `${job.id} and its step logs are removed from the panel. Its branch and worktree stay. This cannot be undone.`, confirm: "Delete", danger: true };
 	if (action === "approve") return { title: "Approve this job?", body: job.status === "awaiting_plan_approval" ? "The worker starts on the plan now." : "The reviewer will look at your changes again.", confirm: "Approve", danger: false };
 	if (job.status === "over_budget") return { title: "Continue with a higher cap?", body: `It has spent $${job.costTotal.toFixed(2)} and continues from where it stopped, up to the new cap.`, confirm: "Resume", danger: false };
 	return { title: "Resume this job?", body: job.status === "failed" ?"It continues from the failed step." : "It continues from the last saved step. If a terminal is still running this job, this starts a second copy.", confirm: "Resume", danger: false };

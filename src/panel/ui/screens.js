@@ -226,7 +226,7 @@ async function jobDetail(id) {
 		${j.ci?.proposal ? `<h2>Proposal</h2><pre>${esc(j.ci.proposal)}</pre>` : ""}
 		<h2>Steps</h2>
 		${j.steps.length ? j.steps.map((s, i) => stepBlock(j, s, i)).reverse().join("") : `<p class="muted">No steps yet.</p>`}
-		${acts.length ? `<div class="action-bar">${[...acts.filter(isMain), ...acts.filter((a) => !isMain(a))].map((a) => `<button class="btn ${isMain(a) ? "primary" : a === "reject" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}">${esc(actionLabel(a, j))}</button>`).join("")}</div>` : ""}
+		${acts.length ? `<div class="action-bar">${[...acts.filter(isMain), ...acts.filter((a) => !isMain(a))].map((a) => `<button class="btn ${isMain(a) ? "primary" : a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}">${esc(actionLabel(a, j))}</button>`).join("")}</div>` : ""}
 	</article>`;
 }
 

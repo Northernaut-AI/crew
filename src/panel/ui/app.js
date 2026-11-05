@@ -219,7 +219,10 @@ document.addEventListener("click", async (ev) => {
 		const costCap = $("#cost-cap")?.value;
 		closeSheet();
 		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(costCap && { costCap: Number(costCap) }) });
-		return run && followRun(run.id);
+		if (!run) return;
+		await followRun(run.id);
+		if (d.do === "delete") go("#jobs");
+		return;
 	}
 	if ("newJob" in d) return newJobSheet();
 	if ("startJob" in d) {

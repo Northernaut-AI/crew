@@ -30,6 +30,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
   crew approve <job> [--base <branch>]   approve the plan, or the reviewed branch (push + PR into --base, default main)
   crew reject <job> ["reason"]        cancel a job
+  crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
   crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
   crew log <job> [planner|worker|reviewer]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
@@ -175,6 +176,11 @@ async function main(argv: string[]) {
 		case "reject":
 			console.log(summary(await (await getCrew()).reject(need(rest[0]), rest.slice(1).join(" ") || undefined)));
 			return;
+		case "delete": {
+			const job = store.remove(need(rest[0]));
+			console.log(`deleted ${job.id}  (${job.status})`);
+			return;
+		}
 		case "resume": {
 			const { id: only, costCap } = resumeArgs(rest);
 			const ids = only ? [only] : store.list().filter((j) => UNFINISHED.includes(j.status)).map((j) => j.id);

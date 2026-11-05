@@ -36,8 +36,8 @@ describe("panel UI helpers", () => {
 		assert.equal(actionLabel("accept"), "Accept and create PR");
 		assert.equal(actionLabel("reject"), "Reject");
 		assert.deepEqual(actionsFor({ id: ID, status: "awaiting_plan_approval" }), ["approve", "reject"]);
-		assert.deepEqual(actionsFor({ id: ID, status: "failed" }), ["reject", "resume"]);
-		assert.deepEqual(actionsFor({ id: ID, status: "done" }), []);
+		assert.deepEqual(actionsFor({ id: ID, status: "failed" }), ["reject", "resume", "delete"]);
+		assert.deepEqual(actionsFor({ id: ID, status: "done" }), ["delete"]);
 	});
 
 	test("accept sheet names the branches and warns when the target is not main", () => {
@@ -89,16 +89,16 @@ describe("panel UI helpers", () => {
 
 	test("every next-step sentence is one the buttons can carry out", () => {
 		const over = { id: ID, status: "over_budget", resumeFrom: "working", costTotal: 6 };
-		assert.deepEqual(actionsFor(over), ["reject", "resume"]);
+		assert.deepEqual(actionsFor(over), ["reject", "resume", "delete"]);
 		assert.match(nextHint(over).text, /higher cap/);
 		assert.match(confirmCopy("resume", over).body, /new cap/);
 		// Crew refuses a new cap for these two, so the page must not offer one.
 		for (const fixed of [{ id: ID, status: "over_budget" }, { ...over, ci: {} }]) {
-			assert.deepEqual(actionsFor(fixed), ["reject"]);
+			assert.deepEqual(actionsFor(fixed), ["reject", "delete"]);
 			assert.doesNotMatch(nextHint(fixed).text, /resume/i);
 		}
 		assert.match(nextHint({ id: ID, status: "proposal" }).text, /did not push/);
-		assert.deepEqual(actionsFor({ id: ID, status: "proposal" }), []);
+		assert.deepEqual(actionsFor({ id: ID, status: "proposal" }), ["delete"]);
 	});
 
 	test("resume sheet warns about a second copy unless the job failed", () => {

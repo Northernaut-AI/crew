@@ -13,6 +13,7 @@ Run `crew` with no command to see the short help.
 | [`crew stats`](#crew-stats) | Shows step time and cost for each role, from all jobs. |
 | [`crew approve`](#crew-approve) | Approves the plan, the push, or a human fix. |
 | [`crew reject`](#crew-reject) | Cancels a job. |
+| [`crew delete`](#crew-delete) | Removes a stopped job from the logbook. |
 | [`crew resume`](#crew-resume) | Continues a job after a crash, an error or a cap stop. |
 | [`crew log`](#crew-log) | Shows the outputs of steps. |
 | [`crew issues`](#crew-issues) | Lists the bugs and ideas that a job's steps reported, and can file them. |
@@ -160,6 +161,17 @@ Sets the job to `cancelled`. The reason becomes the note. The default note is `r
 - This works from any status, also from `done`.
 - This changes only the job file. **It does not stop a running step.** A process that is still working on the job can overwrite the status when it saves.
 - For a board job, this frees the issue.
+
+## crew delete
+
+```
+crew delete <job>
+```
+
+Deletes the job file. Crew allows this only for a stopped job: `done`, `cancelled`, `proposal`, `ready`, `failed` or `over_budget`. For any other status, reject the job first.
+
+- The step logs go with the job file. **This cannot be undone.**
+- The job branch and its worktree stay. `crew board` cleans up worktrees.
 
 ## crew resume
 
