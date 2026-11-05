@@ -36,7 +36,7 @@ gh auth login
 
 ## Set the permission gate
 
-> **Warning.** Crew runs every step on `pi`. The permission gate comes from the northernaut-pi package in Pi's settings. **Without that package, the steps have no gate.** Issue #17 tracks this default.
+> **Warning.** Crew runs every step on `pi`. The permission gate comes from the northernaut-pi package in Pi's settings. **Without that package, crew refuses to start a step with plain `pi`**, and says how to install it (#48). A `CREW_PI` command of your own is not checked: make sure it loads the gate.
 
 If you start Pi through a command of your own, set `CREW_PI` to it:
 

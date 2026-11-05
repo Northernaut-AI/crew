@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { ALLOWED_TOOLS, ARC_TOOLS, DEFAULTS, validateConfig } from "../src/config.ts";
-import { PiJsonCollector, PiEngine, parsePiJson, piArgs } from "../src/engine.ts";
+import { missingGate, PiJsonCollector, PiEngine, parsePiJson, piArgs } from "../src/engine.ts";
 
 test("piArgs keeps MCP off when a role has no Arc tools", () => {
 	const a = piArgs("j-coach-r1", "m/x", ["read", "grep"]);
@@ -95,4 +97,29 @@ test("parses a real Pi 1.4.0 stream", () => {
 	const r = parsePiJson(readFileSync(new URL("./fixtures/pi-1.4.0-step.jsonl", import.meta.url), "utf8"));
 	assert.equal(r.text, "PLAN OK");
 	assert.equal(r.cost, 0);
+});
+
+test("plain pi with no northernaut-pi package in Pi's settings: no step starts (#48)", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "crew-pidir-"));
+	const env = { PI_CODING_AGENT_DIR: dir };
+	assert.match(missingGate("pi", env) ?? "", /no northernaut-pi package, so this step would run with no permission gate/);
+	assert.match(missingGate("C:\\Users\\me\\AppData\\Roaming\\npm\\pi.cmd", env) ?? "", /no northernaut-pi package/, "the real pi, by any path");
+	writeFileSync(join(dir, "settings.json"), JSON.stringify({ packages: ["npm:other-package"] }));
+	assert.ok(missingGate("pi", env), "another package is not the gate");
+	for (const pkg of ["git:github.com/Northernaut-AI/northernaut-pi", "/opt/tools/northernaut-pi", { source: "npm:northernaut-pi@0.3.0" }]) {
+		writeFileSync(join(dir, "settings.json"), JSON.stringify({ packages: [pkg] }));
+		assert.equal(missingGate("pi", env), undefined, JSON.stringify(pkg));
+	}
+	writeFileSync(join(dir, "settings.json"), "{ broken");
+	assert.ok(missingGate("pi", env), "a broken settings file fails closed");
+	assert.equal(missingGate("pi", { ...env, CREW_PI_NO_EXTENSIONS: "1" }), undefined, "crew-plain on purpose");
+	assert.equal(missingGate("/home/me/bin/pi-with-gate", env), undefined, "a wrapper of your own");
+	const prev = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = dir;
+	try {
+		await assert.rejects(new PiEngine("pi").runStep({ role: "worker", sessionId: "s", model: "m/x", tools: ["read"], cwd: ".", prompt: "p" } as never), /no permission gate/);
+	} finally {
+		if (prev === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = prev;
+	}
 });

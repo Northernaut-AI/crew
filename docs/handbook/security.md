@@ -26,7 +26,7 @@
 
 ## When the gate is off
 
-> **Warning.** The gate is off in two cases: Pi does not load the northernaut-pi package (issue #17), or a job has the `crew-plain` profile in the panel, which needs `--allow-plain`. The agents then run commands with no check.
+> **Warning.** The gate is off when a job has the `crew-plain` profile in the panel, which needs `--allow-plain`, or when your own `CREW_PI` command does not load it. The agents then run commands with no check. Crew refuses to start a step with plain `pi` when Pi's settings have no northernaut-pi package (#48).
 
 ## Panel
 

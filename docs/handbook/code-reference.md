@@ -135,6 +135,8 @@ Helpers of the dispatcher.
 | `killTree` | Stops a process and everything that it started. |
 | `stepEnv` | The environment of one step. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
+| `defaultPiDir`, `gatePackageInstalled` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), and whether its `settings.json` lists the northernaut-pi package. |
+| `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls and the blocked commands. |
 | `parsePiJson` | Reads a whole stream at once. |
 | `textOf` | The text of a message's content. |
