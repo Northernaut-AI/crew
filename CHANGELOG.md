@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 ### Fixed
+- PR fix jobs (`crew fix-pr`, Fix checks) start at the PR commit you looked at, and refuse if the PR moved since. They run no `worktreeSetup` and copy no `worktreeCopy` files: the PR's install scripts and your `.env` files wait for a person. The reviewer reviews only the job's own commits. A fix job pushes only while its PR is open, so it never opens a second PR from someone's branch, nor recreates a branch after its PR was merged. The fetch works in a single-branch clone (#90).
+- A job's first worker commit is named after the task, so a one-commit PR's squash title is no longer "fix: worker round 1 (crew)" (#90).
+- Snapshots, coverage files or a test database that crew's own test run writes no longer dirty the job tree: crew undoes what the run left when the tree was clean before it. Git-ignored files stay (#76).
+- When the diff changes the test setup (`package.json`, a test runner's config, `conftest.py`, ...) or deletes test files, the reviewer is no longer told a passing run means it need not run the tests. In a test-fix round the worker gets only the test failure, not the review it already addressed (#81).
 - A board pass in one repo no longer blocks passes in other repos. The pass lock is now one file per repo (`~/.crew/board-pass-<folder>-<hash>.lock`), and the panel's busy check and Auto-pick sheet are per folder too. `board-claim.lock` still keeps one issue to one job (#61). An old `~/.crew/board.lock` is no longer used: delete it when no older crew runs a pass. The panel's health check still flags a stale one.
 - The panel Board says when a repo has more than 100 open issues: To do and Assigned to me show the newest 100 and a note with how many are not shown (#85).
 - `crew delete` takes the job's lock, so a resume or approve cannot start on a job while it is deleted (#79).
@@ -22,11 +26,11 @@
 - A failed or needs-you job in the panel now says what happened and what to do: a model provider error, the commands the permission gate blocked, and failing tests (with whether they already failed before the job). The job page also shows the issue and whether crew assigned it to you.
 - Board jobs (`crew board`, Auto-pick, Start job) and fix jobs (`crew fix-pr`, Fix checks) always stop for plan approval and push approval again, whatever the skip settings say. Other people write issues, and a fix job pushes to someone else's branch with commits shaped by CI logs (#90).
 - `crew fix-pr` refuses a PR whose head is the default branch, `main` or `master`, so a fix job never pushes there (#90).
-- Auto-pick with "Jobs at once" above 1 starts that many jobs. Only an issue labelled `risk:tier2` runs alone now; the `parallel-safe` label no longer matters.
 - A local job no longer loops on reviews of the same code. If the code did not change since the last review, `crew approve` on `needs_human` sends that review to the worker. A change you made goes to the reviewer. Uncommitted edits are committed first.
 - A local worker that the permission gate stops from committing no longer ends the job: crew commits what each round leaves. An approving review over uncommitted changes stops the job, so a push can never leave the reviewed work behind (#71).
 - `maxReviewRounds` counts finished reviews. Approvals and test fixes do not use it up.
 ### Changed
+- Auto-pick runs jobs side by side by default (it was opt-in): with "Jobs at once" above 1 it starts that many jobs. Only an issue labelled `risk:tier2` runs alone now; the `parallel-safe` label no longer matters.
 - A job you reject files nothing, and a board or fix job files only after its push: other people wrote its issue or CI log, so its findings are not filed under your login when it stops. `crew issues <job> --file` still files on request. A finding with a range over 20 lines no longer hides later findings in that file, and the list of findings the reviewer gets is fenced as data (#81).
 - A `--ci` step, also when run on your own machine, gets no GitHub login: `gh` gets an empty config folder, and git an empty credential helper list (through `GIT_CONFIG_PARAMETERS`), no prompts, no ssh agent and no ssh keys. Before, dropping the token variables left `gh`'s keyring login and git's credential helpers working (#47).
 - Crew refuses to start a step with plain `pi` when Pi's settings (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) have no northernaut-pi package. Before, every step then ran with no permission gate, and crew did not say so. `crew-plain` on purpose and a `CREW_PI` command of your own still run (#48).

@@ -58,6 +58,14 @@ describe("readFixablePr", () => {
 		await assert.rejects(readFixablePr("/repo", 7, fake(view({ headRefName: "master" }), {}, "trunk").exec, "/neutral"), /default branch/);
 	});
 
+	test("gives the head commit, and refuses a PR that moved since the person looked (#90)", async () => {
+		const sha = "b".repeat(40);
+		const { exec } = fake(view({ headRefOid: sha }), { "2": "x" });
+		assert.equal((await readFixablePr("/repo", 7, exec, "/neutral", sha)).sha, sha);
+		await assert.rejects(readFixablePr("/repo", 7, exec, "/neutral", "c".repeat(40)), /moved after you looked: it is now at bbbbbbb/);
+		assert.match((await readFixablePr("/repo", 7, exec, "/neutral")).task, /did not install dependencies or copy `\.env` files/);
+	});
+
 	test("names the PR's author", async () => {
 		const r = await readFixablePr("/repo", 7, fake(view({ author: { login: "octo" } })).exec, "/neutral");
 		assert.equal(r.author, "octo");

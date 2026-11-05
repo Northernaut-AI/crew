@@ -135,7 +135,8 @@ export function buildCommand(r: ActionRequest): Command {
 	if (onPr && r.action !== "fix-pr" && profile === "crew-plain") throw new Error("a merge starts no agent, so crew-plain does not apply to it");
 	if (profile === "crew-plain" && r.action === "fix-pr") throw new Error("a failing check's log is text that other code writes, so fix-pr needs the permission gate");
 	if (r.pr !== undefined && !onPr) throw new Error("pr is only allowed for merge, pr-ready and fix-pr");
-	for (const k of ["sha", "method"] as const) if (r[k] !== undefined && r.action !== "merge") throw new Error(`${k} is only allowed for merge`);
+	if (r.sha !== undefined && r.action !== "merge" && r.action !== "fix-pr") throw new Error("sha is only allowed for merge and fix-pr");
+	if (r.method !== undefined && r.action !== "merge") throw new Error("method is only allowed for merge");
 	if (r.issueNumber !== undefined) {
 		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
 		if (typeof r.issueNumber !== "number" || !Number.isInteger(r.issueNumber) || r.issueNumber < 1) throw new Error("issueNumber must be a whole number above 0");
@@ -171,8 +172,10 @@ export function buildCommand(r: ActionRequest): Command {
 			const repo = repoPath(r.repo);
 			if (typeof r.pr !== "number" || !Number.isInteger(r.pr) || r.pr < 1) throw new Error("pr must be a whole number above 0");
 			const base = [r.action, "--repo", repo, "--pr", String(r.pr)];
-			if (r.action !== "merge") return cmd(base);
+			if (r.action === "pr-ready") return cmd(base);
+			if (r.action === "fix-pr" && r.sha === undefined) return cmd(base);
 			if (typeof r.sha !== "string" || !FULL_SHA.test(r.sha)) throw new Error("sha must be a full commit id");
+			if (r.action === "fix-pr") return cmd([...base, "--sha", r.sha]); // the PR's code as the person saw it on the card (#90)
 			if (r.method !== undefined && !["squash", "merge", "rebase"].includes(r.method)) throw new Error("method must be squash, merge or rebase");
 			return cmd([...base, "--sha", r.sha, ...(r.method ? ["--method", r.method] : [])]);
 		}

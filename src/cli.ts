@@ -324,14 +324,14 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "fix-pr": {
-			const { repo, pr } = prArgs(rest);
+			const { repo, pr, sha: lookedAt } = prArgs(rest);
 			const { realExec } = await import("./panel/health.ts");
 			// A fix job never skips an approval: it pushes to a branch someone else may own, with commits shaped by CI log text.
 			const { noIssues } = resolveRunOptions(readSettings(home), {});
-			const { branch, author, task } = await readFixablePr(repo, pr, realExec, home);
+			const { branch, sha, author, task } = await readFixablePr(repo, pr, realExec, home, lookedAt);
 			if (author) console.log(`PR #${pr} is by ${author}: the push adds commits to their branch.`);
 			const crew = await getCrew();
-			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, ...(noIssues ? { noIssues } : {}) }));
+			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, fixSha: sha, ...(noIssues ? { noIssues } : {}) }));
 			console.log(summary(job));
 			process.exitCode = exitCodeFor([job]);
 			return;

@@ -1,6 +1,6 @@
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, noCommitsNote, pushOnce, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
+import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, noCommitsNote, prTitle, pushOnce, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPlan, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { extensionArgs } from "./engine.ts";
@@ -69,7 +69,7 @@ export class Crew {
 	 * `fixBranch` (with `worktree`): start from that branch on origin and push back to it, to fix an open PR.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
 		const cfg = withJobModels(this.configFor(repo, repo), opts.models);
 		const id = newJobId();
 		const now = new Date().toISOString();
@@ -96,7 +96,7 @@ export class Crew {
 			if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) this.store.save(job);
 			if (opts.worktree) {
 				try {
-					job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch);
+					job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined);
 				} catch (err) {
 					return this.stop(job, "cancelled", `worktree setup failed: ${err instanceof Error ? err.message : err}`); // cancelled, not failed: a resume must never fall back to your checkout
 				}
@@ -265,14 +265,14 @@ export class Crew {
 							job.testsBefore = (await this.runTests(job.repo, job.testCommand!)).exitCode;
 							this.store.save(job);
 						}
-						const feedback = lastOutput(job, "reviewer");
+						const feedback = testsFail(job) ? undefined : lastOutput(job, "reviewer"); // a test-fix round: only the failure, not a review already addressed (#81)
 						const step = await this.step(job, "worker", cfg, workerPrompt(job, lastOutput(job, "planner") ?? "", feedback, true));
 						let head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
 						// The agent may not be able to commit: a sandbox has `.git` read-only, and the gate can block git commit. Crew commits on the host (no repo hooks), as in CI.
 						const nested = job.sandboxCfg ? nestedGitDirs(job.repo) : [];
 						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`);
-						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : `fix: worker round ${job.round} (crew)`;
+						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`; // one commit: its message becomes the squash title (#90)
 						if (await this.commitAll(job, message)) head = await this.actions.head(job.repo);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						if (!advanced) return this.stop(job, "needs_human", noCommitsNote(job, step));
@@ -285,7 +285,7 @@ export class Crew {
 						const head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `expected branch ${job.branch} checked out for review, found ${head.branch}`);
 						if (testsLocally(job)) {
-							await testOnce(job, head.sha, this.runTests, () => this.store.save(job));
+							await testOnce(job, head.sha, this.runTests, () => this.store.save(job), this.actions);
 							if (testsFail(job)) {
 								if ((job.testFixes ?? 0) >= MAX_TEST_FIXES) return this.stop(job, "needs_human", `\`${job.testCommand}\` still fails after ${MAX_TEST_FIXES} fix rounds (exit ${job.tested!.exitCode})`);
 								job.testFixes = (job.testFixes ?? 0) + 1;

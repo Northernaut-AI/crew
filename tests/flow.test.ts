@@ -55,10 +55,12 @@ class FakeActions implements Actions {
 	}
 	worktreeFails = false;
 	worktreeFrom?: string;
-	async prepareWorktree(_repo: string, branch: string, from?: string) {
+	worktreeSha?: string;
+	async prepareWorktree(_repo: string, branch: string, fix?: { from: string; sha?: string }) {
 		if (this.worktreeFails) throw new Error("worktree add failed");
 		this.branch = branch;
-		this.worktreeFrom = from;
+		this.worktreeFrom = fix?.from;
+		this.worktreeSha = fix?.sha;
 		return `/worktrees/${branch.replaceAll("/", "-")}`;
 	}
 	async removeWorktree() {}
@@ -114,8 +116,10 @@ class FakeActions implements Actions {
 			throw new Error("process killed after push");
 		}
 	}
-	async findPr() {
-		return this.pr;
+	/** The open PR of a fix job's branch; undefined once it is merged or closed. */
+	fixPr?: string = "https://github.com/o/r/pull/9";
+	async findPr(_repo: string, branch: string) {
+		return branch === this.worktreeFrom ? this.fixPr : this.pr;
 	}
 	/** What the job changed, as `git diff --name-only base..head` would list it. */
 	changed: string[] = ["src/a.ts"];
@@ -552,7 +556,7 @@ describe("crew flow", () => {
 		m.engine.leavesChanges = true;
 		const job = await m.crew.approve((await m.crew.start("t", sbxRepo)).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
-		assert.deepEqual(m.actions.crewCommits, ["fix: worker round 1 (crew)", "fix: worker round 2 (crew)"]);
+		assert.deepEqual(m.actions.crewCommits, ["crew: t", "fix: worker round 2 (crew)"]);
 		assert.equal(job.reviewedSha, "crew2", "the reviewer saw crew's commit");
 		const workers = m.engine.calls.filter((c) => c.role === "worker");
 		for (const w of workers) {
@@ -573,7 +577,7 @@ describe("crew flow", () => {
 		Object.assign(m.engine, { commits: false, leavesChanges: true });
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
-		assert.deepEqual(m.actions.crewCommits, ["fix: worker round 1 (crew)"]);
+		assert.deepEqual(m.actions.crewCommits, ["crew: t"]);
 		const w = m.engine.calls.find((c) => c.role === "worker")!;
 		assert.match(w.prompt, /Do NOT run git add or git commit: the crew commits every change you leave/);
 		assert.doesNotMatch(w.prompt, /Commit your changes there/);
@@ -615,6 +619,26 @@ describe("crew flow", () => {
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "done");
 		assert.deepEqual(actions.pushedBranches, ["feature/x"]);
+		assert.equal(job.prUrl, "https://github.com/o/r/pull/9", "the PR it fixes");
+		assert.equal(actions.prsCreated, 0, "never a second PR from someone's branch (#90)");
+	});
+
+	test("a PR fix starts at the commit the person looked at (#90)", async () => {
+		const { crew, actions } = make({ planner: ["P"] });
+		await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x", fixSha: "a".repeat(40) });
+		assert.equal(actions.worktreeSha, "a".repeat(40));
+	});
+
+	test("a PR fix does not push once its PR is merged or closed (#90)", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x" });
+		job = await crew.approve(job.id);
+		actions.fixPr = undefined;
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "failed");
+		assert.match(job.note ?? "", /no longer open/);
+		assert.equal(actions.pushes, 0);
+		assert.equal(actions.prsCreated, 0);
 	});
 
 	test("pushes the exact reviewed commit and verifies the remote (review round 3)", async () => {

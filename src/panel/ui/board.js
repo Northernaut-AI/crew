@@ -54,7 +54,7 @@ function fixSheet(p) {
 	sheet(`<h2 id="sheet-title">Fix the checks of #${p.number}?</h2><p>${esc(p.title)}</p>
 		<p>Crew starts a job on <span class="mono">${esc(p.head)}</span> with the failing checks and their log. It always asks you to approve the plan and the push. A push updates this PR, and its checks run again.</p>
 		<p class="meta">Failing: ${esc(failed.map((c) => c.name).join(", "))}</p>
-		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-fix-pr="${p.number}">Start job</button></div>`);
+		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-fix-pr="${p.number}" data-sha="${esc(p.sha)}">Start job</button></div>`);
 }
 
 function acceptSheet(p, methods) {

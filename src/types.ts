@@ -81,7 +81,8 @@ export interface Job {
 	/** Exit code of `testCommand` before the first worker step. Not 0: the suite already failed, so it cannot block this job. */
 	testsBefore?: number;
 	/** The last run of `testCommand` on a job commit. `output` (the end, cleaned) only when it failed. */
-	tested?: { sha: string; exitCode: number; output?: string };
+	/** `setupChanged`: test setup files the diff changed or deleted, so a pass does not prove much (#81). */
+	tested?: { sha: string; exitCode: number; output?: string; setupChanged?: string[] };
 	/** Worker rounds in a row that went to fixing a failing test. */
 	testFixes?: number;
 	/** Set for headless CI jobs (`crew run --ci`). */
@@ -221,7 +222,8 @@ export interface Engine {
 export interface Actions {
 	prepareBranch(repo: string, branch: string): Promise<void>;
 	/** New worktree with `branch` from origin/`from` (main by default), set up per .crew.json; returns its path. Your checkout is untouched. */
-	prepareWorktree(repo: string, branch: string, from?: string): Promise<string>;
+	/** A worktree on a new branch. `fix`: a PR fix job: start from that branch, at `sha` if given, with no setup and no copied files (the PR's code is not trusted yet). */
+	prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string>;
 	/** Removes the assignment crew made on the job's issue. */
 	releaseIssue?(job: Job): Promise<void>;
 	/** Removes a job's worktree (only after its branch is pushed). */
@@ -248,6 +250,8 @@ export interface Actions {
 	/** Local jobs: where `origin` pushes, read before any step. */
 	pushUrl?(repo: string): Promise<string | undefined>;
 	findPr(repo: string, branch: string): Promise<string | undefined>;
+	/** Undoes what a test run left in a tree that was clean before it (#76). */
+	discardChanges?(repo: string): Promise<void>;
 	/** `draft`: no person approved the push. */
 	createPr(repo: string, branch: string, title: string, body: string, base?: string, draft?: boolean): Promise<string>;
 	/** URL of an issue, open or closed, with exactly this title. */

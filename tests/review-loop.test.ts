@@ -80,7 +80,7 @@ describe("a worker the gate stops from committing (j202611051044ffkm)", () => {
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		assert.deepEqual(roles(), ["worker", "reviewer", "worker", "reviewer"]);
-		assert.deepEqual(a.messages, ["fix: worker round 1 (crew)", "fix: worker round 2 (crew)"]);
+		assert.deepEqual(a.messages, ["crew: t", "fix: worker round 2 (crew)"]);
 		assert.equal(job.reviewedSha, "c2");
 		job = await crew.approve(job.id);
 		assert.deepEqual(a.pushed, ["c2"], "the reviewed work, not the base commit");
@@ -231,6 +231,17 @@ describe("crew runs the tests of a local job", () => {
 		assert.equal(job.tested?.exitCode, 0);
 		assert.match(m.last("reviewer"), /Crew ran `npm test` on this commit: it passed/);
 		assert.deepEqual(m.testRuns, ["npm test", "npm test", "npm test"], "before the work, and on each new commit");
+	});
+
+	test("a test-fix round gets the failure only, not the review the last round already addressed (#81)", async () => {
+		const m = make({ planner: ["P"], worker: ["w", "w", "w"], reviewer: [NO, OK] }, { tests: [0, 0, 1, 0] });
+		const job = await m.crew.approve((await m.crew.start("t", testedRepo, { runTests: true })).id);
+		const workers = m.calls.filter((c) => c.role === "worker").map((c) => c.prompt);
+		assert.equal(workers.length, 3);
+		assert.match(workers[1], /Reviewer feedback to address/);
+		assert.match(workers[2], /boom exit 1/);
+		assert.doesNotMatch(workers[2], /Reviewer feedback to address/);
+		assert.equal(job.status, "awaiting_push_approval");
 	});
 
 	test("the worker's test fixes are limited, then a person decides; approve gives the worker another go", async () => {

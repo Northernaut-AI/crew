@@ -113,14 +113,14 @@ Helpers of the dispatcher.
 | `isRunning` | Another process may be saving a job with this status. |
 | `filesOnStop` | This job files its findings at this stop. |
 | `afterHuman` | Where a job goes on from `needs_human`: the reviewer if the code changed, else the worker. |
-| `testOnce` | Runs the test command once for a commit. |
+| `testOnce` | Runs the test command once for a commit, undoes what the run left in a clean tree, and notes test setup files the diff changed. |
 | `ciChecks` | The CI checks after an approving review. |
 | `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved. |
 | `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person: CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
-| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. |
+| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, and never opens a PR. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
 
@@ -220,13 +220,14 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `discardChanges`.
 
 ## src/prompts.ts
 
 | Name | Purpose |
 | --- | --- |
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. |
+| `reviewBase` | Where the reviewed diff starts: the CI base, else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |
 | `reviewVerdict` | The verdict under crew's rule: only a `[must]` item can send work back. |
@@ -337,7 +338,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `fetchIssue`, `readTaskFile`, `ciIssueTask` | Read the task. |
 | `checkHandoff`, `bundleHeads`, `publishHandoff` | Verify and publish a hand-off. |
 | `ciBase` | Finds the PR base. |
-| `CiGitActions` | Git for CI: branches from the checkout, plain `git push`, draft PRs, `handoff`. |
+| `CiGitActions` | Git for CI: branches from the checkout, plain `git push` (the base class's, with no saved push URL), draft PRs, `handoff`. |
 | `ciMain`, `publishMain` | The entry points. They always write a result and return an exit code. |
 | `agentResult` | Keeps the agent job's cost, tests and steps. |
 
@@ -708,6 +709,6 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 
 | Name | What it does |
 |---|---|
-| `readFixablePr`, `FixablePr` | Reads the PR and gives its branch and the task. Refuses a PR that is closed, from a fork, or with no failing check. Adds the end of the log of up to 3 failed GitHub Actions runs, with secrets hidden. |
+| `readFixablePr`, `FixablePr` | Reads the PR and gives its branch, head commit and the task. Refuses a PR that is closed, from a fork, moved since the commit you looked at, or with no failing check. Adds the end of the log of up to 3 failed GitHub Actions runs, with secrets hidden. |
 | `startFixJob` | Starts a fix job unless the PR has one, under `withClaim`. |
 | `fixPrTask` | The task text: the failing checks, the log marked as data, and the rule to never skip or weaken a test. |

@@ -120,14 +120,23 @@ export class GitActions implements Actions {
 		await run("git", ["switch", "-c", branch], repo);
 	}
 
-	async prepareWorktree(repo: string, branch: string, from = "main"): Promise<string> {
-		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from)) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
+	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string> {
+		const from = fix?.from ?? "main";
+		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
-		await run("git", ["fetch", "origin", from], repo);
+		// A full refspec: a single-branch clone has no origin/<from> otherwise (#90).
+		await run("git", ["fetch", "origin", `+refs/heads/${from}:refs/remotes/origin/${from}`], repo);
+		if (fix?.sha) {
+			// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
+			const now = await run("git", ["rev-parse", `refs/remotes/origin/${from}^{commit}`], repo);
+			if (now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
+		}
 		try {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
-			await run("git", ["worktree", "add", "-b", branch, dir, `origin/${from}`], repo);
+			await run("git", ["worktree", "add", "-b", branch, dir, fix?.sha ?? `origin/${from}`], repo);
+			// A fix job runs on someone's PR branch: its install scripts and the copied .env files wait for a person (#90).
+			if (fix) return dir;
 			for (const f of cfg.worktreeCopy) {
 				if (!existsSync(join(repo, f))) continue;
 				// Git-ignored and untracked only: a copied tracked file could carry local edits into a commit and the PR.
@@ -179,6 +188,12 @@ export class GitActions implements Actions {
 
 	async uncommitted(repo: string): Promise<string[]> {
 		return (await run("git", ["status", "--porcelain"], repo)).split("\n").map((l) => l.trim()).filter(Boolean);
+	}
+
+	/** Back to the last commit: undoes edits and removes new untracked files, leaving git-ignored ones (node_modules) alone. */
+	async discardChanges(repo: string): Promise<void> {
+		await run("git", ["checkout", "--", "."], repo);
+		await run("git", ["clean", "-fdq"], repo);
 	}
 
 	async commitAll(repo: string, message: string, runHooks = false): Promise<boolean> {

@@ -283,7 +283,7 @@ describe("sandbox (local jobs)", () => {
 		assert.deepEqual(docker.running(), [], "no container left while the push waits for approval");
 		assert.equal(docker.count("run"), 2, "recreated for the worker and reviewer");
 		for (const c of engine.calls) assert.deepEqual(c.sandbox, { name: `crew-${j.id}`, root: c.cwd });
-		assert.deepEqual(actions.commits, ["fix: worker round 1 (crew)"], "crew commits the sandboxed worker's changes on the host");
+		assert.deepEqual(actions.commits, ["crew: t"], "crew commits the sandboxed worker's changes on the host");
 		j = await crew.approve(j.id);
 		assert.equal(j.status, "done");
 		assert.deepEqual(docker.running(), []);

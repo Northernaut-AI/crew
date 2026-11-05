@@ -215,7 +215,10 @@ describe("panel PR actions", () => {
 		assert.deepEqual(buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7 }).args, ["fix-pr", "--repo", "/r", "--pr", "7"]);
 		assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew-plain", repo: "/r", pr: 7 }), /gate/);
 		for (const pr of [0, -1, 1.5, "7"]) assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr } as never), /pr must/);
-		assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, sha: SHA }), /sha is only/);
+		// The commit on the card: the job starts there, or refuses if the PR moved (#90).
+		assert.deepEqual(buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, sha: SHA }).args, ["fix-pr", "--repo", "/r", "--pr", "7", "--sha", SHA]);
+		for (const sha of ["abc1234", "--admin", ""]) assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, sha }), /sha must/);
+		assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, method: "squash" }), /method is only/);
 	});
 	test("those fields belong to those actions", () => {
 		assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/r", pr: 7 }), /pr is only/);

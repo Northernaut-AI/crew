@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { GitActions } from "../src/actions.ts";
+import { testOnce } from "../src/flow-steps.ts";
+import { reviewBase, reviewerPrompt } from "../src/prompts.ts";
+import type { Job } from "../src/types.ts";
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
+
+/** origin with `main` and a PR branch `feature/x`, and a clone of it. */
+function repos() {
+	const root = mkdtempSync(join(tmpdir(), "crew-fixjob-"));
+	const origin = join(root, "origin");
+	git(root, "init", "-q", "-b", "main", origin);
+	writeFileSync(join(origin, "a.txt"), "a\n");
+	writeFileSync(join(origin, ".crew.json"), JSON.stringify({ worktreeSetup: ["git", "status"], worktreeCopy: [".env"] }));
+	writeFileSync(join(origin, ".gitignore"), ".env\nnode_modules/\n");
+	git(origin, "add", ".");
+	git(origin, "commit", "-qm", "init");
+	git(origin, "checkout", "-qb", "feature/x");
+	writeFileSync(join(origin, "b.txt"), "b\n");
+	git(origin, "add", ".");
+	git(origin, "commit", "-qm", "pr");
+	const head = git(origin, "rev-parse", "HEAD");
+	git(origin, "checkout", "-q", "main");
+	const clone = join(root, "clone");
+	git(root, "clone", "-q", "--single-branch", "-b", "main", origin, clone);
+	writeFileSync(join(clone, ".env"), "SECRET=1\n");
+	return { root, origin, clone, head };
+}
+
+describe("PR fix jobs (#90)", () => {
+	test("start from the PR's branch in a single-branch clone, at the commit looked at, with no setup and no copied .env", async () => {
+		const { root, clone, head } = repos();
+		process.env.CREW_HOME = join(root, "home");
+		try {
+			const dir = await new GitActions().prepareWorktree(clone, "crew/j1", { from: "feature/x", sha: head });
+			assert.equal(git(dir, "rev-parse", "HEAD"), head);
+			assert.equal(existsSync(join(dir, ".env")), false, "your .env waits until a person has looked");
+		} finally {
+			delete process.env.CREW_HOME;
+		}
+	});
+
+	test("refuse a PR branch that moved after the person looked", async () => {
+		const { root, origin, clone, head } = repos();
+		git(origin, "checkout", "-q", "feature/x");
+		writeFileSync(join(origin, "c.txt"), "c\n");
+		git(origin, "add", ".");
+		git(origin, "commit", "-qm", "later push");
+		process.env.CREW_HOME = join(root, "home");
+		try {
+			await assert.rejects(new GitActions().prepareWorktree(clone, "crew/j2", { from: "feature/x", sha: head }), /feature\/x moved after you looked/);
+		} finally {
+			delete process.env.CREW_HOME;
+		}
+	});
+
+	test("the reviewer reviews from where the worker started, not main", () => {
+		const job = { id: "j1", task: "t", repo: "/wt", branch: "crew/j1", round: 1, steps: [{ role: "worker", round: 1, status: "done", headBefore: "s".repeat(40) }] } as unknown as Job;
+		assert.equal(reviewBase(job), "s".repeat(40));
+		assert.match(reviewerPrompt(job), new RegExp(`git diff ${"s".repeat(40)}\\.\\.\\.crew/j1`));
+		assert.equal(reviewBase({ ...job, steps: [] }), "main");
+	});
+});
+
+describe("a host test run (#76, #81)", () => {
+	const local = (repo: string, over: Partial<Job> = {}) => ({ id: "j1", task: "t", repo, branch: "crew/j1", round: 1, status: "reviewing", testCommand: "npm test", runTests: true, steps: [], ...over }) as unknown as Job;
+
+	test("what the run writes is undone in a tree that was clean, and ignored files stay", async () => {
+		const { clone } = repos();
+		const job = local(clone);
+		await testOnce(job, "sha1", async (repo) => {
+			writeFileSync(join(repo, "coverage.xml"), "x");
+			writeFileSync(join(repo, "a.txt"), "snapshot changed\n");
+			return { exitCode: 0, output: "" };
+		}, () => {}, new GitActions());
+		assert.equal(existsSync(join(clone, "coverage.xml")), false);
+		assert.equal(readFileSync(join(clone, "a.txt"), "utf8"), "a\n");
+		assert.equal(existsSync(join(clone, ".env")), true, "git-ignored: left alone");
+		assert.equal(job.tested?.exitCode, 0);
+	});
+
+	test("a tree with changes before the run is left as it is", async () => {
+		const { clone } = repos();
+		writeFileSync(join(clone, "a.txt"), "the worker's edit\n");
+		await testOnce(local(clone), "sha1", async (repo) => {
+			writeFileSync(join(repo, "coverage.xml"), "x");
+			return { exitCode: 0, output: "" };
+		}, () => {}, new GitActions());
+		assert.equal(readFileSync(join(clone, "a.txt"), "utf8"), "the worker's edit\n");
+		assert.equal(existsSync(join(clone, "coverage.xml")), true);
+	});
+
+	test("a pass after the diff changed the test setup or deleted a test is no proof, and the reviewer is told", async () => {
+		const { clone } = repos();
+		const base = git(clone, "rev-parse", "HEAD");
+		writeFileSync(join(clone, "package.json"), JSON.stringify({ scripts: { test: "true" } }));
+		writeFileSync(join(clone, "vitest.config.ts"), "export default {}");
+		git(clone, "add", ".");
+		git(clone, "commit", "-qm", "setup");
+		const job = local(clone, { steps: [{ role: "worker", round: 1, status: "done", headBefore: base }] as Job["steps"] });
+		const sha = git(clone, "rev-parse", "HEAD");
+		await testOnce(job, sha, async () => ({ exitCode: 0, output: "" }), () => {}, new GitActions());
+		assert.deepEqual(job.tested?.setupChanged?.sort(), ["package.json", "vitest.config.ts"]);
+		const prompt = reviewerPrompt(job);
+		assert.match(prompt, /it passed\. But this diff changes the test setup or deletes tests \(package\.json, vitest\.config\.ts\)/);
+		assert.doesNotMatch(prompt, /You need not run it again/);
+		const plain = local(clone, { tested: { sha, exitCode: 0 } });
+		assert.match(reviewerPrompt(plain), /You need not run it again/);
+	});
+});
