@@ -66,6 +66,8 @@ export interface Job {
 	pushedSha?: string;
 	/** Fixing a failing PR (`crew fix-pr`): the PR's own branch on origin. Crew pushes here, so the open PR updates; `branch` stays the job's local branch. */
 	pushTo?: string;
+	/** The number of the PR a fix job fixes: its push checks that this PR is still open. */
+	fixPr?: number;
 	/** GitHub issue this job works on (crew board). The PR closes it. */
 	issue?: number;
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
@@ -81,7 +83,8 @@ export interface Job {
 	/** Exit code of `testCommand` before the first worker step. Not 0: the suite already failed, so it cannot block this job. */
 	testsBefore?: number;
 	/** The last run of `testCommand` on a job commit. `output` (the end, cleaned) only when it failed. */
-	tested?: { sha: string; exitCode: number; output?: string };
+	/** `setupChanged`: test setup files the diff changed or deleted, so a pass does not prove much (#81). */
+	tested?: { sha: string; exitCode: number; output?: string; setupChanged?: string[] };
 	/** Worker rounds in a row that went to fixing a failing test. */
 	testFixes?: number;
 	/** Set for headless CI jobs (`crew run --ci`). */
@@ -221,7 +224,8 @@ export interface Engine {
 export interface Actions {
 	prepareBranch(repo: string, branch: string): Promise<void>;
 	/** New worktree with `branch` from origin/`from` (main by default), set up per .crew.json; returns its path. Your checkout is untouched. */
-	prepareWorktree(repo: string, branch: string, from?: string): Promise<string>;
+	/** A worktree on a new branch. `fix`: a PR fix job: start from that branch, at `sha` if given, with no setup and no copied files (the PR's code is not trusted yet). */
+	prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string>;
 	/** Removes the assignment crew made on the job's issue. */
 	releaseIssue?(job: Job): Promise<void>;
 	/** Removes a job's worktree (only after its branch is pushed). */
@@ -248,6 +252,11 @@ export interface Actions {
 	/** Local jobs: where `origin` pushes, read before any step. */
 	pushUrl?(repo: string): Promise<string | undefined>;
 	findPr(repo: string, branch: string): Promise<string | undefined>;
+	/** The URL of PR `n` when it is open, from this repo (not a fork) and from `branch`. */
+	openPr?(repo: string, n: number, branch: string): Promise<string | undefined>;
+	/** For a host test run: the tree's changes, and undoing only those that came after (#76). */
+	statusEntries?(repo: string): Promise<string[]>;
+	discardNew?(repo: string, before: string[], since?: number): Promise<void>;
 	/** `draft`: no person approved the push. */
 	createPr(repo: string, branch: string, title: string, body: string, base?: string, draft?: boolean): Promise<string>;
 	/** URL of an issue, open or closed, with exactly this title. */

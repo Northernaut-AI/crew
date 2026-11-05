@@ -279,12 +279,6 @@ export class CiGitActions extends GitActions {
 		writeFileSync(join(dir, "handoff.json"), JSON.stringify(full, null, 2));
 	}
 
-	async push(repo: string, branch: string, sha: string): Promise<void> {
-		if (!/^[0-9a-f]{40}$/.test(sha) || !SAFE_BRANCH.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
-		// The credentials configured in the checkout; the exact reviewed and tested commit.
-		await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], repo);
-	}
-
 	async createPr(repo: string, branch: string, title: string, body: string, base = this.base): Promise<string> {
 		if (!SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into "${base}"`);
 		// `=`: a title starting with "-" stays a value.

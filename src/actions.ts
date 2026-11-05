@@ -113,21 +113,30 @@ export function insideRoot(root: string, rel: string, mayNotExist = false): stri
 /** Real git and GitHub actions. */
 export class GitActions implements Actions {
 	async prepareBranch(repo: string, branch: string): Promise<void> {
-		const dirty = await run("git", ["status", "--porcelain"], repo);
+		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all"], repo); // a showUntrackedFiles=no config must not hide a file
 		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
 		await run("git", ["switch", "main"], repo);
 		await run("git", ["pull", "--ff-only"], repo).catch(() => undefined);
 		await run("git", ["switch", "-c", branch], repo);
 	}
 
-	async prepareWorktree(repo: string, branch: string, from = "main"): Promise<string> {
-		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from)) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
+	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string> {
+		const from = fix?.from ?? "main";
+		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
-		await run("git", ["fetch", "origin", from], repo);
+		// A full refspec: a single-branch clone has no origin/<from> otherwise (#90).
+		await run("git", ["fetch", "origin", `+refs/heads/${from}:refs/remotes/origin/${from}`], repo);
+		if (fix?.sha) {
+			// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
+			const now = await run("git", ["rev-parse", `refs/remotes/origin/${from}^{commit}`], repo);
+			if (now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
+		}
 		try {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
-			await run("git", ["worktree", "add", "-b", branch, dir, `origin/${from}`], repo);
+			await run("git", ["worktree", "add", "-b", branch, dir, fix?.sha ?? `origin/${from}`], repo);
+			// A fix job runs on someone's PR branch: its install scripts and the copied .env files wait for a person (#90).
+			if (fix) return dir;
 			for (const f of cfg.worktreeCopy) {
 				if (!existsSync(join(repo, f))) continue;
 				// Git-ignored and untracked only: a copied tracked file could carry local edits into a commit and the PR.
@@ -178,7 +187,39 @@ export class GitActions implements Actions {
 	}
 
 	async uncommitted(repo: string): Promise<string[]> {
-		return (await run("git", ["status", "--porcelain"], repo)).split("\n").map((l) => l.trim()).filter(Boolean);
+		return (await run("git", ["status", "--porcelain", "--untracked-files=all"], repo)).split("\n").map((l) => l.trim()).filter(Boolean);
+	}
+
+	/**
+	 * Every changed or untracked file: `["?", path]` for untracked, `["M", path]` for a tracked change. `-uall`: a
+	 * `status.showUntrackedFiles=no` config must not hide a file (#76). Porcelain v2, whose lines never start with a space.
+	 */
+	async statusEntries(repo: string): Promise<string[]> {
+		const lines = (await run("git", ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"], repo)).split("\0").filter(Boolean);
+		return lines.flatMap((l) => (l.startsWith("? ") ? [`? ${l.slice(2)}`] : l.startsWith("1 ") ? [`M ${l.split(" ").slice(8).join(" ")}`] : l.startsWith("u ") ? [`M ${l.split(" ").slice(10).join(" ")}`] : []));
+	}
+
+	/**
+	 * Undoes only what appeared after `before` (from `statusEntries`): a file that was unchanged and now differs is restored,
+	 * then a new untracked file is removed. Restoring first: a run that edited .gitignore must not make an ignored .env look new.
+	 * Anything already changed or untracked before stays as it was (#76).
+	 */
+	async discardNew(repo: string, before: string[], since = 0): Promise<void> {
+		const had = new Set(before.map((e) => e.slice(2)));
+		const fresh = async (kind: string) => (await this.statusEntries(repo)).filter((e) => e.startsWith(kind) && !had.has(e.slice(2))).map((e) => e.slice(2));
+		for (const path of await fresh("M ")) await run("git", ["checkout", "--", path], repo).catch(() => undefined);
+		for (const path of await fresh("? ")) {
+			try {
+				const target = join(repo, path);
+				const stat = lstatSync(target);
+				// Older than the run: a file the run un-ignored (a .gitignore edit), such as your .env, not one it wrote.
+				if (stat.mtimeMs < since - 1000) continue;
+				// A link the run made is removed itself, never followed.
+				rmSync(stat.isSymbolicLink() ? target : insideRoot(repo, path, true), { force: true });
+			} catch {
+				// Best effort: what stays is still seen by the uncommitted-changes checks.
+			}
+		}
 	}
 
 	async commitAll(repo: string, message: string, runHooks = false): Promise<boolean> {
@@ -249,6 +290,11 @@ export class GitActions implements Actions {
 		// Only an open PR counts: a closed or merged one is not this job's PR.
 		const url = await run("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"], repo);
 		return url || undefined;
+	}
+
+	async openPr(repo: string, n: number, branch: string): Promise<string | undefined> {
+		const pr = JSON.parse(await run("gh", ["pr", "view", String(n), "--json", "state,url,headRefName,isCrossRepository"], repo)) as { state: string; url: string; headRefName: string; isCrossRepository: boolean };
+		return pr.state === "OPEN" && !pr.isCrossRepository && pr.headRefName === branch ? pr.url : undefined;
 	}
 
 	async createPr(repo: string, branch: string, title: string, body: string, base = "main", draft = false): Promise<string> {

@@ -44,7 +44,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
-  crew fix-pr --repo <path> --pr <n>   start a job that fixes the failing checks of an open PR, on the PR's own branch (approve it to push)
+  crew fix-pr --repo <path> --pr <n> [--sha <commit>]   start a job that fixes the failing checks of an open PR, on the PR's own branch (approve it to push)
   crew board [--repo <path>] --issue <n>   start a job for one issue you chose, in its own worktree, and assign it to you
   crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain]   web control panel for your phone (localhost only unless you pass --host)`;
 
@@ -324,14 +324,14 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "fix-pr": {
-			const { repo, pr } = prArgs(rest);
+			const { repo, pr, sha: lookedAt } = prArgs(rest);
 			const { realExec } = await import("./panel/health.ts");
 			// A fix job never skips an approval: it pushes to a branch someone else may own, with commits shaped by CI log text.
 			const { noIssues } = resolveRunOptions(readSettings(home), {});
-			const { branch, author, task } = await readFixablePr(repo, pr, realExec, home);
+			const { branch, sha, author, task } = await readFixablePr(repo, pr, realExec, home, lookedAt);
 			if (author) console.log(`PR #${pr} is by ${author}: the push adds commits to their branch.`);
 			const crew = await getCrew();
-			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, ...(noIssues ? { noIssues } : {}) }));
+			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, fixSha: sha, fixPr: pr, ...(noIssues ? { noIssues } : {}) }));
 			console.log(summary(job));
 			process.exitCode = exitCodeFor([job]);
 			return;
@@ -357,7 +357,7 @@ export function prArgs(args: string[]): { repo: string; pr: number; sha?: string
 	const value = (name: string) => optionValue(args, name);
 	const repo = value("--repo");
 	const pr = Number(value("--pr"));
-	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready|fix-pr --repo <path> --pr <n>");
+	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready --repo <path> --pr <n>; crew fix-pr --repo <path> --pr <n> [--sha <commit>]");
 	const sha = value("--sha");
 	if (sha !== undefined && !FULL_SHA.test(sha)) throw new Error("--sha must be a full commit id (40 hex characters)");
 	const method = value("--method");

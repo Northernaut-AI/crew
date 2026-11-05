@@ -185,7 +185,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		assert.equal(job.costTotal, 0);
 		// The gate blocks git commit for agents (no Jev), so crew committed the worker's round.
-		assert.equal(git("log", "-1", "--format=%s"), "fix: worker round 1 (crew)");
+		assert.equal(git("log", "-1", "--format=%s"), "crew: add a.txt");
 		assert.equal(git("show", "HEAD:a.txt"), "x");
 		assert.ok(existsSync(join(home, "durable", `${job.id}.sqlite`)));
 	});

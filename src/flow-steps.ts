@@ -2,6 +2,8 @@ import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Globs, tier2Hits } fr
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
 import { extensionArgs, type StepError } from "./engine.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { runWatched } from "./job-lock.ts";
 import { sandboxRoot } from "./sandbox.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
@@ -66,10 +68,33 @@ export async function afterHuman(actions: Actions, job: Job): Promise<"working" 
 }
 
 /** Runs the test command on this commit, once: a resume or a second review of the same commit reuses the result. */
-export async function testOnce(job: Job, sha: string, runTests: TestRunner, save: () => void): Promise<void> {
+/** What a pass of the test command does not prove when the diff changed it: what it runs, its config, or deleted test files (#81). */
+const TEST_SETUP = /(^|\/)(package\.json|(jest|vitest|playwright|karma|cypress|ava|wdio)\.config\.[a-z]+|\.mocharc[^/]*|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|bunfig\.toml|deno\.jsonc?|Makefile)$/;
+
+/** A note-sized file list: an untracked folder can hold thousands of files. */
+export const fewFiles = (files: string[]): string => `${files.slice(0, 10).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}`;
+
+type TidyActions = Pick<Actions, "statusEntries" | "discardNew">;
+
+/** Runs the test command, then undoes what the run wrote: snapshots, coverage or a test database must not reach the review, a commit or the PR (#76). */
+export async function runTestsTidy(actions: TidyActions | undefined, repo: string, command: string, runTests: TestRunner): Promise<Awaited<ReturnType<TestRunner>>> {
+	const before = actions?.statusEntries && actions.discardNew ? await actions.statusEntries(repo).catch(() => undefined) : undefined;
+	const since = Date.now();
+	try {
+		return await runTests(repo, command);
+	} finally {
+		// Best effort: what stays is seen by the uncommitted-changes checks, and the test result still counts.
+		if (before) await actions!.discardNew!(repo, before, since).catch(() => undefined);
+	}
+}
+
+export async function testOnce(job: Job, sha: string, runTests: TestRunner, save: () => void, actions?: TidyActions & Pick<Actions, "changedFiles">): Promise<void> {
 	if (job.tested?.sha === sha) return;
-	const { exitCode, output } = await runTests(job.repo, job.testCommand!);
-	job.tested = { sha, exitCode, ...(exitCode !== 0 && output ? { output: redact(output) } : {}) };
+	const { exitCode, output } = await runTestsTidy(actions, job.repo, job.testCommand!, runTests);
+	const base = job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+	const changed = actions && base ? await actions.changedFiles(job.repo, base, sha).catch(() => undefined) : undefined;
+	const setup = changed?.filter((f) => TEST_SETUP.test(f) || (TEST_FILE.test(f) && !existsSync(join(job.repo, f))));
+	job.tested = { sha, exitCode, ...(exitCode !== 0 && output ? { output: redact(output) } : {}), ...(setup?.length ? { setupChanged: setup.slice(0, 10) } : {}) };
 	save();
 }
 
@@ -83,7 +108,7 @@ export async function ciChecks(actions: Actions, job: Job, ci: CiState, sha: str
 	const tier2 = tier2Hits(ci.changed, ci.tier2Globs);
 	if (tier2.length) return { proposal: ciProposal(job, tier2), note: `change touches Tier 2: ${tier2.join(", ")}` };
 	const loose = await actions.uncommitted(job.repo);
-	if (loose.length) return { note: `uncommitted changes after the fix: ${loose.join(", ")}` };
+	if (loose.length) return { note: `uncommitted changes after the fix: ${fewFiles(loose)}` };
 	if (!actions.diff) throw new Error("these actions cannot diff");
 	const reproFiles = await actions.changedFiles(job.repo, ci.baseSha!, ci.reproSha!);
 	const touched = reproTestEdits(await actions.diff(job.repo, ci.reproSha!, sha, reproFiles));
@@ -264,7 +289,10 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void): Pr
 	const reviewed = await reviewedHead(actions, job);
 	// A PR fix pushes to the PR's own branch; the local job branch is only a worktree name.
 	const remote = job.pushTo ?? job.branch;
+	let fixPr: string | undefined;
 	if ((await actions.remoteSha(job.repo, remote, job.pushUrl)) !== reviewed) {
+		// A PR fix pushes only into its open PR: never a branch recreated after its PR was merged or closed (#90).
+		if (job.pushTo && !(fixPr = await openFixPr(actions, job))) throw new Error(`the PR from ${remote} is no longer open (merged or closed): crew does not push to it. Reject this job.`);
 		// From the main checkout: worktrees share its commits.
 		await actions.push(job.baseRepo ?? job.repo, remote, reviewed, job.pushUrl);
 		const now = await actions.remoteSha(job.repo, remote, job.pushUrl);
@@ -272,11 +300,22 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void): Pr
 	}
 	job.pushedSha = reviewed;
 	save();
+	if (job.pushTo) {
+		// Never a second PR from someone else's branch.
+		if (!job.prUrl && (job.prUrl = fixPr ?? (await openFixPr(actions, job)))) save();
+		return;
+	}
 	if (!job.prUrl) {
 		// No person approved this push: a draft, so a merge queue or auto-merge cannot take it before someone looks.
 		job.prUrl = (await actions.findPr(job.repo, remote)) ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed));
 		save();
 	}
+}
+
+/** A fix job's PR while it is open: by its number when the job saved one, since a fork's PR can have the same branch name. */
+async function openFixPr(actions: Actions, job: Job): Promise<string | undefined> {
+	if (job.fixPr !== undefined && actions.openPr) return actions.openPr(job.repo, job.fixPr, job.pushTo!);
+	return actions.findPr(job.repo, job.pushTo!);
 }
 
 /** The reviewed commit, checked out on the job branch; anything else is refused. */

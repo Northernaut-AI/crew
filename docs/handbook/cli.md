@@ -285,15 +285,16 @@ Takes a PR out of draft. Crew's CI PRs start as drafts, and a draft cannot merge
 ## crew fix-pr
 
 ```
-crew fix-pr --repo <path> --pr <n>
+crew fix-pr --repo <path> --pr <n> [--sha <commit>]
 ```
 
-Starts a job that fixes the failing checks of an open PR. The job works in its own worktree, started from the PR's branch on origin. Its task holds the failing checks and the end of their log. It always stops for plan approval and push approval, whatever your settings say: it pushes to a branch someone else may own, with commits shaped by CI log text that other code wrote. Crew refuses a PR from a fork, and a PR whose head is the default branch, `main` or `master`. It prints the PR's author before it starts. The push goes to the PR's branch, so the PR updates and its checks run again. Crew opens no second PR.
+Starts a job that fixes the failing checks of an open PR. The job works in its own worktree, started from the PR's branch on origin. Its task holds the failing checks and the end of their log. It always stops for plan approval and push approval, whatever your settings say: it pushes to a branch someone else may own, with commits shaped by CI log text that other code wrote. Crew refuses a PR from a fork, and a PR whose head is the default branch, `main` or `master`. It prints the PR's author before it starts. Crew does not run the repo's `worktreeSetup` or copy its `worktreeCopy` files for a fix job: the branch's install scripts and your `.env` files wait until a person has looked. The reviewer reviews only the commits the job made. The push goes to the PR's branch, so the PR updates and its checks run again. Crew opens no second PR, and it refuses to push once the PR is merged or closed.
 
 | Flag | Meaning |
 |---|---|
 | `--repo <path>` | The checkout. Crew reads only its origin URL. Required. |
 | `--pr <n>` | The PR number. Required. |
+| `--sha <commit>` | The head commit you looked at, as a full id. Crew refuses to start if the PR moved since. The panel's **Fix checks** always sends it. |
 
 Crew refuses a PR that is closed, from a fork, or with no failing check, and a PR that already has a fix job that is not done or cancelled. If the branch moved since the job started, the push fails; start a new fix job.
 

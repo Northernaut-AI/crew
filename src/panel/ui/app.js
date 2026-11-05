@@ -183,7 +183,7 @@ document.addEventListener("click", async (ev) => {
 	}
 	if (d.doFixPr) {
 		closeSheet();
-		const run = await perform({ action: "fix-pr", profile: "crew", repo: state.boardData?.repo, pr: Number(d.doFixPr) });
+		const run = await perform({ action: "fix-pr", profile: "crew", repo: state.boardData?.repo, pr: Number(d.doFixPr), sha: d.sha });
 		return run && followRun(run.id);
 	}
 	if (d.prReady) {
