@@ -3,7 +3,10 @@
  * Reads only through gh from a folder that is not the repo, as pr.ts does.
  */
 import { redact } from "./ci-pr-body.ts";
+import { withClaim } from "./board.ts";
 import { type Check, ciState, type GhExec, originRepo, PR_FIELDS, type PrView } from "./pr.ts";
+import type { Store } from "./store.ts";
+import type { Job } from "./types.ts";
 
 const LOG_CHARS = 6000;
 const MAX_RUNS = 3;
@@ -53,4 +56,16 @@ export async function readFixablePr(repo: string, n: number, exec: GhExec, cwd: 
 	const logs = await Promise.all(runs.map((id) => gh(["run", "view", id, "-R", slug, "--log-failed"]).catch(() => "")));
 	const log = redact(logs.join("\n")).trim();
 	return { branch: pr.headRefName, ...(pr.author?.login ? { author: pr.author.login } : {}), task: fixPrTask(pr, failed, log.slice(-LOG_CHARS)) };
+}
+
+/**
+ * Starts a fix job unless the PR has one. Under the board's claim lock, so two quick taps on Fix checks cannot both pass the
+ * check (#90). The lock ends when the job is saved, not when planning ends: the promise comes back in an object.
+ */
+export async function startFixJob(store: Store, home: string, repo: string, pr: number, branch: string, start: () => Promise<Job>): Promise<Promise<Job>> {
+	const { job } = await withClaim(home, async () => {
+		if (store.list().some((j) => (j.baseRepo ?? j.repo) === repo && j.pushTo === branch && j.status !== "done" && j.status !== "cancelled")) throw new Error(`PR #${pr} already has a fix job; finish or reject it first`);
+		return { job: start() };
+	});
+	return job;
 }

@@ -80,7 +80,7 @@ The `note` line says why the job stopped. The `next` line says what to do.
 
 | Message | Fix |
 | --- | --- |
-| `another crew board pass is running (or crashed): if none is, delete ...` | If no pass runs, delete `~/.crew/board.lock`. |
+| `another crew board pass is running in this repo (or crashed): if none is, delete ...` | If no pass runs in that repo, delete the file the message names (`~/.crew/board-pass-<folder>-<hash>.lock`). |
 | `--max must be 1-4` | Use a value from 1 to 4. |
 | `board status not set to ...` | A warning only. Check the project's `Status` field and `gh` access. |
 | `could not remove worktree ...` | A warning. Check with `git worktree list`. |

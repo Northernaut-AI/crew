@@ -11,7 +11,7 @@ in both profiles: crew (the owner's `CREW_PI`, else `pi`, with the gate if Pi lo
 ## Decision
 Add `crew panel`: a small web server (`node:http`, no new dependencies) plus a plain HTML/CSS/JS
 mobile-first PWA in `src/panel/ui/`.
-- **Read side:** reads `~/.crew/jobs`, `improve`, `worktrees`, `board.lock`. It never writes to them.
+- **Read side:** reads `~/.crew/jobs`, `improve`, `worktrees`, the board locks. It never writes to them.
 - **Write side:** every action runs `node src/cli.ts <cmd>` as a detached child process: no shell,
   an allowlist of commands, job ids matching `^j\d{12}[a-z0-9]{4}$`. Output goes to
   `~/.crew/panel/runs/<run>.log`. `flow.ts` logic is not copied, so the panel cannot do anything the CLI cannot.

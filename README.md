@@ -139,7 +139,7 @@ Each pass reads the repo's open issues and their GitHub "blocked by" links, and 
 
 Limit: all worktrees share one local database. Parallel-safe jobs (when `--max` is above 1) are told from
 the start not to reset the database or run the full DB suite; serial (Tier 2) issues, which include every
-migration, never overlap. One board pass runs at a time (`~/.crew/board.lock`). A worktree whose setup fails
+migration, never overlap. One board pass runs at a time in each repo (`~/.crew/board-pass-<folder>-<hash>.lock`); passes in other repos run beside it. A worktree whose setup fails
 is removed and the job cancelled, which frees the issue.
 
 ## CI mode: crew run --ci

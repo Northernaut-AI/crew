@@ -105,11 +105,23 @@ describe("one process per job (#44, #55, #75)", () => {
 		assert.equal(stalled(job("j2", "working")), true, "no panel run and no fresh lock: stuck");
 	});
 
+	test("crew delete holds the job's lock while it deletes, and an id that is a path writes no lock outside (#79)", async () => {
+		const store = new Store(mkdtempSync(join(tmpdir(), "crew-lock-")));
+		const id = "j202601010000dele";
+		store.save({ ...job(id, "failed"), baseRepo: "/b", repo: "/b/wt" });
+		let heldDuring = false;
+		await deleteJob(store, { removeWorktree: async () => void (heldDuring = existsSync(join(store.dir, `${id}.lock`))) }, id);
+		assert.equal(heldDuring, true, "a resume or approve starting now is refused");
+		assert.equal(existsSync(join(store.dir, `${id}.lock`)), false, "released after");
+		await assert.rejects(deleteJob(store, { removeWorktree: async () => {} }, "../x"), /No job/);
+		assert.equal(existsSync(join(store.dir, "..", "x.lock")), false);
+	});
+
 	test("crew delete refuses a job another process runs", async () => {
 		const store = new Store(mkdtempSync(join(tmpdir(), "crew-lock-")));
 		store.save(job("j202601010000dele", "failed"));
 		lockAs(store.dir, "j202601010000dele");
-		await assert.rejects(deleteJob(store, { removeWorktree: async () => {} }, "j202601010000dele"), /being run by crew process/);
+		await assert.rejects(deleteJob(store, { removeWorktree: async () => {} }, "j202601010000dele"), /being run by another crew process/);
 		assert.equal(store.load("j202601010000dele").status, "failed");
 	});
 });

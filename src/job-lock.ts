@@ -17,8 +17,13 @@ const BEAT_MS = 5_000;
 const POLL_MS = 500;
 
 const held = new Map<string, string>();
-const lockFile = (dir: string, id: string) => join(dir, `${id}.lock`);
-const cancelFile = (dir: string, id: string) => join(dir, `${id}.cancel`);
+/** The id is part of a file path: `../x` from a command line would reach a file outside the jobs folder. */
+const safeId = (id: string) => {
+	if (!/^[\w-]+$/.test(id)) throw new Error(`No job ${id}`);
+	return id;
+};
+const lockFile = (dir: string, id: string) => join(dir, `${safeId(id)}.lock`);
+const cancelFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cancel`);
 
 /** The pid in a lock that another process holds and keeps fresh (-1 if unreadable), or undefined. For messages and the panel. */
 export function lockHolder(dir: string, id: string): number | undefined {

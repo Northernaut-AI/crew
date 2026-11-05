@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { SAFE_BRANCH } from "../actions.ts";
+import { boardLockFile } from "../board.ts";
 import { lockHolder } from "../job-lock.ts";
 import { type CiState, ciState, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo, SAFE_REMOTE } from "../pr.ts";
 import type { Job, JobStatus, Role, Step } from "../types.ts";
@@ -101,9 +102,12 @@ export function listJobs(home = crewHome(), f: JobFilter = {}): JobView[] {
 	const runs = listRuns(home);
 	const live = runs.filter((r) => !r.endedAt && alive(r.pid));
 	const q = f.q?.toLowerCase();
+	// One spelling per folder: a trailing slash or C:/x for C:\x is the same folder (#78).
+	const repo = f.repo ? resolve(f.repo) : undefined;
+	const inRepo = (p: string | undefined) => p !== undefined && resolve(p) === repo;
 	return allJobs(home)
 		.filter((j) => !f.status || j.status === (f.status as JobStatus))
-		.filter((j) => !f.repo || j.repo === f.repo || j.baseRepo === f.repo)
+		.filter((j) => !repo || inRepo(j.repo) || inRepo(j.baseRepo))
 		.filter((j) => f.issue === undefined || j.issue === f.issue)
 		.filter((j) => !q || `${j.task} ${j.id} ${j.branch}`.toLowerCase().includes(q))
 		.filter((j) => !f.profile || profileOf(runs, j) === f.profile)
@@ -188,10 +192,16 @@ export function runningSteps(home = crewHome(), now = new Date()) {
 export const listImprove = (home = crewHome()) =>
 	readJsonDir<{ id: string; status: string; [k: string]: unknown }>(join(home, "improve")).sort((a, b) => String(b.id).localeCompare(String(a.id)));
 
-export function boardState(home = crewHome(), now = Date.now()): { locked: boolean; ageMs: number } {
-	const lock = join(home, "board.lock");
-	if (!existsSync(lock)) return { locked: false, ageMs: 0 };
-	return { locked: true, ageMs: now - statSync(lock).mtimeMs };
+/** The board pass lock of one repo, or, with no repo, the oldest lock of any repo (#61). `file`: the lock to delete if no pass runs. */
+export function boardState(home = crewHome(), repo?: string, now = Date.now()): { locked: boolean; ageMs: number; file?: string } {
+	const files = repo ? [boardLockFile(home, repo)] : existsSync(home) ? readdirSync(home).filter((f) => /^board-pass-.+\.lock$/.test(f)).map((f) => join(home, f)) : [];
+	let oldest: { locked: boolean; ageMs: number; file?: string } = { locked: false, ageMs: 0 };
+	for (const file of files) {
+		if (!existsSync(file)) continue;
+		const ageMs = now - statSync(file).mtimeMs;
+		if (!oldest.locked || ageMs > oldest.ageMs) oldest = { locked: true, ageMs, file };
+	}
+	return oldest;
 }
 
 export function listWorktrees(home = crewHome()): { name: string; path: string; jobId?: string }[] {
@@ -297,10 +307,12 @@ export interface BoardData {
 	issues: BoardCardIssue[];
 	prs: BoardCardPr[];
 	methods: MergeMethod[];
+	/** Open issues past the first 100, which the columns do not show (#85). */
+	issuesNotShown: number;
 }
 
 /** One query, so the page does not make a call per issue. */
-const ISSUES_QUERY = `query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {
+const ISSUES_QUERY = `query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { totalCount nodes {
 	number title body url labels(first: 20) { nodes { name } } assignees(first: 10) { nodes { login } } blockedBy(first: 50) { nodes { number state } }
 } } } }`;
 
@@ -327,7 +339,7 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 	};
 	const hostname = r.host === "github.com" ? [] : ["--hostname", r.host];
 	const [issues, prs, info] = await Promise.all([
-		gh(["api", "graphql", ...hostname, "-f", `query=${ISSUES_QUERY}`, "-f", `owner=${r.owner}`, "-f", `name=${r.name}`]) as Promise<{ data: { viewer?: { login: string }; repository: { issues: { nodes: IssueNode[] } } } }>,
+		gh(["api", "graphql", ...hostname, "-f", `query=${ISSUES_QUERY}`, "-f", `owner=${r.owner}`, "-f", `name=${r.name}`]) as Promise<{ data: { viewer?: { login: string }; repository: { issues: { totalCount?: number; nodes: IssueNode[] } } } }>,
 		gh(["pr", "list", "-R", r.slug, "--state", "open", "--limit", "100", "--json", PR_FIELDS]) as Promise<PrView[]>,
 		gh(["repo", "view", r.slug, "--json", REPO_FIELDS]) as Promise<RepoInfo>,
 	]);
@@ -344,5 +356,6 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 			review: p.reviewDecision ?? "", ci: ciState(p.statusCheckRollup ?? []), blockers: mergeBlockers(p, info),
 		})),
 		methods: mergeMethods(info),
+		issuesNotShown: Math.max(0, (issues.data.repository.issues.totalCount ?? 0) - issues.data.repository.issues.nodes.length),
 	};
 }

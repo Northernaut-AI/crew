@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js"].map(ui).join("\n");
@@ -616,4 +616,11 @@ describe("explainStop", () => {
 		assert.equal(explainStop({ id: ID, status: "working", steps: [] }), null);
 		assert.equal(explainStop({ id: ID, status: "needs_human", steps: [{ role: "worker", round: 1 }] }), null);
 	});
+});
+
+test("issuesCutNote: the Board says how many open issues it does not show (#85)", () => {
+	assert.equal(issuesCutNote(0), "");
+	assert.equal(issuesCutNote(undefined), "", "an older server sends no count");
+	assert.match(issuesCutNote(1), /newest 100 open issues\. 1 older issue is not shown/);
+	assert.match(issuesCutNote(42), /42 older issues are not shown.*crew board --issue/);
 });

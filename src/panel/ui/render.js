@@ -271,6 +271,11 @@ export const jobIssue = (job) => job.issue ?? (/#(\d+)$/.exec(job.ci?.issue ?? "
  * shown with `job` in Assigned to me or To do, so you see why it cannot start again. `me` is the gh login; an issue
  * assigned to it (case does not matter) goes to `mine`, and an empty `me` matches nothing.
  */
+/** The Board reads the newest 100 open issues; this says how many it left out (#85). */
+export function issuesCutNote(notShown) {
+	return notShown > 0 ? `Showing the newest 100 open issues. ${notShown} older ${notShown === 1 ? "issue is" : "issues are"} not shown: start ${notShown === 1 ? "it" : "them"} from GitHub or with crew board --issue <n>.` : "";
+}
+
 export function boardColumns(jobs, issues, prs, me = "") {
 	const you = me.toLowerCase();
 	const isMine = (i) => you !== "" && i.assignees?.some((a) => a.toLowerCase() === you);

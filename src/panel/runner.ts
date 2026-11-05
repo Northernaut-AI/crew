@@ -219,7 +219,7 @@ export function buildCommand(r: ActionRequest): Command {
 const defaultCli = () => fileURLToPath(new URL("../cli.ts", import.meta.url));
 
 /** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other). */
-const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr">) => r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : "board") : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
+const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr">) => r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
 
 /** Starts crew CLI runs as detached processes and keeps a record and a log file for each. */
 export class PanelRunner {
@@ -285,7 +285,7 @@ export class PanelRunner {
 		const c = buildCommand(req);
 		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
 		const readOnly = req.action === "log" || (req.action === "board" && req.dryRun);
-		const started = req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : {};
+		const started = req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : req.action === "board" ? { repo: resolve(req.repo as string) } : {};
 		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
 		if (!readOnly && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
 		// A `run` or `board` record has no job id, so busy() cannot see that it is driving this job.

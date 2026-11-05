@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, insideRoot } from "../src/actions.ts";
-import { type BoardIssue, type BoardJobOptions, type GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
+import { type BoardIssue, type BoardJobOptions, boardLockFile, type GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Job } from "../src/types.ts";
@@ -69,17 +69,26 @@ describe("crew board", () => {
 		assert.deepEqual(pickIssues([issue(1)], [serial(9)], 2), [], "nothing starts beside an active serial job");
 	});
 
-	test("only one board pass at a time (lock), and it is released afterwards", async () => {
+	test("one board pass per repo at a time (lock), released afterwards; another repo is not held up (#61)", async () => {
 		const home = mkdtempSync(join(tmpdir(), "crew-board-"));
 		const store = new Store(home);
 		const github = { issues: async () => [], setStatus: async () => {} } as unknown as GhBoard;
-		writeFileSync(join(home, "board.lock"), "");
-		await assert.rejects(runBoard({} as Crew, store, {} as Actions, github, "/repo", 2), /another crew board pass/);
-		rmSync(join(home, "board.lock"));
+		const lock = boardLockFile(home, "/repo");
+		writeFileSync(lock, "");
+		await assert.rejects(runBoard({} as Crew, store, {} as Actions, github, "/repo", 2), /another crew board pass is running in this repo/);
+		assert.equal((await runBoard({} as Crew, store, {} as Actions, github, "/other", 2)).started.length, 0, "a pass in another repo runs");
+		rmSync(lock);
 		const r = await runBoard({} as Crew, store, {} as Actions, github, "/repo", 2);
 		assert.equal(r.started.length, 0);
-		assert.equal(existsSync(join(home, "board.lock")), false);
+		assert.equal(existsSync(lock), false);
 		rmSync(home, { recursive: true, force: true });
+	});
+
+	test("boardLockFile: one file per folder, whatever its spelling", () => {
+		assert.equal(boardLockFile("/h", "/w/repo"), boardLockFile("/h", "/w/repo/"));
+		assert.equal(boardLockFile("/h", "/w/repo"), boardLockFile("/h", "/w/x/../repo"));
+		assert.notEqual(boardLockFile("/h", "/w/repo"), boardLockFile("/h", "/v/repo"), "same name, other folder");
+		assert.match(boardLockFile("/h", "/w/my repo!"), /board-pass-my_repo_-[0-9a-f]{12}\.lock$/);
 	});
 
 	test("worktreeCopy refuses symlinks and paths that resolve outside the root", () => {
@@ -155,13 +164,18 @@ describe("start one issue", () => {
 				return new Promise<Job>((done) => gates.push(() => done(j)));
 			},
 		} as unknown as Crew;
+		const read = { all: 0 };
 		const github = {
-			issues: async () => issues,
+			issues: async () => {
+				read.all++;
+				return issues;
+			},
+			issue: async (_r: string, n: number) => issues.find((i) => i.number === n),
 			setStatus: async (_r: string, url: string, s: string) => void log.push(`${url.split("/").pop()}:${s}`),
 			assign: o.assign ?? (async () => true),
 			unassign: async (_r: string, n: number) => void log.push(`unassign:${n}`),
 		} as unknown as GhBoard;
-		return { home, store, crew, github, log, gates, starts };
+		return { home, store, crew, github, log, gates, starts, read };
 	}
 	const settle = () => new Promise((r) => setTimeout(r, 50));
 
@@ -302,6 +316,15 @@ describe("start one issue", () => {
 		}) as never;
 		await startIssue(s.crew, s.store, s.github, "/repo", 1);
 		assert.deepEqual(s.log, ["1:In Progress", "1:Todo", "unassign:1"]);
+	});
+
+	test("reads only the issue it starts, not every open issue (#78)", async () => {
+		const s = setup([issue(1), issue(2)]);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 2);
+		await settle();
+		s.gates[0]();
+		assert.equal((await run).job.issue, 2);
+		assert.equal(s.read.all, 0);
 	});
 
 	test("a lock left by a crash is taken over; a fresh one is waited for", async () => {
