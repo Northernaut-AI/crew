@@ -133,8 +133,15 @@ const maySkip = (job: Job) => job.issue === undefined && !job.pushTo;
 export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 
-/** Always a person's call before an unattended push, whatever risk-map.yml says: CI config, crew's own rules, scripts that run on install or test. */
-export const PUSH_GUARD_GLOBS = [".github/**", "risk-map.yml", "**/product-pack.yml", ".crew.json", "package.json", "**/package.json", ".githooks/**", ".husky/**", ".pi/**"];
+/** Files that run code on install or test, or point the package manager somewhere else, at any depth. */
+const GUARDED_ANYWHERE = ["package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "product-pack.yml"];
+
+/** Always a person's call before an unattended push, whatever risk-map.yml says: CI config, crew's own rules, git and package manager config. */
+export const PUSH_GUARD_GLOBS = [
+	".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", "Jenkinsfile",
+	"risk-map.yml", ".crew.json", ".pi/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml",
+	...GUARDED_ANYWHERE.flatMap((name) => [name, `**/${name}`]),
+];
 
 /**
  * Why an approving review must still wait for a person when the push approval is skipped (#77), or undefined.

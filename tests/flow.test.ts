@@ -253,7 +253,7 @@ describe("auto-approve", () => {
 			assert.equal(m.actions.pushes, 0);
 			return { job, m };
 		};
-		for (const file of [".github/workflows/ci.yml", "risk-map.yml", "package.json", "web/package.json", ".crew.json", ".githooks/pre-push"]) {
+		for (const file of [".github/workflows/ci.yml", ".gitlab-ci.yml", "risk-map.yml", "package.json", "web/package.json", ".npmrc", "web/yarn.lock", "bun.lock", ".gitmodules", ".crew.json", ".githooks/pre-push"]) {
 			test(`a change to ${file}`, async () => {
 				const { job, m } = await stopsAt({ autoApprove: true }, (m) => (m.actions.changed = ["src/a.ts", file]));
 				assert.match(job.note ?? "", new RegExp(`protected files \\(${file.replaceAll(".", "\\.")}`));
