@@ -351,10 +351,11 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 
 /**
  * The commands the gate runs with no Jev and no person. An allowed command runs files the worker can write, with your login,
- * so a local job gets the list only where that is already accepted (#69): in its sandbox container, or with the host test
- * run opted in (`testsLocally`: never a board or fix job, which act on other people's text and code).
+ * so a local job gets the list only where that is already accepted (#69): in a sandbox container with no network (nothing
+ * it reads, such as a copied .env, can leave), or with the host test run opted in (`testsLocally`: never a board or fix job,
+ * which act on other people's text and code).
  */
-const allowedFor = (job: Job) => job.ci?.allowedCommands ?? (job.sandboxCfg || testsLocally(job) ? job.allowedCommands : undefined);
+const allowedFor = (job: Job) => job.ci?.allowedCommands ?? (job.sandboxCfg?.network === "none" || testsLocally(job) ? job.allowedCommands : undefined);
 
 /** A finished step's output, findings, tool counts and cost, on the step and the job. */
 export function recordStep(job: Job, step: Step, result: StepResult): void {

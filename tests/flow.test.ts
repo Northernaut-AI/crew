@@ -237,7 +237,7 @@ describe("auto-approve", () => {
 		m.engine.runStep = async (req) => ({ ...(await runStep(req)), ...(req.role === "worker" ? { tier2Blocked: ["src/auth/login.ts"] } : {}) });
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
-		assert.match(job.note ?? "", /refused the worker's Tier 2 change \(src\/auth\/login\.ts\)/);
+		assert.match(job.note ?? "", /refused the worker's change to, or command on, Tier 2 file \(src\/auth\/login\.ts\)/);
 		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker"], "no review of work that cannot land");
 		assert.deepEqual(job.steps.at(-1)?.tier2Blocked, ["src/auth/login.ts"]);
 	});
@@ -994,4 +994,16 @@ describe("the note says why a worker left nothing (#68)", () => {
 		assert.match(job.note ?? "", /^worker made no new commits in round 1: the permission gate blocked 4 of its commands \(`git add -A`, `bun test`, `bunx tsc`, \.\.\.\)\. With no answer from Jev/);
 		assert.equal(noCommitsNote({ ...job, round: 2 }, { role: "worker", round: 2 } as never), "worker made no new commits in round 2");
 	});
+});
+
+test("the gate's allowed list reaches a local job only in a sandbox with no network, or with runTests on (#69)", async () => {
+	const { stepRequest } = await import("../src/flow-steps.ts");
+	const base = { id: "j1", task: "t", repo: "/r", branch: "crew/j1", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", allowedCommands: ["npm test"], testCommand: "npm test" } as Job;
+	const step = { role: "worker", round: 1, model: "m", status: "running", cost: 0 } as Job["steps"][number];
+	const allowed = (over: Partial<Job>) => stepRequest({ ...base, ...over }, step, DEFAULTS, "p", false).allowedCommands;
+	assert.equal(allowed({}), undefined);
+	assert.deepEqual(allowed({ runTests: true }), ["npm test"]);
+	assert.equal(allowed({ runTests: true, issue: 7 }), undefined, "never a board job on the host");
+	assert.deepEqual(allowed({ sandboxCfg: { image: "node:24", network: "none" }, issue: 7 }), ["npm test"], "a container nothing can leave");
+	assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "bridge" }, issue: 7 }), undefined, "a copied .env could leave over the network");
 });

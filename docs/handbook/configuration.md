@@ -182,13 +182,13 @@ Do not set these by hand.
 | Variable | Meaning |
 | --- | --- |
 | `CREW_ROLE` | The role of the step. The permission gate blocks outbound commands when it is set. |
-| `CREW_ALLOWED_COMMANDS` | JSON list of the product's commands (`product-pack.yml` `commands`) and the job's test command, which the gate allows without Jev. CI jobs, and local jobs in a sandbox or with `runTests` on (#69). Never board or fix jobs without a sandbox. Crew removes any value inherited from its own environment. |
+| `CREW_ALLOWED_COMMANDS` | JSON list of the product's commands (`product-pack.yml` `commands`) and the job's test command, which the gate allows without Jev. CI jobs, and local jobs in a sandbox with no network (`network: none`) or with `runTests` on (#69). Never board or fix jobs without a sandbox. Crew removes any value inherited from its own environment. |
 | `CREW_SANDBOX`, `CREW_SANDBOX_ROOT` | Sandbox jobs only. The container, and the host folder that it mounts. |
 | `GIT_CONFIG_COUNT` | Crew adds `core.fsmonitor=false` to it when it runs `gh`, and keeps any entries that are already set. |
 
 ## product-pack.yml
 
-An optional file in the root of the repo. Crew reads it once, when a job starts, from the main checkout. CI uses all of it. A local job uses only its `commands`, as the gate's allowed list, and only in a sandbox or with `runTests` on.
+An optional file in the root of the repo. Crew reads it once, when a job starts, from the main checkout. CI uses all of it. A local job uses only its `commands`, as the gate's allowed list, and only in a sandbox with no network or with `runTests` on.
 
 ```yaml
 commands:
