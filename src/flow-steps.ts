@@ -119,9 +119,14 @@ export function ciProposal(job: Job, tier2: string[]): string {
 	].join("\n");
 }
 
-/** A job saved before the two flags has `autoApprove`: it skipped both. */
-export const skipsPlan = (job: Job) => !!(job.skipPlanApproval ?? job.autoApprove);
-export const skipsPush = (job: Job) => !!(job.skipPushApproval ?? job.autoApprove);
+/**
+ * A job saved before the two flags has `autoApprove`: it skipped both. A board job (`issue`) or a fix job (`pushTo`) never
+ * skips, whatever it saved: other people write issues, and a fix pushes to someone else's branch (#90). This also covers
+ * jobs saved while #88 and #89 let them skip.
+ */
+const maySkip = (job: Job) => job.issue === undefined && !job.pushTo;
+export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
+export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 
 export function prBody(job: Job): string {
 	if (job.ci) return ciPrBody(job, job.ci);
