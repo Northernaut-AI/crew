@@ -182,7 +182,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push` (through `git spush`), `findPr`, `createPr`, `findIssue`, `createIssue`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`.
 
 ## src/prompts.ts
 
@@ -573,7 +573,7 @@ npm test
 
 ## Change rules
 
-See `CONTRIBUTING.md`: branch, tests first, push with `git spush`, PR, review by a different model, squash-merge. Tier 2 files in `risk-map.yml` need a human approval. Architecture decisions go in `docs/adr/`.
+See `CONTRIBUTING.md`: branch, tests first, push, PR, review by a different model, squash-merge. Tier 2 files in `risk-map.yml` need a human approval. Architecture decisions go in `docs/adr/`.
 
 When you change a command, a flag, a variable, a route or an export, change this handbook in the same commit. `tests/docs.test.ts` catches most misses.
 

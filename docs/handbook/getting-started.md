@@ -9,11 +9,8 @@
 | Pi | 1.5 or later | Runs each step | `pi --version` |
 | northernaut-pi | Pi package | The permission gate, the skills and the prompts | `pi list` |
 | GitHub CLI | any recent | Opens PRs, reads issues | `gh auth status` |
-| `git spush` | a Git alias | Pushes through Sphinx | `git config --get alias.spush` |
 
 Crew has two npm dependencies, for the experimental durable engine. The default engine does not use them, so you do not need `npm install` for normal use.
-
-> This repository does not define the `git spush` alias and does not name the Sphinx tool. Issue #13 tracks this. Without the alias, the push step fails and the job goes to `failed`. Everything before the push works.
 
 ## Install
 
@@ -78,7 +75,7 @@ crew approve <job>
 crew log <job> reviewer
 ```
 
-4. Approve the push. Crew pushes through `git spush`. Sphinx prints a link: open it and answer the question. Then crew opens the PR.
+4. Approve the push. Crew pushes the reviewed commit and opens the PR.
 
 ```
 crew approve <job>

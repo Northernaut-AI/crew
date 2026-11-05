@@ -149,7 +149,7 @@ Crew lists each refused edit or check, with the reason, in the `rejected` field 
 To publish the winners, review the commit, then run this from the northernaut-pi folder:
 
 ```
-git spush -u origin improve/<run> && gh pr create --fill
+git push -u origin improve/<run> && gh pr create --fill
 ```
 
 ## In the panel

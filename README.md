@@ -8,7 +8,6 @@ logbook, so a job survives a crash or restart and continues where it stopped.
 
 ## Requirements
 - Node.js 24 (`.node-version`; minimum 22.19), Pi 1.5.0 (tested; `~1.5.0`), Git Bash
-- Ubuntu (WSL) with Sphinx for checked pushes (`git spush`)
 - The shared Pi package `northernaut-pi` installed
 
 ## Setup
@@ -23,7 +22,7 @@ logbook, so a job survives a crash or restart and continues where it stopped.
     crew log <job> planner                              # read the plan
     crew approve <job>                                  # worker + reviewer (up to 3 rounds)
     crew log <job> reviewer                             # read the verdict
-    crew approve <job> [--base <branch>]                # push via git spush (Sphinx link) + open PR (into main without --base)
+    crew approve <job> [--base <branch>]                # push + open PR (into main without --base)
     crew status | crew resume [<job>] | crew reject <job> "reason"
 
 `crew stats [--json]` shows step time (p50, p95; nearest-rank) and cost per role over all jobs. Steps still running are counted but left out of the times.
@@ -121,7 +120,7 @@ trials; improve checks never execute repository code):
     crew board --repo ~/dev/<repo> [--max 2]    # start it; run again whenever a job finishes or a PR merges
 
 Each pass reads the repo's open issues and their GitHub "blocked by" links, and starts a normal crew job
-(plan, your approval, work, review, your approval, Sphinx, PR) for every issue that is ready:
+(plan, your approval, work, review, your approval, PR) for every issue that is ready:
 - **Ready:** every blocker is closed and no job has the issue yet. Order: label `priority:high` first,
   then milestone (lowest number first), then issue number.
 - **Parallel or serial:** an issue labelled `parallel-safe` and not `risk:tier2` may run beside other
@@ -169,7 +168,7 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
   the shell commands the permission gate refused (one line each, at most 120 chars, at most 20 per step, tokens
   redacted). No model text, file contents, diffs or issue text.
 - Tier 2 in the plan or in the change made (or a NEEDS HUMAN review): no code is pushed; outcome `proposal`.
-- Otherwise `git push origin <sha>:crew/<job>` (the checkout's credentials, never `git spush`) and
+- Otherwise `git push origin <sha>:crew/<job>` (the checkout's credentials) and
   `gh pr create --draft` against the branch that was checked out. The PR body has an `## Evidence pack` section
   reserved for later.
 - Exit code: 0 draft PR opened, 2 `needs_human` or `proposal`, 3 `over_budget`, 1 failed. `--result` writes
@@ -251,7 +250,7 @@ crew panel --host 100.x.y.z     # reachable from your phone (a LAN address also 
 
 A web page built for a phone (installable: "Add to Home Screen"). Tabs: **Jobs** (start, approve, reject,
 resume, steps, cost, PR link), **Board** (dry run, start), **Logs** (all, or by job, agent, repo, text),
-**Improve**, **System** (read-only: Pi, the northernaut-pi package, provider logins by name, MCP/Arc, gh, Sphinx, Jev yes/no,
+**Improve**, **System** (read-only: Pi, the northernaut-pi package, provider logins by name, MCP/Arc, gh, Jev yes/no,
 worktrees, board lock, Pi sessions, skills, `improve/*` branches).
 
 - **Phone setup:** run `crew panel --host <your Tailscale IP>`, open the printed link once on the phone
@@ -274,8 +273,7 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
   list of commands, checked job ids). Jobs keep running if the panel stops. Output is saved in
   `~/.crew/panel/runs/` with secrets hidden.
 - **Accept and create PR:** a job waiting for push approval shows a list of the branches on origin (`main`
-  first). Choose one and tap **Accept and create PR**. Sphinx still runs on every push and the panel does not
-  answer it: Sphinx prints a link in the run output, and you open the link and answer. The push output stays
+  first). Choose one and tap **Accept and create PR**. The push output stays
   available from the job page while the push runs. The same command is shown to copy, for use in a terminal.
   If the list cannot be read or is empty, the button stays and uses `main` (or the branch saved on the job). Crew
   checks that branch on origin first and stops without pushing if it is missing.
@@ -292,13 +290,13 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
 - **New job options:**
   - **Run in CI mode** starts `crew run --ci`: no plan approval, and a push approval only with **Ask me before the
     PR**, which is on by default. It switches branch in your own
-    checkout (no uncommitted changes allowed), pushes with plain `git push` (**Sphinx does not ask**) and opens a
+    checkout (no uncommitted changes allowed), pushes with plain `git push` and opens a
     draft PR. It does not add `--handoff` or `--result`.
   - **Skip permissions (no gate)** starts the job on the `crew-plain` profile. The job keeps it, so it covers every
     step. The box shows only with `--allow-plain`.
   Under each box, the dialog says what happens when the box is off and when it is on. The dialog shows a red
   warning when CI mode, hooks or Skip permissions is on.
-- **Who can push and merge:** anyone with the panel token can start a push, see the Sphinx link, and merge a PR that can merge. A merge does not go through Sphinx. Keep the token private.
+- **Who can push and merge:** anyone with the panel token can start a push and merge a PR that can merge. Keep the token private.
 - **Not yet:** a lock per job (the panel refuses a second action on the same job it started, but a CLI
   run at the same moment is not detected) and live output of a running step (the panel shows a step when it ends).
 
@@ -355,7 +353,7 @@ Every morning `.github/workflows/upstream-watch.yml` checks npm for a newer `pi-
 
 1. Set the new version in `package.json` and change the `## [Unreleased]` heading in `CHANGELOG.md` to `## [x.y.z] - YYYY-MM-DD`.
 2. Merge that to `main`.
-3. Tag the merge commit `vx.y.z` and push the tag through Sphinx (`git spush origin vx.y.z`).
+3. Tag the merge commit `vx.y.z` and push the tag (`git push origin vx.y.z`).
 
 The Release workflow (`.github/workflows/release.yml`) fails unless the tag equals `v` plus the `package.json` version. It then runs `npm test` with Pi 1.5.0 installed (same as CI) and creates a GitHub release from the CHANGELOG section. A missing, empty or undated section stops the release.
 

@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+### Removed
+- Sphinx. Crew pushes with plain `git push` (it was `git spush`), the System tab no longer checks for the `git spush` alias, the panel no longer shows or waits for a Sphinx link, and `.sphinxconfig` and `.sphinxignore` are gone. See ADR 0007.
 ### Added
 - Panel folder picker in New job and on the Board, and two Jobs views: by status or by folder.
 - Panel Board: a folder's open issues and PRs in Jira-style columns, live from GitHub, with CI for each PR.

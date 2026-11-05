@@ -42,7 +42,7 @@ Read this handbook here, in `docs/handbook/`, or in the panel at `/docs`.
        v              v              v
     Store         PiEngine       GitActions
   ~/.crew/jobs   one pi process   git, gh,
-  (the logbook)  for each step    git spush (Sphinx)
+  (the logbook)  for each step    git push
 ```
 
 ## The job flow on one page
@@ -63,7 +63,7 @@ Read this handbook here, in `docs/handbook/`, or in the panel at `/docs`.
                           STOP: a human checks the review
                                  |  crew approve
                                  v
-                          push through Sphinx, open the PR
+                          push, open the PR
                                  |
                                  v
                                 done

@@ -137,7 +137,7 @@ crew approve <job> [--base <branch>]
 | Job status | What approve does |
 | --- | --- |
 | `awaiting_plan_approval` | Starts the worker and the reviewer. The command waits until they stop. |
-| `awaiting_push_approval` | Pushes through Sphinx and opens the PR. A CI job uses plain `git push` and a draft PR, and Sphinx does not ask. |
+| `awaiting_push_approval` | Pushes and opens the PR. A CI job opens a draft PR. |
 | `needs_human` | Adds one round and reviews your fix again. It never pushes directly. |
 | any other | Error: `nothing to approve`. |
 
@@ -234,7 +234,7 @@ Full guide: [crew improve](improve.md).
 crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]
 ```
 
-Merges a PR, and deletes its branch. A human starts this, from this command or from **Accept** on the panel's Board. Sphinx does not ask, because a merge is not a push.
+Merges a PR, and deletes its branch. A human starts this, from this command or from **Accept** on the panel's Board.
 
 Before it merges, crew asks GitHub again. It refuses if the PR moved past `--sha`, is a draft, has conflicts, is blocked by branch protection, or any check did not pass. It never uses `gh pr merge --admin` or `--auto`. A PR with no checks can merge. The default method is the first the repo allows: squash, merge, rebase.
 

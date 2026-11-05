@@ -176,7 +176,6 @@ Glob rules: `*` matches inside one folder, `**` matches across folders, `?` matc
 
 | File | Meaning |
 | --- | --- |
-| `.sphinxconfig`, `.sphinxignore` | Settings for the Sphinx check on pushes. |
 | `.githooks/pre-push` | The repo's hook. It blocks a direct push to `main` or `master`. `ALLOW_MAIN_PUSH=1` lets one through. |
 | `.node-version` | The Node version for CI. |
 

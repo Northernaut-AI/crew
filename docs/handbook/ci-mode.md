@@ -56,7 +56,7 @@ The model's word is never the pass or fail signal. Crew runs the test command it
 
 ## Wait before the push: --confirm-pr
 
-With `--confirm-pr`, every step and check runs, and then the job waits at `awaiting_push_approval`. `crew approve <job>` pushes with plain `git push` and opens the draft PR. Sphinx does not ask.
+With `--confirm-pr`, every step and check runs, and then the job waits at `awaiting_push_approval`. `crew approve <job>` pushes with plain `git push` and opens the draft PR.
 
 This is off in the CLI, so unattended runners keep working. It is on by default in the panel.
 
@@ -162,7 +162,7 @@ crew ci: pr_opened https://github.com/owner/repo/pull/12  $1.23
 
 ## The draft PR
 
-The PR goes to the branch that was checked out. In a detached checkout, it goes to the remote's default branch. It is pushed with plain `git push`, never with `git spush`.
+The PR goes to the branch that was checked out. In a detached checkout, it goes to the remote's default branch. It is pushed with plain `git push`.
 
 | Section | Source |
 | --- | --- |
