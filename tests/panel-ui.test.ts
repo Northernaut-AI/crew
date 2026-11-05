@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, boardColumns, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js"].map(ui).join("\n");
@@ -579,5 +579,30 @@ describe("panel board cards", () => {
 		assert.match(code, /data-accept="[^"]*" \$\{p\.blockers\.length \? "disabled" : ""\}/);
 		assert.match(code, /data-do-merge="[^"]*" data-sha="\$\{esc\(p\.sha\)\}"/);
 		assert.match(ui("app.js"), /action: "merge".*sha: d\.sha/);
+	});
+});
+
+describe("explainStop", () => {
+	const failed = { id: ID, status: "failed", resumeFrom: "reviewing", repo: "/wt", note: "pi run did not finish cleanly (stopReason error: Connection error.)", testsBefore: 1, tested: { sha: "a", exitCode: 1, output: "572 pass\n14 fail\n" }, steps: [{ role: "worker", round: 1, blocked: ["bunx tsc --noEmit", "curl x"] }, { role: "reviewer", round: 1 }] };
+
+	test("a provider error says it is not the code, and Resume continues from the saved step", () => {
+		const e = explainStop(failed);
+		assert.match(e.points[0], /reviewer step, round 1 stopped because the model provider did not answer/);
+		assert.match(e.points[0], /says nothing about your code/);
+		assert.ok(e.todo.includes("Check your connection, then Resume."));
+		assert.ok(e.todo.includes("Resume continues from the reviewing step."));
+	});
+
+	test("blocked commands and failing tests are named, with the earlier test state", () => {
+		const e = explainStop(failed);
+		assert.ok(e.points.some((p) => /permission gate stopped the worker .* 2 commands: "bunx tsc --noEmit", "curl x"/.test(p)));
+		assert.ok(e.points.some((p) => /14 tests failed.*already failed before this job started/.test(p)));
+		assert.ok(e.todo.some((t) => t.includes("/wt")));
+	});
+
+	test("another error shows its text; other statuses and a job with nothing to say give null", () => {
+		assert.match(explainStop({ id: ID, status: "failed", note: "disk full", steps: [] }).points[0], /^The setup failed: disk full/);
+		assert.equal(explainStop({ id: ID, status: "working", steps: [] }), null);
+		assert.equal(explainStop({ id: ID, status: "needs_human", steps: [{ role: "worker", round: 1 }] }), null);
 	});
 });
