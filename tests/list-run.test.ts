@@ -567,10 +567,14 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 		const run = await h.run([1]);
 		assert.deepEqual([run.status, h.starts.length], ["cancelled", 0]);
 		const t = harness({ issues: [issue(1)], onJob: () => { throw new Error("worktree setup failed"); } });
-		t.deps.github.setStatus = async () => void writeFileSync(join(listsDir(t.home), `${listRuns(t.home)[0].id}.cancel`), "");
+		const statuses: string[] = [];
+		t.deps.github.setStatus = async (_r, _u, s) => void (statuses.push(s), writeFileSync(join(listsDir(t.home), `${listRuns(t.home)[0].id}.cancel`), ""));
 		const thrown = await t.run([1]);
-		assert.equal(thrown.status, "cancelled");
-		assert.ok(!existsSync(join(t.store.dir, `${t.store.list()[0].id}.cancel`)), "cleared in a finally");
+		assert.deepEqual([thrown.status, thrown.errors ?? 0], ["cancelled", 0], "ended by the cancel, not by an error count");
+		assert.deepEqual(statuses, ["In Progress", "Todo"], "a start that threw still gives the issue back");
+		assert.match(thrown.issues[0].note ?? "", /the job's start failed: worktree setup failed/);
+		assert.equal(t.store.list()[0].status, "cancelled");
+		assert.ok(!existsSync(join(t.store.dir, `${t.store.list()[0].id}.cancel`)), "the stop request is cleared");
 	});
 
 	test("an issue whose proposal a person accepted is skipped, not paused on for a missing PR (#137)", async () => {

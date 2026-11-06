@@ -485,7 +485,7 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `takeText` | A resume after an edit: the issue's text now becomes the run's copy, unless GitHub changed it after the person looked (`seen`). |
 | `Seen`, `changedSince` | When the person last looked at each issue (GitHub's `updatedAt`), and why an issue is newer than that. |
 | `finishCancel` | Ends a cancelled run: rejects its current job, then marks the run cancelled. Only the process that holds the run's lock runs it: the driver, or `cancelList` once the driver let go. `cancelList`'s wait is the guard (#138). |
-| `cancelAsked` | A cancel request, or a run file another process marked cancelled, read again from disk. `startNext` checks it just before the start (then no job starts) and right after; a cancel that came while it created the job makes the driver ask that job to stop (`askToStop`, cleared in a `finally`, also when the start throws), wait for it, end the run, and give the issue back (card to Todo, `giveBack`) (#138). |
+| `cancelAsked` | A cancel request, or a run file another process marked cancelled, read again from disk. `startNext` checks it just before the start (then no job starts) and right after; a cancel that came while it created the job makes the driver ask that job to stop (`askToStop`, then cleared), wait for it to settle, end the run, and give the issue back (card to Todo, `giveBack`) (#138). A start that threw does all of this too, and its error goes in the issue's note. |
 | `nap`, `pause`, `skip`, `waited` | Helpers: sleep until the next poll (woken by a cancel), and the three ways a step ends. |
 
 ## src/list-state.ts

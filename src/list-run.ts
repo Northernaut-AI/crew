@@ -305,13 +305,11 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 	if (cancelAsked(d, run.id)) {
 		const job = currentJob(d.store, run, entry);
 		if (job) askToStop(d.store.dir, job.id);
-		try {
-			await started.job;
-		} finally {
-			if (job) clearCancel(d.store.dir, job.id); // also when the start threw: the request must not stop a later run of this job
-		}
+		// Settled, not awaited: a start that threw still ends the run and gives the issue back; its error goes in the note.
+		const failed = await started.job.then(() => undefined, (e: unknown) => `the job's start failed: ${e instanceof Error ? e.message : e}`);
+		if (job) clearCancel(d.store.dir, job.id); // the request must not stop a later run of this job
 		await finishCancel(d, run); // rejects the stopped job, then ends the run
-		const warnings: string[] = [];
+		const warnings = failed ? [failed] : [];
 		// The start set the issue In Progress, and its own give-back saw no cancelled job: as a reject during a start does.
 		if (job) await giveBack(d.github, d.store, run.repo, issue, d.store.load(job.id), (i, s) => d.github.setStatus(run.repo, i.url, s).catch((e: Error) => warnings.push(`#${n}: board status not set to ${s} (${e.message})`)), warnings);
 		entry.note = warnings.join("; ") || undefined;
