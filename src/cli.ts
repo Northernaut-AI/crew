@@ -123,6 +123,7 @@ export function panelArgs(args: string[]): { port: number; host: string; exposed
 		if (i >= 0 && args[i + 1] === undefined) throw new Error(`${name} needs a value`);
 		return i >= 0 ? args[i + 1] : undefined;
 	};
+	const unknown = args.find((a, i) => a.startsWith("--") && !["--host", "--port", "--allow-plain", "--insecure-http", "--new-token"].includes(a) && !["--host", "--port"].includes(args[i - 1])); if (unknown) throw new Error(`unknown option ${unknown}: crew panel takes --port, --host, --insecure-http, --allow-plain and --new-token`);
 	const host = opt("--host") ?? "127.0.0.1";
 	if (!/^[A-Za-z0-9.:_-]+$/.test(host) || host.startsWith("-")) throw new Error("--host must be an IP address or host name");
 	const portText = opt("--port");
@@ -270,9 +271,8 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "improve": {
-			const piIdx = rest.indexOf("--pi");
 			const baseIdx = rest.indexOf("--base");
-			const piRepo = piRepoDir(piIdx >= 0 ? rest[piIdx + 1] : undefined);
+			const piRepo = piRepoDir(optionValue(rest, "--pi"));
 			const id = need(positional(rest, ["--pi", "--base"])[0]);
 			console.log(`Improving from job ${id} (skills in ${piRepo}); ${SAMPLES} runs per arm, cost cap $${IMPROVE_CAP_USD} ...`);
 			const run = await new Improver(store, await createEngine({ ci: false }), new GitTrialEnv(), settingsConfigFor(home)).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);

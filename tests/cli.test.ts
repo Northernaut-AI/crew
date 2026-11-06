@@ -104,6 +104,7 @@ test("panelArgs: localhost and port 4317 by default; --host and --port checked",
 	assert.equal(panelArgs(["--host", "localhost"]).exposed, false);
 	assert.equal(panelArgs(["--new-token"]).newToken, true);
 	assert.equal(panelArgs([]).newToken, undefined);
+	assert.throws(() => panelArgs(["--new-tokn"]), /unknown option --new-tokn/, "a typo must not keep the old token silently");
 	assert.throws(() => panelArgs(["--port", "abc"]), /port/);
 	assert.throws(() => panelArgs(["--port", "70000"]), /port/);
 	assert.throws(() => panelArgs(["--host", "--port"]), /host/);
@@ -118,6 +119,8 @@ test("piRepoDir: --pi, then CREW_PI_REPO, then ~/dev/northernaut-pi, the same fo
 		process.env.CREW_PI_REPO = resolve("/elsewhere/pi");
 		assert.equal(piRepoDir(), resolve("/elsewhere/pi"));
 		assert.equal(piRepoDir("/given"), resolve("/given"));
+		process.env.CREW_PI_REPO = "";
+		assert.equal(piRepoDir(), join(homedir(), "dev", "northernaut-pi"), "an empty value is not the current folder");
 	} finally {
 		if (was === undefined) delete process.env.CREW_PI_REPO;
 		else process.env.CREW_PI_REPO = was;

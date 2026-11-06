@@ -92,9 +92,15 @@ export function alive(pid?: number): boolean {
 const startedBy = (r: RunRecord, j: Job) =>
 	r.action === "run" && !r.jobId && !!r.repo && (j.baseRepo ?? j.repo) === r.repo && r.startedAt <= j.createdAt && (!r.endedAt || j.createdAt <= r.endedAt) && (r.issue ? j.ci?.issue === r.issue : j.task === r.task);
 
-/** May this live run be driving this job? Its own run, the run that started it, or a board pass on its folder (and its issue, for a one-issue pass) that began before it. Not just any run that began earlier: with two live runs, that matched the wrong job (#36). */
+/**
+ * May this live run be driving this job? Its own run, the run that started it, a board pass on its folder that began before it
+ * (for its issue, or any issue for an Auto-pick pass), or the `fix-pr` run for its PR. Not just any run that began earlier: with
+ * two live runs, that matched the wrong job (#36).
+ */
 const mayDrive = (r: RunRecord, j: Job) =>
-	r.jobId === j.id || startedBy(r, j) || (r.action === "board" && !r.jobId && r.startedAt <= j.createdAt && (j.baseRepo ?? j.repo) === r.repo && (r.issueNumber === undefined || r.issueNumber === j.issue));
+	r.jobId === j.id || startedBy(r, j) ||
+	(!r.jobId && r.startedAt <= j.createdAt && (j.baseRepo ?? j.repo) === r.repo &&
+		((r.action === "board" && j.issue !== undefined && (r.issueNumber === undefined || r.issueNumber === j.issue)) || (r.action === "fix-pr" && r.pr !== undefined && r.pr === j.fixPr)));
 
 /** The profile a job started with. `runs` is newest first, so the same text run twice goes to the right run. */
 const profileOf = (runs: RunRecord[], j: Job): Profile | undefined => (j.plain ? "crew-plain" : (runs.find((r) => startedBy(r, j)) ?? runs.findLast((r) => r.jobId === j.id))?.profile);

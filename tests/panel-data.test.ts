@@ -54,6 +54,10 @@ describe("panel data", () => {
 		run("r6", { action: "board", repo: "/r", issueNumber: 8, pid: process.pid });
 		run("r7", { action: "board", repo: "/other", pid: process.pid });
 		run("r8", { action: "board", repo: "/r", issueNumber: 7, pid: process.pid });
+		run("r9", { action: "board", repo: "/r", pid: process.pid, startedAt: "2026-11-02T09:58:00Z" });
+		put(h, { id: "fix", task: "Fix #9", repo: "/w/fix", baseRepo: "/r", pushTo: "feature/x", fixPr: 9, branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:03Z", updatedAt: "" });
+		run("r10", { action: "fix-pr", repo: "/r", pr: 8, pid: process.pid });
+		run("r11", { action: "fix-pr", repo: "/r", pr: 9, pid: process.pid });
 		job("ended", "working");
 		run("r3", { action: "approve", jobId: "ended", pid: process.pid, endedAt: "2026-11-02T10:01:00Z" });
 		job("died", "working");
@@ -66,6 +70,8 @@ describe("panel data", () => {
 		assert.equal(view.started.liveRun, "r2", "a run record has no job id, but it started this job");
 		assert.equal(view.started.next, "watch");
 		assert.equal(view.board.liveRun, "r8", "a board pass for its folder and its issue, not another issue's or another folder's (#36)");
+		assert.equal(view.fix.liveRun, "r11", "the fix-pr run for its PR; an Auto-pick pass (r9) drives only board jobs");
+		assert.equal(view.started.liveRun, "r2", "an Auto-pick pass in the folder does not drive a crew run job");
 		for (const id of ["older", "ended", "died"]) {
 			assert.equal(view[id].liveRun, undefined, id);
 			assert.equal(view[id].next, "resume", id);

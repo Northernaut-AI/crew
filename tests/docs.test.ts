@@ -63,6 +63,11 @@ describe("handbook", () => {
 		assert.ok(routes.length >= 9, "the route scan found too little");
 		const actions = JSON.parse(/const ACTIONS = (\[.*?\]);/.exec(read("src/panel/runner.ts"))![1]) as string[];
 		assert.deepEqual(missing([...routes, ...actions.map((a) => `\`${a}\``)], chapter("panel-api")), []);
+		// Routes with an id are regexes such as /^\/api\/jobs\/([^/]+)\/branches$/; the chapter writes them /api/jobs/<job>/branches (#36).
+		const withId = [...server.matchAll(/\/\^((?:\\\/(?:[a-z]+|\(\[\^\/\]\+\)))+)\$\//g)].map((m) => m[1].replaceAll("\\/", "/").replaceAll("([^/]+)", "<id>"));
+		assert.ok(withId.length >= 3, "the id route scan found too little");
+		const api = chapter("panel-api");
+		assert.deepEqual(withId.filter((r) => !new RegExp(`\`GET ${r.replaceAll("<id>", "<[a-z]+>")}\``).test(api)), []);
 	});
 
 	test("how-it-works has every job status", () => {
