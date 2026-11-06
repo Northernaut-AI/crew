@@ -158,6 +158,9 @@ describe("panel runner: process", () => {
 		record({ repo, task: "t" });
 		assert.throws(() => runner.start({ action: "resume", profile: "crew", jobId: ID }), /busy/);
 		assert.throws(() => runner.start({ action: "reject", profile: "crew", jobId: ID }), /busy/);
+		const cap = runner.start({ action: "resume", profile: "crew", jobId: ID, costCap: 9 }); // #113: crew hands the cap to the live run, no second runner
+		assert.deepEqual(cap.argv, ["resume", ID, "--cost-cap", "9"]);
+		await waitFor(() => runner.get(cap.id)?.exitCode === 0);
 		record({ repo, task: "t", endedAt: new Date(Date.now() + 60_000).toISOString() });
 		const r = runner.start({ action: "resume", profile: "crew", jobId: ID });
 		await waitFor(() => runner.get(r.id)?.exitCode === 0);

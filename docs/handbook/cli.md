@@ -212,14 +212,9 @@ Continues from the last saved point.
 | Flag | Meaning |
 | --- | --- |
 | `<job>` | The job. With no job, crew resumes all jobs in `planning`, `reproducing`, `working`, `reviewing`, `pushing` or `failed`. |
-| `--cost-cap <usd>` | A higher cap for an over-budget job. It needs a job id. |
+| `--cost-cap <usd>` | A new cap for the job, above 0 and at most $50. It needs a job id. |
 
-`--cost-cap` is refused unless all of these are true:
-
-- The job status is `over_budget`.
-- The job is not a CI job.
-- The job saved `resumeFrom`.
-- The new cap is above the money already spent and at most $50.
+`--cost-cap` works on a job in any status but `done`, `cancelled` and `failed` with no `resumeFrom`, and never on a CI job (#113). When another crew process runs the job, crew hands the cap to that process, which takes it at its next check; it starts no second run. A lower cap is allowed: below the money spent, the job stops as `over_budget` at its next check. For an `over_budget` job the cap must be above the money spent, and the job saved `resumeFrom`. A crew step cannot run it (`CREW_ROLE`). See [Change the cap of a job](budget.md#change-the-cap-of-a-job).
 
 A job stuck in `planning` with no step, on another branch, is cancelled and runs nothing.
 

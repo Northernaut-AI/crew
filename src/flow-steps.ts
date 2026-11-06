@@ -1,7 +1,7 @@
 import { MAX_ASKS } from "./engines/durable-gate.ts";
 import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
-import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
+import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -128,16 +128,6 @@ export async function ciChecks(actions: Actions, job: Job, ci: CiState, sha: str
 	save();
 	if (ci.tests.after.exitCode !== 0) return { note: `\`${ci.testCommand}\` still fails after the fix (exit ${ci.tests.after.exitCode})` };
 	return undefined;
-}
-
-/** A human's higher cap for an over-budget job; it continues where it stopped. Checked before any change: a refused cap leaves the job as it was. */
-export function raiseCostCap(job: Job, costCap: number): void {
-	if (job.status !== "over_budget") throw new Error(`Job ${job.id} is ${job.status}; --cost-cap only applies to an over-budget job`);
-	if (job.ci) throw new Error(`Job ${job.id} is a CI job: whoever runs it sets its budget when it starts`);
-	if (!job.resumeFrom) throw new Error(`Job ${job.id} went over budget before crew saved where to continue; reject it and start a new job`);
-	if (!(costCap > job.costTotal && costCap <= MAX_COST_CAP_USD)) throw new Error(`--cost-cap must be above the $${job.costTotal.toFixed(2)} already spent and at most $${MAX_COST_CAP_USD}`);
-	job.costCap = costCap;
-	job.status = job.resumeFrom;
 }
 
 /** The branch a human chose for the PR. Called before the status changes: a bad choice leaves the job waiting, ready for a good one. */

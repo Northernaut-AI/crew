@@ -1,11 +1,13 @@
 import { dirname } from "node:path";
+import { MAX_COST_CAP_USD } from "./config.ts";
+import { sendCostCap, takeSentCap } from "./job-lock.ts";
 import { readSettings, type CrewSettings, type SpendWindow } from "./settings.ts";
 import type { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
 /**
- * Money rules across jobs: crew's spending cap for all jobs (#112, settings.json `spendCapUsd` and `spendWindow`). Read from the
- * settings each time it is checked, so a new cap reaches running jobs at their next check.
+ * Money rules: crew's spending cap for all jobs (#112, settings.json `spendCapUsd` and `spendWindow`), read from the settings each
+ * time it is checked, so a new cap reaches running jobs at their next check; and a person's new cap for one job (#113).
  */
 
 /** The first moment of the window that holds `now`: midnight UTC today, or the 1st of this month UTC. Undefined for `total`. */
@@ -69,11 +71,57 @@ export function refuseNewJob(store: Store): void {
 }
 
 /**
- * Why a job must stop before its next step, or undefined: its own cap (`costTotal > costCap`), then crew's spending cap. Only a
- * status that would start a model step is checked: a push spends no model money, and a waiting job starts nothing.
+ * Why a job must stop before its next step, or undefined: its own cap (`costTotal > costCap`), then crew's spending cap. A cap a
+ * person sent while the job ran is taken first (#113). Only a status that would start a model step is checked: a push spends no
+ * model money, and a waiting job starts nothing.
  */
 export function budgetStop(job: Job, store: Store): string | undefined {
+	if (takeCostCap(job, store.dir)) store.save(job);
 	if (!["planning", "reproducing", "working", "reviewing"].includes(job.status)) return undefined;
 	if (job.costTotal > job.costCap) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}`;
 	return storeCapReached(store, job);
+}
+
+/**
+ * Checks a person's new cost cap for a job (#113) before anything changes; a refused cap leaves the job as it was. Any status but
+ * done, cancelled and failed for good (no `resumeFrom`), never a CI job: whoever runs it sets its budget. Lower is allowed: below
+ * what the job spent, it stops as over budget at its next check. An over-budget job needs a cap above what it spent, or it cannot go on.
+ */
+export function checkCostCap(job: Job, costCap: number): void {
+	if (job.ci) throw new Error(`Job ${job.id} is a CI job: whoever runs it sets its budget when it starts`);
+	if (job.status === "done" || job.status === "cancelled" || (job.status === "failed" && !job.resumeFrom)) throw new Error(`Job ${job.id} is ${job.status}; its cost cap can no longer change`);
+	if (job.status === "over_budget" && !job.resumeFrom) throw new Error(`Job ${job.id} went over budget before crew saved where to continue; reject it and start a new job`);
+	if (job.status === "over_budget" ? !(costCap > job.costTotal && costCap <= MAX_COST_CAP_USD) : !(costCap > 0 && costCap <= MAX_COST_CAP_USD)) {
+		throw new Error(`--cost-cap must be above ${job.status === "over_budget" ? `the $${job.costTotal.toFixed(2)} already spent` : "0"} and at most $${MAX_COST_CAP_USD}`);
+	}
+}
+
+/** What a person reads after a new cap: where it applies, and that a cap below the spend stops the job. */
+const capNote = (job: Job, costCap: number, live: boolean): string =>
+	`cost cap set to $${costCap}${live ? ": the process that runs this job takes it at its next check, with no restart" : ""}${costCap < job.costTotal ? `; it is below the $${job.costTotal.toFixed(2)} already spent, so the job stops as over_budget at that check` : ""}. Crew's spending cap for all jobs still applies.`;
+
+/** Sends a new cap to the process that runs the job (#113), checked first; starts no second runner. The job as it will be, with a note. */
+export function askCostCap(store: Store, id: string, costCap: number): Job {
+	const job = store.load(id);
+	checkCostCap(job, costCap);
+	sendCostCap(store.dir, id, costCap);
+	return { ...job, costCap, note: capNote(job, costCap, true) };
+}
+
+/** A person's new cap for a job this process holds (#113), saved. A cap sent earlier for it is dropped, so it cannot undo this one. */
+export function setCostCap(job: Job, costCap: number, store: Store): void {
+	checkCostCap(job, costCap);
+	takeSentCap(store.dir, job.id);
+	job.costCap = costCap;
+	store.save(job);
+}
+
+/** Takes the cap a person sent while this process ran the job, checked again (the file is crew's state, not a person's word). True when it changed. */
+export function takeCostCap(job: Job, dir: string): boolean {
+	const sent = takeSentCap(dir, job.id);
+	if (sent === undefined) return false;
+	if (typeof sent !== "number") throw new Error(`the cost cap sent for job ${job.id} is not a number`);
+	checkCostCap(job, sent);
+	job.costCap = sent;
+	return true;
 }

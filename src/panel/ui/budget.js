@@ -1,4 +1,4 @@
-// Pure helpers for money on the page: crew's spending cap for all jobs (#112). No DOM access here.
+// Pure helpers for money on the page: crew's spending cap for all jobs (#112), and a job's own cap while it runs or waits (#113). No DOM access here.
 import { esc } from "./render.js";
 
 /** Same limit as MAX_SPEND_CAP_USD in config.ts, which the browser cannot import; a test keeps them equal. */
@@ -40,3 +40,15 @@ export function spendUpdate(text, badInput, window) {
 	if (!(usd > 0 && usd <= MAX_SPEND_CAP_USD)) return { error: `The spending cap must be above 0 and at most $${MAX_SPEND_CAP_USD}.` };
 	return { update: { spendCapUsd: usd, spendWindow: window } };
 }
+
+/** Same statuses as crew resume --cost-cap takes for a live or waiting job (src/budget.ts checkCostCap), less a push, which spends nothing. Never a CI job. */
+const CAP_STATUSES = ["planning", "reproducing", "working", "reviewing", "awaiting_plan_approval", "awaiting_push_approval", "needs_human"];
+export const canChangeCap = (job) => !job.ci && CAP_STATUSES.includes(job.status);
+
+/** The Change cost cap sheet. An over-budget job has its own sheet: Resume with a higher cap. */
+export const capCopy = (job) => ({
+	title: "Change the cost cap?",
+	body: `It has spent $${Number(job.costTotal).toFixed(2)} of its $${job.costCap} cap. A running job takes the new cap at its next check, with no restart. Below what it spent, it stops as over budget at that check. Crew's spending cap for all jobs still applies.`,
+	confirm: "Set cap",
+	danger: false,
+});

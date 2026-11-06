@@ -1,5 +1,6 @@
 import { parkedConfirm, parkedHint, parkedWhy } from "/asks.js";
 import { boardScreen } from "/board.js";
+import { canChangeCap, capCopy } from "/budget.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, STATUSES, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { modelRows, ROLE_INFO } from "/models.js";
@@ -11,13 +12,13 @@ const proposalOf = (j) => j.ci?.proposal ?? (j.status === "proposal" ? j.steps?.
 
 function confirm(action, job) {
 	const accept = action === "accept";
-	const c = parkedConfirm(action, job) ?? confirmCopy(action, job, state.prBase);
+	const c = parkedConfirm(action, job) ?? (action === "cap" ? capCopy(job) : confirmCopy(action, job, state.prBase));
 	sheet(`<h2 id="sheet-title">${esc(c.title)}</h2><p>${esc(c.body)}</p>${c.list ? `<ul>${c.list.map((x) => `<li class="mono">${esc(x)}</li>`).join("")}</ul>` : ""}
 		${job.profile === "crew-plain" && (accept || action === "approve" || action === "resume") ? `<p class="bad-text">This job started with no permission gate. Its next steps run the same way.</p>` : ""}
 		${action === "reject" ? `<label for="reason">Reason (optional)</label><input id="reason" class="field" maxlength="200">` : ""}
 		${c.result ? `<label for="result">What you did or found (optional, for the next step)</label><textarea id="result" class="field" maxlength="1000"></textarea>` : ""}
-		${action === "resume" && canRaiseCap(job) ? `<label for="cost-cap">New cost cap in dollars (at most ${MAX_COST_CAP_USD})</label><input id="cost-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" value="${job.costTotal < job.costCap ? job.costCap : Math.min(MAX_COST_CAP_USD, Math.ceil(job.costTotal) + 5)}">` : ""}
-		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(state.prBase)}"` : ""} ${action === "approve" && job.status === "proposal" ? `data-post="1"` : action === "approve" && job.asksHash ? `data-asks="${esc(job.asksHash)}"` : action === "reject" ? `data-asks="${esc(job.asksHash ?? "none")}"` : ""}>${esc(c.confirm)}</button></div>`);
+		${(action === "resume" && canRaiseCap(job)) || action === "cap" ? `<label for="cost-cap">New cost cap in dollars (at most ${MAX_COST_CAP_USD})</label><input id="cost-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" step="any" value="${action === "cap" || job.costTotal < job.costCap ? job.costCap : Math.min(MAX_COST_CAP_USD, Math.ceil(job.costTotal) + 5)}">` : ""}
+		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action === "cap" ? "resume" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(state.prBase)}"` : ""} ${action === "approve" && job.status === "proposal" ? `data-post="1"` : action === "approve" && job.asksHash ? `data-asks="${esc(job.asksHash)}"` : action === "reject" ? `data-asks="${esc(job.asksHash ?? "none")}"` : ""}>${esc(c.confirm)}</button></div>`);
 }
 
 /**
@@ -191,6 +192,7 @@ async function jobDetail(id) {
 	const picker = j.status === "awaiting_push_approval" ? await prBasePicker(j) : "";
 	const hint = parkedHint(j) ?? nextHint(j, state.prBase);
 	const acts = actionsFor(j);
+	if (canChangeCap(j)) acts.push("cap"); // #113: crew resume --cost-cap, handed to the live run if one drives it
 	const isMain = (a) => a === "approve" || a === "accept" || a === "resume";
 	const tone = statusChip(j.status).tone;
 	const task = taskParts(j.task);
@@ -215,7 +217,7 @@ async function jobDetail(id) {
 		${proposalOf(j) ? `<h2>Proposal</h2><div class="doc md">${agentMarkdown(proposalOf(j))}</div>` : ""}
 		<h2>Steps</h2>
 		${j.steps.length ? j.steps.map((s, i) => stepBlock(j, s, i)).reverse().join("") : `<p class="muted">No steps yet.</p>`}
-		${acts.length ? `<div class="action-bar">${[...acts.filter(isMain), ...acts.filter((a) => !isMain(a))].map((a) => `<button class="btn ${isMain(a) ? "primary" : a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}">${esc(actionLabel(a, j))}</button>`).join("")}</div>` : ""}
+		${acts.length ? `<div class="action-bar">${[...acts.filter(isMain), ...acts.filter((a) => !isMain(a))].map((a) => `<button class="btn ${isMain(a) ? "primary" : a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}">${esc(a === "cap" ? "Change cost cap" : actionLabel(a, j))}</button>`).join("")}</div>` : ""}
 	</article>`;
 }
 

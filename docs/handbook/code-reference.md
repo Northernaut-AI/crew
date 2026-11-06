@@ -152,7 +152,6 @@ Helpers of the dispatcher.
 | `ciChecks` | The CI checks after an approving review. |
 | `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`), or it is a board job a person started for one issue with its own switches (`handPickedSkips`, #123; never a fix job). |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
-| `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
@@ -232,7 +231,7 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 
 ## src/job-lock.ts
 
-One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches every 5 seconds. A lock not touched for 30 seconds is stale. Crew never signals another process: a reject leaves `<jobs>/<id>.cancel` for the holder.
+One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches every 5 seconds. A lock not touched for 30 seconds is stale. Crew never signals another process: a reject leaves `<jobs>/<id>.cancel` for the holder, and a new cost cap leaves `<jobs>/<id>.cap` (#113).
 
 | Name | Purpose |
 | --- | --- |
@@ -242,6 +241,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `cancelRequested`, `clearCancel` | Whether someone asked to stop the job, and clearing that request. |
 | `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
 | `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
+| `sendCostCap`, `takeSentCap` | A person's new cost cap for a job another process runs (#113): `<jobs>/<id>.cap`, as the cancel request. The runner takes it once, at its next check. Writing the job file instead would be lost, because the runner saves its own copy after each step. |
 
 ## src/engine.ts
 
@@ -315,7 +315,11 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `spendLine` | The `crew stats` line. |
 | `capReached` | The stop note when the spend is at the cap or above it, else undefined. |
 | `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, a board pass and a one-issue or list start call it first. |
-| `budgetStop` | Why a job stops before its next model step: its own cap, then the spending cap. Undefined at pushing and for a waiting job. |
+| `budgetStop` | Why a job stops before its next model step: a cap a person sent is taken first (#113), then its own cap, then the spending cap. Undefined at pushing and for a waiting job. |
+| `checkCostCap` | Checks a person's new cap for one job (#113) before anything changes: not a CI job, not done, cancelled or failed for good; above 0 and at most $50; for an over-budget job, above what it spent. |
+| `askCostCap` | `crew resume --cost-cap` on a job another process runs: checks the cap, hands it to that process (`sendCostCap`) and starts no second runner. Returns the job as it will be, with a note. |
+| `setCostCap` | The new cap on a job this process holds, saved. A cap sent earlier is dropped first, so it cannot undo this one. |
+| `takeCostCap` | The running loop takes a sent cap at each check and when the job stops, checked again. A file that is not a number fails the job. |
 
 ## src/stats.ts
 
@@ -876,7 +880,7 @@ A parked job (#101): the commands it waits on, as plain text. The page escapes a
 
 ## src/panel/ui/budget.js
 
-Pure helpers for the spending cap for all jobs on the Settings tab (#112).
+Pure helpers for money on the page: the spending cap for all jobs on the Settings tab (#112), and a job's own cap on its page (#113).
 
 | Name | Purpose |
 | --- | --- |
@@ -885,6 +889,7 @@ Pure helpers for the spending cap for all jobs on the Settings tab (#112).
 | `spendNow` | One sentence: the cap and the spend in its window. |
 | `spendSection` | The Settings section: the cap, the window, the spend now. |
 | `spendUpdate` | What **Save changes** sends for the cap, or the error to show. Blank removes the cap; a number the browser could not read is an error. |
+| `canChangeCap`, `capCopy` | Whether the job page offers **Change cost cap** (a running or waiting local job, not at a push), and its sheet. It sends `resume` with `costCap` (#113). |
 
 ## src/panel/ui/models.js
 

@@ -40,7 +40,7 @@ Crew checks the cap only at the top of its loop, and only before a model step (p
 
 ## Where the cap comes from
 
-Crew sets the cap once, when the job starts, and saves it in the job file. A later change to `.crew.json` changes only new jobs.
+Crew sets the cap once, when the job starts, and saves it in the job file. A later change to `.crew.json` changes only new jobs. A person can change it later, also while the job runs: see [Change the cap of a job](#change-the-cap-of-a-job).
 
 | Job type | Cap |
 | --- | --- |
@@ -79,11 +79,10 @@ crew resume <job> --cost-cap 10
 
 In the panel: open the job, tap **Resume**, type the new cap, and confirm.
 
-Crew accepts the new cap only if all of these are true:
+For an over-budget job, crew accepts the new cap only if all of these are true:
 
 | Condition | Message if it is false |
 | --- | --- |
-| The job is `over_budget` | `--cost-cap only applies to an over-budget job` |
 | It is not a CI job | `whoever runs it sets its budget when it starts` |
 | It has `resumeFrom` | `went over budget before crew saved where to continue` |
 | New cap > money spent, and at most $50 | `--cost-cap must be above the $... already spent and at most $50` |
@@ -101,7 +100,31 @@ crew reject <job>
 - **CI jobs.** Whoever runs the job sets its budget when it starts.
 - **Older jobs** that went over budget before crew saved `resumeFrom`. Reject them and start a new job.
 
-`crew resume <job>` with no `--cost-cap` changes nothing: the job stays `over_budget`.
+`crew resume <job>` with no `--cost-cap` changes nothing: the job stays `over_budget`. A job that [the spending cap for all jobs](#the-spending-cap-for-all-jobs) stopped is the exception: it is under its own cap, so a plain resume goes on once that cap allows it.
+
+## Change the cap of a job
+
+A person can change a job's cap after the job started, also while it runs or waits (#113). There is no new command: it is `crew resume <job> --cost-cap <usd>`, which the permission gate already blocks for a step.
+
+```
+crew resume <job> --cost-cap 12
+```
+
+In the panel: open the job, tap **Change cost cap**, type the cap, and tap **Set cap**.
+
+| The job | What happens |
+| --- | --- |
+| Runs in another crew process (it holds the job's lock) | Crew checks the cap and leaves it in `<jobs>/<id>.cap`. It starts no second run. The running process takes it at its next loop check, with no restart, and saves it. It also takes it when the job stops to wait. |
+| Waits (`awaiting_plan_approval`, `awaiting_push_approval`, `needs_human`) | Crew saves the new cap. The job waits as before. |
+| `over_budget`, `failed` with `resumeFrom` | Crew saves the cap and continues the job, as before. |
+| `done`, `cancelled`, `failed` for good (no `resumeFrom`) | Refused: `its cost cap can no longer change`. |
+| A CI job | Refused: whoever runs it sets its budget. |
+
+The cap must be above 0 and at most $50. A lower cap is allowed. Below the money already spent, the job stops as `over_budget` at its next check, before it would start a step. An over-budget job still needs a cap above what it spent.
+
+Why a separate file for a running job: the running process saves its own copy of the job after each step, so a change written straight into the job file would be lost.
+
+**Who can do this.** Only a person. A crew step has `CREW_ROLE` set, and crew refuses `crew resume` there; the permission gate blocks `crew resume` for a step too, and keeps steps out of `<CREW_HOME>/jobs/`. A job's cap never lifts [the spending cap for all jobs](#the-spending-cap-for-all-jobs).
 
 ## Example
 
@@ -123,7 +146,8 @@ The next action depends on the verdict:
 ## In the panel
 
 - The job page shows the cost and a bar. The bar stops at 100%, also when the job is over the cap.
-- For an over-budget job, **Resume** asks for the new cap. The first value is the money spent, rounded up, plus $5, and at most $50.
+- For an over-budget job, **Resume** asks for the new cap. The first value is the money spent, rounded up, plus $5, and at most $50. A job that the spending cap for all jobs stopped starts at its own cap.
+- A running or waiting local job has **Change cost cap** (#113). The first value is the current cap.
 - If the job cannot continue, the page offers only **Reject**, and it says so.
 - New job has an optional **Cost cap** box. It is `--cost-cap` on `crew run`.
 - The API refuses a `costCap` on any action other than `run` and `resume`.

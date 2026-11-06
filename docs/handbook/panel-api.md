@@ -148,7 +148,7 @@ Body: `{ "globs": ["src/**", "/abs"] }`, at most 100 strings (400 otherwise). An
 | `autoApprove` | Both of the two above. A flag for one approval beats it. Same rules. |
 | `models` | Object of role (`planner`, `reproducer`, `worker`, `reviewer`) to model name. Only for `run`. |
 | `issue` | `owner/repo#N`. Only for `run`. It needs `ci`, and no `task`. |
-| `costCap` | Number above 0, at most 50. Only for `run` and `resume`. |
+| `costCap` | Number above 0, at most 50. Only for `run` and `resume`. A `resume` with `costCap` is started even while another run drives the job: crew hands the cap to that run and starts no second one (#113). |
 
 ### Examples
 

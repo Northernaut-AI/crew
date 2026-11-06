@@ -62,7 +62,7 @@ export interface ActionRequest {
 	method?: string;
 	/** fix-pr: fix the PR's open review comments, not its failing checks (#132). */
 	reviews?: boolean;
-	/** run: this job's budget. resume: a higher cost cap for an over-budget job. */
+	/** run: this job's budget. resume: the job's new cost cap (#113), also while it runs or waits. */
 	costCap?: number;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
 	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel"; /** list, and board with issueNumber and a skip (#123). */ seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string; /** approve of a board proposal (#137): post the comment the sheet showed. */ post?: boolean;
@@ -306,12 +306,12 @@ export class PanelRunner {
 		const req = { ...raw, profile: this.profileFor(raw) };
 		const c = buildCommand(req);
 		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
-		const readOnly = req.action === "log" || (req.action === "board" && req.dryRun);
+		const mayOverlap = req.action === "log" || (req.action === "board" && req.dryRun) || (req.action === "resume" && req.costCap !== undefined); // read only, or a new cap that crew hands to the live run (#113)
 		const started = req.action === "list" ? listRecord(req) : req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : req.action === "board" ? { repo: resolve(req.repo as string) } : {};
 		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
-		if (!readOnly && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
+		if (!mayOverlap && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
 		// A `run` or `board` record has no job id, so busy() cannot see that it is driving this job.
-		if (!readOnly && c.jobId && getJob(this.home, c.jobId)?.liveRun) throw new Error(`busy: another action is running for ${c.jobId}`);
+		if (!mayOverlap && c.jobId && getJob(this.home, c.jobId)?.liveRun) throw new Error(`busy: another action is running for ${c.jobId}`);
 		const id = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.padEnd(13, "0");
 		const rec: RunRecord = { id, action: req.action, profile: c.profile, argv: c.args, jobId: c.jobId, ...started, startedAt: new Date().toISOString() };
 		const fd = openSync(this.logFile(id), "a", 0o600);

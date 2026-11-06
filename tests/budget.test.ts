@@ -1,17 +1,23 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { type BoardIssue, type GhBoard, runBoard, startIssue } from "../src/board.ts";
-import { capReached, spendLine, spendReport, spentSince, windowStart } from "../src/budget.ts";
+import { capReached, checkCostCap, spendLine, spendReport, spentSince, takeCostCap, windowStart } from "../src/budget.ts";
 import { ciMain } from "../src/ci.ts";
+import { refusedInStep } from "../src/cli.ts";
+import { sendCostCap } from "../src/job-lock.ts";
 import { MAX_SPEND_CAP_USD } from "../src/config.ts";
 import { checkSettings, updateSettings } from "../src/settings.ts";
 import type { Job, Step } from "../src/types.ts";
-import { MAX_SPEND_CAP_USD as UI_MAX, spendNow, spendUpdate } from "../src/panel/ui/budget.js";
+import { canChangeCap, capCopy, MAX_SPEND_CAP_USD as UI_MAX, spendNow, spendUpdate } from "../src/panel/ui/budget.js";
 import { confirmCopy, nextHint } from "../src/panel/ui/render.js";
 import { tinyCrew } from "./fake-crew.ts";
 
+const run = promisify(execFile);
 const step = (cost: number, endedAt?: string, startedAt = "2026-11-01T00:00:00Z"): Step => ({ role: "worker", round: 1, sessionId: "s", model: "m", status: endedAt ? "done" : "failed", startedAt, ...(endedAt ? { endedAt } : {}), cost });
 
 describe("crew's spending cap for all jobs (#112)", () => {
@@ -142,5 +148,126 @@ describe("crew's spending cap for all jobs (#112)", () => {
 		await assert.rejects(startIssue(m.crew, m.store, github, "/repo", 1), /no new job: crew's spending cap/);
 		assert.deepEqual(touched, []);
 		assert.equal(m.store.list().length, 1);
+	});
+});
+
+describe("a person changes a job's cost cap, also while it runs (#113)", () => {
+	const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+	/** `crew resume <job> --cost-cap <usd>` as a person runs it, in another process, while this one runs the job. */
+	const personSetsCap = async (home: string, id: string, usd: number, env: NodeJS.ProcessEnv = {}) => {
+		const { CREW_ROLE: _role, ...base } = process.env;
+		return run(process.execPath, [cli, "resume", id, "--cost-cap", String(usd)], { env: { ...base, CREW_HOME: home, ...env } });
+	};
+
+	test("raised mid-run: the running job takes it at its next check and goes past the old cap, with no second runner", async () => {
+		let out = "";
+		const m = tinyCrew({
+			planner: ["P"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] more", "Verdict: APPROVE"],
+			worker: [async (req) => {
+				out = (await personSetsCap(m.home, req.sessionId.split("-")[0], 10)).stdout;
+				m.actions.commit("w1");
+				return { text: "W", cost: 0.1 };
+			}, "W2"],
+		});
+		const started = await m.crew.start("t", "/repo", { costCap: 0.25 });
+		const job = await m.crew.approve(started.id);
+		assert.match(out, /cost cap set to \$10: the process that runs this job takes it at its next check, with no restart/);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.costCap, 10);
+		assert.ok(job.costTotal > 0.25, "it went past the old cap");
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer", "worker", "reviewer"]);
+		assert.ok(!existsSync(join(m.store.dir, `${job.id}.cap`)), "taken once");
+	});
+
+	test("a cap sent while the last step of a stretch runs is saved when the job stops to wait", async () => {
+		const m = tinyCrew({ planner: [(req) => (sendCostCap(m.store.dir, req.sessionId.split("-")[0], 12), { text: "P", cost: 0.1 })] });
+		const job = await m.crew.start("t", "/repo");
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.equal(m.store.load(job.id).costCap, 12);
+	});
+
+	test("lowered below what it spent: the running job stops as over budget at its next check", async () => {
+		const m = tinyCrew({
+			planner: ["P"], reviewer: ["Verdict: APPROVE"],
+			worker: [async (req) => {
+				await personSetsCap(m.home, req.sessionId.split("-")[0], 0.15);
+				m.actions.commit("w1");
+				return { text: "W", cost: 0.1 };
+			}],
+		});
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "over_budget");
+		assert.equal(job.resumeFrom, "reviewing");
+		assert.equal(job.note, "cost $0.20 > cap $0.15");
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker"], "no review started");
+	});
+
+	test("crew's spending cap still wins over a raised job cap", async () => {
+		const m = tinyCrew({
+			planner: ["P"], reviewer: ["Verdict: APPROVE"],
+			worker: [async (req) => {
+				await personSetsCap(m.home, req.sessionId.split("-")[0], 10);
+				m.actions.commit("w1");
+				return { text: "W", cost: 0.1 };
+			}],
+		}, { settings: { spendCapUsd: 0.15, spendWindow: "total" } });
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.costCap, 10);
+		assert.equal(job.status, "over_budget");
+		assert.match(job.note ?? "", /spending cap for all jobs is reached/);
+	});
+
+	test("a step (CREW_ROLE set) cannot change the cap", async () => {
+		const m = tinyCrew({ planner: ["P"] });
+		const job = await m.crew.start("t", "/repo");
+		await assert.rejects(personSetsCap(m.home, job.id, 20, { CREW_ROLE: "worker" }), (e: Error & { stderr?: string }) => /crew resume is for a person, and this runs inside a crew worker step/.test(e.stderr ?? ""));
+		assert.equal(m.store.load(job.id).costCap, 5);
+		assert.ok(!existsSync(join(m.store.dir, `${job.id}.cap`)));
+		assert.match(refusedInStep("resume", [job.id, "--cost-cap", "20"], { CREW_ROLE: "reviewer" }) ?? "", /for a person/);
+	});
+
+	test("a waiting job keeps waiting with its new cap; a cap sent earlier cannot undo it", async () => {
+		const m = tinyCrew({ planner: ["P"] });
+		const waiting = await m.crew.start("t", "/repo");
+		sendCostCap(m.store.dir, waiting.id, 2); // left by a run that ended first
+		const job = await m.crew.resume(waiting.id, 7);
+		assert.deepEqual([job.status, job.costCap], ["awaiting_plan_approval", 7]);
+		assert.equal(m.store.load(waiting.id).costCap, 7);
+		assert.ok(!existsSync(join(m.store.dir, `${waiting.id}.cap`)));
+		const lower = await m.crew.resume(waiting.id, 0.05);
+		assert.deepEqual([lower.status, lower.costCap], ["awaiting_plan_approval", 0.05], "lower than spent is allowed: it stops when it would start a step");
+		assert.equal((await m.crew.approve(waiting.id)).status, "over_budget");
+	});
+
+	test("refused for a CI job, a job that ended, and out of bounds; a refused cap changes nothing", async () => {
+		const m = tinyCrew({ planner: ["P"] });
+		const now = new Date().toISOString();
+		const base = { task: "x", repo: "/repo", branch: "crew/x", round: 1, steps: [], costTotal: 1, costCap: 5, createdAt: now, updatedAt: now };
+		m.store.save({ ...base, id: "jci", status: "working", ci: { tier2Globs: [], tests: {} } });
+		await assert.rejects(m.crew.resume("jci", 10), /CI job/);
+		for (const [id, status] of [["jdone", "done"], ["jcan", "cancelled"], ["jfail", "failed"]] as const) {
+			m.store.save({ ...base, id, status });
+			await assert.rejects(m.crew.resume(id, 10), /can no longer change/, status);
+		}
+		m.store.save({ ...base, id: "jwait", status: "needs_human" });
+		await assert.rejects(m.crew.resume("jwait", 51), /above 0 and at most \$50/);
+		await assert.rejects(m.crew.resume("jwait", 0), /above 0/);
+		assert.equal(m.store.load("jwait").costCap, 5);
+		assert.throws(() => checkCostCap({ ...base, id: "jover", status: "over_budget", resumeFrom: "working", costTotal: 6 } as Job, 6), /above the \$6\.00 already spent/);
+	});
+
+	test("the job page offers Change cost cap on a running or waiting local job only", () => {
+		for (const status of ["working", "reviewing", "awaiting_plan_approval", "needs_human"]) assert.ok(canChangeCap({ status }), status);
+		for (const status of ["pushing", "over_budget", "done", "cancelled", "failed"]) assert.ok(!canChangeCap({ status }), status);
+		assert.ok(!canChangeCap({ status: "working", ci: {} }), "never a CI job");
+		assert.match(capCopy({ costTotal: 0.8, costCap: 5 }).body, /spent \$0\.80 of its \$5 cap\. A running job takes the new cap at its next check/);
+	});
+
+	test("a cap file that is not a number fails the job that takes it, with the reason", () => {
+		const m = tinyCrew({});
+		const job = { id: "j202611060000badc", status: "working", costTotal: 0, costCap: 5, steps: [] } as unknown as Job;
+		writeFileSync(join(m.store.dir, `${job.id}.cap`), JSON.stringify({ costCap: "lots" }));
+		assert.throws(() => takeCostCap(job, m.store.dir), /not a number/);
+		assert.equal(takeCostCap(job, m.store.dir), false, "the file went when read");
 	});
 });

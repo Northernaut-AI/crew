@@ -24,6 +24,7 @@ const safeId = (id: string) => {
 };
 const lockFile = (dir: string, id: string) => join(dir, `${safeId(id)}.lock`);
 const cancelFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cancel`);
+const capFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cap`);
 
 /** The pid in a lock that another process holds and keeps fresh (-1 if unreadable), or undefined. For messages and the panel. */
 export function lockHolder(dir: string, id: string): number | undefined {
@@ -114,6 +115,29 @@ export async function requestStop(dir: string, id: string, waitMs = 20_000): Pro
 	}
 	clearCancel(dir, id);
 	return true;
+}
+
+/**
+ * A person's new cost cap for a job that another process runs (#113): `<jobs>/<id>.cap`, as `.cancel`. That process takes it at its
+ * next check and saves it. Writing the job file instead would be lost: the runner saves its own copy of the job after each step.
+ */
+export function sendCostCap(dir: string, id: string, usd: number): void {
+	const file = capFile(dir, id);
+	writeFileSync(`${file}.tmp`, JSON.stringify({ costCap: usd, at: new Date().toISOString() }));
+	renameSync(`${file}.tmp`, file);
+}
+
+/** The cap a person sent for this job, once (the file goes when read), or undefined. A file that does not parse is an error. */
+export function takeSentCap(dir: string, id: string): unknown {
+	let raw: string;
+	try {
+		raw = readFileSync(capFile(dir, id), "utf8");
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw e;
+	}
+	rmSync(capFile(dir, id), { force: true });
+	return (JSON.parse(raw) as { costCap?: unknown })?.costCap;
 }
 
 /** An AbortSignal that fires when someone asks to stop this job; `stop()` ends the watch. */
