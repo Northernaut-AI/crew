@@ -94,6 +94,9 @@ describe("panel data", () => {
 		put(h, job("j202611021001bbbb"));
 		writeFileSync(join(h, "panel/runs/r1.json"), JSON.stringify({ id: "r1", action: "run", profile: "crew-plain", jobId: "j202611021001bbbb", startedAt: "2026-11-02T10:00:00Z" }));
 		assert.deepEqual(listJobs(h, { profile: "crew-plain" }).map((j) => j.id), ["j202611021001bbbb"]);
+		// A job started with no gate says so itself, so its profile outlives its pruned run records (#45).
+		put(h, job("j202611021002cccc", { plain: true }));
+		assert.deepEqual(listJobs(h, { profile: "crew-plain" }).map((j) => j.id).sort(), ["j202611021001bbbb", "j202611021002cccc"]);
 	});
 
 	test("timeline merges steps across jobs and filters by job, role and repo", () => {

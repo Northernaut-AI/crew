@@ -85,7 +85,7 @@ export class Crew {
 			...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
 			...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
 			...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
-			...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }),
+			...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
 			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),

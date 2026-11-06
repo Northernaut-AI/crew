@@ -182,6 +182,32 @@ describe("panel runner: process", () => {
 		assert.ok(JSON.parse(readFileSync(join(runner.dir, "rdead00000000.json"), "utf8")).endedAt, "and saved");
 	});
 
+	test("old finished runs are pruned; a run still going stays; a log is read from its tail (#45)", () => {
+		const { runner } = setup();
+		const now = Date.parse("2026-11-05T12:00:00Z");
+		const put = (id: string, startedAt: string, ended = true) => {
+			writeFileSync(join(runner.dir, `${id}.json`), JSON.stringify({ id, action: "log", profile: "crew", pid: process.pid, startedAt, ...(ended ? { endedAt: startedAt, exitCode: 0 } : {}) }));
+			writeFileSync(join(runner.dir, `${id}.log`), "x");
+		};
+		put("rold000000000", "2026-09-01T00:00:00Z");
+		put("rlive00000000", "2026-09-01T00:00:00Z", false);
+		for (let i = 0; i < 201; i++) put(`rnew${String(i).padStart(9, "0")}`, new Date(now - 1000 * (i + 1)).toISOString());
+		runner.prune(now);
+		const left = new Set(runner.list().map((r) => r.id));
+		assert.equal(left.has("rold000000000"), false, "older than 30 days");
+		assert.equal(existsSync(join(runner.dir, "rold000000000.log")), false, "its log too");
+		assert.equal(left.has("rlive00000000"), true, "a run still going is never removed");
+		assert.equal(left.has("rnew000000000"), true, "the newest stay");
+		assert.equal(left.has("rnew000000200"), false, "beyond the newest 200");
+		writeFileSync(join(runner.dir, "rtail00000000.log"), `${"a".repeat(500)}END sk-abcdefghijklmnopqrstuvwx`);
+		assert.equal(runner.readLog("rtail00000000", 40), `${"a".repeat(33)}END ***`, "the last 40 characters, with secrets hidden");
+		writeFileSync(join(runner.dir, "rtail00000001.log"), `token sk-abcdefghijklmnopqrstuvwxyz0123 then ${"b".repeat(10)}`);
+		assert.doesNotMatch(runner.readLog("rtail00000001", 30), /mnopqrstuvwxyz/, "a secret cut by the window's start is still hidden");
+		put("rbad000000000", "not a date");
+		runner.prune(now);
+		assert.ok(runner.list().some((r) => r.id === "rbad000000000"), "a date that does not parse is kept");
+	});
+
 	test("readLog refuses ids that are not run ids", () => {
 		const { runner } = setup();
 		assert.throws(() => runner.readLog("../../etc/passwd"));

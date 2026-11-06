@@ -169,7 +169,7 @@ An action other than `log` and a dry-run `board` is refused with 409 if one of t
 - A live panel run holds the same job, or the board.
 - The job is in a running status, and a live `run` or `board` record may drive it.
 
-The server does not see a CLI run in a terminal (issue #10).
+A CLI run in a terminal is seen through the job's lock (#44): the job shows as running, with Reject and no Resume. A second run on that job, if started, fails at once because the lock is held.
 
 ## Run record
 

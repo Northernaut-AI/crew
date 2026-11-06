@@ -5,6 +5,10 @@
 - `crew run --base <branch>` and **Start from branch** in New job: a local job starts from that branch, the reviewer reviews against it, and the PR goes into it. Without it, a job starts from origin's default branch (what origin says, else `origin/HEAD`, else `main`), which need not be `main`, and a PR with no chosen base goes to the repo's default branch (#41).
 - A `tier2` setting (`ask`, `proposal` or `skip`), in `settings.json` and the panel's Settings tab. It decides what a job does when its plan touches Tier 2: stop for you (`ask`, the default), end as a proposal with no code (`proposal`), or also keep Auto-pick off `risk:tier2` issues (`skip`). See ADR 0010 (#100).
 ### Fixed
+- Old panel runs are removed: when a run starts, finished runs beyond the newest 200, or older than 30 days, are deleted with their logs. A job started with no permission gate now says so itself (`plain`), so its crew-plain profile outlives its pruned runs. A run's log is read from its tail, not read whole (#45).
+- `crew log` help names all five roles. The README no longer says a resumed hand-off fails: the base is saved as `prBase` (#58).
+- The handbook's issue numbers from the old tracker are gone or now point to this repo's issues, and the Offline section says what the service worker really keeps: the page's files, never an API answer (#59).
+- `tests/sandbox.test.ts` resolves its temp folder, so it passes on macOS, where `/var` is a link to `/private/var` (#31).
 - A hand-off (`ready`) job's page shows the `crew publish --handoff <dir> --repo <path>` command to copy, as the CLI does (#51).
 - The status filter offers every status, including planning, reproducing, pushing, over budget, proposal and hand-off ready (#52).
 - The Improve tab lists exactly the jobs crew improves from: done or waiting for push approval, with an approving review. Before, it listed every done job, so Start improve could fail, and it left out approved jobs waiting for a push (#57).

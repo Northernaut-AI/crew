@@ -266,4 +266,4 @@ All paths are under `CREW_HOME` (default `~/.crew`).
     runs/<run>.log         the output of each panel action, mode 0600
 ```
 
-Crew does not delete `trials/` or `panel/runs/` (issue #11). You can delete them by hand when nothing runs.
+Crew does not delete `trials/`; you can delete it by hand when nothing runs. In `panel/runs/`, finished runs beyond the newest 200, or older than 30 days, are deleted when a run starts (#45).
