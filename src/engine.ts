@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH } from "./config.ts";
-import { grantableAsk, MAX_ASK_CHARS, MAX_ASKS, tier2Refused } from "./engines/durable-gate.ts";
+import { MAX_ASK_CHARS, Refusals } from "./engines/durable-gate.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
 /**
@@ -253,7 +253,6 @@ function textOf(content: unknown): string {
  * text is the gate's reason ("... (blocked: no UI to confirm): ...", "crew <role> may not send work outside ...").
  */
 const GATE_BLOCK = /blocked|may not send work outside|may not read or change crew's own state|not approved/i;
-const MAX_BLOCKED = 20;
 
 /**
  * Reads Pi's JSON event stream incrementally. Keeps only completed assistant messages
@@ -272,11 +271,9 @@ export class PiJsonCollector {
 	private toolCalls = 0;
 	/** Shell commands started and not yet ended, by tool call id: at most one character past what a grant may hold, and whether the whole was longer. */
 	private commands = new Map<string, { command: string; tooLong: boolean }>();
-	private blocked = new Set<string>();
-	private asks = new Map<string, { command: string; reason: string }>();
+	private refusals = new Refusals();
 	/** Every tool call started and not yet ended, so a Tier 2 refusal of a file change is seen too. */
 	private open = new Set<string>();
-	private tier2 = new Set<string>();
 	tail = "";
 
 	push(chunk: string): void {
@@ -329,20 +326,16 @@ export class PiJsonCollector {
 			this.open.add(id);
 			const command = ev.args?.command;
 			if ((ev.toolName === "bash" || ev.toolName === "powershell") && typeof command === "string") {
-				this.commands.set(id, { command: command.slice(0, MAX_ASK_CHARS + 1), tooLong: command.trim().length > MAX_ASK_CHARS }); // measured before the cut (#101)
+				const trimmed = command.trim(); // as the gate compares it; measured before the cut (#101)
+				this.commands.set(id, { command: trimmed.slice(0, MAX_ASK_CHARS + 1), tooLong: trimmed.length > MAX_ASK_CHARS });
 			}
 			return;
 		}
 		if (!this.open.delete(id)) return;
 		const open = this.commands.get(id);
 		this.commands.delete(id);
-		const command = open?.command;
-		if (ev.isError && ev.durationMs === undefined) for (const p of tier2Refused(textOf(ev.result?.content))) if (this.tier2.size < MAX_BLOCKED) this.tier2.add(p);
 		const reason = textOf(ev.result?.content);
-		if (command === undefined || !ev.isError || ev.durationMs !== undefined || !GATE_BLOCK.test(reason)) return;
-		if (this.blocked.size < MAX_BLOCKED) this.blocked.add(command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120));
-		const ask = grantableAsk(command, reason, open!.tooLong);
-		if (ask && this.asks.size < MAX_ASKS) this.asks.set(ask.command, ask);
+		if (ev.isError && ev.durationMs === undefined && GATE_BLOCK.test(reason)) this.refusals.add(String(ev.toolName), reason, open?.command, open?.tooLong);
 	}
 
 	result(): StepResult {
@@ -356,7 +349,7 @@ export class PiJsonCollector {
 		}
 		const text = textOf(last.content);
 		if (!text.trim()) throw new Error("pi's final message has no text");
-		return { text, cost: this.cost, toolCalls: this.toolCalls, blocked: [...this.blocked], ...(this.tier2.size ? { tier2Blocked: [...this.tier2] } : {}), ...(this.asks.size ? { asks: [...this.asks.values()] } : {}) };
+		return { text, cost: this.cost, toolCalls: this.toolCalls, ...this.refusals.result() };
 	}
 }
 

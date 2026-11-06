@@ -77,7 +77,7 @@ scripts/setup.sh    hooks and tests
 | `refusedInStep` | Refuses the commands that act for a person (`run`, `approve`, `reject`, `resume`, `delete`, `publish`, `merge`, `pr-ready`, `board`, `fix-pr`, `improve`, `panel`, `issues --file`) when `CREW_ROLE` is set, so a step cannot run them. |
 | `ciConfig`, `crewFor` | Build the config and the `Crew` for a job. |
 | `panelArgs` | Parses `crew panel` flags. |
-| `approveArgs` | Parses `crew approve` flags. A missing `--base` or `--asks` value, or a bad hash, is an error. |
+| `approveArgs`, `rejectArgs` | Parse `crew approve` and `crew reject` flags. A missing `--base` or `--asks` value, or a bad hash, is an error. `rejectArgs` keeps the other words as the reason. |
 | `resumeArgs` | Parses `crew resume` flags. A bad `--cost-cap` is an error. |
 | `boardIssueArg` | Reads `--issue <n>` for `crew board` (in `src/board-cli.ts`, exported here too). |
 | `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
@@ -97,7 +97,7 @@ Where a job stops, and the note it leaves.
 | `withPushUrlNote` | The push approval note names a changed push URL, and the line a review fix will post on each thread after the push. |
 | `doneNote` | A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
-| `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any. |
+| `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, and in a sentence of its own what it refused for touching crew's own state. |
 | `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files, and for a list run's job the stop table (`listPushStop`) in place of the file check. Moved here from `src/flow-steps.ts` for its file limit. |
 
 ## src/flow.ts
@@ -158,17 +158,17 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 
 | Name | Purpose |
 | --- | --- |
-| `parkOn` | After a worker or reviewer step: the commands it asked for become the job's `pendingCommands`, and the note (after a note the step already left). Never for a CI job, a denied command, or a command this very step was granted. |
-| `parkNote`, `fenced` | The note of a parked job: the exact commands, one per line in a fence that none of them can close, newline and tab shown as `\n` and `\t`, and what approve and reject do. |
+| `parkOn` | After a worker or reviewer step: the commands it asked for, grantable or not, become the job's `pendingCommands`, and the note (after a note the step already left). Never for a CI job, a command a person denied or went on without (`ranByPerson`), or one this very step was granted. |
+| `parkNote`, `fenced` | The note of a parked job: the exact commands, one per line in a fence that none of them can close, shown with `shownCommand`, and what approve and reject do. The ones no grant can allow come in their own list, each with its reason: run it yourself, then approve to go on without it. |
 | `GRANT_RISK`, `OTHERS_RISK` | What a grant allows beyond the command, and the line for a board or fix job. The panel says the same words. |
 | `workerStop` | Why a worker round stops: a base-branch merge stop first, then a park, then no commits. A parked round that made commits keeps `headAfter`. |
-| `asksHash`, `asksArgs`, `checkAsks` | The short hash of the commands a parked job waits on; the panel's `asks` as `--asks <hash>`; and the check before `crew approve` changes anything. |
+| `asksHash`, `asksArgs`, `checkAsks` | The short hash of the commands a parked job waits on (`none` when it waits on none); the panel's `asks` as `--asks <hash>`; and the check before `crew approve` changes anything, which also refuses `none` once the job is parked. |
 | `fromHuman` | `crew approve` from `needs_human`: a parked job commits hand edits, then runs the refused role again with its grant; any other goes on as `afterHuman` says. Moved here from `src/flow.ts`. |
-| `isParked`, `rejectParked` | A job that waits on refused commands at `needs_human`; and `crew reject` of one, under its lock: the commands are denied, the reason kept for later prompts, and the job stays at `needs_human`. Not parked any more: reject cancels. |
+| `isParked`, `rejectParked`, `denyFirst` | A job that waits on refused commands at `needs_human`; and `crew reject` of one, under its lock: the commands are denied, the reason kept for later prompts, and the job stays at `needs_human`. A job no longer parked on the commands the person saw makes `crew reject` refuse and change nothing. `denyFirst` makes that choice for `Crew.reject`: deny, refuse, or let reject cancel. |
 | `tidyAsks` | A job that leaves `needs_human` waits on nothing; a cancelled or done job keeps no grant. |
 | `grantedTo` | The grant of one step: its job's `grants`, for that role and round only. Never in CI. |
 | `endGrant` | When a step finished: the grant is cleared, and the step it was for keeps it in `granted`. |
-| `warnUnchecked` | #69, at the first step: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev). |
+| `warnUnchecked` | #69, at each step start: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev), and clears it otherwise. |
 
 ## src/flow-new-job.ts
 
@@ -231,7 +231,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
 | `textOf` | The text of a message's content. |
-| `GATE_BLOCK`, `MAX_BLOCKED` | How crew recognizes a gate refusal, and the most it keeps for each step run. |
+| `GATE_BLOCK` | How crew recognizes a gate refusal. What it keeps of one is `Refusals` in `src/engines/durable-gate.ts`. |
 
 ## src/engines/select.ts
 
@@ -252,8 +252,9 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `GateRules`, `GateInput` | Types: the rules of the permission gate, and one tool call. |
 | `gateDecision` | Runs the rules on one tool call. Returns the reason if the gate blocks it. Crew's own state (`touchesCrewState`) comes first, for every tool, as in the Pi gate. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
-| `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused command a person may grant once (#101): only the gate's Jev asks (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. Never one with a hidden character, one word alone, or one that ends with an option. |
-| `shownCommand` | A command as a person reads it: newline and tab as `\n` and `\t`. |
+| `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
+| `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, a hidden character, one word, or ends with an option. `grantableAsk` is one with no `why`. |
+| `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |
 
 ## src/sandbox.ts
 
@@ -387,7 +388,7 @@ The base branch (#131), for `src/actions.ts`.
 | `PrBaseMismatch` | `findPr` found an open PR into another branch than the job's base: the push waits for a person (#40). |
 | `Role`, `JobStatus`, `StepStatus` | Word lists. |
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
-| `CommandAsk`, `PendingCommand` | A command the gate could not check, with its reason; and one that waits for a person, with the role and round that asked (#101). |
+| `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
 | `Scenario`, `CiState`, `Handoff` | CI data. |
@@ -801,7 +802,7 @@ A parked job (#101): the commands it waits on, as plain text. The page escapes a
 | `parkedOn` | The pending commands of a `needs_human` job, or null. |
 | `shownCommand`, `GRANT_RISK`, `OTHERS_RISK` | The same as in `src/engines/durable-gate.ts` and `src/flow-asks.ts`; a test keeps them equal. |
 | `parkedWhy`, `parkedHint` | What happened and what to do, and the next-step line, in place of `explainStop` and `nextHint`. |
-| `parkedConfirm` | The Approve and Reject sheets: the exact commands, one per line. Allowing is the red button. |
+| `parkedConfirm` | The Approve and Reject sheets: the exact commands, one per line, the ones that cannot be granted marked. Allowing is the red button; with no grantable command, Approve says "Go on". |
 | `parkedLine` | One line for the Board card: how many commands wait, and the first one. |
 
 ## src/panel/ui/models.js

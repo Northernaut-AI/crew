@@ -43,16 +43,24 @@ export interface Step {
 	blocked?: string[];
 	/** Tier 2 paths the permission gate refused to let the step change (#99). */
 	tier2Blocked?: string[];
-	/** Commands the gate refused only for want of a Jev answer: full, one line (#101). A person may grant them once. */
+	/** Commands the gate refused only for want of a Jev answer, as the gate compares them (#101). A person may grant them once. */
 	asks?: CommandAsk[];
+	/** The same kind of refusal, but no grant is possible (`why`): a person runs them, or denies them (#101). */
+	ungrantable?: CommandAsk[];
+	/** What the gate refused for touching crew's own state: the command, else the tool's name. */
+	crewStateBlocked?: string[];
 	/** The one-time grant this step ran with (#101): kept here for the record once the job's grant is cleared. */
 	granted?: string[];
 }
 
-/** A command the gate could not check, and its reason's title ("Unchecked command (Jev unavailable)"). */
+/** Why a refused Jev ask cannot be granted (src/engines/durable-gate.ts jevAsk). */
+export type NotGrantable = "too long" | "hidden character" | "one word" | "ends with an option";
+
+/** A command the gate could not check, its reason's title ("Unchecked command (Jev unavailable)"), and `why` no grant is possible. */
 export interface CommandAsk {
 	command: string;
 	reason: string;
+	why?: NotGrantable;
 }
 
 /** A refused command waiting for a person (#101, ADR 0013): which step asked. */
@@ -170,16 +178,18 @@ export interface Job {
 	syncMerges?: number;
 	/**
 	 * Park and ask (#101, ADR 0013), never for a CI job. `pendingCommands`: what the job waits on at needs_human. `grants`: what
-	 * `crew approve` allowed, for the one step that runs again (that role and round); cleared when that step ends. Only crew's
+	 * `crew approve` allowed, for the one step that runs again (that role and round); cleared when that step finishes. Only crew's
 	 * approve writes them, from the panel or the CLI, into the job file the gate keeps steps out of. `deniedCommands`: what a
 	 * person refused; later steps are told not to run them, and they never park the job again. `denyReasons`: what the person
-	 * said when they refused, for those later steps (as data).
+	 * said when they refused, for those later steps (as data). `ranByPerson`: commands no grant could allow (`why`), which a person
+	 * approved going on without (they ran them, or chose not to); later steps are told so, and they never park the job again.
 	 */
 	pendingCommands?: PendingCommand[];
 	grants?: { role: Role; round: number; commands: string[] };
 	deniedCommands?: string[];
 	denyReasons?: string[];
-	/** At the first step: every command the gate cannot check will park this job (no Jev key and no allowed list, or an engine with no Jev; #69). `crew status` and the job page show it. */
+	ranByPerson?: string[];
+	/** Worked out at each step start: every command the gate cannot check will park this job (no Jev key and no allowed list, or an engine with no Jev; #69). `crew status` and the job page show it. */
 	gateWarning?: string;
 }
 
@@ -284,6 +294,8 @@ export interface StepResult {
 	tier2Blocked?: string[];
 	/** Refused commands a person may grant (#101): at most MAX_ASKS, each full and at most MAX_ASK_CHARS. */
 	asks?: CommandAsk[];
+	ungrantable?: CommandAsk[];
+	crewStateBlocked?: string[];
 }
 
 /** The only thing the flow needs from an engine. Pi today; Pi Durable later. */

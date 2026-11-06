@@ -31,25 +31,36 @@ export const GRANT_RISK = "It also allows the same command followed by more plai
 export const OTHERS_RISK = "This job works from other people's text or code (a GitHub issue or someone's PR): that text may have led the worker to this command, and that code is what it runs.";
 const actsForOthers = (job: Job) => job.issue !== undefined || !!job.pushTo;
 
-/** A parked job's note: the exact commands, one per line in a fence, and what approve and reject do with them. */
+/** A command as a line of a note: shown with every character (shownCommand), a long one cut (the job file has it whole). */
+const noteLine = (command: string) => (command.length > 300 ? `${shownCommand(command.slice(0, 300))} ... (cut)` : shownCommand(command));
+
+/**
+ * A parked job's note: the exact commands, one per line in a fence, and what approve and reject do with them. The ones no grant can
+ * allow (`why`) come in their own list, each with its reason: the person runs them, then approves to go on without them.
+ */
 export function parkNote(job: Job, pending: PendingCommand[]): string {
 	const { role, round } = pending[0];
 	const reasons = [...new Set(pending.map((p) => p.reason))].join("; ");
 	const n = pending.length;
+	const grantable = pending.filter((p) => !p.why);
+	const ungrantable = pending.filter((p) => p.why);
+	const g = grantable.length;
 	return [
 		`the permission gate could not check ${plural(n, "command")} of the ${role} (round ${round}) and refused ${them(n)} (${reasons}):`,
-		...fenced(pending.map((p) => shownCommand(p.command))),
-		`Approve allows exactly ${n === 1 ? "this command" : "these commands"} for one more ${role} step, which runs now. ${GRANT_RISK}${actsForOthers(job) ? ` ${OTHERS_RISK}` : ""} Reject denies ${them(n)}, and later steps are told not to run ${them(n)}`,
+		...(g ? [...fenced(grantable.map((p) => noteLine(p.command))), `Approve allows exactly ${g === 1 ? "this command" : "these commands"} for one more ${role} step, which runs now. ${GRANT_RISK}${actsForOthers(job) ? ` ${OTHERS_RISK}` : ""}`] : []),
+		...(ungrantable.length ? [`Refused, cannot be granted: run ${ungrantable.length === 1 ? "it" : "each"} yourself, then approve to go on without ${them(ungrantable.length)}${g ? "" : ` (approve runs the ${role} again)`}:`, ...fenced(ungrantable.map((p) => `[${p.why}] ${noteLine(p.command)}`))] : []),
+		`Reject denies ${them(n)}, and later steps are told not to run ${them(n)}`,
 	].join("\n");
 }
 
 /**
- * Parks the job on what `step` asked: its note, after `before` (a note the step already left), or undefined. Never a CI job, a
- * command a person denied, or one this very step was granted.
+ * Parks the job on what `step` asked, grantable or not: its note, after `before` (a note the step already left), or undefined. Never a
+ * CI job, a command a person denied or went on without, or one this very step was granted: no re-park loop.
  */
 export function parkOn(job: Job, step: Step, before?: string): string | undefined {
 	if (job.ci) return undefined;
-	const asks = (step.asks ?? []).filter((a) => !job.deniedCommands?.includes(a.command) && !step.granted?.includes(a.command));
+	const done = new Set([...(job.deniedCommands ?? []), ...(job.ranByPerson ?? []), ...(step.granted ?? [])]);
+	const asks = [...(step.asks ?? []), ...(step.ungrantable ?? [])].filter((a) => !done.has(a.command));
 	if (!asks.length) return undefined;
 	job.pendingCommands = asks.map((a) => ({ ...a, role: step.role, round: step.round }));
 	return [before, parkNote(job, job.pendingCommands)].filter(Boolean).join("; ");
@@ -66,20 +77,25 @@ export function workerStop(job: Job, step: Step, held: string | undefined, head:
 	return parked ?? held;
 }
 
-/** A short hash of what a parked job waits on, as the panel showed it: `crew approve --asks` refuses when it changed (#101). */
-export const asksHash = (job: Job): string => (job.pendingCommands?.length ? createHash("sha256").update(JSON.stringify(job.pendingCommands.map((p) => [p.role, p.round, p.command]))).digest("hex").slice(0, 12) : "");
-const ASKS_HASH = /^[0-9a-f]{12}$/;
+/**
+ * A short hash of what a parked job waits on, as the panel showed it, or `none` when it waits on nothing: `crew approve --asks`
+ * refuses when it changed (#101). The panel sends it for every needs_human approve, so a job parked since the page loaded is refused too.
+ */
+export const asksHash = (job: Job): string => (job.pendingCommands?.length ? createHash("sha256").update(JSON.stringify(job.pendingCommands.map((p) => [p.role, p.round, p.command, p.why ?? ""]))).digest("hex").slice(0, 12) : "none");
+const ASKS_HASH = /^([0-9a-f]{12}|none)$/;
 
 /** The panel's `asks` as CLI arguments: `--asks <hash>`, or none. Anything else is refused. */
 export function asksArgs(value: unknown): string[] {
 	if (value === undefined) return [];
-	if (typeof value !== "string" || !ASKS_HASH.test(value)) throw new Error("asks must be the 12-character hash of the commands the page showed");
+	if (typeof value !== "string" || !ASKS_HASH.test(value)) throw new Error("asks must be the 12-character hash of the commands the page showed, or none");
 	return ["--asks", value];
 }
 
 /** Checked before `crew approve` changes anything: the commands a person approves are the ones they saw. */
 export function checkAsks(job: Job, asks: string | undefined): void {
-	if (asks !== undefined && asks !== asksHash(job)) throw new Error(`Job ${job.id}: the commands it waits on changed since you looked (or it waits on none); look again before you approve`);
+	if (asks === undefined || asks === asksHash(job)) return;
+	if (asks === "none") throw new Error(`Job ${job.id} now waits on refused commands that the page did not show; look again before you approve`);
+	throw new Error(`Job ${job.id}: the commands it waits on changed since you looked (or it waits on none); look again before you approve`);
 }
 
 /**
@@ -102,9 +118,13 @@ export async function fromHuman(actions: Actions, job: Job, save: () => void): P
 /** The pending commands become the grant of the same role's step in the next round, which approve starts. */
 function grantAsked(job: Job): "working" | "reviewing" {
 	const pending = job.pendingCommands ?? [];
-	job.grants = { role: pending[0].role, round: job.round + 1, commands: pending.map((p) => p.command) };
+	const role = pending[0].role;
+	const commands = pending.filter((p) => !p.why).map((p) => p.command);
+	const ran = pending.filter((p) => p.why).map((p) => p.command);
+	if (commands.length) job.grants = { role, round: job.round + 1, commands };
+	if (ran.length) job.ranByPerson = [...new Set([...(job.ranByPerson ?? []), ...ran])]; // no grant could allow them: the person went on without
 	delete job.pendingCommands;
-	return job.grants.role === "worker" ? "working" : "reviewing";
+	return role === "worker" ? "working" : "reviewing";
 }
 
 /** Waits on refused commands at needs_human. */
@@ -113,12 +133,12 @@ export const isParked = (job: Job): boolean => job.status === "needs_human" && !
 /**
  * `crew reject` of a parked job, under its lock: the commands are denied for the rest of the job, and the person's reason goes to
  * later prompts. It stays at needs_human and no step runs; approve goes on without them. Undefined when the job is not parked
- * (any more): then reject cancels it, as for any other job.
+ * (any more), or not on the commands `seen` (their hash) names: `crew reject` then refuses and changes nothing.
  */
-export const rejectParked = (store: Store, id: string, reason?: string): Promise<Job | undefined> =>
+export const rejectParked = (store: Store, id: string, reason?: string, seen?: string): Promise<Job | undefined> =>
 	withJobLock(store.dir, id, async () => {
 		const job = store.load(id);
-		if (!isParked(job)) return undefined;
+		if (!isParked(job) || (seen !== undefined && seen !== asksHash(job))) return undefined;
 		const commands = job.pendingCommands!.map((p) => p.command);
 		const n = commands.length;
 		job.deniedCommands = [...new Set([...(job.deniedCommands ?? []), ...commands])];
@@ -128,6 +148,20 @@ export const rejectParked = (store: Store, id: string, reason?: string): Promise
 		store.save(job);
 		return job;
 	});
+
+/**
+ * `crew reject` with `deny` (#101): the denied job when the person asked to deny, or undefined when reject should cancel it, as any
+ * other job. `deny` true: deny if the job is parked. A hash (the panel's `--asks`) names the commands the person saw. A job no longer
+ * parked on exactly what the person saw is refused, with nothing changed: they asked to deny, not to cancel. `none` (a page that
+ * showed no commands) cancels, unless the job is parked by now.
+ */
+export async function denyFirst(store: Store, id: string, reason: string | undefined, deny: boolean | string): Promise<Job | undefined> {
+	const seen = typeof deny === "string" ? deny : undefined;
+	if (!(seen === "none" ? isParked(store.load(id)) : seen !== undefined || (deny && isParked(store.load(id))))) return undefined;
+	const denied = seen === "none" ? undefined : await rejectParked(store, id, reason, seen);
+	if (!denied) throw new Error(`Job ${id}: the job is no longer waiting on these commands (or waits on others now); nothing changed. Look at it again`);
+	return denied;
+}
 
 /** A job that leaves needs_human waits on nothing, and a cancelled or done job keeps no grant. */
 export function tidyAsks(job: Job): void {
@@ -147,13 +181,16 @@ export function endGrant(job: Job, step: Step): void {
 }
 
 /**
- * #69, once, at a job's first step (when its sandbox settings, and so its allowed list, are known): every command the gate cannot
- * check will park the job. With Pi, when Jev has no key and no allowed list applies. With an engine whose gate never asks Jev
+ * #69, at each step start (after the sandbox settings, and so the allowed list, are known): every command the gate cannot check
+ * will park the job. Worked out again each time, so a Jev key added since clears it. With Pi, when Jev has no key and no allowed list applies. With an engine whose gate never asks Jev
  * (`asksJev` false: DurableEngine), always. A warning, not a stop; never for CI or a run with no gate. Kept in `gateWarning`, which
  * `crew status` and the job page show at every stop.
  */
 export function warnUnchecked(job: Job, allowed: string[] | undefined, asksJev = true, jevKey = hasJevKey()): void {
-	if (job.ci || job.plain || job.gateWarning) return;
-	if (!asksJev) job.gateWarning = "this engine's permission gate never asks Jev: every command it cannot check and that is not on this job's allowed list will park the job at needs_human for you to approve or reject";
-	else if (!jevKey && !allowed?.length) job.gateWarning = "the permission gate has no Jev key (TYPESAFE_API_KEY, or a Typesafe login in Pi) and no allowed list applies to this job: every command it cannot check will park the job at needs_human for you to approve or reject";
+	const warning = job.ci || job.plain ? undefined
+		: !asksJev ? "this engine's permission gate never asks Jev: every command it cannot check and that is not on this job's allowed list will park the job at needs_human for you to approve or reject"
+		: !jevKey && !allowed?.length ? "the permission gate has no Jev key (TYPESAFE_API_KEY, or a Typesafe login in Pi) and no allowed list applies to this job: every command it cannot check will park the job at needs_human for you to approve or reject"
+		: undefined;
+	if (warning) job.gateWarning = warning;
+	else delete job.gateWarning; // a key added since clears it
 }

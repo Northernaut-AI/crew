@@ -51,7 +51,7 @@ export interface JobView extends Job {
 	liveRun?: string;
 	/** The pid of a live crew process that holds the job's lock (a terminal run, or a panel run). Computed, never saved. */
 	runner?: number;
-	/** A parked job (#101): the hash of the commands it waits on. Approve sends it back, so crew grants only what the page showed. */
+	/** needs_human (#101): the hash of the refused commands it waits on, or `none`. Approve and Reject send it back, so crew acts only on what the page showed. */
 	asksHash?: string;
 }
 
@@ -119,7 +119,7 @@ export function listJobs(home = crewHome(), f: JobFilter = {}): JobView[] {
 		.filter((j) => !f.profile || profileOf(runs, j) === f.profile)
 		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 		.map((j) => {
-			const view: JobView = { ...j, next: nextAction(j.status), profile: profileOf(runs, j), ...(j.pendingCommands?.length ? { asksHash: asksHash(j) } : {}) };
+			const view: JobView = { ...j, next: nextAction(j.status), profile: profileOf(runs, j), ...(j.status === "needs_human" ? { asksHash: asksHash(j) } : {}) };
 			if (view.next === "watch") {
 				view.liveRun = live.find((r) => mayDrive(r, j))?.id;
 				view.runner = lockHolder(join(home, "jobs"), j.id); // a run from a terminal is not stuck (#75)

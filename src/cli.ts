@@ -40,7 +40,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew status [<job>]                 list jobs, or show one
   crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
   crew approve <job> [--base <branch>] [--asks <hash>]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw)
-  crew reject <job> ["reason"]        cancel a job; a parked job: deny its refused commands (reject again to cancel)
+  crew reject <job> ["reason"] [--asks <hash>]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
   crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
   crew log <job> [planner|reproducer|worker|reviewer|coach]   show step outputs
@@ -156,6 +156,14 @@ export function approveArgs(args: string[]): { id: string; base?: string; asks?:
 	return { id, ...(base ? { base } : {}), ...(asks ? { asks: asksArgs(asks)[1] } : {}) };
 }
 
+/** `crew reject` arguments: the job, an optional reason (the other words), and `--asks <hash>` (the panel: the refused commands it showed, #101). */
+export function rejectArgs(args: string[]): { id: string; reason?: string; asks?: string } {
+	const i = args.indexOf("--asks");
+	const asks = i < 0 ? undefined : asksArgs(args[i + 1] ?? "")[1];
+	const rest = i < 0 ? args : [...args.slice(0, i), ...args.slice(i + 2)];
+	return { id: need(rest[0]), ...(rest.length > 1 ? { reason: rest.slice(1).join(" ") } : {}), ...(asks ? { asks } : {}) };
+}
+
 /** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
 export function resumeArgs(args: string[]): { id?: string; costCap?: number } {
 	const id = positional(args, ["--cost-cap"])[0];
@@ -256,9 +264,11 @@ async function main(argv: string[]) {
 				process.exitCode = exitCodeFor([job]);
 			}
 			return;
-		case "reject":
-			console.log(summary(await (await getCrew()).reject(need(rest[0]), rest.slice(1).join(" ") || undefined, true))); // a parked job: deny its commands (#101)
+		case "reject": {
+			const { id, reason, asks } = rejectArgs(rest);
+			console.log(summary(await (await getCrew()).reject(id, reason, asks ?? true))); // a parked job: deny its commands (#101)
 			return;
+		}
 		case "delete": {
 			const job = await deleteJob(store, new GitActions(), need(rest[0]));
 			console.log(`deleted ${job.id}  (${job.status})`);

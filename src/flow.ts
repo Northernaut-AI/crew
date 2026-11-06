@@ -1,7 +1,7 @@
 import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, workerRoundStop } from "./base-sync.ts";
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
-import { checkAsks, fromHuman, isParked, parkOn, rejectParked, tidyAsks, warnUnchecked, workerStop } from "./flow-asks.ts";
+import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, warnUnchecked, workerStop } from "./flow-asks.ts";
 import { newJob, type StartOptions } from "./flow-new-job.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
 import { allowedFor, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
@@ -131,9 +131,12 @@ export class Crew {
 		});
 	}
 
-	/** Asks the process that runs the job to stop it first (#55): it would go on spending, and its next save would undo the reject. `denyParked`: a parked job's commands are denied instead (#101). */
-	async reject(id: string, note?: string, denyParked = false): Promise<Job> {
-		const denied = denyParked && isParked(this.store.load(id)) ? await rejectParked(this.store, id, note) : undefined; // runs no step
+	/**
+	 * Asks the process that runs the job to stop it first (#55): it would go on spending, and its next save would undo the reject.
+	 * `deny` (a person's `crew reject`): a parked job's commands are denied instead (`denyFirst`, #101). A list run's Cancel passes none.
+	 */
+	async reject(id: string, note?: string, deny: boolean | string = false): Promise<Job> {
+		const denied = await denyFirst(this.store, id, note, deny); // runs no step
 		if (denied) return denied;
 		if (!(await requestStop(this.store.dir, id))) throw new Error(`Job ${id}: another crew process still runs it; it was asked to stop at its next check. Reject again in a minute.`);
 		return withJobLock(this.store.dir, id, async () => {
@@ -349,7 +352,7 @@ export class Crew {
 		const existing = job.steps.find((s) => s.role === role && s.round === job.round);
 		if (existing?.status === "done") return existing;
 		await prepareSandbox(job, cfg, this.docker, this.engine);
-		if (!job.steps.length) warnUnchecked(job, allowedFor(job), this.engine.jev !== false); // #69: once, now that the sandbox settings are known
+		warnUnchecked(job, allowedFor(job), this.engine.jev !== false); // #69: now that the sandbox settings are known
 		const resume = existing?.status === "running";
 		const step: Step = existing ?? {
 			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, model: cfg.models[role],

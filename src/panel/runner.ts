@@ -65,7 +65,7 @@ export interface ActionRequest {
 	/** run: this job's budget. resume: a higher cost cap for an over-budget job. */
 	costCap?: number;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
-	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel"; seen?: Record<string, string>; /** approve of a parked job (#101): the hash of the commands the page showed. */ asks?: string;
+	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel"; seen?: Record<string, string>; /** approve or reject from needs_human (#101): the hash of the refused commands the page showed, or none. */ asks?: string;
 }
 
 export interface Command {
@@ -146,7 +146,7 @@ export function buildCommand(r: ActionRequest): Command {
 	if (r.method !== undefined && r.action !== "merge") throw new Error("method is only allowed for merge");
 	if (r.reviews !== undefined && r.action !== "fix-pr") throw new Error("reviews is only allowed for fix-pr");
 	if (r.base !== undefined && r.action !== "approve" && r.action !== "run") throw new Error("base is only allowed for approve and run");
-	if (r.asks !== undefined && r.action !== "approve") throw new Error("asks is only allowed for approve");
+	if (r.asks !== undefined && r.action !== "approve" && r.action !== "reject") throw new Error("asks is only allowed for approve and reject");
 	if (r.issueNumber !== undefined) {
 		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
 		if (typeof r.issueNumber !== "number" || !Number.isInteger(r.issueNumber) || r.issueNumber < 1) throw new Error("issueNumber must be a whole number above 0");
@@ -204,7 +204,7 @@ export function buildCommand(r: ActionRequest): Command {
 		}
 		case "reject": {
 			const id = jobId(r.jobId);
-			return cmd(r.reason ? ["reject", id, text(r.reason, "reason", 500)] : ["reject", id], id);
+			return cmd([...(r.reason ? ["reject", id, text(r.reason, "reason", 500)] : ["reject", id]), ...asksArgs(r.asks)], id);
 		}
 		case "delete": {
 			const id = jobId(r.jobId);

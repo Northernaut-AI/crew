@@ -58,10 +58,16 @@ export function tier2BlockNote(step: Step): string | undefined {
  */
 export function noCommitsNote(job: Job, step: Step): string {
 	const base = `worker made no new commits in round ${job.round}`;
-	const blocked = step.blocked ?? [];
-	if (!blocked.length) return base;
-	const shown = blocked.slice(0, 3).map((c) => `\`${c}\``).join(", ");
-	return `${base}: the permission gate blocked ${blocked.length} of its command${blocked.length === 1 ? "" : "s"} (${shown}${blocked.length > 3 ? ", ..." : ""}). With no answer from Jev the gate blocks every command it cannot check: see the step's log, then approve to let the worker try again`;
+	const few = (xs: string[]) => `${xs.slice(0, 3).map((c) => `\`${c}\``).join(", ")}${xs.length > 3 ? ", ..." : ""}`;
+	const s = (n: number) => (n === 1 ? "" : "s");
+	// A refusal for crew's own state is no Jev matter: no answer from Jev, and no approve, would have let it run.
+	const state = step.crewStateBlocked ?? [];
+	const blocked = (step.blocked ?? []).filter((c) => !state.includes(c));
+	const parts = [
+		...(blocked.length ? [`the permission gate blocked ${blocked.length} of its command${s(blocked.length)} (${few(blocked)}). With no answer from Jev the gate blocks every command it cannot check: see the step's log, then approve to let the worker try again`] : []),
+		...(state.length ? [`the permission gate refused ${state.length} of its tool call${s(state.length)} that read or change crew's own state (${few(state)}): the panel token, settings and job files are off limits to every step, whatever a person approves`] : []),
+	];
+	return parts.length ? `${base}: ${parts.join("; ")}` : base;
 }
 
 /** `<CREW_HOME>/push-urls.json`: per folder, the push URL crew last pushed to. In crew's state, which the gate keeps steps out of. */

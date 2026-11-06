@@ -12,7 +12,7 @@ import { runWatched } from "./job-lock.ts";
 import { listRunActive } from "./list-state.ts";
 import { sandboxRoot } from "./sandbox.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
-import { type Actions, type CiState, type Engine, type Job, PrBaseMismatch, type Role, type Step, type StepRequest, type StepResult, type TestRunner } from "./types.ts";
+import { type Actions, type CiState, type CommandAsk, type Engine, type Job, PrBaseMismatch, type Role, type Step, type StepRequest, type StepResult, type TestRunner } from "./types.ts";
 
 /** Helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal, the checks on what a human chooses. */
 
@@ -356,7 +356,10 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];
 	if (result.tier2Blocked?.length) step.tier2Blocked = [...new Set([...(step.tier2Blocked ?? []), ...result.tier2Blocked])];
-	if (result.asks?.length) step.asks = [...new Map([...(step.asks ?? []), ...result.asks].map((a) => [a.command, a])).values()].slice(0, MAX_ASKS);
+	const asks = (old: CommandAsk[] | undefined, more: CommandAsk[]) => [...new Map([...(old ?? []), ...more].map((a) => [a.command, a])).values()].slice(0, MAX_ASKS);
+	if (result.asks?.length) step.asks = asks(step.asks, result.asks);
+	if (result.ungrantable?.length) step.ungrantable = asks(step.ungrantable, result.ungrantable);
+	if (result.crewStateBlocked?.length) step.crewStateBlocked = [...new Set([...(step.crewStateBlocked ?? []), ...result.crewStateBlocked])];
 	step.endedAt = new Date().toISOString();
 	job.costTotal += result.cost;
 }
