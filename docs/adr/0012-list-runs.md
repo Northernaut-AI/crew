@@ -25,6 +25,8 @@ Deciders: Furkan (approval rules), oecer (the stop table), Claude (implementatio
 ## Consequences
 **Crew puts code in `main` that no person has read.** The reviewer's verdict is model text, the checks are the repo's CI, and the stop table catches only the paths it names. A wrong change that passes all of these merges with your login and can start a deploy. That is why this is allowed only for a list a person chose by hand, fixed at the start, with the permission gate on, and why every stop leans to stopping.
 
+**The run file is part of the approval.** `<CREW_HOME>/lists/<id>.json` says whether a list job may skip an approval (`listRunActive`) and holds the issue text the task is built from. A crew step that writes it could restart a cancelled run's skips or change a task. It is crew state that a step must never write, and crew relies on the permission gate to block it. Today the gate (northernaut-pi `extensions/lib/gate-rules.ts`) blocks `panel/`, `settings.json` and `jobs/` in crew's folder, but not `lists/`, `git-pins/` or `push-urls.json`. Adding `lists/` (and the other two) to the gate is required before list runs go unattended; it is tracked outside this change.
+
 A list run lasts hours. It holds no board lock while it waits, so **Start job** and Auto-pick still work beside it; an issue of the list that gets a job elsewhere is skipped. A `risk:tier2` issue in the list waits until no other job holds a slot.
 
 A review fix job in a list run posts its replies on the review threads with no person approving the push first; the replies follow the rules of ADR 0011.
