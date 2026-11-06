@@ -233,7 +233,7 @@ export interface Engine {
 
 /** Side effects outside the model: git and GitHub. Swappable in tests. */
 export interface Actions {
-	/** A new branch from `base`, else origin's default branch. */
+	/** A new branch from `base`, else origin's default branch, after fetching it: a local base behind origin is fast-forwarded, a diverged one refused (#131). */
 	prepareBranch(repo: string, branch: string, base?: string): Promise<void>;
 	/** New worktree with `branch` from origin/`from` (main by default), set up per .crew.json; returns its path. Your checkout is untouched. */
 	/** A worktree on a new branch. `fix`: a PR fix job: start from that branch, at `sha` if given, with no setup and no copied files (the PR's code is not trusted yet). */

@@ -87,6 +87,17 @@ async function defaultBranch(repo: string): Promise<string> {
 	return known && SAFE_BRANCH.test(known) ? known : "main";
 }
 
+/**
+ * Fetches `branch` into origin/<branch> and returns its commit. A full refspec: a single-branch clone has no origin/<branch>
+ * otherwise (#90). A failed fetch throws: a job never goes on from an old base without saying so (#131).
+ */
+async function fetchOrigin(repo: string, branch: string): Promise<{ base: string; sha: string }> {
+	await run("git", ["fetch", "-q", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], repo).catch((e) => {
+		throw new Error(`could not fetch ${branch} from origin, so crew cannot work on the latest ${branch}: ${e instanceof Error ? e.message : e}`);
+	});
+	return { base: branch, sha: await run("git", ["rev-parse", `refs/remotes/origin/${branch}^{commit}`], repo) };
+}
+
 /** git in a folder, for the filter-driver pins (src/git-guard.ts). */
 export const gitIn: Git = (cwd, args) => run("git", args, cwd);
 
@@ -96,8 +107,15 @@ export class GitActions implements Actions {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to start from ${base}`);
 		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], repo); // a showUntrackedFiles=no config must not hide a file
 		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
-		await run("git", ["switch", base ?? (await defaultBranch(repo))], repo);
-		await run("git", ["pull", "--ff-only"], repo).catch(() => undefined);
+		const from = base ?? (await defaultBranch(repo));
+		const { sha: origin } = await fetchOrigin(repo, from);
+		await run("git", ["switch", from], repo);
+		const local = await run("git", ["rev-parse", "HEAD"], repo);
+		// Behind: brought up to date. Ahead: kept. Diverged: only you know if its own commits belong there (#131).
+		if (!(await this.isAncestor(repo, origin, local))) {
+			if (!(await this.isAncestor(repo, local, origin))) throw new Error(`your local ${from} has diverged from origin/${from}: crew cannot tell if its own commits are meant to be there. Bring ${from} in line with origin/${from} (push, rebase or reset it), then start the job`);
+			await run("git", ["merge", "--ff-only", "-q", origin], repo);
+		}
 		await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
 		await run("git", ["switch", "-c", branch], repo);
 	}
@@ -107,13 +125,9 @@ export class GitActions implements Actions {
 		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
-		// A full refspec: a single-branch clone has no origin/<from> otherwise (#90).
-		await run("git", ["fetch", "origin", `+refs/heads/${from}:refs/remotes/origin/${from}`], repo);
-		if (fix?.sha) {
-			// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
-			const now = await run("git", ["rev-parse", `refs/remotes/origin/${from}^{commit}`], repo);
-			if (now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
-		}
+		const { sha: now } = await fetchOrigin(repo, from);
+		// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
+		if (fix?.sha && now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
 		try {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
 			await run("git", ["worktree", "add", "-b", branch, dir, fix?.sha ?? `origin/${from}`], repo);

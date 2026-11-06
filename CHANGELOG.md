@@ -7,6 +7,7 @@
 - `crew panel --new-token` makes a new panel token before the panel starts, so old links and copies of the token stop working. `crew panel` refuses an unknown option, so a typo cannot keep the old token silently (#36).
 - The Fix checks sheet names the PR's author: the push adds commits to their branch (#90).
 ### Fixed
+- A job in your own checkout no longer starts silently from an old local base when `git pull --ff-only` fails (offline, diverged, no upstream). Every local job fetches its base from origin first: a failed fetch stops the start with the reason in the note, a local base behind origin is fast-forwarded, and one that diverged from origin stops the start, since only you know if its own commits belong there (#131).
 - Crew's own `git status`, `add`, `commit` and `checkout` in a job tree no longer run commands a step wrote into its git config (filter drivers, Git LFS extensions, `core.hooksPath`). Crew pins the repo's own config, and each nested repo's, when a job starts, and stops the job when any of it changed, when a repo appeared inside the tree, or when the checkout has no pin, so a job started by an older crew stops at its next commit: start it again. Status no longer looks inside a nested repo, and `checkout` of a file runs no repo hook (#80).
 - Approving a `needs_human` job in your own checkout commits tracked changes and what you staged, never an untracked file such as notes or a `.env` (#80).
 - With `runTests`, a sandbox job runs the test command in its container (`docker exec`, `CI=1`). Before, it never ran the tests (#76).

@@ -27,6 +27,13 @@ const fresh = (name: string) => {
 	mkdirSync(dir, { recursive: true });
 	return dir;
 };
+/** A bare origin with the repo's main: a local job fetches its base first (#131). */
+const withOrigin = (repo: string) => {
+	const origin = fresh("origin");
+	execFileSync("git", ["init", "-q", "--bare", origin]);
+	execFileSync("git", ["remote", "add", "origin", origin], { cwd: repo });
+	execFileSync("git", ["push", "-q", "origin", "main"], { cwd: repo });
+};
 
 /** A northernaut-pi stand-in: the gate rules snapshot and one skill. */
 const piRepo = fresh("pi");
@@ -138,6 +145,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const repo = fresh("repo");
 		execFileSync("git", ["init", "-q", "-b", "main", repo]);
 		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: repo });
+		withOrigin(repo);
 		const home = fresh("home");
 		const docker = new FakeDocker();
 		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
@@ -175,6 +183,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ models: { planner: "fauxa/m1", worker: "fauxa/m1", reviewer: "fauxb/m1" }, tools: { ...DEFAULTS.tools, planner: ["read"], worker: ["read", "bash", "write"], reviewer: ["read", "bash"] } }));
 		git("add", "-A");
 		git("commit", "-q", "-m", "config");
+		withOrigin(repo);
 		const write = fauxAssistantMessage(fauxToolCall("write", { path: "a.txt", content: "x\n" }), { stopReason: "toolUse" });
 		const models = faux({ fauxa: [text("PLAN"), write, text("done")], fauxb: [text("Verdict: APPROVE")] });
 		const home = join(dir, "home");

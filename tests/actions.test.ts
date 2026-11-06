@@ -174,6 +174,7 @@ describe("git actions", () => {
 		const { dir } = repo();
 		const git = (...a: string[]) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
 		git("branch", "develop");
+		git("push", "-q", "origin", "develop"); // the base is fetched first (#131)
 		const a = new GitActions();
 		await a.prepareBranch(dir, "crew/j1", "develop");
 		assert.equal(git("rev-parse", "--abbrev-ref", "HEAD"), "crew/j1");
@@ -187,6 +188,57 @@ describe("git actions", () => {
 		await a.prepareBranch(dir, "crew/j2");
 		assert.equal(git("rev-parse", "crew/j2"), git("rev-parse", "other/only"));
 		await assert.rejects(a.prepareBranch(dir, "crew/j3", "--orphan"), /refusing to start from --orphan/);
+	});
+
+	describe("prepareBranch starts from the latest base (#131)", () => {
+		/** `repo()` plus a second clone that moves origin's main. */
+		const moved = () => {
+			const r = repo();
+			const bare = execFileSync("git", ["remote", "get-url", "origin"], { cwd: r.dir, encoding: "utf8" }).trim();
+			const other = tmp();
+			execFileSync("git", ["clone", "-q", "-b", "main", bare, other]);
+			const og = (...a: string[]) => execFileSync("git", ["-c", "user.name=o", "-c", "user.email=o@example.com", ...a], { cwd: other, encoding: "utf8" }).trim();
+			writeFileSync(join(other, "b.txt"), "b");
+			og("add", ".");
+			og("commit", "-qm", "on origin");
+			og("push", "-q", "origin", "main");
+			return { ...r, git: (...a: string[]) => execFileSync("git", a, { cwd: r.dir, encoding: "utf8" }).trim(), originSha: og("rev-parse", "HEAD") };
+		};
+
+		test("a local base behind origin is fast-forwarded, and the branch starts there", async () => {
+			const { dir, git, originSha } = moved();
+			await new GitActions().prepareBranch(dir, "crew/j1");
+			assert.equal(git("rev-parse", "main"), originSha);
+			assert.equal(git("rev-parse", "crew/j1"), originSha);
+		});
+
+		test("a local base that diverged from origin stops the start, and says so", async () => {
+			const { dir, git } = moved();
+			writeFileSync(join(dir, "mine.txt"), "mine");
+			git("add", ".");
+			git("commit", "-qm", "local only");
+			const mine = git("rev-parse", "main");
+			await assert.rejects(new GitActions().prepareBranch(dir, "crew/j1"), /your local main has diverged from origin\/main: crew cannot tell if its own commits are meant to be there/);
+			assert.equal(git("rev-parse", "main"), mine, "your commit stays");
+			assert.equal(git("branch", "--list", "crew/j1"), "", "no job branch");
+		});
+
+		test("a local base ahead of origin is kept", async () => {
+			const { dir } = repo();
+			const g = (...a: string[]) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
+			writeFileSync(join(dir, "mine.txt"), "mine");
+			g("add", ".");
+			g("commit", "-qm", "not pushed yet");
+			await new GitActions().prepareBranch(dir, "crew/j1");
+			assert.equal(g("rev-parse", "crew/j1"), g("rev-parse", "main"));
+		});
+
+		test("a fetch that fails stops the start: no job on an old base without a word", async () => {
+			const { dir, git } = moved();
+			git("remote", "set-url", "origin", join(tmp(), "gone.git"));
+			await assert.rejects(new GitActions().prepareBranch(dir, "crew/j1"), /could not fetch main from origin, so crew cannot work on the latest main/);
+			assert.equal(git("branch", "--list", "crew/j1"), "");
+		});
 	});
 
 	// A shell-script gh: not on Windows.
