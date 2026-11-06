@@ -284,6 +284,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
 | `operatorModels` | Parses `CREW_MODELS`. |
+| `piRepoDir` | The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. The CLI, the panel and the durable engine all use it. |
 | `vendor` | Finds the vendor of a model. |
 
 ## src/types.ts

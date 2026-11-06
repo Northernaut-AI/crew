@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redact } from "../ci-pr-body.ts";
-import { DEFAULTS } from "../config.ts";
+import { DEFAULTS, piRepoDir } from "../config.ts";
 import { readSettings, saveSettings, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
@@ -19,6 +19,8 @@ export interface PanelOptions {
 	host?: string;
 	/** `--allow-plain`: jobs may run on plain Pi. Only on this machine. */
 	allowPlain?: boolean;
+	/** `--new-token`: replace the stored token, so an old link or a copied token stops working. */
+	newToken?: boolean;
 	/** `--insecure-http`: accept a --host where the token travels as clear text. */
 	insecureHttp?: boolean;
 	piDir?: string;
@@ -38,10 +40,10 @@ export interface PanelHandle {
 	close(): Promise<void>;
 }
 
-/** The access token: made once, stored with mode 0600, never printed again by the server. */
-export function loadToken(home: string): string {
+/** The access token: made once (or again with `fresh`, `crew panel --new-token`), stored with mode 0600, never printed again by the server. */
+export function loadToken(home: string, fresh = false): string {
 	const file = join(home, "panel", "token");
-	if (existsSync(file)) {
+	if (!fresh && existsSync(file)) {
 		const t = readFileSync(file, "utf8").trim();
 		if (/^[0-9a-f]{48}$/.test(t)) return t;
 	}
@@ -109,10 +111,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const problem = hostProblem(host, o);
 	if (problem) throw new Error(problem);
 	const allowPlain = o.allowPlain ?? false;
-	const token = loadToken(home);
+	const token = loadToken(home, o.newToken);
 	const uiDir = resolve(o.uiDir ?? fileURLToPath(new URL("./ui/", import.meta.url)));
 	const piDir = o.piDir ?? defaultPiDir();
-	const piRepo = o.piRepo ?? process.env.CREW_PI_REPO ?? join(process.env.HOME ?? process.env.USERPROFILE ?? homedir(), "dev", "northernaut-pi");
+	const piRepo = o.piRepo ?? piRepoDir();
 	const exec = o.exec ?? realExec;
 	const browseRoot = o.browseRoot ?? homedir();
 	const runner = new PanelRunner(home, { cli: o.cli, allowPlain, piRepo });

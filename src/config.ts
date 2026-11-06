@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type { Role } from "./types.ts";
 
 /**
@@ -191,3 +192,6 @@ export function vendor(model: string): string {
 	const family = id.split("-")[0];
 	return ["claude", "gpt", "gemini", "grok", "mai"].includes(family) ? family : model.split("/")[0];
 }
+
+/** The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. One rule for the CLI, the panel and the durable engine (#56). */
+export const piRepoDir = (given?: string) => resolve(given ?? (process.env.CREW_PI_REPO || join(homedir(), "dev", "northernaut-pi")));

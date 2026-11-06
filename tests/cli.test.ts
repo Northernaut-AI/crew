@@ -4,9 +4,10 @@ import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { approveArgs, boardIssueArg, exitCodeFor, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs, UNFINISHED } from "../src/cli.ts";
+import { piRepoDir } from "../src/config.ts";
 import type { Job } from "../src/types.ts";
 
 test("runArgs: task, repo and options, in any order", () => {
@@ -101,10 +102,29 @@ test("panelArgs: localhost and port 4317 by default; --host and --port checked",
 	assert.deepEqual(panelArgs(["--port", "8080"]), { port: 8080, host: "127.0.0.1", exposed: false });
 	assert.deepEqual(panelArgs(["--host", "100.64.0.5"]), { port: 4317, host: "100.64.0.5", exposed: true });
 	assert.equal(panelArgs(["--host", "localhost"]).exposed, false);
+	assert.equal(panelArgs(["--new-token"]).newToken, true);
+	assert.equal(panelArgs([]).newToken, undefined);
+	assert.throws(() => panelArgs(["--new-tokn"]), /unknown option --new-tokn/, "a typo must not keep the old token silently");
 	assert.throws(() => panelArgs(["--port", "abc"]), /port/);
 	assert.throws(() => panelArgs(["--port", "70000"]), /port/);
 	assert.throws(() => panelArgs(["--host", "--port"]), /host/);
 	assert.throws(() => panelArgs(["--host", "a b"]), /host/);
+});
+
+test("piRepoDir: --pi, then CREW_PI_REPO, then ~/dev/northernaut-pi, the same for the CLI, the panel and the engine (#56)", () => {
+	const was = process.env.CREW_PI_REPO;
+	try {
+		delete process.env.CREW_PI_REPO;
+		assert.equal(piRepoDir(), join(homedir(), "dev", "northernaut-pi"));
+		process.env.CREW_PI_REPO = resolve("/elsewhere/pi");
+		assert.equal(piRepoDir(), resolve("/elsewhere/pi"));
+		assert.equal(piRepoDir("/given"), resolve("/given"));
+		process.env.CREW_PI_REPO = "";
+		assert.equal(piRepoDir(), join(homedir(), "dev", "northernaut-pi"), "an empty value is not the current folder");
+	} finally {
+		if (was === undefined) delete process.env.CREW_PI_REPO;
+		else process.env.CREW_PI_REPO = was;
+	}
 });
 
 test("boardIssueArg: a whole number above 0, not with --dry-run", () => {

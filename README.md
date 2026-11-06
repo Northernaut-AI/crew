@@ -256,7 +256,7 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
 
 - **Phone setup:** run `crew panel --host <your Tailscale IP>`, open the printed link once on the phone
   (the token is in the `#` part of the link and is not sent to the server). It is kept on the phone.
-  The token file is `~/.crew/panel/token` (mode 0600); delete it to make a new one.
+  The token file is `~/.crew/panel/token` (mode 0600); `crew panel --new-token` makes a new one.
 - **Safe by default:** it listens on `127.0.0.1`. The panel speaks plain http, so `--host` takes a Tailscale address
   with no other flag, and any other address needs `--insecure-http`. It refuses `0.0.0.0` and `::`. Every API call
   needs the token; changes (POST) also need the same origin.

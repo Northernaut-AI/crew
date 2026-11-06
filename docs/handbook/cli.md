@@ -253,7 +253,7 @@ Tests skill edits from a finished job. Winners go on a local branch. Nothing is 
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--pi <path>` | `~/dev/northernaut-pi` | The northernaut-pi checkout with the skills. |
+| `--pi <path>` | `CREW_PI_REPO`, else `~/dev/northernaut-pi` | The northernaut-pi checkout with the skills. The panel uses the same checkout. |
 | `--base <commit>` | the first worker's `headBefore` | The start commit. Use it only for jobs from before crew 0.2. 7 to 40 hex characters. |
 
 Full guide: [crew improve](improve.md).
@@ -320,7 +320,7 @@ Full guide: [GitHub board](board.md).
 ## crew panel
 
 ```
-crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain]
+crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain] [--new-token]
 ```
 
 Starts the web panel. The process stays open.
@@ -331,6 +331,7 @@ Starts the web panel. The process stays open.
 | `--host <ip>` | `127.0.0.1` | The address to listen on. Crew refuses `0.0.0.0` and `::`. An address other than this machine prints a warning. |
 | `--insecure-http` | off | Accepts a `--host` outside the Tailscale ranges, where the token travels as clear text. |
 | `--allow-plain` | off | Jobs can run with no permission gate. See [Profiles](panel.md#profiles). Crew refuses it with `--host` on another address. |
+| `--new-token` | off | Makes a new token before the panel starts. Old links, pages and copies of the token stop working; open the new link on each device. |
 
 Full guide: [Control panel](panel.md).
 
@@ -365,3 +366,4 @@ Full guide: [Control panel](panel.md).
 | `--host <ip>` | `panel` |
 | `--insecure-http` | `panel` |
 | `--allow-plain` | `panel` |
+| `--new-token` | `panel` |

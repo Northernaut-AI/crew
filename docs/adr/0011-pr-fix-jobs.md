@@ -1,0 +1,26 @@
+# 0011. PR fix jobs
+
+Date: 2026-11-05
+Status: Proposed
+Deciders: Furkan (approval rules), Claude (implementation)
+
+## Context
+#88 added **Fix checks** on the panel's Board and `crew fix-pr <pr>`. A fix job reads an open PR's failing checks and their CI logs, works on the PR's own branch, and pushes its commits back to that branch, so the PR updates and its checks run again.
+
+That is a new push target. The branch may belong to a colleague or a bot, the task text is shaped by CI log output, and the branch's code is not trusted until a person has looked at it. The review of #88 (#90) found that no ADR covered this, that `main` was accepted as a target, that fix jobs followed the global skip settings, and that the branch's setup scripts ran before any approval.
+
+## Decision
+- **Where it pushes.** Only to the head branch of an open PR from this repo. Crew refuses a PR from a fork, a PR whose head is the repo's default branch, `main` or `master`, and a PR with no failing check. The job starts at the head commit the person looked at, and stops if the branch moved since.
+- **Approvals.** A fix job always asks for both the plan and the push approval. It ignores Skip plan approval, Skip push approval and `--auto-approve`, also when a job file says otherwise.
+- **Setup and tests.** Crew never runs `worktreeSetup`, never copies `worktreeCopy` files, and never runs the test command itself for a fix job: those would run the branch's code outside the permission gate. The agents may still run the branch's tests inside the gate, as in any job, before any approval and with no sandbox unless the repo sets `sandbox` (#76).
+- **Review.** The reviewer sees only the commits since the job started, not the whole PR.
+- **The push.** Crew pushes only while the PR is still open, from this repo and from that branch. It never opens a new PR for a fix job.
+- **A fix that still fails.** Crew does not run the failing check itself, for the reason above, so it cannot block a fix that still fails. The reviewer reads the diff, a person approves every fix-job push (see Approvals), and CI runs the checks again after it.
+
+## Options considered
+- Run the failing check locally and push only when it passes: catches a fix that still fails, but runs code nobody has read on the host, which #76 and this ADR try to avoid. Possible later inside the `sandbox` container. Not chosen now.
+- Let fix jobs follow the skip settings for your own PRs: hands-off, but the CI logs that shape the task can come from anyone's code. Not chosen; a per-job opt-in is discussed in #96 and #123.
+- Push to a new branch and open a second PR: never touches the author's branch, but leaves two PRs for one change. Not chosen.
+
+## Consequences
+Every fix job needs two taps from a person. A fix that does not work reaches the PR only if a person approves it, and the PR's checks then show it. The push goes out with your login; the PR's author sees new commits on their branch, and the PR card, the Fix checks sheet and `crew fix-pr` name that author before you start.

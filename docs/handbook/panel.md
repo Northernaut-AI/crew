@@ -39,7 +39,7 @@ http://127.0.0.1:4317/#token=<token>
 
 Open it once on each device. The token is in the `#` part, so the browser does not send it to the server. The page keeps it in `localStorage` and removes it from the address.
 
-Without the link, the page asks you to paste the token. The token is in `~/.crew/panel/token`, mode 0600. Delete this file and restart the panel to make a new token. A wrong token shows: `Token missing or wrong. Open the link printed by crew panel.`
+Without the link, the page asks you to paste the token. The token is in `~/.crew/panel/token`, mode 0600. To make a new one, for example after a token leaked, stop the panel and start it with `crew panel --new-token`. A panel that is running keeps the token it started with. A wrong token shows: `Token missing or wrong. Open the link printed by crew panel.`
 
 ## Phone setup
 
