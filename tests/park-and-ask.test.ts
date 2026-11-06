@@ -9,8 +9,11 @@ import { PiJsonCollector } from "../src/engine.ts";
 import { grantableAsk, MAX_ASK_CHARS, MAX_ASKS, shownCommand } from "../src/engines/durable-gate.ts";
 import { asksHash, fenced, GRANT_RISK, grantedTo, OTHERS_RISK, parkOn, rejectParked, warnUnchecked, workerStop } from "../src/flow-asks.ts";
 import { Crew } from "../src/flow.ts";
+import { getJob } from "../src/panel/data.ts";
+import { buildCommand } from "../src/panel/runner.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, CommandAsk, Engine, Job, Step, StepRequest, StepResult } from "../src/types.ts";
+import * as panelAsks from "../src/panel/ui/asks.js";
 import { parkedConfirm, parkedLine, parkedWhy } from "../src/panel/ui/asks.js";
 import { isAllowedCommand } from "./fixtures/gate-rules.ts"; // crew's verbatim copy of the gate's matching (northernaut-pi), so the test needs no checkout
 import { esc } from "../src/panel/ui/render.js";
@@ -378,27 +381,55 @@ describe("park and ask: the rules", () => {
 });
 
 describe("park and ask: the panel (#101)", () => {
-	const parked = { id: "j1", status: "needs_human", pendingCommands: [{ command: `echo "<img src=x onerror=alert(1)>"`, reason: "Unchecked command (Jev unavailable)", role: "worker", round: 2 }] };
+	const parked = { id: "j1", status: "needs_human", pendingCommands: [{ command: `echo "<img src=x onerror=alert(1)>"\nls`, reason: "Unchecked command (Jev unavailable)", role: "worker", round: 2 }] };
 
 	test("the job page, the confirm sheets and the Board card name the exact commands, as plain text the page escapes", () => {
+		const shown = `echo "<img src=x onerror=alert(1)>"\\nls`;
 		const why = parkedWhy(parked)!;
-		assert.ok(why.points.some((p) => p.includes(parked.pendingCommands[0].command)));
+		assert.ok(why.points.some((p) => p.includes(shown)));
 		assert.match(why.todo[0], /exactly these commands for one more worker step/);
+		assert.ok(why.todo.includes(GRANT_RISK));
 		assert.match(esc(why.points[1]), /&lt;img src=x onerror=alert\(1\)&gt;/);
-		assert.deepEqual(parkedConfirm("approve", parked)?.list, [parked.pendingCommands[0].command]);
+		assert.deepEqual(parkedConfirm("approve", parked)?.list, [shown]);
+		assert.ok(parkedConfirm("approve", parked)?.body.includes(GRANT_RISK));
+		assert.ok(!parkedConfirm("approve", parked)?.body.includes(OTHERS_RISK));
+		assert.ok(parkedConfirm("approve", { ...parked, pushTo: "feature/x" })?.body.includes(OTHERS_RISK), "a fix job");
+		assert.ok(parkedWhy({ ...parked, issue: 7 })!.todo.includes(OTHERS_RISK), "a board job");
 		assert.equal(parkedConfirm("approve", parked)?.danger, true, "allowing is the red button");
 		assert.match(parkedConfirm("reject", parked)?.body ?? "", /not cancelled/);
-		assert.match(parkedLine(parked), /^Asks to run 1 command: echo/);
+		assert.match(parkedLine(parked), /^Asks to run 1 command: echo .*\\nls$/);
 		assert.equal(parkedWhy({ ...parked, status: "working" }), null);
 		assert.equal(parkedConfirm("approve", { status: "needs_human" }), null);
 	});
 
-	test("the page escapes what asks.js returns", async () => {
-		const { readFileSync } = await import("node:fs");
+	test("asks.js says the same as crew: the shown command and the risk lines", () => {
+		for (const c of ["a\n\tb", "plain", "x\\ny"]) assert.equal(panelAsks.shownCommand(c), shownCommand(c));
+		assert.equal(panelAsks.GRANT_RISK, GRANT_RISK);
+		assert.equal(panelAsks.OTHERS_RISK, OTHERS_RISK);
+	});
+
+	test("the page escapes what asks.js returns, and Approve sends the hash of what it showed", () => {
 		const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 		assert.match(ui("screens.js"), /c\.list\.map\(\(x\) => `<li class="mono">\$\{esc\(x\)\}<\/li>`\)/);
 		assert.match(ui("screens.js"), /why\.points\.map\(\(t\) => `<li>\$\{esc\(t\)\}<\/li>`\)/);
+		assert.match(ui("screens.js"), /action === "approve" && job\.asksHash \? `data-asks="\$\{esc\(job\.asksHash\)\}"`/);
+		assert.match(ui("screens.js"), /esc\(j\.gateWarning\)/);
+		assert.match(ui("app.js"), /\.\.\.\(d\.asks && \{ asks: d\.asks \}\)/);
 		assert.match(ui("board.js"), /\$\{esc\(parkedLine\(j\)\)\}/);
 		assert.match(ui("sw.js"), /"\/asks\.js"/);
+	});
+
+	test("the panel's job view carries the hash; the runner passes it as --asks, and refuses anything else", () => {
+		const crewHome = mkdtempSync(join(home, "panel-"));
+		mkdirSync(join(crewHome, "jobs"));
+		const id = "j202611061200abce";
+		const parkedJob = { id, task: "t", repo: "/r", branch: "b", status: "needs_human", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-06T12:00:00Z", updatedAt: "", pendingCommands: [{ ...ask("npm test"), role: "worker", round: 1 }] } as Job;
+		writeFileSync(join(crewHome, "jobs", `${id}.json`), JSON.stringify(parkedJob));
+		assert.equal(getJob(crewHome, id)?.asksHash, asksHash(parkedJob));
+		const hash = asksHash(parkedJob);
+		assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: id, asks: hash }).args, ["approve", id, "--asks", hash]);
+		assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: id, base: "main", asks: hash }).args, ["approve", id, "--base", "main", "--asks", hash]);
+		assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: id, asks: "--base x" }), /asks must be/);
+		assert.throws(() => buildCommand({ action: "reject", profile: "crew", jobId: id, asks: hash }), /asks is only allowed for approve/);
 	});
 });

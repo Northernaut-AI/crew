@@ -16,7 +16,7 @@ function confirm(action, job) {
 		${job.profile === "crew-plain" && (accept || action === "approve" || action === "resume") ? `<p class="bad-text">This job started with no permission gate. Its next steps run the same way.</p>` : ""}
 		${action === "reject" ? `<label for="reason">Reason (optional)</label><input id="reason" class="field" maxlength="200">` : ""}
 		${action === "resume" && canRaiseCap(job) ? `<label for="cost-cap">New cost cap in dollars (at most ${MAX_COST_CAP_USD})</label><input id="cost-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" value="${Math.min(MAX_COST_CAP_USD, Math.ceil(job.costTotal) + 5)}">` : ""}
-		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(state.prBase)}"` : ""}>${esc(c.confirm)}</button></div>`);
+		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(state.prBase)}"` : ""} ${action === "approve" && job.asksHash ? `data-asks="${esc(job.asksHash)}"` : ""}>${esc(c.confirm)}</button></div>`);
 }
 
 /**
@@ -207,7 +207,7 @@ async function jobDetail(id) {
 		${nextStep.trim() ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="Next step">${nextStep}</section>` : ""}
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd>${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}</dl>
 		${task.body ? `<details class="flag" data-step="${esc(taskKey)}" ${state.openSteps[taskKey] ?? true ? "open" : ""}><summary>Task details</summary><div class="doc md" data-scroll="task">${agentMarkdown(task.body)}</div></details>` : ""}
-		${j.note ? `<p>${esc(j.note)}</p>` : ""}
+		${j.note ? `<p class="job-note">${esc(j.note)}</p>` : ""}${j.gateWarning && !["done", "cancelled"].includes(j.status) ? `<p class="bad-text">${esc(j.gateWarning)}</p>` : ""}
 		${/^https:\/\//.test(j.prUrl ?? "") ? `<p><a href="${esc(j.prUrl)}" rel="noopener noreferrer">Open the pull request</a></p>` : ""}
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${findingsHtml(j)}

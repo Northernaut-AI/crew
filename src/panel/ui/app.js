@@ -235,7 +235,7 @@ document.addEventListener("click", async (ev) => {
 		const reason = $("#reason")?.value.trim();
 		const costCap = $("#cost-cap")?.value;
 		closeSheet();
-		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(costCap && { costCap: Number(costCap) }) });
+		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(costCap && { costCap: Number(costCap) }) });
 		if (!run) return;
 		await followRun(run.id);
 		if (d.do === "delete") go("#jobs");

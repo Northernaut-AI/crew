@@ -799,6 +799,7 @@ A parked job (#101): the commands it waits on, as plain text. The page escapes a
 | Name | Purpose |
 | --- | --- |
 | `parkedOn` | The pending commands of a `needs_human` job, or null. |
+| `shownCommand`, `GRANT_RISK`, `OTHERS_RISK` | The same as in `src/engines/durable-gate.ts` and `src/flow-asks.ts`; a test keeps them equal. |
 | `parkedWhy`, `parkedHint` | What happened and what to do, and the next-step line, in place of `explainStop` and `nextHint`. |
 | `parkedConfirm` | The Approve and Reject sheets: the exact commands, one per line. Allowing is the red button. |
 | `parkedLine` | One line for the Board card: how many commands wait, and the first one. |

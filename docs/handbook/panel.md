@@ -146,7 +146,7 @@ The list has three groups: **Waiting for you**, **Running** and **Finished**. Ea
 
 ### Job page
 
-The job page shows the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests; for a parked job, the exact commands the gate could not check and what Approve and Reject do with them), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
+The job page shows the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests; for a parked job, the exact commands the gate could not check, newline and tab shown as `\n` and `\t`, and what Approve and Reject do with them; and the #69 warning when every unchecked command will park the job), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
 
 ### Buttons
 
@@ -154,7 +154,7 @@ The job page shows the task, what happened and what to do (for a failed or needs
 | --- | --- |
 | `awaiting_plan_approval` | Approve, Reject |
 | `needs_human` | Approve, Reject |
-| `needs_human`, parked on refused commands | Approve (the sheet says **Allow once** and lists the commands), Reject (the sheet says **Deny**: the job is not cancelled) |
+| `needs_human`, parked on refused commands | Approve (the sheet says **Allow once**, lists the commands, and says what else the gate allows; it sends a hash of what it showed, so crew refuses if they changed), Reject (the sheet says **Deny**: the job is not cancelled) |
 | `awaiting_push_approval` | Accept and create PR, Reject |
 | `failed` | Reject, Resume |
 | `over_budget`, can continue | Reject, Resume (asks for a cap) |
