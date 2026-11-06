@@ -251,7 +251,8 @@ crew panel --host 100.x.y.z     # reachable from your phone (a LAN address also 
 A web page built for a phone (installable: "Add to Home Screen"). Tabs: **Jobs** (start, approve, reject,
 resume, steps, cost, PR link), **Board** (dry run, start), **Logs** (all, or by job, agent, repo, text),
 **Improve**, **Settings** (models and reasoning for each role, for all folders or one folder; **Run without approval**;
-**File issues automatically**; **When a plan touches Tier 2**: Ask me, Proposal only or Skip on Auto-pick, the `tier2` setting), **System** (read-only: Pi, the northernaut-pi package, provider logins by name, MCP/Arc, gh, Jev yes/no,
+**File issues automatically**; **When a plan touches Tier 2**: Ask me, Proposal only or Skip on Auto-pick, the `tier2` setting; **Files that need a person**:
+the Tier 2 paths, one row each, checked as you type), **System** (read-only: Pi, the northernaut-pi package, provider logins by name, MCP/Arc, gh, Jev yes/no,
 worktrees, board lock, Pi sessions, skills, `improve/*` branches).
 
 - **Phone setup:** run `crew panel --host <your Tailscale IP>`, open the printed link once on the phone

@@ -44,7 +44,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, riskmap.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -381,6 +381,7 @@ The base branch (#131), for `src/actions.ts`.
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them. A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
+| `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `GET /api/globs`, so the rule is in one place (#149). |
 | `settingsTier2`, `replacesTier2Defaults` | The two Tier 2 lists that apply to a folder, and whether a list replaces the built-in one (no `risk-map.yml`, a non-empty list). |
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
@@ -866,19 +867,28 @@ Pure helpers for the rows of model and reasoning.
 
 ## src/panel/ui/riskmap.js
 
-Pure helpers and markup for the Risk map section of Settings.
+Pure helpers and markup for the **Files that need a person** section of Settings (the Risk map, Tier 2, #149).
 
 | Name | Purpose |
 | --- | --- |
-| `riskMapSection`, `effectiveList` | The section, and the list of paths that apply with a source on each. |
-| `ownGlobs`, `parseGlobLines` | The paths set at a scope, and the paths typed in the box. |
+| `riskMapSection`, `effectiveList` | The section, and the list of paths that apply, with a source on each and a reason on a built-in one. |
+| `ownGlobs`, `pathRow` | The paths set at a scope, and one row for a path: its input, its problem line and its Remove button. |
 | `SOURCE_LABELS` | The words for each source. |
+| `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. |
+
+## src/panel/ui/riskmap-edit.js
+
+The rows of that section: **Add path** (the button or Enter), **Remove**, the **All folders** / **This folder** choice, and a check of each path as you type, with `GET /api/globs`. The rule is not copied here.
+
+| Name | Purpose |
+| --- | --- |
+| `riskPathsToSave` | The paths to save, blank rows left out, after a check of every row. Says what to fix when a row is refused, or when the Add box still has text. |
 
 ## src/panel/ui/settings.js
 
 | Name | Purpose |
 | --- | --- |
-| `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab, its Save button, and the Save button of the Risk map. |
+| `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab, its Save button, and **Save paths** of Files that need a person. |
 | `jobDefaults` | What the New job boxes start from. |
 | `JOB_ROLES`, `modelChoicesList`, `readModelRows` | The model rows, shared with New job. |
 

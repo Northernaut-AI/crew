@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { redact } from "../ci-pr-body.ts";
 import { mergeTier2, riskMapGlobs, tier2Builtins } from "../ci-checks.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
-import { type CrewSettings, isLocalPath, readSettings, replacesTier2Defaults, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
+import { type CrewSettings, globProblem, isLocalPath, MAX_TIER2_GLOBS, readSettings, replacesTier2Defaults, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
@@ -257,6 +257,11 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				if (repo !== undefined && !isLocalPath(repo)) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
 				const settings = readSettings(home);
 				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, riskMap: riskMap(settings, repo && resolve(repo)), ...(await listModels()) });
+			}
+			case "/api/globs": { // the Risk map rows, checked as you type by the rule a save uses (#149)
+				const globs = s.getAll("glob");
+				if (globs.length > MAX_TIER2_GLOBS) return sendJson(res, 400, { error: `at most ${MAX_TIER2_GLOBS} globs` });
+				return sendJson(res, 200, { problems: globs.map((g) => globProblem(g) ?? null) });
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");

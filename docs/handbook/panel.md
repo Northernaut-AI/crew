@@ -327,18 +327,20 @@ The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two swit
 
 A folder with no filled rows has no override. A save that breaks the vendor rule is refused, with the reason. The tab sets the coach too, which runs in `crew improve`.
 
-### Risk map
+### Files that need a person
 
-The **Risk map** section is under **Save changes**, and it has its own scope and its own button. **Save paths** sends only the paths, so a save of the models never clears them, and a save of the paths never changes the models. See [Tier 2 paths in the settings](configuration.md#tier-2-paths-in-the-settings).
+This section (the Risk map: Tier 2 paths) is under **Save changes**, and it has its own scope and its own button. **Save paths** sends only the paths, so a save of the models never clears them, and a save of the paths never changes the models. See [Tier 2 paths in the settings](configuration.md#tier-2-paths-in-the-settings).
 
-| Control | Meaning |
+| Part | Meaning |
 | --- | --- |
-| **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |
-| **Paths that apply** | Every glob that crew's checks use for the scope. Each glob has a label for its source: **Always**, **risk-map.yml**, **This folder**, **All folders** or **Built-in**. When nothing is set and the folder has no `risk-map.yml`, the list is the built-in one, and a note says so. |
-| **Paths for this folder** or **Paths for all folders** | One glob per line. **Save paths** replaces the list of the scope. An empty box clears it. A bad glob is refused, with the reason, and nothing changes. |
+| The three tiers | A short block: Tier 0, Tier 1 and Tier 2, with one example each. Only Tier 2 is set here, because crew acts on no other tier. |
+| **Applies to** | **All folders** or **This folder**, one choice. **This folder** shows a folder list and **Choose folder**; with no folder yet, it opens the picker. A line says that no list wins: a folder uses its `risk-map.yml`, the paths for all folders and its own paths together. |
+| **Paths that apply** | Every glob that crew's checks use for the scope. Each has a label for its source: **Always**, **risk-map.yml**, **This folder**, **All folders** or **Built-in**, and a built-in one has its reason (secrets, dependencies, database migrations ...). A legend under the list says what each label means. |
+| The gate note | Right under the list: crew's checks use these paths, the permission gate does not. To have the gate block a path too, add it to the repo's `risk-map.yml`. |
+| **The built-in list** | Always open, next to the paths that apply, each path with its reason. It says if the list is in use for the scope. |
+| **Your paths** | One row per path, each with **Remove**. **Add a path** takes a path, with examples under it; **Add path** or Enter adds the row. Crew checks each path as you type, with the rule a save uses (`GET /api/globs`), and shows the reason under its row. **Save paths** waits until no row is refused, and replaces the list of the scope; no rows clear it. |
 
-With no `risk-map.yml`, the paths you save replace the built-in list. The section shows a warning, and the answer to the save carries the same warning. The permission gate does not read these paths: they stop crew's own checks only.
-
+With no `risk-map.yml`, the paths you save replace the built-in list. The section shows a warning, and the answer to the save carries the same warning. Not built yet: a folder picker that suggests real files of the repo, and a count of the files a path matches.
 
 A job that skips an approval shows a chip on its page: **no approvals** when it skips both, **plan not approved** or **push not approved** when it skips one.
 

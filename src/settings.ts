@@ -65,23 +65,31 @@ export const MAX_TIER2_GLOBS = 100;
 export const MAX_GLOB_LENGTH = 200;
 
 /**
- * A Tier 2 glob list, trimmed and without repeats. A glob that could never match a repo path (absolute, negated, with `..`)
- * is refused: it would look like it worked.
+ * Why one Tier 2 glob, as typed, cannot be saved, or undefined when it can (trimmed, it is saved as is). A glob that could never
+ * match a repo path (absolute, negated, with `..`) is refused: it would look like it worked. The panel asks this for each row
+ * as you type (GET /api/globs), so the rule lives here only (#149).
  */
+export function globProblem(raw: string): string | undefined {
+	const glob = raw.trim();
+	const shown = JSON.stringify(raw.slice(0, 40));
+	if (!glob) return "a glob cannot be empty";
+	if (glob.length > MAX_GLOB_LENGTH) return `a glob is at most ${MAX_GLOB_LENGTH} characters`;
+	if (/[\u0000-\u001f\u007f]/.test(glob)) return `${shown} has a control character`;
+	if (glob.startsWith("/") || glob.startsWith("!")) return `${shown} must not start with / or !, it would never match a repo path`;
+	if (glob.split(/[\\/]/).includes("..")) return `${shown} must not have a .. segment, it would never match a repo path`;
+	return undefined;
+}
+
+/** A Tier 2 glob list, trimmed and without repeats, each glob checked by `globProblem`. */
 export function cleanGlobs(v: unknown, where: string): string[] {
 	if (!Array.isArray(v)) throw new Error(`${where} must be a list of globs`);
 	if (v.length > MAX_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_TIER2_GLOBS} globs`);
 	const out: string[] = [];
 	for (const raw of v) {
 		if (typeof raw !== "string") throw new Error(`${where}: each glob must be a string`);
-		const glob = raw.trim();
-		const shown = JSON.stringify(raw.slice(0, 40));
-		if (!glob) throw new Error(`${where}: a glob cannot be empty`);
-		if (glob.length > MAX_GLOB_LENGTH) throw new Error(`${where}: a glob is at most ${MAX_GLOB_LENGTH} characters`);
-		if (/[\u0000-\u001f\u007f]/.test(glob)) throw new Error(`${where}: ${shown} has a control character`);
-		if (glob.startsWith("/") || glob.startsWith("!")) throw new Error(`${where}: ${shown} must not start with / or !, it would never match a repo path`);
-		if (glob.split(/[\\/]/).includes("..")) throw new Error(`${where}: ${shown} must not have a .. segment, it would never match a repo path`);
-		if (!out.includes(glob)) out.push(glob);
+		const problem = globProblem(raw);
+		if (problem) throw new Error(`${where}: ${problem}`);
+		if (!out.includes(raw.trim())) out.push(raw.trim());
 	}
 	return out;
 }

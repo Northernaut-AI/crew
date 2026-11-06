@@ -1,6 +1,7 @@
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName, skipsOf } from "/render.js";
-import { parseGlobLines, riskMapSection } from "/riskmap.js";
+import { riskMapSection } from "/riskmap.js";
+import { riskPathsToSave } from "/riskmap-edit.js";
 import { $, api, notify, state } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach"];
@@ -53,7 +54,7 @@ export async function settingsScreen() {
 		</div>
 		<h3>Tier 2</h3>
 		<div class="group">
-			<div class="setting"><div class="grow"><label for="s-tier2">When a plan touches Tier 2</label>
+			<div class="setting col"><div class="grow"><label for="s-tier2">When a plan touches Tier 2</label>
 				<p class="muted" id="s-tier2-help">Tier 2 files are the risky ones listed under Files that need a person, below: secrets, dependencies, auth, payments. A crew step can never change them, so a plan that names one needs a decision. <a href="/docs#configuration/when-a-plan-touches-tier-2" target="_blank" rel="noopener">More about Tier 2</a></p></div>
 				<select id="s-tier2" class="field" aria-describedby="s-tier2-help s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
 			<dl class="options" id="s-tier2-options">${TIER2_OPTIONS.map(([, t, job, board]) => `<dt>${t}</dt><dd>${job} <span class="muted">On the Board: ${board}</span></dd>`).join("")}</dl>
@@ -86,12 +87,17 @@ export async function settingsScreen() {
 	</div>`;
 }
 
-/** The button sends the Tier 2 paths of the scope on screen, and nothing else: the models above keep what they have. */
+/** The button sends the Tier 2 paths of the scope on screen, and nothing else: the models above keep what they have. A row crew refuses stops it, with the reason on the row. */
 export async function saveRiskMapForm() {
 	const error = $("#rm-error");
 	error.textContent = "";
 	try {
-		const { warning } = await api("/api/settings", { tier2Paths: parseGlobLines($("#rm-paths").value), ...(state.riskScope ? { repo: state.riskScope } : {}) });
+		const { paths, problem } = await riskPathsToSave();
+		if (problem) {
+			error.textContent = problem;
+			return false;
+		}
+		const { warning } = await api("/api/settings", { tier2Paths: paths, ...(state.riskScope ? { repo: state.riskScope } : {}) });
 		notify(warning ? `Paths saved. ${warning}` : "Paths saved.");
 		return true;
 	} catch (e) {

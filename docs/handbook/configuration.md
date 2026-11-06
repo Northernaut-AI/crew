@@ -52,7 +52,7 @@ Whatever the value, a worker round that the gate stops from changing a Tier 2 fi
 
 ### Tier 2 paths in the settings
 
-Each glob is a string of at most 200 characters. At most 100 globs in a list. A glob must not start with `/` or `!`, must not have a `..` segment and must not have a control character, because such a glob never matches a repo path. Crew refuses it instead of saving a path that looks like it works. An empty list removes the key.
+You set these in the panel under **Files that need a person** (Settings), one row per path, or by hand. Each glob is a string of at most 200 characters. At most 100 globs in a list. A glob must not start with `/` or `!`, must not have a `..` segment and must not have a control character, because such a glob never matches a repo path. Crew refuses it instead of saving a path that looks like it works. The panel checks each row with the same rule as you type. An empty list removes the key.
 
 Crew's own checks read one merged list for a folder. They are the plan check, the push check, the list run's plan, push and merge checks, and CI. Each glob is in the list once, under the first source that has it:
 

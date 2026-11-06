@@ -129,6 +129,22 @@ describe("panel server", () => {
 		assert.equal((await get(`?repo=${encodeURIComponent(`${mapped}/../x`)}`)).status, 400);
 	});
 
+	test("globs: each path is checked by the save's rule, needs the token, and changes nothing (#149)", async () => {
+		const { home, base, auth } = await boot();
+		const check = (q: string, headers: Record<string, string> = auth) => fetch(`${base}/api/globs?${q}`, { headers });
+		const r = await check(new URLSearchParams([["glob", "src/**"], ["glob", "/abs"], ["glob", "a/../b"], ["glob", ""]]).toString());
+		assert.equal(r.status, 200);
+		const { problems } = await r.json();
+		assert.equal(problems[0], null);
+		assert.match(problems[1], /must not start with \/ or !/);
+		assert.match(problems[2], /\.\. segment/);
+		assert.match(problems[3], /cannot be empty/);
+		assert.deepEqual((await (await check("")).json()).problems, []);
+		assert.equal((await check("glob=a", {})).status, 401);
+		assert.equal((await check(Array.from({ length: 101 }, (_, i) => `glob=d${i}`).join("&"))).status, 400);
+		assert.deepEqual(readSettings(home), {}, "a check saves nothing");
+	});
+
 	test("settings: a Pi that cannot list models is reported, and the form still works", async () => {
 		const { base, auth } = await boot();
 		const r = await (await fetch(`${base}/api/settings`, { headers: auth })).json();

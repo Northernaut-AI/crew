@@ -5,11 +5,12 @@ import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
-import { effectiveList, ownGlobs, parseGlobLines, riskMapSection } from "../src/panel/ui/riskmap.js";
+import { BUILTIN_REASONS, effectiveList, ownGlobs, pathRow, riskMapSection } from "../src/panel/ui/riskmap.js";
+import { tier2Builtins } from "../src/ci-checks.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "asks.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -743,27 +744,82 @@ test("Settings explains each Tier 2 choice: what the job does and what the Board
 
 describe("panel Risk map section", () => {
 	const map = { defaults: ["risk-map.yml", ".env*", "package.json"], always: ["risk-map.yml", ".pi/**"], lowers: false, sources: [{ glob: "risk-map.yml", source: "always" }, { glob: "src/<x>/**", source: "global" }, { glob: "**/auth/**", source: "defaults" }] };
+	const section = (settings: object = {}, m: object = map, scope = "", folders: string[] = []) => riskMapSection(settings, m, scope, folders);
 
-	test("each glob shows its source, and a glob cannot break the markup", () => {
+	test("each glob shows its source, a reason when crew has one, and a glob cannot break the markup", () => {
 		const html = effectiveList(map);
-		assert.match(html, /<code>risk-map\.yml<\/code> <span class="chip">Always<\/span>/);
-		assert.match(html, /<code>src\/&lt;x&gt;\/\*\*<\/code> <span class="chip">All folders<\/span>/);
-		assert.match(html, /<span class="chip">Built-in<\/span>/);
+		assert.match(html, /<code>risk-map\.yml<\/code> <span class="chip">Always<\/span> <span class="muted">crew&#39;s own rules/);
+		assert.match(html, /<code>src\/&lt;x&gt;\/\*\*<\/code> <span class="chip">All folders<\/span><\/li>/, "a path you set has no made-up reason");
+		assert.match(html, /<code>\*\*\/auth\/\*\*<\/code> <span class="chip">Built-in<\/span> <span class="muted">sign-in and access<\/span>/);
 	});
 
-	test("the scope's own paths fill the box; the warning shows only when the paths replace the built-in list", () => {
-		const settings = { tier2Paths: ["g/**"], repos: { "/r": { tier2Paths: ["f/**", "h/**"] } } };
-		assert.deepEqual([ownGlobs(settings, ""), ownGlobs(settings, "/r"), ownGlobs(settings, "/none")], [["g/**"], ["f/**", "h/**"], []]);
-		assert.match(riskMapSection(settings, map, "/r", ["/r"]), /<textarea id="rm-paths"[^>]*>f\/\*\*\nh\/\*\*<\/textarea>/);
-		assert.match(riskMapSection(settings, map, "", ["/r"]), /id="rm-warn" hidden/);
-		assert.doesNotMatch(riskMapSection(settings, { ...map, lowers: true }, "", []), /id="rm-warn" hidden/);
-		assert.match(riskMapSection(settings, map, "", []), /Nothing is set, so the built-in list applies/);
-		assert.match(riskMapSection(settings, map, "", []), /permission gate reads the repo's risk-map\.yml alone/);
+	test("every built-in path has a reason, kept in one table (#149)", () => {
+		const { defaults, always } = tier2Builtins();
+		assert.deepEqual([...new Set([...always, ...defaults])].filter((g) => !(BUILTIN_REASONS as Record<string, string>)[g]), []);
+		assert.equal((BUILTIN_REASONS as Record<string, string>)[".env*"], "secrets");
 	});
 
-	test("one path per line: blanks and spaces go", () => {
-		assert.deepEqual(parseGlobLines("  a/**  \r\n\n b \n"), ["a/**", "b"]);
-		assert.deepEqual(parseGlobLines(""), []);
+	test("the section says what it does, explains the tiers and the badges, and says why only Tier 2 is here (#149)", () => {
+		const html = section();
+		assert.match(html, /<h2 id="s-risk-title">Files that need a person <span class="chip muted"[^>]*>Tier 2<\/span><\/h2>/);
+		for (const t of ["Tier 0", "Tier 1", "Tier 2"]) assert.match(html, new RegExp(`<li><b>${t}</b>[^<]*[^]*?for example`));
+		assert.match(html, /Only Tier 2 is set here, because it is the only tier crew acts on/);
+		assert.match(html, /<dt><span class="chip">Always<\/span><\/dt><dd>[^<]+<\/dd>/);
+		assert.match(html, /<dt><span class="chip">Built-in<\/span><\/dt><dd>[^<]+<\/dd>/);
+	});
+
+	test("the gate note is a visible note next to the list, and the built-in list is open with its reasons (#145, #149)", () => {
+		const html = section();
+		assert.match(html, /<\/ul>\s*<p class="muted" id="rm-note">[^<]*<\/p>\s*<p class="note warn" id="rm-gate"><b>Crew's checks use these paths; the permission gate does not\.<\/b> The gate reads only the repo's risk-map\.yml/);
+		assert.doesNotMatch(html, /<details/, "nothing here is folded away");
+		assert.match(html, /<h3>The built-in list<\/h3>\s*<p class="muted">In use here/);
+		assert.match(html, /<ul class="risk-list" aria-label="The built-in list"><li><code>risk-map\.yml<\/code> <span class="chip">Always<\/span> <span class="muted">crew&#39;s own rules/);
+		assert.match(html, /<code>\.env\*<\/code> <span class="muted">secrets<\/span>/);
+		assert.match(section({}, { ...map, sources: map.sources.filter((s) => s.source !== "defaults") }), /Not in use here\. Crew uses it only in a folder with no risk-map\.yml/);
+	});
+
+	test("one row per path, each with its own label, problem line and Remove button; an Add path box with examples (#149)", () => {
+		const settings = { tier2Paths: ["g/**"], repos: { "/r": { tier2Paths: ["f/**", "h/<b>**"] } } };
+		assert.deepEqual([ownGlobs(settings, ""), ownGlobs(settings, "/r"), ownGlobs(settings, "/none")], [["g/**"], ["f/**", "h/<b>**"], []]);
+		const html = section(settings, map, "/r", ["/r"]);
+		assert.match(html, /<input id="rm-path-0" class="field grow mono" data-rm-path value="f\/\*\*" aria-label="Path 1" aria-describedby="rm-path-0-problem"/);
+		assert.match(html, /value="h\/&lt;b&gt;\*\*"/, "a path cannot break the markup");
+		assert.match(html, /<button class="btn small" type="button" data-rm-remove="1" aria-label="Remove path 2">Remove<\/button>/);
+		assert.match(html, /<p class="bad-text" id="rm-path-1-problem" aria-live="polite"><\/p>/);
+		assert.doesNotMatch(html, /<textarea/);
+		assert.match(html, /<label for="rm-add">Add a path<\/label>/);
+		assert.match(html, /aria-describedby="rm-add-problem rm-add-help"/);
+		assert.match(html, /id="rm-add-help">For example <code>src\/payments\/\*\*<\/code>/);
+		assert.match(section({}, map), /<p class="muted" id="rm-none">None yet\.<\/p>/);
+		assert.equal(pathRow("a", 1000).match(/id="rm-path-1000"/)?.length, 1);
+	});
+
+	test("one All folders / This folder choice, and a line that says no list wins (ADR 0013)", () => {
+		const all = section({}, map, "", ["/r"]);
+		assert.match(all, /<fieldset class="choice"><legend>Applies to<\/legend>/);
+		assert.match(all, /name="rm-scope-kind" value="all" checked> All folders/);
+		assert.match(all, /<div class="row scope-row" hidden><select id="rm-scope" class="field grow" aria-label="Folder">/);
+		const one = section({}, map, "/r", ["/r"]);
+		assert.match(one, /name="rm-scope-kind" value="folder" checked> This folder/);
+		assert.match(one, /<div class="row scope-row" ><select id="rm-scope"/);
+		assert.match(all, /No list wins over another\. A folder uses its repo's risk-map\.yml, the paths for all folders and its own paths together/);
+		assert.match(one, /<h3>Your paths for this folder<\/h3>/);
+		assert.match(all, /<h3>Your paths for all folders<\/h3>/);
+	});
+
+	test("the warning shows only when the paths replace the built-in list", () => {
+		assert.match(section(), /id="rm-warn" hidden/);
+		assert.doesNotMatch(section({}, { ...map, lowers: true }), /id="rm-warn" hidden/);
+	});
+
+	test("each path is checked on input by the server's rule, and a refused row stops the save (#149)", () => {
+		const edit = ui("riskmap-edit.js");
+		assert.match(edit, /api\(`\/api\/globs\?\$\{new URLSearchParams\(paths\.map\(\(p\) => \["glob", p\]\)\)\}`\)/);
+		assert.match(edit, /document\.addEventListener\("input"[^]*?\[data-rm-path\][^]*?checkRow/);
+		assert.doesNotMatch(edit, /must not start with|\.\. segment|control character/, "the rule lives in src/settings.ts only");
+		assert.match(edit, /problem: problems\.some\(Boolean\) \? "Fix the paths marked in red, then save\."/);
+		assert.match(edit, /textContent = problem \?\? ""/, "a problem is text, never markup");
+		assert.match(edit, /ev\.target\.id === "rm-add" && ev\.key === "Enter"/, "Enter adds, as the button does");
 	});
 
 	test("it has its own save button and scope, and a models save never sends the paths", () => {
@@ -771,11 +827,13 @@ describe("panel Risk map section", () => {
 		assert.match(ui("riskmap.js"), /data-save-riskmap/);
 		assert.match(ui("app.js"), /"saveRiskmap" in d\) return \(await saveRiskMapForm\(\)\) && render\(\)/);
 		assert.match(ui("app.js"), /id === "rm-scope"\) state\.riskScope/);
-		assert.match(settings, /tier2Paths: parseGlobLines\(\$\("#rm-paths"\)\.value\)/);
+		assert.match(settings, /const \{ paths, problem \} = await riskPathsToSave\(\);[^]*?tier2Paths: paths/);
 		const main = /export async function saveSettingsForm\(\) \{[^]*?\n\}/.exec(settings)![0];
 		assert.doesNotMatch(main, /tier2Paths/, "the main save leaves the paths alone");
 		assert.match(ui("picker.js"), /target === "risk"/);
-		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/riskmap\.js"/);
+		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
+		assert.match(sw, /"\/riskmap\.js"/);
+		assert.match(sw, /"\/riskmap-edit\.js"/);
 	});
 });
 
