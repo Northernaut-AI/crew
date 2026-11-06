@@ -973,7 +973,7 @@ npm test
 | `tests/stats.test.ts` | `crew stats` |
 | `tests/release-notes.test.ts` | The release notes |
 | `tests/upstream-watch.test.ts` | The upstream watch |
-| `tests/repo-hygiene.test.ts` | README, CODEOWNERS, and no source file over 400 lines |
+| `tests/repo-hygiene.test.ts` | README, CODEOWNERS (every rule names @furkanemirsefa), and no source file over 400 lines |
 | `tests/docs.test.ts` | The handbook against the code: links, exports, flags, variables, routes, statuses. Also the Markdown renderer. |
 
 ## Change rules
