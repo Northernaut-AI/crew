@@ -7,6 +7,13 @@
 - `crew panel --new-token` makes a new panel token before the panel starts, so old links and copies of the token stop working. `crew panel` refuses an unknown option, so a typo cannot keep the old token silently (#36).
 - The Fix checks sheet names the PR's author: the push adds commits to their branch (#90).
 ### Fixed
+- Crew's own `git status`, `add`, `commit` and `checkout` in a job tree no longer run commands a step wrote into its git config (filter drivers, Git LFS extensions, `core.hooksPath`). Crew pins the repo's own config, and each nested repo's, when a job starts, and stops the job when any of it changed, when a repo appeared inside the tree, or when the checkout has no pin, so a job started by an older crew stops at its next commit: start it again. Status no longer looks inside a nested repo, and `checkout` of a file runs no repo hook (#80).
+- Approving a `needs_human` job in your own checkout commits tracked changes and what you staged, never an untracked file such as notes or a `.env` (#80).
+- With `runTests`, a sandbox job runs the test command in its container (`docker exec`, `CI=1`). Before, it never ran the tests (#76).
+- On Windows, a server the tests left running is stopped after the shell exited: crew finds it through its parent process id, as `taskkill /t` cannot once the parent is gone (#76).
+- ADR 0009 is Accepted: #73 shipped it (#76).
+- The panel no longer shows a run as live when its pid now belongs to a process that started later, after a restart (POSIX; #36).
+- `tests/docs.test.ts` checks the run pruning limits, the panel port, the test timeout, the test-fix rounds and `maxReviewRounds` against the code. Tests run with their own `CREW_HOME`, never your `~/.crew` (#36).
 - `crew improve`, the panel and the durable engine find the northernaut-pi checkout the same way: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. Before, `crew improve` from a terminal ignored `CREW_PI_REPO` and edited skills in `~/dev/northernaut-pi`, not in the checkout the panel showed. An empty `CREW_PI_REPO` counts as unset, and `--pi` with no value is an error. `.env.example` lists the variable (#56).
 - A job page no longer shows another job's live run as driving it when two runs are live: a run counts only for the job it started, a board pass only for board jobs in its folder (and its issue), and a `fix-pr` run for its PR's job (#36).
 - `tests/docs.test.ts` matches whole names, so `CREW_PI` no longer counts as documented because `CREW_PI_REPO` is, and it reads `process.env["NAME"]` too (#36).

@@ -139,7 +139,7 @@ describe("panel runner: process", () => {
 
 	test("a board pass is busy for its own folder only (#61)", async () => {
 		const { runner } = setup();
-		writeFileSync(join(runner.dir, "rboard0000000.json"), JSON.stringify({ id: "rboard0000000", action: "board", profile: "crew", repo, pid: process.pid, startedAt: "2026-11-02T10:00:00Z" }));
+		writeFileSync(join(runner.dir, "rboard0000000.json"), JSON.stringify({ id: "rboard0000000", action: "board", profile: "crew", repo, pid: process.pid, startedAt: new Date().toISOString() }));
 		assert.throws(() => runner.start({ action: "board", profile: "crew", repo }), /busy/);
 		const other = process.platform === "win32" ? "C:\\work\\other" : "/work/other";
 		const r = runner.start({ action: "board", profile: "crew", repo: other });
@@ -148,14 +148,14 @@ describe("panel runner: process", () => {
 
 	test("an action on a job that a live `crew run` may be driving is refused, and free once that run ends", async () => {
 		const { home, runner } = setup();
-		writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify({ id: ID, task: "t", repo, branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:01Z", updatedAt: "" }));
-		const record = (extra: object) => writeFileSync(join(runner.dir, "rlive00000000.json"), JSON.stringify({ id: "rlive00000000", action: "run", profile: "crew", pid: process.pid, startedAt: "2026-11-02T10:00:00Z", ...extra }));
+		writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify({ id: ID, task: "t", repo, branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: new Date(Date.now() + 1000).toISOString(), updatedAt: "" }));
+		const record = (extra: object) => writeFileSync(join(runner.dir, "rlive00000000.json"), JSON.stringify({ id: "rlive00000000", action: "run", profile: "crew", pid: process.pid, startedAt: new Date().toISOString(), ...extra }));
 		record({ repo, task: "another task" });
 		assert.ok(!getJob(home, ID)?.liveRun, "a live run for another task does not drive this job (#36)");
 		record({ repo, task: "t" });
 		assert.throws(() => runner.start({ action: "resume", profile: "crew", jobId: ID }), /busy/);
 		assert.throws(() => runner.start({ action: "reject", profile: "crew", jobId: ID }), /busy/);
-		record({ repo, task: "t", endedAt: "2026-11-02T10:01:00Z" });
+		record({ repo, task: "t", endedAt: new Date(Date.now() + 60_000).toISOString() });
 		const r = runner.start({ action: "resume", profile: "crew", jobId: ID });
 		await waitFor(() => runner.get(r.id)?.exitCode === 0);
 	});

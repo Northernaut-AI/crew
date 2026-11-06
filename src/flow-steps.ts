@@ -22,11 +22,11 @@ export function lastOutput(job: Job, role: Role, round?: number): string | undef
 export const reviewCount = (job: Job) => job.steps.filter((s) => s.role === "reviewer" && s.status === "done").length;
 
 /**
- * Crew runs a local job's tests itself, on the host, outside the gate: only when a person opted in for this job (#76).
- * Never in a sandbox (that would run the worker's code outside the container), never for a board or fix job, and never
- * for a job saved before the opt-in existed (it has `testCommand` but no `runTests`).
+ * Crew runs a local job's tests itself, outside the gate: only when a person opted in for this job (#76). On the host, or in the
+ * job's container when it has a sandbox (`testRunnerFor`). Never for a board or fix job, and never for a job saved before the
+ * opt-in existed (it has `testCommand` but no `runTests`).
  */
-export const testsLocally = (job: Job) => !job.ci && !job.sandboxCfg && !!job.testCommand && job.runTests === true && job.issue === undefined && !job.pushTo;
+export const testsLocally = (job: Job) => !job.ci && !!job.testCommand && job.runTests === true && job.issue === undefined && !job.pushTo;
 
 /** The tests fail, and they passed before this job started: this job caused it. */
 export const testsFail = (job: Job) => !!job.tested && job.tested.exitCode !== 0 && job.testsBefore === 0;
@@ -58,7 +58,7 @@ export async function afterHuman(actions: Actions, job: Job): Promise<"working" 
 	const before = await actions.head(job.repo);
 	if (!job.ci && !job.sandboxCfg && before.branch === job.branch) {
 		if (!actions.commitAll) throw new Error("these actions cannot commit");
-		await actions.commitAll(job.repo, "fix: changes made by hand (crew)");
+		await actions.commitAll(job.repo, "fix: changes made by hand (crew)", false, job.baseRepo === undefined); // your own checkout: no untracked notes or .env (#80)
 	}
 	const { sha } = await actions.head(job.repo);
 	const worker = job.steps.findLast((s) => s.role === "worker");
@@ -360,7 +360,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 /**
  * The commands the gate runs with no Jev and no person. An allowed command runs files the worker can write, with your login,
  * so a local job gets the list only where that is already accepted (#69): in a sandbox container with no network (nothing
- * it reads, such as a copied .env, can leave), or with the host test run opted in (`testsLocally`: never a board or fix job,
+ * it reads, such as a copied .env, can leave), or with crew's own test run opted in (`testsLocally`: never a board or fix job,
  * which act on other people's text and code).
  */
 const allowedFor = (job: Job) => job.ci?.allowedCommands ?? (job.sandboxCfg?.network === "none" || testsLocally(job) ? job.allowedCommands : undefined);

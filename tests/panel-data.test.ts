@@ -39,27 +39,38 @@ function home() {
 const put = (h: string, j: Job) => writeFileSync(join(h, "jobs", `${j.id}.json`), JSON.stringify(j));
 
 describe("panel data", () => {
+	test("alive: a pid whose process started well after its run is a reused one, not the run (#36)", { skip: process.platform === "win32" ? "no cheap start time on Windows" : false }, async () => {
+		const { alive } = await import("../src/panel/proc.ts");
+		assert.equal(alive(process.pid, new Date().toISOString()), true);
+		assert.equal(alive(process.pid), true, "no start time: the pid alone");
+		assert.equal(alive(process.pid, "2020-01-01T00:00:00Z"), false, "this process began years after that run");
+		assert.equal(alive(process.pid, "not a date"), true);
+	});
+
 	test("liveRun: the job's own live run, or a live run/board that started before it; with none, next is resume", () => {
 		const h = home();
+		// Live runs use this process's pid, so they start around now: a pid whose process began later than its run is a reused one (#36).
+		const now = Date.now();
+		const T = (s: number) => new Date(now + s * 1000).toISOString();
 		const dead = spawnSync(process.execPath, ["-e", ""]).pid;
-		const job = (id: string, status: Job["status"], createdAt = "2026-11-02T09:00:00Z") => put(h, { id, task: "t", repo: "/r", branch: "b", status, round: 1, steps: [], costTotal: 0, costCap: 5, createdAt, updatedAt: "" });
-		const run = (id: string, r: object) => writeFileSync(join(h, "panel/runs", `${id}.json`), JSON.stringify({ id, profile: "crew", startedAt: "2026-11-02T10:00:00Z", ...r }));
+		const job = (id: string, status: Job["status"], createdAt = T(-50)) => put(h, { id, task: "t", repo: "/r", branch: "b", status, round: 1, steps: [], costTotal: 0, costCap: 5, createdAt, updatedAt: "" });
+		const run = (id: string, r: object) => writeFileSync(join(h, "panel/runs", `${id}.json`), JSON.stringify({ id, profile: "crew", startedAt: T(0), ...r }));
 		job("own", "pushing");
 		run("r1", { action: "resume", jobId: "own", pid: process.pid });
-		job("started", "planning", "2026-11-02T10:00:01Z");
+		job("started", "planning", T(1));
 		run("r2", { action: "run", repo: "/r", task: "t", pid: process.pid });
-		run("r0", { action: "run", repo: "/r", task: "another job", pid: process.pid, startedAt: "2026-11-02T09:59:00Z" });
+		run("r0", { action: "run", repo: "/r", task: "another job", pid: process.pid, startedAt: T(-20) });
 		job("older", "planning");
-		put(h, { id: "board", task: "#7", repo: "/w/board", baseRepo: "/r", issue: 7, branch: "b", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:02Z", updatedAt: "" });
+		put(h, { id: "board", task: "#7", repo: "/w/board", baseRepo: "/r", issue: 7, branch: "b", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: T(2), updatedAt: "" });
 		run("r6", { action: "board", repo: "/r", issueNumber: 8, pid: process.pid });
 		run("r7", { action: "board", repo: "/other", pid: process.pid });
 		run("r8", { action: "board", repo: "/r", issueNumber: 7, pid: process.pid });
-		run("r9", { action: "board", repo: "/r", pid: process.pid, startedAt: "2026-11-02T09:58:00Z" });
-		put(h, { id: "fix", task: "Fix #9", repo: "/w/fix", baseRepo: "/r", pushTo: "feature/x", fixPr: 9, branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:03Z", updatedAt: "" });
+		run("r9", { action: "board", repo: "/r", pid: process.pid, startedAt: T(-40) });
+		put(h, { id: "fix", task: "Fix #9", repo: "/w/fix", baseRepo: "/r", pushTo: "feature/x", fixPr: 9, branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: T(3), updatedAt: "" });
 		run("r10", { action: "fix-pr", repo: "/r", pr: 8, pid: process.pid });
 		run("r11", { action: "fix-pr", repo: "/r", pr: 9, pid: process.pid });
 		job("ended", "working");
-		run("r3", { action: "approve", jobId: "ended", pid: process.pid, endedAt: "2026-11-02T10:01:00Z" });
+		run("r3", { action: "approve", jobId: "ended", pid: process.pid, endedAt: T(60) });
 		job("died", "working");
 		run("r4", { action: "approve", jobId: "died", pid: dead });
 		job("waiting", "awaiting_plan_approval");

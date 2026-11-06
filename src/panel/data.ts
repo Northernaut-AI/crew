@@ -8,6 +8,7 @@ import { lockHolder } from "../job-lock.ts";
 import { type CiState, ciState, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo, SAFE_REMOTE } from "../pr.ts";
 import type { Job, JobStatus, Role, Step } from "../types.ts";
 import type { Exec } from "./health.ts";
+import { alive } from "./proc.ts";
 // @ts-expect-error plain browser module shared with the UI
 import { nextAction, stalled } from "./ui/render.js";
 
@@ -78,15 +79,7 @@ function allJobs(home: string): Job[] {
 	return readJsonDir<Job>(join(home, "jobs")).filter((j) => typeof j.id === "string");
 }
 
-export function alive(pid?: number): boolean {
-	if (!pid) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (e) {
-		return (e as NodeJS.ErrnoException).code === "EPERM"; // it exists, and belongs to someone else
-	}
-}
+export { alive };
 
 /** Did this `run` start this job? The same repo and text, and the job was made while the run was going. */
 const startedBy = (r: RunRecord, j: Job) =>
@@ -107,7 +100,7 @@ const profileOf = (runs: RunRecord[], j: Job): Profile | undefined => (j.plain ?
 
 export function listJobs(home = crewHome(), f: JobFilter = {}): JobView[] {
 	const runs = listRuns(home);
-	const live = runs.filter((r) => !r.endedAt && alive(r.pid));
+	const live = runs.filter((r) => !r.endedAt && alive(r.pid, r.startedAt));
 	const q = f.q?.toLowerCase();
 	// One spelling per folder: a trailing slash or C:/x for C:\x is the same folder (#78).
 	const repo = f.repo ? resolve(f.repo) : undefined;

@@ -119,7 +119,7 @@ The flow for CI jobs is different. See [CI mode](ci-mode.md#flow). A CI job reac
 | `awaiting_push_approval` | The review is complete. | Read it, then `crew approve` or `crew reject`. | Yes |
 | `pushing` | Crew is pushing. | Wait, or `crew resume`. | Yes |
 | `done` | The PR is open. | Merge it on GitHub, or with **Accept** on the panel's Board. | No |
-| `needs_human` | Crew cannot continue alone. The note says why. | Fix it by hand on the job branch, then `crew approve`. Or `crew reject`. | Yes |
+| `needs_human` | Crew cannot continue alone. The note says why. | Fix it by hand on the job branch, then `crew approve`: crew commits your changes. In your own checkout (not a worktree) it commits tracked changes and what you staged, never an untracked file: `git add` a new file first. Or `crew reject`. | Yes |
 | `proposal` | CI only. Tier 2 work: crew wrote a proposal and pushed no code. | A person makes the change. | No |
 | `ready` | CI hand-off only. The fix is in the hand-off folder. | Run `crew publish`. | No |
 | `over_budget` | The cost is over the cap. | `crew resume <job> --cost-cap <usd>`, or `crew reject`. See [Budget](budget.md). | Yes, with a higher cap |

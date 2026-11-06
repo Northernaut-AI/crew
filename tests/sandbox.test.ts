@@ -6,9 +6,10 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
 import { stepEnv } from "../src/engine.ts";
-import { GitActions, noFsmonitorEnv } from "../src/actions.ts";
+import { GitActions, gitIn, noFsmonitorEnv } from "../src/actions.ts";
+import { pinConfig } from "../src/git-guard.ts";
 import { Crew } from "../src/flow.ts";
-import { ensureSandbox, gitMount, isGitDirName, nestedGitDirs, prepareSandbox, removeSandbox, sandboxRoot, sandboxRunArgs } from "../src/sandbox.ts";
+import { ensureSandbox, gitMount, isGitDirName, nestedGitDirs, prepareSandbox, removeSandbox, sandboxRoot, sandboxRunArgs, testRunnerFor } from "../src/sandbox.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
@@ -474,6 +475,7 @@ describe("sandbox (local jobs)", () => {
 		git(repo, "-c", "core.fsmonitor=false", "add", "-A");
 		git(repo, "-c", "core.fsmonitor=false", "commit", "-q", "-m", "gitlink");
 		git(join(repo, "sub"), "config", "core.fsmonitor", `touch '${marker}'; false`);
+		await pinConfig(gitIn, repo); // even a pinned fsmonitor never runs: crew forces it off
 		writeFileSync(join(repo, "new.txt"), "n");
 		const actions = new GitActions();
 		assert.deepEqual(await actions.uncommitted(repo), ["?? new.txt"]);
@@ -502,4 +504,19 @@ describe("sandbox (local jobs)", () => {
 		});
 		assert.equal(noFsmonitorEnv({ GIT_CONFIG_COUNT: "junk" }).GIT_CONFIG_KEY_0, "core.fsmonitor", "an unusable count starts again at 0");
 	});
+});
+
+test("testRunnerFor: the host runner without a sandbox; in the container with one, a docker error is no test result (#76)", async () => {
+	const host = async () => ({ exitCode: 7 });
+	const plain = { id: "j1", repo: checkout(join(home, "tr-plain")) } as Job;
+	assert.equal(testRunnerFor(plain, host), host);
+	const docker = new FakeDocker();
+	const job = { id: "j2", repo: checkout(join(home, "tr-sbx")), sandboxCfg: { image: "node:24", network: "none" } } as Job;
+	const run = testRunnerFor(job, host, docker);
+	docker.execCode = 3;
+	assert.deepEqual(await run(job.repo, "npm test"), { exitCode: 3, output: "tests ran\n" });
+	assert.equal(job.sandbox, "crew-j2", "the container started for the run, and the job knows it");
+	docker.execCode = 125;
+	await assert.rejects(run(job.repo, "npm test"), /did not finish in sandbox container crew-j2/);
+	assert.deepEqual(docker.running(), [], "and the container is removed with what it still runs");
 });

@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { GitActions, run, SAFE_BRANCH, scrubbedEnv, withBodyFile } from "./actions.ts";
+import { GitActions, gitIn, run, SAFE_BRANCH, scrubbedEnv, withBodyFile } from "./actions.ts";
+import { pinConfig } from "./git-guard.ts";
 import { type BoardIssue, GhBoard, issueTask } from "./board.ts";
 import { redact } from "./ci-pr-body.ts";
-import { MAX_COST_CAP_USD, parseModelArgs, type RoleModels } from "./config.ts";
-import { killTree } from "./engine.ts";
+import { MAX_COST_CAP_USD, parseModelArgs, type RoleModels, TEST_TIMEOUT_MS } from "./config.ts";
+import { killOrphans, killTree } from "./engine.ts";
 import type { Crew } from "./flow.ts";
 import type { Handoff, Job, TestRunner } from "./types.ts";
 
@@ -162,7 +163,6 @@ export const CI_DROP_ENV = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "
 
 export { scrubbedEnv };
 
-const TEST_TIMEOUT_MS = 30 * 60_000;
 const TEST_OUTPUT_CHARS = 4000;
 
 /**
@@ -171,6 +171,7 @@ const TEST_OUTPUT_CHARS = 4000;
  */
 export const shellTestRunner: TestRunner = (repo, command) =>
 	new Promise((resolve, reject) => {
+		const started = Date.now() - 1000;
 		const child = spawn(command, {
 			cwd: repo, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
 			// CI=1: runners that watch for changes outside CI (react-scripts, jest/vitest --watch) exit after one run.
@@ -204,7 +205,7 @@ export const shellTestRunner: TestRunner = (repo, command) =>
 		// A server the tests left running holds the pipes open, so "close" may never come. It holds its port too: stop the whole process tree.
 		// Only when "close" never came: after it, the pid may already belong to another process (Windows reuses them).
 		child.on("exit", (code) => setTimeout(() => {
-			if (!closed) killTree(child.pid);
+			if (!closed) killOrphans(child.pid, started);
 			finish(code);
 		}, 2000));
 	});
@@ -262,7 +263,8 @@ export class CiGitActions extends GitActions {
 	base = "";
 
 	async prepareBranch(repo: string, branch: string): Promise<void> {
-		if (await run("git", ["status", "--porcelain"], repo)) throw new Error(`Working tree in ${repo} has uncommitted changes`);
+		if (await run("git", ["status", "--porcelain", "--ignore-submodules=dirty"], repo)) throw new Error(`Working tree in ${repo} has uncommitted changes`);
+		await pinConfig(gitIn, repo); // #80
 		this.base = await ciBase(repo);
 		await run("git", ["switch", "-c", branch], repo);
 	}

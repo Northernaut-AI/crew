@@ -252,7 +252,7 @@ export interface Actions {
 	 * `git add -A` and commit with `message` as the fixed crew identity, no repo hooks; false when there was
 	 * nothing to commit. The permission gate can block git add/commit for agents, so crew commits their work.
 	 */
-	commitAll?(repo: string, message: string, runHooks?: boolean): Promise<boolean>;
+	commitAll?(repo: string, message: string, runHooks?: boolean, trackedOnly?: boolean): Promise<boolean>;
 	/** Paths changed between two commits (repo-relative, forward slashes). */
 	changedFiles(repo: string, from: string, to: string): Promise<string[]>;
 	/** CI: `git diff -U0` between two commits, only for `paths` (empty `paths`: empty diff). */

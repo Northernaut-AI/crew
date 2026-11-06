@@ -14,6 +14,7 @@ src/
   engine.ts         runs Pi
   engines/          select.ts, durable.ts, durable-gate.ts
   sandbox.ts        Docker sandbox for local jobs
+  git-guard.ts      filter-driver pins for crew's own git commands
   stats.ts          crew stats
   actions.ts        git and GitHub
   prompts.ts        role prompts
@@ -166,6 +167,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `piArgs` | Builds Pi's arguments. Refuses MCP tools outside the Arc list. |
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
 | `killTree` | Stops a process and everything that it started. |
+| `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
 | `stepEnv` | The environment of one step. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
@@ -212,6 +214,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `ensureSandbox`, `removeSandbox`, `releaseSandbox` | Start a container, remove it, and give up the container of a stopped job. |
 | `prepareSandbox` | Sets up the sandbox of a job before a step. |
 | `trialSandbox` | The container of one `crew improve` trial. |
+| `testRunnerFor` | Where crew runs a job's test command: in the job's container for a sandbox job (`docker exec`, `CI=1`), else on the host. |
 
 ## src/stats.ts
 
@@ -221,12 +224,24 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `jobStats` | Step time and cost for each role, from all jobs. |
 | `formatStats` | The table that `crew stats` prints. |
 
+## src/git-guard.ts
+
+Crew's own `git status`, `add`, `commit` and `checkout` in a job tree run the filter drivers in the tree's git config. A step could write one, so crew pins them when a job starts (#80).
+
+| Name | Purpose |
+| --- | --- |
+| `Git` | Runs git in a folder. |
+| `ownConfig` | A repo's own config (local and worktree scope, include files too), without `branch.*`. Reading runs nothing. |
+| `pinConfig` | Pins the config of a checkout and of each repo inside it, when a job starts. One file per folder in `<CREW_HOME>/git-pins/`. |
+| `assertConfig` | Throws when the checkout has no pin, when its config or a nested repo's changed since the pin, or when a repo inside it has no pin. |
+
 ## src/actions.ts
 
 | Name | Purpose |
 | --- | --- |
 | `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. |
-| `run` | Runs a command with no shell. |
+| `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. |
+| `gitIn` | `git` in a folder, for `src/git-guard.ts`. |
 | `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
 | `SAFE_BRANCH` | The branch name pattern. |
 | `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
@@ -275,6 +290,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `ALLOWED_TOOLS` | The most each role can have. |
 | `DEFAULTS` | The default settings. |
 | `MAX_COST_CAP_USD` | The highest cap: 50. |
+| `TEST_TIMEOUT_MS` | 30 minutes: how long crew's own test run may take, on the host or in a sandbox container. |
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
 | `validateConfig` | Checks settings. |
 | `repoConfig` | Reads `.crew.json`, with no checks. |
@@ -480,7 +496,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `crewHome` | The home folder. |
 | `Profile`, `RunRecord`, `JobView`, `JobFilter`, `TimelineEntry`, `TimelineFilter` | Types. |
 | `listRuns`, `listJobs`, `getJob` | Read runs and jobs. A job gets `next`, `profile` and `liveRun`. |
-| `alive` | True if a process lives. |
+| `alive` | True if a process lives, and, given the run's start, started no later than a minute after it (POSIX; `src/panel/proc.ts`). |
 | `mayDrive` | True if a run may be working on a job. |
 | `prBases` | Origin's branches for a PR. It reads only the URL from the repo, and runs nothing from the repo's config. |
 | `missingGitDir` | A `--git-dir` path that does not exist, so git looks for no repository. |
