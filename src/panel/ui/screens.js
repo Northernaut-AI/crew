@@ -1,5 +1,5 @@
 import { boardScreen } from "/board.js";
-import { actionLabel, actionsFor, canRaiseCap, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
+import { actionLabel, actionsFor, canRaiseCap, improvable, STATUSES, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { modelRows, ROLE_INFO } from "/models.js";
 import { $, api, chip, isSplit, notify, pref, sheet, short, skipChip, state, stuckChip, time } from "/core.js";
@@ -132,10 +132,15 @@ function updateJobNotice() {
 	el.innerHTML = esc(n.text);
 }
 
+/** A number from a job file, which a step can write: never markup on the page (#36). */
+const num = (v) => esc(String(Number(v)));
+const money = (v, digits) => esc(Number(v).toFixed(digits));
+
 // ---- screens ----
 async function jobList() {
 	const { status, q, folder } = state.filters;
-	const jobs = await api(`/api/jobs?${new URLSearchParams({ ...(status && { status }), ...(q && { q }) })}`);
+	// Unfiltered, the list is the one render() already fetches for the waiting count (#36).
+	const jobs = await (status || q ? api(`/api/jobs?${new URLSearchParams({ ...(status && { status }), ...(q && { q }) })}`) : state.allJobs ?? api("/api/jobs"));
 	const byFolder = state.jobsView === "folder";
 	const folders = [...new Set(jobs.map(jobFolder))];
 	const shown = folder && !byFolder ? jobs.filter((j) => jobFolder(j) === folder) : jobs;
@@ -145,7 +150,7 @@ async function jobList() {
 	const pill = (path, label) => `<button class="pill" data-folder="${esc(path)}" aria-pressed="${folder === path}" ${path ? `title="${esc(path)}"` : ""}>${esc(label)}</button>`;
 	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : `<p class="empty">No jobs yet. Start one with New job.</p>`;
 	return `<div class="stack">
-		<div class="row toolbar"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${["awaiting_plan_approval", "awaiting_push_approval", "working", "reviewing", "needs_human", "failed", "done", "cancelled"].map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select>
+		<div class="row toolbar"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select>
 		<input class="field grow" id="f-q" type="search" placeholder="Search" value="${esc(q)}" aria-label="Search jobs"><button class="fab" data-new-job>+ New job</button></div>
 		<div class="row"><div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>
 		${!byFolder && folders.length > 1 ? `<div class="pills" role="group" aria-label="Folder">${pill("", "All folders")}${folders.map((p) => pill(p, folderName(p))).join("")}</div>` : ""}</div>
@@ -164,7 +169,7 @@ const jobCard = (j) => `<a class="card tone-${statusChip(j.status).tone}" href="
 	<div class="row"><span class="chip folder" title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
 	<div class="title">${esc(taskParts(j.task).title)}</div>
 	<div class="meta mono">${esc(jobFolder(j))}</div>
-	<div class="meta">${j.issue ? `#${j.issue} · ` : ""}<span class="num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span> · round ${j.round}</div>
+	<div class="meta">${j.issue ? `#${j.issue} · ` : ""}<span class="num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span> · round ${num(j.round)}</div>
 	<div class="meta mono">${esc(j.id)}</div></a>`;
 
 const STEP_TONE = { done: "good", failed: "bad", running: "active" };
@@ -173,8 +178,8 @@ const STEP_TONE = { done: "good", failed: "bad", running: "active" };
 function stepBlock(j, s, i) {
 	const key = `${j.id}:${i}`;
 	const open = state.openSteps[key] ?? (i === j.steps.length - 1 || s.status !== "done");
-	const head = `<h3>${esc(s.role)} · round ${s.round}</h3> <span class="chip ${STEP_TONE[s.status] ?? ""}">${esc(s.status)}</span>
-		<span class="meta">${esc(s.model)} · <span class="num">$${s.cost.toFixed(3)}</span> · ${esc(time(s.startedAt))}${s.status === "running" ? ` · ${formatElapsed(Date.now() - new Date(s.startedAt))}` : ""}${s.blocked?.length ? ` · <b class="bad-text">${s.blocked.length} blocked</b>` : ""}</span>`;
+	const head = `<h3>${esc(s.role)} · round ${num(s.round)}</h3> <span class="chip ${STEP_TONE[s.status] ?? ""}">${esc(s.status)}</span>
+		<span class="meta">${esc(s.model)} · <span class="num">$${money(s.cost, 3)}</span> · ${esc(time(s.startedAt))}${s.status === "running" ? ` · ${formatElapsed(Date.now() - new Date(s.startedAt))}` : ""}${s.blocked?.length ? ` · <b class="bad-text">${s.blocked.length} blocked</b>` : ""}</span>`;
 	if (!s.output && !s.error) return `<div class="entry ${esc(s.status)}">${head}</div>`;
 	return `<details class="entry ${esc(s.status)}" data-step="${esc(key)}" ${open ? "open" : ""}><summary>${head}</summary>${s.output ? `<div class="doc md" data-scroll="step-${i}">${agentMarkdown(s.output)}</div>` : `<pre data-scroll="step-${i}">${esc(s.error)}</pre>`}</details>`;
 }
@@ -203,7 +208,7 @@ async function jobDetail(id) {
 		${task.body ? `<details class="flag" data-step="${esc(taskKey)}" ${state.openSteps[taskKey] ?? true ? "open" : ""}><summary>Task details</summary><div class="doc md" data-scroll="task">${agentMarkdown(task.body)}</div></details>` : ""}
 		${j.note ? `<p>${esc(j.note)}</p>` : ""}
 		${/^https:\/\//.test(j.prUrl ?? "") ? `<p><a href="${esc(j.prUrl)}" rel="noopener noreferrer">Open the pull request</a></p>` : ""}
-		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
+		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${findingsHtml(j)}
 		${proposalOf(j) ? `<h2>Proposal</h2><div class="doc md">${agentMarkdown(proposalOf(j))}</div>` : ""}
 		<h2>Steps</h2>
@@ -244,7 +249,8 @@ async function logsScreen() {
 }
 
 async function improveScreen() {
-	const [runs, jobs] = await Promise.all([api("/api/improve"), api("/api/jobs?status=done")]);
+	const [runs, all] = await Promise.all([api("/api/improve"), state.allJobs ?? api("/api/jobs")]);
+	const jobs = all.filter(improvable); // the jobs crew accepts, no more and no fewer (#57)
 	return `<div class="columns">
 		<div class="stack">
 			<div><label for="i-job">Learn from a finished job</label>

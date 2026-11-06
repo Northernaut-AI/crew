@@ -9,7 +9,7 @@ import { DEFAULTS } from "../config.ts";
 import { readSettings, saveSettings, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
-import { hostProblem, isWildcard } from "./host.ts";
+import { hostProblem, isLoopback, isWildcard } from "./host.ts";
 import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts";
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 
@@ -98,7 +98,11 @@ async function readBody(req: IncomingMessage, max = 16_384): Promise<string> {
 	return Buffer.concat(chunks).toString("utf8");
 }
 
+/** The Host a browser sends for a panel on this machine. */
+const LOCAL_HOST = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost\.?|\[::1\])(:\d+)?$/i;
+
 /** Starts the control panel. Binds to 127.0.0.1 unless `host` is given on purpose. */
+
 export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const home = o.home;
 	const host = o.host ?? "127.0.0.1";
@@ -168,6 +172,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	});
 
 	async function handle(req: IncomingMessage, res: ServerResponse) {
+		// DNS rebinding: a page from another site resolving its own name to 127.0.0.1 sends its own Host (#36).
+		if (isLoopback(host) && !LOCAL_HOST.test(req.headers.host ?? "")) return sendJson(res, 421, { error: "this panel answers only to localhost" });
 		const url = new URL(req.url ?? "/", "http://panel.local");
 		const path = url.pathname;
 		if (!path.startsWith("/api/")) return serveStatic(req, res, path);

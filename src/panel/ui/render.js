@@ -34,6 +34,21 @@ const LABELS = {
 	proposal: ["Proposal", "muted"],
 };
 
+/**
+ * A path from a job file, ready to paste into any shell, or undefined. Only plain path characters: a quote, `$`, `;` or a
+ * backtick would run in the shell it is pasted into. Spaces get double quotes, which bash, cmd and PowerShell all read.
+ */
+export function pathArg(p) {
+	if (typeof p !== "string" || !p || !/^[\w@%+=:,./\\ -]+$/.test(p)) return undefined;
+	return p.includes(" ") ? `"${p}"` : p;
+}
+
+/** Every job status, in the order a job moves through them (the panel's status filter, #52). A test keeps it equal to JobStatus. */
+export const STATUSES = ["planning", "awaiting_plan_approval", "reproducing", "working", "reviewing", "awaiting_push_approval", "pushing", "needs_human", "over_budget", "failed", "proposal", "ready", "done", "cancelled"];
+
+/** A job improve can learn from: the same rule as isFinished in src/improve/jobs.ts, which the browser cannot import (#57). */
+export const improvable = (job) => (job.status === "done" || job.status === "awaiting_push_approval") && job.verdict === "APPROVE";
+
 /** Text and colour class for a status chip. Colour is never the only signal: the text always says it. */
 export function statusChip(status) {
 	return LABELS[status] ? { text: LABELS[status][0], tone: LABELS[status][1] } : { text: status.replaceAll("_", " "), tone: "active" };
@@ -98,6 +113,12 @@ export function nextHint(job, base) {
 		return { text: `No panel run is working on this job. If a terminal is running it, wait. If not, resume it or reject it.` };
 	}
 	if (job.status === "pushing") return { text: "Pushing." };
+	// The panel has no publish button: a hand-off is pushed from a machine with a GitHub token (#51).
+	if (job.status === "ready") {
+		const text = "The fix is written as a hand-off. On a machine with a GitHub token, crew publish pushes it and opens the draft PR.";
+		const [dir, repo] = [pathArg(job.ci?.handoff), pathArg(job.baseRepo ?? job.repo)];
+		return dir && repo ? { text, command: `crew publish --handoff ${dir} --repo ${repo}` } : { text };
+	}
 	if (job.status === "proposal") return { text: "Tier 2: crew did not push anything. Read the proposal below. A person makes this change by hand, so there is nothing to approve here." };
 	const a = nextAction(job.status);
 	if (a === "approve") return { text: job.status === "needs_human" ? "Approve to send the last review to the worker, or fix it by hand first and approve to review your change. Or reject." : "Read the plan, then approve or reject." };
@@ -179,7 +200,9 @@ export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssue
 	if (ci && runHooks) parts.push("Repo hooks run on crew's commits, outside the permission gate, and a step can edit a hook. Token variables are removed, but your keyring login still works on this machine.");
 	if (skipPermissions) parts.push("Skip permissions: agents run with no permission gate (plain Pi).");
 	const filing = noIssues ? " Crew files no issues by itself: use File issues on the job page." : fileIssues ? ` ${ci ? "After the push" : "When the job stops"}, crew files what its steps found, with your login. This is model text.` : "";
-	if (!parts.length) return { text: `It plans first, then waits for your approval. ${filing.trim()}`, danger: false };
+	// Local jobs need a clean checkout too: untracked files count, and the job is cancelled at once (#83).
+	if (!ci) parts.unshift("The folder must have no uncommitted changes, untracked files included, or the job is cancelled at its start.");
+	if (parts.length === 1 && !ci) return { text: `${parts[0]} It plans first, then waits for your approval. ${filing.trim()}`.trim(), danger: false };
 	return { text: `${parts.join(" ")}${filing}`, danger: true };
 }
 
