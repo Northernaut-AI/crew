@@ -71,8 +71,9 @@ export function scenarioProblems(diff: string, scenarios: Scenario[]): string[] 
 }
 
 /**
- * Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate, so crew never
- * passes a path the gate refuses (#144). `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
+ * Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate (#144), so crew
+ * checks every path the gate refuses, except in a repo with no risk-map.yml where a settings list replaces these defaults (ADR 0013,
+ * `tier2Lowered`). `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
  */
 const DEFAULT_TIER2 = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
 /** The gate's own rules, and product-pack.yml, whose `commands` become the CI allowlist. */
