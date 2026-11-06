@@ -8,21 +8,27 @@ export function need(id: string | undefined): string {
 	return id;
 }
 
-/** `crew approve` options. A missing --base value is an error: falling back to main would open the PR against the wrong branch. */
+/**
+ * `crew approve` options, as `--flag value` or `--flag=value`. A missing --base value is an error, and so is an unknown option
+ * (`--bsae`): either would silently open the PR against the default branch (#151).
+ */
 export function approveArgs(args: string[]): { id: string; base?: string; asks?: string; result?: string } {
 	// One pass, left to right: a flag's value is taken once, so `--result "--base"` is a result, not a flag.
 	const what: Record<string, [string, boolean]> = { "--base": ["a branch name", false], "--asks": ["the hash of the commands you saw (#101)", false], "--result": ["a short text: what you did or found", true] };
 	const seen: Record<string, string> = {};
 	const words: string[] = [];
 	for (let i = 0; i < args.length; i++) {
-		const flag = what[args[i]];
+		const eq = args[i].startsWith("--") ? args[i].indexOf("=") : -1;
+		const name = eq > 0 ? args[i].slice(0, eq) : args[i];
+		const flag = what[name];
 		if (!flag) {
-			if (!args[i].startsWith("--")) words.push(args[i]);
+			if (args[i].startsWith("--")) throw new Error(`unknown option ${name} (crew approve takes ${Object.keys(what).join(", ")})`);
+			words.push(args[i]);
 			continue;
 		}
-		const v = args[++i];
-		if (!v?.trim() || (!flag[1] && v.startsWith("-"))) throw new Error(`${args[i - 1]} needs ${flag[0]}`);
-		seen[args[i - 1]] = v;
+		const v = eq > 0 ? args[i].slice(eq + 1) : args[++i];
+		if (!v?.trim() || (!flag[1] && v.startsWith("-"))) throw new Error(`${name} needs ${flag[0]}`);
+		seen[name] = v;
 	}
 	const id = need(words[0]);
 	const { "--base": base, "--asks": asks, "--result": result } = seen;
