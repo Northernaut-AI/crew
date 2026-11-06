@@ -2,7 +2,7 @@
  * The northernaut-pi permission gate (extensions/permission-gate.ts) as a pure decision, for DurableEngine's
  * `beforeTool` hook. Same order, minus Jev: anything the gate would ask Jev about is blocked, since a crew step
  * has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts). First, for every tool, crew's own state
- * (the panel token, settings, job files, where a one-time grant lives, ADR 0013), as permission-gate.ts does.
+ * (the panel token, settings, job files, where a one-time grant lives, ADR 0014), as permission-gate.ts does.
  */
 
 import type { CommandAsk, NotGrantable } from "../types.ts";
@@ -76,7 +76,7 @@ const HIDDEN = /[^\P{Cc}\n\t\r]|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u;
 
 
 /**
- * The refusal as a Jev ask (#101, ADR 0013), or undefined when the gate refused it for another reason. Only the gate's Jev asks
+ * The refusal as a Jev ask (#101, ADR 0014), or undefined when the gate refused it for another reason. Only the gate's Jev asks
  * count: an allowed command unlocks nothing else (outbound, crew state, dangerous and Tier 2 come first in the gate). The command
  * is kept as the gate compares it (trimmed only), so a multi-line command matches its grant. `why` says it cannot be granted:
  * - "too long": over MAX_ASK_CHARS (`tooLong`: the caller measured the trimmed command before it kept a part); a cut command is not

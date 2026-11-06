@@ -165,7 +165,7 @@ The flow for CI jobs is different. See [CI mode](ci-mode.md#flow). A CI job reac
 
 ## Commands the gate could not check
 
-A crew step has no screen, so nobody can answer the permission gate during a run. When Jev gives no answer, or rates a command 30% or more destructive, the gate refuses the command. Crew then parks the job and asks you (#101, ADR 0013).
+A crew step has no screen, so nobody can answer the permission gate during a run. When Jev gives no answer, or rates a command 30% or more destructive, the gate refuses the command. Crew then parks the job and asks you (#101, ADR 0014).
 
 ```
   worker or reviewer step ends

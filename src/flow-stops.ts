@@ -12,11 +12,11 @@ import { type Actions, type Job, PrBaseMismatch, type Step } from "./types.ts";
  * Tier 2 changes in a crew step, so the worker would spend every round on work that cannot land. With `tier2: proposal` the
  * job ends with the plan as its proposal. Undefined: go on to the worker.
  */
-export function localPlanStop(job: Job, plan: string): { status: Job["status"]; note?: string } | undefined {
-	const tier2 = plannedTier2(plan, tier2Globs(job.baseRepo ?? job.repo));
+export function localPlanStop(job: Job, plan: string, home: string): { status: Job["status"]; note?: string } | undefined {
+	const tier2 = plannedTier2(plan, tier2Globs(job.baseRepo ?? job.repo, home));
 	const list = tier2.slice(0, 5).join(", ");
 	if (tier2.length && job.tier2 === "proposal") return { status: "proposal", note: `plan touches Tier 2 (${list}): no code written (tier2: proposal). The plan is the proposal; a person makes this change` };
-	const note = [tier2.length ? `plan touches Tier 2 (${list}): a crew step cannot change Tier 2 files. Approve only if a person makes those changes, or reject` : undefined, job.reviewNote, listPlanStop(job, plan)].filter(Boolean).join("; ") || undefined;
+	const note = [tier2.length ? `plan touches Tier 2 (${list}): a crew step cannot change Tier 2 files. Approve only if a person makes those changes, or reject` : undefined, job.reviewNote, listPlanStop(job, plan, home)].filter(Boolean).join("; ") || undefined;
 	if (!skipsPlan(job) || note) return { status: "awaiting_plan_approval", ...(note ? { note } : {}) };
 	if (extensionArgs().length) return { status: "awaiting_plan_approval", note: "plan approval is skipped, but this run has no permission gate: a person decides" }; // also on approve or resume (#77)
 	return undefined;
@@ -39,10 +39,10 @@ export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; changed: s
 }
 
 /** `pushNeedsPerson` for the reviewed commit: the changes since the worker started (since the merged base, #131), against the main checkout's risk-map.yml (the worker does not edit that one). */
-export async function unattendedPushStop(actions: Actions, job: Job, headSha: string, rewritten: boolean): Promise<string | undefined> {
+export async function unattendedPushStop(actions: Actions, job: Job, headSha: string, rewritten: boolean, home: string): Promise<string | undefined> {
 	const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
 	const changed = base ? await Promise.resolve().then(() => actions.changedFiles(job.repo, base, headSha)).catch(() => undefined) : undefined;
-	return pushNeedsPerson(job, { rewritten, changed, globs: tier2Globs(job.baseRepo ?? job.repo), gateOff: extensionArgs().length > 0 }) ?? (await listPushStop(actions, job, base, headSha)); // and a list run's table (#96)
+	return pushNeedsPerson(job, { rewritten, changed, globs: tier2Globs(job.baseRepo ?? job.repo, home), gateOff: extensionArgs().length > 0 }) ?? (await listPushStop(actions, job, base, headSha, home)); // and a list run's table (#96)
 }
 
 /** A worker round the gate stopped from changing Tier 2 files: stop now, not after more review rounds on work that cannot land (#99). */

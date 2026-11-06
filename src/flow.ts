@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, workerRoundStop } from "./base-sync.ts";
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
@@ -74,7 +75,7 @@ export class Crew {
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
 	async start(task: string, repo: string, opts: StartOptions = {}): Promise<Job> {
-		const job = newJob(task, repo, withJobModels(this.configFor(repo, repo), opts.models), opts);
+		const job = newJob(task, repo, withJobModels(this.configFor(repo, repo), opts.models), opts, dirname(this.store.dir));
 		this.store.save(job);
 		return withJobLock(this.store.dir, job.id, async () => { // from the first save, before any await (#55): a reject during setup waits
 			if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) { job.pushUrlWas = pushUrlChange(this.store.dir, repo, job.pushUrl); this.store.save(job); } // before any step; CI pushes with its checkout's credentials (#80)
@@ -220,7 +221,7 @@ export class Crew {
 							if (branch !== job.branch) return this.stop(job, "cancelled", `branch setup never finished (on ${branch || "a detached HEAD"}); refusing to plan here`);
 						}
 						await this.step(job, "planner", cfg, plannerPrompt(job));
-						const local = job.ci ? undefined : localPlanStop(job, lastOutput(job, "planner") ?? "");
+						const local = job.ci ? undefined : localPlanStop(job, lastOutput(job, "planner") ?? "", dirname(this.store.dir));
 						if (local) return this.stop(job, local.status, local.note);
 						if (!job.ci) {
 							job.status = "working";
@@ -315,7 +316,7 @@ export class Crew {
 						if (verdict === "APPROVE" && (await syncBase(this.actions, job, "push", () => this.store.save(job)))) break; // the base moved: tested and reviewed again first
 						if (verdict === "APPROVE" && !skipsPush(job)) return this.stop(job, "awaiting_push_approval", withPushUrlNote(job, job.note));
 						if (verdict === "APPROVE") {
-							const guard = await unattendedPushStop(this.actions, job, head.sha, verdict !== parseVerdict(report));
+							const guard = await unattendedPushStop(this.actions, job, head.sha, verdict !== parseVerdict(report), dirname(this.store.dir));
 							if (guard) return this.stop(job, "awaiting_push_approval", guard);
 							job.autoPushed = true;
 							job.status = "pushing";

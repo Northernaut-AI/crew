@@ -70,7 +70,7 @@ Crew reads these once, before any agent runs, so a step cannot change the rules 
 | --- | --- |
 | Test command | See [How crew finds the test command](configuration.md#how-crew-finds-the-test-command) |
 | Cost cap | See [Budget](budget.md#where-the-cap-comes-from) |
-| Tier 2 globs | [`risk-map.yml`](configuration.md#risk-mapyml) |
+| Tier 2 globs | [`risk-map.yml`](configuration.md#risk-mapyml), and the `tier2Paths` in the [settings](configuration.md#tier-2-paths-in-the-settings) of the machine that runs the job |
 | Allowed commands | `product-pack.yml` `commands.*` with no template, plus the test command |
 
 With no test command, the job goes to `needs_human`.

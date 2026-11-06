@@ -8,7 +8,7 @@ import type { Store } from "./store.ts";
 import type { Actions, Job, PendingCommand, Step } from "./types.ts";
 
 /**
- * Park and ask (#101, ADR 0013). A crew step has no UI, so the permission gate refuses what it would ask a person. A command it
+ * Park and ask (#101, ADR 0014). A crew step has no UI, so the permission gate refuses what it would ask a person. A command it
  * refused only for want of a Jev answer parks the job at needs_human when its worker or reviewer step ends, before the next paid
  * step. `crew approve` grants exactly those commands, once, to the same role's next step; `crew reject` denies them. Nothing else
  * the gate refuses is grantable (src/engines/durable-gate.ts grantableAsk). CI jobs never park: they have their own allowed
@@ -25,7 +25,7 @@ export function fenced(lines: string[]): string[] {
 	return [fence, ...lines, fence];
 }
 
-/** What a grant allows beyond the command, said on every screen that grants (the gate's plain-words rule, ADR 0013). */
+/** What a grant allows beyond the command, said on every screen that grants (the gate's plain-words rule, ADR 0014). */
 export const GRANT_RISK = "It also allows the same command followed by more plain words; it runs code in this repo that the worker may have changed, with your login and network.";
 /** For a board or fix job: its task is other people's text, or its branch other people's code. */
 export const OTHERS_RISK = "This job works from other people's text or code (a GitHub issue or someone's PR): that text may have led the worker to this command, and that code is what it runs.";

@@ -208,7 +208,7 @@ async function main(argv: string[]) {
 				return;
 			}
 			const { task, repo, autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, ...opts } = runArgs(rest);
-			const chosen = resolveRunOptions(readSettings(home), { autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests }, process.env.CREW_PI_NO_EXTENSIONS === "1");
+			const chosen = resolveRunOptions(readSettings(home), { autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests }, process.env.CREW_PI_NO_EXTENSIONS === "1", repo);
 			console.log(`Planning in ${repo} ...`);
 			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
 			if (chosen.skipPushApproval) console.log("Push approval is skipped: an approving review opens the PR with no person.");

@@ -41,7 +41,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, riskmap.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -155,7 +155,7 @@ Helpers of the dispatcher.
 
 ## src/flow-asks.ts
 
-Park and ask (#101). See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check) and `docs/adr/0013-park-and-ask.md`.
+Park and ask (#101). See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check) and `docs/adr/0014-park-and-ask.md`.
 
 | Name | Purpose |
 | --- | --- |
@@ -175,7 +175,7 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 
 | Name | Purpose |
 | --- | --- |
-| `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout. Moved here from `src/flow.ts` for its file limit. |
+| `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 
 ## src/base-sync.ts
 
@@ -352,9 +352,12 @@ The base branch (#131), for `src/actions.ts`.
 | `settingsFile` | The file's path. |
 | `checkSettings` | Refuses anything outside the file's shape. |
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
-| `updateSettings` | The settings after a save from the panel, refused if no job could run with them. |
+| `updateSettings` | The settings after a save from the panel, refused if no job could run with them. A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
+| `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
+| `settingsTier2`, `replacesTier2Defaults` | The two Tier 2 lists that apply to a folder, and whether a list replaces the built-in one (no `risk-map.yml`, a non-empty list). |
+| `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
-| `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. |
+| `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate and a repo, it refuses a Tier 2 list that replaces the built-in one. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. |
 
@@ -541,7 +544,9 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `diffLines` | Reads the added and removed lines of a diff. |
 | `TEST_FILE` | The pattern for test files. |
 | `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
-| `tier2Globs`, `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
+| `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, `risk-map.yml`, folder, global or built-in. They need the crew home, to read the settings. |
+| `riskMapGlobs`, `tier2Builtins`, `tier2Lowered` | The globs in a repo's `risk-map.yml`, the built-in lists, and whether the settings replace the built-in list. |
+| `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
 
 ## src/ci-pack.ts
 
@@ -817,11 +822,21 @@ Pure helpers for the rows of model and reasoning.
 | `collectModels`, `modelRows` | Reads and draws the rows. |
 | `scopeValues`, `inheritedModels` | What is set at a scope, and what a blank row gets. |
 
+## src/panel/ui/riskmap.js
+
+Pure helpers and markup for the Risk map section of Settings.
+
+| Name | Purpose |
+| --- | --- |
+| `riskMapSection`, `effectiveList` | The section, and the list of paths that apply with a source on each. |
+| `ownGlobs`, `parseGlobLines` | The paths set at a scope, and the paths typed in the box. |
+| `SOURCE_LABELS` | The words for each source. |
+
 ## src/panel/ui/settings.js
 
 | Name | Purpose |
 | --- | --- |
-| `settingsScreen`, `saveSettingsForm` | The Settings tab, and its Save button. |
+| `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab, its Save button, and the Save button of the Risk map. |
 | `jobDefaults` | What the New job boxes start from. |
 | `JOB_ROLES`, `modelChoicesList`, `readModelRows` | The model rows, shared with New job. |
 

@@ -161,7 +161,7 @@ async function loadGateRules(piRepo: string): Promise<GateRules> {
 	const file = join(piRepo, "extensions", "lib", "gate-rules.ts");
 	if (!existsSync(file)) throw new Error(`gate rules ${file} not found (set CREW_PI_REPO to your northernaut-pi checkout)`);
 	const rules = (await import(pathToFileURL(file).href)) as Partial<GateRules>;
-	// Fails closed: without the crew-state rule a step could read the panel token or write its own job file, grants included (ADR 0013).
+	// Fails closed: without the crew-state rule a step could read the panel token or write its own job file, grants included (ADR 0014).
 	if (typeof rules.touchesCrewState !== "function") throw new Error(`gate rules ${file} have no touchesCrewState: update your northernaut-pi checkout (37cf2a1 or later) before you run the durable engine`);
 	return rules as GateRules;
 }

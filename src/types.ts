@@ -63,7 +63,7 @@ export interface CommandAsk {
 	why?: NotGrantable;
 }
 
-/** A refused command waiting for a person (#101, ADR 0013): which step asked. */
+/** A refused command waiting for a person (#101, ADR 0014): which step asked. */
 export interface PendingCommand extends CommandAsk {
 	role: Role;
 	round: number;
@@ -177,7 +177,7 @@ export interface Job {
 	/** Merges of the base branch crew made in this job: past MAX_SYNC_MERGES, a person decides on each more (#131). */
 	syncMerges?: number;
 	/**
-	 * Park and ask (#101, ADR 0013), never for a CI job. `pendingCommands`: what the job waits on at needs_human. `grants`: what
+	 * Park and ask (#101, ADR 0014), never for a CI job. `pendingCommands`: what the job waits on at needs_human. `grants`: what
 	 * `crew approve` allowed, for the one step that runs again (that role and round); cleared when that step finishes. Only crew's
 	 * approve writes them, from the panel or the CLI, into the job file the gate keeps steps out of. `deniedCommands`: what a
 	 * person refused; later steps are told not to run them, and they never park the job again. `denyReasons`: what the person
