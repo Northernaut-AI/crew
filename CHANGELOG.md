@@ -12,6 +12,7 @@
 - `crew panel --new-token` makes a new panel token before the panel starts, so old links and copies of the token stop working. `crew panel` refuses an unknown option, so a typo cannot keep the old token silently (#36).
 - The Fix checks sheet names the PR's author: the push adds commits to their branch (#90).
 ### Fixed
+- `**/product-pack.yml` is always Tier 2 in crew's own checks, and in the built-in list, as in the permission gate. Before, a plan or push check could pass a `product-pack.yml` change that the gate refuses, and the job looped. `tests/ci.test.ts` now fails when crew's lists differ from the gate's copy in `tests/fixtures/gate-rules.ts`, which matches northernaut-pi main (37cf2a1) (#144).
 - A list run's stop note names where the Tier 2 glob that stopped it comes from: `a Tier 2 path from settings (web/x.ts)`, `from risk-map.yml`, `from crew's always-Tier-2 list` or `from crew's built-in list`. Before, it always said risk-map.yml, also for a glob set in `settings.json` (#148).
 - `crew approve` reads `--base=dev` (with `=`) and refuses an unknown option such as `--bsae`. Before, both were dropped with no message, and the PR went to the default branch (#151).
 - Model text in a PR body or a review reply can no longer hide content in a nested HTML comment (`<!<!-- x -->-- y -->`): `safeMarkdown` removes comments until none is left (#132).

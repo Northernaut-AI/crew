@@ -546,7 +546,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `TEST_FILE` | The pattern for test files. |
 | `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
 | `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, `risk-map.yml`, folder, global or built-in. They need the crew home, to read the settings. |
-| `riskMapGlobs`, `tier2Builtins`, `tier2Lowered` | The globs in a repo's `risk-map.yml`, the built-in lists, and whether the settings replace the built-in list. |
+| `riskMapGlobs`, `tier2Builtins`, `tier2Lowered` | The globs in a repo's `risk-map.yml`, the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144), and whether the settings replace the built-in list. |
 | `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
 
 ## src/ci-pack.ts

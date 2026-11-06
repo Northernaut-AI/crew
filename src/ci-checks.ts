@@ -70,9 +70,13 @@ export function scenarioProblems(diff: string, scenarios: Scenario[]): string[] 
 	return [...(missing.length ? [`no scenario-<n> test for ${missing.join(", ")}`] : []), ...(skips.length ? [`a test is skipped, focused or todo in ${skips.join(", ")}`] : [])];
 }
 
-/** Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate. */
-const DEFAULT_TIER2 = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**"];
-const ALWAYS_TIER2 = ["risk-map.yml", ".pi/**"];
+/**
+ * Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate, so crew never
+ * passes a path the gate refuses (#144). `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
+ */
+const DEFAULT_TIER2 = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
+/** The gate's own rules, and product-pack.yml, whose `commands` become the CI allowlist. */
+const ALWAYS_TIER2 = ["risk-map.yml", ".pi/**", "**/product-pack.yml"];
 
 /** The built-in Tier 2 lists, for the panel to show what applies when nothing else is set. */
 export const tier2Builtins = (): { defaults: string[]; always: string[] } => ({ defaults: [...DEFAULT_TIER2], always: [...ALWAYS_TIER2] });

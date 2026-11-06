@@ -46,7 +46,7 @@ Crew's own checks read one merged list for a folder. They are the plan check, th
 
 | Order | Source | Who sets it |
 | --- | --- | --- |
-| 1 | `risk-map.yml` and `.pi/**` | Always Tier 2 |
+| 1 | `risk-map.yml`, `.pi/**` and `**/product-pack.yml` | Always Tier 2 |
 | 2 | `tier2:` in the repo's `risk-map.yml` | The repo |
 | 3 | `repos.<folder>.tier2Paths` | You, for one folder |
 | 4 | `tier2Paths` | You, for all folders |
@@ -256,9 +256,9 @@ tier2:
   - ".github/**"
 ```
 
-Crew itself reads only `tier2:`. These paths are always Tier 2: `risk-map.yml` and `.pi/**`. You can add more paths in the [settings](#tier-2-paths-in-the-settings).
+Crew itself reads only `tier2:`. These paths are always Tier 2: `risk-map.yml`, `.pi/**` and `**/product-pack.yml`. They are the permission gate's own list, so crew never lets through a path that the gate refuses (#144). You can add more paths in the [settings](#tier-2-paths-in-the-settings).
 
-With no file, and no path set in the settings, crew uses these defaults: `risk-map.yml`, `.env*`, `**/.env*`, `.pi/**`, `.github/**`, `package.json`, `**/package.json`, `migrations/**`, `supabase/migrations/**`, `**/auth/**`, `**/payments/**`, `**/billing/**`.
+With no file, and no path set in the settings, crew uses these defaults: `risk-map.yml`, `.env*`, `**/.env*`, `.pi/**`, `.github/**`, `package.json`, `**/package.json`, `migrations/**`, `supabase/migrations/**`, `**/auth/**`, `**/payments/**`, `**/billing/**`, `**/product-pack.yml`. They are the gate's defaults. A test compares both lists with the gate's copy in `tests/fixtures/gate-rules.ts`.
 
 Glob rules: `*` matches inside one folder, `**` matches across folders, `?` matches one character. Letter case does not matter.
 
