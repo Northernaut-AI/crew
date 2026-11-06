@@ -785,6 +785,7 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 
 | Name | What it does |
 |---|---|
+| `readOpenPr` | The open PR, with the checks every fix job needs: not from a fork, not moved since you looked, not from the default branch, `main` or `master`. Also gives the repo and a `gh` that throws its first line. |
 | `readFixablePr`, `FixablePr` | Reads the PR and gives its branch, head commit and the task. Refuses a PR that is closed, from a fork, moved since the commit you looked at, or with no failing check. Adds the end of the log of up to 3 failed GitHub Actions runs, with secrets hidden. |
 | `startFixJob` | Starts a fix job unless the PR has one, under `withClaim`. |
 | `fixPrTask` | The task text: the failing checks, the log marked as data, and the rule to never skip or weaken a test. |
