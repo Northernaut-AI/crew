@@ -8,7 +8,8 @@ import { type BoardIssue, type GhBoard, startIssue, startListIssue } from "../sr
 import { listArgs, listSummary } from "../src/board-cli.ts";
 import type { Crew } from "../src/flow.ts";
 import { diffChanges } from "../src/git-base.ts";
-import { cancelList, createList, driveList, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, listRuns, listsDir, loadList, MAX_LIST_FIXES, saveList } from "../src/list-run.ts";
+import { cancelList, createList, driveList, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, MAX_LIST_FIXES } from "../src/list-run.ts";
+import { listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
 import { LIST_STOPS, listMergeJobStop, listStopNote, MAX_REMOVED_LINES, planChanges } from "../src/list-stops.ts";
 import type { GhExec } from "../src/pr.ts";
 import { Store } from "../src/store.ts";

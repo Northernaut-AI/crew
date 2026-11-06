@@ -1,6 +1,6 @@
 /** The panel's `list` action (#96): the argv for `crew board --issues` or `crew board --list`, and what must not run twice. */
 import { resolve } from "node:path";
-import { LIST_ID, listRuns } from "../list-run.ts";
+import { LIST_ID, listRuns } from "../list-state.ts";
 import type { RunRecord } from "./data.ts";
 import type { ActionRequest, PanelRunner } from "./runner.ts";
 

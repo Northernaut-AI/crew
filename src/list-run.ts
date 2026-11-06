@@ -12,8 +12,6 @@
  * runs, so a restart picks it up without a second driver. A run's jobs carry `listRun`, so a restart follows them instead of
  * starting new ones, and `withClaim` refuses a second job anyway. The board pass lock is taken only around each start.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { type BoardJobOptions, type GhBoard, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
 import { tier2Globs } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
@@ -23,6 +21,7 @@ import type { Crew } from "./flow.ts";
 import { isRunning } from "./flow-steps.ts";
 import { cancelRequested, clearCancel, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { behindBy, changesRequested, prFiles, readListPr } from "./list-pr.ts";
+import { type ListEntry, type ListRun, listRuns, listsDir, loadList, saveList } from "./list-state.ts";
 import { LIST_PAUSE_STATUSES, listMergeJobStop, listStopNote } from "./list-stops.ts";
 import { type GhExec, mergePr, originRepo } from "./pr.ts";
 import type { Store } from "./store.ts";
@@ -37,39 +36,6 @@ export const LIST_MAX_WAIT_MS = 24 * 3_600_000;
 /** gh or git errors in a row before a run pauses. */
 const LIST_MAX_ERRORS = 3;
 const MAX_ISSUES = 20;
-export const LIST_ID = /^l\d{12}[a-z0-9]{4}$/;
-
-export interface ListEntry {
-	number: number;
-	title: string;
-	/** merged: its PR merged. rejected: its PR closed with no merge. skipped: closed, taken, blocked, or a person chose Skip. */
-	outcome?: "merged" | "rejected" | "skipped";
-	note?: string;
-	pr?: number;
-	prUrl?: string;
-	/** Fix checks and review fix jobs the run started on this PR. */
-	fixes: number;
-	/** Since when the run waits on this entry. */
-	waitingSince?: string;
-	/** The id of the latest change request crew started a review fix for. */
-	reviewSeen?: number;
-	/** A cancelled job of this entry a person resumed past: the run no longer stops on it. */
-	acked?: string;
-}
-
-export interface ListRun {
-	id: string;
-	repo: string;
-	status: "running" | "paused" | "done" | "cancelled";
-	note?: string;
-	/** The current issue; equal to `issues.length` when every issue is resolved. */
-	index: number;
-	issues: ListEntry[];
-	errors?: number;
-	createdAt: string;
-	updatedAt: string;
-}
-
 export interface ListDeps {
 	crew: Pick<Crew, "start" | "resume" | "reject">;
 	store: Store;
@@ -81,40 +47,6 @@ export interface ListDeps {
 	jobOptions: BoardJobOptions;
 	now?: () => number;
 	sleep?: (ms: number) => Promise<void>;
-}
-
-export const listsDir = (home: string) => join(home, "lists");
-const file = (home: string, id: string) => {
-	if (!LIST_ID.test(id)) throw new Error(`No list run ${id}`);
-	return join(listsDir(home), `${id}.json`);
-};
-
-export function loadList(home: string, id: string): ListRun {
-	if (!existsSync(file(home, id))) throw new Error(`No list run ${id}`);
-	return JSON.parse(readFileSync(file(home, id), "utf8")) as ListRun;
-}
-
-export function saveList(home: string, run: ListRun): void {
-	mkdirSync(listsDir(home), { recursive: true });
-	run.updatedAt = new Date().toISOString();
-	const tmp = `${file(home, run.id)}.tmp`;
-	writeFileSync(tmp, JSON.stringify(run, null, 2));
-	renameSync(tmp, file(home, run.id));
-}
-
-/** A folder's runs, newest first, each with the pid of the process that drives it now (`driver`), if any. */
-export function listRuns(home: string, repo?: string): (ListRun & { driver?: number })[] {
-	const dir = listsDir(home);
-	if (!existsSync(dir)) return [];
-	return readdirSync(dir).filter((f) => f.endsWith(".json") && LIST_ID.test(f.slice(0, -5))).flatMap((f) => {
-		try {
-			const run = JSON.parse(readFileSync(join(dir, f), "utf8")) as ListRun;
-			const driver = lockHolder(dir, run.id);
-			return !repo || run.repo === repo ? [{ ...run, ...(driver ? { driver } : {}) }] : [];
-		} catch {
-			return []; // half written: the next read has it
-		}
-	}).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 /**

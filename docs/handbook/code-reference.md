@@ -30,7 +30,8 @@ src/
   ci-pr-body.ts     CI: safe text for a PR
   board.ts          GitHub board
   board-cli.ts      crew board: a pass, one issue, a list run
-  list-run.ts       list runs (#96): the state, the driver, the PR loop
+  list-run.ts       list runs (#96): the driver, the PR loop
+  list-state.ts     list runs: the saved state
   list-pr.ts        list runs: what crew reads about the PR
   list-stops.ts     list runs: the stop table
   issues.ts         issues that steps report
@@ -402,18 +403,26 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 
 | Name | Purpose |
 | --- | --- |
-| `ListRun`, `ListEntry`, `ListDeps` | Types: the run (status, current index, notes), one issue (outcome, PR, fix count, wait start, the last change request handled), what a run needs (a `Crew`, the store, GitHub, gh for PR reads). |
+| `ListDeps` | What a run needs: a `Crew`, the store, GitHub, gh for PR reads. |
 | `LIST_POLL_MS` | How often a run looks at its PR while it waits: 2 minutes. |
 | `MAX_LIST_FIXES` | Fix checks and review fix jobs a run starts on one PR, together: 2. Then it pauses. |
 | `LIST_MAX_WAIT_MS` | How long a run waits on one PR, or for its issue to start: 24 hours. Then it pauses. |
-| `LIST_ID` | The run id pattern. |
-| `listsDir`, `loadList`, `saveList`, `listRuns` | The run files. `listRuns` adds `driver`: the pid of the process that drives a run now. |
 | `createList` | Checks and saves a new run. Refuses with every reason at once: no permission gate, a list that is empty, longer than 20 or repeats an issue, another running list in the folder, an issue that is closed, already has a job, or is blocked by an issue not earlier in the list. |
 | `currentJob` | The run's newest job for an issue: its issue job, or a fix job on its PR. A cancelled job a person resumed past does not count. |
 | `driveList` | Drives a run until it ends or pauses, holding the run's lock. `skip` leaves the current issue. A paused run resumes with fresh caps. |
 | `cancelList` | Rejects the current job, then ends the run; asks the driving process to stop when there is one. |
 | `tick`, `followJob`, `startNext`, `checkPr`, `startFix` | One step of the run: follow the current job (resume one a crashed process left; pause on a stop), start the next issue (skip a closed, taken or blocked one), read the PR (merged, closed, failing checks, changes requested, waiting) and merge it, start a fix job. |
 | `finishCancel`, `nap`, `pause`, `skip`, `waited` | Helpers: end a cancelled run, sleep until the next poll (woken by a cancel), and the three ways a step ends. |
+
+## src/list-state.ts
+
+The saved state of list runs, apart from the driver.
+
+| Name | Purpose |
+| --- | --- |
+| `ListRun`, `ListEntry` | The run (status, current index, notes), and one issue (outcome, PR, fix count, wait start, the last change request handled). |
+| `LIST_ID` | The run id pattern. |
+| `listsDir`, `loadList`, `saveList`, `listRuns` | The run files. `listRuns` adds `driver`: the pid of the process that drives a run now. |
 
 ## src/list-pr.ts
 

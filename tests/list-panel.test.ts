@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { listsDir, saveList } from "../src/list-run.ts";
+import { listsDir, saveList } from "../src/list-state.ts";
 import { listBusyKey, listCommand, resumeLists } from "../src/panel/list-command.ts";
 import { buildCommand, PanelRunner, repoPath } from "../src/panel/runner.ts";
 

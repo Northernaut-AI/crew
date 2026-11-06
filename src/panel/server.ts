@@ -12,7 +12,7 @@ import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
 import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts";
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
-import { listRuns, listsDir } from "../list-run.ts";
+import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
 
 export interface PanelOptions {
