@@ -1546,7 +1546,7 @@ describe("a list run's job (#96)", () => {
 	});
 
 	test("the stop table stops the plan: a path it names", async () => {
-		const m = make({ ...reply(), planner: ["| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Delete the old page | src/old.ts | x | 1 |"] });
+		const m = make({ ...reply(), planner: ["| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Delete the old page | src/old.ts (deleted) | x | 1 |"] });
 		const job = await m.crew.start("t", "/repo", list);
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.match(job.note ?? "", /list run stop: a file deleted.*\(src\/old\.ts\)/);

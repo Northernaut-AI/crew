@@ -493,7 +493,7 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |
 | `listStopNote` | The note for a change: each row that stops and matches, with its files. The tier2 row names where its matching globs come from (`ruleFor`, #148): `risk-map.yml`, settings, crew's always-Tier-2 list or crew's built-in list; a bare glob, whose source crew does not know, reads "risk-map.yml or settings". |
 | `Tier2Glob` | A Tier 2 glob with its source (`Tier2Source`), or a bare glob. |
-| `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. |
+| `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
 | `listPushStop` | The table on the diff before an unattended push. A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
 
@@ -548,6 +548,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, `risk-map.yml`, folder, global or built-in. They need the crew home, to read the settings. |
 | `riskMapGlobs`, `tier2Builtins`, `tier2Lowered` | The globs in a repo's `risk-map.yml`, the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144), and whether the settings replace the built-in list. |
 | `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
+| `planFiles` | The paths in a plan row's Files cell, each with whether the planner marked it `(deleted)` (#139). The marker never hides a path from the Tier 2 check. |
 
 ## src/ci-pack.ts
 

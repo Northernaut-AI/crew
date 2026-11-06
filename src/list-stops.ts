@@ -5,7 +5,7 @@
  * the diff before each push (`listPushStop`, from `unattendedPushStop`) and on the PR's files and local diff before each merge (src/list-run.ts).
  * For a list job the #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to this table.
  */
-import { type Tier2Origin, type Tier2Source, tier2Hits, tier2Sources } from "./ci-checks.ts";
+import { planFiles, type Tier2Origin, type Tier2Source, tier2Hits, tier2Sources } from "./ci-checks.ts";
 import type { Actions, Job } from "./types.ts";
 
 /** One file of a change: what happened to it, the lines it lost, and whether it is a gitlink (a repo inside the repo). */
@@ -100,15 +100,18 @@ export function listStopNote(files: FileChange[], tier2: Tier2Glob[]): string | 
 	return parts.length ? `list run stop: ${parts.join("; ")}: a person decides` : undefined;
 }
 
-/** The paths a plan names in its table (the Files column, as `plannedTier2` reads it). A step that says delete or remove deletes them. */
+/**
+ * The paths a plan names in its table (the Files column, as `plannedTier2` reads it). A path is deleted only when the planner wrote
+ * `(deleted)` after it (#139): words in the Step cell ("delete", "remove", "keep deleteX unchanged") are prose, not what the step does.
+ * The push and merge checks read the real diff.
+ */
 export function planChanges(plan: string): FileChange[] {
 	const out: FileChange[] = [];
 	for (const line of plan.split(/\r?\n/)) {
 		if (!line.trim().startsWith("|")) continue;
 		const cells = line.split("|").slice(1, -1).map((c) => c.trim());
 		if (cells.length < 5 || !/^\d+$/.test(cells[0])) continue;
-		const status = /\b(delete|remove)s?\b/i.test(cells[1]) ? "deleted" : "modified";
-		for (const p of cells[2].split(/[\s,`*]+/).filter((w) => /[./]/.test(w))) out.push({ path: p, status, removed: 0 });
+		for (const { path, deleted } of planFiles(cells[2])) out.push({ path, status: deleted ? "deleted" : "modified", removed: 0 });
 	}
 	return out;
 }

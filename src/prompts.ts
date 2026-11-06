@@ -23,6 +23,7 @@ export function plannerPrompt(job: Job): string {
 		`Repository: ${job.repo}. Read its AGENTS.md, risk-map.yml and product-pack.yml if they exist; otherwise use the global house rules.`,
 		"You are read-only: do not edit files or run commands that change anything.",
 		"End with the planner skill's plan template. Do not ask questions unless the task is truly ambiguous; then list at most 3 and still give your best plan.",
+		"In the plan table's Files cell, write (deleted) right after a path when that step deletes the file, for example `src/old.ts` (deleted). Write it for no other file: crew reads only this marker to know what a step deletes.",
 		ISSUES_NOTE,
 		...(job.ci
 			? [

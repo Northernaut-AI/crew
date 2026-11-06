@@ -11,6 +11,8 @@ import { diffChanges } from "../src/git-base.ts";
 import { cancelList, createList, driveList, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, MAX_LIST_FIXES } from "../src/list-run.ts";
 import { parkNote } from "../src/flow-asks.ts";
 import { listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
+import { plannedTier2 } from "../src/ci-checks.ts";
+import { plannerPrompt } from "../src/prompts.ts";
 import { LIST_STOPS, listMergeJobStop, listStopNote, MAX_REMOVED_LINES, planChanges, PUSH_GUARD_GLOBS } from "../src/list-stops.ts";
 import type { GhExec } from "../src/pr.ts";
 import { Store } from "../src/store.ts";
@@ -611,9 +613,15 @@ describe("list run: the stop table (#96)", () => {
 		}
 	});
 
-	test("a plan's paths: its Files column, deleted when the step says so", () => {
-		const plan = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Add the flag | `src/a.ts`, .env | x | 1 |\n| 2 | Delete the old page | src/old.ts | x | 1 |";
-		assert.deepEqual(planChanges(plan).map((c) => [c.path, c.status]), [["src/a.ts", "modified"], [".env", "modified"], ["src/old.ts", "deleted"]]);
+	test("a plan's paths: its Files column, deleted only with the planner's (deleted) marker (#139)", () => {
+		const plan = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Add the flag | `src/a.ts`, .env | x | 1 |\n| 2 | Delete the old page | `src/old.ts` (deleted), src/b.ts, src/c.ts(deleted) | x | 1 |";
+		assert.deepEqual(planChanges(plan).map((c) => [c.path, c.status]), [["src/a.ts", "modified"], [".env", "modified"], ["src/old.ts", "deleted"], ["src/b.ts", "modified"], ["src/c.ts", "deleted"]]);
+		// Job j202611061406htju's step 4: "delete" in the prose, and a "Keep deleteX unchanged" clause, delete nothing.
+		const real = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 4 | Add a `kind` filter and a count cap to `listPresets`; fix the comment at line 80 so it justifies the missing filter for delete only. Keep `deleteBoxPreset` and `deletePalletPreset` unchanged. | `src/lib/presets/repository.ts` | presets test | 1 |\n| 5 | Remove the unused import | src/lib/x.ts | x | 1 |";
+		assert.deepEqual(planChanges(real).map((c) => [c.path, c.status]), [["src/lib/presets/repository.ts", "modified"], ["src/lib/x.ts", "modified"]]);
+		assert.equal(listStopNote(planChanges(real), []), undefined, "the run is not stopped for a deletion");
+		assert.deepEqual(plannedTier2(plan, ["src/c.ts", "src/old.ts"]), ["src/old.ts", "src/c.ts"], "the marker never hides a Tier 2 path");
+		assert.match(plannerPrompt({ id: "j1", repo: "/r", task: "t", steps: [] } as unknown as Job), /write \(deleted\) right after a path when that step deletes the file/, "the planner is asked for the marker");
 	});
 
 	test("before a merge: the verdict, the cost and the pushed head", () => {
