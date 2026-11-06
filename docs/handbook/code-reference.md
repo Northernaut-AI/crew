@@ -17,6 +17,7 @@ src/
   git-guard.ts      filter-driver pins for crew's own git commands
   stats.ts          crew stats
   actions.ts        git and GitHub
+  run.ts            runs a command with no shell
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
@@ -235,16 +236,23 @@ Crew's own `git status`, `add`, `commit` and `checkout` in a job tree run the fi
 | `pinConfig` | Pins the config of a checkout and of each repo inside it, when a job starts. One file per folder in `<CREW_HOME>/git-pins/`. |
 | `assertConfig` | Throws when the checkout has no pin, when its config or a nested repo's changed since the pin, or when a repo inside it has no pin. |
 
+## src/run.ts
+
+The process runner. `src/actions.ts` exports these too.
+
+| Name | Purpose |
+| --- | --- |
+| `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. |
+| `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
+| `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
+
 ## src/actions.ts
 
 | Name | Purpose |
 | --- | --- |
 | `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. |
-| `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. |
 | `gitIn` | `git` in a folder, for `src/git-guard.ts`. |
-| `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
 | `SAFE_BRANCH` | The branch name pattern. |
-| `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
 | `CREW_COMMITTER` | The identity of CI commits. |
 | `worktreesRoot` | The worktrees folder. |
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |

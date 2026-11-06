@@ -1,45 +1,15 @@
-import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
+import { run, scrubbedEnv } from "./run.ts";
 import { PrBaseMismatch } from "./types.ts";
 import type { Actions, Job } from "./types.ts";
 
-/**
- * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
- * pipes, not the terminal, so nothing can wait for typing.
- */
-export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv): Promise<string> {
-	// A repo's core.fsmonitor is a command; -c also reaches nested repos' git processes (GIT_CONFIG_PARAMETERS).
-	// ignoreSubmodules=dirty: status does not look inside a nested repo (status calls also pass the flag, which beats .gitmodules).
-	if (cmd === "git") args = ["-c", "core.fsmonitor=false", "-c", "diff.ignoreSubmodules=dirty", ...args];
-	if (cmd === "gh") env = noFsmonitorEnv(env ?? process.env); // gh runs git itself
-	return new Promise((resolve, reject) => {
-		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) });
-		let out = "";
-		let err = "";
-		child.stdout?.on("data", (d) => {
-			out += d;
-			if (echo) process.stdout.write(d);
-		});
-		child.stderr?.on("data", (d) => {
-			err += d;
-			if (echo) process.stderr.write(d);
-		});
-		child.on("error", reject);
-		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`${cmd} ${args.join(" ")} -> ${code}: ${err.trim() || out.trim()}`))));
-	});
-}
-
-/** Never passed to code from the target repo (tests, hooks), which an agent may have written. Defence in depth, not a boundary. */
-const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY/i;
-
-export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-	return Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k)));
-}
+/** The process runner lives in src/run.ts; these stay importable from here. */
+export { noFsmonitorEnv, run, scrubbedEnv } from "./run.ts";
 
 /**
  * `--repo` for gh: origin, where crew pushes. Left alone, gh picks from the remotes or `gh-resolved` (in a fork clone: upstream).
@@ -54,12 +24,6 @@ async function originRepo(repo: string): Promise<string> {
 
 /** A branch name safe to pass to git and gh: no option, glob, shell character or `..`. */
 export const SAFE_BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
-
-/** `env` plus core.fsmonitor=false as one more GIT_CONFIG_* entry (kept after any already set), for tools that run git themselves. */
-export function noFsmonitorEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	const n = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? "") ? Number(env.GIT_CONFIG_COUNT) : 0;
-	return { ...env, GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "core.fsmonitor", [`GIT_CONFIG_VALUE_${n}`]: "false" };
-}
 
 /** Author and committer of the commits crew makes for CI agents (the same identity fix-runner sets). */
 export const CREW_COMMITTER = { name: "Northernaut fix team", email: "fix-team@users.noreply.github.com" };
