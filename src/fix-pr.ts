@@ -4,9 +4,9 @@
  */
 import { redact } from "./ci-pr-body.ts";
 import { withClaim } from "./board.ts";
-import { type Check, ciState, type GhExec, originRepo, PR_FIELDS, type PrView } from "./pr.ts";
+import { type Check, ciState, type GhExec, type GitHubRepo, originRepo, PR_FIELDS, type PrView } from "./pr.ts";
 import type { Store } from "./store.ts";
-import type { Job } from "./types.ts";
+import type { Job, ReviewComment } from "./types.ts";
 
 const LOG_CHARS = 6000;
 const MAX_RUNS = 3;
@@ -20,6 +20,10 @@ export interface FixablePr {
 	/** The PR's head commit: the job starts there, not at whatever is pushed later. */
 	sha: string;
 	task: string;
+	/** A review fix (#132): the review threads it answers. */
+	comments?: ReviewComment[];
+	/** A review fix: for the person at the plan approval. */
+	note?: string;
 }
 
 /** The task text. CI logs are written by whatever the build prints, so the worker is told they are data. */
@@ -38,9 +42,13 @@ export function fixPrTask(pr: Pick<PrView, "number" | "title" | "url" | "headRef
 	].join("\n");
 }
 
-/** Throws when the PR is not one crew can fix: not open, from a fork, from the default branch, or with no failing check. */
-export async function readFixablePr(repo: string, n: number, exec: GhExec, cwd: string, lookedAt?: string): Promise<FixablePr> {
-	const { slug } = await originRepo(repo, exec);
+/**
+ * The open PR `n`, with the checks every fix job needs (ADR 0011): not from a fork, not moved since the person looked, and never
+ * from the default branch, main or master. `gh` runs from `cwd` and throws its first output line.
+ */
+export async function readOpenPr(repo: string, n: number, exec: GhExec, cwd: string, lookedAt?: string): Promise<{ origin: GitHubRepo; pr: PrView; gh: (args: string[]) => Promise<string> }> {
+	const origin = await originRepo(repo, exec);
+	const { slug } = origin;
 	const gh = async (args: string[]) => {
 		const r = await exec("gh", args, { cwd, timeout: 60_000 });
 		if (r.code !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${r.out.trim().split(/\r?\n/)[0]}`);
@@ -53,6 +61,12 @@ export async function readFixablePr(repo: string, n: number, exec: GhExec, cwd: 
 	// A fix job pushes to the PR's head branch. Never the default branch (a main -> release PR), whatever branch protection says.
 	const defaultBranch = (await gh(["repo", "view", slug, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"])).trim();
 	if ([defaultBranch, "main", "master"].includes(pr.headRefName)) throw new Error(`PR #${n} is from ${pr.headRefName}: crew never pushes to the default branch, main or master`);
+	return { origin, pr, gh };
+}
+
+/** Throws when the PR is not one crew can fix: not open, from a fork, from the default branch, or with no failing check. */
+export async function readFixablePr(repo: string, n: number, exec: GhExec, cwd: string, lookedAt?: string): Promise<FixablePr> {
+	const { origin: { slug }, pr, gh } = await readOpenPr(repo, n, exec, cwd, lookedAt);
 	const failed = ciState(pr.statusCheckRollup ?? []).checks.filter((c) => c.state === "failed");
 	if (!failed.length) throw new Error(`PR #${n} has no failing check`);
 	const runs = [...new Set(failed.map((c) => RUN_ID.exec(c.url ?? "")?.[1]).filter((id): id is string => !!id))].slice(0, MAX_RUNS);

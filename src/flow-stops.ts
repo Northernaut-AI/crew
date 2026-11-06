@@ -2,6 +2,7 @@ import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { plannedTier2, tier2Globs } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
+import { replyPreview } from "./fix-review.ts";
 import { skipsPlan } from "./flow-steps.ts";
 import { type Actions, type Job, PrBaseMismatch, type Step } from "./types.ts";
 
@@ -14,7 +15,7 @@ export function localPlanStop(job: Job, plan: string): { status: Job["status"]; 
 	const tier2 = plannedTier2(plan, tier2Globs(job.baseRepo ?? job.repo));
 	const list = tier2.slice(0, 5).join(", ");
 	if (tier2.length && job.tier2 === "proposal") return { status: "proposal", note: `plan touches Tier 2 (${list}): no code written (tier2: proposal). The plan is the proposal; a person makes this change` };
-	const note = tier2.length ? `plan touches Tier 2 (${list}): a crew step cannot change Tier 2 files. Approve only if a person makes those changes, or reject` : undefined;
+	const note = [tier2.length ? `plan touches Tier 2 (${list}): a crew step cannot change Tier 2 files. Approve only if a person makes those changes, or reject` : undefined, job.reviewNote].filter(Boolean).join("; ") || undefined;
 	if (!skipsPlan(job) || note) return { status: "awaiting_plan_approval", ...(note ? { note } : {}) };
 	if (extensionArgs().length) return { status: "awaiting_plan_approval", note: "plan approval is skipped, but this run has no permission gate: a person decides" }; // also on approve or resume (#77)
 	return undefined;
@@ -84,7 +85,13 @@ export function pinPushUrl(jobsDir: string, repo: string, url: string): void {
 /** The push approval note says when origin's push URL changed since crew last pushed from this folder: a person's push pins it (#80). */
 export function withPushUrlNote(job: Job, note?: string): string | undefined {
 	const url = job.pushUrlWas ? `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): check it before you approve` : undefined;
-	return [note, url].filter(Boolean).join("; ") || undefined;
+	return [note, url, replyPreview(job)].filter(Boolean).join("; ") || undefined;
+}
+
+/** A done job's note: a review fix names the threads GitHub refused its reply on (#132). */
+export function doneNote(job: Job): string | undefined {
+	const skipped = job.reviewComments?.filter((c) => c.skipped) ?? [];
+	return skipped.length ? `pushed; crew could not reply on review thread${skipped.length === 1 ? "" : "s"} ${skipped.map((c) => `${c.id} (${c.skipped})`).join(", ")}` : undefined;
 }
 
 /** A fix job's PR while it is open: by its number when the job saved one, since a fork's PR can have the same branch name. */

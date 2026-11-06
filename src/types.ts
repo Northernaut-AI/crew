@@ -43,6 +43,16 @@ export interface Step {
 	tier2Blocked?: string[];
 }
 
+/** A review thread a review fix answers: `id` is its first comment's, `thread` its GraphQL id when crew could read it. */
+export interface ReviewComment {
+	id: number;
+	thread?: string;
+	/** Crew posted its reply, so a resume does not post it twice. */
+	replied?: true;
+	/** GitHub refused the reply (`HTTP 404`: a deleted comment; 403 or 422: a locked PR). The done note names it. */
+	skipped?: string;
+}
+
 export interface Job {
 	id: string;
 	task: string;
@@ -76,6 +86,10 @@ export interface Job {
 	plain?: boolean;
 	/** The number of the PR a fix job fixes: its push checks that this PR is still open. */
 	fixPr?: number;
+	/** A review fix (`crew fix-pr --reviews`, #132): the review threads it answers. Crew replies on each after the push. */
+	reviewComments?: ReviewComment[];
+	/** A review fix: what the person should know at the plan approval (threads crew could not check). */
+	reviewNote?: string;
 	/** GitHub issue this job works on (crew board). The PR closes it. */
 	issue?: number;
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
@@ -282,6 +296,14 @@ export interface Actions {
 	findPr(repo: string, branch: string, base?: string): Promise<string | undefined>;
 	/** The URL of PR `n` when it is open, from this repo (not a fork) and from `branch`. */
 	openPr?(repo: string, n: number, branch: string): Promise<string | undefined>;
+	/** A reply on review thread `commentId` of PR `n` (#132). */
+	replyToReview?(repo: string, pr: number, commentId: number, body: string): Promise<void>;
+	/** The bodies of the replies in review thread `commentId` of PR `n` (#132). */
+	threadReplies?(repo: string, pr: number, commentId: number): Promise<string[]>;
+	/** Whether `branch` on origin still contains commit `sha` (#132: a reply names the pushed commit). */
+	branchHas?(repo: string, branch: string, sha: string): Promise<boolean>;
+	/** Resolves a review thread by its GraphQL id (#132; off by default). */
+	resolveReviewThread?(repo: string, thread: string): Promise<void>;
 	/** For a host test run: the tree's changes, and undoing only those that came after (#76). */
 	statusEntries?(repo: string): Promise<string[]>;
 	discardNew?(repo: string, before: string[], since?: number): Promise<void>;

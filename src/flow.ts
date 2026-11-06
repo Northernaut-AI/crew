@@ -1,14 +1,14 @@
 import { abortSyncMerge, afterSyncStop, beforeWorker, mergeRoundMessage, startSync, syncBase, unfinishedMerge, workerRoundStop } from "./base-sync.ts";
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { localPlanStop, pushUrlChange, tier2BlockNote, withPushUrlNote } from "./flow-stops.ts";
+import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, withPushUrlNote } from "./flow-stops.ts";
 import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, requestStop, withJobLock } from "./job-lock.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
-import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
+import type { Actions, CiState, Engine, Job, ReviewComment, Role, Step, TestRunner } from "./types.ts";
 
 /** How many worker rounds in a row may go to a failing test before a person decides. */
 const MAX_TEST_FIXES = 2;
@@ -70,7 +70,7 @@ export class Crew {
 	 * `fixBranch` (with `worktree`): start from that branch on origin and push back to it, to fix an open PR.
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
-	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
+	async start(task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } } = {}): Promise<Job> {
 		const cfg = withJobModels(this.configFor(repo, repo), opts.models);
 		const id = newJobId();
 		const now = new Date().toISOString();
@@ -80,7 +80,7 @@ export class Crew {
 			steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
 			...(opts.issue !== undefined ? { issue: opts.issue } : {}),
 			...(opts.assignedByCrew ? { assignedByCrew: true } : {}),
-			...(opts.fixBranch ? { pushTo: opts.fixBranch, ...(opts.fixPr ? { fixPr: opts.fixPr } : {}) } : {}),
+			...(opts.fixBranch ? { pushTo: opts.fixBranch, ...(opts.fixPr ? { fixPr: opts.fixPr } : {}), ...(opts.reviewComments ? { reviewComments: opts.reviewComments, ...(opts.reviewNote ? { reviewNote: opts.reviewNote } : {}) } : {}) } : {}),
 			...(opts.noIssues ? { noIssues: true } : {}),
 			// Opt-in only: the worker can edit what the test command runs, and crew runs it on the host, outside the gate (#76).
 			...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
@@ -342,7 +342,7 @@ export class Crew {
 						if (await syncBase(this.actions, job, "push", () => this.store.save(job))) break; // also an approved or unattended push: never onto an old base
 						if (job.ci?.handoff) return (await handOff(this.actions, job, job.ci, job.ci.handoff), this.stop(job, "ready"));
 						const held = await pushOnce(this.actions, job, () => this.store.save(job), this.store.dir);
-						return held ? this.stop(job, "awaiting_push_approval", withPushUrlNote(job, held)) : this.stop(job, "done");
+						return held ? this.stop(job, "awaiting_push_approval", withPushUrlNote(job, held)) : this.stop(job, "done", doneNote(job));
 					}
 					default:
 						return job;

@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
 import { assertGitVersion, fetchOrigin, mergeHead } from "./git-base.ts";
+import { reviewGh } from "./review-gh.ts";
 import { noHooks, run, type RunError, scrubbedEnv } from "./run.ts";
 import { PrBaseMismatch } from "./types.ts";
 import type { Actions, Job } from "./types.ts";
@@ -353,6 +354,12 @@ export class GitActions implements Actions {
 		const pr = JSON.parse(await run("gh", ["pr", "view", String(n), "--json", "state,url,headRefName,isCrossRepository"], repo)) as { state: string; url: string; headRefName: string; isCrossRepository: boolean };
 		return pr.state === "OPEN" && !pr.isCrossRepository && pr.headRefName === branch ? pr.url : undefined;
 	}
+
+	/** Review threads (#132): src/review-gh.ts. */
+	readonly replyToReview = reviewGh.replyToReview;
+	readonly threadReplies = reviewGh.threadReplies;
+	readonly resolveReviewThread = reviewGh.resolveReviewThread;
+	readonly branchHas = reviewGh.branchHas;
 
 	async createPr(repo: string, branch: string, title: string, body: string, base?: string, draft = false): Promise<string> {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into ${base}`);

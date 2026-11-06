@@ -600,6 +600,20 @@ describe("panel board cards", () => {
 		for (const field of ["i.title", "p.title", "p.author", "p.head", "p.base", "c.name"]) assert.ok(!code.includes(`\${${field}}`), `${field} is not escaped`);
 		assert.match(code, /httpsUrl\(u\) \?/);
 	});
+	test("Fix review shows only when changes are asked, never on a fork or while a fix job runs, and starts fix-pr with reviews (#132)", () => {
+		const code = ui("board.js");
+		const fixButtons = runInNewContext(`(${/function fixButtons\(p\) \{[^]*?\n\}/.exec(code)?.[0]})`) as (p: object) => string;
+		const pr = (o: object) => ({ number: 7, fork: false, fixing: false, ci: { state: "passing" }, review: "", ...o });
+		assert.equal(fixButtons(pr({})), "");
+		assert.equal(fixButtons(pr({ review: "APPROVED" })), "");
+		assert.match(fixButtons(pr({ review: "CHANGES_REQUESTED" })), /^<button class="btn small" data-fix-review="7">Fix review<\/button>$/);
+		assert.match(fixButtons(pr({ review: "CHANGES_REQUESTED", ci: { state: "failing" } })), /Fix checks<\/button><button[^>]*>Fix review/);
+		assert.equal(fixButtons(pr({ review: "CHANGES_REQUESTED", fork: true })), "");
+		assert.match(fixButtons(pr({ review: "CHANGES_REQUESTED", fixing: true })), /^<span class="chip active">Fixing<\/span>$/);
+		assert.match(code, /data-do-fix-review="[^"]*" data-sha="\$\{esc\(p\.sha\)\}"/);
+		assert.match(code, /function fixReviewSheet[^]*This PR is by <b>\$\{esc\(p\.author\)\}<\/b>/, "the sheet names the PR's author (#90)");
+		assert.match(ui("app.js"), /action: "fix-pr".*sha: d\.sha, \.\.\.\(d\.doFixReview && \{ reviews: true \}\)/);
+	});
 	test("Accept is off while a PR has blockers, and a merge names the commit the human saw", () => {
 		const code = ui("board.js");
 		assert.match(code, /data-accept="[^"]*" \$\{p\.blockers\.length \? "disabled" : ""\}/);

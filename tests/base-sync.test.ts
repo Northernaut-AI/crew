@@ -234,6 +234,7 @@ describe("base sync git actions (#131)", () => {
 		const job = { ci: undefined, pushTo: undefined } as Partial<Job> as Job;
 		assert.equal(syncs(job), true);
 		assert.equal(syncs({ ...job, pushTo: "feature/x" }), false);
+		assert.equal(syncs({ ...job, pushTo: "feature/x", fixPr: 7, reviewComments: [{ id: 10 }] }), false, "a review fix is a PR fix job (#132)");
 		assert.equal(syncs({ ...job, ci: { tier2Globs: [], tests: {} } }), false);
 	});
 });

@@ -5,6 +5,7 @@ import { extensionArgs, type StepError } from "./engine.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { openFixPr, pinPushUrl } from "./flow-stops.ts";
+import { replyToReviews } from "./fix-review.ts";
 import { runWatched } from "./job-lock.ts";
 import { sandboxRoot } from "./sandbox.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
@@ -301,7 +302,8 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void, job
 		if (e instanceof PrBaseMismatch) return e.message;
 		throw e;
 	}
-	if ((await actions.remoteSha(job.repo, remote, job.pushUrl)) !== reviewed) {
+	// A fix job that already pushed this commit goes straight on (#132): the PR's author may have pushed on top since.
+	if (!(job.pushTo && job.pushedSha === reviewed) && (await actions.remoteSha(job.repo, remote, job.pushUrl)) !== reviewed) {
 		// A PR fix pushes only into its open PR: never a branch recreated after its PR was merged or closed (#90).
 		if (job.pushTo && !(fixPr = await openFixPr(actions, job))) throw new Error(`the PR from ${remote} is no longer open (merged or closed): crew does not push to it. Reject this job.`);
 		// From the main checkout: worktrees share its commits.
@@ -316,7 +318,7 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void, job
 	if (job.pushTo) {
 		// Never a second PR from someone else's branch.
 		if (!job.prUrl && (job.prUrl = fixPr ?? (await openFixPr(actions, job)))) save();
-		return undefined;
+		return void (await replyToReviews(actions, job, save)); // a review fix answers its threads, only once pushed (#132)
 	}
 	if (!job.prUrl) {
 		// No person approved this push: a draft, so a merge queue or auto-merge cannot take it before someone looks.

@@ -130,6 +130,23 @@ class FakeActions implements Actions {
 		if (this.pr && this.prInto && this.prInto !== (base ?? "main")) throw new PrBaseMismatch(`the open PR ${this.pr} for ${branch} goes into ${this.prInto}, not ${base ?? "main"}`, this.pr);
 		return this.pr;
 	}
+	/** Replies posted on review threads, with the pushes made before each (#132). */
+	replies: { args: unknown[]; pushes: number }[] = [];
+	/** GitHub's answer to the next replies, in order: an error message, or undefined to post. */
+	replyErrors: (string | undefined)[] = [];
+	async replyToReview(...args: unknown[]) {
+		const error = this.replyErrors.shift();
+		if (error) throw new Error(error);
+		this.replies.push({ args, pushes: this.pushes });
+	}
+	async threadReplies() {
+		return [];
+	}
+	/** False once the PR's branch lost crew's commit (a force push). */
+	branchKeeps = true;
+	async branchHas() {
+		return this.branchKeeps;
+	}
 	openPrCalls: number[] = [];
 	async openPr(_repo: string, n: number) {
 		this.openPrCalls.push(n);
@@ -784,6 +801,77 @@ describe("crew flow", () => {
 		assert.deepEqual(actions.pushedBranches, ["feature/x"]);
 		assert.equal(job.prUrl, "https://github.com/o/r/pull/9", "the PR it fixes");
 		assert.equal(actions.prsCreated, 0, "never a second PR from someone's branch (#90)");
+	});
+
+	test("a review fix keeps its threads, asks for both approvals, and replies on each only after the push (#132)", async () => {
+		const { crew, actions, engine } = make({ planner: ["P"], worker: ["done\ncomment 10: renamed it, token ghp_abcdefghijklmnopqrstuvwxyz0123\ncomment 20: kept, it is used by @bob"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("Fix the review comments on PR #9", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }, { id: 20 }] });
+		assert.deepEqual([job.status, job.pushTo, job.fixPr], ["awaiting_plan_approval", "feature/x", 9]);
+		assert.deepEqual(job.reviewComments, [{ id: 10 }, { id: 20 }]);
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.match(job.note ?? "", /after the push, crew replies on 2 review threads: 10: "renamed it, token \*\*\* \(crew, pushed [^"]+\)"; 20: /);
+		assert.match(engine.calls.find((c) => c.role === "worker")?.prompt ?? "", /The PR review this job answers[^]*Fix the review comments on PR #9/);
+		assert.deepEqual(actions.replies, [], "nothing on GitHub before a person approves the push");
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.deepEqual(actions.pushedBranches, ["feature/x"]);
+		assert.equal(actions.prsCreated, 0);
+		assert.deepEqual(actions.replies.map((r) => [r.args[1], r.args[2], r.pushes]), [[9, 10, 1], [9, 20, 1]], "one per thread, after the push");
+		const [ten, twenty] = actions.replies.map((r) => String(r.args[3]));
+		assert.match(ten, /^renamed it, token \*\*\* \(crew, pushed /);
+		assert.match(twenty, /@\u200bbob/);
+		assert.deepEqual(job.reviewComments, [{ id: 10, replied: true }, { id: 20, replied: true }]);
+		assert.equal(job.note, undefined);
+	});
+
+	test("a review fix's plan stop carries what the person must know; the worker gets the task with only a review body (#132)", async () => {
+		const { crew, engine } = make({ planner: ["P"], worker: ["w"] });
+		let job = await crew.start("Fix the review comments on PR #9", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [], reviewNote: "crew could not read which review threads are resolved" });
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.equal(job.note, "crew could not read which review threads are resolved");
+		job = await crew.approve(job.id);
+		assert.match(engine.calls.find((c) => c.role === "worker")?.prompt ?? "", /The PR review this job answers/);
+	});
+
+	test("a review fix whose reply failed after the push resumes with the replies, not a second push, even if the author pushed since (#132)", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["comment 10: done"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }, { id: 20 }] });
+		job = await crew.approve(job.id);
+		actions.replyErrors = [undefined, "gh api -> 1: HTTP 502"];
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "failed");
+		assert.equal(actions.pushes, 1);
+		actions.originBranches["feature/x"] = "author-push";
+		job = await crew.resume(job.id);
+		assert.equal(job.status, "done", job.note);
+		assert.equal(actions.pushes, 1, "crew never pushes its older commit over the author's");
+		assert.deepEqual(actions.replies.map((r) => r.args[2]), [10, 20]);
+	});
+
+	test("a resume whose PR branch lost crew's commit (a force push) claims no commit: the replies are skipped and named (#132)", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["comment 10: done"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }] });
+		job = await crew.approve(job.id);
+		actions.replyErrors = ["gh api -> 1: gh: Server Error (HTTP 502)"];
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "failed");
+		actions.branchKeeps = false;
+		job = await crew.resume(job.id);
+		assert.equal(job.status, "done");
+		assert.match(job.note ?? "", /could not reply on review thread 10 \(the branch no longer has \w+\)/);
+		assert.deepEqual(actions.replies, []);
+	});
+
+	test("a reply GitHub refuses (deleted comment, locked PR) does not block the job: it is named in the done note (#132)", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }, { id: 20 }] });
+		job = await crew.approve(job.id);
+		actions.replyErrors = ["gh api -> 1: gh: Validation Failed (HTTP 422)"];
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.equal(job.note, "pushed; crew could not reply on review thread 10 (HTTP 422)");
+		assert.deepEqual(actions.replies.map((r) => r.args[2]), [20]);
 	});
 
 	test("a PR fix starts at the commit the person looked at (#90)", async () => {
