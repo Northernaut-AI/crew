@@ -114,7 +114,7 @@ describe("panel UI helpers", () => {
 			assert.deepEqual(actionsFor(fixed), ["reject", "delete"]);
 			assert.doesNotMatch(nextHint(fixed).text, /resume/i);
 		}
-		assert.match(nextHint({ id: ID, status: "proposal" }).text, /did not push/);
+		assert.match(nextHint({ id: ID, status: "proposal" }).text, /crew wrote no code\. Read the proposal below\. Only a board job's proposal can be posted on its issue: copy this one by hand/);
 		assert.deepEqual(actionsFor({ id: ID, status: "proposal" }), ["delete"]);
 	});
 
@@ -663,6 +663,25 @@ test("a board job that ended as a proposal can be rejected, which frees its issu
 	assert.ok(!actionsFor({ ...proposal, issue: undefined }).includes("reject"), "a local proposal is just deleted");
 });
 
+test("a board proposal has Accept proposal, which posts it under your name; the hint says what comes next (#137)", () => {
+	const proposal = { id: "j1", status: "proposal", issue: 7, steps: [] };
+	assert.deepEqual(actionsFor(proposal), ["approve", "reject"]);
+	assert.equal(actionLabel("approve", proposal), "Accept proposal");
+	const c = confirmCopy("approve", proposal);
+	assert.match(c.title, /Post this proposal on the issue\?/);
+	assert.match(c.body, /comment on issue #7, under your name \(your gh login\)/);
+	assert.match(c.body, /Auto-pick does not start this issue again; Start job on the Board does/);
+	assert.match(nextHint(proposal).text, /Accept proposal posts it as a comment on issue #7 under your name and ends the job; then a person makes the change\. Reject drops it\. Either way, Auto-pick does not start this issue again/);
+	for (const none of [{ ...proposal, issue: undefined }, { ...proposal, issue: undefined, ci: { issue: "o/r#7" } }]) assert.ok(!actionsFor(none).includes("approve"), "no issue to post on");
+	assert.equal(actionLabel("approve", { id: "j1", status: "needs_human" }), "Approve");
+	const accepted = { id: "j1", status: "done", issue: 7, proposalUrl: "https://github.com/o/r/issues/7#issuecomment-1", steps: [] };
+	assert.ok(actionsFor(accepted).includes("delete"), "an accepted proposal gave its issue back");
+	assert.match(ui("screens.js"), /action === "approve" && job\.status === "proposal" \? `data-post="1"`/, "the Accept sheet sends --post");
+	assert.match(ui("app.js"), /\.\.\.\(d\.post && \{ post: true \}\)/);
+	const cols = boardColumns([{ ...accepted, repo: "/r", branch: "crew/1" }], [{ number: 7, title: "t", assignees: [], labels: [], blockers: [] }], []);
+	assert.equal(cols.todo[0].job, undefined, "its issue card offers Start job by hand");
+});
+
 test("the status filter offers every status JobStatus has (#52)", () => {
 	const types = readFileSync(new URL("../src/types.ts", import.meta.url), "utf8");
 	const union = (/export type JobStatus =([\s\S]+?);\r?\n/.exec(types)?.[1] ?? "").replace(/\/\*\*[\s\S]*?\*\//g, "");
@@ -731,7 +750,9 @@ describe("panel list runs (#96)", () => {
 		assert.match(ui("board.js"), /\$\{listStrip\(b\.lists, b\.jobs\)\}/);
 		assert.match(code, /action: "list", profile: "crew", repo: state\.boardData\?\.repo, issues/);
 		assert.match(code, /action: "list", profile: "crew", listRun: d\.listRun, listDo: d\.listDo/);
-		for (const what of ["resume", "skip", "cancel"]) assert.match(code, new RegExp(`data-list-do="${what}"`));
+		for (const what of ["resume", "skip", "cancel", "dismiss"]) assert.match(code, new RegExp(`data-list-do="${what}"`));
+		assert.match(code, /: `<div class="bcard-do"><button class="btn small" data-list-do="dismiss"/, "an ended run has Dismiss (#138)");
+		assert.match(code, /ended && !ended\.dismissed \? \[ended\]/, "a dismissed run leaves the Board");
 		assert.match(code, /no person has read/, "the sheet says crew merges unread code");
 		assert.match(code, /issues, seen: seenFor\(issues\)/, "the start sends when you saw each issue");
 		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/list\.js"/);

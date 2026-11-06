@@ -1,4 +1,8 @@
+import type { CiState, Handoff } from "./ci-types.ts";
 import type { FileChange } from "./list-stops.ts";
+
+/** CI data, in src/ci-types.ts for the file limit. */
+export type { CiState, Handoff, Scenario } from "./ci-types.ts";
 
 export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach";
 
@@ -106,6 +110,12 @@ export interface Job {
 	pushTo?: string;
 	/** `proposal`: a plan that touches Tier 2 ends the job as a proposal, with no code written (settings `tier2`, #100). */
 	tier2?: "proposal";
+	/** The job ended as `proposal` (#137). Kept after an accept or a reject, so a board pass does not pick its issue again. */
+	proposed?: true;
+	/** A person accepted the proposal: the URL of the comment crew posted on the issue. The job is `done` and gives its issue back. */
+	proposalUrl?: string;
+	/** `host/owner/name` of the repo the board issue came from (its URL), which in a fork clone is upstream, not origin (#137). */
+	issueRepo?: string;
 	/** Local jobs: commands the permission gate allows without Jev, as in CI: the repo's pack commands and test command (#69). */
 	allowedCommands?: string[];
 	/** Started with no permission gate (crew-plain): kept on the job, so its profile outlives its pruned run records (#45). */
@@ -211,59 +221,6 @@ export interface Finding {
 	error?: string;
 }
 
-/** One row of the plan's scenarios table: `| S<n> | Scenario | Steps in the app | Data | Expected |`. */
-export interface Scenario {
-	n: number;
-	name: string;
-	steps: string;
-	data: string;
-	expected: string;
-}
-
-/** What a CI job decided from the target repo at the start, and what crew itself measured. */
-export interface CiState {
-	/** owner/repo#N the task came from. */
-	issue?: string;
-	/** Test command and Tier 2 globs, read once before any agent step. */
-	testCommand?: string;
-	tier2Globs: string[];
-	/** The product's own commands (product-pack.yml + test command), read once; the gate allows them headless. */
-	allowedCommands?: string[];
-	/** Commit the job branched from, and the reproducer's last commit. */
-	baseSha?: string;
-	reproSha?: string;
-	/** Exit codes of the test command crew ran: before must fail, after must pass. */
-	tests: { before?: { exitCode: number }; after?: { exitCode: number } };
-	/** Files the reviewed change touched (base..reviewed commit), for the PR body. */
-	changed?: string[];
-	/** The plan's test scenarios (model text): each needs a `scenario-<n>` test, and a person repeats them in staging. */
-	scenarios?: Scenario[];
-	proposal?: string;
-	/** `--handoff <dir>`: write the fix there instead of pushing (the job has no GitHub token). */
-	handoff?: string;
-	/** `--confirm-pr`: every check runs, then the job waits for a human before it pushes and opens the PR. */
-	confirmPr?: boolean;
-	/** `--run-hooks`: crew's commits run the repo's hooks, without crew's tokens in their environment. */
-	runHooks?: boolean;
-	/** `--file-issues`: pushing files what the steps reported. Off by default: model text that can come from an outside report, sent with the operator's token. */
-	fileIssues?: boolean;
-}
-
-/** `<dir>/handoff.json`, beside `<dir>/fix.bundle` (base..branch); `crew publish` pushes headSha to branch and opens the draft PR. */
-export interface Handoff {
-	jobId: string;
-	branch: string;
-	/** Branch the job started from: the PR base. */
-	base: string;
-	baseSha: string;
-	headSha: string;
-	title: string;
-	/** The full draft-PR body. */
-	body: string;
-	/** owner/repo#N */
-	closes?: string;
-}
-
 /** Runs the target repo's test command; crew's own pass/fail signal, never the model's. */
 export type TestRunner = (repo: string, command: string) => Promise<{ exitCode: number; output?: string }>;
 
@@ -320,6 +277,8 @@ export interface Actions {
 	prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string>;
 	/** Removes the assignment crew made on the job's issue. */
 	releaseIssue?(job: Job): Promise<void>;
+	/** A comment on issue `n` with the person's gh login, unless theirs already ends with `mark`; its URL either way (#137). `slug`: the issue's repo; none: gh's default repo, as GhBoard. */
+	commentIssueOnce?(repo: string, n: number, body: string, mark: string, slug?: string): Promise<string>;
 	/** Removes a job's worktree (only after its branch is pushed). */
 	removeWorktree(repo: string, dir: string): Promise<void>;
 	/** Checked-out branch and its head commit. */

@@ -31,7 +31,7 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `skipPushApproval` | `false` | New local jobs push and open a PR on an approving review with no person. See [Run without approval](#run-without-approval). |
 | `autoApprove` | none | Both skips at once. An old settings file has it. The panel replaces it with the two skips when you save. |
 | `fileIssues` | `true` | New local and board jobs file what their steps reported when they stop, once a worker step ran. Not when you reject the job; a board or fix job files only after its push. CI jobs ignore it: they need `--file-issues`. |
-| `tier2` | `ask` | What a job does when its plan touches Tier 2. A crew step can never change Tier 2 files: the permission gate refuses them, and there is no one to ask. `ask`: stop at plan approval and say so, even with `skipPlanApproval`. `proposal`: end the job as `proposal`, with the plan and no code. `skip`: as `ask`, and board passes (Auto-pick) do not pick `risk:tier2` issues. A worker round that the gate stops from changing a Tier 2 file stops at once, whatever the mode. The panel can change it: each value only makes jobs stop earlier. |
+| `tier2` | `ask` | What a job does when its plan touches Tier 2. A crew step can never change Tier 2 files: the permission gate refuses them, and there is no one to ask. `ask`: stop at plan approval and say so, even with `skipPlanApproval`. `proposal`: end the job as `proposal`, with the plan and no code. On a board job, `crew approve` (**Accept proposal**) posts it on the issue under your gh login and ends the job, and Auto-pick does not pick the issue again, accepted or rejected (#137). `skip`: as `ask`, and board passes (Auto-pick) do not pick `risk:tier2` issues. A worker round that the gate stops from changing a Tier 2 file stops at once, whatever the mode. The panel can change it: each value only makes jobs stop earlier. |
 | `runTests` | `false` | New local jobs run the repo's test command, outside the permission gate, before the first worker step and on each new commit. Without a sandbox it runs on this machine: the worker can change what that command runs (`package.json` scripts, test files), so this runs agent-written code with your login. A job with a `sandbox` runs it in its container instead (`docker exec`, `CI=1`). Board and fix jobs never do. Set it by hand in the file: the panel cannot change it. `crew run --no-run-tests` turns it off for one job. |
 | `models` | none | The model of each role, for all folders. |
 | `repos.<folder>.models` | none | The model of each role, for one folder. The key is the absolute path of the main checkout. |
@@ -46,7 +46,7 @@ Crew's own checks read one merged list for a folder. They are the plan check, th
 
 | Order | Source | Who sets it |
 | --- | --- | --- |
-| 1 | `risk-map.yml` and `.pi/**` | Always Tier 2 |
+| 1 | `risk-map.yml`, `.pi/**` and `**/product-pack.yml` | Always Tier 2 |
 | 2 | `tier2:` in the repo's `risk-map.yml` | The repo |
 | 3 | `repos.<folder>.tier2Paths` | You, for one folder |
 | 4 | `tier2Paths` | You, for all folders |
@@ -256,9 +256,9 @@ tier2:
   - ".github/**"
 ```
 
-Crew itself reads only `tier2:`. These paths are always Tier 2: `risk-map.yml` and `.pi/**`. You can add more paths in the [settings](#tier-2-paths-in-the-settings).
+Crew itself reads only `tier2:`. These paths are always Tier 2: `risk-map.yml`, `.pi/**` and `**/product-pack.yml`. They are the permission gate's own list (#144). So crew's checks catch every path that the gate refuses when the repo has a `risk-map.yml`, or when no Tier 2 list is set in the settings. The exception: in a repo with no `risk-map.yml`, a list in the settings replaces the built-in list (see the warning above), and the gate still refuses the built-in paths that crew then lets through. You can add more paths in the [settings](#tier-2-paths-in-the-settings).
 
-With no file, and no path set in the settings, crew uses these defaults: `risk-map.yml`, `.env*`, `**/.env*`, `.pi/**`, `.github/**`, `package.json`, `**/package.json`, `migrations/**`, `supabase/migrations/**`, `**/auth/**`, `**/payments/**`, `**/billing/**`.
+With no file, and no path set in the settings, crew uses these defaults: `risk-map.yml`, `.env*`, `**/.env*`, `.pi/**`, `.github/**`, `package.json`, `**/package.json`, `migrations/**`, `supabase/migrations/**`, `**/auth/**`, `**/payments/**`, `**/billing/**`, `**/product-pack.yml`. They are the gate's defaults. A test compares both lists with the gate's copy in `tests/fixtures/gate-rules.ts`.
 
 Glob rules: `*` matches inside one folder, `**` matches across folders, `?` matches one character. Letter case does not matter.
 

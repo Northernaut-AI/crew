@@ -94,6 +94,11 @@ export async function withJobLock<T>(dir: string, id: string, work: () => Promis
 }
 
 export const cancelRequested = (dir: string, id: string): boolean => existsSync(cancelFile(dir, id));
+/**
+ * Asks this process's own run of a job to stop, as a reject from another process does (#138). `requestStop` leaves a job that this
+ * process holds alone, so a list run's driver uses this for the job it is still starting when a cancel comes, then waits for it.
+ */
+export const askToStop = (dir: string, id: string): void => writeFileSync(cancelFile(dir, id), new Date().toISOString());
 export const clearCancel = (dir: string, id: string): void => rmSync(cancelFile(dir, id), { force: true });
 
 /**

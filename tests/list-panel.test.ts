@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { listsDir, saveList } from "../src/list-state.ts";
-import { listBusyKey, listCommand, resumeLists } from "../src/panel/list-command.ts";
+import { listBusyKey, listCommand, listRunEnded, resumeLists } from "../src/panel/list-command.ts";
 import { buildCommand, PanelRunner, repoPath } from "../src/panel/runner.ts";
 
 describe("panel: list runs (#96)", () => {
 	test("the panel's list action", () => {
 		assert.deepEqual(buildCommand({ action: "list", profile: "crew", repo: "/repo", issues: [3, 1] }).args, ["board", "--repo", "/repo", "--issues", "3,1"]);
 		assert.deepEqual(buildCommand({ action: "list", profile: "crew", listRun: "l202611060000abcd", listDo: "cancel" }).args, ["board", "--list", "l202611060000abcd", "--cancel"]);
+		assert.deepEqual(buildCommand({ action: "list", profile: "crew", listRun: "l202611060000abcd", listDo: "dismiss" }).args, ["board", "--list", "l202611060000abcd", "--dismiss"]);
+		assert.throws(() => buildCommand({ action: "list", profile: "crew", listRun: "l202611060000abcd", listDo: "--x" as never }), /resume, skip, cancel or dismiss/);
 		for (const bad of [{ issues: [] }, { issues: [1, 1] }, { issues: [0] }, { issues: "1" }, { listRun: "x" }, { listRun: "l202611060000abcd", repo: "/repo" }, { listDo: "skip", repo: "/repo", issues: [1] }]) {
 			assert.throws(() => listCommand({ action: "list", profile: "crew", repo: "/repo", ...bad } as never, repoPath), Error, JSON.stringify(bad));
 		}
@@ -38,6 +40,35 @@ describe("panel: list runs (#96)", () => {
 		assert.equal(listBusyKey({ repo: "/repo" }), "list:/repo");
 		assert.equal(listBusyKey({ listRun: "l202611060000abcd", listDo: "skip" }), "list:l202611060000abcd");
 		assert.equal(listBusyKey({ listRun: "l202611060000abcd", listDo: "cancel" }), undefined);
+	});
+
+	test("busy: a live driver of a run that ended blocks nothing; a dead cancel record is closed (#138)", async () => {
+		const home = mkdtempSync(join(tmpdir(), "crew-list-busy-"));
+		const cli = join(home, "fake-cli.js");
+		writeFileSync(cli, "process.exit(0)");
+		const runner = new PanelRunner(home, { cli });
+		mkdirSync(join(home, "jobs"), { recursive: true });
+		const repo = process.platform === "win32" ? "C:\\work\\app" : "/work/app";
+		const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+		const started = at(0);
+		const rec = (id: string, o: object) => writeFileSync(join(runner.dir, `${id}.json`), JSON.stringify({ id, action: "list", profile: "crew", startedAt: started, ...o }));
+		rec("rdriver000000", { repo, pid: process.pid }); // `board --issues 8,9`: still alive
+		rec("rcancel000000", { listRun: "l202611061403rq5m", listDo: "cancel", pid: 2 ** 22 + 12345 }); // its process is gone
+		const run = (status: "running" | "cancelled", createdAt = at(2000)) => saveList(home, { id: "l202611061403rq5m", repo, status, index: 0, issues: [], createdAt, updatedAt: createdAt });
+		run("running");
+		assert.throws(() => runner.start({ action: "list", profile: "crew", repo, issues: [8, 9] }), /busy: another action is running for list:/);
+		assert.ok(JSON.parse(readFileSync(join(runner.dir, "rcancel000000.json"), "utf8")).endedAt, "the dead cancel record is closed, though it has no busy key");
+		const driver = JSON.parse(readFileSync(join(runner.dir, "rdriver000000.json"), "utf8"));
+		run("running", at(-60_000));
+		assert.equal(listRunEnded(home, driver), false, "a run created before the record started is not its run: the record may still be creating one");
+		run("cancelled");
+		assert.equal(listRunEnded(home, driver), true);
+		const now = at(5000);
+		saveList(home, { id: "l202611061410zzzz", repo, status: "running", index: 0, issues: [], createdAt: now, updatedAt: now }); // a later run of the folder
+		assert.equal(listRunEnded(home, driver), true, "the record's run is the first created after it started, not the newest");
+		assert.equal(listRunEnded(home, { action: "list", listRun: "l202611061403rq5m", startedAt: started }), true);
+		assert.equal(listRunEnded(home, { action: "board", repo, startedAt: started }), false);
+		runner.start({ action: "list", profile: "crew", repo, issues: [8, 9] }); // the cancelled run's driver no longer blocks Start list
 	});
 
 });

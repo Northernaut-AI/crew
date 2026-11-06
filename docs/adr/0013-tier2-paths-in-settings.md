@@ -10,7 +10,7 @@ Tier 2 paths come from the repo's `risk-map.yml`, or from crew's built-in list w
 Crew's own checks (plan, push, list run, CI) and the permission gate read Tier 2 from two places. Crew reads it in `src/ci-checks.ts`. The gate, in northernaut-pi, reads the repo's `risk-map.yml` and nothing else. The settings file lives outside every checkout (ADR 0008), so it is the one place where a person's rule is safe from a worker.
 
 ## Decision
-`settings.json` gets `tier2Paths` for all folders and `repos.<folder>.tier2Paths` for one folder. Every crew check reads one merged list, `tier2Globs(repo, home)`. Each glob appears once, with its source. The order is: `risk-map.yml` and `.pi/**` (always), the repo's `risk-map.yml`, the folder's setting, the global setting. The built-in list applies only when there is no repo file and both settings lists are empty. The panel's Settings tab has a Risk map section that shows the list with the source of each glob.
+`settings.json` gets `tier2Paths` for all folders and `repos.<folder>.tier2Paths` for one folder. Every crew check reads one merged list, `tier2Globs(repo, home)`. Each glob appears once, with its source. The order is: `risk-map.yml`, `.pi/**` and `**/product-pack.yml` (always, as in the gate; `**/product-pack.yml` added by #144), the repo's `risk-map.yml`, the folder's setting, the global setting. The built-in list applies only when there is no repo file and both settings lists are empty. The panel's Settings tab has a Risk map section that shows the list with the source of each glob.
 
 A glob that could never match (absolute, negated, with a `..` segment, empty, with a control character, over 200 characters) is refused, as is a list over 100 globs.
 
@@ -25,5 +25,5 @@ A glob that could never match (absolute, negated, with a `..` segment, empty, wi
 - **A list can lower a guard.** With no `risk-map.yml`, a non-empty list replaces the built-in list, so a path that was left out stops nothing. The panel warns when you save. `crew run` with no permission gate (`CREW_PI_NO_EXTENSIONS=1`) refuses to start when it would use such a list, as it refuses the skipped approvals. The check runs when the job starts: a settings change during a job is not checked again.
 - **A panel token reaches `POST /api/settings`**, so a step that gets the token could change the list. ADR 0008 already accepts this for the skips, and the gate blocks reads of `<CREW_HOME>/panel/`.
 - **A broken `settings.json` stops the job** with an error that names the file. Crew does not fall back to the built-in list.
-- **`tests/fixtures/gate-rules.ts` holds its own copy of the built-in list.** It can drift from `src/ci-checks.ts`. A person watches that when either one changes.
+- **`tests/fixtures/gate-rules.ts` holds its own copy of the built-in list.** Since #144, `tests/ci.test.ts` fails when crew's built-in and always lists differ from that copy. The copy itself is a snapshot of northernaut-pi: a person updates it when the gate's lists change.
 - Related: ADR 0008 (settings and skips), ADR 0010 (Tier 2 without a person), ADR 0012 (list runs, which read this list before each plan, push and merge).

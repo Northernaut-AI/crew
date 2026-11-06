@@ -149,7 +149,7 @@ Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. 
 ## crew approve
 
 ```
-crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"]
+crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post]
 ```
 
 | Job status | What approve does |
@@ -158,10 +158,13 @@ crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"]
 | `awaiting_push_approval` | Pushes and opens the PR. A CI job opens a draft PR. |
 | `needs_human` | Adds one round and reviews your fix again. It never pushes directly. After a base-branch conflict, a worker round resolves it, unless you merged it yourself (then the review). With a merge still unresolved in the tree, it commits nothing and the job waits. |
 | `needs_human`, parked | The note lists the commands the gate could not check. Approve adds one round and runs the same role again (worker or reviewer), with exactly these commands allowed for that one step. It first commits what you changed by hand. When none of them can be granted, approve runs no extra step: it goes on as from any `needs_human`, and a review keeps its verdict while the head is still the commit it reviewed. A commit you made during the park, or a `--result`, gets a new review. `crew status <job>` prints every pending command in full and the `asks` hash. See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check). |
+| `proposal`, a board job | Accept proposal (#137). Without `--post`, it prints the comment it would post and the command that posts it, changes nothing, and exits 0. With `--post`, it posts the proposal (the plan) as a comment on the job's issue, in the repo the issue came from (upstream in a fork clone), under your gh login, then marks the job `done` and removes the assignment crew made. Model text: crew hides tokens, emails and home folders, breaks mentions and closing keywords, and drops HTML comments and link definitions, as in an issue it files; a hidden mark ends the comment, so a second approve after a crash does not post twice. The job then gives its issue back: Auto-pick does not start the issue again, but `crew board --issue <n>` (Start job) does. No other flag applies. |
+| `proposal`, a CI or local job | Error: only a board job's proposal can be posted on its issue. Copy it by hand (`crew log <job> planner`; CI: `ci.proposal` in the job file). |
 | any other | Error: `nothing to approve`. |
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
+| `--post` | off | A board job's proposal only: post the comment that approve without it showed (#137). On any other job it is an error. |
 | `--asks <hash>` | none | The hash of the refused commands you saw, or `none` (the panel sends it for every `needs_human` job). Crew refuses when the job waits on other commands now, or on some when you saw none: look again. Without it, approve grants what the job waits on. |
 | `--result "text"` | none | From `needs_human` only: what you did or found (at most 1000 characters). The next worker or reviewer reads it, as data. For a parked job whose commands cannot be granted: run them yourself, then say what happened. |
 | `--base <branch>` | `main`, or the branch saved on the job | The branch that the PR goes into. Only for `awaiting_push_approval`. A local job also syncs with it from then on: at the push, crew merges `origin/<branch>` into the job branch if it is not there yet, and the merged code is tested and reviewed again first. See [When the base branch moves](how-it-works.md#when-the-base-branch-moves). |
@@ -315,7 +318,7 @@ With `--reviews`, the task holds the PR's open review comments, each quoted as d
 crew board [--repo <path>] [--max <n>] [--dry-run]
 crew board [--repo <path>] --issue <n>
 crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...]
-crew board --list <run> [--skip | --cancel] [--seen <n>=<time>]
+crew board --list <run> [--skip | --cancel | --dismiss] [--seen <n>=<time>]
 ```
 
 Does one pass over the open GitHub issues, starts one issue, or runs a list.
@@ -330,7 +333,8 @@ Does one pass over the open GitHub issues, starts one issue, or runs a list.
 | `--list <run>` | | Resumes a list run that paused, or whose process stopped. A paused run gets fresh caps. |
 | `--skip` | | With `--list`: leaves the current issue as it is, and goes on with the next. |
 | `--seen <n>=<time>,...` | | With `--issues` or `--list`: when you last looked at each issue, as GitHub's `updatedAt` (UTC, for example `12=2026-11-06T10:00:00Z`). Crew refuses an issue that GitHub changed after that, at the start, and at a resume that takes an edited issue's new text. The panel always sends it; without it, crew takes the text as it is now. |
-| `--cancel` | | With `--list`: rejects the current job and ends the run. An open PR stays open, and the issues not started stay as they were. |
+| `--cancel` | | With `--list`: rejects the current job and ends the run. An open PR stays open, and the issues not started stay as they were. A cancel that comes while the run is still creating its job stops that job first: the run is `cancelled` only when its job is stopped, and the process that drives it ends with it (#138). |
+| `--dismiss` | | With `--list`: takes a run that ended (`done` or `cancelled`) off the Board. Crew writes `dismissed` in the run file; the file stays. A run that is running or paused is refused: cancel it first (#138). |
 
 Full guide: [GitHub board](board.md).
 
@@ -379,7 +383,7 @@ Full guide: [Control panel](panel.md).
 | `--pi <path>` | `improve` |
 | `--max <n>` | `board` |
 | `--dry-run` | `board` |
-| `--issues <n,n,...>`, `--list <run>`, `--skip`, `--cancel`, `--seen <n>=<time>,...` | `board` |
+| `--issues <n,n,...>`, `--list <run>`, `--skip`, `--cancel`, `--dismiss`, `--seen <n>=<time>,...` | `board` |
 | `--port <n>` | `panel` |
 | `--host <ip>` | `panel` |
 | `--insecure-http` | `panel` |

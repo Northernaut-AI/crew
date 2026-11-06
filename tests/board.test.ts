@@ -5,9 +5,11 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, insideRoot } from "../src/actions.ts";
-import { type BoardIssue, type BoardJobOptions, boardLockFile, GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
+import { type BoardIssue, type BoardJobOptions, boardLockFile, GhBoard, holdsSlot, issueRepoOf, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
-import { Store } from "../src/store.ts";
+import { markProposed } from "../src/flow-proposal.ts";
+import { leaveToPeople, leftToPeople } from "../src/proposals-left.ts";
+import { holdsIssue, Store } from "../src/store.ts";
 import type { Actions, Job } from "../src/types.ts";
 
 const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({
@@ -247,6 +249,81 @@ describe("start one issue", () => {
 		const proposal = { ...job(3, "proposal") };
 		assert.equal(holdsSlot(proposal), false);
 		assert.deepEqual(readyIssues([issue(3)], [proposal]), [], "and no second job for it");
+		rmSync(s.home, { recursive: true, force: true });
+	});
+
+	test("a board pass does not pick again an issue whose newest job ended as a proposal, accepted or rejected; a person can start it by hand (#137)", async () => {
+		const at = (j: Job, createdAt: string, o: Partial<Job> = {}) => ({ ...j, createdAt, ...o });
+		const rejected = at(job(3, "cancelled"), "2026-11-06T01", { proposed: true });
+		const accepted = at(job(4, "done"), "2026-11-06T01", { proposed: true, proposalUrl: "https://github.com/o/r/issues/4#issuecomment-1" });
+		const plainCancel = at(job(5, "cancelled"), "2026-11-06T01");
+		const issues = [issue(3), issue(4), issue(5), issue(6)];
+		assert.deepEqual(readyIssues(issues, [rejected, accepted, plainCancel]).map((i) => i.number), [5, 6], "a rejected proposal no longer loops: reject, re-pick, re-plan");
+		const byHand = at(job(3, "cancelled"), "2026-11-06T02");
+		assert.deepEqual(readyIssues(issues, [byHand, rejected, accepted]).map((i) => i.number), [3, 5, 6], "the newest job decides: one a person started since, and rejected, frees it again");
+		assert.equal(holdsIssue(accepted), false, "an accepted proposal gave its issue back: it can be deleted");
+		assert.equal(holdsIssue(at(job(4, "proposal"), "x")), true, "one not decided yet holds it");
+		const s = setup([issue(3), issue(4)]);
+		s.store.save({ ...rejected, baseRepo: "/repo" });
+		s.store.save({ ...accepted, baseRepo: "/repo" });
+		for (const n of [3, 4]) {
+			const run = startIssue(s.crew, s.store, s.github, "/repo", n);
+			await settle();
+			s.gates.at(-1)!();
+			assert.equal((await run).job.issue, n, "Start job by hand still works");
+		}
+		rmSync(s.home, { recursive: true, force: true });
+	});
+
+	test("the proposal record outlives a deleted job; a start by hand clears it (#137)", async () => {
+		const s = setup([issue(3), issue(4), issue(5)]);
+		leaveToPeople(s.home, "/repo", 3); // its job was deleted since
+		const dry = await runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 4, true);
+		assert.deepEqual(dry.picks.map((i) => i.number), [4, 5], "a deleted job's issue is still left to people");
+		assert.equal(dry.waiting, 0, "and it is not counted as waiting");
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 3);
+		await settle();
+		s.gates.at(-1)!();
+		await run;
+		assert.deepEqual([...leftToPeople(s.home, "/repo")], [], "starting it by hand clears the record: the new job decides now");
+		rmSync(s.home, { recursive: true, force: true });
+	});
+
+	test("a proposal record crew cannot read stops the pass with the file's name; one it cannot write is said in the job's note (#137)", () => {
+		const home = mkdtempSync(join(tmpdir(), "crew-left-"));
+		writeFileSync(join(home, "proposals.json"), "[1]");
+		assert.throws(() => leftToPeople(home, "/repo"), /proposals\.json is not a JSON object: fix it, or delete it/);
+		const j = { ...job(3, "planning"), status: "planning" as const };
+		assert.match(markProposed(j, "proposal", home) ?? "", /could not record that issue #3 is left to people .*: a board pass may plan it again/);
+		assert.equal(j.proposed, true);
+		assert.equal(markProposed({ ...job(3, "working") }, "cancelled", home), undefined, "not a proposal: nothing to record");
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	test("a broken proposal record never blocks a start by hand: it warns; the board pass stops naming the file (#137)", async () => {
+		const s = setup([issue(1)]);
+		writeFileSync(join(s.home, "proposals.json"), "{ nope");
+		await assert.rejects(runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, true), /proposals\.json is not a JSON object/);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1);
+		await settle();
+		s.gates.at(-1)!();
+		const { job: started, warnings } = await run;
+		assert.equal(started.issue, 1);
+		assert.match(warnings.join("\n"), /#1: started, but its proposal record was not cleared \(.*proposals\.json is not a JSON object/);
+		rmSync(s.home, { recursive: true, force: true });
+	});
+
+	test("a board job saves the repo its issue came from, from the issue's URL: upstream in a fork clone (#137)", async () => {
+		const s = setup([issue(1, { url: "https://github.com/upstream/r/issues/1" }), issue(2, { url: "https://example.com/x" })]);
+		for (const n of [1, 2]) {
+			const run = startIssue(s.crew, s.store, s.github, "/repo", n);
+			await settle();
+			s.gates.at(-1)!();
+			await run;
+		}
+		assert.deepEqual(s.starts.map((x) => (x.opts as { issueRepo?: string }).issueRepo), ["github.com/upstream/r", undefined], "a URL crew cannot read saves none: gh's default repo, as the board");
+		assert.equal(issueRepoOf("https://github.com/o/r/issues/7", 8), undefined, "the URL must name this issue");
+		assert.equal(issueRepoOf("https://github.com/-R/r/issues/7", 7), undefined);
 		rmSync(s.home, { recursive: true, force: true });
 	});
 

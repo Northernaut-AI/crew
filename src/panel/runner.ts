@@ -9,7 +9,7 @@ import { FULL_SHA } from "../pr.ts";
 import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
 import { asksArgs, MAX_RESULT_CHARS } from "../flow-asks.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
-import { listBusyKey, listCommand, listRecord } from "./list-command.ts";
+import { listBusyKey, listCommand, listRecord, listRunEnded } from "./list-command.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
@@ -18,7 +18,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "issues", "listRun", "listDo", "seen", "asks", "result"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "issues", "listRun", "listDo", "seen", "asks", "result", "post"];
 
 export interface ActionRequest {
 	action: string;
@@ -65,7 +65,7 @@ export interface ActionRequest {
 	/** run: this job's budget. resume: a higher cost cap for an over-budget job. */
 	costCap?: number;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
-	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel"; seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string;
+	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel"; seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string; /** approve of a board proposal (#137): post the comment the sheet showed. */ post?: boolean;
 }
 
 export interface Command {
@@ -147,7 +147,7 @@ export function buildCommand(r: ActionRequest): Command {
 	if (r.reviews !== undefined && r.action !== "fix-pr") throw new Error("reviews is only allowed for fix-pr");
 	if (r.base !== undefined && r.action !== "approve" && r.action !== "run") throw new Error("base is only allowed for approve and run");
 	if (r.asks !== undefined && r.action !== "approve" && r.action !== "reject") throw new Error("asks is only allowed for approve and reject");
-	if (r.result !== undefined && r.action !== "approve") throw new Error("result is only allowed for approve");
+	for (const k of ["result", "post"] as const) if (r[k] !== undefined && r.action !== "approve") throw new Error(`${k} is only allowed for approve`);
 	if (r.issueNumber !== undefined) {
 		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
 		if (typeof r.issueNumber !== "number" || !Number.isInteger(r.issueNumber) || r.issueNumber < 1) throw new Error("issueNumber must be a whole number above 0");
@@ -198,7 +198,7 @@ export function buildCommand(r: ActionRequest): Command {
 			return cmd(["issues", id, "--file"], id);
 		}
 		case "approve":
-			return cmd(["approve", jobId(r.jobId), ...(r.base === undefined ? [] : ["--base", baseBranch(r.base)]), ...asksArgs(r.asks), ...(r.result === undefined ? [] : ["--result", text(r.result, "result", MAX_RESULT_CHARS)])], jobId(r.jobId));
+			return cmd(["approve", jobId(r.jobId), ...(r.base === undefined ? [] : ["--base", baseBranch(r.base)]), ...asksArgs(r.asks), ...(r.result === undefined ? [] : ["--result", text(r.result, "result", MAX_RESULT_CHARS)]), ...(flag(r.post, "post") ? ["--post"] : [])], jobId(r.jobId));
 		case "resume": {
 			const id = jobId(r.jobId);
 			return cmd(["resume", id, ...costCapArgs(r.costCap)], id);
@@ -272,13 +272,13 @@ export class PanelRunner {
 		}
 	}
 
-	/** Is something still running for this key (a job id, or "board")? A record whose process died is closed here. */
+	/** Is something still running for this key (a job id, or "board")? Every record whose process died is closed here, a cancel's too (#138). */
 	private busy(key: string): boolean {
 		let found = false;
 		for (const f of this.records()) {
-			if (f.endedAt || busyKey(f) !== key) continue;
-			if (alive(f.pid, f.startedAt)) found = true;
-			else this.closeDead(f);
+			if (f.endedAt) continue;
+			if (!alive(f.pid, f.startedAt)) this.closeDead(f);
+			else if (busyKey(f) === key && !listRunEnded(this.home, f)) found = true;
 		}
 		return found;
 	}

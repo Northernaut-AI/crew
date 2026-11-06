@@ -162,7 +162,8 @@ The job page shows the task, what happened and what to do (for a failed or needs
 | Running, with a live panel run | none |
 | Running, no live panel run, has steps ("Stuck?") | Reject, Resume |
 | Running, no live panel run, no steps ("Stuck?") | Reject |
-| `done`, `cancelled`, `proposal`, `ready` | none |
+| `proposal`, a board job | Accept proposal (the sheet says it posts the proposal on the issue under your name), Reject |
+| `done`, `cancelled`, `proposal` with no issue, `ready` | none |
 
 Any state that is not running also shows **File issues (N)** when reported issues are not filed yet.
 
@@ -215,7 +216,7 @@ A job that stopped before its first step (a dirty checkout, for example) offers 
 
 ### Proposal jobs
 
-The page shows the proposal and says that there is nothing to approve. A person makes the change.
+The page shows the proposal and says what to do next. A board job (one with an issue) has **Accept proposal**: its sheet says that crew posts the proposal as a comment on the issue under your name (your gh login), with tokens and emails hidden and mentions broken, and it runs `crew approve <job> --post`; then the job is done. **Reject** drops it. Either way, Auto-pick does not start that issue again; **Start job** on its card does (#137). A job with no issue has nothing to post it on: copy the proposal by hand. A person makes the change.
 
 ### New job
 
@@ -295,7 +296,7 @@ The sheet asks for the merge method, from those the repo allows, and warns you a
 
 A folder with no GitHub origin shows a message. So does `gh` when it is not logged in. To read a page, crew reads only the folder's origin URL, and runs `gh` from another folder, because a repo's own config can run commands.
 
-**Run a list** opens a sheet with the open issues that have no job. Tick them in the order crew should solve them; the sheet numbers them. **Start the list** starts a list run (#96): crew solves the first issue, merges its PR when every condition holds, then starts the next, with no other input from you. The sheet says that crew merges code that no person has read, and when it stops. Each list run has a card above the columns: its status, each issue (merged, rejected, skipped, current or left), the current job and PR, and the note. A paused run has **Resume** and **Skip**; a running run whose process is gone has **Resume** too (the panel also resumes it when it starts); **Cancel** rejects the current job and ends the run. See [List runs](board.md#list-runs).
+**Run a list** opens a sheet with the open issues that have no job. Tick them in the order crew should solve them; the sheet numbers them. **Start the list** starts a list run (#96): crew solves the first issue, merges its PR when every condition holds, then starts the next, with no other input from you. The sheet says that crew merges code that no person has read, and when it stops. Each list run has a card above the columns: its status, each issue (merged, rejected, skipped, current or left), the current job and PR, and the note. A paused run has **Resume** and **Skip**; a running run whose process is gone has **Resume** too (the panel also resumes it when it starts); **Cancel** rejects the current job and ends the run. The newest run that ended (done or cancelled) keeps its card until you tap **Dismiss** (#138). See [List runs](board.md#list-runs).
 
 **Auto-pick** opens a sheet with the older way to start: choose the number of jobs at once (1 to 4), then tap **Dry run** or **Start**. It also shows whether a pass runs in this folder, the last board output and the worktrees. See [GitHub board](board.md).
 

@@ -119,6 +119,7 @@ The PR body says `Closes #<issue>`.
 | --- | --- |
 | You closed a PR without merging | Run `crew reject <job>`, so the issue can be picked again. |
 | You want to stop a board job | Run `crew reject <job>`. This frees the issue and the slot. |
+| A board job ended as a proposal (`tier2: proposal`) | Read the proposal. `crew approve <job>` (**Accept proposal**) posts it as a comment on the issue under your gh login and ends the job; `crew reject <job>` drops it. `crew approve <job>` first shows the comment; add `--post` to post it. Either way a pass does not pick the issue again, so it does not plan the same Tier 2 change in a loop: start it by hand (`crew board --issue <n>`, **Start job**, or a list run) when you want a new job (#137). Crew keeps these issues in `<CREW_HOME>/proposals.json` (`<folder>#<issue>`), so deleting the job does not change this; starting the issue by hand removes its entry. |
 | A list run paused | Read its note on the Board. Approve the job, or fix or merge the PR yourself, then **Resume**; or **Skip** the issue, or **Cancel** the run. |
 | A reviewer asked for changes on a PR | Tap **Fix review** on its card, or run `crew fix-pr --repo <path> --pr <n> --reviews`. Crew makes the changes on the PR's branch, and after the push you approve, it replies on each thread. |
 | A pass says "another crew board pass is running in this repo (or crashed)" | If no pass runs in that repo, delete the file the message names. A pass in another repo does not stop this one. |
@@ -150,20 +151,20 @@ Before it starts a fix job or merges, crew checks that the PR's head is the comm
 
 **Approvals.** Crew approves each plan and pushes each PR with no person, for the list's own jobs and for the fix jobs it starts on its own PRs. This comes from the run only, and only while it is running: the global skip settings stay as they are, other board jobs still ask, and a job of a paused, skipped or cancelled run asks a person for each approval (Skip and Cancel also remove its skips). A list run's PR opens ready for review, not as a draft, because crew merges it itself.
 
-**Stops.** The run pauses, with a note that names the reason and the files, when a stop applies. Crew checks the table on the paths the plan names, on the diff before each push, and before each merge on the PR's files from GitHub and the local diff (which also shows gitlinks and binary files). For a list job the table replaces the #77 file check, so one edit changes the plan, the push and the merge. The table is in `src/list-stops.ts` (`LIST_STOPS`), in one place, for @oecer's decisions on #96. The rows marked "to be decided" stop until then:
+**Stops.** The run pauses, with a note that names the reason and the files, when a stop applies. Crew checks the table on the paths the plan names (the planner writes `(deleted)` after a path that a step deletes, and only that marker counts as a deletion: a word like "delete" in a step's text does not, #139), on the diff before each push, and before each merge on the PR's files from GitHub and the local diff (which also shows gitlinks and binary files). For a list job the table replaces the #77 file check, so one edit changes the plan, the push and the merge. The table is in `src/list-stops.ts` (`LIST_STOPS`), in one place, for @oecer's decisions on #96. The rows marked "to be decided" stop until then:
 
 | The change | Now |
 | --- | --- |
 | A `.env*` file changed or added (not `.env.example`) | Stop |
 | A file deleted, a binary file changed or deleted, or more than 300 lines removed in total (`MAX_REMOVED_LINES`) | Stop (threshold to be decided) |
-| A Tier 2 path in `risk-map.yml` | Stop (to be decided per path) |
+| A Tier 2 path: from `risk-map.yml`, the settings (ADR 0013) or crew's own lists. The note names the source. | Stop (to be decided per path) |
 | CI config (`.github/` and others), any `package.json`, a lockfile | Stop (to be decided) |
 | Crew's or the gate's rules (`risk-map.yml`, `.crew.json`, `.pi/`, `product-pack.yml`), git hooks, package manager config (`.npmrc`, `.yarn/` and others) | Stop, always (not for a decision) |
 | A nested git repository (a gitlink) or `.gitmodules` | Stop |
 
 Every job stop pauses the run too: a plan or push that waits for a person (also the #77 checks), `needs_human` (also a job parked on commands the gate could not check: the note names them, and the run never grants them; see [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check)), `failed` (a changed git config or a new nested repo fails the job), `over_budget`, a proposal, or a rejected job. So do 2 fix jobs on one PR (`MAX_LIST_FIXES`), 24 hours of waiting on one PR (`LIST_MAX_WAIT_MS`), a conflict, a PR behind its base, and 3 gh errors in a row.
 
-**After a pause.** Decide, then act: approve the job (its job page), merge or update the PR yourself, and then **Resume** (`crew board --list <run>`). A resumed run gets fresh caps. **Skip** (`--skip`) leaves the current issue as it is and goes on. **Cancel** (`--cancel`) rejects the current job and ends the run; an open PR stays open, and the issues not started stay as they were.
+**After a pause.** Decide, then act: approve the job (its job page), merge or update the PR yourself, and then **Resume** (`crew board --list <run>`). A resumed run gets fresh caps. **Skip** (`--skip`) leaves the current issue as it is and goes on. **Cancel** (`--cancel`) rejects the current job and ends the run; an open PR stays open, and the issues not started stay as they were. A cancel that comes while crew is still creating the run's job stops that job first, so the run is `cancelled` only when its job is stopped, and the process that drives it ends with it; the issue's card goes back to Todo (#138). A run that ended keeps its card on the Board until you tap **Dismiss** (`crew board --list <run> --dismiss`); the run file stays. A run that ended does not block **Run a list** in the same folder.
 
 **During the run.** An issue that closes, or gets a job outside the run, is skipped and named. An issue blocked by an issue that merged earlier in the run waits for GitHub to close the blocker; one blocked by anything else is skipped. A `risk:tier2` issue waits until no other job holds a slot.
 

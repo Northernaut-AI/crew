@@ -121,7 +121,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `log` | `jobId`, `role` (optional) | `crew log <job> [<role>]` |
 | `improve` | `jobId` | `crew improve <job>` |
 | `board` | `repo`, `max` (optional), `dryRun` (optional) | `crew board --repo <repo> --max <n> [--dry-run]` |
-| `list` | `repo` and `issues` (1 to 20 issue numbers, in order, none twice): a new list run. Or `listRun` (a run id) and `listDo` (optional: `resume`, `skip` or `cancel`). Both take `seen` (optional): issue number to GitHub's `updatedAt` as the page showed it (UTC). | `crew board --repo <repo> --issues <n,...> [--seen <n>=<time>,...]`, or `crew board --list <run> [--skip \| --cancel] [--seen ...]`. Not with `crew-plain`. See [List runs](board.md#list-runs). |
+| `list` | `repo` and `issues` (1 to 20 issue numbers, in order, none twice): a new list run. Or `listRun` (a run id) and `listDo` (optional: `resume`, `skip`, `cancel` or `dismiss`). Both take `seen` (optional): issue number to GitHub's `updatedAt` as the page showed it (UTC). | `crew board --repo <repo> --issues <n,...> [--seen <n>=<time>,...]`, or `crew board --list <run> [--skip \| --cancel \| --dismiss] [--seen ...]`. Not with `crew-plain`. See [List runs](board.md#list-runs). |
 
 ### Field rules
 
@@ -169,7 +169,9 @@ Continue an over-budget job:
 An action other than `log` and a dry-run `board` is refused with 409 if one of these is true:
 
 - A live panel run holds the same job, or the board.
-- A live `list` run starts a new list in the same folder, or acts on the same list run. A `list` cancel is never busy: it must reach a run that a process drives.
+- A live `list` run starts a new list in the same folder, or acts on the same list run. A `list` cancel is never busy: it must reach a run that a process drives. A `list` record whose run file says `done` or `cancelled` is not busy, even while its process is still closing (#138).
+
+Each busy check also closes every record whose process is gone, a cancel's too, so the Logs tab does not show it as running (#138).
 - The job is in a running status, and a live `run` or `board` record may drive it.
 
 A CLI run in a terminal is seen through the job's lock (#44): the job shows as running, with Reject and no Resume. A second run on that job, if started, fails at once because the lock is held.

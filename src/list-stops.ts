@@ -5,7 +5,7 @@
  * the diff before each push (`listPushStop`, from `unattendedPushStop`) and on the PR's files and local diff before each merge (src/list-run.ts).
  * For a list job the #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to this table.
  */
-import { tier2Globs, tier2Hits } from "./ci-checks.ts";
+import { planFiles, type Tier2Origin, type Tier2Source, tier2Hits, tier2Sources } from "./ci-checks.ts";
 import type { Actions, Job } from "./types.ts";
 
 /** One file of a change: what happened to it, the lines it lost, and whether it is a gitlink (a repo inside the repo). */
@@ -37,17 +37,32 @@ export const PUSH_GUARD_GLOBS = [...CI_DEPS_GLOBS, ...RULES_GLOBS];
 
 const GIT_FILES = /(^|\/)\.gitmodules$/;
 
+/** A Tier 2 glob with its source (`tier2Sources`), or a bare glob whose source crew does not know. */
+export type Tier2Glob = string | Tier2Source;
+
 export interface ListStopRow {
 	id: string;
 	/** What the row looks for, in the note a person reads. */
 	rule: string;
+	/** The rule for these matches, when it depends on them (the tier2 row names where its globs come from, #148). */
+	ruleFor?(files: FileChange[], tier2: Tier2Glob[]): string;
 	/** True: stop. False: continue. A row "to be decided" stops. */
 	stops: boolean;
 	/** The paths (or a short reason) that match. `tier2` is the main checkout's Tier 2 globs. */
-	hits(files: FileChange[], tier2: string[]): string[];
+	hits(files: FileChange[], tier2: Tier2Glob[]): string[];
 }
 
 const paths = (files: FileChange[]) => files.map((f) => f.path);
+const globOf = (g: Tier2Glob) => (typeof g === "string" ? g : g.glob);
+/** Where a Tier 2 glob comes from, in the note a person reads. */
+const FROM: Record<Tier2Origin, string> = { always: "crew's always-Tier-2 list", "risk-map.yml": "risk-map.yml", folder: "settings", global: "settings", defaults: "crew's built-in list" };
+
+/** The tier2 row's rule: the sources of the globs that match, or both places when a matching glob has no known source. */
+function tier2Rule(files: FileChange[], tier2: Tier2Glob[]): string {
+	const matching = tier2.filter((g) => tier2Hits(paths(files), [globOf(g)]).length);
+	if (!matching.length || matching.some((g) => typeof g === "string")) return "a Tier 2 path (risk-map.yml or settings)";
+	return `a Tier 2 path from ${[...new Set(matching.map((g) => FROM[(g as Tier2Source).source]))].join(" and ")}`;
+}
 
 export const LIST_STOPS: ListStopRow[] = [
 	{ id: "env", rule: "a .env file changed or added, but not .env.example", stops: true, hits: (f) => paths(f).filter((p) => ENV.test(p) && !ENV_EXAMPLE.test(p)) },
@@ -59,7 +74,7 @@ export const LIST_STOPS: ListStopRow[] = [
 			return [...paths(f.filter((c) => c.status === "deleted")), ...binary, ...(removed > MAX_REMOVED_LINES ? [`${removed} lines removed`] : [])];
 		},
 	},
-	{ id: "tier2", rule: "a Tier 2 path in risk-map.yml", stops: true, hits: (f, tier2) => tier2Hits(paths(f), tier2) }, // to be decided, per path
+	{ id: "tier2", rule: "a Tier 2 path (risk-map.yml or settings)", ruleFor: tier2Rule, stops: true, hits: (f, tier2) => tier2Hits(paths(f), tier2.map(globOf)) }, // to be decided, per path
 	// package.json: any change, crew does not read which section moved. To be decided.
 	{ id: "ci-deps", rule: "CI config, package.json or a lockfile", stops: true, hits: (f) => tier2Hits(paths(f), CI_DEPS_GLOBS) },
 	// Not for a decision: a change here can turn off a check or run code. Always stops.
@@ -77,29 +92,32 @@ export const LIST_PAUSE_STATUSES: Job["status"][] = ["awaiting_plan_approval", "
 const few = (xs: string[]) => `${xs.slice(0, 5).join(", ")}${xs.length > 5 ? `, and ${xs.length - 5} more` : ""}`;
 
 /** Why the table stops this change, or undefined: one part per row that stops and matches, with its files. */
-export function listStopNote(files: FileChange[], tier2: string[]): string | undefined {
+export function listStopNote(files: FileChange[], tier2: Tier2Glob[]): string | undefined {
 	const parts = LIST_STOPS.filter((r) => r.stops).flatMap((r) => {
 		const hits = [...new Set(r.hits(files, tier2))]; // GitHub's list and the local diff name the same files
-		return hits.length ? [`${r.rule} (${few(hits)})`] : [];
+		return hits.length ? [`${r.ruleFor?.(files, tier2) ?? r.rule} (${few(hits)})`] : [];
 	});
 	return parts.length ? `list run stop: ${parts.join("; ")}: a person decides` : undefined;
 }
 
-/** The paths a plan names in its table (the Files column, as `plannedTier2` reads it). A step that says delete or remove deletes them. */
+/**
+ * The paths a plan names in its table (the Files column, as `plannedTier2` reads it). A path is deleted only when the planner wrote
+ * `(deleted)` after it (#139): words in the Step cell ("delete", "remove", "keep deleteX unchanged") are prose, not what the step does.
+ * The push and merge checks read the real diff.
+ */
 export function planChanges(plan: string): FileChange[] {
 	const out: FileChange[] = [];
 	for (const line of plan.split(/\r?\n/)) {
 		if (!line.trim().startsWith("|")) continue;
 		const cells = line.split("|").slice(1, -1).map((c) => c.trim());
 		if (cells.length < 5 || !/^\d+$/.test(cells[0])) continue;
-		const status = /\b(delete|remove)s?\b/i.test(cells[1]) ? "deleted" : "modified";
-		for (const p of cells[2].split(/[\s,`*]+/).filter((w) => /[./]/.test(w))) out.push({ path: p, status, removed: 0 });
+		for (const { path, deleted } of planFiles(cells[2])) out.push({ path, status: deleted ? "deleted" : "modified", removed: 0 });
 	}
 	return out;
 }
 
 /** The table on a list job's plan: the paths it names. */
-export const listPlanStop = (job: Job, plan: string, home: string): string | undefined => (job.listRun ? listStopNote(planChanges(plan), tier2Globs(job.baseRepo ?? job.repo, home)) : undefined);
+export const listPlanStop = (job: Job, plan: string, home: string): string | undefined => (job.listRun ? listStopNote(planChanges(plan), tier2Sources(job.baseRepo ?? job.repo, home)) : undefined);
 
 /** The table on a list job's diff before an unattended push, from where the worker started (`base`). A diff crew cannot read stops it. */
 export async function listPushStop(actions: Actions, job: Job, base: string | undefined, head: string, home: string): Promise<string | undefined> {
@@ -111,7 +129,7 @@ export async function listPushStop(actions: Actions, job: Job, base: string | un
 	} catch (e) {
 		return `list run stop: crew could not list the change (${e instanceof Error ? e.message : e}): a person decides`;
 	}
-	return listStopNote(files, tier2Globs(job.baseRepo ?? job.repo, home));
+	return listStopNote(files, tier2Sources(job.baseRepo ?? job.repo, home));
 }
 
 /** The job checks before crew merges the PR of a list job: the verdict, the cost, and that the PR's head is the commit crew reviewed and pushed. */

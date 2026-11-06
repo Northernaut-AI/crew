@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -10,7 +10,9 @@ import type { Crew } from "../src/flow.ts";
 import { diffChanges } from "../src/git-base.ts";
 import { cancelList, createList, driveList, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, MAX_LIST_FIXES } from "../src/list-run.ts";
 import { parkNote } from "../src/flow-asks.ts";
-import { listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
+import { dismissList, listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
+import { plannedTier2 } from "../src/ci-checks.ts";
+import { plannerPrompt } from "../src/prompts.ts";
 import { LIST_STOPS, listMergeJobStop, listStopNote, MAX_REMOVED_LINES, planChanges, PUSH_GUARD_GLOBS } from "../src/list-stops.ts";
 import type { GhExec } from "../src/pr.ts";
 import { Store } from "../src/store.ts";
@@ -400,7 +402,7 @@ describe("list run: merge only when every condition holds (#96)", () => {
 		["a .env file in the PR", { files: [{ filename: "config/.env.local", status: "added", deletions: 0 }] }, {}, /\.env file changed or added, but not \.env\.example \(config\/\.env\.local\)/, "paused"],
 		["a deleted file", { files: [{ filename: "src/old.ts", status: "removed", deletions: 10 }] }, {}, /a file deleted.*\(src\/old\.ts\)/, "paused"],
 		["many lines removed", { files: [{ filename: "src/a.ts", status: "modified", deletions: MAX_REMOVED_LINES + 1 }] }, {}, /301 lines removed/, "paused"],
-		["a Tier 2 path", { files: [{ filename: ".pi/rules.md", status: "modified", deletions: 0 }] }, {}, /Tier 2 path in risk-map\.yml \(\.pi\/rules\.md\)/, "paused"],
+		["a Tier 2 path", { files: [{ filename: ".pi/rules.md", status: "modified", deletions: 0 }] }, {}, /a Tier 2 path from crew's always-Tier-2 list \(\.pi\/rules\.md\)/, "paused"],
 		["a CI workflow", { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json or a lockfile \(\.github\/workflows\/ci\.yml\)/, "paused"],
 		["a lockfile", { files: [{ filename: "web/package-lock.json", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json or a lockfile \(web\/package-lock\.json\)/, "paused"],
 		["git config", { files: [{ filename: ".gitmodules", status: "added", deletions: 0 }] }, {}, /nested git repository or \.gitmodules \(\.gitmodules\)/, "paused"],
@@ -440,7 +442,7 @@ describe("list run: Tier 2 globs from the settings stop a merge", () => {
 	test("a global glob stops the merge", async () => {
 		const { h, run } = await merge({ tier2Paths: ["web/**"] });
 		assert.equal(run.status, "paused");
-		assert.match(run.note ?? "", /Tier 2 path in risk-map\.yml \(web\/x\.ts\)/);
+		assert.match(run.note ?? "", /a Tier 2 path from settings \(web\/x\.ts\)/);
 		assert.equal(h.merges.length, 0);
 	});
 
@@ -533,6 +535,65 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 		await assert.rejects(driveList(other.deps, paused.id, "skip"), /being run by another crew process/, "a Skip goes on running the list, so a held job is not let through");
 	});
 
+	test("a cancel while the job is being created stops that job first, and the driver outlives neither (#138)", async () => {
+		let asked = false;
+		let ended = false;
+		const h = harness({
+			issues: [issue(8), issue(9)],
+			// The job sees the request to stop at its first check and saves nothing more, as the flow's loop does.
+			onJob: (j) => ((asked = existsSync(join(h.store.dir, `${j.id}.cancel`))), (ended = true), asked ? { status: "planning" } : {}),
+		});
+		// The cancel comes from another process after the job is saved, before startListIssue returns (the Board's status call).
+		const statuses: string[] = [];
+		h.deps.github.setStatus = async (_r, _u, s) => void (statuses.push(s), s === "In Progress" && writeFileSync(join(listsDir(h.home), `${listRuns(h.home)[0].id}.cancel`), ""));
+		const run = await h.run([8, 9]);
+		assert.deepEqual(statuses, ["In Progress", "Todo"], "the issue's card goes back to Todo, as at a reject during a start");
+		assert.ok(!existsSync(join(h.store.dir, `${h.store.list()[0].id}.cancel`)), "the job's stop request is cleared");
+		assert.ok(ended, "the driver returned only after the job it started had stopped");
+		assert.ok(asked, "the job was asked to stop: a reject in the same process would not stop it");
+		await new Promise((r) => setTimeout(r, 20));
+		const job = h.store.list()[0];
+		assert.deepEqual([run.status, job.status, h.rejected, h.starts.length], ["cancelled", "cancelled", [job.id], 1], "the job stays rejected, and #9 never starts");
+		assert.equal(loadList(h.home, run.id).status, "cancelled");
+		assert.ok(!existsSync(join(listsDir(h.home), `${run.id}.cancel`)), "the request is cleared");
+	});
+
+	test("a cancel before the start starts no job; one whose start throws still clears the job's stop request (#138)", async () => {
+		const h = harness({ issues: [issue(1)] });
+		let reads = 0;
+		const read = h.deps.github.issue.bind(h.deps.github);
+		// The first read is createList's; the second is startNext's, just before it would start the job.
+		h.deps.github.issue = async (r, n) => (++reads === 2 && writeFileSync(join(listsDir(h.home), `${listRuns(h.home)[0].id}.cancel`), ""), read(r, n));
+		const run = await h.run([1]);
+		assert.deepEqual([run.status, h.starts.length], ["cancelled", 0]);
+		const t = harness({ issues: [issue(1)], onJob: () => { throw new Error("worktree setup failed"); } });
+		const statuses: string[] = [];
+		t.deps.github.setStatus = async (_r, _u, s) => void (statuses.push(s), writeFileSync(join(listsDir(t.home), `${listRuns(t.home)[0].id}.cancel`), ""));
+		const thrown = await t.run([1]);
+		assert.deepEqual([thrown.status, thrown.errors ?? 0], ["cancelled", 0], "ended by the cancel, not by an error count");
+		assert.deepEqual(statuses, ["In Progress", "Todo"], "a start that threw still gives the issue back");
+		assert.match(thrown.issues[0].note ?? "", /the job's start failed: worktree setup failed/);
+		assert.equal(t.store.list()[0].status, "cancelled");
+		assert.ok(!existsSync(join(t.store.dir, `${t.store.list()[0].id}.cancel`)), "the stop request is cleared");
+	});
+
+	test("an issue whose proposal a person accepted is skipped, not paused on for a missing PR (#137)", async () => {
+		const h = harness({ issues: [issue(1), issue(2)], onJob: (_j, o) => (o.issue === 1 ? { status: "done", prUrl: undefined, proposalUrl: "https://github.com/o/r/issues/1#issuecomment-1" } : {}) });
+		const run = await h.run([1, 2]);
+		assert.deepEqual([run.status, run.issues.map((e) => e.outcome)], ["done", ["skipped", "merged"]]);
+		assert.match(run.issues[0].note ?? "", /accepted job \S+'s proposal and it is on the issue/);
+	});
+
+	test("dismiss: only a run that ended, and it stays dismissed (#138)", async () => {
+		const h = harness({ issues: [issue(1), issue(2)], onJob: () => ({ status: "awaiting_plan_approval" }) });
+		const run = await h.run([1, 2]);
+		await assert.rejects(dismissList(h.home, run.id), /is paused: only a run that ended \(done or cancelled\) can be dismissed/);
+		await cancelList(h.deps, run.id);
+		assert.equal((await dismissList(h.home, run.id)).dismissed, true);
+		assert.equal(loadList(h.home, run.id).dismissed, true);
+		assert.equal(listRuns(h.home)[0].dismissed, true, "the Board reads it");
+	});
+
 	test("cancel from another process while the run waits: the driver stops at its next check", async () => {
 		const h = harness({ issues: [issue(1), issue(2)], pr: () => ({ checks: "running" }), onSleep: (h) => writeFileSync(join(listsDir(h.home), `${listRuns(h.home)[0].id}.cancel`), "") });
 		const run = await h.run([1, 2]);
@@ -587,7 +648,10 @@ describe("list run: the stop table (#96)", () => {
 		assert.match(listStopNote([f("web/.env.production")], [])!, /\.env file/);
 		assert.match(listStopNote([f("src/x.ts", { status: "deleted" })], [])!, /file deleted.*src\/x\.ts/);
 		assert.match(listStopNote([f("a", { removed: 200 }), f("b", { removed: 101 })], [])!, /301 lines removed/);
-		assert.match(listStopNote([f("src/flow.ts")], ["src/flow.ts"])!, /Tier 2 path/);
+		assert.match(listStopNote([f("src/flow.ts")], ["src/flow.ts"])!, /a Tier 2 path \(risk-map\.yml or settings\) \(src\/flow\.ts\)/, "a glob with no known source names both places (#148)");
+		const sourced = [{ glob: "web/**", source: "global" as const }, { glob: "src/**", source: "risk-map.yml" as const }, { glob: "lib/**", source: "folder" as const }];
+		assert.match(listStopNote([f("web/x.ts"), f("src/a.ts")], sourced)!, /a Tier 2 path from settings and risk-map\.yml \(web\/x\.ts, src\/a\.ts\)/, "each matching glob's source, once");
+		assert.match(listStopNote([f("lib/a.ts")], sourced)!, /a Tier 2 path from settings \(lib\/a\.ts\)/);
 		assert.match(listStopNote([f("package.json")], [])!, /package\.json or a lockfile/);
 		assert.match(listStopNote([f(".husky/pre-commit")], [])!, /git hooks or package manager config \(\.husky\/pre-commit\)/);
 		assert.deepEqual(PUSH_GUARD_GLOBS.filter((g) => !LIST_STOPS.some((r) => (r.id === "ci-deps" || r.id === "rules") && r.hits([f(g.replace("**/", "x/").replace("/**", "/a"))], []).length)), [], "the #77 list is the two rows together");
@@ -608,9 +672,15 @@ describe("list run: the stop table (#96)", () => {
 		}
 	});
 
-	test("a plan's paths: its Files column, deleted when the step says so", () => {
-		const plan = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Add the flag | `src/a.ts`, .env | x | 1 |\n| 2 | Delete the old page | src/old.ts | x | 1 |";
-		assert.deepEqual(planChanges(plan).map((c) => [c.path, c.status]), [["src/a.ts", "modified"], [".env", "modified"], ["src/old.ts", "deleted"]]);
+	test("a plan's paths: its Files column, deleted only with the planner's (deleted) marker (#139)", () => {
+		const plan = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Add the flag | `src/a.ts`, .env | x | 1 |\n| 2 | Delete the old page | `src/old.ts` (deleted), src/b.ts, src/c.ts(deleted) | x | 1 |";
+		assert.deepEqual(planChanges(plan).map((c) => [c.path, c.status]), [["src/a.ts", "modified"], [".env", "modified"], ["src/old.ts", "deleted"], ["src/b.ts", "modified"], ["src/c.ts", "deleted"]]);
+		// Job j202611061406htju's step 4: "delete" in the prose, and a "Keep deleteX unchanged" clause, delete nothing.
+		const real = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 4 | Add a `kind` filter and a count cap to `listPresets`; fix the comment at line 80 so it justifies the missing filter for delete only. Keep `deleteBoxPreset` and `deletePalletPreset` unchanged. | `src/lib/presets/repository.ts` | presets test | 1 |\n| 5 | Remove the unused import | src/lib/x.ts | x | 1 |";
+		assert.deepEqual(planChanges(real).map((c) => [c.path, c.status]), [["src/lib/presets/repository.ts", "modified"], ["src/lib/x.ts", "modified"]]);
+		assert.equal(listStopNote(planChanges(real), []), undefined, "the run is not stopped for a deletion");
+		assert.deepEqual(plannedTier2(plan, ["src/c.ts", "src/old.ts"]), ["src/old.ts", "src/c.ts"], "the marker never hides a Tier 2 path");
+		assert.match(plannerPrompt({ id: "j1", repo: "/r", task: "t", steps: [] } as unknown as Job), /write \(deleted\) right after a path when that step deletes the file/, "the planner is asked for the marker");
 	});
 
 	test("before a merge: the verdict, the cost and the pushed head", () => {
@@ -654,8 +724,9 @@ describe("list run: commands (#96)", () => {
 		assert.deepEqual(listArgs(["--list", "l202611060000abcd"]), { id: "l202611060000abcd", action: "resume", seen: {} });
 		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--skip"]), { id: "l202611060000abcd", action: "skip", seen: {} });
 		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--cancel"]), { id: "l202611060000abcd", action: "cancel", seen: {} });
+		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--dismiss"]), { id: "l202611060000abcd", action: "dismiss", seen: {} });
 		assert.equal(listArgs(["--max", "2"]), undefined);
-		for (const bad of [["--issues", "1,x"], ["--issues"], ["--issues", "1", "--max", "2"], ["--issues", "1", "--list", "l202611060000abcd"], ["--list", "../x"], ["--skip"], ["--list", "l202611060000abcd", "--repo", "/r"], ["--issues", "1", "--seen", "1=yesterday"], ["--seen", "1=2026-11-06T10:00:00Z"]]) assert.throws(() => listArgs(bad), Error, bad.join(" "));
+		for (const bad of [["--issues", "1,x"], ["--issues"], ["--issues", "1", "--max", "2"], ["--issues", "1", "--list", "l202611060000abcd"], ["--list", "../x"], ["--skip"], ["--dismiss"], ["--list", "l202611060000abcd", "--cancel", "--dismiss"], ["--list", "l202611060000abcd", "--repo", "/r"], ["--issues", "1", "--seen", "1=yesterday"], ["--seen", "1=2026-11-06T10:00:00Z"]]) assert.throws(() => listArgs(bad), Error, bad.join(" "));
 	});
 
 	test("a run's file keeps the list, the current index, the PR and the fix count", async () => {

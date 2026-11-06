@@ -70,9 +70,14 @@ export function scenarioProblems(diff: string, scenarios: Scenario[]): string[] 
 	return [...(missing.length ? [`no scenario-<n> test for ${missing.join(", ")}`] : []), ...(skips.length ? [`a test is skipped, focused or todo in ${skips.join(", ")}`] : [])];
 }
 
-/** Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate. */
-const DEFAULT_TIER2 = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**"];
-const ALWAYS_TIER2 = ["risk-map.yml", ".pi/**"];
+/**
+ * Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate (#144), so crew
+ * checks every path the gate refuses, except in a repo with no risk-map.yml where a settings list replaces these defaults (ADR 0013,
+ * `tier2Lowered`). `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
+ */
+const DEFAULT_TIER2 = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
+/** The gate's own rules, and product-pack.yml, whose `commands` become the CI allowlist. */
+const ALWAYS_TIER2 = ["risk-map.yml", ".pi/**", "**/product-pack.yml"];
 
 /** The built-in Tier 2 lists, for the panel to show what applies when nothing else is set. */
 export const tier2Builtins = (): { defaults: string[]; always: string[] } => ({ defaults: [...DEFAULT_TIER2], always: [...ALWAYS_TIER2] });
@@ -153,6 +158,19 @@ export function tier2Hits(paths: string[], globs: string[]): string[] {
 }
 
 /**
+ * The paths in a plan row's Files cell (words with a `.` or a `/`), each with whether the planner wrote `(deleted)` right after it
+ * (src/prompts.ts, #139). The marker never hides a path: `src/a.ts(deleted)` is still `src/a.ts` for the Tier 2 check.
+ */
+export function planFiles(cell: string): { path: string; deleted: boolean }[] {
+	const words = cell.split(/[\s,`*]+/);
+	return words.flatMap((w, i) => {
+		const marked = /^(.*?)\(deleted\)$/i.exec(w);
+		const path = marked ? marked[1] : w;
+		return /[./]/.test(path) ? [{ path, deleted: !!marked || /^\(deleted\)$/i.test(words[i + 1] ?? "") }] : [];
+	});
+}
+
+/**
  * Tier 2 in the planner's plan (planner skill template): a step marked TIER 2, a table row with tier 2,
  * or a Tier 2 path in a row's Files column. The plan can only make a job more cautious, never less.
  */
@@ -164,7 +182,7 @@ export function plannedTier2(plan: string, globs: string[]): string[] {
 		const cells = line.split("|").slice(1, -1).map((c) => c.trim());
 		if (cells.length < 5 || !/^\d+$/.test(cells[0])) continue;
 		if (/^2\b/.test(cells[4])) hits.add(`step ${cells[0]} (tier 2)`);
-		for (const f of tier2Hits(cells[2].split(/[\s,`*]+/).filter((w) => /[./]/.test(w)), globs)) hits.add(f);
+		for (const f of tier2Hits(planFiles(cells[2]).map((p) => p.path), globs)) hits.add(f);
 	}
 	return [...hits];
 }

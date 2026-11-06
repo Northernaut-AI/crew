@@ -13,6 +13,8 @@ src/
   flow-stops.ts     where a job stops, and its note
   flow-asks.ts      park and ask: refused commands a person grants or denies
   flow-new-job.ts   a new job's file
+  flow-proposal.ts  Accept proposal: a board job's Tier 2 proposal posted on its issue
+  proposals-left.ts <CREW_HOME>/proposals.json: issues a board pass leaves after a proposal
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
   job-lock.ts       one process per job
@@ -28,6 +30,7 @@ src/
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
   types.ts          shared types
+  ci-types.ts       the data of a CI job (CiState, Scenario, Handoff)
   ci.ts             headless mode
   ci-checks.ts      CI: test and Tier 2 checks
   ci-pack.ts        CI: product-pack.yml
@@ -177,6 +180,28 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | --- | --- |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 
+## src/flow-proposal.ts
+
+Accept proposal (#137): `crew approve` of a board job that ended as `proposal`.
+
+| Name | Purpose |
+| --- | --- |
+| `acceptProposal` | Under the job's lock: refuses a job that is not a board proposal (CI and local proposals are copied by hand) and `--base`, `--asks` or `--result`. Without `post`, it throws with the comment it would post and changes nothing. With `post`, it posts the plan on the issue, in the issue's repo (`issueRepo`), with the person's gh login (`commentIssueOnce`), marks the job `done` with `proposalUrl`, and removes the assignment crew made. |
+| `proposalComment` | The comment: crew's line, the plan made safe as a filed issue is (`cleanModelText`: tokens, emails and home folders hidden, mentions and closing keywords broken, HTML comments dropped, at most 60,000 characters) then without link definition lines (also in a quote or a list item, read after the cleaning), which render as nothing, then the mark. |
+| `proposalPreview`, `checkedComment` | `crew approve <job>` without `--post`: the comment it would post and the `--post` command, changing nothing (exit 0); undefined for a job that is no proposal. `checkedComment` does the checks both share. |
+| `markProposed` | For `Crew.stop` and an accept: a job that becomes or was a `proposal` gets `proposed`, and a board job's issue goes into `<CREW_HOME>/proposals.json`. A record that cannot be written is said in the note. |
+| `proposalMark` | The hidden mark that ends the comment, with the job id, so a second approve after a crash finds the comment and posts nothing. |
+
+## src/proposals-left.ts
+
+`<CREW_HOME>/proposals.json` (#137): `<folder>#<issue>` for each board issue whose newest job ended as a proposal. It outlives the job file. Written as `push-urls.json` is. The gate does not protect it yet: a step could remove or add entries, or break the file.
+
+| Name | Purpose |
+| --- | --- |
+| `leaveToPeople` | Records an issue: a board pass leaves it. |
+| `leftToPeople` | The recorded issues of a folder. A file crew cannot read throws, naming it. |
+| `takeBack` | A start of the issue (by hand, or a list run) removes its entry. A file it cannot read or write gives a warning, never a refused start. |
+
 ## src/base-sync.ts
 
 A local job keeps up with its base branch (#131). See [When the base branch moves](how-it-works.md#when-the-base-branch-moves).
@@ -200,7 +225,8 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 | --- | --- |
 | `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job. |
 | `DELETABLE` | The statuses that `Store.remove` accepts. |
-| `holdsIssue` | A job that still holds a board or CI issue (any status but `cancelled`): never deleted, so the issue is not started twice. |
+| `holdsIssue` | A job that still holds a board or CI issue (it did not give it back): never deleted, so the issue is not started twice. |
+| `givesBack` | A job gives its issue back when it is `cancelled`, or when a person accepted its proposal (`proposalUrl`, #137). `src/panel/ui/render.js` has the same rule. |
 | `newJobId` | Makes a job id. |
 
 ## src/job-lock.ts
@@ -213,6 +239,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `lockHolder` | The pid in a fresh lock another process holds, or nothing. The panel uses it to tell a running job from a stuck one. |
 | `requestStop` | For `crew reject`: leaves the cancel request and waits until the holder lets go. |
 | `cancelRequested`, `clearCancel` | Whether someone asked to stop the job, and clearing that request. |
+| `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
 | `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
 
 ## src/engine.ts
@@ -305,6 +332,7 @@ The process runner. `src/actions.ts` exports these too.
 | `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
 | `RunError` | The error `run` throws: it carries the exit code and stdout, since some exit codes are answers. |
 | `noHooks` | An empty folder for `core.hooksPath`, so no repo hook runs in crew's own git commands. |
+| `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. Moved here from `src/actions.ts` (which still exports it), so `src/review-gh.ts` can use it. |
 
 ## src/git-base.ts
 
@@ -321,7 +349,6 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
-| `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. |
 | `gitIn` | `git` in a folder, for `src/git-guard.ts`. |
 | `SAFE_BRANCH` | The branch name pattern. |
 | `CREW_COMMITTER` | The identity of CI commits. |
@@ -329,7 +356,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `commentIssueOnce`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 
@@ -395,10 +422,10 @@ The base branch (#131), for `src/actions.ts`.
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
-| `Scenario`, `CiState`, `Handoff` | CI data. |
+| `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
 | `StepRequest`, `StepResult`, `Engine` | The engine interface. |
-| `Actions` | The Git and GitHub interface. |
+| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). |
 
 ## src/board.ts
 
@@ -408,8 +435,11 @@ The base branch (#131), for `src/actions.ts`.
 | `BoardIssue`, `BoardResult` | Types. |
 | `runsAlone` | True for `risk:tier2`. Every other issue may share slots. |
 | `holdsSlot` | True if a job holds a slot. |
+| `issueRepoOf` | `host/owner/name` of the repo an issue lives in, from its URL; saved on the job (`issueRepo`), because in a fork clone it is upstream, not origin (#137). |
+| `endedAsProposal` | `proposed`, or a job at `proposal` (also one saved before `proposed`). |
+| `proposalIssues` | Issues whose newest job ended as a proposal, accepted, rejected or not decided (`proposed`): `readyIssues` leaves them, so a pass never plans the same Tier 2 change in a loop. A person starts one by hand (#137). |
 | `urgent` | Sorts `priority:high` first. |
-| `readyIssues` | Finds and orders the ready issues. |
+| `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`, and `left` from `<CREW_HOME>/proposals.json`), every blocker closed. |
 | `pickIssues` | Chooses what to start now. |
 | `issueTask` | Turns an issue into a task. A list run's task has no link to the issue, and says that its text is the whole task. |
 | `gh` | Runs the GitHub CLI. |
@@ -419,8 +449,8 @@ The base branch (#131), for `src/actions.ts`.
 | `runBoard` | One pass, with that repo's lock. |
 | `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. |
 | `startListIssue` | A list run's next issue (#96): as `startIssue`, with the run's id and its two skips and the issue's text from when the person picked it, under the repo's board pass lock only while it claims. Comes back when the job is saved; its `job` ends when the job stops. |
-| `claimChecked`, `claimIssue`, `giveBack` | The checks and the claim both starts share, and giving the issue back when the job was cancelled at the start. |
-| `issueJob` | The job that holds an issue of a repo: a cancelled job does not. |
+| `claimChecked`, `claimIssue`, `giveBack` | The checks and the claim both starts share, and giving the issue back when the job was cancelled at the start. A list run's cancel during a start calls `giveBack` too (#138). |
+| `issueJob` | The job that holds an issue of a repo: one that gave it back (`givesBack`: cancelled, or an accepted proposal) does not. |
 | `withBoardLock` | Runs work with a repo's board pass lock; refuses at once when another holds it. |
 | `boardPass` | The work of one pass. |
 
@@ -431,7 +461,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `boardMain` | An Auto-pick pass, one issue (`--issue`), or a list run (`--issues`, `--list`). Board jobs never follow the global skips. |
-| `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip` or `--cancel`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
+| `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip`, `--cancel` or `--dismiss`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
 | `listSummary` | A list run for the terminal: each issue's outcome, the current one, the PR, the note. |
 
 ## src/list-run.ts
@@ -454,7 +484,9 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `otherRun`, `dropSkips` | Another running or paused run in the folder (one at a time), and removing the run's skips from a job left behind by Skip or Cancel. At a Cancel, a job another process still holds is left as it is: the cancelled run's job skips nothing anyway. |
 | `takeText` | A resume after an edit: the issue's text now becomes the run's copy, unless GitHub changed it after the person looked (`seen`). |
 | `Seen`, `changedSince` | When the person last looked at each issue (GitHub's `updatedAt`), and why an issue is newer than that. |
-| `finishCancel`, `nap`, `pause`, `skip`, `waited` | Helpers: end a cancelled run, sleep until the next poll (woken by a cancel), and the three ways a step ends. |
+| `finishCancel` | Ends a cancelled run: rejects its current job, then marks the run cancelled. Only the process that holds the run's lock runs it: the driver, or `cancelList` once the driver let go. `cancelList`'s wait is the guard (#138). |
+| `cancelAsked` | A cancel request, or a run file another process marked cancelled, read again from disk. `startNext` checks it just before the start (then no job starts) and right after; a cancel that came while it created the job makes the driver ask that job to stop (`askToStop`, then cleared), wait for it to settle, end the run, and give the issue back (card to Todo, `giveBack`) (#138). A start that threw does all of this too, and its error goes in the issue's note. |
+| `nap`, `pause`, `skip`, `waited` | Helpers: sleep until the next poll (woken by a cancel), and the three ways a step ends. |
 
 ## src/list-state.ts
 
@@ -466,6 +498,7 @@ The saved state of list runs, apart from the driver.
 | `LIST_ID` | The run id pattern. |
 | `listRunActive` | Whether a run is running, read from `CREW_HOME`: a list job skips an approval only then. A file that cannot be read counts as not running. |
 | `listsDir`, `loadList`, `saveList`, `listRuns` | The run files. `listRuns` adds `driver`: the pid of the process that drives a run now. |
+| `dismissList` | Dismiss (#138): a run that ended (done or cancelled) gets `dismissed`, under its lock, so the Board no longer shows it. A running or paused run is refused. |
 
 ## src/list-pr.ts
 
@@ -491,8 +524,9 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
 | `FileChange` | One file of a change, with `binary` when git counts no lines for it. |
 | `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |
-| `listStopNote` | The note for a change: each row that stops and matches, with its files. |
-| `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. |
+| `listStopNote` | The note for a change: each row that stops and matches, with its files. The tier2 row names where its matching globs come from (`ruleFor`, #148): `risk-map.yml`, settings, crew's always-Tier-2 list or crew's built-in list; a bare glob, whose source crew does not know, reads "risk-map.yml or settings". |
+| `Tier2Glob` | A Tier 2 glob with its source (`Tier2Source`), or a bare glob. |
+| `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
 | `listPushStop` | The table on the diff before an unattended push. A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
 
@@ -502,6 +536,7 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | --- | --- |
 | `NOT_FILED` | The start of the note when issues are not filed. |
 | `parseFindings` | Reads the `crew-issues` blocks of a step's text. |
+| `cleanModelText` | Model text crew posts on GitHub, a filed issue's or an accepted proposal's: `safeMarkdown`, with emails and home folders hidden too. |
 | `withoutFindings` | The text without its blocks. |
 | `addFindings` | Saves what a step reported, one for each title. |
 | `pendingFindings` | The findings that are not filed. |
@@ -545,8 +580,9 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `TEST_FILE` | The pattern for test files. |
 | `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
 | `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, `risk-map.yml`, folder, global or built-in. They need the crew home, to read the settings. |
-| `riskMapGlobs`, `tier2Builtins`, `tier2Lowered` | The globs in a repo's `risk-map.yml`, the built-in lists, and whether the settings replace the built-in list. |
+| `riskMapGlobs`, `tier2Builtins`, `tier2Lowered` | The globs in a repo's `risk-map.yml`, the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144), and whether the settings replace the built-in list. |
 | `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
+| `planFiles` | The paths in a plan row's Files cell, each with whether the planner marked it `(deleted)` (#139). The marker never hides a path from the Tier 2 check. |
 
 ## src/ci-pack.ts
 
@@ -657,9 +693,10 @@ The panel's `list` action (#96).
 
 | Name | Purpose |
 | --- | --- |
-| `listCommand` | The argv: `crew board --repo <repo> --issues <n,...>` for a new run, `crew board --list <run> [--skip \| --cancel]` for one that exists. |
+| `listCommand` | The argv: `crew board --repo <repo> --issues <n,...>` for a new run, `crew board --list <run> [--skip \| --cancel \| --dismiss]` for one that exists. |
 | `seenArgs` | `seen` (issue number to UTC time) as `--seen`, checked. |
 | `listRecord`, `listBusyKey` | What the run record keeps, and what must not run twice: one new run per folder, one action per run. A cancel is never busy. |
+| `listRunEnded` | A `list` record whose run file says done or cancelled: not busy, even while its process closes (#138). A new run's record names no run, so its run is the first of its folder created after the record started. |
 | `resumeLists` | When the panel starts, each running list run whose process is gone goes on. |
 
 ## src/panel/data.ts
@@ -793,7 +830,7 @@ The Board screen: columns, issue and PR cards, and the sheets to start a job, se
 
 ## src/panel/ui/list.js
 
-The Board's list runs (#96): **Run a list** (tick issues in your order), and a card for each run with its issues, the current one, the PR, the note, and **Resume**, **Skip** and **Cancel**.
+The Board's list runs (#96): **Run a list** (tick issues in your order), and a card for each run with its issues, the current one, the PR, the note, and **Resume**, **Skip** and **Cancel**; the newest run that ended has **Dismiss** (#138), and a dismissed run is not shown.
 
 | Name | Purpose |
 | --- | --- |
@@ -973,4 +1010,4 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 
 | Name | What it does |
 |---|---|
-| `reviewGh` | `GitActions`' gh calls on review threads, on origin's repo by name: `replyToReview` (POST a reply, the body as a raw `-f` field), `threadReplies` (the bodies of a thread's replies), `branchHas` (GitHub's compare: the branch still contains crew's commit) and `resolveReviewThread` (GraphQL; off by default). Its errors leave out the command line, which holds the reply's text. |
+| `reviewGh` | `GitActions`' gh calls on review threads, on origin's repo by name: `replyToReview` (POST a reply, the body as a raw `-f` field), `threadReplies` (the bodies of a thread's replies), `branchHas` (GitHub's compare: the branch still contains crew's commit), `resolveReviewThread` (GraphQL; off by default), and `commentIssueOnce` (#137: on the issue's own repo, `host/owner/name` from its URL, or gh's default repo for a job saved before; your comment that already ends with the mark is taken; else `gh issue comment --body-file`, which prints the new comment's URL). Its errors leave out the command line, which holds the reply's text. |

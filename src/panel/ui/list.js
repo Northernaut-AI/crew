@@ -20,18 +20,19 @@ function runCard(run, jobs) {
 	const live = run.status === "running" || run.status === "paused";
 	const left = run.issues.length - run.index;
 	const stalled = run.status === "running" && !run.driver;
-	const buttons = live ? `<div class="bcard-do">${run.status === "paused" || stalled ? `<button class="btn small primary" data-list-do="resume" data-list-run="${esc(run.id)}" data-list-issue="${run.issues[run.index]?.number ?? ""}">Resume</button><button class="btn small" data-list-do="skip" data-list-run="${esc(run.id)}">Skip #${run.issues[run.index]?.number ?? ""}</button>` : ""}<button class="btn small danger" data-list-do="cancel" data-list-run="${esc(run.id)}">Cancel</button></div>` : "";
+	const buttons = live ? `<div class="bcard-do">${run.status === "paused" || stalled ? `<button class="btn small primary" data-list-do="resume" data-list-run="${esc(run.id)}" data-list-issue="${run.issues[run.index]?.number ?? ""}">Resume</button><button class="btn small" data-list-do="skip" data-list-run="${esc(run.id)}">Skip #${run.issues[run.index]?.number ?? ""}</button>` : ""}<button class="btn small danger" data-list-do="cancel" data-list-run="${esc(run.id)}">Cancel</button></div>`
+		: `<div class="bcard-do"><button class="btn small" data-list-do="dismiss" data-list-run="${esc(run.id)}" title="Take this run off the Board. Its file stays in the crew folder.">Dismiss</button></div>`; // an ended run (#138)
 	return `<article class="card plain bcard tone-${RUN_TONE[run.status]}">
 		<div class="row"><span class="chip ${RUN_TONE[run.status]}">${esc(run.status)}</span>${stalled ? `<span class="chip attention">No process drives it</span>` : ""}<span class="meta">List run <span class="mono">${esc(run.id)}</span> · ${left > 0 ? `${left} left` : "all resolved"}</span></div>
 		${run.note ? `<p class="${run.status === "paused" ? "bad-text" : "meta"}">${esc(run.note)}</p>` : ""}
 		<ol class="list-entries">${run.issues.map((e, i) => entryRow(run, e, i, jobs)).join("")}</ol>${buttons}</article>`;
 }
 
-/** Running and paused runs, and the newest one that ended. */
+/** Running and paused runs, and the newest one that ended, until a person dismisses it (#138). */
 export function listStrip(lists, jobs) {
 	const live = (lists ?? []).filter((r) => r.status === "running" || r.status === "paused");
 	const ended = (lists ?? []).find((r) => r.status === "done" || r.status === "cancelled");
-	const shown = [...live, ...(ended ? [ended] : [])];
+	const shown = [...live, ...(ended && !ended.dismissed ? [ended] : [])];
 	return shown.length ? `<section class="list-runs" aria-label="List runs">${shown.map((r) => runCard(r, jobs ?? [])).join("")}</section>` : "";
 }
 

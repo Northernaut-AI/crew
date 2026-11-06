@@ -8,6 +8,7 @@ import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
+import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
@@ -42,7 +43,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
   crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
-  crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw); --result: what you did or found, for the next step
+  crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw); --result: what you did or found, for the next step;
+                                      a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job
   crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
   crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
@@ -55,7 +57,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew board [--repo <path>] --issue <n>   start a job for one issue you chose, in its own worktree, and assign it to you
   crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...]   a list run: the issues you chose, in your order, one at a time; it approves each plan
                                       and push and merges each PR itself, unless a stop applies (needs the permission gate)
-  crew board --list <run> [--skip | --cancel] [--seen <n>=<time>]   resume a list run (--skip: go on without its current issue; --cancel: stop it);
+  crew board --list <run> [--skip | --cancel | --dismiss] [--seen <n>=<time>]   resume a list run (--skip: go on without its current issue; --cancel: stop it;
+                                      --dismiss: take a run that ended off the Board);
                                       --seen: when you last looked at each issue (GitHub's updatedAt); a newer issue is refused
   crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain] [--new-token]   web control panel for your phone (localhost only unless you pass --host)`;
 
@@ -65,7 +68,7 @@ const NEXT: Partial<Record<Job["status"], string>> = {
 	needs_human: "read the note and crew log <job>; crew approve <job> goes on as the note says (the last review to the worker, a worker resolves a base-branch conflict), or fix it by hand first and approve to review your change; or crew reject <job>",
 	failed: "see the note; fix the cause, then crew resume <job>",
 	over_budget: "continue with a higher cap: crew resume <job> --cost-cap <usd> (not for CI jobs), or crew reject <job>",
-	proposal: "Tier 2: read the proposal (CI: ci.proposal in the job file; else the plan, crew log <job> planner); a human makes the change",
+	proposal: "Tier 2: read the proposal (CI: ci.proposal in the job file; else the plan, crew log <job> planner); a human makes the change. A board job: crew approve <job> shows the comment, crew approve <job> --post posts it on the issue under your gh login and ends the job, crew reject <job> drops it; else copy it by hand. Auto-pick leaves the issue either way: start it by hand",
 	ready: "hand-off written: crew publish --handoff <dir> --repo <path> pushes it and opens the draft PR",
 };
 
@@ -239,8 +242,11 @@ async function main(argv: string[]) {
 		}
 		case "approve":
 			{
-				const { id, base, asks, result } = approveArgs(rest);
-				const job = await (await crewFor(id)).approve(id, base, asks, result);
+				const { id, base, asks, result, post } = approveArgs(rest);
+				// A board proposal (#137): show what --post would post, change nothing, exit 0.
+				const preview = post || base || asks || result ? undefined : proposalPreview(store.load(id));
+				if (preview) return void console.log(preview);
+				const job = await (await crewFor(id)).approve(id, base, asks, result, post);
 				console.log(summary(job));
 				process.exitCode = exitCodeFor([job]);
 			}

@@ -65,7 +65,9 @@ test("approveArgs: --flag=value works, and an unknown option is refused, not dro
 	assert.deepEqual(approveArgs(["--result=ran it: a=b", "j1"]), { id: "j1", result: "ran it: a=b" });
 	assert.throws(() => approveArgs(["j1", "--base="]), /--base needs/);
 	assert.throws(() => approveArgs(["j1", "--base=-x"]), /--base needs/);
-	assert.throws(() => approveArgs(["j1", "--bsae", "dev"]), /unknown option --bsae \(crew approve takes --base, --asks, --result\)/);
+	assert.throws(() => approveArgs(["j1", "--bsae", "dev"]), /unknown option --bsae \(crew approve takes --base, --asks, --result, --post\)/);
+	assert.deepEqual(approveArgs(["j1", "--post"]), { id: "j1", post: true }, "a board proposal (#137)");
+	assert.throws(() => approveArgs(["j1", "--post=yes"]), /unknown option --post /, "a flag, with no value");
 	assert.throws(() => approveArgs(["j1", "--bsae=dev"]), /unknown option --bsae /);
 	assert.throws(() => approveArgs(["j1", "--"]), /unknown option --/);
 });
@@ -244,4 +246,26 @@ test("crew fix-pr --reviews reads the review, and starts the job with its thread
 	const src = readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8");
 	assert.match(src, /await \(rest\.includes\("--reviews"\) \? readReviewFix : readFixablePr\)\(repo, pr, realExec, home, lookedAt\)/);
 	assert.match(src, /fixBranch: branch, fixSha: sha, fixPr: pr, \.\.\.\(comments \? \{ reviewComments: comments, \.\.\.\(note \? \{ reviewNote: note \} : \{\}\) \} : \{\}\)/);
+});
+
+test("crew approve of a board proposal without --post prints the comment and the --post command, exits 0 and changes nothing (#137)", () => {
+	const home = mkdtempSync(join(tmpdir(), "crew-preview-"));
+	mkdirSync(join(home, "jobs"), { recursive: true });
+	const id = "j202611060758loqk";
+	const job = { id, task: "t", repo: "/wt", baseRepo: "/repo", branch: "crew/x", status: "proposal", round: 1, costTotal: 0.33, costCap: 5, createdAt: "2026-11-06T07:58:00Z", updatedAt: "", issue: 13, proposed: true, steps: [{ role: "planner", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0.33, output: "1. Change auth. TIER 2 - needs human, ping @oecer" }] };
+	const file = join(home, "jobs", `${id}.json`);
+	writeFileSync(file, JSON.stringify(job));
+	const crew = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), ...args], { cwd: home, env: { ...process.env, CREW_HOME: home, CREW_ROLE: "", CREW_ENGINE: "" }, encoding: "utf8" });
+	const before = readFileSync(file, "utf8");
+	const shown = crew("approve", id);
+	assert.equal(shown.status, 0, shown.stderr);
+	assert.match(shown.stdout, /Nothing was posted\. This is the comment crew would post on issue #13 under your gh login:\n\n\*\*Tier 2 proposal from crew job `j202611060758loqk`/);
+	assert.match(shown.stdout, /Change auth/);
+	assert.doesNotMatch(shown.stdout, /@oecer/, "the preview is the cleaned comment");
+	assert.match(shown.stdout, /Read it, then run: crew approve j202611060758loqk --post\n$/);
+	assert.equal(readFileSync(file, "utf8"), before, "nothing changed");
+	writeFileSync(file, JSON.stringify({ ...job, issue: undefined }));
+	const local = crew("approve", id);
+	assert.equal(local.status, 1);
+	assert.match(local.stderr, /only a board job's proposal can be posted on its issue: copy it by hand/);
 });

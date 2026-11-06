@@ -12,14 +12,14 @@
  * runs, so a restart picks it up without a second driver. A run's jobs carry `listRun`, so a restart follows them instead of
  * starting new ones, and `withClaim` refuses a second job anyway. The board pass lock is taken only around each start.
  */
-import { type BoardIssue, type BoardJobOptions, type GhBoard, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
-import { tier2Globs } from "./ci-checks.ts";
+import { type BoardIssue, type BoardJobOptions, type GhBoard, giveBack, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
+import { tier2Sources } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
 import type { Crew } from "./flow.ts";
 import { isRunning } from "./flow-steps.ts";
-import { cancelRequested, clearCancel, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
+import { askToStop, cancelRequested, clearCancel, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { behindBy, changesRequested, defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { type ListEntry, type ListRun, listRuns, listsDir, loadList, saveList } from "./list-state.ts";
 import { type FileChange, LIST_PAUSE_STATUSES, listMergeJobStop, listStopNote } from "./list-stops.ts";
@@ -119,7 +119,7 @@ export async function driveList(d: ListDeps, id: string, action: "resume" | "ski
 		Object.assign(run, { status: "running", note: undefined, errors: 0 });
 		saveList(d.home, run);
 		for (;;) {
-			if (cancelRequested(dir, id)) return finishCancel(d, run);
+			if (cancelAsked(d, id)) return finishCancel(d, run);
 			let next: "again" | "wait";
 			try {
 				next = await tick(d, run);
@@ -152,6 +152,13 @@ export async function cancelList(d: ListDeps, id: string): Promise<ListRun> {
 	return withJobLock(dir, id, async () => finishCancel(d, loadList(d.home, id)));
 }
 
+/** A cancel request, or a run file another process marked cancelled: re-read, never the copy in memory (#138). */
+const cancelAsked = (d: ListDeps, id: string) => cancelRequested(listsDir(d.home), id) || loadList(d.home, id).status === "cancelled";
+
+/**
+ * Ends a cancelled run: rejects its current job, then marks the run cancelled. Only the process that holds the run's lock runs it:
+ * the driver, or `cancelList` once the driver let go (its wait is the guard, #138), so no other process is creating a job then.
+ */
 async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
 	const job = currentJob(d.store, run);
 	if (job && job.status !== "done" && job.status !== "cancelled") await d.crew.reject(job.id, `list run ${run.id} cancelled`);
@@ -248,6 +255,7 @@ async function tick(d: ListDeps, run: ListRun): Promise<"again" | "wait"> {
 		return pr ? checkPr(d, run, entry, job, pr) : "again";
 	}
 	if (!job) return startNext(d, run, entry);
+	if (job.proposalUrl) return skip(run, entry, `#${entry.number}: a person accepted job ${job.id}'s proposal and it is on the issue (${job.proposalUrl}): skipped`); // #137
 	const pr = Number(/\/pull\/(\d+)$/.exec(job.prUrl ?? "")?.[1]);
 	if (!pr) return pause(run, `#${entry.number}: job ${job.id} is done, but crew saved no PR for it`);
 	const base = job.prBase ?? (await defaultBranch(await originRepo(run.repo, d.exec), d.exec, d.cwd));
@@ -282,6 +290,7 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 		return skip(run, entry, `#${n} is blocked by ${open.map((b) => `#${b}`).join(", ")}, not merged in this run: skipped`);
 	}
 	if (runsAlone(issue) && d.store.list().some((j) => (j.baseRepo ?? j.repo) === run.repo && holdsSlot(j))) return waited(d, run, entry, "risk:tier2 runs alone: waiting until no other job holds a slot");
+	if (cancelAsked(d, run.id)) return finishCancel(d, run).then(() => "again"); // before the start: no job at all (#138)
 	let started: Awaited<ReturnType<typeof startListIssue>>;
 	try {
 		started = await startListIssue(d.crew as Crew, d.store, d.github, run.repo, n, d.jobOptions, run.id, { title: entry.title, body: entry.body });
@@ -291,9 +300,23 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 		if (/already has a job|is not open|is blocked by/.test(message)) return skip(run, entry, `${message}: skipped`);
 		throw e;
 	}
+	// #138: a cancel that came while the job was being created. The job runs in this process, where a reject cannot stop it
+	// (requestStop waits only for another process): it is asked to stop and waited for, so the driver never outlives a cancelled run.
+	if (cancelAsked(d, run.id)) {
+		const job = currentJob(d.store, run, entry);
+		if (job) askToStop(d.store.dir, job.id);
+		// Settled, not awaited: a start that threw still ends the run and gives the issue back; its error goes in the note.
+		const failed = await started.job.then(() => undefined, (e: unknown) => `the job's start failed: ${e instanceof Error ? e.message : e}`);
+		if (job) clearCancel(d.store.dir, job.id); // the request must not stop a later run of this job
+		await finishCancel(d, run); // rejects the stopped job, then ends the run
+		const warnings = failed ? [failed] : [];
+		// The start set the issue In Progress, and its own give-back saw no cancelled job: as a reject during a start does.
+		if (job) await giveBack(d.github, d.store, run.repo, issue, d.store.load(job.id), (i, s) => d.github.setStatus(run.repo, i.url, s).catch((e: Error) => warnings.push(`#${n}: board status not set to ${s} (${e.message})`)), warnings);
+		entry.note = warnings.join("; ") || undefined;
+		return "again";
+	}
 	Object.assign(entry, { note: undefined, waitingSince: undefined });
 	saveList(d.home, run); // the board shows the job during the hours it runs
-	if (cancelRequested(listsDir(d.home), run.id)) return "again"; // the loop rejects the new job
 	await started.job;
 	entry.note = started.warnings.join("; ") || undefined;
 	return "again";
@@ -335,7 +358,7 @@ async function checkPr(d: ListDeps, run: ListRun, entry: ListEntry, job: Job | u
 	if (behind > 0) return pause(run, `#${entry.number}: PR #${n} is ${behind} commit${behind === 1 ? "" : "s"} behind ${pr.base}: a person updates or merges it, then resumes`);
 	// GitHub's list is what merges; the local diff adds gitlinks and binary files. Removed lines come from the local diff alone.
 	const files = [...(await prFiles(origin, n, d.exec, d.cwd)).map((f) => ({ ...f, removed: 0 })), ...(await (d.diff ?? localDiff)(run.repo, pr.base, pr.head))];
-	const stop = listMergeJobStop(job, pr.head) ?? listStopNote(files, tier2Globs(run.repo, d.home));
+	const stop = listMergeJobStop(job, pr.head) ?? listStopNote(files, tier2Sources(run.repo, d.home));
 	if (stop) return pause(run, `#${entry.number}: crew does not merge PR #${n}: ${stop}`);
 	if (pr.mergeStateStatus === "BLOCKED") return waited(d, run, entry, pr.reviewDecision === "REVIEW_REQUIRED" ? "branch protection requires a person's approval: crew cannot merge, waiting for that person" : "branch protection blocks the merge: waiting");
 	if (!["CLEAN", "HAS_HOOKS"].includes(pr.mergeStateStatus)) return waited(d, run, entry, `GitHub says ${pr.mergeStateStatus}`);

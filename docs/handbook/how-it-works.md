@@ -143,7 +143,7 @@ The flow for CI jobs is different. See [CI mode](ci-mode.md#flow). A CI job reac
 | `pushing` | Crew is pushing. | Wait, or `crew resume`. | Yes |
 | `done` | The PR is open. | Merge it on GitHub, or with **Accept** on the panel's Board. | No |
 | `needs_human` | Crew cannot continue alone. The note says why. | Fix it by hand on the job branch, then `crew approve`: crew commits your changes. In your own checkout (not a worktree) it commits tracked changes and what you staged, never an untracked file: `git add` a new file first. Or `crew reject`. | Yes |
-| `proposal` | CI only. Tier 2 work: crew wrote a proposal and pushed no code. | A person makes the change. | No |
+| `proposal` | Tier 2 work: crew wrote a proposal and pushed no code (CI, or `tier2: proposal`). | A person makes the change. A board job: `crew approve` posts the proposal on its issue and ends the job (#137). | No |
 | `ready` | CI hand-off only. The fix is in the hand-off folder. | Run `crew publish`. | No |
 | `over_budget` | The cost is over the cap. | `crew resume <job> --cost-cap <usd>`, or `crew reject`. See [Budget](budget.md). | Yes, with a higher cap |
 | `failed` | An error stopped the job. The note says why. | Fix the cause, then `crew resume`. | Yes |
@@ -317,6 +317,9 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `reviewedSha` | The commit that the last review looked at. Only this commit can be pushed. |
 | `pushedSha` | The commit that crew pushed. |
 | `issue` | The GitHub issue number, for board jobs. |
+| `proposed` | The job ended as `proposal`. Kept after an accept or a reject, so Auto-pick leaves its issue (#137). |
+| `proposalUrl` | A person accepted the proposal: the comment crew posted on the issue. The job is `done` and gives its issue back. |
+| `issueRepo` | Board jobs: `host/owner/name` of the repo the issue came from, read from its URL. An accepted proposal is posted there (upstream in a fork clone). A job saved before it uses gh's default repo, as the board does. |
 | `baseRepo` | The main checkout, for worktree jobs. |
 | `ci` | CI state, see [CI mode](ci-mode.md#the-ci-part-of-the-job-file). |
 | `findings` | The bugs and ideas that steps reported, see [Issues a job finds](issues.md). |
