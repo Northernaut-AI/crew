@@ -187,7 +187,7 @@ Accept proposal (#137): `crew approve` of a board job that ended as `proposal`.
 | Name | Purpose |
 | --- | --- |
 | `acceptProposal` | Under the job's lock: refuses a job that is not a board proposal (CI and local proposals are copied by hand) and `--base`, `--asks` or `--result`. Without `post`, it throws with the comment it would post and changes nothing. With `post`, it posts the plan on the issue, in the issue's repo (`issueRepo`), with the person's gh login (`commentIssueOnce`), marks the job `done` with `proposalUrl`, and removes the assignment crew made. |
-| `proposalComment` | The comment: crew's line, the plan made safe as a filed issue is (`cleanModelText`: tokens, emails and home folders hidden, mentions and closing keywords broken, HTML comments dropped, at most 60,000 characters) with no link definition lines, which render as nothing, then the mark. |
+| `proposalComment` | The comment: crew's line, the plan made safe as a filed issue is (`cleanModelText`: tokens, emails and home folders hidden, mentions and closing keywords broken, HTML comments dropped, at most 60,000 characters) then without link definition lines (also in a quote or a list item, read after the cleaning), which render as nothing, then the mark. |
 | `markProposed` | For `Crew.stop` and an accept: a job that becomes or was a `proposal` gets `proposed`, and a board job's issue goes into `<CREW_HOME>/proposals.json`. A record that cannot be written is said in the note. |
 | `proposalMark` | The hidden mark that ends the comment, with the job id, so a second approve after a crash finds the comment and posts nothing. |
 

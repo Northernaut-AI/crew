@@ -11,8 +11,8 @@ import type { Actions, Job } from "./types.ts";
 
 /** GitHub refuses a comment over 65,536 characters; the rest is room for crew's own lines. */
 const MAX_PROPOSAL_CHARS = 60_000;
-/** A link reference definition (`[x]: <url> "title"`, or `[//]: # (text)`) renders as nothing: hidden text in a comment. */
-const LINK_DEFINITION = /^\s*\[[^\]]+\]:/;
+/** A link reference definition (`[x]: <url> "title"`, `[//]: # (text)`), also in a quote or a list item, renders as nothing: hidden text. */
+const LINK_DEFINITION = /^\s*(?:(?:>|[-*+]|\d+[.)])\s*)*\[[^\]]+\]:/;
 
 /** Ends the comment, with the job id: a second accept after a crash between the post and the save finds it. Model text cannot forge it: safeMarkdown drops HTML comments. */
 export const proposalMark = (job: Pick<Job, "id">): string => `<!-- crew:proposal ${job.id} -->`;
@@ -22,8 +22,9 @@ export const proposalMark = (job: Pick<Job, "id">): string => `<!-- crew:proposa
  * emails and home folders hidden, mentions and closing keywords broken, HTML comments dropped), with no line that renders as nothing.
  */
 export function proposalComment(job: Job, plan: string): string {
-	const shown = plan.split(/\r?\n/).filter((l) => !LINK_DEFINITION.test(l)).join("\n");
-	return [`**Tier 2 proposal from crew job \`${job.id}\`.** Crew wrote no code: the plan touches Tier 2 files, which a person changes. The person who posted this accepted the proposal.`, "", cleanModelText(shown, MAX_PROPOSAL_CHARS), "", proposalMark(job)].join("\n");
+	// After the cleaning: removing an HTML comment can leave a definition at the start of a line (`<!-- x -->[a]: <> (hidden)`).
+	const shown = cleanModelText(plan, MAX_PROPOSAL_CHARS).split(/\r?\n/).filter((l) => !LINK_DEFINITION.test(l)).join("\n");
+	return [`**Tier 2 proposal from crew job \`${job.id}\`.** Crew wrote no code: the plan touches Tier 2 files, which a person changes. The person who posted this accepted the proposal.`, "", shown, "", proposalMark(job)].join("\n");
 }
 
 /**
