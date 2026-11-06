@@ -24,6 +24,7 @@
 | **Operator** | The person or system that runs and pays for a CI job. |
 | **Panel** | The web control panel: `crew panel`. |
 | **Panel run** | One action that the panel started. It has a record and a log file. |
+| **Parked job** | A `needs_human` job that waits on commands the permission gate could not check. Approve allows them once; reject denies them. See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check). |
 | **Parallel-safe** | An old issue label. It has no effect now: only `risk:tier2` makes a job run alone. |
 | **Permission gate** | The check inside northernaut-pi that can block tool calls. |
 | **Pi** | The coding agent that runs each step. |

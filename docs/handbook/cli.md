@@ -12,7 +12,7 @@ Run `crew` with no command to see the short help.
 | [`crew status`](#crew-status) | Lists jobs, or shows one. |
 | [`crew stats`](#crew-stats) | Shows step time and cost for each role, from all jobs. |
 | [`crew approve`](#crew-approve) | Approves the plan, the push, or a human fix. |
-| [`crew reject`](#crew-reject) | Cancels a job. |
+| [`crew reject`](#crew-reject) | Cancels a job, or denies a parked job's commands. |
 | [`crew delete`](#crew-delete) | Removes a stopped job from the logbook. |
 | [`crew resume`](#crew-resume) | Continues a job after a crash, an error or a cap stop. |
 | [`crew log`](#crew-log) | Shows the outputs of steps. |
@@ -157,6 +157,7 @@ crew approve <job> [--base <branch>]
 | `awaiting_plan_approval` | Starts the worker and the reviewer. The command waits until they stop. |
 | `awaiting_push_approval` | Pushes and opens the PR. A CI job opens a draft PR. |
 | `needs_human` | Adds one round and reviews your fix again. It never pushes directly. After a base-branch conflict, a worker round resolves it, unless you merged it yourself (then the review). With a merge still unresolved in the tree, it commits nothing and the job waits. |
+| `needs_human`, parked | The note lists the commands the gate could not check. Approve adds one round and runs the same role again (worker or reviewer), with exactly these commands allowed for that one step. See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check). |
 | any other | Error: `nothing to approve`. |
 
 | Flag | Default | Meaning |
@@ -174,6 +175,8 @@ crew reject <job> ["reason"]
 ```
 
 Sets the job to `cancelled`. The reason becomes the note. The default note is `rejected by human`.
+
+A parked job (the note lists the commands the gate could not check) is not cancelled. Crew denies those commands, and the reason goes in the note. The job stays at `needs_human` and no step runs. Later steps are told not to run the commands. Then `crew approve` goes on without them, and a second `crew reject` cancels the job. A list run's **Cancel** always cancels the job.
 
 - This works from any status, also from `done`.
 - If another crew process runs the job (a terminal, the panel or a board pass), crew asks it to stop that job's step first and waits up to 20 seconds, then cancels the job. Crew never signals that process: it checks for the request twice a second. The stopped step's cost is not counted (#54).

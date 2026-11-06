@@ -9,6 +9,7 @@ import { listArgs, listSummary } from "../src/board-cli.ts";
 import type { Crew } from "../src/flow.ts";
 import { diffChanges } from "../src/git-base.ts";
 import { cancelList, createList, driveList, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, MAX_LIST_FIXES } from "../src/list-run.ts";
+import { parkNote } from "../src/flow-asks.ts";
 import { listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
 import { LIST_STOPS, listMergeJobStop, listStopNote, MAX_REMOVED_LINES, planChanges, PUSH_GUARD_GLOBS } from "../src/list-stops.ts";
 import type { GhExec } from "../src/pr.ts";
@@ -175,6 +176,19 @@ describe("list run: the start (#96)", () => {
 		const now = new Date().toISOString();
 		saveList(h.home, { id: "l202611060000zzzz", repo: "/repo", status: "running", index: 0, issues: [], createdAt: now, updatedAt: now });
 		await assert.rejects(driveList(h.deps, first.id), /l202611060000zzzz is running in this folder/);
+	});
+
+	test("a parked job pauses the run with its exact commands, and the run never grants them (#101)", async () => {
+		const pendingCommands = [{ command: "npm test -- --runInBand", reason: "Unchecked command (Jev unavailable)", role: "worker" as const, round: 1 }];
+		const h = harness({ issues: [issue(1), issue(2)], onJob: (_j, o) => (o.issue === 1 ? { status: "needs_human", pendingCommands, note: parkNote(pendingCommands) } : undefined) });
+		const run = await h.run([1, 2]);
+		assert.equal(run.status, "paused");
+		assert.match(run.note ?? "", /#1: job \S+ is needs_human: the permission gate could not check 1 command .*`npm test -- --runInBand`/);
+		const again = await driveList(h.deps, run.id);
+		assert.equal(again.status, "paused", "a resume while the job waits pauses again");
+		const job = h.store.list().find((j) => j.issue === 1)!;
+		assert.deepEqual([job.status, job.pendingCommands, job.grants], ["needs_human", pendingCommands, undefined]);
+		assert.equal(h.starts.length, 1, "issue 2 waits for the person");
 	});
 
 	test("needs the permission gate: refused under crew-plain", async () => {

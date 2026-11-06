@@ -173,7 +173,7 @@ Crew does not read these. Pi reads them, for headless logins. For interactive us
 | --- | --- |
 | `ANTHROPIC_API_KEY` | planner, reproducer, worker, coach (defaults) |
 | `OPENAI_API_KEY` | reviewer (default) |
-| `TYPESAFE_API_KEY` | Jev, the classifier of the permission gate. The panel checks only that it is set. |
+| `TYPESAFE_API_KEY` | Jev, the classifier of the permission gate. The panel checks only that it is set. A local job with no Jev key (this, or a Typesafe or Jev login in Pi) and no allowed list warns at the start that every command the gate cannot check will park it (#69). |
 
 ### Set by crew
 
@@ -182,7 +182,7 @@ Do not set these by hand.
 | Variable | Meaning |
 | --- | --- |
 | `CREW_ROLE` | The role of the step. The permission gate blocks outbound commands when it is set. |
-| `CREW_ALLOWED_COMMANDS` | JSON list of the product's commands (`product-pack.yml` `commands`) and the job's test command, which the gate allows without Jev. CI jobs, and local jobs in a sandbox with no network (`network: none`) or with `runTests` on (#69). Never board or fix jobs without a sandbox. Crew removes any value inherited from its own environment. |
+| `CREW_ALLOWED_COMMANDS` | JSON list of the product's commands (`product-pack.yml` `commands`) and the job's test command, which the gate allows without Jev. CI jobs, and local jobs in a sandbox with no network (`network: none`) or with `runTests` on (#69). Never board or fix jobs without a sandbox. A one-time grant from `crew approve` on a parked job is added for that one step, for any job that is not CI (#101). Crew removes any value inherited from its own environment. |
 | `CREW_SANDBOX`, `CREW_SANDBOX_ROOT` | Sandbox jobs only. The container, and the host folder that it mounts. |
 | `GIT_CONFIG_COUNT` | Crew adds `core.fsmonitor=false` to it when it runs `gh`, and keeps any entries that are already set. |
 

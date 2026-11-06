@@ -9,6 +9,8 @@ src/
   cli.ts            command line
   flow.ts           the dispatcher (class Crew)
   flow-steps.ts     helpers of the dispatcher
+  flow-stops.ts     where a job stops, and its note
+  flow-asks.ts      park and ask: refused commands a person grants or denies
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
   job-lock.ts       one process per job
@@ -89,7 +91,7 @@ Where a job stops, and the note it leaves.
 
 | Name | Purpose |
 | --- | --- |
-| `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
+| `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. The plan stop also shows the job's `gateWarning` (#69); the warning alone stops nothing. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
 | `withPushUrlNote` | The push approval note names a changed push URL, and the line a review fix will post on each thread after the push. |
 | `doneNote` | A done review fix names the threads GitHub refused its reply on. |
@@ -104,8 +106,8 @@ Class `Crew`: the dispatcher. Its constructor takes a store, an engine, actions,
 | Method | Purpose |
 | --- | --- |
 | `start` | Creates a job, sets up its branch or worktree, and advances it. |
-| `approve` | Human approval of a plan, a push or a fix. |
-| `reject` | Cancels a job. |
+| `approve` | Human approval of a plan, a push or a fix. On a parked job it grants the refused commands once and runs that step again (#101). |
+| `reject` | Cancels a job. `crew reject` of a parked job denies its refused commands instead, and runs no step (#101). |
 | `fileIssues` | Files what the steps reported. Refused while the job runs. |
 | `resume` | Continues a job. Applies a human's higher cap. |
 | `advance` | The state machine. Loops over the statuses, and checks the cap before each one. |
@@ -129,8 +131,9 @@ Helpers of the dispatcher.
 | `lastOutput` | The last finished output of a role, without its issue blocks. |
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
-| `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost). |
-| `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. |
+| `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor` plus the step's one-time grant (#101). |
+| `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox or with `testsLocally` (#69). |
+| `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. A one-time grant ends with the step, success or not. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
 | `isRunning` | Another process may be saving a job with this status. |
 | `filesOnStop` | This job files its findings at this stop. |
@@ -146,6 +149,21 @@ Helpers of the dispatcher.
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
+
+## src/flow-asks.ts
+
+Park and ask (#101). See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check) and `docs/adr/0013-park-and-ask.md`.
+
+| Name | Purpose |
+| --- | --- |
+| `parkOn` | After a worker or reviewer step: the commands it asked for become the job's `pendingCommands`, and the note. Never for a CI job, a denied command, or a command this very step was granted. |
+| `parkNote` | The note of a parked job: the exact commands, and what approve and reject do. |
+| `workerStop` | Why a worker round stops: a base-branch merge stop first, then a park, then no commits. |
+| `grantAsked` | `crew approve` of a parked job: the pending commands become a grant for the same role's step in the next round. |
+| `rejectParked` | `crew reject` of a parked job, under its lock: the commands are denied for the rest of the job, and the job stays at `needs_human`. |
+| `grantedTo` | The grant of one step: its job's `grants`, for that role and round only. Never in CI. |
+| `endGrant` | When a step ends: the grant is cleared, and the step keeps what it was granted in `granted`. |
+| `warnUnchecked` | #69: at the start, when the gate has no Jev key and no allowed list applies, the job's note says every unchecked command will park it. |
 
 ## src/base-sync.ts
 
@@ -196,6 +214,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `stepEnv` | The environment of one step. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
+| `providerNames`, `hasJevKey` | The provider names in Pi's `auth.json` (names only), and whether Jev has a key: `TYPESAFE_API_KEY`, or a Typesafe or Jev login. The panel's health check and the #69 warning use it. |
 | `defaultPiDir`, `gatePackageInstalled` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), and whether its `settings.json` lists the northernaut-pi package. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
@@ -356,7 +375,7 @@ The base branch (#131), for `src/actions.ts`.
 | `PrBaseMismatch` | `findPr` found an open PR into another branch than the job's base: the push waits for a person (#40). |
 | `Role`, `JobStatus`, `StepStatus` | Word lists. |
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
-| `CommandAsk` | A command the gate could not check, with its reason (#101). |
+| `CommandAsk`, `PendingCommand` | A command the gate could not check, with its reason; and one that waits for a person, with the role and round that asked (#101). |
 | `Finding` | One issue that a step reported. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
 | `Scenario`, `CiState`, `Handoff` | CI data. |
@@ -652,7 +671,7 @@ The panel's `list` action (#96).
 | `piVersionArgs` | The command that asks Pi for its version. A `.cmd` goes through `cmd.exe`. |
 | `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
-| `providerNames`, `mcpServerNames` | Names only, never values. |
+| `providerNames`, `mcpServerNames` | Names only, never values. `providerNames` comes from `src/engine.ts`. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). |
 | `HealthCache` | Keeps the results for 30 seconds. |
 | `firstLine`, `readJson` | Helpers. |

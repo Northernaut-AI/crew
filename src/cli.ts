@@ -38,8 +38,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
   crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
-  crew approve <job> [--base <branch>]   approve the plan, or the reviewed branch (push + PR into --base, default main)
-  crew reject <job> ["reason"]        cancel a job
+  crew approve <job> [--base <branch>]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once
+  crew reject <job> ["reason"]        cancel a job; a parked job: deny its refused commands (reject again to cancel)
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
   crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
   crew log <job> [planner|reproducer|worker|reviewer|coach]   show step outputs
@@ -250,7 +250,7 @@ async function main(argv: string[]) {
 			}
 			return;
 		case "reject":
-			console.log(summary(await (await getCrew()).reject(need(rest[0]), rest.slice(1).join(" ") || undefined)));
+			console.log(summary(await (await getCrew()).reject(need(rest[0]), rest.slice(1).join(" ") || undefined, true))); // a parked job: deny its commands (#101)
 			return;
 		case "delete": {
 			const job = await deleteJob(store, new GitActions(), need(rest[0]));

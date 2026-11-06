@@ -161,7 +161,7 @@ Before it starts a fix job or merges, crew checks that the PR's head is the comm
 | Crew's or the gate's rules (`risk-map.yml`, `.crew.json`, `.pi/`, `product-pack.yml`), git hooks, package manager config (`.npmrc`, `.yarn/` and others) | Stop, always (not for a decision) |
 | A nested git repository (a gitlink) or `.gitmodules` | Stop |
 
-Every job stop pauses the run too: a plan or push that waits for a person (also the #77 checks), `needs_human`, `failed` (a changed git config or a new nested repo fails the job), `over_budget`, a proposal, or a rejected job. So do 2 fix jobs on one PR (`MAX_LIST_FIXES`), 24 hours of waiting on one PR (`LIST_MAX_WAIT_MS`), a conflict, a PR behind its base, and 3 gh errors in a row.
+Every job stop pauses the run too: a plan or push that waits for a person (also the #77 checks), `needs_human` (also a job parked on commands the gate could not check: the note names them, and the run never grants them; see [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check)), `failed` (a changed git config or a new nested repo fails the job), `over_budget`, a proposal, or a rejected job. So do 2 fix jobs on one PR (`MAX_LIST_FIXES`), 24 hours of waiting on one PR (`LIST_MAX_WAIT_MS`), a conflict, a PR behind its base, and 3 gh errors in a row.
 
 **After a pause.** Decide, then act: approve the job (its job page), merge or update the PR yourself, and then **Resume** (`crew board --list <run>`). A resumed run gets fresh caps. **Skip** (`--skip`) leaves the current issue as it is and goes on. **Cancel** (`--cancel`) rejects the current job and ends the run; an open PR stays open, and the issues not started stay as they were.
 

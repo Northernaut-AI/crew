@@ -1,8 +1,9 @@
 import { abortSyncMerge, afterSyncStop, beforeWorker, mergeRoundMessage, startSync, syncBase, unfinishedMerge, workerRoundStop } from "./base-sync.ts";
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
+import { grantAsked, parkOn, rejectParked, warnUnchecked, workerStop } from "./flow-asks.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
-import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { afterHuman, allowedFor, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, requestStop, withJobLock } from "./job-lock.ts";
@@ -20,6 +21,7 @@ const MAX_TEST_FIXES = 2;
  *   planning -> awaiting_plan_approval -(approve)-> working <-> reviewing (max N rounds)
  *     -> awaiting_push_approval -(approve)-> pushing -> done
  *   needs_human -(approve)-> reviewing if the code changed since the last review, else working with the last review   (never straight to push)
+ *   parked (a step's commands the gate could not check, src/flow-asks.ts): needs_human -(approve)-> that step again, those commands allowed once
  *   any point: over_budget | failed | cancelled
  *   over_budget -(resume with a higher cap from a human)-> where it stopped. A push is never stopped: it costs no model money.
  *
@@ -91,6 +93,7 @@ export class Crew {
 			...(opts.worktree ? { baseRepo: repo } : {}),
 			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 		};
+		warnUnchecked(job, allowedFor(job)); // #69: before any step, once
 		this.store.save(job);
 		return withJobLock(this.store.dir, job.id, async () => { // from the first save, before any await (#55): a reject during setup waits
 			if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) { job.pushUrlWas = pushUrlChange(this.store.dir, repo, job.pushUrl); this.store.save(job); } // before any step; CI pushes with its checkout's credentials (#80)
@@ -123,17 +126,13 @@ export class Crew {
 	async approve(id: string, base?: string): Promise<Job> {
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
-			const next: Partial<Record<Job["status"], Job["status"]>> = {
-				awaiting_plan_approval: "working",
-				awaiting_push_approval: "pushing",
-				needs_human: "reviewing",
-			};
+			const next: Partial<Record<Job["status"], Job["status"]>> = { awaiting_plan_approval: "working", awaiting_push_approval: "pushing", needs_human: "reviewing" };
 			let to = next[job.status];
 			if (!to) throw new Error(`Job ${id} is ${job.status}; nothing to approve`);
 			if (base !== undefined) job.prBase = await checkedPrBase(job, base, this.actions);
 			if (job.status === "needs_human") {
 				if (await unfinishedMerge(this.actions, job, () => this.store.save(job))) return job; // never commit a merge's conflict markers
-				to = await afterHuman(this.actions, job);
+				to = job.pendingCommands?.length ? grantAsked(job) : await afterHuman(this.actions, job); // a parked job runs the refused step again
 				job.round += 1;
 				job.verdict = job.reviewedSha = undefined;
 				delete job.testFixes;
@@ -146,11 +145,12 @@ export class Crew {
 		});
 	}
 
-	/** Asks the process that runs the job to stop it first (#55): it would go on spending, and its next save would undo the reject. */
-	async reject(id: string, note = "rejected by human"): Promise<Job> {
+	/** Asks the process that runs the job to stop it first (#55): it would go on spending, and its next save would undo the reject. `denyParked`: a parked job's commands are denied instead (#101). */
+	async reject(id: string, note?: string, denyParked = false): Promise<Job> {
+		if (denyParked && this.store.load(id).pendingCommands?.length) return rejectParked(this.store, id, note); // runs no step
 		if (!(await requestStop(this.store.dir, id))) throw new Error(`Job ${id}: another crew process still runs it; it was asked to stop at its next check. Reject again in a minute.`);
 		return withJobLock(this.store.dir, id, async () => {
-			const job = await this.settle(this.stop(this.store.load(id), "cancelled", note));
+			const job = await this.settle(this.stop(this.store.load(id), "cancelled", note ?? "rejected by human"));
 			await abortSyncMerge(this.actions, job, () => this.store.save(job)); // the checkout is not left mid-merge
 			await releaseIssue(this.actions, job, () => this.store.save(job));
 			return job;
@@ -278,7 +278,7 @@ export class Crew {
 						if (await this.commitAll(job, message)) head = await this.actions.head(job.repo);
 						if (tier2BlockNote(step)) return this.stop(job, "needs_human", tier2BlockNote(step));
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
-						const held = await workerRoundStop(this.actions, job, step, head.sha, advanced);
+						const held = workerStop(job, step, await workerRoundStop(this.actions, job, step, head.sha, advanced));
 						if (held) return this.stop(job, "needs_human", held);
 						step.headAfter = head.sha;
 						job.status = "reviewing";
@@ -307,6 +307,8 @@ export class Crew {
 						const verdict = reviewVerdict(report);
 						job.verdict = verdict;
 						job.note = verdict === parseVerdict(report) ? undefined : "the reviewer asked for changes but listed no [must] item: crew counts this as APPROVE";
+						const parked = parkOn(job, step); // before any check or push: a person decides on the refused commands first
+						if (parked) return this.stop(job, "needs_human", parked);
 						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, ciProposal(job, []), "reviewer: needs human (Tier 2)");
 						if (job.ci && verdict === "APPROVE") {
 							const stop = await ciChecks(this.actions, job, job.ci, head.sha, this.runTests, () => this.store.save(job));

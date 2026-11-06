@@ -1,9 +1,11 @@
+import { MAX_ASKS } from "./engines/durable-gate.ts";
 import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
 import type { StepError } from "./engine.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { endGrant, grantedTo } from "./flow-asks.ts";
 import { openFixPr, pinPushUrl } from "./flow-stops.ts";
 import { replyToReviews } from "./fix-review.ts";
 import { runWatched } from "./job-lock.ts";
@@ -319,12 +321,17 @@ export async function handOff(actions: Actions, job: Job, ci: CiState, dir: stri
 	});
 }
 
-/** The engine request for a step: CI allowlist and sandbox come only from the job. */
+/**
+ * The engine request for a step: CI allowlist and sandbox come only from the job. A person's one-time grant (#101) goes on top of
+ * the allowed list: they saw the exact command, so the #69 limit on the list does not apply to it.
+ * shortcut: the gate allows an allowed entry followed by plain words, so a grant of `npm test` also lets `npm test --watch` run; exact-only needs a gate change in northernaut-pi.
+ */
 export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean): StepRequest {
+	const allowed = [...(allowedFor(job) ?? []), ...grantedTo(job, step)];
 	return {
 		role: step.role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[step.role],
 		prompt, cwd: job.repo, resume,
-		...(allowedFor(job)?.length ? { allowedCommands: allowedFor(job) } : {}),
+		...(allowed.length ? { allowedCommands: allowed } : {}),
 		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo) } } : {}),
 	};
 }
@@ -335,7 +342,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
  * it reads, such as a copied .env, can leave), or with crew's own test run opted in (`testsLocally`: never a board or fix job,
  * which act on other people's text and code).
  */
-const allowedFor = (job: Job) => job.ci?.allowedCommands ?? (job.sandboxCfg?.network === "none" || testsLocally(job) ? job.allowedCommands : undefined);
+export const allowedFor = (job: Job): string[] | undefined => job.ci?.allowedCommands ?? (job.sandboxCfg?.network === "none" || testsLocally(job) ? job.allowedCommands : undefined);
 
 /** A finished step's output, findings, tool counts and cost, on the step and the job. */
 export function recordStep(job: Job, step: Step, result: StepResult): void {
@@ -346,6 +353,7 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];
 	if (result.tier2Blocked?.length) step.tier2Blocked = [...new Set([...(step.tier2Blocked ?? []), ...result.tier2Blocked])];
+	if (result.asks?.length) step.asks = [...new Map([...(step.asks ?? []), ...result.asks].map((a) => [a.command, a])).values()].slice(0, MAX_ASKS);
 	step.endedAt = new Date().toISOString();
 	job.costTotal += result.cost;
 }
@@ -353,6 +361,7 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 /**
  * Runs a step that stops when its job is rejected, and records it. A step that fails still spent money: its cost so far
  * goes to the step and the job before the error goes on (#54), so the cap sees it and a resume adds only the rest.
+ * A one-time grant (#101) ends with the step, success or not.
  */
 export async function runCounted(engine: Engine, dir: string, job: Job, step: Step, req: StepRequest, save: () => void): Promise<void> {
 	try {
@@ -365,5 +374,7 @@ export async function runCounted(engine: Engine, dir: string, job: Job, step: St
 			save();
 		}
 		throw e;
+	} finally {
+		if (endGrant(job, step)) save();
 	}
 }
