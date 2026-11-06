@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spendReport } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
 import { mergeTier2, riskMapGlobs, tier2Builtins } from "../ci-checks.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
@@ -264,7 +265,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const repo = s.get("repo") || undefined;
 				if (repo !== undefined && !isLocalPath(repo)) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
 				const settings = readSettings(home);
-				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, riskMap: riskMap(settings, repo && resolve(repo)), ...(await listModels()) });
+				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home)), riskMap: riskMap(settings, repo && resolve(repo)), ...(await listModels()) });
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");

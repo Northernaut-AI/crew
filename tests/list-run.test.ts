@@ -180,6 +180,17 @@ describe("list run: the start (#96)", () => {
 		await assert.rejects(driveList(h.deps, first.id), /l202611060000zzzz is running in this folder/);
 	});
 
+	test("crew's spending cap pauses the run before its next issue starts, and nothing is assigned (#112)", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		const run = await createList(h.deps, "/repo", [1, 2]);
+		writeFileSync(join(h.home, "settings.json"), JSON.stringify({ spendCapUsd: 0.5, spendWindow: "total" }));
+		h.store.save({ id: "jspent", task: "", repo: "/elsewhere", branch: "b", status: "done", round: 1, steps: [{ role: "worker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "2026-11-06T00:00:00Z", endedAt: "2026-11-06T00:01:00Z", cost: 0.5 }], costTotal: 0.5, costCap: 5, createdAt: "2026", updatedAt: "" });
+		const paused = await driveList(h.deps, run.id);
+		assert.equal(paused.status, "paused");
+		assert.match(paused.note ?? "", /#1: no new job: crew's spending cap for all jobs is reached: \$0\.50 spent in total[^]*Resume once the spend is under the cap/);
+		assert.equal(h.starts.length, 0);
+	});
+
 	test("a parked job pauses the run with its exact commands, and the run never grants them (#101)", async () => {
 		const pendingCommands = [{ command: "npm test -- --runInBand a.test.ts", reason: "Unchecked command (Jev unavailable)", role: "worker" as const, round: 1 }];
 		const h = harness({ issues: [issue(1), issue(2)], onJob: (j, o) => (o.issue === 1 ? { status: "needs_human", pendingCommands, note: parkNote(j, pendingCommands) } : undefined) });

@@ -4,7 +4,7 @@ Crew reads settings from five places.
 
 | Source | Who owns it | Scope |
 | --- | --- | --- |
-| [`settings.json`](#settingsjson) | You, on this machine | Approvals, issue filing, models, extra Tier 2 paths, for all folders or one folder |
+| [`settings.json`](#settingsjson) | You, on this machine | Approvals, issue filing, models, extra Tier 2 paths, for all folders or one folder; the spending cap for all jobs |
 | [`.crew.json`](#crewjson) | The repo | Models, tools, limits, worktree setup |
 | [Environment variables](#environment-variables) | The operator | Pi command, home folder, CI models |
 | [`product-pack.yml`](#product-packyml) | The repo | CI test command, CI budget |
@@ -37,6 +37,8 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `repos.<folder>.models` | none | The model of each role, for one folder. The key is the absolute path of the main checkout. |
 | `tier2Paths` | none | More Tier 2 globs, for all folders. See [Tier 2 paths in the settings](#tier-2-paths-in-the-settings). |
 | `repos.<folder>.tier2Paths` | none | More Tier 2 globs, for one folder. A save of a folder's models keeps its `tier2Paths`, and the other way round. |
+| `spendCapUsd` | none | One limit on what all jobs together spend in `spendWindow`, above 0 and at most 5000. Reached: no new job or step starts, and a running job stops as `over_budget` at its next check. A job's own cap cannot lift it. Global only, never per folder or in `.crew.json`. The panel can change it. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs). |
+| `spendWindow` | `month` | The window of `spendCapUsd`: `day` (a UTC calendar day), `month` (a UTC calendar month) or `total` (all time). Only with `spendCapUsd`. |
 
 ### When a plan touches Tier 2
 

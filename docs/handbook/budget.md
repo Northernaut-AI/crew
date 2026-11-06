@@ -2,6 +2,8 @@
 
 Each job has a **cost cap** in USD. The cap is a stop rule. It stops a job from starting another step when the job has already spent too much.
 
+You can also set one **spending cap for all jobs** together. See [The spending cap for all jobs](#the-spending-cap-for-all-jobs).
+
 | Fact | Value |
 | --- | --- |
 | Default cap | $5 |
@@ -34,7 +36,7 @@ This has three results:
 - **Exactly at the cap is not over.** The test is `costTotal > costCap`.
 - **A push is never stopped.** A push costs no model money. Stopping there would throw away a reviewed change.
 
-Crew checks the cap only at the top of its loop. When the planner finishes, the job goes straight to `awaiting_plan_approval`. When the reviewer approves, the job goes straight to `awaiting_push_approval`. No cap check happens at these two stops.
+Crew checks the cap only at the top of its loop, and only before a model step (planning, reproducing, working, reviewing). When the planner finishes, the job goes straight to `awaiting_plan_approval`. When the reviewer approves, the job goes straight to `awaiting_push_approval`. No cap check happens at these two stops.
 
 ## Where the cap comes from
 
@@ -135,6 +137,56 @@ The next action depends on the verdict:
 ## On the board
 
 An over-budget job holds its slot until you continue it or reject it. See [Slots](board.md#slots).
+
+## The spending cap for all jobs
+
+One limit on what all jobs together may spend (#112). It is on top of each job's own cap. Ten jobs at $5 each can spend $50: this cap stops that.
+
+| Fact | Value |
+| --- | --- |
+| Where | `settings.json` only: `spendCapUsd` and `spendWindow` |
+| Cap | Above 0, at most $5000 (`MAX_SPEND_CAP_USD`) |
+| Window | `day` (a UTC calendar day), `month` (a UTC calendar month, the default) or `total` (all time) |
+| Not set | No cap, as before |
+
+### What counts
+
+The spend is the cost of every step of every job in the job store (`<CREW_HOME>/jobs/`), in the window. A step counts in the window where it ended (`endedAt`). A step with no end (it failed, it was cut off, or it still runs) counts where it started (`startedAt`). A step whose date does not parse counts in every window, so no cost is lost. Windows are UTC, also when your clock is in another time zone. A deleted job no longer counts. `crew improve` runs are not counted.
+
+### When the cap is reached
+
+The cap is reached when the spend is at the cap or above it.
+
+| What | Result |
+| --- | --- |
+| A new job: `crew run`, `crew run --ci`, `crew board` (Auto-pick), `crew board --issue` (Start job), a list run, `crew fix-pr` | Refused before crew makes a job file, a branch or a worktree, and before it assigns or moves an issue. The message starts with `no new job:`. A CI run fails with that reason. A list run pauses. |
+| A running job | It finishes the step that runs. At its next loop check it stops as `over_budget`, with a note that names the cap, the window and the spend. |
+| A push | Never stopped: it costs no model money. |
+| A waiting job | It waits as before. It stops when it goes on and would start a step. |
+
+The note looks like this:
+
+```
+crew's spending cap for all jobs is reached: $12.40 spent this month (UTC, since 2026-11-01), cap $12 (spendCapUsd in settings.json)
+```
+
+### Continue after the cap
+
+A job's own cap cannot lift this stop. `crew resume <job> --cost-cap <usd>` sets the job's cap, then the loop checks the spending cap again, and the job stays `over_budget`. Approve and resume are checked the same way.
+
+A job can continue only when the spend is under the cap again:
+
+1. Raise the cap (panel **Settings**, or `settings.json`), or remove it, or wait for the next window.
+2. `crew resume <job>` (panel: **Resume**). A job under its own cap continues from where it stopped.
+
+### Where you see it
+
+- `crew stats` shows the cap, the window and the spend in the window. `crew stats --json` has them under `spend`.
+- The panel's **Settings** tab has a **Spending cap for all jobs** section: the cap, the window, and the spend now. Blank removes the cap.
+
+### Who can change it
+
+Only `settings.json` holds it, never `.crew.json`: a worker can write `.crew.json`, and a cap that a worker can raise is not a cap. The permission gate keeps steps out of `settings.json`. Anyone with the panel token can change it through the panel, as for the other settings. A step that gets past the gate could do the same. See [Security](security.md).
 
 ## In crew improve
 

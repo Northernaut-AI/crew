@@ -291,6 +291,7 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 	} catch (e) {
 		const message = e instanceof Error ? e.message : String(e);
 		if (/another crew board pass is running/.test(message)) return waited(d, run, entry, "a board pass is running in this folder: crew starts this issue after it");
+		if (/spending cap for all jobs is reached/.test(message)) return pause(run, `#${n}: ${message}. Resume once the spend is under the cap (raise it, or wait for the next window)`);
 		if (/already has a job|is not open|is blocked by/.test(message)) return skip(run, entry, `${message}: skipped`);
 		throw e;
 	}

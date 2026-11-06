@@ -23,6 +23,7 @@ src/
   sandbox.ts        Docker sandbox for local jobs
   git-guard.ts      filter-driver pins for crew's own git commands
   stats.ts          crew stats
+  budget.ts         the spending cap for all jobs
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
   git-base.ts       fetching the base branch, the git version check
@@ -44,7 +45,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -302,6 +303,20 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `trialSandbox` | The container of one `crew improve` trial. |
 | `testRunnerFor` | Where crew runs a job's test command: in the job's container for a sandbox job (`docker exec`, `CI=1`), else on the host. |
 
+## src/budget.ts
+
+The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settings.json`, read each time crew checks it.
+
+| Name | Purpose |
+| --- | --- |
+| `windowStart` | The start of the window that holds a moment: midnight UTC, or the 1st of the month UTC. None for `total`. |
+| `spentSince` | What the jobs' steps spent since a moment: a step counts at its end, or at its start with no end. A date that does not parse counts. |
+| `SpendReport`, `spendReport` | The cap, its window, the window's start and the spend in it, for `crew stats` and the panel. |
+| `spendLine` | The `crew stats` line. |
+| `capReached` | The stop note when the spend is at the cap or above it, else undefined. |
+| `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, a board pass and a one-issue or list start call it first. |
+| `budgetStop` | Why a job stops before its next model step: its own cap, then the spending cap. Undefined at pushing and for a waiting job. |
+
 ## src/stats.ts
 
 | Name | Purpose |
@@ -386,6 +401,7 @@ The base branch (#131), for `src/actions.ts`.
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate and a repo, it refuses a Tier 2 list that replaces the built-in one. |
+| `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. |
 
@@ -400,6 +416,7 @@ The base branch (#131), for `src/actions.ts`.
 | `ALLOWED_TOOLS` | The most each role can have. |
 | `DEFAULTS` | The default settings. |
 | `MAX_COST_CAP_USD` | The highest cap: 50. |
+| `MAX_SPEND_CAP_USD` | The highest spending cap for all jobs: 5000. |
 | `TEST_TIMEOUT_MS` | 30 minutes: how long crew's own test run may take, on the host or in a sandbox container. |
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
 | `validateConfig` | Checks settings. |
@@ -856,6 +873,18 @@ A parked job (#101): the commands it waits on, as plain text. The page escapes a
 | `parkedWhy`, `parkedHint` | What happened and what to do, and the next-step line, in place of `explainStop` and `nextHint`. |
 | `parkedConfirm` | The Approve and Reject sheets: the exact commands, one per line, the ones that cannot be granted marked. Allowing is the red button; with no grantable command, Approve says "Go on". |
 | `parkedLine` | One line for the Board card: how many commands wait, and the first one. |
+
+## src/panel/ui/budget.js
+
+Pure helpers for the spending cap for all jobs on the Settings tab (#112).
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_SPEND_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
+| `SPEND_WINDOWS` | The window choices and their labels. |
+| `spendNow` | One sentence: the cap and the spend in its window. |
+| `spendSection` | The Settings section: the cap, the window, the spend now. |
+| `spendUpdate` | What **Save changes** sends for the cap, or the error to show. Blank removes the cap; a number the browser could not read is an error. |
 
 ## src/panel/ui/models.js
 

@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
+import { spendLine, spendReport } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
@@ -42,7 +43,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew publish --handoff <dir> --repo <path> [--result <file>]
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
-  crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
+  crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs; crew's spending cap and the spend in its window
   crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw); --result: what you did or found, for the next step;
                                       a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job
   crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
@@ -236,8 +237,9 @@ async function main(argv: string[]) {
 			console.log(rest[0] ? summary(store.load(rest[0])) : store.list().map(summary).join("\n\n") || "no jobs");
 			return;
 		case "stats": {
-			const stats = jobStats(store.list());
-			console.log(rest.includes("--json") ? JSON.stringify(stats, null, 2) : formatStats(stats));
+			const jobs = store.list();
+			const stats = { ...jobStats(jobs), spend: spendReport(readSettings(home), jobs) }; // crew's spending cap and its window (#112)
+			console.log(rest.includes("--json") ? JSON.stringify(stats, null, 2) : `${formatStats(stats)}\n${spendLine(stats.spend)}`);
 			return;
 		}
 		case "approve":

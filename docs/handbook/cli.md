@@ -144,7 +144,7 @@ With a job id, shows that job. With no id, shows all jobs, oldest first.
 crew stats [--json]
 ```
 
-Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. Crew counts steps that still run, but leaves them out of the times. With `--json`, the output is JSON.
+Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. Crew counts steps that still run, but leaves them out of the times. The last line is the spending cap for all jobs, its window and the spend in it (`spend` in the JSON). See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs). With `--json`, the output is JSON.
 
 ## crew approve
 

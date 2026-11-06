@@ -80,6 +80,8 @@ export const DEFAULTS: CrewConfig = {
 
 /** The highest cost cap any job may have (.crew.json or a CI product-pack budget). */
 export const MAX_COST_CAP_USD = 50;
+/** The highest spending cap for all jobs together (settings.json `spendCapUsd`, #112): a typo of a few zeros is refused. */
+export const MAX_SPEND_CAP_USD = 100 * MAX_COST_CAP_USD;
 /** How long crew's own test run may take, on the host or in a sandbox container. */
 export const TEST_TIMEOUT_MS = 30 * 60_000;
 

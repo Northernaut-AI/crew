@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, workerRoundStop } from "./base-sync.ts";
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
+import { budgetStop, refuseNewJob } from "./budget.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, warnUnchecked, workerStop } from "./flow-asks.ts";
 import { newJob, type StartOptions } from "./flow-new-job.ts";
@@ -26,7 +27,7 @@ const MAX_TEST_FIXES = 2;
  *   needs_human -(approve)-> reviewing if the code changed since the last review, else working with the last review   (never straight to push)
  *   parked (a step's commands the gate could not check, src/flow-asks.ts): needs_human -(approve)-> that step again, those commands allowed once
  *   any point: over_budget | failed | cancelled
- *   over_budget -(resume with a higher cap from a human)-> where it stopped. A push is never stopped: it costs no model money.
+ *   over_budget -(resume with a higher cap from a human, or under crew's spending cap again)-> where it stopped. A push is never stopped: it costs no model money.
  *
  * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
  * awaiting_push_approval, and only a human `approve` from there pushes.
@@ -76,6 +77,7 @@ export class Crew {
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
 	async start(task: string, repo: string, opts: StartOptions = {}): Promise<Job> {
+		refuseNewJob(this.store); // crew's spending cap (#112): before the job file, a branch or a worktree exists
 		const job = newJob(task, repo, withJobModels(this.configFor(repo, repo), opts.models), opts, dirname(this.store.dir));
 		this.store.save(job);
 		return withJobLock(this.store.dir, job.id, async () => { // from the first save, before any await (#55): a reject during setup waits
@@ -172,7 +174,7 @@ export class Crew {
 				raiseCostCap(job, costCap);
 				this.store.save(job);
 			}
-			if (job.status === "failed" && job.resumeFrom) job.status = job.resumeFrom;
+			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && job.costTotal <= job.costCap))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
 			return this.advance(isRunning(job) ? { ...job, note: undefined } : job); // the old stop reason is not true while it runs (#74)
 		});
 	}
@@ -211,11 +213,8 @@ export class Crew {
 		try {
 			while (true) {
 				if (cancelRequested(this.store.dir, job.id)) return job; // rejected from another process: it sets the status
-				// Not at pushing: it spends nothing, and stopping there would throw away a reviewed change.
-				if (job.status !== "pushing" && job.costTotal > job.costCap) {
-					if (job.status !== "over_budget") job.resumeFrom = job.status;
-					return this.stop(job, "over_budget", `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}`);
-				}
+				const over = budgetStop(job, this.store); // this job's cap, then crew's spending cap (#112); never at pushing, which spends nothing
+				if (over) return this.stop(Object.assign(job, { resumeFrom: job.status }), "over_budget", over);
 				switch (job.status) {
 					case "planning": {
 						// No step yet, so setup may never have finished: a crash, or a job from before setup failures cancelled it.
