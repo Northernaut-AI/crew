@@ -329,6 +329,19 @@ describe("review fixes: the caps (#112, #113)", () => {
 		assert.equal(m.engine.calls.length, 1);
 	});
 
+	test("--cap-only (the panel): the run that held the job let go before the CLI ran; the cap is saved and no step runs", async () => {
+		const m = tinyCrew({ planner: ["P"], worker: ["W"] });
+		const job = await m.crew.start("t", "/repo");
+		m.store.save({ ...job, status: "working" }); // a running status, and no process holds the lock any more
+		const calls = m.engine.calls.length;
+		const after = await m.crew.resume(job.id, 9, true);
+		assert.equal(m.store.load(job.id).costCap, 9);
+		assert.equal(m.store.load(job.id).status, "working", "not run: a plain resume would have run it");
+		assert.equal(after.costCap, 9);
+		assert.equal(m.engine.calls.length, calls);
+		assert.ok(!existsSync(join(m.store.dir, `${job.id}.cap`)));
+	});
+
 	test("crew delete removes a cap sent for the job", async () => {
 		const m = tinyCrew({});
 		m.store.save({ ...spent(0), id: "j202611060000dele" });

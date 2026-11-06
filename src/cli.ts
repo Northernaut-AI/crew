@@ -49,8 +49,9 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job
   crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
-  crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets the job's cap,
-                                      also while it runs or waits (a running job takes it at its next check, with no second run)
+  crew resume [<job>] [--cost-cap <usd> [--cap-only]]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets the job's cap,
+                                      also while it runs or waits (a running job takes it at its next check, with no second run);
+                                      --cap-only: only save the cap, never run the job (the panel's Change cost cap)
   crew log <job> [planner|reproducer|worker|reviewer|coach]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
@@ -153,12 +154,14 @@ export function panelArgs(args: string[]): { port: number; host: string; exposed
 }
 
 /** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
-export function resumeArgs(args: string[]): { id?: string; costCap?: number } {
+export function resumeArgs(args: string[]): { id?: string; costCap?: number; capOnly?: true } {
 	const id = positional(args, ["--cost-cap"])[0];
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
+	const capOnly = args.includes("--cap-only");
+	if (capOnly && costCap === undefined) throw new Error("--cap-only needs --cost-cap: crew resume <job> --cost-cap <usd> --cap-only");
 	if (costCap === undefined) return { id };
 	if (!id) throw new Error("--cost-cap needs a job: crew resume <job> --cost-cap <usd>");
-	return { id, costCap };
+	return { id, costCap, ...(capOnly ? { capOnly: true as const } : {}) };
 }
 
 export const UNFINISHED: Job["status"][] = ["planning", "reproducing", "working", "reviewing", "pushing", "failed"];
@@ -269,12 +272,12 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "resume": {
-			const { id: only, costCap } = resumeArgs(rest);
+			const { id: only, costCap, capOnly } = resumeArgs(rest);
 			const ids = only ? [only] : store.list().filter((j) => UNFINISHED.includes(j.status)).map((j) => j.id);
 			if (!ids.length) console.log("nothing to resume");
 			const done: Job[] = [];
 			for (const id of ids) {
-				const job = await (await crewFor(id)).resume(id, costCap);
+				const job = await (await crewFor(id)).resume(id, costCap, capOnly);
 				console.log(summary(job));
 				done.push(job);
 			}

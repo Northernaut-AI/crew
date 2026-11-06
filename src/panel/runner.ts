@@ -299,15 +299,14 @@ export class PanelRunner {
 	}
 
 	start(raw: ActionRequest): RunRecord {
-		try {
-			this.prune();
-		} catch {
-			// best effort: an old run left on disk changes nothing
-		}
+		try { this.prune(); } catch { /* best effort: an old run left on disk changes nothing */ }
 		const req = { ...raw, profile: this.profileFor(raw) };
 		const c = buildCommand(req);
+		// A new cap crew only hands over (#113): --cap-only, so the CLI saves it and never runs the job, whatever happens to the lock meanwhile.
+		const handOver = req.action === "resume" && req.costCap !== undefined && capHandedOver(c.jobId ? getJob(this.home, c.jobId) : undefined);
 		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
-		const mayOverlap = req.action === "log" || (req.action === "board" && req.dryRun) || (req.action === "resume" && req.costCap !== undefined && capHandedOver(c.jobId ? getJob(this.home, c.jobId) : undefined)); // read only, or a new cap crew only hands over (#113): never a resume that would run the job
+		else if (handOver) c.args.push("--cap-only");
+		const mayOverlap = req.action === "log" || (req.action === "board" && req.dryRun) || handOver; // read only, or a cap that is only handed over
 		const started = req.action === "list" ? listRecord(req) : req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : req.action === "board" ? { repo: resolve(req.repo as string) } : {};
 		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
 		if (!mayOverlap && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);

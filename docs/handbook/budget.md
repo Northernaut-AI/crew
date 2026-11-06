@@ -110,7 +110,7 @@ A person can change a job's cap after the job started, also while it runs or wai
 crew resume <job> --cost-cap 12
 ```
 
-In the panel: open the job, tap **Change cost cap**, type the cap, and tap **Set cap**. The button is there only when crew just hands the cap over: another crew process runs the job, or the job waits for you. A stuck job, an over-budget job or a failed job is resumed instead (Resume).
+In the panel: open the job, tap **Change cost cap**, type the cap, and tap **Set cap**. The panel sends `--cap-only`: crew only saves the cap, and never runs the job, also when its run ends just then. The button is there only when crew just hands the cap over: another crew process runs the job, or the job waits for you. A stuck job, an over-budget job or a failed job is resumed instead (Resume).
 
 | The job | What happens |
 | --- | --- |

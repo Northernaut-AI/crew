@@ -167,10 +167,10 @@ export class Crew {
 
 	/**
 	 * Continue a job after a crash or restart, from the last saved point.
-	 * `costCap`: a human's new cap (#113). Never re-read from .crew.json here: the worker can write that file.
+	 * `costCap`: a human's new cap (#113). Never re-read from .crew.json here: the worker can write that file. `capOnly` (the panel): only save it, never run the job.
 	 */
-	async resume(id: string, costCap?: number): Promise<Job> {
-		if (costCap !== undefined && lockHolder(this.store.dir, id)) return askCostCap(this.store, id, costCap); // the live run takes it at its next check: no second runner
+	async resume(id: string, costCap?: number, capOnly = false): Promise<Job> {
+		if (costCap !== undefined && (capOnly || lockHolder(this.store.dir, id))) return askCostCap(this.store, id, costCap); // to the live run, or saved under the lock: no run here
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
 			if (takeCostCap(job, this.store.dir, true)) this.store.save(job); // a cap sent to a run that ended first (#113)
