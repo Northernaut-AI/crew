@@ -8,6 +8,7 @@ import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
+import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
@@ -242,6 +243,9 @@ async function main(argv: string[]) {
 		case "approve":
 			{
 				const { id, base, asks, result, post } = approveArgs(rest);
+				// A board proposal (#137): show what --post would post, change nothing, exit 0.
+				const preview = post || base || asks || result ? undefined : proposalPreview(store.load(id));
+				if (preview) return void console.log(preview);
 				const job = await (await crewFor(id)).approve(id, base, asks, result, post);
 				console.log(summary(job));
 				process.exitCode = exitCodeFor([job]);
