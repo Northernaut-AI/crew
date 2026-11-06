@@ -31,12 +31,24 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `skipPushApproval` | `false` | New local jobs push and open a PR on an approving review with no person. See [Run without approval](#run-without-approval). |
 | `autoApprove` | none | Both skips at once. An old settings file has it. The panel replaces it with the two skips when you save. |
 | `fileIssues` | `true` | New local and board jobs file what their steps reported when they stop, once a worker step ran. Not when you reject the job; a board or fix job files only after its push. CI jobs ignore it: they need `--file-issues`. |
-| `tier2` | `ask` | What a job does when its plan touches Tier 2. A crew step can never change Tier 2 files: the permission gate refuses them, and there is no one to ask. `ask`: stop at plan approval and say so, even with `skipPlanApproval`. `proposal`: end the job as `proposal`, with the plan and no code. On a board job, `crew approve` (**Accept proposal**) posts it on the issue under your gh login and ends the job, and Auto-pick does not pick the issue again, accepted or rejected (#137). `skip`: as `ask`, and board passes (Auto-pick) do not pick `risk:tier2` issues. A worker round that the gate stops from changing a Tier 2 file stops at once, whatever the mode. The panel can change it: each value only makes jobs stop earlier. |
+| `tier2` | `ask` | What a job does when its plan touches Tier 2: see [When a plan touches Tier 2](#when-a-plan-touches-tier-2). A crew step can never change Tier 2 files: the permission gate refuses them, and there is no one to ask. `ask`: stop at plan approval and say so, even with `skipPlanApproval`. `proposal`: end the job as `proposal`, with the plan and no code. On a board job, `crew approve` (**Accept proposal**) posts it on the issue under your gh login and ends the job, and Auto-pick does not pick the issue again, accepted or rejected (#137). `skip`: as `ask`, and board passes (Auto-pick) do not pick `risk:tier2` issues. A worker round that the gate stops from changing a Tier 2 file stops at once, whatever the mode. The panel can change it: each value only makes jobs stop earlier. |
 | `runTests` | `false` | New local jobs run the repo's test command, outside the permission gate, before the first worker step and on each new commit. Without a sandbox it runs on this machine: the worker can change what that command runs (`package.json` scripts, test files), so this runs agent-written code with your login. A job with a `sandbox` runs it in its container instead (`docker exec`, `CI=1`). Board and fix jobs never do. Set it by hand in the file: the panel cannot change it. `crew run --no-run-tests` turns it off for one job. |
 | `models` | none | The model of each role, for all folders. |
 | `repos.<folder>.models` | none | The model of each role, for one folder. The key is the absolute path of the main checkout. |
 | `tier2Paths` | none | More Tier 2 globs, for all folders. See [Tier 2 paths in the settings](#tier-2-paths-in-the-settings). |
 | `repos.<folder>.tier2Paths` | none | More Tier 2 globs, for one folder. A save of a folder's models keeps its `tier2Paths`, and the other way round. |
+
+### When a plan touches Tier 2
+
+Tier 2 paths are the risky files of a repo: the `tier2:` list of its [risk-map.yml](#risk-mapyml), crew's built-in list when it has none, and the [paths in the settings](#tier-2-paths-in-the-settings). A crew step can never change them: the permission gate asks a person about each Tier 2 change, and a step has no one to ask. The `tier2` setting decides what a job does when its **plan** names one. The panel's Settings tab shows the same three choices.
+
+| Panel label | Value | What the job does | What happens on the Board |
+| --- | --- | --- | --- |
+| Ask me (default) | `ask` | Stops at plan approval, with a note that names the Tier 2 paths, even with `skipPlanApproval`. Approve only if a person will make those changes; otherwise reject. | Auto-pick still picks `risk:tier2` issues. Each one runs alone. |
+| Proposal only | `proposal` | Ends as `proposal`. The plan is the proposal: no code is written and nothing is pushed. A person makes the change. | **Accept proposal** (`crew approve <job> --post`) posts the plan on the issue and ends the job. Accepted or rejected, Auto-pick does not pick that issue again on its own (#137); **Start job** does. A proposal holds its issue but no slot. |
+| Skip on Auto-pick | `skip` | As `ask`. | Auto-pick does not pick `risk:tier2` issues. **Start job** on one asks as usual. |
+
+Whatever the value, a worker round that the gate stops from changing a Tier 2 file stops the job at once, with the paths in the note. The panel may change this setting because each value only makes a job stop earlier. CI mode (`crew run --ci`) always ends a Tier 2 plan or change as a proposal, and does not read it. See `docs/adr/0010-tier2-without-a-person.md`.
 
 ### Tier 2 paths in the settings
 

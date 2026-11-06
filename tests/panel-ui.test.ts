@@ -6,6 +6,7 @@ import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 import { effectiveList, ownGlobs, parseGlobLines, riskMapSection } from "../src/panel/ui/riskmap.js";
+import { headingId } from "../src/panel/ui/markdown.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "asks.js"].map(ui).join("\n");
@@ -722,6 +723,22 @@ test("a hand-off job's next step is the publish command, as the CLI says (#51)",
 	assert.equal(nextHint({ ...h, id: "j1", status: "ready", repo: "C:\\Users\\First Last\\r", ci: { handoff: "C:\\out dir" } }).command, 'crew publish --handoff "C:\\out dir" --repo "C:\\Users\\First Last\\r"', "spaces are quoted");
 	for (const bad of ["/w/$(rm -rf x)", "/w/a;b", '/w/a"b', "/w/`x`"]) assert.equal(nextHint({ id: "j1", status: "ready", repo: bad, ci: { handoff: "/tmp/out" } }).command, undefined, `nothing to paste for ${bad}`);
 	assert.equal(nextHint({ id: "j1", status: "ready", repo: "/w/r" }).command, undefined, "no hand-off folder saved: no placeholder to copy");
+});
+
+test("Settings explains each Tier 2 choice: what the job does and what the Board does, with a link that opens a real section (#136)", () => {
+	const settings = ui("settings.js");
+	const table = /const TIER2_OPTIONS = \[([^]*?)\n\];/.exec(settings)![1];
+	const rows = [...table.matchAll(/^\t\["(\w+)", "([^"]+)", "([^"]+)", "([^"]+)"\],$/gm)];
+	assert.deepEqual(rows.map((r) => r[1]), ["ask", "proposal", "skip"], "one row per value crew accepts");
+	assert.match(rows[0][3], /even when Skip plan approval is on/);
+	assert.match(rows[1][3], /No code is written and nothing is pushed/);
+	assert.match(rows[1][4], /Accept proposal posts the plan on the issue\. Auto-pick does not pick that issue again/, "the Board since #137");
+	assert.match(rows[2][4], /Auto-pick leaves risk:tier2 issues alone\. Start job on one still works and asks/);
+	assert.match(settings, /<dl class="options" id="s-tier2-options">/);
+	assert.match(settings, /aria-describedby="s-tier2-help s-tier2-options"/);
+	const link = /href="\/docs#configuration\/([\w-]+)"/.exec(settings)![1];
+	const heads = [...readFileSync(new URL("../docs/handbook/configuration.md", import.meta.url), "utf8").matchAll(/^#{2,4} (.+)$/gm)].map((m) => headingId(m[1]));
+	assert.ok(heads.includes(link), `no heading for #${link}`);
 });
 
 describe("panel Risk map section", () => {

@@ -4,6 +4,13 @@ import { parseGlobLines, riskMapSection } from "/riskmap.js";
 import { $, api, notify, state } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach"];
+
+/** The `tier2` setting: value, label, what the job does, what happens to a Board issue (#136, ADR 0010). Fixed text, no input in it. */
+const TIER2_OPTIONS = [
+	["ask", "Ask me (default)", "The job stops after the plan and names the Tier 2 files, even when Skip plan approval is on. Approve only if a person will make those changes; otherwise reject.", "Auto-pick still picks risk:tier2 issues, one at a time, alone."],
+	["proposal", "Proposal only", "The job ends with the plan as a proposal. No code is written and nothing is pushed: a person makes the change.", "Accept proposal posts the plan on the issue. Auto-pick does not pick that issue again on its own; start it by hand with Start job."],
+	["skip", "Skip on Auto-pick", "A job stops after the plan, as with Ask me.", "Auto-pick leaves risk:tier2 issues alone. Start job on one still works and asks as usual."],
+];
 export const JOB_ROLES = ["planner", "worker", "reviewer", "reproducer"];
 
 /** The choices the model fields offer. Empty when Pi could not list them: the fields still take a typed name. */
@@ -47,8 +54,9 @@ export async function settingsScreen() {
 		<h3>Tier 2</h3>
 		<div class="group">
 			<div class="setting"><div class="grow"><label for="s-tier2">When a plan touches Tier 2</label>
-				<p class="muted" id="s-tier2-help">A crew step can never change Tier 2 files. Ask stops for you, even with plan approval skipped. Proposal ends the job with the plan, and no code. Skip also keeps Auto-pick off risk:tier2 issues.</p></div>
-				<select id="s-tier2" class="field" aria-describedby="s-tier2-help">${[["ask", "Ask me"], ["proposal", "Proposal only"], ["skip", "Skip on Auto-pick"]].map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+				<p class="muted" id="s-tier2-help">Tier 2 files are the risky ones listed under Files that need a person, below: secrets, dependencies, auth, payments. A crew step can never change them, so a plan that names one needs a decision. <a href="/docs#configuration/when-a-plan-touches-tier-2" target="_blank" rel="noopener">More about Tier 2</a></p></div>
+				<select id="s-tier2" class="field" aria-describedby="s-tier2-help s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+			<dl class="options" id="s-tier2-options">${TIER2_OPTIONS.map(([, t, job, board]) => `<dt>${t}</dt><dd>${job} <span class="muted">On the Board: ${board}</span></dd>`).join("")}</dl>
 		</div>
 		<details class="more"><summary>What still stops a job</summary><ul>
 			<li>A review that says NEEDS HUMAN, or gives no verdict.</li>
