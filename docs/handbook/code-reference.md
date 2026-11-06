@@ -70,14 +70,14 @@ scripts/setup.sh    hooks and tests
 | Name | Purpose |
 | --- | --- |
 | `main` | Reads the command and calls the matching code. |
-| `summary` | Formats a job for the terminal. |
+| `summary` | Formats a job for the terminal. A parked job also lists every pending command in full, and the `asks` hash for `crew approve --asks`. |
 | `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag or an unknown flag is an error. |
 | `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
 | `deleteJob` | `crew delete`: under the job's lock, removes the job's worktree, then the job file. |
 | `refusedInStep` | Refuses the commands that act for a person (`run`, `approve`, `reject`, `resume`, `delete`, `publish`, `merge`, `pr-ready`, `board`, `fix-pr`, `improve`, `panel`, `issues --file`) when `CREW_ROLE` is set, so a step cannot run them. |
 | `ciConfig`, `crewFor` | Build the config and the `Crew` for a job. |
 | `panelArgs` | Parses `crew panel` flags. |
-| `approveArgs`, `rejectArgs` | Parse `crew approve` and `crew reject` flags. A missing `--base` or `--asks` value, or a bad hash, is an error. `rejectArgs` keeps the other words as the reason. |
+| `approveArgs`, `rejectArgs` | Parse `crew approve` and `crew reject` flags. A missing `--base`, `--asks` or `--result` value, a bad hash, or a result over 1000 characters is an error. `rejectArgs` reads `--asks` only right after the job, and `--` ends the flags; the other words are the reason. |
 | `resumeArgs` | Parses `crew resume` flags. A bad `--cost-cap` is an error. |
 | `boardIssueArg` | Reads `--issue <n>` for `crew board` (in `src/board-cli.ts`, exported here too). |
 | `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
@@ -159,15 +159,15 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | Name | Purpose |
 | --- | --- |
 | `parkOn` | After a worker or reviewer step: the commands it asked for, grantable or not, become the job's `pendingCommands`, and the note (after a note the step already left). Never for a CI job, a command a person denied or went on without (`ranByPerson`), or one this very step was granted. |
-| `parkNote`, `fenced` | The note of a parked job: the exact commands, one per line in a fence that none of them can close, shown with `shownCommand`, and what approve and reject do. The ones no grant can allow come in their own list, each with its reason: run it yourself, then approve to go on without it. |
+| `parkNote`, `fenced` | The note of a parked job: the exact commands, one per line in a fence that none of them can close, shown with `shownCommand` and never cut (only a too-long one is), and what approve and reject do. The ones no grant can allow come in their own list, each with its reason: run it yourself, then approve to go on without it. |
 | `GRANT_RISK`, `OTHERS_RISK` | What a grant allows beyond the command, and the line for a board or fix job. The panel says the same words. |
 | `workerStop` | Why a worker round stops: a base-branch merge stop first, then a park, then no commits. A parked round that made commits keeps `headAfter`. |
-| `asksHash`, `asksArgs`, `checkAsks` | The short hash of the commands a parked job waits on (`none` when it waits on none); the panel's `asks` as `--asks <hash>`; and the check before `crew approve` changes anything, which also refuses `none` once the job is parked. |
-| `fromHuman` | `crew approve` from `needs_human`: a parked job commits hand edits, then runs the refused role again with its grant; any other goes on as `afterHuman` says. Moved here from `src/flow.ts`. |
+| `asksHash`, `asksArgs`, `checkAsks`, `MAX_RESULT_CHARS` | The short hash of the commands a parked job waits on (`none` when it waits on none); the panel's `asks` as `--asks <hash>`; and the check before `crew approve` changes anything, which also refuses `none` once the job is parked.. `MAX_RESULT_CHARS`: the longest `--result` text. |
+| `fromHuman` | `crew approve` from `needs_human`: a parked job with a grant commits hand edits, then runs the refused role again with it. With nothing grantable it goes on as `afterHuman` says, and a reviewer whose code did not change keeps its review: the same round goes on from it, with no new step. A `--result` text goes to the next worker or reviewer prompt. Moved here from `src/flow.ts`. |
 | `isParked`, `rejectParked`, `denyFirst` | A job that waits on refused commands at `needs_human`; and `crew reject` of one, under its lock: the commands are denied, the reason kept for later prompts, and the job stays at `needs_human`. A job no longer parked on the commands the person saw makes `crew reject` refuse and change nothing. `denyFirst` makes that choice for `Crew.reject`: deny, refuse, or let reject cancel. |
 | `tidyAsks` | A job that leaves `needs_human` waits on nothing; a cancelled or done job keeps no grant. |
 | `grantedTo` | The grant of one step: its job's `grants`, for that role and round only. Never in CI. |
-| `endGrant` | When a step finished: the grant is cleared, and the step it was for keeps it in `granted`. |
+| `endGrant` | When a step finished: the grant is cleared (the step it was for keeps it in `granted`), and a worker or reviewer step clears the person's `--result` text. |
 | `warnUnchecked` | #69, at each step start: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev), and clears it otherwise. |
 
 ## src/flow-new-job.ts

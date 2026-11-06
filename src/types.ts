@@ -189,6 +189,8 @@ export interface Job {
 	deniedCommands?: string[];
 	denyReasons?: string[];
 	ranByPerson?: string[];
+	/** `crew approve --result` from needs_human (#101): what the person did or found, for the next worker or reviewer prompt (as data). Cleared when that step finishes. */
+	personResult?: string;
 	/** Worked out at each step start: every command the gate cannot check will park this job (no Jev key and no allowed list, or an engine with no Jev; #69). `crew status` and the job page show it. */
 	gateWarning?: string;
 }

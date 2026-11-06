@@ -66,13 +66,20 @@ test("approveArgs: --asks takes the 12-character hash of the commands the person
 	assert.throws(() => approveArgs(["j1", "--asks"]), /--asks needs/);
 	assert.throws(() => approveArgs(["j1", "--asks", "npm test"]), /asks must be the 12-character hash/);
 	assert.deepEqual(approveArgs(["j1", "--asks", "none"]), { id: "j1", asks: "none" });
+	assert.deepEqual(approveArgs(["j1", "--result", "-ran npm test by hand"]), { id: "j1", result: "-ran npm test by hand" });
+	assert.throws(() => approveArgs(["j1", "--result", "x".repeat(1001)]), /at most 1000/);
+	assert.throws(() => approveArgs(["j1", "--result"]), /--result needs/);
 });
 
 test("rejectArgs: the job, the reason words, and --asks with the commands the page showed (#101)", () => {
 	assert.deepEqual(rejectArgs(["j1"]), { id: "j1" });
 	assert.deepEqual(rejectArgs(["j1", "not", "needed"]), { id: "j1", reason: "not needed" });
-	assert.deepEqual(rejectArgs(["j1", "no", "--asks", "0123456789ab"]), { id: "j1", reason: "no", asks: "0123456789ab" });
+	assert.deepEqual(rejectArgs(["j1", "--asks", "0123456789ab", "--", "no"]), { id: "j1", reason: "no", asks: "0123456789ab" });
 	assert.throws(() => rejectArgs(["j1", "--asks"]), /asks must be/);
+	// R6: the flag only right after the job; `--` ends flags, and a reason may be the word --asks itself.
+	assert.deepEqual(rejectArgs(["j1", "--", "--asks"]), { id: "j1", reason: "--asks" });
+	assert.deepEqual(rejectArgs(["j1", "--asks", "none", "--", "--asks", "0123456789ab"]), { id: "j1", reason: "--asks 0123456789ab", asks: "none" });
+	assert.deepEqual(rejectArgs(["j1", "no", "--asks", "x"]), { id: "j1", reason: "no --asks x" }, "after the reason it is just a word");
 	assert.throws(() => rejectArgs([]), /job id/);
 });
 

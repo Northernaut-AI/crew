@@ -34,7 +34,7 @@ export function parkedWhy(job) {
 		points: [`The permission gate could not check ${commands(p.length)} of the ${role} (round ${round}), and nobody can answer it during a run, so it refused them ${ESCAPES}:`, ...p.map(line)],
 		todo: [
 			...(grantable ? [`Approve allows exactly the commands that can be granted for one more ${role} step, which starts at once.`, ...risks(job)] : []),
-			...(grantable < p.length ? [`A command that cannot be granted: run it yourself, then Approve to go on without it${grantable ? "" : ` (the ${role} runs again)`}.`] : []),
+			...(grantable < p.length ? [`A command that cannot be granted: run it yourself, then Approve to go on without it${grantable ? "" : `: the job goes on from where it stopped, and the ${role} does not run again`}. You can say what you did or found; the next step reads it.`] : []),
 			"Reject denies them: later steps are told not to run them, and the job waits for you again. Then Approve goes on without them, and Reject cancels the job.",
 		],
 	};
@@ -49,7 +49,7 @@ export function parkedConfirm(action, job) {
 	if (!p || (action !== "approve" && action !== "reject")) return null;
 	const list = p.map((ask) => (ask.why ? line(ask) : shownCommand(ask.command)));
 	const grantable = p.filter((c) => !c.why).length;
-	if (action === "approve" && !grantable) return { title: "Go on without these commands?", body: `No grant can allow them: run them yourself first. The ${p[0].role} then runs again, and later steps are told not to run them ${ESCAPES}:`, list, confirm: "Go on", danger: false };
+	if (action === "approve" && !grantable) return { title: "Go on without these commands?", body: `No grant can allow them: run them yourself first. The job then goes on from where it stopped (the ${p[0].role} does not run again), and later steps are told not to run them ${ESCAPES}:`, list, confirm: "Go on", danger: false, result: true };
 	if (action === "approve") return { title: `Allow ${commands(grantable)} once?`, body: `The ${p[0].role} runs again, and the gate lets it run exactly the commands that can be granted, in that one step only. ${risks(job).join(" ")} ${ESCAPES}`, list, confirm: "Allow once", danger: true };
 	return { title: `Deny ${commands(p.length)}?`, body: "The job is not cancelled. It waits for you again: then Approve goes on without these commands, and Reject cancels it. Later steps are told not to run them:", list, confirm: "Deny", danger: false };
 }

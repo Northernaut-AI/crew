@@ -31,8 +31,8 @@ export const GRANT_RISK = "It also allows the same command followed by more plai
 export const OTHERS_RISK = "This job works from other people's text or code (a GitHub issue or someone's PR): that text may have led the worker to this command, and that code is what it runs.";
 const actsForOthers = (job: Job) => job.issue !== undefined || !!job.pushTo;
 
-/** A command as a line of a note: shown with every character (shownCommand), a long one cut (the job file has it whole). */
-const noteLine = (command: string) => (command.length > 300 ? `${shownCommand(command.slice(0, 300))} ... (cut)` : shownCommand(command));
+/** A command as a line of a note: shown with every character (shownCommand). Only one too long to grant is cut (the job file has it whole); a grantable one is always shown in full. */
+const noteLine = (command: string, why?: string) => (why === "too long" ? `${shownCommand(command.slice(0, 300))} ... (cut)` : shownCommand(command));
 
 /**
  * A parked job's note: the exact commands, one per line in a fence, and what approve and reject do with them. The ones no grant can
@@ -48,7 +48,7 @@ export function parkNote(job: Job, pending: PendingCommand[]): string {
 	return [
 		`the permission gate could not check ${plural(n, "command")} of the ${role} (round ${round}) and refused ${them(n)} (${reasons}):`,
 		...(g ? [...fenced(grantable.map((p) => noteLine(p.command))), `Approve allows exactly ${g === 1 ? "this command" : "these commands"} for one more ${role} step, which runs now. ${GRANT_RISK}${actsForOthers(job) ? ` ${OTHERS_RISK}` : ""}`] : []),
-		...(ungrantable.length ? [`Refused, cannot be granted: run ${ungrantable.length === 1 ? "it" : "each"} yourself, then approve to go on without ${them(ungrantable.length)}${g ? "" : ` (approve runs the ${role} again)`}:`, ...fenced(ungrantable.map((p) => `[${p.why}] ${noteLine(p.command)}`))] : []),
+		...(ungrantable.length ? [`Refused, cannot be granted: run ${ungrantable.length === 1 ? "it" : "each"} yourself, then approve to go on without ${them(ungrantable.length)}${g ? "" : ` (approve goes on from where the job stopped; it does not run the ${role} again)`}:`, ...fenced(ungrantable.map((p) => `[${p.why}] ${noteLine(p.command, p.why)}`))] : []),
 		`Reject denies ${them(n)}, and later steps are told not to run ${them(n)}`,
 	].join("\n");
 }
@@ -83,6 +83,8 @@ export function workerStop(job: Job, step: Step, held: string | undefined, head:
  */
 export const asksHash = (job: Job): string => (job.pendingCommands?.length ? createHash("sha256").update(JSON.stringify(job.pendingCommands.map((p) => [p.role, p.round, p.command, p.why ?? ""]))).digest("hex").slice(0, 12) : "none");
 const ASKS_HASH = /^([0-9a-f]{12}|none)$/;
+/** The longest `--result` text a person can give with approve (#101). */
+export const MAX_RESULT_CHARS = 1000;
 
 /** The panel's `asks` as CLI arguments: `--asks <hash>`, or none. Anything else is refused. */
 export function asksArgs(value: unknown): string[] {
@@ -102,29 +104,37 @@ export function checkAsks(job: Job, asks: string | undefined): void {
  * `crew approve` from needs_human: where the job goes on, or undefined when it stays (a merge in the tree with conflicts). A parked
  * job commits what a person changed by hand, then runs the refused role again with its grant; any other goes on as `afterHuman` says.
  */
-export async function fromHuman(actions: Actions, job: Job, save: () => void): Promise<"working" | "reviewing" | undefined> {
+export async function fromHuman(actions: Actions, job: Job, save: () => void, result?: string): Promise<"working" | "reviewing" | undefined> {
 	if (await unfinishedMerge(actions, job, save)) return undefined; // never commit a merge's conflict markers
-	let to: "working" | "reviewing";
-	if (job.pendingCommands?.length) {
+	const parked = job.pendingCommands?.[0]?.role;
+	const granted = parked ? takeAsks(job) : false;
+	if (result) job.personResult = result;
+	if (parked === "reviewer" && !granted) {
+		// Nothing to grant: the review stands. Unless a person changed the code, the same round goes on from it, with no new step.
+		const before = (await actions.head(job.repo)).sha;
 		await commitHandEdits(actions, job);
-		to = grantAsked(job);
-	} else to = await afterHuman(actions, job);
+		if ((await actions.head(job.repo)).sha === before) return "reviewing";
+	}
+	let to: "working" | "reviewing";
+	if (granted) {
+		await commitHandEdits(actions, job);
+		to = parked === "worker" ? "working" : "reviewing";
+	} else to = await afterHuman(actions, job); // nothing granted: go on as from any needs_human, never the same step again for nothing
 	job.round += 1;
 	job.verdict = job.reviewedSha = undefined;
 	delete job.testFixes;
 	return afterSyncStop(actions, job, to);
 }
 
-/** The pending commands become the grant of the same role's step in the next round, which approve starts. */
-function grantAsked(job: Job): "working" | "reviewing" {
+/** The grantable pending commands become the grant of the same role's step in the next round, which approve starts; true if any. */
+function takeAsks(job: Job): boolean {
 	const pending = job.pendingCommands ?? [];
-	const role = pending[0].role;
 	const commands = pending.filter((p) => !p.why).map((p) => p.command);
 	const ran = pending.filter((p) => p.why).map((p) => p.command);
-	if (commands.length) job.grants = { role, round: job.round + 1, commands };
+	if (commands.length) job.grants = { role: pending[0].role, round: job.round + 1, commands };
 	if (ran.length) job.ranByPerson = [...new Set([...(job.ranByPerson ?? []), ...ran])]; // no grant could allow them: the person went on without
 	delete job.pendingCommands;
-	return role === "worker" ? "working" : "reviewing";
+	return commands.length > 0;
 }
 
 /** Waits on refused commands at needs_human. */
@@ -158,7 +168,8 @@ export const rejectParked = (store: Store, id: string, reason?: string, seen?: s
 export async function denyFirst(store: Store, id: string, reason: string | undefined, deny: boolean | string): Promise<Job | undefined> {
 	const seen = typeof deny === "string" ? deny : undefined;
 	if (!(seen === "none" ? isParked(store.load(id)) : seen !== undefined || (deny && isParked(store.load(id))))) return undefined;
-	const denied = seen === "none" ? undefined : await rejectParked(store, id, reason, seen);
+	if (seen === "none") throw new Error(`Job ${id} now waits on refused commands that the page did not show; nothing changed. Look again before you reject`);
+	const denied = await rejectParked(store, id, reason, seen);
 	if (!denied) throw new Error(`Job ${id}: the job is no longer waiting on these commands (or waits on others now); nothing changed. Look at it again`);
 	return denied;
 }
@@ -172,8 +183,9 @@ export function tidyAsks(job: Job): void {
 /** What `step`'s request adds to the allowed list: its job's grant, for that role and round only. Never in CI. */
 export const grantedTo = (job: Job, step: Pick<Step, "role" | "round">): string[] => (!job.ci && job.grants?.role === step.role && job.grants.round === step.round ? job.grants.commands : []);
 
-/** When a step finished: the grant was for the next step only. The step it was for keeps it, for the record. */
+/** When a step finished: the grant was for the next step only, and the person's result text for the next prompt. The step a grant was for keeps it, for the record. */
 export function endGrant(job: Job, step: Step): void {
+	if (job.personResult && (step.role === "worker" || step.role === "reviewer")) delete job.personResult;
 	if (!job.grants) return;
 	const granted = grantedTo(job, step);
 	if (granted.length) step.granted = granted;

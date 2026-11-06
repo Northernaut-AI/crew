@@ -154,7 +154,7 @@ The job page shows the task, what happened and what to do (for a failed or needs
 | --- | --- |
 | `awaiting_plan_approval` | Approve, Reject |
 | `needs_human` | Approve, Reject |
-| `needs_human`, parked on refused commands | Approve (the sheet says **Allow once**, lists the commands, and says what else the gate allows; it sends a hash of what it showed, so crew refuses if they changed; with only commands that cannot be granted it says **Go on**), Reject (the sheet says **Deny**: the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
+| `needs_human`, parked on refused commands | Approve (the sheet says **Allow once**, lists the commands, and says what else the gate allows; it sends a hash of what it showed, so crew refuses if they changed; with only commands that cannot be granted it says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads), Reject (the sheet says **Deny**: the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
 | `awaiting_push_approval` | Accept and create PR, Reject |
 | `failed` | Reject, Resume |
 | `over_budget`, can continue | Reject, Resume (asks for a cap) |

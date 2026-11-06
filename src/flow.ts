@@ -105,9 +105,10 @@ export class Crew {
 
 	/**
 	 * Human approval: of the plan, of pushing a reviewed branch (with its PR into `base`), or of going on from needs_human (`fromHuman`:
-	 * a parked job runs the refused step again with its grant). `asks`: the hash of the refused commands the person saw (#101).
+	 * a parked job runs the refused step again with its grant, or goes on when nothing was grantable). `asks`: the hash of the refused
+	 * commands the person saw (#101). `result`: what the person did or found, for the next worker or reviewer prompt.
 	 */
-	async approve(id: string, base?: string, asks?: string): Promise<Job> {
+	async approve(id: string, base?: string, asks?: string, result?: string): Promise<Job> {
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
 			const next: Partial<Record<Job["status"], Job["status"]>> = {
@@ -118,9 +119,10 @@ export class Crew {
 			let to = next[job.status];
 			if (!to) throw new Error(`Job ${id} is ${job.status}; nothing to approve`);
 			checkAsks(job, asks);
+			if (result !== undefined && job.status !== "needs_human") throw new Error(`Job ${id} is ${job.status}; --result is for going on from needs_human`);
 			if (base !== undefined) job.prBase = await checkedPrBase(job, base, this.actions);
 			if (job.status === "needs_human") {
-				const from = await fromHuman(this.actions, job, () => this.store.save(job));
+				const from = await fromHuman(this.actions, job, () => this.store.save(job), result);
 				if (!from) return job;
 				to = from;
 			}

@@ -6,7 +6,8 @@ import { boardMain } from "./board-cli.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
-import { asksArgs } from "./flow-asks.ts";
+import { shownCommand } from "./engines/durable-gate.ts";
+import { asksArgs, asksHash, MAX_RESULT_CHARS } from "./flow-asks.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
@@ -39,8 +40,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
   crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
-  crew approve <job> [--base <branch>] [--asks <hash>]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw)
-  crew reject <job> ["reason"] [--asks <hash>]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
+  crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw); --result: what you did or found, for the next step
+  crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
   crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
   crew log <job> [planner|reproducer|worker|reviewer|coach]   show step outputs
@@ -76,6 +77,7 @@ function summary(job: Job): string {
 		`  task: ${job.task}`,
 		...(job.note ? [`  note: ${job.note}`] : []),
 		...(job.gateWarning && !["done", "cancelled"].includes(job.status) ? [`  warning: ${job.gateWarning}`] : []),
+		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
 		...(issues ? [`  ${issues}`] : []),
 		...(next ? [`  next: ${next.replaceAll("<job>", job.id)}`] : []),
@@ -142,26 +144,32 @@ export function panelArgs(args: string[]): { port: number; host: string; exposed
 }
 
 /** `crew approve` options. A missing --base value is an error: falling back to main would open the PR against the wrong branch. */
-export function approveArgs(args: string[]): { id: string; base?: string; asks?: string } {
-	const id = need(positional(args, ["--base", "--asks"])[0]);
-	const value = (flag: string, what: string) => {
+export function approveArgs(args: string[]): { id: string; base?: string; asks?: string; result?: string } {
+	const id = need(positional(args, ["--base", "--asks", "--result"])[0]);
+	const value = (flag: string, what: string, anyText = false) => {
 		const i = args.indexOf(flag);
 		if (i < 0) return undefined;
 		const v = args[i + 1];
-		if (!v || v.startsWith("-")) throw new Error(`${flag} needs ${what}`);
+		if (!v?.trim() || (!anyText && v.startsWith("-"))) throw new Error(`${flag} needs ${what}`);
 		return v;
 	};
 	const base = value("--base", "a branch name");
 	const asks = value("--asks", "the hash of the commands you saw (#101)");
-	return { id, ...(base ? { base } : {}), ...(asks ? { asks: asksArgs(asks)[1] } : {}) };
+	const result = value("--result", "a short text: what you did or found", true);
+	if (result && result.length > MAX_RESULT_CHARS) throw new Error(`--result is at most ${MAX_RESULT_CHARS} characters`);
+	return { id, ...(base ? { base } : {}), ...(asks ? { asks: asksArgs(asks)[1] } : {}), ...(result ? { result } : {}) };
 }
 
 /** `crew reject` arguments: the job, an optional reason (the other words), and `--asks <hash>` (the panel: the refused commands it showed, #101). */
 export function rejectArgs(args: string[]): { id: string; reason?: string; asks?: string } {
-	const i = args.indexOf("--asks");
-	const asks = i < 0 ? undefined : asksArgs(args[i + 1] ?? "")[1];
-	const rest = i < 0 ? args : [...args.slice(0, i), ...args.slice(i + 2)];
-	return { id: need(rest[0]), ...(rest.length > 1 ? { reason: rest.slice(1).join(" ") } : {}), ...(asks ? { asks } : {}) };
+	const [id, ...rest] = args;
+	need(id);
+	// Flags only right after the job, and `--` ends them: a reason may then hold any word, `--asks` too.
+	let i = 0;
+	const asks = rest[0] === "--asks" ? ((i = 2), asksArgs(rest[1] ?? "")[1]) : undefined;
+	if (rest[i] === "--") i++;
+	const reason = rest.slice(i).join(" ");
+	return { id, ...(reason ? { reason } : {}), ...(asks ? { asks } : {}) };
 }
 
 /** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
@@ -258,8 +266,8 @@ async function main(argv: string[]) {
 		}
 		case "approve":
 			{
-				const { id, base, asks } = approveArgs(rest);
-				const job = await (await crewFor(id)).approve(id, base, asks);
+				const { id, base, asks, result } = approveArgs(rest);
+				const job = await (await crewFor(id)).approve(id, base, asks, result);
 				console.log(summary(job));
 				process.exitCode = exitCodeFor([job]);
 			}
