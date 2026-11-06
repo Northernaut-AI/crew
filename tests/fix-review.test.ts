@@ -279,3 +279,40 @@ test("GitActions review calls: one gh api POST on origin's repo, the body as a r
 		process.env.PATH = path;
 	}
 });
+
+// A shell-script gh: not on Windows.
+test("GitActions.commentIssueOnce: looks for your own comment with the mark first, then posts with --body-file on origin's repo (#137)", { skip: process.platform === "win32" }, async () => {
+	const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
+	execFileSync("git", ["init", "-q", bin]);
+	execFileSync("git", ["-C", bin, "remote", "add", "origin", "https://github.com/o/r.git"]);
+	const log = join(bin, "args");
+	const found = join(bin, "found");
+	// user -> the login; the comments read -> the contents of `found`; issue comment -> the body file's text, then the new URL.
+	writeFileSync(join(bin, "gh"), `#!/bin/sh
+printf '%s\\n' "$*" >> "${log}"
+case "$*" in
+  *" user "*) echo me ;;
+  *"/comments --jq"*) cat "${found}" ;;
+  "issue comment"*) for a in "$@"; do [ -n "$prev" ] && cat "$a" >> "${log}"; prev=""; [ "$a" = "--body-file" ] && prev=1; done; echo "https://github.com/o/r/issues/13#issuecomment-2" ;;
+esac
+`, { mode: 0o755 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}${delimiter}${path}`;
+	try {
+		writeFileSync(found, "");
+		const url = await new GitActions().commentIssueOnce(bin, 13, "the plan $(rm -rf /)\n<!-- crew:proposal j1 -->", "<!-- crew:proposal j1 -->");
+		assert.equal(url, "https://github.com/o/r/issues/13#issuecomment-2");
+		const calls = readFileSync(log, "utf8").split("\n");
+		assert.equal(calls[0], "api --hostname github.com user --jq .login");
+		assert.match(calls[1], /^api --hostname github\.com --paginate repos\/o\/r\/issues\/13\/comments --jq \.\[\] \| select\(\.user\.login == "me" and \(\.body \| rtrimstr\("\\n"\) \| endswith\("<!-- crew:proposal j1 -->"\)\)\) \| \.html_url$/);
+		assert.match(calls[2], /^issue comment 13 -R github\.com\/o\/r --body-file \S+body\.md$/);
+		assert.equal(calls.slice(3, 5).join("\n"), "the plan $(rm -rf /)\n<!-- crew:proposal j1 -->", "the body goes in a file, as it is");
+		writeFileSync(log, "");
+		writeFileSync(found, "https://github.com/o/r/issues/13#issuecomment-1\n");
+		assert.equal(await new GitActions().commentIssueOnce(bin, 13, "x", "<!-- crew:proposal j1 -->"), "https://github.com/o/r/issues/13#issuecomment-1", "posted before a crash: taken, not posted again");
+		assert.doesNotMatch(readFileSync(log, "utf8"), /issue comment/);
+		await assert.rejects(new GitActions().commentIssueOnce(bin, 1.5, "x", "m"), /refusing issue/);
+	} finally {
+		process.env.PATH = path;
+	}
+});

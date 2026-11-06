@@ -4,6 +4,7 @@ import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, warnUnchecked, workerStop } from "./flow-asks.ts";
 import { newJob, type StartOptions } from "./flow-new-job.ts";
+import { acceptProposal } from "./flow-proposal.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
 import { allowedFor, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
@@ -105,13 +106,15 @@ export class Crew {
 	}
 
 	/**
-	 * Human approval: of the plan, of pushing a reviewed branch (with its PR into `base`), or of going on from needs_human (`fromHuman`:
+	 * Human approval: of the plan, of pushing a reviewed branch (with its PR into `base`), of a board job's proposal (posted on its issue,
+	 * src/flow-proposal.ts), or of going on from needs_human (`fromHuman`:
 	 * a parked job runs the refused step again with its grant, or goes on when nothing was grantable). `asks`: the hash of the refused
 	 * commands the person saw (#101). `result`: what the person did or found, for the next worker or reviewer prompt.
 	 */
 	async approve(id: string, base?: string, asks?: string, result?: string): Promise<Job> {
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
+			if (job.status === "proposal") return acceptProposal(this.actions, job, () => this.store.save(job), [base, asks, result].some((v) => v !== undefined)); // #137
 			const next: Partial<Record<Job["status"], Job["status"]>> = {
 				awaiting_plan_approval: "working",
 				awaiting_push_approval: "pushing",
@@ -382,6 +385,7 @@ export class Crew {
 	private stop(job: Job, status: Job["status"], note?: string): Job {
 		job.status = status;
 		job.note = note;
+		if (status === "proposal") job.proposed = true; // kept after an accept or a reject: a board pass leaves the issue (#137)
 		if (status !== "failed" && status !== "over_budget") delete job.resumeFrom;
 		tidyAsks(job);
 		this.store.save(job);

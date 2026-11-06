@@ -16,6 +16,7 @@ tier2:
   # - "src/flow-steps.ts"
   # - "src/flow-asks.ts"
   # - "src/flow-new-job.ts"
+  # - "src/flow-proposal.ts"
   # - "src/base-sync.ts"
   # - "src/sandbox.ts"
   # - "src/engines/**"

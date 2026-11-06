@@ -1,14 +1,15 @@
 /**
- * GitActions' gh calls on PR review threads (#132). Each names origin's repo, never one gh would pick from other remotes, and runs
- * from the job's folder as the other PR calls do. `-f` sends text as it is: a body starting with `@` is no file to read.
+ * GitActions' gh calls on PR review threads (#132) and the comment of an accepted proposal (#137). Each names origin's repo, never
+ * one gh would pick from other remotes, and runs from the job's folder as the other PR calls do. `-f` sends text as it is: a body
+ * starting with `@` is no file to read.
  */
 import { parseRemote } from "./pr.ts";
-import { run } from "./run.ts";
+import { run, withBodyFile } from "./run.ts";
 
 async function origin(repo: string) {
 	const o = parseRemote(await run("git", ["remote", "get-url", "origin"], repo));
 	if (!o) throw new Error("origin is not a GitHub repository");
-	return { host: o.host, path: `repos/${o.owner}/${o.name}` };
+	return { host: o.host, path: `repos/${o.owner}/${o.name}`, slug: `${o.host}/${o.owner}/${o.name}` };
 }
 
 /** `run`, with an error that leaves out the command line: it holds the reply's text, which must not decide what the error means. */
@@ -44,6 +45,17 @@ export const reviewGh = {
 		const o = await origin(repo);
 		const status = (await gh(["api", "--hostname", o.host, `${o.path}/compare/${sha}...${branch}`, "--jq", ".status"], repo)).trim();
 		return status === "ahead" || status === "identical";
+	},
+	/** Your comment that already ends with `mark` (a crash after the post, before the save) is taken, not posted twice. */
+	async commentIssueOnce(repo: string, n: number, body: string, mark: string): Promise<string> {
+		if (!Number.isSafeInteger(n) || n < 1) throw new Error(`refusing issue ${n}`);
+		const o = await origin(repo);
+		const me = (await gh(["api", "--hostname", o.host, "user", "--jq", ".login"], repo)).trim();
+		const mine = `.[] | select(.user.login == ${JSON.stringify(me)} and (.body | rtrimstr("\\n") | endswith(${JSON.stringify(mark)}))) | .html_url`;
+		const posted = (await gh(["api", "--hostname", o.host, "--paginate", `${o.path}/issues/${n}/comments`, "--jq", mine], repo)).split("\n").find((l) => l.trim());
+		if (posted) return posted.trim();
+		// --body-file: a long body would pass the command line limit (32 KB on Windows). gh prints the new comment's URL.
+		return (await withBodyFile(body, (file) => gh(["issue", "comment", String(n), "-R", o.slug, "--body-file", file], repo))).trim();
 	},
 	async resolveReviewThread(repo: string, thread: string): Promise<void> {
 		const o = await origin(repo);

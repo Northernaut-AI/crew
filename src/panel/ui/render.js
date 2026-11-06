@@ -119,7 +119,7 @@ export function nextHint(job, base) {
 		const [dir, repo] = [pathArg(job.ci?.handoff), pathArg(job.baseRepo ?? job.repo)];
 		return dir && repo ? { text, command: `crew publish --handoff ${dir} --repo ${repo}` } : { text };
 	}
-	if (job.status === "proposal") return { text: "Tier 2: crew did not push anything. Read the proposal below. A person makes this change by hand, so there is nothing to approve here." };
+	if (job.status === "proposal") return { text: job.issue !== undefined && !job.ci ? `Tier 2: crew wrote no code. Read the proposal below. Accept proposal posts it as a comment on issue #${job.issue} under your name and ends the job; then a person makes the change. Reject drops it. Either way, Auto-pick does not start this issue again: start it by hand on the Board.` : "Tier 2: crew wrote no code. Read the proposal below. This job has no issue to post it on: copy the proposal by hand, and a person makes the change." }; // #137
 	const a = nextAction(job.status);
 	// The base branch conflicts with the job branch (#131): same test as afterSyncStop in src/base-sync.ts.
 	if (job.status === "needs_human" && job.syncMerge?.files?.length && job.syncMerge.round === undefined) return { text: `${job.syncMerge.base} moved and conflicts with this branch. Approve to let a worker resolve the conflicts, then the reviewer checks it. Or merge origin/${job.syncMerge.base} into the branch yourself, resolve, commit, and approve: crew reviews your merge. Or reject.` };
@@ -130,13 +130,14 @@ export function nextHint(job, base) {
 	return { text: "" };
 }
 
-/** Same list as DELETABLE in src/store.ts, which the browser cannot import; a test keeps them equal. */
+/** Same list as DELETABLE in src/store.ts, and the same rule as its givesBack, which the browser cannot import; a test keeps them equal. */
 export const DELETABLE = ["done", "cancelled", "proposal", "ready", "failed", "over_budget"];
+export const givesBack = (job) => job.status === "cancelled" || !!job.proposalUrl;
 
 /** Which action buttons to show. "accept" is `crew approve` of a reviewed branch: it pushes and opens the PR. */
 export function actionsFor(job) {
 	const a = [];
-	if (job.status === "awaiting_plan_approval" || job.status === "needs_human") a.push("approve");
+	if (job.status === "awaiting_plan_approval" || job.status === "needs_human" || (job.status === "proposal" && job.issue !== undefined && !job.ci)) a.push("approve"); // a board proposal: Accept proposal (#137)
 	if (job.status === "awaiting_push_approval") a.push("accept");
 	// A job another crew process runs can be rejected: crew stops that process first (#55).
 	if (stalled(job) || job.runner || ["awaiting_plan_approval", "awaiting_push_approval", "needs_human", "over_budget", "failed"].includes(job.status) || (job.status === "proposal" && job.issue !== undefined)) a.push("reject"); // a board proposal holds its issue: reject frees it
@@ -145,7 +146,7 @@ export function actionsFor(job) {
 	// Not while it runs: crew refuses, because two processes would be saving the job.
 	if (nextAction(job.status) !== "watch" && pendingFindings(job).length) a.push("issues");
 	// Same rule as holdsIssue in src/store.ts: a job that still holds a board issue is rejected first, never deleted (#79).
-	if (DELETABLE.includes(job.status) && !((job.issue !== undefined || job.ci?.issue) && job.status !== "cancelled")) a.push("delete");
+	if (DELETABLE.includes(job.status) && !((job.issue !== undefined || job.ci?.issue) && !givesBack(job))) a.push("delete");
 	return a;
 }
 
@@ -153,6 +154,7 @@ export const pendingFindings = (job) => (job.findings ?? []).filter((f) => !f.is
 
 export const actionLabel = (a, job) => {
 	if (a === "accept") return "Accept and create PR";
+	if (a === "approve" && job.status === "proposal") return "Accept proposal";
 	if (a === "issues") return `File issues (${pendingFindings(job).length})`;
 	return a[0].toUpperCase() + a.slice(1);
 };
@@ -178,6 +180,7 @@ export function confirmCopy(action, job, base = "") {
 	}
 	if (action === "reject") return { title: "Reject this job?", body: `${job.id} will be cancelled. This cannot be undone.`, confirm: "Reject", danger: true };
 	if (action === "delete") return { title: "Delete this job?", body: `${job.id} and its step logs are removed from the panel, and its worktree if it has one. Its branch stays. This cannot be undone.`, confirm: "Delete", danger: true };
+	if (action === "approve" && job.status === "proposal") return { title: "Post this proposal on the issue?", body: `Crew posts the proposal below as a comment on issue #${job.issue}, under your name (your gh login). It hides tokens and breaks mentions, but a model wrote this text: read it first. The job is then done, and crew removes the assignment it made. Auto-pick does not start this issue again; Start job on the Board does.`, confirm: "Post under my name", danger: false };
 	if (action === "approve") return { title: "Approve this job?", body: job.status === "awaiting_plan_approval" ? "The worker starts on the plan now." : "If you changed the code, the reviewer looks at it. If not, the worker gets the last review.", confirm: "Approve", danger: false };
 	if (job.status === "over_budget") return { title: "Continue with a higher cap?", body: `It has spent $${job.costTotal.toFixed(2)} and continues from where it stopped, up to the new cap.`, confirm: "Resume", danger: false };
 	return { title: "Resume this job?", body: job.status === "failed" ?"It continues from the failed step." : "It continues from the last saved step. Crew refuses if another process still runs this job.", confirm: "Resume", danger: false };
@@ -315,7 +318,7 @@ export function boardColumns(jobs, issues, prs, me = "") {
 		.map((j) => ({ ...j, assignedToMe: !!isMine(issues.find((i) => i.number === jobIssue(j)) ?? {}) }));
 	const hidden = new Set([...progress, ...jobs.filter((j) => j.status === "done" && prFor.has(j.branch))].map(jobIssue));
 	const open = issues.filter((i) => !hidden.has(i.number)).map((i) => {
-		const job = jobs.find((j) => j.status === "done" && jobIssue(j) === i.number);
+		const job = jobs.find((j) => j.status === "done" && !j.proposalUrl && jobIssue(j) === i.number); // an accepted proposal gave its issue back (#137)
 		return job ? { ...i, job } : i;
 	});
 	return {

@@ -9,10 +9,16 @@ export const DELETABLE: JobStatus[] = ["done", "cancelled", "proposal", "ready",
 const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
 
 /**
- * A job file is the only record that a board issue is taken (#79): deleting a done, failed or over-budget job that holds one
- * would let the next board pass start a second job and a second PR for it. A rejected (cancelled) job has given it back.
+ * A job gives its issue back when it is rejected (cancelled), or when a person accepted its proposal (#137): the proposal is on the
+ * issue, and a person starts the next job by hand. Kept equal to `givesBack` in src/panel/ui/render.js by a test.
  */
-export const holdsIssue = (job: Pick<Job, "issue" | "ci" | "status">): boolean => (job.issue !== undefined || !!job.ci?.issue) && job.status !== "cancelled";
+export const givesBack = (job: Pick<Job, "status" | "proposalUrl">): boolean => job.status === "cancelled" || !!job.proposalUrl;
+
+/**
+ * A job file is the only record that a board issue is taken (#79): deleting a done, failed or over-budget job that holds one
+ * would let the next board pass start a second job and a second PR for it. A job that gave it back (`givesBack`) does not hold it.
+ */
+export const holdsIssue = (job: Pick<Job, "issue" | "ci" | "status" | "proposalUrl">): boolean => (job.issue !== undefined || !!job.ci?.issue) && !givesBack(job);
 
 /** The logbook: one JSON file per job, written atomically after every change. */
 export class Store {

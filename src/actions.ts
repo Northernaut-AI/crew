@@ -6,12 +6,12 @@ import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
 import { assertGitVersion, diffChanges, fetchOrigin, mergeHead } from "./git-base.ts";
 import { reviewGh } from "./review-gh.ts";
-import { noHooks, run, type RunError, scrubbedEnv } from "./run.ts";
+import { noHooks, run, type RunError, scrubbedEnv, withBodyFile } from "./run.ts";
 import { PrBaseMismatch } from "./types.ts";
 import type { Actions, Job } from "./types.ts";
 
 /** The process runner lives in src/run.ts; these stay importable from here. */
-export { noFsmonitorEnv, run, scrubbedEnv } from "./run.ts";
+export { noFsmonitorEnv, run, scrubbedEnv, withBodyFile } from "./run.ts";
 
 /**
  * `--repo` for gh: origin, where crew pushes. Left alone, gh picks from the remotes or `gh-resolved` (in a fork clone: upstream).
@@ -43,21 +43,6 @@ async function usesLfs(repo: string, sha: string): Promise<boolean> {
 		() => true,
 		() => false,
 	);
-}
-
-/**
- * Runs `use` with `text` in a new private file, then deletes it (#39). PR bodies hold plans and reviews: they no longer pile up in
- * the shared temp folder with default permissions, and two PRs opened in the same millisecond no longer share one file.
- */
-export async function withBodyFile<T>(text: string, use: (file: string) => Promise<T>): Promise<T> {
-	const dir = mkdtempSync(join(tmpdir(), "crew-body-"));
-	const file = join(dir, "body.md");
-	try {
-		writeFileSync(file, text, { mode: 0o600 });
-		return await use(file);
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
 }
 
 /** A --git-dir that does not exist: git looks for no repository, so no repo config above the folder applies. */
@@ -361,6 +346,7 @@ export class GitActions implements Actions {
 	readonly replyToReview = reviewGh.replyToReview;
 	readonly threadReplies = reviewGh.threadReplies;
 	readonly resolveReviewThread = reviewGh.resolveReviewThread;
+	readonly commentIssueOnce = reviewGh.commentIssueOnce;
 	readonly branchHas = reviewGh.branchHas;
 
 	async createPr(repo: string, branch: string, title: string, body: string, base?: string, draft = false): Promise<string> {

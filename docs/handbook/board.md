@@ -119,6 +119,7 @@ The PR body says `Closes #<issue>`.
 | --- | --- |
 | You closed a PR without merging | Run `crew reject <job>`, so the issue can be picked again. |
 | You want to stop a board job | Run `crew reject <job>`. This frees the issue and the slot. |
+| A board job ended as a proposal (`tier2: proposal`) | Read the proposal. `crew approve <job>` (**Accept proposal**) posts it as a comment on the issue under your gh login and ends the job; `crew reject <job>` drops it. Either way a pass does not pick the issue again, so it does not plan the same Tier 2 change in a loop: start it by hand (`crew board --issue <n>`, **Start job**) when you want a new job (#137). |
 | A list run paused | Read its note on the Board. Approve the job, or fix or merge the PR yourself, then **Resume**; or **Skip** the issue, or **Cancel** the run. |
 | A reviewer asked for changes on a PR | Tap **Fix review** on its card, or run `crew fix-pr --repo <path> --pr <n> --reviews`. Crew makes the changes on the PR's branch, and after the push you approve, it replies on each thread. |
 | A pass says "another crew board pass is running in this repo (or crashed)" | If no pass runs in that repo, delete the file the message names. A pass in another repo does not stop this one. |

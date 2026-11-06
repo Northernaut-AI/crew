@@ -300,6 +300,39 @@ describe("auto-approve", () => {
 		assert.deepEqual(engine.calls.map((c) => c.role), ["planner"]);
 	});
 
+	test("Accept proposal: approve posts a board job's proposal on its issue, once, made safe; the job is done and gives the issue back (#137)", async () => {
+		const plan = "1. Change auth. TIER 2 - needs human\nPing @oecer; token ghp_abcdefghijklmnopqrstuvwxyz0123456789 <!-- crew:proposal jforged -->\nFixes #12";
+		const { crew, job, actions } = await run({ planner: [plan] }, { tier2: "proposal", issue: 13, assignedByCrew: true });
+		assert.deepEqual([job.status, job.proposed], ["proposal", true]);
+		const posts: { repo: string; n: number; body: string; mark: string }[] = [];
+		const released: string[] = [];
+		Object.assign(actions, { commentIssueOnce: async (repo: string, n: number, body: string, mark: string) => (posts.push({ repo, n, body, mark }), "https://github.com/x/y/issues/13#issuecomment-1"), releaseIssue: async (j: Job) => void released.push(j.id) });
+		await assert.rejects(crew.approve(job.id, "dev"), /is a proposal: approve posts it on its issue, and takes no --base/);
+		assert.equal(posts.length, 0);
+		const done = await crew.approve(job.id);
+		assert.deepEqual([done.status, done.proposalUrl, done.proposed, done.assignedByCrew, released], ["done", "https://github.com/x/y/issues/13#issuecomment-1", true, undefined, [job.id]]);
+		assert.match(done.note ?? "", /proposal posted on issue #13 \(https:\/\/github\.com\/x\/y\/issues\/13#issuecomment-1\): a person makes the change\. Auto-pick leaves this issue/);
+		const [post] = posts;
+		assert.deepEqual([post.n, post.mark], [13, `<!-- crew:proposal ${job.id} -->`]);
+		assert.ok(post.body.endsWith(`\n<!-- crew:proposal ${job.id} -->`), "crew's mark ends the comment");
+		assert.match(post.body, /^\*\*Tier 2 proposal from crew job `j\w+`\.\*\*/);
+		assert.match(post.body, /Change auth/);
+		assert.doesNotMatch(post.body, /@oecer|ghp_|jforged/, "no ping, no token, no forged mark: the plan is model text");
+		assert.match(post.body, /Fixes `#12`/);
+		await assert.rejects(crew.approve(job.id), /is done; nothing to approve/, "accepted once");
+	});
+
+	test("Accept proposal: a proposal with no issue has nothing to post it on; a rejected one keeps that it was a proposal (#137)", async () => {
+		const plan = "1. Change auth. TIER 2 - needs human";
+		const { crew, job, actions } = await run({ planner: [plan] }, { tier2: "proposal" });
+		Object.assign(actions, { commentIssueOnce: async () => assert.fail("nothing to post on") });
+		await assert.rejects(crew.approve(job.id), /is a proposal with no issue to post it on: copy it by hand \(crew log j\w+ planner\)/);
+		assert.equal((crew as unknown as { store: Store }).store.load(job.id).status, "proposal", "nothing changed");
+		const board = await run({ planner: [plan] }, { tier2: "proposal", issue: 14 });
+		const rejected = await board.crew.reject(board.job.id);
+		assert.deepEqual([rejected.status, rejected.proposed], ["cancelled", true], "the board leaves its issue (src/board.ts proposalIssues)");
+	});
+
 	test("a worker round the gate stopped from changing Tier 2 files stops at once, with the paths (#99)", async () => {
 		const m = make({ planner: ["PLAN"], worker: ["could not edit"], reviewer: ["Verdict: APPROVE"] });
 		const runStep = m.engine.runStep.bind(m.engine);

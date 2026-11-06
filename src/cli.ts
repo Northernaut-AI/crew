@@ -42,7 +42,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
   crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
-  crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw); --result: what you did or found, for the next step
+  crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw); --result: what you did or found, for the next step;
+                                      a board job's proposal: post it as a comment on its issue with your gh login, and end the job
   crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
   crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
@@ -66,7 +67,7 @@ const NEXT: Partial<Record<Job["status"], string>> = {
 	needs_human: "read the note and crew log <job>; crew approve <job> goes on as the note says (the last review to the worker, a worker resolves a base-branch conflict), or fix it by hand first and approve to review your change; or crew reject <job>",
 	failed: "see the note; fix the cause, then crew resume <job>",
 	over_budget: "continue with a higher cap: crew resume <job> --cost-cap <usd> (not for CI jobs), or crew reject <job>",
-	proposal: "Tier 2: read the proposal (CI: ci.proposal in the job file; else the plan, crew log <job> planner); a human makes the change",
+	proposal: "Tier 2: read the proposal (CI: ci.proposal in the job file; else the plan, crew log <job> planner); a human makes the change. A board job: crew approve <job> posts it on the issue under your gh login and ends the job, crew reject <job> drops it; else copy it by hand. Auto-pick leaves the issue either way: start it by hand",
 	ready: "hand-off written: crew publish --handoff <dir> --repo <path> pushes it and opens the draft PR",
 };
 

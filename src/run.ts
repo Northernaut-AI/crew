@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -48,3 +48,18 @@ export function noFsmonitorEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 /** An empty folder as core.hooksPath, so no repo hook runs (unlike /dev/null, this works on Windows too). */
 let noHooksDir: string | undefined;
 export const noHooks = () => (noHooksDir ??= mkdtempSync(join(tmpdir(), "crew-nohooks-")));
+
+/**
+ * Runs `use` with `text` in a new private file, then deletes it (#39). PR bodies hold plans and reviews: they no longer pile up in
+ * the shared temp folder with default permissions, and two PRs opened in the same millisecond no longer share one file.
+ */
+export async function withBodyFile<T>(text: string, use: (file: string) => Promise<T>): Promise<T> {
+	const dir = mkdtempSync(join(tmpdir(), "crew-body-"));
+	const file = join(dir, "body.md");
+	try {
+		writeFileSync(file, text, { mode: 0o600 });
+		return await use(file);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}

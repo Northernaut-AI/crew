@@ -13,6 +13,7 @@ src/
   flow-stops.ts     where a job stops, and its note
   flow-asks.ts      park and ask: refused commands a person grants or denies
   flow-new-job.ts   a new job's file
+  flow-proposal.ts  Accept proposal: a board job's Tier 2 proposal posted on its issue
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
   job-lock.ts       one process per job
@@ -28,6 +29,7 @@ src/
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
   types.ts          shared types
+  ci-types.ts       the data of a CI job (CiState, Scenario, Handoff)
   ci.ts             headless mode
   ci-checks.ts      CI: test and Tier 2 checks
   ci-pack.ts        CI: product-pack.yml
@@ -177,6 +179,16 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | --- | --- |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 
+## src/flow-proposal.ts
+
+Accept proposal (#137): `crew approve` of a board job that ended as `proposal`.
+
+| Name | Purpose |
+| --- | --- |
+| `acceptProposal` | Under the job's lock: refuses a job with no issue (copy it by hand) and any approve flag, posts the plan on the issue with the person's gh login (`commentIssueOnce`), marks the job `done` with `proposalUrl`, and removes the assignment crew made. |
+| `proposalComment` | The comment: crew's line, the plan made safe as a PR body is (`safeMarkdown`: tokens hidden, mentions and closing keywords broken, HTML comments dropped, at most 60,000 characters), then the mark. |
+| `proposalMark` | The hidden mark that ends the comment, with the job id, so a second approve after a crash finds the comment and posts nothing. |
+
 ## src/base-sync.ts
 
 A local job keeps up with its base branch (#131). See [When the base branch moves](how-it-works.md#when-the-base-branch-moves).
@@ -200,7 +212,8 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 | --- | --- |
 | `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job. |
 | `DELETABLE` | The statuses that `Store.remove` accepts. |
-| `holdsIssue` | A job that still holds a board or CI issue (any status but `cancelled`): never deleted, so the issue is not started twice. |
+| `holdsIssue` | A job that still holds a board or CI issue (it did not give it back): never deleted, so the issue is not started twice. |
+| `givesBack` | A job gives its issue back when it is `cancelled`, or when a person accepted its proposal (`proposalUrl`, #137). `src/panel/ui/render.js` has the same rule. |
 | `newJobId` | Makes a job id. |
 
 ## src/job-lock.ts
@@ -306,6 +319,7 @@ The process runner. `src/actions.ts` exports these too.
 | `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
 | `RunError` | The error `run` throws: it carries the exit code and stdout, since some exit codes are answers. |
 | `noHooks` | An empty folder for `core.hooksPath`, so no repo hook runs in crew's own git commands. |
+| `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. Moved here from `src/actions.ts` (which still exports it), so `src/review-gh.ts` can use it. |
 
 ## src/git-base.ts
 
@@ -322,7 +336,6 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
-| `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. |
 | `gitIn` | `git` in a folder, for `src/git-guard.ts`. |
 | `SAFE_BRANCH` | The branch name pattern. |
 | `CREW_COMMITTER` | The identity of CI commits. |
@@ -330,7 +343,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `commentIssueOnce`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 
@@ -396,10 +409,10 @@ The base branch (#131), for `src/actions.ts`.
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
-| `Scenario`, `CiState`, `Handoff` | CI data. |
+| `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
 | `StepRequest`, `StepResult`, `Engine` | The engine interface. |
-| `Actions` | The Git and GitHub interface. |
+| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). |
 
 ## src/board.ts
 
@@ -409,8 +422,9 @@ The base branch (#131), for `src/actions.ts`.
 | `BoardIssue`, `BoardResult` | Types. |
 | `runsAlone` | True for `risk:tier2`. Every other issue may share slots. |
 | `holdsSlot` | True if a job holds a slot. |
+| `proposalIssues` | Issues whose newest job ended as a proposal, accepted, rejected or not decided (`proposed`): `readyIssues` leaves them, so a pass never plans the same Tier 2 change in a loop. A person starts one by hand (#137). |
 | `urgent` | Sorts `priority:high` first. |
-| `readyIssues` | Finds and orders the ready issues. |
+| `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`), every blocker closed. |
 | `pickIssues` | Chooses what to start now. |
 | `issueTask` | Turns an issue into a task. A list run's task has no link to the issue, and says that its text is the whole task. |
 | `gh` | Runs the GitHub CLI. |
@@ -421,7 +435,7 @@ The base branch (#131), for `src/actions.ts`.
 | `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. |
 | `startListIssue` | A list run's next issue (#96): as `startIssue`, with the run's id and its two skips and the issue's text from when the person picked it, under the repo's board pass lock only while it claims. Comes back when the job is saved; its `job` ends when the job stops. |
 | `claimChecked`, `claimIssue`, `giveBack` | The checks and the claim both starts share, and giving the issue back when the job was cancelled at the start. |
-| `issueJob` | The job that holds an issue of a repo: a cancelled job does not. |
+| `issueJob` | The job that holds an issue of a repo: one that gave it back (`givesBack`: cancelled, or an accepted proposal) does not. |
 | `withBoardLock` | Runs work with a repo's board pass lock; refuses at once when another holds it. |
 | `boardPass` | The work of one pass. |
 
@@ -980,4 +994,4 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 
 | Name | What it does |
 |---|---|
-| `reviewGh` | `GitActions`' gh calls on review threads, on origin's repo by name: `replyToReview` (POST a reply, the body as a raw `-f` field), `threadReplies` (the bodies of a thread's replies), `branchHas` (GitHub's compare: the branch still contains crew's commit) and `resolveReviewThread` (GraphQL; off by default). Its errors leave out the command line, which holds the reply's text. |
+| `reviewGh` | `GitActions`' gh calls on review threads, on origin's repo by name: `replyToReview` (POST a reply, the body as a raw `-f` field), `threadReplies` (the bodies of a thread's replies), `branchHas` (GitHub's compare: the branch still contains crew's commit), `resolveReviewThread` (GraphQL; off by default), and `commentIssueOnce` (#137: your comment on the issue that already ends with the mark is taken; else `gh issue comment --body-file`, which prints the new comment's URL). Its errors leave out the command line, which holds the reply's text. |

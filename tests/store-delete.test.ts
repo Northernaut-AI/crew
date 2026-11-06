@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { deleteJob } from "../src/cli.ts";
-import { actionsFor, DELETABLE as UI_DELETABLE } from "../src/panel/ui/render.js";
-import { DELETABLE, Store } from "../src/store.ts";
+import { actionsFor, DELETABLE as UI_DELETABLE, givesBack as uiGivesBack } from "../src/panel/ui/render.js";
+import { DELETABLE, givesBack, holdsIssue, Store } from "../src/store.ts";
 import type { Job, JobStatus } from "../src/types.ts";
 
 const ALL: JobStatus[] = ["planning", "awaiting_plan_approval", "reproducing", "working", "reviewing", "awaiting_push_approval", "pushing", "done", "needs_human", "proposal", "ready", "over_budget", "failed", "cancelled"];
@@ -55,6 +55,11 @@ test("an id that is not a job id never reaches a file path (#79)", () => {
 test("the panel offers Delete for exactly the statuses the store lets go", () => {
 	for (const status of ALL) assert.equal(actionsFor({ id: "j", status, steps: [] }).includes("delete"), DELETABLE.includes(status), status);
 	assert.deepEqual([...UI_DELETABLE].sort(), [...DELETABLE].sort());
+	for (const status of ALL) for (const proposalUrl of [undefined, "https://github.com/o/r/issues/3#issuecomment-1"]) {
+		const j = { id: "j", status, steps: [], issue: 3, ...(proposalUrl ? { proposalUrl } : {}) };
+		assert.equal(uiGivesBack(j), givesBack(j), `${status} ${proposalUrl ?? ""}`);
+		assert.equal(actionsFor(j).includes("delete"), DELETABLE.includes(status) && !holdsIssue(j), `a board job: ${status} ${proposalUrl ?? ""} (#137)`);
+	}
 });
 
 test("crew delete removes the job's worktree first, never one of a job it refuses (#79)", async () => {

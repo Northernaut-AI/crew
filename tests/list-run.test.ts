@@ -565,6 +565,13 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 		assert.deepEqual(h.rejected, []);
 	});
 
+	test("an issue whose proposal a person accepted is skipped, not paused on for a missing PR (#137)", async () => {
+		const h = harness({ issues: [issue(1), issue(2)], onJob: (_j, o) => (o.issue === 1 ? { status: "done", prUrl: undefined, proposalUrl: "https://github.com/o/r/issues/1#issuecomment-1" } : {}) });
+		const run = await h.run([1, 2]);
+		assert.deepEqual([run.status, run.issues.map((e) => e.outcome)], ["done", ["skipped", "merged"]]);
+		assert.match(run.issues[0].note ?? "", /accepted job \S+'s proposal and it is on the issue/);
+	});
+
 	test("dismiss: only a run that ended, and it stays dismissed (#138)", async () => {
 		const h = harness({ issues: [issue(1), issue(2)], onJob: () => ({ status: "awaiting_plan_approval" }) });
 		const run = await h.run([1, 2]);

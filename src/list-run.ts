@@ -257,6 +257,7 @@ async function tick(d: ListDeps, run: ListRun): Promise<"again" | "wait"> {
 		return pr ? checkPr(d, run, entry, job, pr) : "again";
 	}
 	if (!job) return startNext(d, run, entry);
+	if (job.proposalUrl) return skip(run, entry, `#${entry.number}: a person accepted job ${job.id}'s proposal and it is on the issue (${job.proposalUrl}): skipped`); // #137
 	const pr = Number(/\/pull\/(\d+)$/.exec(job.prUrl ?? "")?.[1]);
 	if (!pr) return pause(run, `#${entry.number}: job ${job.id} is done, but crew saved no PR for it`);
 	const base = job.prBase ?? (await defaultBranch(await originRepo(run.repo, d.exec), d.exec, d.cwd));

@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { noFsmonitorEnv } from "./actions.ts";
 import type { Crew } from "./flow.ts";
 import { withJobLock } from "./job-lock.ts";
-import type { Store } from "./store.ts";
+import { givesBack, type Store } from "./store.ts";
 import type { Actions, Job } from "./types.ts";
 
 /** An open GitHub issue as the board sees it. */
@@ -32,10 +32,20 @@ export const holdsSlot = (j: Job) => j.issue !== undefined && j.status !== "done
 
 const urgent = (i: BoardIssue) => (i.labels.includes("priority:high") ? 0 : 1);
 
+/**
+ * Issues whose newest job ended as a proposal (#137), whether a person accepted it, rejected it or has not decided: a board pass
+ * leaves them, since a new job would plan the same Tier 2 change again. A person starts one by hand (`crew board --issue`).
+ */
+function proposalIssues(jobs: Job[]): Set<number> {
+	const newest = new Map<number, Job>();
+	for (const j of [...jobs].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) if (j.issue !== undefined) newest.set(j.issue, j);
+	return new Set([...newest].filter(([, j]) => j.proposed || j.status === "proposal").map(([n]) => n));
+}
+
 /** Open issues no job has taken, with every blocker closed: priority:high first, then milestone, then number. */
 export function readyIssues(issues: BoardIssue[], jobs: Job[]): BoardIssue[] {
-	// A done job's PR is open until merged, so its issue stays taken; a cancelled job frees it.
-	const taken = new Set(jobs.filter((j) => j.issue !== undefined && j.status !== "cancelled").map((j) => j.issue));
+	// A done job's PR is open until merged, so its issue stays taken; a cancelled job, or an accepted proposal, gives it back.
+	const taken = new Set([...jobs.filter((j) => j.issue !== undefined && !givesBack(j)).map((j) => j.issue), ...proposalIssues(jobs)]);
 	return issues
 		.filter((i) => !taken.has(i.number) && i.blockers.every((b) => !b.open))
 		.sort((a, b) => urgent(a) - urgent(b) || (a.milestone ?? Infinity) - (b.milestone ?? Infinity) || a.number - b.number);
@@ -182,8 +192,8 @@ export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip" 
 /** The issue a job holds: a board job has its number, a CI job its `owner/repo#N`. */
 const issueOf = (j: Job) => j.issue ?? Number(/#(\d+)$/.exec(j.ci?.issue ?? "")?.[1]);
 
-/** The job that holds issue `n` of this repo, if any: a cancelled one has given it back. */
-export const issueJob = (store: Store, repo: string, n: number) => store.list().find((j) => (j.baseRepo ?? j.repo) === repo && issueOf(j) === n && j.status !== "cancelled");
+/** The job that holds issue `n` of this repo, if any: a cancelled one, or an accepted proposal, has given it back (`givesBack`). */
+export const issueJob = (store: Store, repo: string, n: number) => store.list().find((j) => (j.baseRepo ?? j.repo) === repo && issueOf(j) === n && !givesBack(j));
 
 /**
  * Assigns and starts a job for the issue, unless the repo already has one for it. Undefined when it has.
@@ -312,7 +322,7 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	const all = readyIssues(issues, jobs);
 	const ready = all.filter((i) => jobOptions.tier2 !== "skip" || !runsAlone(i));
 	const picks = pickIssues(ready, activeLabels, max);
-	const proposals = jobs.filter((j) => j.status === "proposal" && j.issue !== undefined && byNumber.has(j.issue)).length;
+	const proposals = [...proposalIssues(jobs)].filter((n) => byNumber.has(n)).length; // left to people (#137): neither ready nor waiting
 	const result: BoardResult = { ready: ready.length, waiting: issues.length - all.length - active.length - proposals, skipped: all.length - ready.length, active, started: [], picks, warnings };
 	if (dryRun || picks.length === 0) return result;
 	const setStatus = (issue: BoardIssue, s: string) =>

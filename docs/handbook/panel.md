@@ -162,7 +162,8 @@ The job page shows the task, what happened and what to do (for a failed or needs
 | Running, with a live panel run | none |
 | Running, no live panel run, has steps ("Stuck?") | Reject, Resume |
 | Running, no live panel run, no steps ("Stuck?") | Reject |
-| `done`, `cancelled`, `proposal`, `ready` | none |
+| `proposal`, a board job | Accept proposal (the sheet says it posts the proposal on the issue under your name), Reject |
+| `done`, `cancelled`, `proposal` with no issue, `ready` | none |
 
 Any state that is not running also shows **File issues (N)** when reported issues are not filed yet.
 
@@ -215,7 +216,7 @@ A job that stopped before its first step (a dirty checkout, for example) offers 
 
 ### Proposal jobs
 
-The page shows the proposal and says that there is nothing to approve. A person makes the change.
+The page shows the proposal and says what to do next. A board job (one with an issue) has **Accept proposal**: crew posts the proposal as a comment on the issue under your name (your gh login), with tokens hidden and mentions broken, and the job is done. **Reject** drops it. Either way, Auto-pick does not start that issue again; **Start job** on its card does (#137). A job with no issue has nothing to post it on: copy the proposal by hand. A person makes the change.
 
 ### New job
 

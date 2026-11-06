@@ -7,7 +7,7 @@ import { describe, test } from "node:test";
 import { GitActions, insideRoot } from "../src/actions.ts";
 import { type BoardIssue, type BoardJobOptions, boardLockFile, GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
-import { Store } from "../src/store.ts";
+import { holdsIssue, Store } from "../src/store.ts";
 import type { Actions, Job } from "../src/types.ts";
 
 const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({
@@ -247,6 +247,29 @@ describe("start one issue", () => {
 		const proposal = { ...job(3, "proposal") };
 		assert.equal(holdsSlot(proposal), false);
 		assert.deepEqual(readyIssues([issue(3)], [proposal]), [], "and no second job for it");
+		rmSync(s.home, { recursive: true, force: true });
+	});
+
+	test("a board pass does not pick again an issue whose newest job ended as a proposal, accepted or rejected; a person can start it by hand (#137)", async () => {
+		const at = (j: Job, createdAt: string, o: Partial<Job> = {}) => ({ ...j, createdAt, ...o });
+		const rejected = at(job(3, "cancelled"), "2026-11-06T01", { proposed: true });
+		const accepted = at(job(4, "done"), "2026-11-06T01", { proposed: true, proposalUrl: "https://github.com/o/r/issues/4#issuecomment-1" });
+		const plainCancel = at(job(5, "cancelled"), "2026-11-06T01");
+		const issues = [issue(3), issue(4), issue(5), issue(6)];
+		assert.deepEqual(readyIssues(issues, [rejected, accepted, plainCancel]).map((i) => i.number), [5, 6], "a rejected proposal no longer loops: reject, re-pick, re-plan");
+		const byHand = at(job(3, "cancelled"), "2026-11-06T02");
+		assert.deepEqual(readyIssues(issues, [byHand, rejected, accepted]).map((i) => i.number), [3, 5, 6], "the newest job decides: one a person started since, and rejected, frees it again");
+		assert.equal(holdsIssue(accepted), false, "an accepted proposal gave its issue back: it can be deleted");
+		assert.equal(holdsIssue(at(job(4, "proposal"), "x")), true, "one not decided yet holds it");
+		const s = setup([issue(3), issue(4)]);
+		s.store.save({ ...rejected, baseRepo: "/repo" });
+		s.store.save({ ...accepted, baseRepo: "/repo" });
+		for (const n of [3, 4]) {
+			const run = startIssue(s.crew, s.store, s.github, "/repo", n);
+			await settle();
+			s.gates.at(-1)!();
+			assert.equal((await run).job.issue, n, "Start job by hand still works");
+		}
 		rmSync(s.home, { recursive: true, force: true });
 	});
 
