@@ -134,8 +134,8 @@ export class GitActions implements Actions {
 		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
 		await run("git", ["switch", base ?? (await defaultBranch(repo))], repo);
 		await run("git", ["pull", "--ff-only"], repo).catch(() => undefined);
+		await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
 		await run("git", ["switch", "-c", branch], repo);
-		await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80)
 	}
 
 	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string> {
@@ -154,7 +154,7 @@ export class GitActions implements Actions {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
 			await run("git", ["worktree", "add", "-b", branch, dir, fix?.sha ?? `origin/${from}`], repo);
 			// A fix job runs on someone's PR branch: its install scripts and the copied .env files wait for a person (#90).
-			if (fix) return (await pinConfig(gitIn, dir), dir);
+			if (fix) return (await pinConfig(gitIn, dir), dir); // inside the try: a failed pin removes the worktree
 			for (const f of cfg.worktreeCopy) {
 				if (!existsSync(join(repo, f))) continue;
 				// Git-ignored and untracked only: a copied tracked file could carry local edits into a commit and the PR.
@@ -170,13 +170,13 @@ export class GitActions implements Actions {
 				const [cmd, ...args] = process.platform === "win32" ? ["cmd.exe", "/d", "/c", ...cfg.worktreeSetup] : cfg.worktreeSetup;
 				await run(cmd, args, dir);
 			}
+			await pinConfig(gitIn, dir); // after the setup: it may set up a filter (git-crypt, LFS) on purpose
 		} catch (err) {
 			// Leave nothing half-made behind: the job is cancelled and a later pass starts fresh.
 			await this.removeWorktree(repo, dir).catch(() => undefined);
 			await run("git", ["branch", "-D", branch], repo).catch(() => undefined);
 			throw err;
 		}
-		await pinConfig(gitIn, dir); // after the setup: it may set up a filter (git-crypt, LFS) on purpose
 		return dir;
 	}
 

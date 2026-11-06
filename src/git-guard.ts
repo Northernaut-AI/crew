@@ -15,8 +15,8 @@ export type Git = (cwd: string, args: string[]) => Promise<string>;
 
 /** A repo inside a repo inside a repo is as deep as crew looks; deeper, it refuses. */
 const MAX_DEPTH = 3;
-/** Keys crew's own git writes (`switch -c`, `worktree add -b`), and Git LFS's own marks (its version, a URL's access mode): none runs a command. */
-const OWN_KEYS = /^(branch\.|lfs\.repositoryformatversion$|lfs\..*\.access$)/;
+/** Keys crew's own git writes (`switch -c`, `worktree add -b`), and Git LFS's own marks (its version, a URL's access mode and lock check): none runs a command. */
+const OWN_KEYS = /^(branch\.|lfs\.repositoryformatversion$|lfs\..*\.(access|locksverify)$)/;
 
 const pinsDir = () => join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "git-pins");
 const pinKey = (dir: string) => {
@@ -102,6 +102,6 @@ export async function assertConfig(git: Git, repo: string): Promise<void> {
 		if (!pinned && dir === repo) throw new Error(`crew has no record of the git config of ${dir} from when the job started (a job from an older crew, or the record is gone); its config could run commands, so crew runs no git status, add or commit there. Check .git/config, then start a new job`);
 		if (!pinned) throw new Error(`${dir} is a git repository that was not there when the job started; its config could run commands, so crew runs no git status, add or commit in this checkout. Remove it (or commit it yourself), then resume`);
 		const changed = [...new Set([...pinned.filter((e) => !config.includes(e)), ...config.filter((e) => !pinned.includes(e))].map((e) => e.split("\n")[0]))];
-		if (changed.length) throw new Error(`the git config of ${dir} changed since the job started (${changed.slice(0, 5).join(", ")}); some keys run commands, so crew runs no git status, add or commit there. Restore the config, then resume`);
+		if (changed.length) throw new Error(`the git config of ${dir} changed since the job started (${changed.slice(0, 5).join(", ")}); some keys run commands, so crew runs no git status, add or commit there. Restore the config, then resume. A worktree job shares the main checkout's config: a change there, by you or by another job, counts too`);
 	});
 }
