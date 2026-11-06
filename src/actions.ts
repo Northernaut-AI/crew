@@ -1,45 +1,16 @@
-import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
+import { assertGitVersion, fetchOrigin, mergeHead } from "./git-base.ts";
+import { noHooks, run, type RunError, scrubbedEnv } from "./run.ts";
 import { PrBaseMismatch } from "./types.ts";
 import type { Actions, Job } from "./types.ts";
 
-/**
- * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
- * pipes, not the terminal, so nothing can wait for typing.
- */
-export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv): Promise<string> {
-	// A repo's core.fsmonitor is a command; -c also reaches nested repos' git processes (GIT_CONFIG_PARAMETERS).
-	// ignoreSubmodules=dirty: status does not look inside a nested repo (status calls also pass the flag, which beats .gitmodules).
-	if (cmd === "git") args = ["-c", "core.fsmonitor=false", "-c", "diff.ignoreSubmodules=dirty", ...args];
-	if (cmd === "gh") env = noFsmonitorEnv(env ?? process.env); // gh runs git itself
-	return new Promise((resolve, reject) => {
-		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) });
-		let out = "";
-		let err = "";
-		child.stdout?.on("data", (d) => {
-			out += d;
-			if (echo) process.stdout.write(d);
-		});
-		child.stderr?.on("data", (d) => {
-			err += d;
-			if (echo) process.stderr.write(d);
-		});
-		child.on("error", reject);
-		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`${cmd} ${args.join(" ")} -> ${code}: ${err.trim() || out.trim()}`))));
-	});
-}
-
-/** Never passed to code from the target repo (tests, hooks), which an agent may have written. Defence in depth, not a boundary. */
-const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY/i;
-
-export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-	return Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k)));
-}
+/** The process runner lives in src/run.ts; these stay importable from here. */
+export { noFsmonitorEnv, run, scrubbedEnv } from "./run.ts";
 
 /**
  * `--repo` for gh: origin, where crew pushes. Left alone, gh picks from the remotes or `gh-resolved` (in a fork clone: upstream).
@@ -55,17 +26,15 @@ async function originRepo(repo: string): Promise<string> {
 /** A branch name safe to pass to git and gh: no option, glob, shell character or `..`. */
 export const SAFE_BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
 
-/** `env` plus core.fsmonitor=false as one more GIT_CONFIG_* entry (kept after any already set), for tools that run git themselves. */
-export function noFsmonitorEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	const n = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? "") ? Number(env.GIT_CONFIG_COUNT) : 0;
-	return { ...env, GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "core.fsmonitor", [`GIT_CONFIG_VALUE_${n}`]: "false" };
-}
-
 /** Author and committer of the commits crew makes for CI agents (the same identity fix-runner sets). */
 export const CREW_COMMITTER = { name: "Northernaut fix team", email: "fix-team@users.noreply.github.com" };
-/** An empty folder as core.hooksPath, so no repo hook runs (unlike /dev/null, this works on Windows too). */
-let noHooksDir: string | undefined;
-const noHooks = () => (noHooksDir ??= mkdtempSync(join(tmpdir(), "crew-nohooks-")));
+/** `-c` options and environment for a commit crew makes: crew's identity, no signing, no repo hooks unless asked. */
+function crewCommit(runHooks = false): { cfg: string[]; env: NodeJS.ProcessEnv } {
+	const { name, email } = CREW_COMMITTER;
+	const cfg = [...(runHooks ? [] : ["-c", `core.hooksPath=${noHooks()}`]), "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
+	// Identity variables beat user.name/user.email, so they are set too. A hook is repo code a step could have edited, so it gets no tokens.
+	return { cfg, env: { ...(runHooks ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email } };
+}
 
 /** The commit's tree routes a path through Git LFS (`filter=lfs` in a .gitattributes). Reads the tree, runs no filter. */
 async function usesLfs(repo: string, sha: string): Promise<boolean> {
@@ -132,8 +101,16 @@ export class GitActions implements Actions {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to start from ${base}`);
 		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], repo); // a showUntrackedFiles=no config must not hide a file
 		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
-		await run("git", ["switch", base ?? (await defaultBranch(repo))], repo);
-		await run("git", ["pull", "--ff-only"], repo).catch(() => undefined);
+		const from = base ?? (await defaultBranch(repo));
+		await assertGitVersion(repo);
+		const { sha: origin } = await fetchOrigin(repo, from);
+		await run("git", ["switch", from], repo);
+		const local = await run("git", ["rev-parse", "HEAD"], repo);
+		// Behind: brought up to date. Ahead: kept. Diverged: only you know if its own commits belong there (#131).
+		if (!(await this.isAncestor(repo, origin, local))) {
+			if (!(await this.isAncestor(repo, local, origin))) throw new Error(`your local ${from} has diverged from origin/${from}: crew cannot tell if its own commits are meant to be there. Bring ${from} in line with origin/${from} (push, rebase or reset it), then start the job`);
+			await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--ff-only", "-q", origin], repo); // post-merge is repo code an earlier job's step could have written; filters keep their env (LFS needs it)
+		}
 		await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
 		await run("git", ["switch", "-c", branch], repo);
 	}
@@ -143,13 +120,10 @@ export class GitActions implements Actions {
 		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
-		// A full refspec: a single-branch clone has no origin/<from> otherwise (#90).
-		await run("git", ["fetch", "origin", `+refs/heads/${from}:refs/remotes/origin/${from}`], repo);
-		if (fix?.sha) {
-			// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
-			const now = await run("git", ["rev-parse", `refs/remotes/origin/${from}^{commit}`], repo);
-			if (now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
-		}
+		if (!fix) await assertGitVersion(repo); // a fix job does not sync
+		const { sha: now } = await fetchOrigin(repo, from);
+		// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
+		if (fix?.sha && now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
 		try {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
 			await run("git", ["worktree", "add", "-b", branch, dir, fix?.sha ?? `origin/${from}`], repo);
@@ -246,14 +220,68 @@ export class GitActions implements Actions {
 	/** `trackedOnly`: your own checkout, where an untracked file may be notes or a `.env` (#80): only tracked changes and what you staged. */
 	async commitAll(repo: string, message: string, runHooks = false, trackedOnly = false): Promise<boolean> {
 		if (!(await this.uncommitted(repo)).length) return false;
-		const { name, email } = CREW_COMMITTER;
-		const cfg = [...(runHooks ? [] : ["-c", `core.hooksPath=${noHooks()}`]), "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
-		// Identity variables beat user.name/user.email, so they are set too. A hook is repo code a step could have edited, so it gets no tokens.
-		const env = { ...(runHooks ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
+		const { cfg, env } = crewCommit(runHooks);
 		await run("git", [...cfg, "add", trackedOnly ? "-u" : "-A"], repo, false, env);
 		if (trackedOnly && (await run("git", ["diff", "--cached", "--quiet"], repo).then(() => true, () => false))) return false; // only untracked files: nothing to commit
 		await run("git", [...cfg, "commit", "-q", "-m", message], repo, false, env);
 		return true;
+	}
+
+	/** Run in a job tree: its config is checked first, since a step could have changed origin's URL or `core.sshCommand` (#80). */
+	async fetchBase(repo: string, base?: string): Promise<{ base: string; sha: string }> {
+		const from = base ?? (await defaultBranch(repo));
+		if (!SAFE_BRANCH.test(from)) throw new Error(`refusing to fetch ${from}`);
+		await assertConfig(gitIn, repo);
+		return fetchOrigin(repo, from);
+	}
+
+	/** `git merge-tree` writes no file. A merge driver in the config is a command, so the config is checked first. */
+	async mergeConflicts(repo: string, sha: string): Promise<string[]> {
+		await assertConfig(gitIn, repo);
+		return run("git", ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "HEAD", sha], repo).then(
+			() => [],
+			(e: RunError) => {
+				if (e.exitCode !== 1) throw e; // 1 is a conflict; anything else is a failure
+				return e.stdout.split("\0").slice(1).filter(Boolean); // the tree, then each conflicting file once
+			},
+		);
+	}
+
+	/** Never a rebase or a fast-forward: the pushed branch only grows. `git merge` writes files, so the config is checked first (#80). */
+	async merge(repo: string, sha: string, message: string, noCommit = false): Promise<void> {
+		if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`refusing to merge ${sha}`);
+		await assertConfig(gitIn, repo);
+		if (noCommit && (await mergeHead(repo)) === sha) return; // a resume: the merge already waits in the tree
+		const { cfg, env } = crewCommit(); // the normal env: a Git LFS smudge may need its credentials; the filters are the pinned config
+		await run("git", [...cfg, "merge", "--no-ff", "--no-edit", "-q", ...(noCommit ? ["--no-commit"] : []), "-m", message, sha], repo, false, env).catch(async (e: RunError) => {
+			if (!noCommit || e.exitCode !== 1 || (await mergeHead(repo)) !== sha) throw e; // only this merge's conflicts are left for the worker
+		});
+	}
+
+	/** Undoes crew's own merge of `sha` (a rejected job's resolve round); a merge of anything else is left alone. True if it aborted. */
+	async abortMerge(repo: string, sha: string): Promise<boolean> {
+		if ((await mergeHead(repo)) !== sha) return false;
+		await assertConfig(gitIn, repo);
+		await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--abort"], repo);
+		return true;
+	}
+
+	/** The commit a merge in the tree waits to conclude, if any. */
+	async mergeInProgress(repo: string): Promise<string | undefined> {
+		return mergeHead(repo);
+	}
+
+	/** Paths with unmerged entries in the index (`git ls-files -u`): a merge with conflicts not yet resolved. Reads the index only. */
+	async unmergedFiles(repo: string): Promise<string[]> {
+		return [...new Set((await run("git", ["ls-files", "-u", "-z"], repo)).split("\0").filter(Boolean).map((l) => l.slice(l.indexOf("\t") + 1)))];
+	}
+
+	async mergeBase(repo: string, a: string, b: string): Promise<string> {
+		return run("git", ["merge-base", a, b], repo);
+	}
+
+	async commitsTouching(repo: string, from: string, to: string, paths: string[]): Promise<string[]> {
+		return (await run("git", ["log", "--no-decorate", "--no-color", "--format=%h %s", "-n", "10", `${from}..${to}`, "--", ...paths], repo)).split("\n").filter(Boolean);
 	}
 
 	async changedFiles(repo: string, from: string, to: string): Promise<string[]> {

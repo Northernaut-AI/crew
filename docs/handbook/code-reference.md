@@ -9,6 +9,7 @@ src/
   cli.ts            command line
   flow.ts           the dispatcher (class Crew)
   flow-steps.ts     helpers of the dispatcher
+  base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
   job-lock.ts       one process per job
   engine.ts         runs Pi
@@ -17,6 +18,8 @@ src/
   git-guard.ts      filter-driver pins for crew's own git commands
   stats.ts          crew stats
   actions.ts        git and GitHub
+  run.ts            runs a command with no shell
+  git-base.ts       fetching the base branch, the git version check
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
@@ -139,6 +142,23 @@ Helpers of the dispatcher.
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
 
+## src/base-sync.ts
+
+A local job keeps up with its base branch (#131). See [When the base branch moves](how-it-works.md#when-the-base-branch-moves).
+
+| Name | Purpose |
+| --- | --- |
+| `syncs` | Only local jobs sync: never a PR fix job or a CI job. |
+| `MAX_SYNC_MERGES` | After this many merges in one job, a person decides on each more. |
+| `unfinishedMerge` | Before `crew approve` commits your work: a merge with unresolved conflicts keeps the job waiting. |
+| `abortSyncMerge` | `crew reject` aborts the merge crew started for a resolve round; a merge you started stays, and the note says so. |
+| `startSync` | At the start: saves the commit the branch starts from as `syncedSha`. |
+| `syncBase` | A sync point: fetches the base; merges it when it moved, or stops the job at `needs_human` on a conflict. |
+| `beforeWorker` | Top of a worker round: starts the merge for the round that resolves a conflict, else a sync point after the first round. |
+| `mergeRoundMessage` | The commit message that concludes a merge. |
+| `workerRoundStop` | After a worker round: why it stops (no commits, an unfinished merge, conflict markers left), or nothing. |
+| `afterSyncStop` | `crew approve` of a conflict stop: a worker round resolves it, or the review of a merge you made by hand. |
+
 ## src/store.ts
 
 | Name | Purpose |
@@ -235,29 +255,48 @@ Crew's own `git status`, `add`, `commit` and `checkout` in a job tree run the fi
 | `pinConfig` | Pins the config of a checkout and of each repo inside it, when a job starts. One file per folder in `<CREW_HOME>/git-pins/`. |
 | `assertConfig` | Throws when the checkout has no pin, when its config or a nested repo's changed since the pin, or when a repo inside it has no pin. |
 
+## src/run.ts
+
+The process runner. `src/actions.ts` exports these too.
+
+| Name | Purpose |
+| --- | --- |
+| `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. |
+| `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
+| `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
+| `RunError` | The error `run` throws: it carries the exit code and stdout, since some exit codes are answers. |
+| `noHooks` | An empty folder for `core.hooksPath`, so no repo hook runs in crew's own git commands. |
+
+## src/git-base.ts
+
+The base branch (#131), for `src/actions.ts`.
+
+| Name | Purpose |
+| --- | --- |
+| `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws. |
+| `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
+| `mergeHead` | The commit a merge in progress waits to conclude. |
+
 ## src/actions.ts
 
 | Name | Purpose |
 | --- | --- |
 | `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. |
-| `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. |
 | `gitIn` | `git` in a folder, for `src/git-guard.ts`. |
-| `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
 | `SAFE_BRANCH` | The branch name pattern. |
-| `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
 | `CREW_COMMITTER` | The identity of CI commits. |
 | `worktreesRoot` | The worktrees folder. |
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `statusEntries`, `discardNew`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 
 | Name | Purpose |
 | --- | --- |
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. |
-| `reviewBase` | Where the reviewed diff starts: the CI base, else where the worker started. |
+| `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |
 | `reviewVerdict` | The verdict under crew's rule: only a `[must]` item can send work back. |

@@ -81,6 +81,7 @@ export function workerPrompt(job: Job, plan: string, feedback?: string, crewComm
 		"Never push, merge, deploy or delete branches: the crew does that after a human approves.",
 		"Use the matching skill for the work (fixer, writer, researcher...). Tests first where code changes. Run the tests before you finish. If the permission gate blocks a command, do not try variants of it: say so in your report.",
 		"Do every required step of the plan. The reviewer blocks on a required step you skip; if you skip one, say why.",
+		...mergeRoundNote(job),
 		...(testsLocally(job) ? [`The crew runs \`${job.testCommand}\` itself when you finish. A failure comes back to you before any review.`] : []),
 		"End with: files changed, commands run, test results, what is still open.",
 		ISSUES_NOTE,
@@ -97,8 +98,20 @@ export function workerPrompt(job: Job, plan: string, feedback?: string, crewComm
 	].join("\n");
 }
 
-/** Where the change starts: a PR fix job's branch holds other people's commits, and `main` may be stale (#90). */
-export const reviewBase = (job: Job): string => job.ci?.baseSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore ?? "main";
+/** A worker round right after crew merged the latest base, or that resolves its conflicts (#131). */
+function mergeRoundNote(job: Job): string[] {
+	const m = job.syncMerge;
+	if (m?.round !== job.round || m.held) return [];
+	const from = `${m.sha.slice(0, 7)} (the latest origin/${m.base})`;
+	if (m.files) return [`Crew started merging ${from} into this branch, and these files have conflicts: ${m.files.slice(0, 10).join(", ")}. This round resolves them: keep what both sides meant, remove every conflict marker, then run the tests and fix what fails. Do not run git merge --abort, git reset or git rebase: crew commits the merge when you finish.`];
+	return [`Crew merged ${from} into this branch before this round, with no conflicts. Run the tests and fix what the merge broke. If it broke nothing and nothing else below asks for a fix, change nothing and say so.`];
+}
+
+/**
+ * Where the change starts: a PR fix job's branch holds other people's commits, and `main` may be stale (#90). A local job's
+ * merged base (#131): `git diff <base>...<branch>` then leaves out what came from main.
+ */
+export const reviewBase = (job: Job): string => job.ci?.baseSha ?? job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore ?? "main";
 
 export function reviewerPrompt(job: Job, plan = ""): string {
 	return [
@@ -109,6 +122,7 @@ export function reviewerPrompt(job: Job, plan = ""): string {
 		`Task it should satisfy: ${job.task}`,
 		"Your report MUST contain exactly one line starting with 'Verdict:' followed by APPROVE, REQUEST CHANGES or NEEDS HUMAN.",
 		...REVIEW_RULES,
+		...mergedNote(job),
 		...laterReviewNote(job),
 		ISSUES_NOTE,
 		...(job.ci ? [CI_NOTE, ...CI_REVIEW] : []),
@@ -153,6 +167,13 @@ function laterReviewNote(job: Job): string[] {
 }
 
 const MAX_LAST_REVIEW_CHARS = 6000;
+
+/** The latest base was merged in since the last review (#131): its code is not this change. */
+function mergedNote(job: Job): string[] {
+	const m = job.syncMerge;
+	if (m?.round === undefined || job.syncedSha !== m.sha || job.steps.some((s) => s.role === "reviewer" && s.status === "done" && s.round >= m.round!)) return [];
+	return [`Since the last review, ${m.sha.slice(0, 7)} (the latest origin/${m.base}) was merged into this branch${m.files ? `; ${m.files.slice(0, 10).join(", ")} had conflicts, resolved in the merge commit` : ""}. Code that came from ${m.base} is not part of this change and cannot block it: check that this change still works with it${m.files ? ", and that the resolution keeps what both sides meant" : ""}. A diff from an older commit to ${job.branch} also shows what came from ${m.base}.`];
+}
 
 /** CI: the reviewer also checks the plan was followed and writes the PR summary a person reads first. */
 const CI_REVIEW = [

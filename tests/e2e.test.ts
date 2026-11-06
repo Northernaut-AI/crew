@@ -85,6 +85,11 @@ describe("crew against real Pi", () => {
 		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ models: { planner: "fauxa/m1", worker: "fauxa/m1", reviewer: "fauxb/m1" }, tools: { ...DEFAULTS.tools, planner: ["read"], worker: ["read", "bash", "write"], reviewer: ["read", "bash"] } }));
 		git(repo, "add", "-A");
 		git(repo, "commit", "-q", "-m", "config");
+		// A local job starts from origin's latest main (#131), so the repo needs an origin.
+		const origin = join(dir, "origin.git");
+		execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+		git(repo, "remote", "add", "origin", origin);
+		git(repo, "push", "-q", "-u", "origin", "main");
 		const store = new Store(join(dir, "home"));
 		const crew = new Crew(store, new PiEngine(pi), new GitActions());
 		let job = await crew.start("add a.txt", repo);

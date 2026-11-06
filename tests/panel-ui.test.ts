@@ -28,6 +28,13 @@ describe("panel UI helpers", () => {
 		assert.equal(nextAction("proposal"), "none");
 	});
 
+	test("a job stopped on a conflict with its base says how to go on; an approved one does not (#131)", () => {
+		const conflict = { id: ID, status: "needs_human", syncMerge: { base: "main", sha: "a".repeat(40), files: ["a.ts"] } };
+		assert.match(nextHint(conflict).text, /^main moved and conflicts with this branch\. Approve to let a worker resolve the conflicts/);
+		assert.deepEqual(actionsFor(conflict), ["approve", "reject"]);
+		assert.match(nextHint({ ...conflict, syncMerge: { ...conflict.syncMerge, round: 3 } }).text, /^Approve to send the last review/);
+	});
+
 	test("push approval is a button; the command stays as a fallback and names the chosen branch", () => {
 		const job = { id: ID, status: "awaiting_push_approval" };
 		assert.equal(nextHint(job).command, `crew approve ${ID}`);

@@ -174,6 +174,9 @@ test("crew run and crew resume exit 1 when the job ends failed (#38)", { skip: p
 	writeFileSync(join(repo, "a.txt"), "a\n");
 	git("add", ".");
 	git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
+	spawnSync("git", ["init", "-q", "--bare", join(tmp, "origin.git")]); // a local job fetches its base first (#131)
+	git("remote", "add", "origin", join(tmp, "origin.git"));
+	git("push", "-q", "origin", "main");
 	const pi = join(tmp, "fake-pi");
 	writeFileSync(pi, "#!/bin/sh\nexit 0\n"); // prints nothing: the planner step fails
 	chmodSync(pi, 0o755);

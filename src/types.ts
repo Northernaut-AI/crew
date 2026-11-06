@@ -119,6 +119,21 @@ export interface Job {
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */
 	sandboxCfg?: { image: string; network: "none" | "bridge" };
+	/**
+	 * Local jobs, not fix jobs (#131): at the start, the commit the branch starts from (HEAD after setup: origin/<base>, or your
+	 * local base when it is ahead); then the newest commit of origin/<base> the branch has. A job saved before has none until its
+	 * next sync point, which uses `git merge-base HEAD origin/<base>`.
+	 */
+	syncedSha?: string;
+	/**
+	 * The last time origin/<base> moved past `syncedSha` (src/base-sync.ts): its commit, and the worker round that tests or
+	 * resolves the merge. `files`: the merge conflicts there, so the job stopped at needs_human; `held`: crew merged it
+	 * MAX_SYNC_MERGES times already, so the job stopped at needs_human. `round` is set once a person approved. `started`: crew
+	 * started the merge for the resolve round and it is not finished: a reject aborts only that one.
+	 */
+	syncMerge?: { base: string; sha: string; round?: number; files?: string[]; held?: boolean; started?: boolean };
+	/** Merges of the base branch crew made in this job: past MAX_SYNC_MERGES, a person decides on each more (#131). */
+	syncMerges?: number;
 }
 
 /** One bug or idea from a step's `crew-issues` block, checked and cleaned (model text). */
@@ -233,7 +248,7 @@ export interface Engine {
 
 /** Side effects outside the model: git and GitHub. Swappable in tests. */
 export interface Actions {
-	/** A new branch from `base`, else origin's default branch. */
+	/** A new branch from `base`, else origin's default branch, after fetching it: a local base behind origin is fast-forwarded, a diverged one refused (#131). */
 	prepareBranch(repo: string, branch: string, base?: string): Promise<void>;
 	/** New worktree with `branch` from origin/`from` (main by default), set up per .crew.json; returns its path. Your checkout is untouched. */
 	/** A worktree on a new branch. `fix`: a PR fix job: start from that branch, at `sha` if given, with no setup and no copied files (the PR's code is not trusted yet). */
@@ -276,6 +291,22 @@ export interface Actions {
 	findIssue(repo: string, title: string): Promise<string | undefined>;
 	/** Opens an issue with one label; returns its URL. */
 	createIssue(repo: string, title: string, body: string, label: string): Promise<string>;
+	/** Local jobs (#131): fetches `base` (else origin's default branch) into origin/<base>; its name and commit. A failed fetch throws. */
+	fetchBase?(repo: string, base?: string): Promise<{ base: string; sha: string }>;
+	/** The files that conflict when `sha` merges into HEAD, from `git merge-tree` (no file is touched); empty: it merges cleanly. */
+	mergeConflicts?(repo: string, sha: string): Promise<string[]>;
+	/** Merges `sha` into the checked-out branch as a merge commit, as crew (identity, no repo hooks). `noCommit`: stops before the commit, conflicts left in the files. */
+	merge?(repo: string, sha: string, message: string, noCommit?: boolean): Promise<void>;
+	/** `git merge-base a b`. */
+	mergeBase?(repo: string, a: string, b: string): Promise<string>;
+	/** Aborts crew's own merge of `sha` if it is in progress (a rejected job); true if it did. */
+	abortMerge?(repo: string, sha: string): Promise<boolean>;
+	/** The commit a merge in the tree waits to conclude (MERGE_HEAD), if any. */
+	mergeInProgress?(repo: string): Promise<string | undefined>;
+	/** Paths with unmerged entries in the index: a merge whose conflicts are not resolved yet. */
+	unmergedFiles?(repo: string): Promise<string[]>;
+	/** `git log` of from..to for `paths`, one `<short sha> <subject>` line per commit, at most 10. */
+	commitsTouching?(repo: string, from: string, to: string, paths: string[]): Promise<string[]>;
 	/** CI: the branch the job started from, known after prepareBranch; the job saves it as `prBase`. */
 	base?: string;
 	/** CI hand-off: writes the branch as a bundle plus handoff.json to `dir`; nothing is pushed. */

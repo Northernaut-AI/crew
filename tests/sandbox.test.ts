@@ -439,6 +439,9 @@ describe("sandbox (local jobs)", () => {
 		const marker = join(base, "PWNED");
 		git(base, "init", "-q", "-b", "main", repo);
 		git(repo, "commit", "-q", "--allow-empty", "-m", "base");
+		git(base, "init", "-q", "--bare", "origin.git"); // a local job fetches its base first (#131)
+		git(repo, "remote", "add", "origin", join(base, "origin.git"));
+		git(repo, "push", "-q", "origin", "main");
 		const before = git(repo, "rev-parse", "HEAD");
 		const engine: Engine = {
 			async runStep(req) {
