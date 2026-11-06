@@ -74,6 +74,61 @@ describe("panel server", () => {
 		assert.deepEqual(readSettings(home), {});
 	});
 
+	test("settings: Tier 2 paths are saved globally and per folder, with a warning when they replace the built-in list", async () => {
+		const { home, base, auth } = await boot();
+		const bare = join(home, "bare");
+		const mapped = join(home, "mapped");
+		for (const d of [bare, mapped]) mkdirSync(d);
+		writeFileSync(join(mapped, "risk-map.yml"), "tier2:\n  - a/**\n");
+		const global = await post(base, { tier2Paths: [" web/** "] }, auth);
+		assert.equal(global.status, 200);
+		const saved = await global.json();
+		assert.deepEqual(saved.settings.tier2Paths, ["web/**"]);
+		assert.match(saved.warning, /replace the built-in Tier 2 list/);
+		assert.deepEqual(readSettings(home).tier2Paths, ["web/**"]);
+		const withFile = await (await post(base, { repo: mapped, tier2Paths: ["f/**"] }, auth)).json();
+		assert.equal(withFile.warning, undefined, "a repo with a risk-map.yml keeps its own list");
+		const noFile = await (await post(base, { repo: bare, tier2Paths: ["f/**"] }, auth)).json();
+		assert.match(noFile.warning, /replace the built-in Tier 2 list/);
+		assert.deepEqual(readSettings(home).repos, { [mapped]: { tier2Paths: ["f/**"] }, [bare]: { tier2Paths: ["f/**"] } });
+		const cleared = await (await post(base, { tier2Paths: [] }, auth)).json();
+		assert.equal(cleared.warning, undefined);
+		assert.equal(readSettings(home).tier2Paths, undefined);
+	});
+
+	test("settings: a bad Tier 2 glob is refused and changes nothing", async () => {
+		const { home, base, auth } = await boot();
+		for (const bad of [{ tier2Paths: ["/abs"] }, { tier2Paths: ["a/../b"] }, { tier2Paths: "web/**" }, { tier2Paths: [3] }, { repo: join(home, "r"), tier2Paths: ["!x"] }]) {
+			const r = await post(base, bad, auth);
+			assert.equal(r.status, 400, JSON.stringify(bad));
+			assert.match((await r.json()).error, /tier2Paths/);
+		}
+		assert.deepEqual(readSettings(home), {});
+	});
+
+	test("settings: the risk map says what applies, with where each glob comes from", async () => {
+		const { home, base, auth } = await boot();
+		const mapped = join(home, "mapped");
+		mkdirSync(mapped);
+		writeFileSync(join(mapped, "risk-map.yml"), "tier2:\n  - a/**\n");
+		const get = async (query = "") => fetch(`${base}/api/settings${query}`, { headers: auth });
+		const first = (await (await get()).json()).riskMap;
+		assert.deepEqual(first.always, ["risk-map.yml", ".pi/**"]);
+		assert.ok(first.defaults.includes("**/auth/**"));
+		assert.equal(first.lowers, false);
+		assert.deepEqual(first.sources.find((s: { glob: string }) => s.glob === "**/auth/**"), { glob: "**/auth/**", source: "defaults" }, "nothing set: the built-in list applies");
+		await post(base, { tier2Paths: ["g/**"] }, auth);
+		await post(base, { repo: mapped, tier2Paths: ["f/**"] }, auth);
+		const global = (await (await get()).json()).riskMap;
+		assert.deepEqual(global.sources, [{ glob: "risk-map.yml", source: "always" }, { glob: ".pi/**", source: "always" }, { glob: "g/**", source: "global" }]);
+		assert.equal(global.lowers, true);
+		const folder = (await (await get(`?repo=${encodeURIComponent(mapped)}`)).json()).riskMap;
+		assert.deepEqual(folder.sources.map((s: { glob: string; source: string }) => `${s.source}:${s.glob}`), ["always:risk-map.yml", "always:.pi/**", "risk-map.yml:a/**", "folder:f/**", "global:g/**"]);
+		assert.equal(folder.lowers, false, "the folder has a risk-map.yml");
+		assert.equal((await get("?repo=relative%2Fpath")).status, 400);
+		assert.equal((await get(`?repo=${encodeURIComponent(`${mapped}/../x`)}`)).status, 400);
+	});
+
 	test("settings: a Pi that cannot list models is reported, and the form still works", async () => {
 		const { base, auth } = await boot();
 		const r = await (await fetch(`${base}/api/settings`, { headers: auth })).json();

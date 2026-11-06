@@ -4,7 +4,7 @@ Crew reads settings from five places.
 
 | Source | Who owns it | Scope |
 | --- | --- | --- |
-| [`settings.json`](#settingsjson) | You, on this machine | Approvals, issue filing, models for all folders or one folder |
+| [`settings.json`](#settingsjson) | You, on this machine | Approvals, issue filing, models, extra Tier 2 paths, for all folders or one folder |
 | [`.crew.json`](#crewjson) | The repo | Models, tools, limits, worktree setup |
 | [Environment variables](#environment-variables) | The operator | Pi command, home folder, CI models |
 | [`product-pack.yml`](#product-packyml) | The repo | CI test command, CI budget |
@@ -35,6 +35,29 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `runTests` | `false` | New local jobs run the repo's test command, outside the permission gate, before the first worker step and on each new commit. Without a sandbox it runs on this machine: the worker can change what that command runs (`package.json` scripts, test files), so this runs agent-written code with your login. A job with a `sandbox` runs it in its container instead (`docker exec`, `CI=1`). Board and fix jobs never do. Set it by hand in the file: the panel cannot change it. `crew run --no-run-tests` turns it off for one job. |
 | `models` | none | The model of each role, for all folders. |
 | `repos.<folder>.models` | none | The model of each role, for one folder. The key is the absolute path of the main checkout. |
+| `tier2Paths` | none | More Tier 2 globs, for all folders. See [Tier 2 paths in the settings](#tier-2-paths-in-the-settings). |
+| `repos.<folder>.tier2Paths` | none | More Tier 2 globs, for one folder. A save of a folder's models keeps its `tier2Paths`, and the other way round. |
+
+### Tier 2 paths in the settings
+
+Each glob is a string of at most 200 characters. At most 100 globs in a list. A glob must not start with `/` or `!`, must not have a `..` segment and must not have a control character, because such a glob never matches a repo path. Crew refuses it instead of saving a path that looks like it works. An empty list removes the key.
+
+Crew's own checks read one merged list for a folder. They are the plan check, the push check, the list run's plan, push and merge checks, and CI. Each glob is in the list once, under the first source that has it:
+
+| Order | Source | Who sets it |
+| --- | --- | --- |
+| 1 | `risk-map.yml` and `.pi/**` | Always Tier 2 |
+| 2 | `tier2:` in the repo's `risk-map.yml` | The repo |
+| 3 | `repos.<folder>.tier2Paths` | You, for one folder |
+| 4 | `tier2Paths` | You, for all folders |
+
+The [built-in list](#risk-mapyml) applies only when the repo has no `risk-map.yml` and both lists in the settings are empty. A repo file with an empty `tier2:` gets no built-in list.
+
+> **Warning.** With no `risk-map.yml`, a list in the settings replaces the built-in list. A path that you left out then stops nothing in crew's checks. The panel says so when you save. `crew run` with no permission gate (`CREW_PI_NO_EXTENSIONS`) refuses to start when it would use such a list. Crew checks this when the job starts.
+
+> **The permission gate does not read these paths.** The gate, in northernaut-pi, reads the repo's `risk-map.yml` alone. A glob that you add in the settings makes crew stop at plan approval, before a push and before a list run merges. It does not stop a worker step from changing the file. A broken `settings.json` stops the job with an error that names the file: crew does not fall back to the built-in list.
+
+An exclude list is not available yet: a path that crew passes but the gate refuses would make the worker fail in every round. See `docs/adr/0013-tier2-paths-in-settings.md`.
 
 ### Which model a step uses
 
@@ -233,9 +256,9 @@ tier2:
   - ".github/**"
 ```
 
-Crew itself reads only `tier2:`, in CI. These paths are always Tier 2: `risk-map.yml` and `.pi/**`.
+Crew itself reads only `tier2:`. These paths are always Tier 2: `risk-map.yml` and `.pi/**`. You can add more paths in the [settings](#tier-2-paths-in-the-settings).
 
-With no file, CI uses these defaults: `risk-map.yml`, `.env*`, `**/.env*`, `.pi/**`, `.github/**`, `package.json`, `**/package.json`, `migrations/**`, `supabase/migrations/**`, `**/auth/**`, `**/payments/**`, `**/billing/**`.
+With no file, and no path set in the settings, crew uses these defaults: `risk-map.yml`, `.env*`, `**/.env*`, `.pi/**`, `.github/**`, `package.json`, `**/package.json`, `migrations/**`, `supabase/migrations/**`, `**/auth/**`, `**/payments/**`, `**/billing/**`.
 
 Glob rules: `*` matches inside one folder, `**` matches across folders, `?` matches one character. Letter case does not matter.
 

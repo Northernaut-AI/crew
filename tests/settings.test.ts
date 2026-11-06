@@ -208,6 +208,94 @@ describe("what a new job starts with", () => {
 	});
 });
 
+describe("tier2Paths and a run with no gate", () => {
+	const withFile = () => {
+		const r = dir();
+		writeFileSync(join(r, "risk-map.yml"), "tier2:\n  - src/x/**\n");
+		return r;
+	};
+
+	test("refused when the list replaces the defaults for that repo", () => {
+		const repo = dir();
+		assert.throws(() => resolveRunOptions({ tier2Paths: ["web/**"] }, {}, true, repo), /Tier 2 paths in the settings replace the built-in list.*permission gate/);
+		assert.throws(() => resolveRunOptions({ repos: { [repo]: { tier2Paths: ["web/**"] } } }, {}, true, repo), /Tier 2 paths/);
+	});
+
+	test("not refused with a repo file, an empty or another folder's list, a gate, or no repo", () => {
+		const repo = dir();
+		assert.deepEqual(resolveRunOptions({ tier2Paths: ["web/**"] }, {}, true, withFile()), {});
+		assert.deepEqual(resolveRunOptions({ tier2Paths: [] }, {}, true, repo), {});
+		assert.deepEqual(resolveRunOptions({ repos: { [dir()]: { tier2Paths: ["web/**"] } } }, {}, true, repo), {});
+		assert.deepEqual(resolveRunOptions({ tier2Paths: ["web/**"] }, {}, false, repo), {}, "the gate is on");
+		assert.deepEqual(resolveRunOptions({ tier2Paths: ["web/**"] }, {}, true), {}, "no repo to look at");
+	});
+});
+
+describe("tier2Paths", () => {
+	test("accepted at the top and per folder, and read back", () => {
+		const s = { tier2Paths: ["src/pay/**", "*.sql"], repos: { "/r": { tier2Paths: ["infra/**"], models: { planner: "zai/glm-5.3" } } } };
+		assert.deepEqual(checkSettings(s), s);
+		const home = dir();
+		saveSettings(home, s);
+		assert.deepEqual(readSettings(home), s);
+	});
+
+	test("refused: each glob that would never match or is not a glob", () => {
+		const globs: [unknown, RegExp][] = [
+			["src/**", /tier2Paths must be a list/],
+			[[3], /tier2Paths/],
+			[["  "], /tier2Paths/],
+			[[""], /tier2Paths/],
+			[["/abs/**"], /tier2Paths.*\//],
+			[["!src/**"], /tier2Paths/],
+			[["a/../b"], /\.\./],
+			[[".."], /\.\./],
+			[["a\u0000b"], /control/],
+			[["a\nb"], /control/],
+			[["x".repeat(201)], /200/],
+			[Array.from({ length: 101 }, (_, i) => `d${i}/**`), /100/],
+		];
+		for (const [v, why] of globs) {
+			assert.throws(() => checkSettings({ tier2Paths: v }), why, JSON.stringify(v).slice(0, 60));
+			assert.throws(() => checkSettings({ repos: { "/r": { tier2Paths: v } } }), why, JSON.stringify(v).slice(0, 60));
+		}
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: ["a..b/**", "x".repeat(200)] }), "..inside a name is fine");
+	});
+
+	test("the panel sets the global list, trimmed; an empty list clears the key", () => {
+		const s = updateSettings({ autoApprove: true }, { tier2Paths: [" src/pay/** "] });
+		assert.deepEqual(s, { autoApprove: true, tier2Paths: ["src/pay/**"] });
+		assert.deepEqual(updateSettings(s, { tier2Paths: [] }), { autoApprove: true });
+		assert.throws(() => updateSettings({}, { tier2Paths: ["/x"] }), /tier2Paths/);
+	});
+
+	test("with repo it sets the folder's list; an empty list deletes the key and then the folder", () => {
+		const repo = dir();
+		const s = updateSettings({ tier2Paths: ["g/**"] }, { repo, tier2Paths: ["f/**"] });
+		assert.deepEqual(s, { tier2Paths: ["g/**"], repos: { [repo]: { tier2Paths: ["f/**"] } } });
+		assert.deepEqual(updateSettings(s, { repo, tier2Paths: [] }), { tier2Paths: ["g/**"] });
+	});
+
+	test("a folder's models save keeps its tier2Paths, and the other way round", () => {
+		const repo = dir();
+		const a = updateSettings({}, { repo, tier2Paths: ["f/**"] });
+		const b = updateSettings(a, { repo, models: { planner: "zai/glm-5.2" } });
+		assert.deepEqual(b.repos, { [repo]: { tier2Paths: ["f/**"], models: { planner: "zai/glm-5.2" } } });
+		assert.deepEqual(updateSettings(b, { repo, models: {} }).repos, { [repo]: { tier2Paths: ["f/**"] } }, "clearing the models keeps the globs");
+		assert.deepEqual(updateSettings(b, { repo, tier2Paths: [] }).repos, { [repo]: { models: { planner: "zai/glm-5.2" } } }, "clearing the globs keeps the models");
+		assert.deepEqual(updateSettings(b, { repo, models: { planner: "zai/glm-5.2" }, tier2Paths: ["g/**"] }).repos, { [repo]: { tier2Paths: ["g/**"], models: { planner: "zai/glm-5.2" } } }, "both in one save");
+	});
+
+	test("repo needs models or tier2Paths", () => {
+		assert.throws(() => updateSettings({}, { repo: dir() }), /repo needs models/);
+	});
+
+	test("a folder key with a trailing slash lands on the same folder", () => {
+		const repo = dir();
+		assert.deepEqual(updateSettings({}, { repo: `${repo}/`, tier2Paths: ["f/**"] }).repos, { [repo]: { tier2Paths: ["f/**"] } });
+	});
+});
+
 test("tier2: ask, proposal or skip; the panel may set it; only proposal is saved on a job (#100)", () => {
 	assert.deepEqual(checkSettings({ tier2: "skip" }), { tier2: "skip" });
 	assert.throws(() => checkSettings({ tier2: "draft-pr" }), /tier2 must be one of ask, proposal, skip/);

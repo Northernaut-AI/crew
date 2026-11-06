@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import {
 	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciPlan, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact, reproTestEdits,
-	planScenarios, resolveTestCommand, safeMarkdown, scenarioProblems, scrubbedEnv, shellTestRunner, splitPrSummary, TEST_FILE, tier2Globs, tier2Hits, yamlValue,
+	planScenarios, resolveTestCommand, safeMarkdown, scenarioProblems, scrubbedEnv, shellTestRunner, splitPrSummary, TEST_FILE, tier2Builtins, tier2Globs, tier2Hits, tier2Lowered, tier2Sources, yamlValue,
 } from "../src/ci.ts";
 import { gitIn } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
@@ -15,6 +15,7 @@ import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { workerPrompt } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
+import { type CrewSettings, saveSettings } from "../src/settings.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "crew-ci-"));
@@ -253,14 +254,95 @@ describe("crew run --ci: what is read from the target repo", () => {
 	});
 
 	test("Tier 2: globs from risk-map.yml (gate defaults without one); planned and made changes", () => {
-		const globs = tier2Globs(repo({ "risk-map.yml": RISK }));
+		const globs = tier2Globs(repo({ "risk-map.yml": RISK }), settingsHome());
 		assert.deepEqual(globs, ["risk-map.yml", ".pi/**", "src/payments/**", "package.json"]);
-		assert.ok(tier2Globs(repo()).includes("**/auth/**"), "defaults when there is no map");
+		assert.ok(tier2Globs(repo(), settingsHome()).includes("**/auth/**"), "defaults when there is no map");
 		assert.deepEqual(tier2Hits(["src/app.ts", "src/payments/charge.ts", "./package.json", "src\\payments\\x.ts", "docs/package.json"], globs), ["src/payments/charge.ts", "./package.json", "src\\payments\\x.ts"]);
 		assert.deepEqual(plannedTier2(PLAN, globs), [], "the Read: line naming risk-map.yml is not a planned change");
 		assert.deepEqual(plannedTier2(PLAN.replace("| src/app.ts |", "| src/app.ts, `src/payments/charge.ts` |"), globs), ["src/payments/charge.ts"]);
 		assert.deepEqual(plannedTier2(PLAN.replace("| bug | 1 |\n\nTier", "| bug | 2 |\n\nTier"), globs), ["step 2 (tier 2)"]);
 		assert.deepEqual(plannedTier2("1. change auth **TIER 2 - needs human approval**", globs), ["a step marked TIER 2"]);
+	});
+});
+
+/** A crew home with these settings. */
+function settingsHome(settings?: CrewSettings): string {
+	const home = join(tmp, `home${n++}`);
+	mkdirSync(home, { recursive: true });
+	if (settings) saveSettings(home, settings);
+	return home;
+}
+
+describe("Tier 2 globs from the settings", () => {
+	const src = (r: string, h: string) => Object.fromEntries(tier2Sources(r, h).map((s) => [s.glob, s.source]));
+
+	test("always, then the repo file, the folder and the global list, each glob once with its source", () => {
+		const r = repo({ "risk-map.yml": RISK });
+		const home = settingsHome({ tier2Paths: ["g/**", "package.json"], repos: { [r]: { tier2Paths: ["f/**", "g/**"] } } });
+		assert.deepEqual(tier2Sources(r, home), [
+			{ glob: "risk-map.yml", source: "always" }, { glob: ".pi/**", source: "always" },
+			{ glob: "src/payments/**", source: "risk-map.yml" }, { glob: "package.json", source: "risk-map.yml" },
+			{ glob: "f/**", source: "folder" }, { glob: "g/**", source: "folder" },
+		]);
+		assert.deepEqual(tier2Globs(r, home), tier2Sources(r, home).map((s) => s.glob));
+		assert.deepEqual(tier2Hits(["f/a.ts", "g/b.ts", "src/app.ts"], tier2Globs(r, home)), ["f/a.ts", "g/b.ts"]);
+	});
+
+	test("the global list applies to every folder; a folder's list only to its own", () => {
+		const a = repo({ "risk-map.yml": RISK });
+		const b = repo({ "risk-map.yml": RISK });
+		const home = settingsHome({ tier2Paths: ["g/**"], repos: { [a]: { tier2Paths: ["only-a/**"] } } });
+		assert.equal(src(a, home)["only-a/**"], "folder");
+		assert.equal(src(b, home)["only-a/**"], undefined);
+		assert.equal(src(a, home)["g/**"], "global");
+		assert.equal(src(b, home)["g/**"], "global");
+	});
+
+	test("the defaults apply only with no repo file and no setting", () => {
+		const home = settingsHome({ tier2Paths: ["g/**"] });
+		const none = repo();
+		assert.equal(src(none, settingsHome())["**/auth/**"], "defaults");
+		assert.equal(src(none, settingsHome())["risk-map.yml"], "always");
+		assert.equal(src(none, settingsHome({ tier2Paths: [] }))["**/auth/**"], "defaults", "an empty list is no setting");
+		assert.equal(src(none, home)["**/auth/**"], undefined, "a list replaces the defaults");
+		assert.deepEqual(tier2Globs(none, home), ["risk-map.yml", ".pi/**", "g/**"]);
+		assert.equal(src(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } }))["package.json"], undefined, "a folder list replaces them too");
+	});
+
+	test("a repo file with an empty tier2 gets no defaults, with or without settings", () => {
+		const r = repo({ "risk-map.yml": "tier2:\n" });
+		assert.deepEqual(tier2Globs(r, settingsHome()), ["risk-map.yml", ".pi/**"]);
+		assert.deepEqual(tier2Globs(r, settingsHome({ tier2Paths: ["g/**"] })), ["risk-map.yml", ".pi/**", "g/**"]);
+	});
+
+	test("a folder key with a trailing slash still matches", () => {
+		const r = repo();
+		const home = settingsHome();
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ repos: { [`${r}/`]: { tier2Paths: ["f/**"] } } }));
+		assert.equal(src(r, home)["f/**"], "folder");
+	});
+
+	test("a broken settings file stops the check, not falls back to the defaults", () => {
+		const home = settingsHome();
+		writeFileSync(join(home, "settings.json"), "{ nope");
+		assert.throws(() => tier2Globs(repo(), home), /settings\.json/);
+	});
+
+	test("tier2Lowered: true only with no repo file and a non-empty settings list", () => {
+		const withFile = repo({ "risk-map.yml": RISK });
+		const none = repo();
+		assert.equal(tier2Lowered(none, settingsHome()), false);
+		assert.equal(tier2Lowered(none, settingsHome({ tier2Paths: [] })), false);
+		assert.equal(tier2Lowered(none, settingsHome({ tier2Paths: ["g/**"] })), true);
+		assert.equal(tier2Lowered(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } })), true);
+		assert.equal(tier2Lowered(none, settingsHome({ repos: { [withFile]: { tier2Paths: ["f/**"] } } })), false, "another folder's list does not apply");
+		assert.equal(tier2Lowered(withFile, settingsHome({ tier2Paths: ["g/**"] })), false, "a repo file keeps its own list");
+	});
+
+	test("the built-in lists are readable for the panel", () => {
+		const { defaults, always } = tier2Builtins();
+		assert.deepEqual(always, ["risk-map.yml", ".pi/**"]);
+		assert.ok(defaults.includes("**/auth/**") && defaults.includes("package.json"));
 	});
 });
 
@@ -343,7 +425,7 @@ describe("crew run --ci: the flow", () => {
 
 	test("planScenarios and scenarioProblems", () => {
 		assert.deepEqual(planScenarios(PLAN).map((s) => [s.n, s.name, s.expected]), [[1, "Exactly 10 pens", "Total 9.00"], [2, "9 pens", "Total 9.00, no discount"]]);
-		assert.deepEqual(plannedTier2(PLAN.replace("Total 9.00 |", "2 items, see src/payments/x.ts |"), tier2Globs(repo({ "risk-map.yml": RISK }))), [], "scenario rows are not plan steps");
+		assert.deepEqual(plannedTier2(PLAN.replace("Total 9.00 |", "2 items, see src/payments/x.ts |"), tier2Globs(repo({ "risk-map.yml": RISK }), settingsHome())), [], "scenario rows are not plan steps");
 		assert.deepEqual(planScenarios("| 1 | a | b | c | d |\n| **S3** | x | y | z | w |\n| S3 | dup | | | |"), [{ n: 3, name: "x", steps: "y", data: "z", expected: "w" }]);
 		const s = planScenarios("| S1 | a | b | c | d |\n| S2 | a | b | c | d |");
 		const d = (body: string) => `diff --git a/t.test.ts b/t.test.ts\n--- a/t.test.ts\n+++ b/t.test.ts\n@@ -0,0 +1,2 @@\n${body}`;

@@ -30,8 +30,13 @@ export interface CrewSettings {
 	tier2?: Tier2Mode;
 	/** For every repo, under each repo's `.crew.json`. */
 	models?: RoleModels;
+	/**
+	 * More Tier 2 globs for every folder, on top of the repo's risk-map.yml. They stop crew's own checks (plan, push, list run, CI);
+	 * the permission gate reads only the repo's risk-map.yml, so it does not enforce them on a worker.
+	 */
+	tier2Paths?: string[];
 	/** Per folder (the job's main checkout), over `.crew.json`. */
-	repos?: Record<string, { models?: RoleModels }>;
+	repos?: Record<string, { models?: RoleModels; tier2Paths?: string[] }>;
 }
 
 /** What the panel may send to change the settings. */
@@ -43,6 +48,8 @@ export interface SettingsUpdate {
 	tier2?: Tier2Mode;
 	/** Replaces the global models, or the folder's with `repo`. Empty clears them. */
 	models?: RoleModels;
+	/** Replaces the global Tier 2 globs, or the folder's with `repo`. Empty clears them. */
+	tier2Paths?: string[];
 	repo?: string;
 }
 
@@ -54,10 +61,41 @@ const checkTier2 = (v: unknown) => {
 };
 const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
+export const MAX_TIER2_GLOBS = 100;
+export const MAX_GLOB_LENGTH = 200;
+
+/**
+ * A Tier 2 glob list, trimmed and without repeats. A glob that could never match a repo path (absolute, negated, with `..`)
+ * is refused: it would look like it worked.
+ */
+export function cleanGlobs(v: unknown, where: string): string[] {
+	if (!Array.isArray(v)) throw new Error(`${where} must be a list of globs`);
+	if (v.length > MAX_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_TIER2_GLOBS} globs`);
+	const out: string[] = [];
+	for (const raw of v) {
+		if (typeof raw !== "string") throw new Error(`${where}: each glob must be a string`);
+		const glob = raw.trim();
+		const shown = JSON.stringify(raw.slice(0, 40));
+		if (!glob) throw new Error(`${where}: a glob cannot be empty`);
+		if (glob.length > MAX_GLOB_LENGTH) throw new Error(`${where}: a glob is at most ${MAX_GLOB_LENGTH} characters`);
+		if (/[\u0000-\u001f\u007f]/.test(glob)) throw new Error(`${where}: ${shown} has a control character`);
+		if (glob.startsWith("/") || glob.startsWith("!")) throw new Error(`${where}: ${shown} must not start with / or !, it would never match a repo path`);
+		if (glob.split(/[\\/]/).includes("..")) throw new Error(`${where}: ${shown} must not have a .. segment, it would never match a repo path`);
+		if (!out.includes(glob)) out.push(glob);
+	}
+	return out;
+}
+
+/** The file's own lists are checked as they stand: a hand-edited glob with spaces around it is an error, not a silent fix. */
+function checkGlobs(v: unknown, where: string): void {
+	const clean = cleanGlobs(v, where);
+	if ((v as string[]).some((g, i) => g !== clean[i])) throw new Error(`${where}: globs must be trimmed and listed once`);
+}
+
 export const settingsFile = (home: string) => join(home, "settings.json");
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const isLocalPath = (p: string) => isAbsolute(p) && !/^[\\/]{2}/.test(p) && !p.split(/[\\/]/).includes("..");
+export const isLocalPath = (p: string) => isAbsolute(p) && !/^[\\/]{2}/.test(p) && !p.split(/[\\/]/).includes("..");
 
 function checkModels(v: unknown, where: string): RoleModels {
 	if (!isPlainObject(v)) throw new Error(`${where} must be an object of role: model`);
@@ -71,20 +109,37 @@ function checkModels(v: unknown, where: string): RoleModels {
 /** The file's whole shape. Anything else is refused: a setting that is ignored would look like it worked. */
 export function checkSettings(v: unknown): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "models", "repos"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "models", "repos"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	checkTier2(v.tier2);
 	if (v.models !== undefined) checkModels(v.models, "models");
+	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
 	if (v.repos !== undefined) {
 		if (!isPlainObject(v.repos)) throw new Error("repos must be an object of folder: settings");
 		for (const [repo, entry] of Object.entries(v.repos)) {
 			if (!isLocalPath(repo)) throw new Error(`repos: ${repo} must be an absolute local path without ..`);
 			if (!isPlainObject(entry)) throw new Error(`repos: ${repo} must be an object`);
-			for (const key of Object.keys(entry)) if (key !== "models") throw new Error(`repos: ${key} cannot be set for one folder`);
+			for (const key of Object.keys(entry)) if (key !== "models" && key !== "tier2Paths") throw new Error(`repos: ${key} cannot be set for one folder`);
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
+			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
 		}
 	}
 	return v as CrewSettings;
+}
+
+/** The two Tier 2 lists in the settings that apply to this folder: its own, and the global one. A folder key matches with or without a trailing slash. */
+export function settingsTier2(settings: CrewSettings, repo: string): { folder: string[]; global: string[] } {
+	const key = Object.keys(settings.repos ?? {}).find((k) => resolve(k) === resolve(repo));
+	return { folder: (key ? settings.repos?.[key]?.tier2Paths : undefined) ?? [], global: settings.tier2Paths ?? [] };
+}
+
+/**
+ * True when a Tier 2 list in the settings replaces the built-in defaults for this folder: no risk-map.yml in the repo, and a
+ * non-empty list. The permission gate keeps the defaults, so crew's checks and the gate then disagree.
+ */
+export function replacesTier2Defaults(settings: CrewSettings, repo: string): boolean {
+	const { folder, global } = settingsTier2(settings, repo);
+	return !existsSync(join(repo, "risk-map.yml")) && (folder.length > 0 || global.length > 0);
 }
 
 /** No file: no settings. A broken file stops the command: falling back to defaults could silently change who approves. */
@@ -110,8 +165,8 @@ export function saveSettings(home: string, settings: CrewSettings): void {
 /** The settings after a save from the panel, refused if no job could run with them. */
 export function updateSettings(current: CrewSettings, update: SettingsUpdate): CrewSettings {
 	// runTests is set by hand in the file only: a panel token (which a step can read) must not turn on code runs outside the gate.
-	// tier2 only makes jobs stop earlier, so the panel may set it.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "models", "repo"].includes(k));
+	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths adds to what stops them; with no risk-map.yml it replaces the built-in list (see tier2Lowered).
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "models", "repo"].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.autoApprove !== undefined) next.autoApprove = update.autoApprove;
@@ -129,19 +184,37 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	}
 	if (update.repo !== undefined) {
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
-		if (update.models === undefined) throw new Error("repo needs models");
+		if (update.models === undefined && update.tier2Paths === undefined) throw new Error("repo needs models or tier2Paths");
 		const repo = resolve(update.repo);
-		const models = checkModels(update.models, "models");
-		const { [repo]: _old, ...others } = next.repos ?? {};
-		const repos = Object.keys(models).length ? { ...others, [repo]: { models } } : others;
+		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models.
+		const { [repo]: old, ...others } = next.repos ?? {};
+		const entry: NonNullable<CrewSettings["repos"]>[string] = { ...old };
+		const models = update.models === undefined ? undefined : checkModels(update.models, "models");
+		if (models) {
+			if (Object.keys(models).length) entry.models = models;
+			else delete entry.models;
+		}
+		if (update.tier2Paths !== undefined) {
+			const globs = cleanGlobs(update.tier2Paths, "tier2Paths");
+			if (globs.length) entry.tier2Paths = globs;
+			else delete entry.tier2Paths;
+		}
+		const repos = Object.keys(entry).length ? { ...others, [repo]: entry } : others;
 		if (Object.keys(repos).length) next.repos = repos;
 		else delete next.repos;
-		if (Object.keys(models).length) loadConfig(repo, undefined, { global: next.models, folder: models });
-	} else if (update.models !== undefined) {
-		const models = checkModels(update.models, "models");
-		if (Object.keys(models).length) next.models = models;
-		else delete next.models;
-		validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, ...models } }, false, "crew settings");
+		if (models && Object.keys(models).length) loadConfig(repo, undefined, { global: next.models, folder: models });
+	} else {
+		if (update.models !== undefined) {
+			const models = checkModels(update.models, "models");
+			if (Object.keys(models).length) next.models = models;
+			else delete next.models;
+			validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, ...models } }, false, "crew settings");
+		}
+		if (update.tier2Paths !== undefined) {
+			const globs = cleanGlobs(update.tier2Paths, "tier2Paths");
+			if (globs.length) next.tier2Paths = globs;
+			else delete next.tier2Paths;
+		}
 	}
 	return checkSettings(next);
 }
@@ -170,10 +243,12 @@ export interface RunFlags {
 /**
  * The approvals and filing of a new local job. Per approval, the first answer wins: its own flag, the job's `--auto-approve`,
  * the settings' own skip, the settings' old `autoApprove`. `plain`: this run has no permission gate, and a job with neither a
- * gate nor an approval has nothing left to stop it.
+ * gate nor an approval has nothing left to stop it. With `repo`, a plain run is also refused when a Tier 2 list in the settings
+ * replaces the built-in defaults for it: with no gate, crew's own checks would be the only guard, and the list made them weaker.
  */
-export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal" } {
+export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false, repo?: string): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal" } {
 	if (plain && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
+	if (plain && repo !== undefined && replacesTier2Defaults(settings, repo)) throw new Error(`the Tier 2 paths in the settings replace the built-in list for ${repo} (it has no risk-map.yml), and this run has no permission gate (CREW_PI_NO_EXTENSIONS). Remove tier2Paths from settings.json, add a risk-map.yml to the repo, or run with the gate`);
 	const skip = (own: boolean | undefined, global: boolean | undefined) => !plain && (own ?? flags.autoApprove ?? global ?? settings.autoApprove ?? false);
 	const noIssues = flags.noIssues ?? settings.fileIssues === false;
 	return {
