@@ -18,7 +18,7 @@ Run `crew` with no command to see the short help.
 | [`crew log`](#crew-log) | Shows the outputs of steps. |
 | [`crew issues`](#crew-issues) | Lists the bugs and ideas that a job's steps reported, and can file them. |
 | [`crew improve`](#crew-improve) | Tests skill edits from a finished job. |
-| [`crew board`](#crew-board) | Starts jobs for ready GitHub issues, or one issue you chose. |
+| [`crew board`](#crew-board) | Starts jobs for ready GitHub issues, one issue you chose, or a list of issues you chose (a list run). |
 | [`crew merge`](#crew-merge) | Merges a PR at the commit you looked at. |
 | [`crew pr-ready`](#crew-pr-ready) | Takes a PR out of draft. |
 | [`crew fix-pr`](#crew-fix-pr) | Starts a job that fixes the failing checks, or with `--reviews` the review comments, of an open PR. |
@@ -307,9 +307,11 @@ With `--reviews`, the task holds the PR's open review comments, each quoted as d
 ```
 crew board [--repo <path>] [--max <n>] [--dry-run]
 crew board [--repo <path>] --issue <n>
+crew board [--repo <path>] --issues <n,n,...>
+crew board --list <run> [--skip | --cancel]
 ```
 
-Does one pass over the open GitHub issues.
+Does one pass over the open GitHub issues, starts one issue, or runs a list.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -317,6 +319,10 @@ Does one pass over the open GitHub issues.
 | `--issue <n>` | | Starts a job for this one issue, in its own worktree, and assigns the issue to you. It ignores the slots. It refuses a closed issue, an open blocker, and an issue that has a job. |
 | `--max <n>` | 2 | The most jobs at the same time, from 1 to 4. |
 | `--dry-run` | off | Shows what would start. It changes nothing and takes no lock. |
+| `--issues <n,n,...>` | | A list run (#96): these issues, in this order, one at a time. Crew approves each plan and push, and merges each PR, unless a stop applies. It refuses the list at the start if an issue is closed, has a job, or is blocked by an issue that is not earlier in the list, and it needs the permission gate. The command runs until the list ends or pauses. See [List runs](board.md#list-runs). |
+| `--list <run>` | | Resumes a list run that paused, or whose process stopped. A paused run gets fresh caps. |
+| `--skip` | | With `--list`: leaves the current issue as it is, and goes on with the next. |
+| `--cancel` | | With `--list`: rejects the current job and ends the run. An open PR stays open, and the issues not started stay as they were. |
 
 Full guide: [GitHub board](board.md).
 
@@ -365,6 +371,7 @@ Full guide: [Control panel](panel.md).
 | `--pi <path>` | `improve` |
 | `--max <n>` | `board` |
 | `--dry-run` | `board` |
+| `--issues <n,n,...>`, `--list <run>`, `--skip`, `--cancel` | `board` |
 | `--port <n>` | `panel` |
 | `--host <ip>` | `panel` |
 | `--insecure-http` | `panel` |

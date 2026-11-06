@@ -44,7 +44,7 @@ Errors have the body `{ "error": "<message>" }`.
 | `GET /api/log` | `jobId`, `role`, `repo`, `limit` | All steps as one list, oldest first. `limit`: default 200, at most 1000. |
 | `GET /api/running` | | Steps with status `running`, with `elapsedMs` |
 | `GET /api/improve` | | Improve runs, newest first |
-| `GET /api/board` | `repo` (absolute path), `fresh=1` skips the 30 second cache | `{ lock, worktrees, jobs, github }`. `jobs`: this folder's jobs. `github`: `{ slug, url, issues, prs, methods }`, or `{ error }` when it cannot be read (still status 200). Each PR has `ci`, `sha` and `blockers`, the reasons it cannot merge. |
+| `GET /api/board` | `repo` (absolute path), `fresh=1` skips the 30 second cache | `{ lock, worktrees, lists, jobs, github }`. `lists`: this folder's list runs, newest first, each with `driver`, the pid of the process that drives it now. `jobs`: this folder's jobs. `github`: `{ slug, url, issues, prs, methods }`, or `{ error }` when it cannot be read (still status 200). Each PR has `ci`, `sha` and `blockers`, the reasons it cannot merge. |
 | `GET /api/system` | | `{ checks, sessions, skills, branches }` |
 | `GET /api/settings` | | `{ settings, defaults, modelChoices, modelsError }`. `modelChoices` comes from `pi --list-models`. `modelsError` is there when Pi lists none. |
 | `GET /api/folders` | `path` (optional; default the browse root) | `{ path, root, kind, parent, entries, more }`. `kind` says if `path` itself is a repo. Folder names only, inside the browse root (the user's home). 400 for a path outside it. |
@@ -101,8 +101,8 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Field | Values |
 | --- | --- |
-| `action` | `run`, `approve`, `reject`, `delete`, `resume`, `log`, `board`, `improve`, `issues`, `merge`, `pr-ready`, `fix-pr` |
-| `profile` | `crew` or `crew-plain`. See [Profiles](panel.md#profiles). Optional. For `run` and `board`, the default is `crew`, and `crew-plain` needs `--allow-plain`. A job keeps its own profile, and another value here is refused. |
+| `action` | `run`, `approve`, `reject`, `delete`, `resume`, `log`, `board`, `improve`, `issues`, `merge`, `pr-ready`, `fix-pr`, `list` |
+| `profile` | `crew` or `crew-plain`. See [Profiles](panel.md#profiles). Optional. For `run` and `board`, the default is `crew`, and `crew-plain` needs `--allow-plain`. `board` and `list` refuse `crew-plain`. A job keeps its own profile, and another value here is refused. |
 
 ### Fields for each action
 
@@ -120,6 +120,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `log` | `jobId`, `role` (optional) | `crew log <job> [<role>]` |
 | `improve` | `jobId` | `crew improve <job>` |
 | `board` | `repo`, `max` (optional), `dryRun` (optional) | `crew board --repo <repo> --max <n> [--dry-run]` |
+| `list` | `repo` and `issues` (1 to 20 issue numbers, in order, none twice): a new list run. Or `listRun` (a run id) and `listDo` (optional: `resume`, `skip` or `cancel`). | `crew board --repo <repo> --issues <n,...>`, or `crew board --list <run> [--skip \| --cancel]`. Not with `crew-plain`. See [List runs](board.md#list-runs). |
 
 ### Field rules
 
@@ -167,6 +168,7 @@ Continue an over-budget job:
 An action other than `log` and a dry-run `board` is refused with 409 if one of these is true:
 
 - A live panel run holds the same job, or the board.
+- A live `list` run starts a new list in the same folder, or acts on the same list run. A `list` cancel is never busy: it must reach a run that a process drives.
 - The job is in a running status, and a live `run` or `board` record may drive it.
 
 A CLI run in a terminal is seen through the job's lock (#44): the job shows as running, with Reject and no Resume. A second run on that job, if started, fails at once because the lock is held.
