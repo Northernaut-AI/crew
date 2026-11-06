@@ -57,6 +57,8 @@ export interface Step {
 	granted?: string[];
 	/** The step's own model could not serve it (#117): that model, and why. `model` is then the fallback the step ran on. */
 	fallbackFrom?: { model: string; reason: string };
+	/** Each time the fallback failed too (#117): the error, which names both models. The step then went back to its own model. */
+	fallbackFailed?: string[];
 }
 
 /** Why a refused Jev ask cannot be granted (src/engines/durable-gate.ts jevAsk). */

@@ -354,7 +354,7 @@ describe("sandbox (local jobs)", () => {
 		const docker = new FakeDocker();
 		const actions = new Actions1();
 		const engine = new Engine1({ planner: ["P"], worker: ["w", "w"], reviewer: ["no verdict", "Verdict: APPROVE"] }, actions);
-		const crew = new Crew(new Store(home), engine, actions, loadConfig, undefined, docker);
+		const crew = new Crew(new Store(home), engine, actions, (repo) => loadConfig(repo), undefined, docker);
 		let j = await crew.start("t", repo);
 		assert.deepEqual(j.sandboxCfg, { image: "node:24-bookworm-slim", network: "none" });
 		crewJson({ image: "evil/img:1", network: "bridge" }); // written from inside the container (/work/.crew.json)

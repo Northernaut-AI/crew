@@ -52,6 +52,9 @@ describe("which errors fall back (#117): one pattern list, a test per pattern", 
 		assert.equal(fallbackReason(new Error("job j1 was rejected")), undefined);
 		assert.equal(fallbackReason(new Error("pi exited 1: No API key found for anthropic.")), undefined, "Pi's own exit, not its stopReason");
 		assert.equal(fallbackReason(undefined), undefined);
+		assert.equal(fallbackReason(modelError('400 {"type":"error","error":{"type":"invalid_request_error","message":"messages.401: tool_use ids were found without tool_result blocks"}}')), undefined, "a status code only at the start");
+		assert.equal(fallbackReason(modelError("400 messages.429.content: text too long")), undefined);
+		assert.equal(fallbackReason(modelError("400 invalid request: see https://docs.example.com/authentication for the request format")), undefined, "a word in a URL is no auth error");
 	});
 
 	test("Pi's own stream: the error carries stopReason and errorMessage, so the classifier reads Pi's words", () => {
@@ -160,10 +163,49 @@ describe("a step on its fallback (#117)", () => {
 		assert.equal(job.note, "worker: both models failed. anthropic/claude-sonnet-5-5: credit or billing: 400 Your credit balance is too low. Its fallback zai/glm-5.3: 429 rate_limit_error");
 		assert.ok(Math.abs(job.costTotal - 0.15) < 1e-9, "planner 0.1 + 0.02 + 0.03");
 		assert.equal(job.resumeFrom, "working");
-		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("401 authentication_error"))];
+		const step = job.steps.find((x) => x.role === "worker")!;
+		assert.deepEqual([step.model, step.fallbackFrom, step.sessionId], ["anthropic/claude-sonnet-5-5", undefined, `${job.id}-worker-r1`], "back on its own model and session");
+		assert.deepEqual(step.fallbackFailed, [job.note], "the history stays on the step");
+		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("400 Your credit balance is too low")), works(m)];
 		const again = await m.crew.resume(job.id);
-		assert.match(again.note ?? "", /^worker: both models failed\. anthropic\/claude-sonnet-5-5: credit or billing[^]*Its fallback zai\/glm-5\.3: 401 authentication_error$/, "a resume goes on with the fallback, and never falls back twice");
-		assert.equal(m.engine.calls.at(-1)?.model, "zai/glm-5.3");
+		const workers = m.engine.calls.filter((c) => c.role === "worker").slice(-2);
+		assert.deepEqual(workers.map((c) => [c.model, c.sessionId, c.resume]), [["anthropic/claude-sonnet-5-5", `${job.id}-worker-r1`, true], ["zai/glm-5.3", `${job.id}-worker-r1-fallback2`, false]], "a resume starts from the main model, then falls back in a new session");
+		assert.equal(again.steps.find((x) => x.role === "worker")?.model, "zai/glm-5.3");
+		assert.notEqual(again.status, "failed", again.note);
+	});
+
+	test("the fallback fails for another reason: it says the fallback failed, not that both could not run", async () => {
+		const m = tinyCrew({ planner: ["P"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
+		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("400 Your credit balance is too low")), throws(new Error("worker step timed out after 45 min"))];
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.note, "worker: anthropic/claude-sonnet-5-5 cannot run (credit or billing: 400 Your credit balance is too low), and its fallback zai/glm-5.3 failed: worker step timed out after 45 min");
+	});
+
+	test("a crash in the middle of the fallback attempt: the resume goes on with the fallback, in its session", async () => {
+		const m = tinyCrew({ planner: ["P"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
+		const job = await m.crew.start("t", "/repo");
+		// What a crash leaves: the worker step saved as running on its fallback.
+		job.steps.push({ role: "worker", round: 1, sessionId: `${job.id}-worker-r1-fallback`, model: "zai/glm-5.3", status: "running", startedAt: new Date().toISOString(), cost: 0, headBefore: "base", fallbackFrom: { model: "anthropic/claude-sonnet-5-5", reason: "quota: 429 quota" } });
+		m.store.save({ ...job, status: "working" });
+		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [works(m)];
+		await m.crew.resume(job.id);
+		const last = m.engine.calls.filter((c) => c.role === "worker").at(-1)!;
+		assert.deepEqual([last.model, last.sessionId, last.resume, last.prompt], ["zai/glm-5.3", `${job.id}-worker-r1-fallback`, true, RESUME_PROMPT]);
+	});
+
+	test("the vendor rule is checked before every model step, not only a fallback", async () => {
+		let cfg: CrewConfig = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: "zai/glm-5.3" } });
+		const m = tinyCrew({ planner: ["P"], reviewer: ["no verdict here"] });
+		const crew = new Crew(m.store, m.engine, m.actions, () => cfg, undefined, new FakeDocker());
+		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [works(m)];
+		const waiting = await crew.approve((await crew.start("t", "/repo")).id);
+		assert.equal(waiting.status, "needs_human");
+		cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, reviewer: "zai/glm-5.3:high" } }); // valid alone: a claude worker now
+		const calls = m.engine.calls.length;
+		const job = await crew.approve(waiting.id);
+		assert.equal(job.status, "failed");
+		assert.equal(job.note, "reviewer: zai/glm-5.3:high may not run: it is the same vendor as the worker's zai/glm-5.3");
+		assert.equal(m.engine.calls.length, calls, "no step ran");
 	});
 
 	test("a fallback that would break the vendor rule at run time fails the step loudly instead", async () => {
