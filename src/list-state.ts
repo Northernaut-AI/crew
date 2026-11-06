@@ -20,6 +20,10 @@ export interface ListEntry {
 	note?: string;
 	pr?: number;
 	prUrl?: string;
+	/** The branch crew opened the PR into: a PR moved to another base is not merged. */
+	base?: string;
+	/** The check names seen on the PR's head (`head`), and on the heads before it (`before`): a check seen before must pass again. */
+	checks?: { head: string; names: string[]; before?: string[] };
 	/** Fix checks and review fix jobs the run started on this PR. */
 	fixes: number;
 	/** Since when the run waits on this entry. */

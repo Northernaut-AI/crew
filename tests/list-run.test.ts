@@ -23,6 +23,7 @@ const ROLLUP = {
 	failing: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "FAILURE" }],
 	running: [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS" }],
 	none: [],
+	skipped: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SKIPPED" }],
 };
 
 interface Pr {
@@ -36,6 +37,10 @@ interface Pr {
 	reviews?: { id: number; state: string; user: string; body: string }[];
 	files?: { filename: string; status: string; deletions: number }[];
 	behind?: number;
+	/** The checks, over `checks`. */
+	rollup?: object[];
+	/** The PR's base, over main. */
+	base?: string;
 }
 
 interface Options {
@@ -78,7 +83,7 @@ function harness(o: Options) {
 			const n = opts.fixPr ?? 40 + k;
 			Object.assign(job, { status: "done", verdict: "APPROVE", reviewedSha: sha, pushedSha: sha, prUrl: `https://github.com/o/r/pull/${n}` }, o.onJob?.(job, opts) ?? {});
 			store.save(job);
-			if (job.status === "done" && opts.fixPr) Object.assign(prs.get(n)!, { head: sha, checks: o.fixFails ? "failing" : "passing" });
+			if (job.status === "done" && opts.fixPr) Object.assign(prs.get(n)!, { head: sha, checks: o.fixFails ? "failing" : "passing", rollup: undefined });
 			else if (job.status === "done") prs.set(n, { state: "OPEN", head: sha, checks: "passing", ...o.pr?.(n) });
 			return job;
 		},
@@ -101,7 +106,7 @@ function harness(o: Options) {
 	const access = o.access ?? { alice: "write", me: "write" };
 	const view = (n: number, p: Pr) => ({
 		number: n, title: `pr ${n}`, author: { login: "me" }, state: p.state, isDraft: !!p.isDraft, mergeable: p.mergeable ?? "MERGEABLE", mergeStateStatus: p.mergeStateStatus ?? "CLEAN", reviewDecision: p.reviewDecision ?? "",
-		headRefName: `crew/b${n}`, headRefOid: p.head, baseRefName: "main", isCrossRepository: false, url: `https://github.com/o/r/pull/${n}`, statusCheckRollup: ROLLUP[p.checks],
+		headRefName: `crew/b${n}`, headRefOid: p.head, baseRefName: p.base ?? "main", isCrossRepository: false, url: `https://github.com/o/r/pull/${n}`, statusCheckRollup: p.rollup ?? ROLLUP[p.checks],
 	});
 	const exec: GhExec = async (cmd, args) => {
 		const ok = (out: string) => ({ code: 0, out });
@@ -255,6 +260,32 @@ describe("list run: one PR at a time (#96)", () => {
 		assert.equal(h.merges.length, 0);
 	});
 
+	test("a commit someone else pushed is never fixed or merged: the run pauses before any fix job", async () => {
+		const foreign = "f".repeat(40);
+		const h = harness({ issues: [issue(1)], pr: () => ({ head: foreign, checks: "failing" }) });
+		const run = await h.run([1]);
+		assert.equal(run.status, "paused");
+		assert.match(run.note ?? "", /head fffffff is not the commit crew pushed \(0000000\): someone pushed to it/);
+		assert.equal(h.starts.length, 1, "no fix job on the foreign commit");
+		assert.equal(h.merges.length, 0);
+	});
+
+	test("a check seen on an earlier head must pass on the new head too: a late workflow is waited for", async () => {
+		const run = (name: string, conclusion: string) => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion });
+		const notes: string[] = [];
+		const h = harness({
+			issues: [issue(1)], pr: () => ({ checks: "failing", rollup: [run("ci", "FAILURE"), run("lint", "SUCCESS")] }),
+			onSleep: (h) => {
+				notes.push(loadList(h.home, listRuns(h.home)[0].id).issues[0].note ?? "");
+				if (h.clock.sleeps === 2) h.prs.get(40)!.rollup = [run("ci", "SUCCESS"), run("lint", "SUCCESS")];
+			},
+		});
+		const done = await h.run([1]);
+		assert.equal(done.status, "done", done.note);
+		assert.match(notes[0], /checks seen on an earlier head have not passed on this one yet: lint/);
+		assert.equal(h.merges.length, 1);
+	});
+
 	test("branch protection that needs a person: crew waits and says so, then merges once the person approved", async () => {
 		const notes: string[] = [];
 		const h = harness({
@@ -324,6 +355,8 @@ describe("list run: merge only when every condition holds (#96)", () => {
 		["a lockfile", { files: [{ filename: "web/package-lock.json", status: "modified", deletions: 0 }] }, {}, /lockfile \(web\/package-lock\.json\)/, "paused"],
 		["git config", { files: [{ filename: ".gitmodules", status: "added", deletions: 0 }] }, {}, /nested git repository or \.gitmodules \(\.gitmodules\)/, "paused"],
 		["a head crew did not push", {}, { pushedSha: hex(999) }, /someone pushed to it/, "paused"],
+		["only skipped checks", { checks: "skipped" }, {}, /no check succeeded on PR #40's head, they were skipped or neutral/, "paused"],
+		["a PR moved to another base", { base: "release" }, {}, /now goes into release, not main/, "paused"],
 		["a verdict that is not APPROVE", {}, { verdict: "NEEDS HUMAN" }, /verdict is NEEDS HUMAN/, "paused"],
 		["a cost over the cap", {}, { costTotal: 9 }, /cost \$9\.00 > cap/, "paused"],
 	];

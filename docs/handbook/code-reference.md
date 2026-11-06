@@ -412,6 +412,7 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `driveList` | Drives a run until it ends or pauses, holding the run's lock. `skip` leaves the current issue. A paused run resumes with fresh caps. |
 | `cancelList` | Rejects the current job, then ends the run; asks the driving process to stop when there is one. |
 | `tick`, `followJob`, `startNext`, `checkPr`, `startFix` | One step of the run: follow the current job (resume one a crashed process left; pause on a stop), start the next issue (skip a closed, taken or blocked one; pause on one edited since the pick), read the PR (merged, closed, failing checks, changes requested, waiting) and merge it, start a fix job. |
+| `seeChecks` | Keeps the check names seen on each head of the PR, so a check of an earlier head must pass on the new one. |
 | `takeText` | A resume after an edit: the issue's text now becomes the run's copy. |
 | `finishCancel`, `nap`, `pause`, `skip`, `waited` | Helpers: end a cancelled run, sleep until the next poll (woken by a cancel), and the three ways a step ends. |
 
@@ -431,7 +432,8 @@ What a list run reads about its PR, through gh from a folder that is not the rep
 
 | Name | Purpose |
 | --- | --- |
-| `ListPrState`, `readListPr` | The PR now: open, merged or closed, its head and base, draft, GitHub's merge state and review decision, the checks on its head commit. |
+| `ListPrState`, `readListPr` | The PR now: open, merged or closed, its head and base, draft, GitHub's merge state and review decision, the checks on its head commit, and the names of those that succeeded (not skipped or neutral). |
+| `defaultBranch` | The repo's default branch: where a PR with no chosen base goes. |
 | `changesRequested` | The reviews that ask for changes, from people with write access (`REVIEWER_PERMISSIONS`): whether one still asks, and the newest one crew has not started a fix for. |
 | `behindBy` | How many commits of the base the PR's head lacks. |
 | `prFiles` | The PR's files as GitHub will merge them, for the stop table. A rename counts as a deleted old path. |

@@ -15,6 +15,8 @@ interface ListPrState {
 	mergeStateStatus: string;
 	reviewDecision: string;
 	ci: CiState;
+	/** The names of the checks on the head that succeeded: SUCCESS, not SKIPPED or NEUTRAL, which `ci` counts as passed. */
+	succeeded: string[];
 }
 
 /** The gh of one repo: from `cwd`, first output line in the error. */
@@ -37,7 +39,14 @@ export async function readListPr(origin: GitHubRepo, n: number, exec: GhExec, cw
 	const pr = JSON.parse(await gh(["pr", "view", String(n), "-R", origin.slug, "--json", "state,headRefOid,baseRefName,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup"])) as {
 		state: ListPrState["state"]; headRefOid: string; baseRefName: string; isDraft: boolean; mergeable: string; mergeStateStatus: string; reviewDecision?: string | null; statusCheckRollup?: RollupEntry[] | null;
 	};
-	return { state: pr.state, head: pr.headRefOid, base: pr.baseRefName, isDraft: pr.isDraft, mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus, reviewDecision: pr.reviewDecision ?? "", ci: ciState(pr.statusCheckRollup ?? []) };
+	const rollup = pr.statusCheckRollup ?? [];
+	const succeeded = rollup.filter((e) => (e.__typename === "StatusContext" ? e.state : e.status === "COMPLETED" && e.conclusion) === "SUCCESS").map((e) => e.name || e.context || "check");
+	return { state: pr.state, head: pr.headRefOid, base: pr.baseRefName, isDraft: pr.isDraft, mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus, reviewDecision: pr.reviewDecision ?? "", ci: ciState(rollup), succeeded };
+}
+
+/** The repo's default branch: where a PR crew opened with no chosen base goes. */
+export async function defaultBranch(origin: GitHubRepo, exec: GhExec, cwd: string): Promise<string> {
+	return (await ghFor(origin, exec, cwd).gh(["repo", "view", origin.slug, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"])).trim();
 }
 
 /**

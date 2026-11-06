@@ -20,7 +20,7 @@ import { readReviewFix } from "./fix-review.ts";
 import type { Crew } from "./flow.ts";
 import { isRunning } from "./flow-steps.ts";
 import { cancelRequested, clearCancel, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
-import { behindBy, changesRequested, prFiles, readListPr } from "./list-pr.ts";
+import { behindBy, changesRequested, defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { type ListEntry, type ListRun, listRuns, listsDir, loadList, saveList } from "./list-state.ts";
 import { LIST_PAUSE_STATUSES, listMergeJobStop, listStopNote } from "./list-stops.ts";
 import { type GhExec, mergePr, originRepo } from "./pr.ts";
@@ -205,7 +205,8 @@ async function tick(d: ListDeps, run: ListRun): Promise<"again" | "wait"> {
 	if (!job) return startNext(d, run, entry);
 	const pr = Number(/\/pull\/(\d+)$/.exec(job.prUrl ?? "")?.[1]);
 	if (!pr) return pause(run, `#${entry.number}: job ${job.id} is done, but crew saved no PR for it`);
-	Object.assign(entry, { pr, prUrl: job.prUrl, note: undefined, waitingSince: new Date(now(d)).toISOString() });
+	const base = job.prBase ?? (await defaultBranch(await originRepo(run.repo, d.exec), d.exec, d.cwd));
+	Object.assign(entry, { pr, prUrl: job.prUrl, base, note: undefined, waitingSince: new Date(now(d)).toISOString() });
 	return "again";
 }
 
@@ -269,17 +270,24 @@ async function openPr(d: ListDeps, run: ListRun, entry: ListEntry): Promise<PrNo
 async function checkPr(d: ListDeps, run: ListRun, entry: ListEntry, job: Job | undefined, pr: PrNow): Promise<"again" | "wait"> {
 	const n = entry.pr!;
 	const origin = await originRepo(run.repo, d.exec);
+	if (!job) throw new Error(`no job of this run for PR #${n}`);
+	seeChecks(entry, pr);
+	// Before any fix job: a fix job reviews only its own change, so it would carry someone else's commit into the merge.
+	if (pr.head !== job.pushedSha) return pause(run, `#${entry.number}: PR #${n}'s head ${pr.head.slice(0, 7)} is not the commit crew pushed (${job.pushedSha?.slice(0, 7) ?? "none"}): someone pushed to it. A person reads that commit, then merges the PR or skips the issue`);
+	if (entry.base && pr.base !== entry.base) return pause(run, `#${entry.number}: PR #${n} now goes into ${pr.base}, not ${entry.base} where crew opened it: a person decides`);
 	if (pr.ci.state === "failing") return startFix(d, run, entry, pr.head, "checks");
 	const reviews = await changesRequested(origin, n, d.exec, d.cwd, entry.reviewSeen);
 	if (reviews.newest !== undefined) return startFix(d, run, entry, pr.head, "reviews", reviews.newest);
 	if (pr.ci.state !== "passing") return waited(d, run, entry, pr.ci.state === "none" ? "no checks on the PR's head commit yet" : "checks running");
+	if (!pr.succeeded.length) return pause(run, `#${entry.number}: no check succeeded on PR #${n}'s head, they were skipped or neutral: nothing tested this code, a person decides`);
+	const late = (entry.checks?.before ?? []).filter((c) => !pr.succeeded.includes(c));
+	if (late.length) return waited(d, run, entry, `checks seen on an earlier head have not passed on this one yet: ${late.join(", ")}`);
 	if (reviews.standing) return waited(d, run, entry, "a reviewer still asks for changes: waiting for them to review crew's fix");
 	if (pr.isDraft) return waited(d, run, entry, "the PR is a draft: waiting for a person to mark it ready");
 	if (pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY") return pause(run, `#${entry.number}: PR #${n} conflicts with ${pr.base}: a person resolves it, then resumes`);
 	if (pr.mergeable === "UNKNOWN" || pr.mergeStateStatus === "UNKNOWN") return waited(d, run, entry, "GitHub is still checking whether the PR can merge");
 	const behind = await behindBy(origin, pr.base, pr.head, d.exec, d.cwd);
 	if (behind > 0) return pause(run, `#${entry.number}: PR #${n} is ${behind} commit${behind === 1 ? "" : "s"} behind ${pr.base}: a person updates or merges it, then resumes`);
-	if (!job) throw new Error(`no job of this run for PR #${n}`);
 	const stop = listMergeJobStop(job, pr.head) ?? listStopNote(await prFiles(origin, n, d.exec, d.cwd), tier2Globs(run.repo));
 	if (stop) return pause(run, `#${entry.number}: crew does not merge PR #${n}: ${stop}`);
 	if (pr.mergeStateStatus === "BLOCKED") return waited(d, run, entry, pr.reviewDecision === "REVIEW_REQUIRED" ? "branch protection requires a person's approval: crew cannot merge, waiting for that person" : "branch protection blocks the merge: waiting");
@@ -287,6 +295,13 @@ async function checkPr(d: ListDeps, run: ListRun, entry: ListEntry, job: Job | u
 	await mergePr(run.repo, n, pr.head, "squash", d.exec, d.cwd);
 	entry.note = `crew merged PR #${n} (squash, ${pr.head.slice(0, 7)})`;
 	return "again";
+}
+
+/** Keeps the names of the checks seen on each head of the PR, so a check that registers late on a new head is waited for. */
+function seeChecks(entry: ListEntry, pr: PrNow): void {
+	const names = pr.ci.checks.map((c) => c.name);
+	const seen = entry.checks;
+	entry.checks = seen?.head === pr.head ? { ...seen, names: [...new Set([...seen.names, ...names])] } : { head: pr.head, names, ...(seen ? { before: [...new Set([...(seen.before ?? []), ...seen.names])] } : {}) };
 }
 
 /** A Fix checks or review fix job on the entry's PR, with the run's skips, at the commit crew looked at. Past MAX_LIST_FIXES, pauses. */
