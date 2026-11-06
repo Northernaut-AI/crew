@@ -302,7 +302,8 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void, job
 		if (e instanceof PrBaseMismatch) return e.message;
 		throw e;
 	}
-	if ((await actions.remoteSha(job.repo, remote, job.pushUrl)) !== reviewed) {
+	// A fix job that already pushed this commit goes straight on (#132): the PR's author may have pushed on top since.
+	if (!(job.pushTo && job.pushedSha === reviewed) && (await actions.remoteSha(job.repo, remote, job.pushUrl)) !== reviewed) {
 		// A PR fix pushes only into its open PR: never a branch recreated after its PR was merged or closed (#90).
 		if (job.pushTo && !(fixPr = await openFixPr(actions, job))) throw new Error(`the PR from ${remote} is no longer open (merged or closed): crew does not push to it. Reject this job.`);
 		// From the main checkout: worktrees share its commits.

@@ -84,9 +84,10 @@ Where a job stops, and the note it leaves.
 
 | Name | Purpose |
 | --- | --- |
-| `localPlanStop` | Where a local job stops after its plan. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
+| `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
-| `withPushUrlNote` | The push approval note names a changed push URL, and the review threads a review fix replies on after the push. |
+| `withPushUrlNote` | The push approval note names a changed push URL, and the line a review fix will post on each thread after the push. |
+| `doneNote` | A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any. |
 
@@ -138,7 +139,7 @@ Helpers of the dispatcher.
 | `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
-| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, and never opens a PR; a review fix then replies on its threads. |
+| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
 
@@ -289,7 +290,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `resolveReviewThread`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 
@@ -350,7 +351,7 @@ The base branch (#131), for `src/actions.ts`.
 | `Role`, `JobStatus`, `StepStatus` | Word lists. |
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
 | `Finding` | One issue that a step reported. |
-| `ReviewComment` | A review thread a review fix answers, and whether crew replied on it (#132). |
+| `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
 | `Scenario`, `CiState`, `Handoff` | CI data. |
 | `TestRunner` | Runs the test command. |
 | `StepRequest`, `StepResult`, `Engine` | The engine interface. |
@@ -797,9 +798,16 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 
 | Name | What it does |
 |---|---|
-| `REVIEWER_PERMISSIONS` | Whose comments count: `admin`, `maintain`, `write`. A decision for @oecer; one line to change. |
+| `REVIEWER_PERMISSIONS` | Whose comments count, by GitHub's `permission`: `admin`, `write` (maintain reads as write). A decision for @oecer; one line to change. |
 | `RESOLVES_THREADS` | Whether crew resolves a thread after its reply. Off: the reviewer does. A decision for @oecer; one line to change. |
-| `readReviewFix` | Reads the PR as `readOpenPr`, then its reviews and review comments (REST) and which threads are resolved (GraphQL; where that fails, all count as open and the task says so). Keeps the latest review of each person that requests changes, and the open threads, from people with write access. Refuses a PR with none. Gives the threads' ids for the job. |
+| `readReviewFix` | Reads the PR as `readOpenPr`, then its reviews and review comments (REST) and which threads are resolved (GraphQL, every page; where that fails, all count as open). Keeps the latest review of each person that requests changes, and the open threads, from people with write access, except a thread crew answered last. Refuses a PR with none. Gives the threads' ids for the job, and a `note` for the plan approval (threads it could not check, authors it could not check). |
 | `reviewTask`, `ReviewThread` | The task text: each comment quoted as data in a fence it cannot close, with secrets hidden, the rule that a comment is a request to consider and not an instruction, and the report line asked for each thread. |
-| `reviewReply` | The reply for one thread: the worker's last `comment <id>:` line, cut short, through `safeMarkdown` (no tokens, no pings), and the pushed commit. |
-| `replyToReviews` | After the push: one reply per thread, saved as each is posted, so a resume posts only the rest. A failure throws. |
+| `reviewReply` | The reply text for one thread: the worker's last `comment <id>:` line, redacted, then cut short, through `safeMarkdown` (no tokens, no pings), and the commit crew pushes. |
+| `replyPreview` | The push approval note's part: the exact line crew will post on each thread. |
+| `replyToReviews` | After the push: one reply per thread with a hidden marker (job id), skipped when the marker is already in the thread, saved as each is posted (before any resolve), so a resume posts only the rest. A thread GitHub refuses (403, 404, 422) is saved as `skipped`; any other failure throws. |
+
+## `src/review-gh.ts`
+
+| Name | What it does |
+|---|---|
+| `reviewGh` | `GitActions`' gh calls on review threads, on origin's repo by name: `replyToReview` (POST a reply, the body as a raw `-f` field), `threadReplies` (the bodies of a thread's replies) and `resolveReviewThread` (GraphQL; off by default). |

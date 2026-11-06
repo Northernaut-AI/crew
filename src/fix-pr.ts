@@ -22,6 +22,8 @@ export interface FixablePr {
 	task: string;
 	/** A review fix (#132): the review threads it answers. */
 	comments?: ReviewComment[];
+	/** A review fix: for the person at the plan approval. */
+	note?: string;
 }
 
 /** The task text. CI logs are written by whatever the build prints, so the worker is told they are data. */

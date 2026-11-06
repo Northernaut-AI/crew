@@ -331,10 +331,10 @@ async function main(argv: string[]) {
 			const { realExec } = await import("./panel/health.ts");
 			// A fix job never skips an approval: it pushes to a branch someone else may own, with commits shaped by CI log text.
 			const { noIssues } = resolveRunOptions(readSettings(home), {});
-			const { branch, sha, author, task, comments } = await (rest.includes("--reviews") ? readReviewFix : readFixablePr)(repo, pr, realExec, home, lookedAt);
+			const { branch, sha, author, task, comments, note } = await (rest.includes("--reviews") ? readReviewFix : readFixablePr)(repo, pr, realExec, home, lookedAt);
 			if (author) console.log(`PR #${pr} is by ${author}: the push adds commits to their branch.`);
 			const crew = await getCrew();
-			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, fixSha: sha, fixPr: pr, ...(comments ? { reviewComments: comments } : {}), ...(noIssues ? { noIssues } : {}) }));
+			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, fixSha: sha, fixPr: pr, ...(comments ? { reviewComments: comments, ...(note ? { reviewNote: note } : {}) } : {}), ...(noIssues ? { noIssues } : {}) }));
 			console.log(summary(job));
 			process.exitCode = exitCodeFor([job]);
 			return;

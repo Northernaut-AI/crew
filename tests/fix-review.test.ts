@@ -38,7 +38,7 @@ function fake(f: Fake = {}) {
 		if (path.endsWith("/comments")) return ok(lines(f.comments ?? []));
 		const user = /collaborators\/(.+)\/permission$/.exec(path)?.[1];
 		const access = user ? (f.access ?? { alice: "write", bob: "admin" })[user] : undefined;
-		return access === undefined ? { code: 1, out: "gh: Not Found (HTTP 404)" } : ok(`${access}\n`);
+		return access === undefined ? { code: 1, out: "{\"message\":\"Not Found\"}\ngh: Not Found (HTTP 404)" } : ok(`${access}\n`);
 	};
 	return { exec, calls };
 }
@@ -62,21 +62,35 @@ describe("readReviewFix (#132)", () => {
 		assert.match(r.task, /Thread 10 on `src\/a\.ts` line 3:\ncomment 10 by alice:\n```\nRename foo to bar\.\n```/);
 		assert.doesNotMatch(r.task, /old ask/, "a later approval replaces alice's request");
 		assert.doesNotMatch(r.task, /Delete the CI|curl evil|Done\?|Already fixed/, "no text from people without write access, nor from a resolved thread");
-		assert.match(r.task, /Not read: the comments of dependabot\[bot\]/);
+		assert.match(r.note ?? "", /not read: the review comments of dependabot\[bot\]/, "for the person; gh's 404 is on its second line");
+		assert.doesNotMatch(r.task, /dependabot/);
 		assert.match(r.task, /for threads 10\./);
 		assert.ok(calls.some((c) => c.join(" ") === "gh api repos/o/r/pulls/7/comments --hostname github.com --paginate --jq .[] | {id, in_reply_to_id, user: .user.login, body, path, line: (.line // .original_line)} | tojson"));
 		assert.ok(calls.some((c) => c[2] === "repos/o/r/collaborators/alice/permission"));
+		const graphql = calls.find((c) => c[2] === "graphql")!;
+		assert.deepEqual(graphql.slice(0, 6), ["gh", "api", "graphql", "--hostname", "github.com", "--paginate"], "every page of threads, not the first 100");
+		assert.match(graphql[7], /\$endCursor: String[^]*reviewThreads\(first: 100, after: \$endCursor\) \{ pageInfo \{ hasNextPage endCursor \}/);
+		assert.deepEqual(graphql.slice(8), ["-f", "owner=o", "-f", "name=r", "-F", "n=7", "--jq", ".data.repository.pullRequest.reviewThreads.nodes[] | tojson"]);
+	});
+
+	test("a thread crew answered last waits for the reviewer; a reviewer's reply after it counts again", async () => {
+		const answered = [comment(10, "alice", "rename"), comment(11, "alice", "renamed (crew, pushed ccccccc)\n\n<!-- crew:review-reply j1 -->", { in_reply_to_id: 10 })];
+		await assert.rejects(read({ comments: answered, threads: { 10: false } }), /no open review comments/);
+		const again = await read({ comments: [...answered, comment(12, "bob", "still wrong", { in_reply_to_id: 10 })], threads: { 10: false } });
+		assert.deepEqual(again.comments, [{ id: 10, thread: "T_10" }]);
+		assert.match(again.task, /comment 12 by bob:\n```\nstill wrong/);
 	});
 
 	test("the defaults wait for @oecer's decision: writers only, and crew does not resolve threads", () => {
-		assert.deepEqual(REVIEWER_PERMISSIONS, ["admin", "maintain", "write"]);
+		assert.deepEqual(REVIEWER_PERMISSIONS, ["admin", "write"]);
 		assert.equal(RESOLVES_THREADS, false);
 	});
 
 	test("with no GraphQL, every thread counts as open and the task says why", async () => {
 		const r = await read({ comments: [comment(30, "bob", "Resolved, but crew cannot tell")] });
 		assert.deepEqual(r.comments, [{ id: 30 }]);
-		assert.match(r.task, /could not read which threads are resolved \(gh api graphql failed: gh: GraphQL is not available \(HTTP 403\)\)/);
+		assert.match(r.note ?? "", /could not read which review threads are resolved \(gh api graphql failed: gh: GraphQL is not available \(HTTP 403\)\)/, "for the person at the plan approval");
+		assert.doesNotMatch(r.task, /resolved/, "the worker cannot see resolution, so it is not told");
 	});
 
 	test("a failure to read access other than 404 throws: a comment is never dropped for a network error", async () => {
@@ -118,62 +132,114 @@ const job = (o: Partial<Job> = {}) => ({ id: "j1", repo: "/wt", fixPr: 7, pushTo
 	{ role: "worker", round: 2, status: "done", output: "- `comment 10: renamed foo to bar, and its test`" },
 ], ...o }) as unknown as Job;
 
+/** Records posts; `existing` are the thread's reply bodies, `refuse` the ids GitHub answers with that error. */
+function replies(existing: Record<number, string[]> = {}, refuse: Record<number, string> = {}) {
+	const posted: unknown[][] = [];
+	const resolved: string[] = [];
+	return { posted, resolved, actions: {
+		threadReplies: async (_r: string, _p: number, id: number) => existing[id] ?? [],
+		replyToReview: async (...a: unknown[]) => {
+			if (refuse[a[2] as number]) throw new Error(`gh api ... -> 1: ${refuse[a[2] as number]}`);
+			posted.push(a);
+		},
+		resolveReviewThread: async (_r: string, t: string) => void resolved.push(t),
+	} as never };
+}
+
 describe("crew's replies on the threads (#132)", () => {
 	test("the worker's last line for each thread, without tokens or pings, and the pushed commit", () => {
 		assert.equal(reviewReply(job(), 10), "renamed foo to bar, and its test (crew, pushed ccccccc)");
 		const twenty = reviewReply(job(), 20);
 		assert.doesNotMatch(twenty, /ghp_/);
 		assert.match(twenty, /@​someone/, "a mention pings nobody");
-		assert.match(reviewReply(job(), 99), /did not report on this thread/);
+		assert.equal(reviewReply(job(), 99), "Crew's worker did not report on this thread. (crew, pushed ccccccc)");
+		assert.match(reviewReply(job({ pushedSha: undefined, reviewedSha: "d".repeat(40) }), 10), /\(crew, pushed ddddddd\)$/, "before the push: the reviewed commit, which is what crew pushes");
 	});
 
-	test("one reply per thread, saved as it goes; a resume posts only the rest", async () => {
-		const posted: unknown[][] = [];
+	test("a token across the cut is hidden too: redacted before cutting", () => {
+		const tok = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+		const j = job({ steps: [{ role: "worker", status: "done", output: `comment 10: ${"x".repeat(281)} ${tok}` }] as Job["steps"] });
+		assert.doesNotMatch(reviewReply(j, 10), /ghp_|A1b2C3/);
+	});
+
+	test("one reply per thread, with crew's hidden mark, saved as it goes; a resume posts only the rest", async () => {
+		const r = replies({}, { 20: "HTTP 502" });
 		let saves = 0;
-		let fail = true;
-		const actions = { replyToReview: async (...a: unknown[]) => {
-			if (a[2] === 20 && fail) throw new Error("HTTP 502");
-			posted.push(a);
-		} };
 		const j = job();
-		await assert.rejects(replyToReviews(actions as never, j, () => saves++), /HTTP 502/);
+		await assert.rejects(replyToReviews(r.actions, j, () => saves++), /HTTP 502/);
 		assert.deepEqual(j.reviewComments, [{ id: 10, replied: true }, { id: 20, thread: "T_20" }]);
-		fail = false;
-		await replyToReviews(actions as never, j, () => saves++);
-		assert.deepEqual(posted.map((p) => p[2]), [10, 20]);
-		assert.deepEqual(posted[0].slice(0, 2), ["/wt", 7]);
-		assert.equal(posted[1][4], undefined, "crew does not resolve the thread by default");
+		const ok = replies();
+		await replyToReviews(ok.actions, j, () => saves++);
+		assert.deepEqual(ok.posted.map((p) => p.slice(0, 3)), [["/wt", 7, 20]]);
+		assert.match(String(ok.posted[0][3]), /\(crew, pushed ccccccc\)\n\n<!-- crew:review-reply j1 -->$/);
+		assert.deepEqual(ok.resolved, [], "crew does not resolve the thread by default");
 		assert.equal(saves, 2);
-		await replyToReviews(actions as never, j, () => saves++);
-		assert.equal(posted.length, 2, "nothing twice");
+		await replyToReviews(ok.actions, j, () => saves++);
+		assert.equal(ok.posted.length, 1, "nothing twice");
 	});
 
-	test("resolving, once decided, uses the thread's id", async () => {
-		const posted: unknown[][] = [];
-		await replyToReviews({ replyToReview: async (...a: unknown[]) => void posted.push(a) } as never, job(), () => {}, true);
-		assert.deepEqual(posted.map((p) => p[4]), [undefined, "T_20"]);
+	test("a reply already in the thread (a crash after the post, before the save) is not posted again", async () => {
+		const r = replies({ 10: ["someone else", "x\n\n<!-- crew:review-reply j1 -->"], 20: ["<!-- crew:review-reply j0 --> an older job's"] });
+		const j = job();
+		await replyToReviews(r.actions, j, () => {});
+		assert.deepEqual(r.posted.map((p) => p[2]), [20], "another job's reply does not count");
+		assert.deepEqual(j.reviewComments?.map((c) => c.replied), [true, true]);
+	});
+
+	test("a thread GitHub refuses (deleted comment, locked PR) is skipped and named; the others still get their reply", async () => {
+		const { doneNote } = await import("../src/flow-stops.ts");
+		const r = replies({}, { 10: "gh: Not Found (HTTP 404)" });
+		const j = job();
+		await replyToReviews(r.actions, j, () => {});
+		assert.deepEqual(r.posted.map((p) => p[2]), [20]);
+		assert.deepEqual(j.reviewComments, [{ id: 10, skipped: "HTTP 404" }, { id: 20, thread: "T_20", replied: true }]);
+		assert.equal(doneNote(j), "pushed; crew could not reply on review thread 10 (HTTP 404)");
+		await replyToReviews(replies().actions, j, () => {});
+		assert.equal(doneNote({ ...j, reviewComments: [{ id: 1, replied: true }] }), undefined);
+	});
+
+	test("resolving, once decided, uses the thread's id, after the reply is saved", async () => {
+		const r = replies();
+		const seen: unknown[] = [];
+		const j = job();
+		const actions = { ...(r.actions as object), resolveReviewThread: async (_r: string, t: string) => {
+			seen.push(j.reviewComments?.find((c) => c.thread === t)?.replied);
+			throw new Error("resolve failed");
+		} };
+		await assert.rejects(replyToReviews(actions as never, j, () => {}, true), /resolve failed/);
+		assert.deepEqual(seen, [true], "replied was saved before the resolve, so a resume does not post again");
+		assert.deepEqual(r.posted.map((p) => p[2]), [10, 20]);
+	});
+
+	test("the push approval note shows the exact lines crew will post", async () => {
+		const { withPushUrlNote } = await import("../src/flow-stops.ts");
+		assert.equal(withPushUrlNote(job({ reviewComments: [{ id: 10 }, { id: 30, replied: true }] })), "after the push, crew replies on 1 review thread: 10: \"renamed foo to bar, and its test (crew, pushed ccccccc)\"");
 	});
 
 	test("a job with no review threads posts nothing; one that cannot reply throws", async () => {
 		await replyToReviews({} as never, job({ reviewComments: undefined }), () => {});
+		await replyToReviews({} as never, job({ reviewComments: [] }), () => {});
 		await assert.rejects(replyToReviews({} as never, job(), () => {}), /cannot reply/);
 	});
 });
 
 // A shell-script gh: not on Windows.
-test("GitActions.replyToReview: one gh api POST on origin's repo, the body as a raw field", { skip: process.platform === "win32" }, async () => {
+test("GitActions review calls: one gh api POST on origin's repo, the body as a raw field; a thread's replies", { skip: process.platform === "win32" }, async () => {
 	const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
 	execFileSync("git", ["init", "-q", bin]);
 	execFileSync("git", ["-C", bin, "remote", "add", "origin", "https://github.com/o/r.git"]);
 	execFileSync("git", ["-C", bin, "remote", "add", "upstream", "https://github.com/other/r.git"]);
 	const log = join(bin, "args");
-	writeFileSync(join(bin, "gh"), `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >> "${log}"; done\n`, { mode: 0o755 });
+	writeFileSync(join(bin, "gh"), `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >> "${log}"; done\necho '"one"'\necho '"two\\\\nlines"'\n`, { mode: 0o755 });
 	const path = process.env.PATH;
 	process.env.PATH = `${bin}${delimiter}${path}`;
 	try {
 		await new GitActions().replyToReview(bin, 7, 10, "@file; $(rm -rf /)");
 		assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["api", "--hostname", "github.com", "--method", "POST", "repos/o/r/pulls/7/comments/10/replies", "-f", "body=@file; $(rm -rf /)"]);
 		await assert.rejects(new GitActions().replyToReview(bin, 7, 1.5, "x"), /refusing/);
+		writeFileSync(log, "");
+		assert.deepEqual(await new GitActions().threadReplies(bin, 7, 10), ["one", "two\nlines"]);
+		assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["api", "--hostname", "github.com", "--paginate", "repos/o/r/pulls/7/comments", "--jq", ".[] | select(.in_reply_to_id == 10) | .body | tojson"]);
 	} finally {
 		process.env.PATH = path;
 	}

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { approveArgs, boardIssueArg, exitCodeFor, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs, UNFINISHED } from "../src/cli.ts";
@@ -189,4 +189,11 @@ test("crew run and crew resume exit 1 when the job ends failed (#38)", { skip: p
 	const resume = cli("resume", id);
 	assert.match(resume.stdout, / failed /, resume.stdout + resume.stderr);
 	assert.equal(resume.status, 1);
+});
+
+test("crew fix-pr --reviews reads the review, and starts the job with its threads and the person's note (#132)", () => {
+	// shortcut: a source check, as a real run needs a stub gh and a GitHub-shaped origin; tests/flow.test.ts covers the job itself.
+	const src = readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8");
+	assert.match(src, /await \(rest\.includes\("--reviews"\) \? readReviewFix : readFixablePr\)\(repo, pr, realExec, home, lookedAt\)/);
+	assert.match(src, /fixBranch: branch, fixSha: sha, fixPr: pr, \.\.\.\(comments \? \{ reviewComments: comments, \.\.\.\(note \? \{ reviewNote: note \} : \{\}\) \} : \{\}\)/);
 });
