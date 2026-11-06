@@ -209,7 +209,8 @@ export class Improver {
 		const r: ReviewSample = { target, n, cost: 0 };
 		try {
 			const sha = target === "bad" ? knownBad(job) : knownGood(job);
-			const base = job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+			// The job's merged base, if crew merged its base branch in (#131): the three-dot diff then leaves out the base's own code.
+			const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
 			if (!sha || !base) throw new Error("the job has no recorded round commits to review (jobs from crew 0.2+ do)");
 			const name = `${ctx.run.id}-a${armNo}-r${n}-${target}`;
 			await this.guard(ctx, job.repo);

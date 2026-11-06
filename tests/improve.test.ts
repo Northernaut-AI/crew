@@ -13,6 +13,7 @@ import type { Check, Edit, ReviewSample, Sample, TrialEnv } from "../src/improve
 import { Store } from "../src/store.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
+import { judgePrompt } from "../src/improve/jobs.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-imp2-"));
 const pi = join(home, "pi");
@@ -129,6 +130,10 @@ function make(coachReply: string, quality: (edited: boolean, role: string, cwd: 
 	engine.env = env;
 	return { engine, env, improver: new Improver(store, engine, env, () => DEFAULTS, 3) };
 }
+
+test("the judge reads the job's own change: a three-dot diff leaves out a base merged in (#131)", () => {
+	assert.match(judgePrompt("t", "abc1234"), /Review git diff abc1234\.\.\.HEAD in this folder/);
+});
 
 describe("crew improve v2", () => {
 	test("worker edit that passes more objective checks wins; 3 samples per arm; nothing pushed", async () => {

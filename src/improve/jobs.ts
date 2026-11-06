@@ -22,7 +22,7 @@ export function knownGood(job: Job): string | undefined {
 export function judgePrompt(task: string, baseSha: string): string {
 	return [
 		"You are the JUDGE for an improve trial. You did not write this change. Your skills are fixed for every trial.",
-		`Use the reviewer skill. Review git diff ${baseSha}..HEAD in this folder. Do not edit files. You may rerun tests.`,
+		`Use the reviewer skill. Review git diff ${baseSha}...HEAD in this folder. Do not edit files. You may rerun tests.`,
 		`Task it should satisfy: ${task}`,
 		"Your report MUST contain exactly one line starting with 'Verdict:' followed by APPROVE, REQUEST CHANGES or NEEDS HUMAN.",
 	].join("\n");
