@@ -35,6 +35,13 @@ describe("which errors fall back (#117): one pattern list, a test per pattern", 
 		["model not found", "The model `gpt-9-sol` does not exist or you do not have access to it."],
 		["auth", '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_011CgnFchatyxyNGdGmxtTN5"}'],
 		["auth", '403 {"type":"error","error":{"type":"permission_error","message":"Your API key does not have permission to use the specified resource."}}'],
+		["auth", '{"error":{"code":401,"message":"User not found.","status":"x"}}'],
+		["auth", '{"error":{"code": 403,"message":"Request had insufficient authentication scopes.","status":"PERMISSION_DENIED"}}'],
+		["auth", "Request had invalid authentication credentials: UNAUTHENTICATED"],
+		["auth", "Provider returned error 401"],
+		["auth", "Request failed with status code 403"],
+		["rate limit", '{"error":{"code":429,"message":"Slow down"}}'],
+		["rate limit", "Provider returned error 429"],
 	];
 	for (const [why, message] of cases) test(`${why}: ${message.slice(0, 50)}`, () => assert.equal(fallbackReason(modelError(message)), why));
 
@@ -54,6 +61,8 @@ describe("which errors fall back (#117): one pattern list, a test per pattern", 
 		assert.equal(fallbackReason(undefined), undefined);
 		assert.equal(fallbackReason(modelError('400 {"type":"error","error":{"type":"invalid_request_error","message":"messages.401: tool_use ids were found without tool_result blocks"}}')), undefined, "a status code only at the start");
 		assert.equal(fallbackReason(modelError("400 messages.429.content: text too long")), undefined);
+		assert.equal(fallbackReason(modelError('400 {"error":{"code":400,"message":"messages.403.content.0: unknown field"}}')), undefined, "code 400, and a message index");
+		assert.equal(fallbackReason(modelError("400 tool_use id toolu_401 is unknown; error 4010 in block 3")), undefined, "no status after error or status");
 		assert.equal(fallbackReason(modelError("400 invalid request: see https://docs.example.com/authentication for the request format")), undefined, "a word in a URL is no auth error");
 	});
 
@@ -165,7 +174,9 @@ describe("a step on its fallback (#117)", () => {
 		assert.equal(job.resumeFrom, "working");
 		const step = job.steps.find((x) => x.role === "worker")!;
 		assert.deepEqual([step.model, step.fallbackFrom, step.sessionId], ["anthropic/claude-sonnet-5-5", undefined, `${job.id}-worker-r1`], "back on its own model and session");
-		assert.deepEqual(step.fallbackFailed, [job.note], "the history stays on the step");
+		assert.deepEqual(step.fallbackFailed, [{ model: "zai/glm-5.3", error: job.note }], "the history stays on the step");
+		assert.deepEqual(fallbackNotes(job), [`worker round 1: fallback zai/glm-5.3 failed too (${job.note})`]);
+		assert.deepEqual(uiFallbackNotes(job), fallbackNotes(job));
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("400 Your credit balance is too low")), works(m)];
 		const again = await m.crew.resume(job.id);
 		const workers = m.engine.calls.filter((c) => c.role === "worker").slice(-2);
@@ -193,6 +204,31 @@ describe("a step on its fallback (#117)", () => {
 		assert.deepEqual([last.model, last.sessionId, last.resume, last.prompt], ["zai/glm-5.3", `${job.id}-worker-r1-fallback`, true, RESUME_PROMPT]);
 	});
 
+	test("vendors swapped while a job runs: the worker is checked against the reviewer now, not against old reviews", async () => {
+		let cfg: CrewConfig = validateConfig({ ...DEFAULTS, maxReviewRounds: 1, models: { ...DEFAULTS.models, worker: "anthropic/claude-sonnet-5-5", reviewer: "openai/gpt-6-sol" } });
+		const m = tinyCrew({ planner: ["P"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] x", "Verdict: APPROVE"] });
+		const crew = new Crew(m.store, m.engine, m.actions, () => cfg, undefined, new FakeDocker());
+		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [works(m), works(m)];
+		const waiting = await crew.approve((await crew.start("t", "/repo")).id);
+		assert.match(waiting.note ?? "", /still REQUEST CHANGES/);
+		cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: "openai/gpt-6.1", reviewer: "google/gemini-3-pro" } });
+		const job = await crew.approve(waiting.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(m.engine.calls.map((c) => c.model).slice(-2), ["openai/gpt-6.1", "google/gemini-3-pro"], "an openai worker after an openai review is fine: the reviewer now is google");
+	});
+
+	test("a fallback that failed counts as a code writer: a reviewer of its vendor is refused", async () => {
+		let cfg: CrewConfig = withFallbacks({ worker: "zai/glm-5.3" });
+		const m = tinyCrew({ planner: ["P"] });
+		const crew = new Crew(m.store, m.engine, m.actions, () => cfg, undefined, new FakeDocker());
+		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("400 Your credit balance is too low")), throws(new Error("worker step timed out after 45 min")), works(m)];
+		const failed = await crew.approve((await crew.start("t", "/repo")).id);
+		assert.equal(failed.status, "failed");
+		cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, reviewer: "zai/glm-5.3:high" } });
+		const job = await crew.resume(failed.id);
+		assert.equal(job.note, "reviewer: zai/glm-5.3:high may not run: it is the same vendor as the code written by zai/glm-5.3");
+	});
+
 	test("the vendor rule is checked before every model step, not only a fallback", async () => {
 		let cfg: CrewConfig = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: "zai/glm-5.3" } });
 		const m = tinyCrew({ planner: ["P"], reviewer: ["no verdict here"] });
@@ -204,7 +240,7 @@ describe("a step on its fallback (#117)", () => {
 		const calls = m.engine.calls.length;
 		const job = await crew.approve(waiting.id);
 		assert.equal(job.status, "failed");
-		assert.equal(job.note, "reviewer: zai/glm-5.3:high may not run: it is the same vendor as the worker's zai/glm-5.3");
+		assert.equal(job.note, "reviewer: zai/glm-5.3:high may not run: it is the same vendor as the code written by zai/glm-5.3");
 		assert.equal(m.engine.calls.length, calls, "no step ran");
 	});
 
@@ -221,7 +257,7 @@ describe("a step on its fallback (#117)", () => {
 		cfg = validateConfig({ ...DEFAULTS, fallbacks: { reviewer: "zai/glm-5.3" } });
 		const job = await crew.approve(waiting.id);
 		assert.equal(job.status, "failed", job.note);
-		assert.equal(job.note, "reviewer: openai/gpt-6-sol cannot run (credit or billing: 400 Your credit balance is too low), and its fallback zai/glm-5.3 may not run: it is the same vendor as the worker's zai/glm-5.3");
+		assert.equal(job.note, "reviewer: openai/gpt-6-sol cannot run (credit or billing: 400 Your credit balance is too low), and its fallback zai/glm-5.3 may not run: it is the same vendor as the code written by zai/glm-5.3");
 		assert.equal(m.engine.calls.filter((c) => c.role === "reviewer").length, 2, "no third run on the fallback");
 	});
 

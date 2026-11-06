@@ -15,14 +15,15 @@ import type { Engine, Job, Role, Step } from "./types.ts";
  * "Cannot serve" is read from Pi's own words only: `stopReason` "error" with an `errorMessage` (the provider's) that matches one of
  * these patterns, in this order (a quota error often names billing too). A gate block, a failed test, bad output, a cancel or a timeout never ends a run that way, so they
  * never fall back. Neither does an error crew cannot classify. One list, one place: a test per pattern. An HTTP status counts only at
- * the start of the message, as Pi writes it (`401 {...}`): `messages.401: ...` in a request error is not one.
+ * the start of the message, as Pi writes it (`401 {...}`), as a JSON `"code": 401`, or after "error" or "status" ("Provider returned
+ * error 401", "status code 429"): `messages.401: ...` in a request error is not one.
  */
 export const FALLBACK_PATTERNS: readonly (readonly [why: string, pattern: RegExp])[] = [
 	["quota", /quota|resource[ _]exhausted/i],
 	["credit or billing", /credit balance|insufficient[ _](credits?|funds|balance)|\bbilling\b|payment[ _]required|^\s*402\b/i],
-	["rate limit", /rate_limit_error|rate[ _-]?limit(ed| exceeded| reached)|too many requests|^\s*429\b/i],
+	["rate limit", /rate_limit_error|rate[ _-]?limit(ed| exceeded| reached)|too many requests|^\s*429\b|"code":\s*429\b|\b(error|status(?: code)?)[\s:=]+429\b/i],
 	["model not found", /model[ _]not[ _]found|not_found_error|unknown model|no such model|\bmodel\b[^.\n]{0,80}\b(not found|does not exist|is not available|not supported)/i],
-	["auth", /^\s*40[13]\b|authentication_error|authentication failed|unauthori[sz]ed|invalid[ _-]?(x-)?api[ _-]?key|permission_error/i],
+	["auth", /^\s*40[13]\b|"code":\s*40[13]\b|\b(error|status(?: code)?)[\s:=]+40[13]\b|authentication_error|authentication failed|unauthori[sz]ed|UNAUTHENTICATED|PERMISSION_DENIED|invalid[ _-]?(x-)?api[ _-]?key|permission_error/i],
 ];
 
 /** Which kind of "this model cannot serve me" an error is, or undefined: then crew does not fall back. */
@@ -36,15 +37,18 @@ export function fallbackReason(e: unknown): string | undefined {
 const cleaned = (text: string) => redact(text).replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim().slice(0, 200);
 const errorText = (e: unknown) => cleaned((e as StepError)?.modelError ?? (e instanceof Error ? e.message : String(e)));
 
+/** Every model that may have written this job's code: each worker step's model, the one it fell back from, and each fallback that failed. */
+const codeWriters = (job: Job): string[] => job.steps.filter((s) => s.role === "worker").flatMap((s) => [s.model, ...(s.fallbackFrom ? [s.fallbackFrom.model] : []), ...(s.fallbackFailed ?? []).map((f) => f.model)]);
+
 /**
- * Why `model` may not run as `role` in this job, or undefined: the reviewer and the worker must be from different vendors, also
- * against the models the job's other role already ran on (the settings can change while a job runs).
+ * Why `model` may not run as `role` in this job, or undefined: the reviewer and the worker must be from different vendors. A worker is
+ * checked against the reviewer that will read its code now (model and fallback). A reviewer is checked against the worker now and
+ * every model that wrote code in this job: the settings can change while a job runs, and an old round's code is still in the diff.
  */
 function vendorClash(job: Job, role: Role, model: string, cfg: CrewConfig): string | undefined {
-	const other = role === "worker" ? "reviewer" : role === "reviewer" ? "worker" : undefined;
-	if (!other) return undefined;
-	const same = [cfg.models[other], ...job.steps.filter((s) => s.role === other).map((s) => s.model)].find((m) => vendor(m) === vendor(model));
-	return same ? `it is the same vendor as the ${other}'s ${same}` : undefined;
+	const others = role === "worker" ? [cfg.models.reviewer, cfg.fallbacks?.reviewer] : role === "reviewer" ? [cfg.models.worker, ...codeWriters(job)] : [];
+	const same = others.find((m): m is string => !!m && vendor(m) === vendor(model));
+	return same ? `it is the same vendor as the ${role === "worker" ? "reviewer's" : "code written by"} ${same}` : undefined;
 }
 
 /**
@@ -54,7 +58,7 @@ function vendorClash(job: Job, role: Role, model: string, cfg: CrewConfig): stri
 function fallbackFailed(step: Step, e: unknown, save: () => void): Error {
 	const from = step.fallbackFrom!;
 	const err = new Error(fallbackReason(e) ? `${step.role}: both models failed. ${from.model}: ${from.reason}. Its fallback ${step.model}: ${errorText(e)}` : `${step.role}: ${from.model} cannot run (${from.reason}), and its fallback ${step.model} failed: ${errorText(e)}`);
-	step.fallbackFailed = [...(step.fallbackFailed ?? []), err.message];
+	step.fallbackFailed = [...(step.fallbackFailed ?? []), { model: step.model, error: err.message }];
 	step.model = from.model;
 	step.sessionId = step.sessionId.replace(/-fallback\d*$/, "");
 	delete step.fallbackFrom;
@@ -97,6 +101,12 @@ export async function runWithFallback(engine: Engine, store: Store, job: Job, st
 	}
 }
 
-/** "worker round 1: used fallback X because Y could not run (rate limit: ...)", one line per step that fell back: `crew status` shows them. */
+/**
+ * "worker round 1: used fallback X because Y could not run (rate limit: ...)" for a step on its fallback, and "worker round 1: fallback X
+ * failed too: ..." for each fallback that failed: `crew status` shows them.
+ */
 export const fallbackNotes = (job: Pick<Job, "steps">): string[] =>
-	job.steps.filter((s) => s.fallbackFrom).map((s) => `${s.role} round ${s.round}: used fallback ${s.model} because ${s.fallbackFrom!.model} could not run (${s.fallbackFrom!.reason})`);
+	job.steps.flatMap((s) => [
+		...(s.fallbackFailed ?? []).map((f) => `${s.role} round ${s.round}: fallback ${f.model} failed too (${f.error})`),
+		...(s.fallbackFrom ? [`${s.role} round ${s.round}: used fallback ${s.model} because ${s.fallbackFrom.model} could not run (${s.fallbackFrom.reason})`] : []),
+	]);

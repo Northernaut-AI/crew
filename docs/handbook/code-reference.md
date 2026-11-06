@@ -136,8 +136,8 @@ A fallback model per role (#117): when a step's model cannot serve it, the step 
 | --- | --- |
 | `FALLBACK_PATTERNS` | The one list of "this model cannot serve me" errors, in order: quota, credit or billing, rate limit, model not found, auth. Matched against Pi's `errorMessage` when Pi's `stopReason` is `error`. A test per pattern. |
 | `fallbackReason` | Which kind an error is, or undefined (then crew does not fall back): a gate block, a failed test, bad output, a cancel or a timeout never is. |
-| `runWithFallback` | Checks the step's model against the vendor rule with the models the job's other role used (not CI), then runs the step (`runCounted`), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not when the fallback would break the vendor rule, nor over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with the error in `fallbackFailed`. |
-| `fallbackNotes` | One line per step that used its fallback, for `crew status`. |
+| `runWithFallback` | Checks the step's model against the vendor rule (not CI): a worker against the reviewer now and its fallback, a reviewer against the worker now and every model that wrote code in the job, failed fallbacks too; then runs the step (`runCounted`), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not when the fallback would break the vendor rule, nor over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with that fallback and the error in `fallbackFailed`. |
+| `fallbackNotes` | One line per step that used its fallback, and one per fallback that failed, for `crew status`. |
 
 ## src/flow-steps.ts
 

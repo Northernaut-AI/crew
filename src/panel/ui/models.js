@@ -93,4 +93,8 @@ export const scopeValues = (settings, scope) => (scope ? settings.repos?.[scope]
 export const inheritedModels = (defaults, settings, scope) => (scope ? { ...defaults, ...Object.fromEntries(Object.entries(settings.models ?? {}).map(([r, m]) => [r, ownModel(m).model])) } : { ...defaults });
 
 /** Same text as fallbackNotes in src/flow-fallback.ts, which the browser cannot import; a test keeps them equal. */
-export const fallbackNotes = (job) => (job.steps ?? []).filter((s) => s.fallbackFrom).map((s) => `${s.role} round ${s.round}: used fallback ${s.model} because ${s.fallbackFrom.model} could not run (${s.fallbackFrom.reason})`);
+export const fallbackNotes = (job) =>
+	(job.steps ?? []).flatMap((s) => [
+		...(s.fallbackFailed ?? []).map((f) => `${s.role} round ${s.round}: fallback ${f.model} failed too (${f.error})`),
+		...(s.fallbackFrom ? [`${s.role} round ${s.round}: used fallback ${s.model} because ${s.fallbackFrom.model} could not run (${s.fallbackFrom.reason})`] : []),
+	]);
