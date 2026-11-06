@@ -435,7 +435,7 @@ The base branch (#131), for `src/actions.ts`.
 | `runsAlone` | True for `risk:tier2`. Every other issue may share slots. |
 | `holdsSlot` | True if a job holds a slot. |
 | `issueRepoOf` | `host/owner/name` of the repo an issue lives in, from its URL; saved on the job (`issueRepo`), because in a fork clone it is upstream, not origin (#137). |
-| `endedAsProposal` | `proposed`, a job at `proposal` (also one saved before `proposed`), or a rejected job with a stored `ci.proposal`. |
+| `endedAsProposal` | `proposed`, or a job at `proposal` (also one saved before `proposed`). |
 | `proposalIssues` | Issues whose newest job ended as a proposal, accepted, rejected or not decided (`proposed`): `readyIssues` leaves them, so a pass never plans the same Tier 2 change in a loop. A person starts one by hand (#137). |
 | `urgent` | Sorts `priority:high` first. |
 | `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`, and `left` from `<CREW_HOME>/proposals.json`), every blocker closed. |

@@ -275,13 +275,12 @@ describe("start one issue", () => {
 		rmSync(s.home, { recursive: true, force: true });
 	});
 
-	test("the proposal record outlives a deleted job; a start by hand clears it; a job saved before proposed still counts (#137)", async () => {
+	test("the proposal record outlives a deleted job; a start by hand clears it (#137)", async () => {
 		const s = setup([issue(3), issue(4), issue(5)]);
 		leaveToPeople(s.home, "/repo", 3); // its job was deleted since
 		const dry = await runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 4, true);
 		assert.deepEqual(dry.picks.map((i) => i.number), [4, 5], "a deleted job's issue is still left to people");
 		assert.equal(dry.waiting, 0, "and it is not counted as waiting");
-		assert.deepEqual(readyIssues([issue(3), issue(6)], [{ ...job(6, "cancelled"), ci: { proposal: "plan", tier2Globs: [], tests: {} } }]).map((i) => i.number), [3], "an old rejected job with a stored proposal");
 		const run = startIssue(s.crew, s.store, s.github, "/repo", 3);
 		await settle();
 		s.gates.at(-1)!();

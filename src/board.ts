@@ -33,8 +33,8 @@ export const holdsSlot = (j: Job) => j.issue !== undefined && j.status !== "done
 
 const urgent = (i: BoardIssue) => (i.labels.includes("priority:high") ? 0 : 1);
 
-/** A job ended as a proposal: `proposed`, or one saved before it that is a proposal, or a rejected one with a stored proposal (`ci.proposal`). */
-const endedAsProposal = (j: Job) => !!j.proposed || j.status === "proposal" || (!!j.ci?.proposal && j.status === "cancelled");
+/** A job ended as a proposal: `proposed`, or one saved before it that is a proposal still. A board job has no `ci`, so a stored `ci.proposal` never tells. */
+const endedAsProposal = (j: Job) => !!j.proposed || j.status === "proposal";
 
 /**
  * Issues whose newest job ended as a proposal (#137), whether a person accepted it, rejected it or has not decided: a board pass
