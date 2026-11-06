@@ -63,6 +63,9 @@ describe("panel: list runs (#96)", () => {
 		assert.equal(listRunEnded(home, driver), false, "a run created before the record started is not its run: the record may still be creating one");
 		run("cancelled");
 		assert.equal(listRunEnded(home, driver), true);
+		const now = at(5000);
+		saveList(home, { id: "l202611061410zzzz", repo, status: "running", index: 0, issues: [], createdAt: now, updatedAt: now }); // a later run of the folder
+		assert.equal(listRunEnded(home, driver), true, "the record's run is the first created after it started, not the newest");
 		assert.equal(listRunEnded(home, { action: "list", listRun: "l202611061403rq5m", startedAt: started }), true);
 		assert.equal(listRunEnded(home, { action: "board", repo, startedAt: started }), false);
 		runner.start({ action: "list", profile: "crew", repo, issues: [8, 9] }); // the cancelled run's driver no longer blocks Start list

@@ -469,7 +469,7 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `otherRun`, `dropSkips` | Another running or paused run in the folder (one at a time), and removing the run's skips from a job left behind by Skip or Cancel. At a Cancel, a job another process still holds is left as it is: the cancelled run's job skips nothing anyway. |
 | `takeText` | A resume after an edit: the issue's text now becomes the run's copy, unless GitHub changed it after the person looked (`seen`). |
 | `Seen`, `changedSince` | When the person last looked at each issue (GitHub's `updatedAt`), and why an issue is newer than that. |
-| `finishCancel` | Ends a cancelled run: rejects its current job, then marks the run cancelled. When another process drives the run and no job of it is found, that process may be creating one: the run is left to it, with a note (#138). |
+| `finishCancel` | Ends a cancelled run: rejects its current job, then marks the run cancelled. Only the process that holds the run's lock runs it: the driver, or `cancelList` once the driver let go. `cancelList`'s wait is the guard (#138). |
 | `cancelAsked` | A cancel request, or a run file another process marked cancelled, read again from disk. A cancel that comes while `startNext` creates the job: the driver asks that job to stop (`askToStop`), waits for it, then ends the run (#138). |
 | `nap`, `pause`, `skip`, `waited` | Helpers: sleep until the next poll (woken by a cancel), and the three ways a step ends. |
 

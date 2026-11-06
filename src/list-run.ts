@@ -156,13 +156,11 @@ export async function cancelList(d: ListDeps, id: string): Promise<ListRun> {
 const cancelAsked = (d: ListDeps, id: string) => cancelRequested(listsDir(d.home), id) || loadList(d.home, id).status === "cancelled";
 
 /**
- * Ends a cancelled run: rejects its current job, then marks the run cancelled. Not while another process drives the run and no job
- * of it is found (#138): that process may be creating the job right now, so it is left to stop it and end the run at its next check.
+ * Ends a cancelled run: rejects its current job, then marks the run cancelled. Only the process that holds the run's lock runs it:
+ * the driver, or `cancelList` once the driver let go (its wait is the guard, #138), so no other process is creating a job then.
  */
-export async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
+async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
 	const job = currentJob(d.store, run);
-	const driver = job ? undefined : lockHolder(listsDir(d.home), run.id);
-	if (driver) return { ...run, note: `cancel asked: the process that drives this run${driver > 0 ? ` (pid ${driver})` : ""} may be starting its job; it stops that job and ends the run at its next check` };
 	if (job && job.status !== "done" && job.status !== "cancelled") await d.crew.reject(job.id, `list run ${run.id} cancelled`);
 	if (run.status !== "done" && run.status !== "cancelled") Object.assign(run, { status: "cancelled", note: "cancelled by a person: the current job was stopped, the issues not started stay as they were" });
 	saveList(d.home, run);

@@ -8,7 +8,7 @@ import { type BoardIssue, type GhBoard, startIssue, startListIssue } from "../sr
 import { listArgs, listSummary } from "../src/board-cli.ts";
 import type { Crew } from "../src/flow.ts";
 import { diffChanges } from "../src/git-base.ts";
-import { cancelList, createList, driveList, finishCancel, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, MAX_LIST_FIXES } from "../src/list-run.ts";
+import { cancelList, createList, driveList, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, MAX_LIST_FIXES } from "../src/list-run.ts";
 import { parkNote } from "../src/flow-asks.ts";
 import { dismissList, listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
 import { plannedTier2 } from "../src/ci-checks.ts";
@@ -553,16 +553,6 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 		assert.deepEqual([run.status, job.status, h.rejected, h.starts.length], ["cancelled", "cancelled", [job.id], 1], "the job stays rejected, and #9 never starts");
 		assert.equal(loadList(h.home, run.id).status, "cancelled");
 		assert.ok(!existsSync(join(listsDir(h.home), `${run.id}.cancel`)), "the request is cleared");
-	});
-
-	test("finishCancel leaves a run with no job to the process that drives it (#138)", async () => {
-		const h = harness({ issues: [issue(1)] });
-		const run = await createList(h.deps, "/repo", [1]);
-		writeFileSync(join(listsDir(h.home), `${run.id}.lock`), JSON.stringify({ token: "x", pid: 4242 })); // another process drives it, fresh
-		const left = await finishCancel(h.deps, loadList(h.home, run.id));
-		assert.match(left.note ?? "", /\(pid 4242\) may be starting its job; it stops that job and ends the run at its next check/);
-		assert.equal(loadList(h.home, run.id).status, "running", "not marked cancelled while its job may still be created");
-		assert.deepEqual(h.rejected, []);
 	});
 
 	test("an issue whose proposal a person accepted is skipped, not paused on for a missing PR (#137)", async () => {
