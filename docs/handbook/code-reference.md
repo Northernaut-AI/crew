@@ -373,7 +373,7 @@ The base branch (#131), for `src/actions.ts`.
 | `urgent` | Sorts `priority:high` first. |
 | `readyIssues` | Finds and orders the ready issues. |
 | `pickIssues` | Chooses what to start now. |
-| `issueTask` | Turns an issue into a task. |
+| `issueTask` | Turns an issue into a task. A list run's task has no link to the issue, and says that its text is the whole task. |
 | `gh` | Runs the GitHub CLI. |
 | `GhBoard`, `allPages`, `withBlockers` | `issues` reads open issues and blockers, `issue` only one issue. `setStatus` moves the project card. |
 | `withClaim` | A short lock on starting a job for an issue or a PR fix, so one issue or PR gets one job. |

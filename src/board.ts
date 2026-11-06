@@ -58,11 +58,12 @@ export function pickIssues(ready: BoardIssue[], active: { labels: string[] }[], 
 	return picks;
 }
 
-export function issueTask(issue: BoardIssue, sharedDb: boolean): string {
+/** `listRun`: the text the person picked is the whole task, with no link to the live issue, its later edits and comments (#96). */
+export function issueTask(issue: BoardIssue, sharedDb: boolean, listRun = false): string {
 	return [
 		`#${issue.number} ${issue.title}`,
 		"",
-		`GitHub issue ${issue.url}:`,
+		...(listRun ? ["The issue's text, as the person who chose this issue read it. This text is the whole task: do not read the issue, its comments or other pages on GitHub for more."] : [`GitHub issue ${issue.url}:`]),
 		issue.body.trim(),
 		...(sharedDb
 			? ["", "Another crew job runs at the same time against the same local database: do not run `bun run db:reset` or the full DB suite; run only the tests your change touches, and say so in your report."]
@@ -195,7 +196,7 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 		});
 		// A list run's own job skips both approvals: the run's opt-in, never the settings (#96, ADR 0012).
 		const list = listRun ? { listRun, skipPlanApproval: true, skipPushApproval: true } : {};
-		return { job: crew.start(issueTask(issue, sharedDb), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, worktree: true, assignedByCrew, ...list }) };
+		return { job: crew.start(issueTask(issue, sharedDb, !!listRun), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, worktree: true, assignedByCrew, ...list }) };
 	});
 }
 

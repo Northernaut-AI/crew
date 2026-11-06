@@ -192,6 +192,8 @@ describe("list run: the start (#96)", () => {
 		await (await startListIssue(h.deps.crew as Crew, h.store, h.deps.github, "/repo", 1, {}, "l202611060000abcd", { title: "picked", body: "the text the person read" })).job;
 		assert.match(h.tasks[0], /^#1 picked\n[^]*the text the person read/, "the task is the text at pick time");
 		assert.doesNotMatch(h.tasks[0], /something else/);
+		assert.doesNotMatch(h.tasks[0], /github\.com|issues\/1/, "no link to the live issue and its comments");
+		assert.match(h.tasks[0], /This text is the whole task/);
 		assert.deepEqual([h.starts[0].listRun, h.starts[0].skipPlanApproval, h.starts[0].skipPushApproval, h.starts[0].worktree], ["l202611060000abcd", true, true, true]);
 		await startIssue(h.deps.crew as Crew, h.store, h.deps.github, "/repo", 2, { skipPlanApproval: true, skipPushApproval: true } as never);
 		assert.deepEqual([h.starts[1].listRun, h.starts[1].skipPlanApproval, h.starts[1].skipPushApproval], [undefined, undefined, undefined]);
