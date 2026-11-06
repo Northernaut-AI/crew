@@ -15,6 +15,9 @@ describe("panel: list runs (#96)", () => {
 			assert.throws(() => listCommand({ action: "list", profile: "crew", repo: "/repo", ...bad } as never, repoPath), Error, JSON.stringify(bad));
 		}
 		assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/repo", issues: [1] }), /only allowed for list/);
+		assert.deepEqual(buildCommand({ action: "list", profile: "crew", repo: "/repo", issues: [3, 1], seen: { 3: "2026-11-06T10:00:00Z" } }).args, ["board", "--repo", "/repo", "--issues", "3,1", "--seen", "3=2026-11-06T10:00:00Z"]);
+		assert.deepEqual(buildCommand({ action: "list", profile: "crew", listRun: "l202611060000abcd", listDo: "resume", seen: { 3: "2026-11-06T10:00:00Z" } }).args, ["board", "--list", "l202611060000abcd", "--seen", "3=2026-11-06T10:00:00Z"]);
+		for (const seen of [[1], { x: "2026-11-06T10:00:00Z" }, { 1: "now" }, { 1: "--x" }]) assert.throws(() => buildCommand({ action: "list", profile: "crew", repo: "/repo", issues: [1], seen } as never), /seen/, JSON.stringify(seen));
 		assert.throws(() => buildCommand({ action: "list", profile: "crew-plain", repo: "/repo", issues: [1] }), /permission gate/, "the gate is required");
 	});
 

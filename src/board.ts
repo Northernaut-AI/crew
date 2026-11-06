@@ -17,6 +17,8 @@ export interface BoardIssue {
 	labels: string[];
 	/** Milestone number; lower runs first (MVP was created first). Undefined sorts last. */
 	milestone?: number;
+	/** When GitHub last changed the issue: a list run refuses one changed after the person looked (#96). */
+	updatedAt?: string;
 	/** Issues this one is blocked by, with their state. */
 	blockers: { number: number; open: boolean }[];
 }
@@ -90,7 +92,7 @@ async function withBlockers(i: any, repo: string): Promise<BoardIssue> {
 	const deps = await allPages(`repos/{owner}/{repo}/issues/${i.number}/dependencies/blocked_by?per_page=100`, repo);
 	return {
 		number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
-		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number,
+		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number, updatedAt: i.updated_at,
 		blockers: deps.map((d) => ({ number: d.number, open: d.state === "open" })),
 	};
 }

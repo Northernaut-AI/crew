@@ -120,7 +120,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `log` | `jobId`, `role` (optional) | `crew log <job> [<role>]` |
 | `improve` | `jobId` | `crew improve <job>` |
 | `board` | `repo`, `max` (optional), `dryRun` (optional) | `crew board --repo <repo> --max <n> [--dry-run]` |
-| `list` | `repo` and `issues` (1 to 20 issue numbers, in order, none twice): a new list run. Or `listRun` (a run id) and `listDo` (optional: `resume`, `skip` or `cancel`). | `crew board --repo <repo> --issues <n,...>`, or `crew board --list <run> [--skip \| --cancel]`. Not with `crew-plain`. See [List runs](board.md#list-runs). |
+| `list` | `repo` and `issues` (1 to 20 issue numbers, in order, none twice): a new list run. Or `listRun` (a run id) and `listDo` (optional: `resume`, `skip` or `cancel`). Both take `seen` (optional): issue number to GitHub's `updatedAt` as the page showed it (UTC). | `crew board --repo <repo> --issues <n,...> [--seen <n>=<time>,...]`, or `crew board --list <run> [--skip \| --cancel] [--seen ...]`. Not with `crew-plain`. See [List runs](board.md#list-runs). |
 
 ### Field rules
 

@@ -327,6 +327,24 @@ describe("list run: one PR at a time (#96)", () => {
 		assert.equal(h.clock.sleeps, 1);
 	});
 
+	test("an issue GitHub changed after the person looked is refused at the start, and at a resume that takes new text", async () => {
+		const issues = [issue(1, { updatedAt: "2026-11-06T10:00:00Z" }), issue(2, { updatedAt: "2026-11-06T08:00:00Z" })];
+		const h = harness({ issues });
+		await assert.rejects(createList(h.deps, "/repo", [1, 2], { 1: "2026-11-06T09:00:00Z", 2: "2026-11-06T09:00:00Z" }), (e: Error) => {
+			assert.match(e.message, /#1 changed on GitHub after you looked at it \(updated 2026-11-06T10:00:00Z, you saw 2026-11-06T09:00:00Z\): read it again/);
+			assert.doesNotMatch(e.message, /#2 changed/);
+			return true;
+		});
+		const run = await createList(h.deps, "/repo", [1], { 1: "2026-11-06T10:00:00Z" });
+		issues[0] = { ...issues[0], body: "edited", updatedAt: "2026-11-06T11:00:00Z" };
+		assert.equal((await driveList(h.deps, run.id)).status, "paused");
+		await assert.rejects(driveList(h.deps, run.id, "resume", { 1: "2026-11-06T10:30:00Z" }), /stays paused: #1 changed on GitHub after you looked/);
+		assert.equal(loadList(h.home, run.id).status, "paused", "still paused, the old text kept");
+		assert.equal(h.starts.length, 0);
+		assert.equal((await driveList(h.deps, run.id, "resume", { 1: "2026-11-06T11:00:00Z" })).status, "done");
+		assert.match(h.tasks[0], /edited/);
+	});
+
 	test("an issue edited after the pick pauses the run before its job starts; a resume takes the new text", async () => {
 		const issues = [issue(1, { body: "fix the typo" })];
 		const h = harness({ issues });
@@ -573,12 +591,13 @@ describe("list run: the stop table (#96)", () => {
 
 describe("list run: commands (#96)", () => {
 	test("crew board --issues and --list", () => {
-		assert.deepEqual(listArgs(["--repo", "/r", "--issues", "12,15, 18"]), { issues: [12, 15, 18] });
-		assert.deepEqual(listArgs(["--list", "l202611060000abcd"]), { id: "l202611060000abcd", action: "resume" });
-		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--skip"]), { id: "l202611060000abcd", action: "skip" });
-		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--cancel"]), { id: "l202611060000abcd", action: "cancel" });
+		assert.deepEqual(listArgs(["--repo", "/r", "--issues", "12,15, 18"]), { issues: [12, 15, 18], seen: {} });
+		assert.deepEqual(listArgs(["--issues", "12,15", "--seen", "12=2026-11-06T10:00:00Z,15=2026-11-06T09:00:00.5Z"]), { issues: [12, 15], seen: { 12: "2026-11-06T10:00:00Z", 15: "2026-11-06T09:00:00.5Z" } });
+		assert.deepEqual(listArgs(["--list", "l202611060000abcd"]), { id: "l202611060000abcd", action: "resume", seen: {} });
+		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--skip"]), { id: "l202611060000abcd", action: "skip", seen: {} });
+		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--cancel"]), { id: "l202611060000abcd", action: "cancel", seen: {} });
 		assert.equal(listArgs(["--max", "2"]), undefined);
-		for (const bad of [["--issues", "1,x"], ["--issues"], ["--issues", "1", "--max", "2"], ["--issues", "1", "--list", "l202611060000abcd"], ["--list", "../x"], ["--skip"], ["--list", "l202611060000abcd", "--repo", "/r"]]) assert.throws(() => listArgs(bad), Error, bad.join(" "));
+		for (const bad of [["--issues", "1,x"], ["--issues"], ["--issues", "1", "--max", "2"], ["--issues", "1", "--list", "l202611060000abcd"], ["--list", "../x"], ["--skip"], ["--list", "l202611060000abcd", "--repo", "/r"], ["--issues", "1", "--seen", "1=yesterday"], ["--seen", "1=2026-11-06T10:00:00Z"]]) assert.throws(() => listArgs(bad), Error, bad.join(" "));
 	});
 
 	test("a run's file keeps the list, the current index, the PR and the fix count", async () => {

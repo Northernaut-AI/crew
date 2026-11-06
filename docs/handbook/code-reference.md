@@ -393,7 +393,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `boardMain` | An Auto-pick pass, one issue (`--issue`), or a list run (`--issues`, `--list`). Board jobs never follow the global skips. |
-| `listArgs` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip` or `--cancel`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
+| `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip` or `--cancel`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
 | `listSummary` | A list run for the terminal: each issue's outcome, the current one, the PR, the note. |
 
 ## src/list-run.ts
@@ -414,7 +414,8 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `tick`, `followJob`, `startNext`, `checkPr`, `startFix` | One step of the run: follow the current job (resume one a crashed process left; pause on a stop), start the next issue (skip a closed, taken or blocked one; pause on one edited since the pick), read the PR (merged, closed, failing checks, changes requested, waiting) and merge it, start a fix job. |
 | `seeChecks` | Keeps the check names seen on each head of the PR, so a check of an earlier head must pass on the new one. |
 | `otherRun`, `dropSkips` | Another running or paused run in the folder (one at a time), and removing the run's skips from a job left behind by Skip or Cancel. |
-| `takeText` | A resume after an edit: the issue's text now becomes the run's copy. |
+| `takeText` | A resume after an edit: the issue's text now becomes the run's copy, unless GitHub changed it after the person looked (`seen`). |
+| `Seen`, `changedSince` | When the person last looked at each issue (GitHub's `updatedAt`), and why an issue is newer than that. |
 | `finishCancel`, `nap`, `pause`, `skip`, `waited` | Helpers: end a cancelled run, sleep until the next poll (woken by a cancel), and the three ways a step ends. |
 
 ## src/list-state.ts
@@ -617,6 +618,7 @@ The panel's `list` action (#96).
 | Name | Purpose |
 | --- | --- |
 | `listCommand` | The argv: `crew board --repo <repo> --issues <n,...>` for a new run, `crew board --list <run> [--skip \| --cancel]` for one that exists. |
+| `seenArgs` | `seen` (issue number to UTC time) as `--seen`, checked. |
 | `listRecord`, `listBusyKey` | What the run record keeps, and what must not run twice: one new run per folder, one action per run. A cancel is never busy. |
 | `resumeLists` | When the panel starts, each running list run whose process is gone goes on. |
 

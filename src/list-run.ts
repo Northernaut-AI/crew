@@ -12,7 +12,7 @@
  * runs, so a restart picks it up without a second driver. A run's jobs carry `listRun`, so a restart follows them instead of
  * starting new ones, and `withClaim` refuses a second job anyway. The board pass lock is taken only around each start.
  */
-import { type BoardJobOptions, type GhBoard, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
+import { type BoardIssue, type BoardJobOptions, type GhBoard, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
 import { tier2Globs } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
@@ -60,7 +60,7 @@ const localDiff = async (repo: string, base: string, head: string) => diffChange
  * repeated list, another running list in the folder, an issue that is closed, already has a job, or is blocked by an issue that
  * is not earlier in the list.
  */
-export async function createList(d: ListDeps, repo: string, numbers: number[]): Promise<ListRun> {
+export async function createList(d: ListDeps, repo: string, numbers: number[], seen: Seen = {}): Promise<ListRun> {
 	if (extensionArgs().length) throw new Error("a list run approves plans, pushes and merges with no person, so it needs the permission gate: not with crew-plain");
 	if (!numbers.length || numbers.length > MAX_ISSUES) throw new Error(`a list run takes 1 to ${MAX_ISSUES} issues`);
 	if (new Set(numbers).size !== numbers.length) throw new Error("an issue is in the list twice");
@@ -76,6 +76,8 @@ export async function createList(d: ListDeps, repo: string, numbers: number[]): 
 		}
 		const job = issueJob(d.store, repo, n);
 		if (job) reasons.push(`#${n} already has job ${job.id} (${job.status})`);
+		const changed = changedSince(issue, seen[n]);
+		if (changed) reasons.push(changed);
 		const outside = issue.blockers.filter((b) => b.open && !numbers.slice(0, i).includes(b.number)).map((b) => `#${b.number}`);
 		if (outside.length) reasons.push(`#${n} is blocked by ${outside.join(", ")}, which ${outside.length === 1 ? "is" : "are"} not earlier in the list`);
 		entries.push({ number: n, title: issue.title, body: issue.body, fixes: 0 }); // the text the person read
@@ -97,7 +99,7 @@ export function currentJob(store: Store, run: ListRun, entry = run.issues[run.in
  * Drives the run until it ends or pauses. `skip`: the current issue is left as it is, and the run goes on with the next. A paused
  * run resumes with fresh caps (fix jobs, wait). Throws when another process drives it.
  */
-export async function driveList(d: ListDeps, id: string, action: "resume" | "skip" = "resume"): Promise<ListRun> {
+export async function driveList(d: ListDeps, id: string, action: "resume" | "skip" = "resume", seen: Seen = {}): Promise<ListRun> {
 	const dir = listsDir(d.home);
 	return withJobLock(dir, id, async () => {
 		const run = loadList(d.home, id);
@@ -110,7 +112,7 @@ export async function driveList(d: ListDeps, id: string, action: "resume" | "ski
 			Object.assign(entry, { outcome: "skipped", note: "skipped by a person" });
 			run.index++;
 		} else if (entry && run.status === "paused") {
-			if (entry.edited) await takeText(d, run, entry);
+			if (entry.edited) await takeText(d, run, entry, seen[entry.number]);
 			const job = currentJob(d.store, run, entry);
 			Object.assign(entry, { fixes: 0, note: undefined, ...(entry.waitingSince ? { waitingSince: new Date(now(d)).toISOString() } : {}), ...(job?.status === "cancelled" ? { acked: job.id } : {}) });
 		}
@@ -176,9 +178,23 @@ async function dropSkips(d: ListDeps, job: Job | undefined): Promise<void> {
 	});
 }
 
-/** A person resumed after an edit: the issue's text now is what the run works from. A closed issue is skipped by the next step. */
-async function takeText(d: ListDeps, run: ListRun, entry: ListEntry): Promise<void> {
+/**
+ * When the person last looked at each issue: GitHub's `updatedAt` as the panel showed it. A list run refuses an issue that GitHub
+ * changed after that, so the text crew keeps is the text the person read. The CLI may leave it out: then the person read it now.
+ */
+export type Seen = Record<number, string>;
+
+/** Why `issue` is newer than what the person saw, or undefined. */
+function changedSince(issue: BoardIssue, seen: string | undefined): string | undefined {
+	if (seen === undefined || !issue.updatedAt || Date.parse(issue.updatedAt) <= Date.parse(seen)) return undefined;
+	return `#${issue.number} changed on GitHub after you looked at it (updated ${issue.updatedAt}, you saw ${seen}): read it again`;
+}
+
+/** A person resumed after an edit: the issue's text now is what the run works from, if it is what they saw. A closed issue is skipped by the next step. */
+async function takeText(d: ListDeps, run: ListRun, entry: ListEntry, seen: string | undefined): Promise<void> {
 	const issue = await d.github.issue(run.repo, entry.number);
+	const changed = issue && changedSince(issue, seen);
+	if (changed) throw new Error(`the run stays paused: ${changed}, then Resume`);
 	if (issue) Object.assign(entry, { title: issue.title, body: issue.body });
 	delete entry.edited;
 }

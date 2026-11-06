@@ -693,6 +693,7 @@ describe("panel list runs (#96)", () => {
 		assert.match(code, /action: "list", profile: "crew", listRun: d\.listRun, listDo: d\.listDo/);
 		for (const what of ["resume", "skip", "cancel"]) assert.match(code, new RegExp(`data-list-do="${what}"`));
 		assert.match(code, /no person has read/, "the sheet says crew merges unread code");
+		assert.match(code, /issues, seen: seenFor\(issues\)/, "the start sends when you saw each issue");
 		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/list\.js"/);
 	});
 });

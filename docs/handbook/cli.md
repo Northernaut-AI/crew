@@ -307,8 +307,8 @@ With `--reviews`, the task holds the PR's open review comments, each quoted as d
 ```
 crew board [--repo <path>] [--max <n>] [--dry-run]
 crew board [--repo <path>] --issue <n>
-crew board [--repo <path>] --issues <n,n,...>
-crew board --list <run> [--skip | --cancel]
+crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...]
+crew board --list <run> [--skip | --cancel] [--seen <n>=<time>]
 ```
 
 Does one pass over the open GitHub issues, starts one issue, or runs a list.
@@ -322,6 +322,7 @@ Does one pass over the open GitHub issues, starts one issue, or runs a list.
 | `--issues <n,n,...>` | | A list run (#96): these issues, in this order, one at a time. Crew approves each plan and push, and merges each PR, unless a stop applies. It refuses the list at the start if an issue is closed, has a job, or is blocked by an issue that is not earlier in the list, and it needs the permission gate. The command runs until the list ends or pauses. See [List runs](board.md#list-runs). |
 | `--list <run>` | | Resumes a list run that paused, or whose process stopped. A paused run gets fresh caps. |
 | `--skip` | | With `--list`: leaves the current issue as it is, and goes on with the next. |
+| `--seen <n>=<time>,...` | | With `--issues` or `--list`: when you last looked at each issue, as GitHub's `updatedAt` (UTC, for example `12=2026-11-06T10:00:00Z`). Crew refuses an issue that GitHub changed after that, at the start, and at a resume that takes an edited issue's new text. The panel always sends it; without it, crew takes the text as it is now. |
 | `--cancel` | | With `--list`: rejects the current job and ends the run. An open PR stays open, and the issues not started stay as they were. |
 
 Full guide: [GitHub board](board.md).
@@ -371,7 +372,7 @@ Full guide: [Control panel](panel.md).
 | `--pi <path>` | `improve` |
 | `--max <n>` | `board` |
 | `--dry-run` | `board` |
-| `--issues <n,n,...>`, `--list <run>`, `--skip`, `--cancel` | `board` |
+| `--issues <n,n,...>`, `--list <run>`, `--skip`, `--cancel`, `--seen <n>=<time>,...` | `board` |
 | `--port <n>` | `panel` |
 | `--host <ip>` | `panel` |
 | `--insecure-http` | `panel` |

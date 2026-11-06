@@ -12,13 +12,25 @@ export function listCommand(r: ActionRequest, repoPath: (v: unknown) => string):
 		if (r.issues !== undefined || r.repo !== undefined) throw new Error("listRun goes alone: the run knows its folder and issues");
 		if (typeof r.listRun !== "string" || !LIST_ID.test(r.listRun)) throw new Error("invalid list run id");
 		if (r.listDo !== undefined && !DO.includes(r.listDo)) throw new Error("listDo must be resume, skip or cancel");
-		return ["board", "--list", r.listRun, ...(r.listDo === "skip" ? ["--skip"] : r.listDo === "cancel" ? ["--cancel"] : [])];
+		return ["board", "--list", r.listRun, ...(r.listDo === "skip" ? ["--skip"] : r.listDo === "cancel" ? ["--cancel"] : []), ...seenArgs(r.seen)];
 	}
 	if (r.listDo !== undefined) throw new Error("listDo needs listRun");
 	const issues = r.issues;
 	if (!Array.isArray(issues) || !issues.length || issues.length > 20 || !issues.every((n) => typeof n === "number" && Number.isInteger(n) && n > 0)) throw new Error("issues must be 1 to 20 issue numbers");
 	if (new Set(issues).size !== issues.length) throw new Error("an issue is in the list twice");
-	return ["board", "--repo", repoPath(r.repo), "--issues", issues.join(",")];
+	return ["board", "--repo", repoPath(r.repo), "--issues", issues.join(","), ...seenArgs(r.seen)];
+}
+
+/** `seen` (#96): issue number to GitHub's updatedAt as the page showed it; the CLI refuses an issue changed since. */
+function seenArgs(seen: unknown): string[] {
+	if (seen === undefined) return [];
+	if (!seen || typeof seen !== "object" || Array.isArray(seen)) throw new Error("seen must be an object of issue number: time");
+	const parts = Object.entries(seen).map(([n, t]) => {
+		if (!/^[1-9]\d{0,9}$/.test(n) || typeof t !== "string" || !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(t) || Number.isNaN(Date.parse(t))) throw new Error("seen must map issue numbers to UTC times");
+		return `${n}=${t}`;
+	});
+	if (parts.length > 20) throw new Error("seen has too many issues");
+	return parts.length ? ["--seen", parts.join(",")] : [];
 }
 
 /** What the run record keeps: the folder of a new run, or the run it acts on. */

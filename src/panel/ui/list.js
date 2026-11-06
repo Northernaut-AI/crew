@@ -20,7 +20,7 @@ function runCard(run, jobs) {
 	const live = run.status === "running" || run.status === "paused";
 	const left = run.issues.length - run.index;
 	const stalled = run.status === "running" && !run.driver;
-	const buttons = live ? `<div class="bcard-do">${run.status === "paused" || stalled ? `<button class="btn small primary" data-list-do="resume" data-list-run="${esc(run.id)}">Resume</button><button class="btn small" data-list-do="skip" data-list-run="${esc(run.id)}">Skip #${run.issues[run.index]?.number ?? ""}</button>` : ""}<button class="btn small danger" data-list-do="cancel" data-list-run="${esc(run.id)}">Cancel</button></div>` : "";
+	const buttons = live ? `<div class="bcard-do">${run.status === "paused" || stalled ? `<button class="btn small primary" data-list-do="resume" data-list-run="${esc(run.id)}" data-list-issue="${run.issues[run.index]?.number ?? ""}">Resume</button><button class="btn small" data-list-do="skip" data-list-run="${esc(run.id)}">Skip #${run.issues[run.index]?.number ?? ""}</button>` : ""}<button class="btn small danger" data-list-do="cancel" data-list-run="${esc(run.id)}">Cancel</button></div>` : "";
 	return `<article class="card plain bcard tone-${RUN_TONE[run.status]}">
 		<div class="row"><span class="chip ${RUN_TONE[run.status]}">${esc(run.status)}</span>${stalled ? `<span class="chip attention">No process drives it</span>` : ""}<span class="meta">List run <span class="mono">${esc(run.id)}</span> · ${left > 0 ? `${left} left` : "all resolved"}</span></div>
 		${run.note ? `<p class="${run.status === "paused" ? "bad-text" : "meta"}">${esc(run.note)}</p>` : ""}
@@ -60,6 +60,12 @@ function paintPicks() {
 	$("[data-list-start]").disabled = !order.length;
 }
 
+/** GitHub's updatedAt of each issue as this page shows it: crew refuses one that changed after you read it here (#96). */
+const seenFor = (numbers) => Object.fromEntries(numbers.flatMap((n) => {
+	const i = state.boardData?.issues.find((x) => x.number === n);
+	return i?.updatedAt ? [[n, i.updatedAt]] : [];
+}));
+
 document.addEventListener("change", (ev) => {
 	const n = ev.target.dataset?.listPick;
 	if (!n) return;
@@ -79,11 +85,12 @@ document.addEventListener("click", async (ev) => {
 	if ("listStart" in d) {
 		const issues = [...(state.listPick ?? [])];
 		closeSheet();
-		if (await perform({ action: "list", profile: "crew", repo: state.boardData?.repo, issues })) window.dispatchEvent(new Event("crew:render"));
+		if (await perform({ action: "list", profile: "crew", repo: state.boardData?.repo, issues, seen: seenFor(issues) })) window.dispatchEvent(new Event("crew:render"));
 		return;
 	}
 	if (d.listDo) {
 		if (d.listDo === "cancel" && !confirm("Cancel this list run? The current job stops; an open PR stays open; the issues not started stay as they are.")) return;
-		if (await perform({ action: "list", profile: "crew", listRun: d.listRun, listDo: d.listDo })) window.dispatchEvent(new Event("crew:render"));
+		const seen = d.listDo === "resume" && d.listIssue ? seenFor([Number(d.listIssue)]) : {};
+		if (await perform({ action: "list", profile: "crew", listRun: d.listRun, listDo: d.listDo, seen })) window.dispatchEvent(new Event("crew:render"));
 	}
 });
