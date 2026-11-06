@@ -29,10 +29,15 @@ src/
   ci-pack.ts        CI: product-pack.yml
   ci-pr-body.ts     CI: safe text for a PR
   board.ts          GitHub board
+  board-cli.ts      crew board: a pass, one issue, a list run
+  list-run.ts       list runs (#96): the driver, the PR loop
+  list-state.ts     list runs: the saved state
+  list-pr.ts        list runs: what crew reads about the PR
+  list-stops.ts     list runs: the stop table
   issues.ts         issues that steps report
   improve/          crew improve
-  panel/            control panel: server.ts, runner.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, board.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
+  panel/            control panel: server.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, board.js, list.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -71,7 +76,7 @@ scripts/setup.sh    hooks and tests
 | `panelArgs` | Parses `crew panel` flags. |
 | `approveArgs` | Parses `crew approve` flags. A missing `--base` value is an error. |
 | `resumeArgs` | Parses `crew resume` flags. A bad `--cost-cap` is an error. |
-| `boardIssueArg` | Reads `--issue <n>` for `crew board`. |
+| `boardIssueArg` | Reads `--issue <n>` for `crew board` (in `src/board-cli.ts`, exported here too). |
 | `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
 | `positional` | Returns the arguments that are not flags or flag values. |
 | `need` | Throws if the job id is missing. |
@@ -90,6 +95,7 @@ Where a job stops, and the note it leaves.
 | `doneNote` | A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any. |
+| `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files, and for a list run's job the stop table (`listPushStop`) in place of the file check. Moved here from `src/flow-steps.ts` for its file limit. |
 
 ## src/flow.ts
 
@@ -134,9 +140,7 @@ Helpers of the dispatcher.
 | `testOnce` | Runs the test command once for a commit (tidy), and notes test setup files the diff changed. |
 | `openFixPr` | A fix job's PR while it is open, by its saved number. |
 | `ciChecks` | The CI checks after an approving review. |
-| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved. |
-| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person: CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
-| `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files. |
+| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`). |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
@@ -277,6 +281,7 @@ The base branch (#131), for `src/actions.ts`.
 | `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws. |
 | `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
 | `mergeHead` | The commit a merge in progress waits to conclude. |
+| `diffChanges` | Each file changed between two commits: added, deleted or modified, the lines it lost, and whether it is a gitlink or a binary file. Tree to tree, with no renames, textconv or external diff. For a list run's stops (#96). |
 
 ## src/actions.ts
 
@@ -290,7 +295,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 
@@ -368,14 +373,90 @@ The base branch (#131), for `src/actions.ts`.
 | `urgent` | Sorts `priority:high` first. |
 | `readyIssues` | Finds and orders the ready issues. |
 | `pickIssues` | Chooses what to start now. |
-| `issueTask` | Turns an issue into a task. |
+| `issueTask` | Turns an issue into a task. A list run's task has no link to the issue, and says that its text is the whole task. |
 | `gh` | Runs the GitHub CLI. |
 | `GhBoard`, `allPages`, `withBlockers` | `issues` reads open issues and blockers, `issue` only one issue. `setStatus` moves the project card. |
 | `withClaim` | A short lock on starting a job for an issue or a PR fix, so one issue or PR gets one job. |
 | `boardLockFile` | The board pass lock of one repo. |
 | `runBoard` | One pass, with that repo's lock. |
 | `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. |
+| `startListIssue` | A list run's next issue (#96): as `startIssue`, with the run's id and its two skips and the issue's text from when the person picked it, under the repo's board pass lock only while it claims. Comes back when the job is saved; its `job` ends when the job stops. |
+| `claimChecked`, `claimIssue`, `giveBack` | The checks and the claim both starts share, and giving the issue back when the job was cancelled at the start. |
+| `issueJob` | The job that holds an issue of a repo: a cancelled job does not. |
+| `withBoardLock` | Runs work with a repo's board pass lock; refuses at once when another holds it. |
 | `boardPass` | The work of one pass. |
+
+## src/board-cli.ts
+
+`crew board`, moved out of `src/cli.ts` for its file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `boardMain` | An Auto-pick pass, one issue (`--issue`), or a list run (`--issues`, `--list`). Board jobs never follow the global skips. |
+| `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip` or `--cancel`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
+| `listSummary` | A list run for the terminal: each issue's outcome, the current one, the PR, the note. |
+
+## src/list-run.ts
+
+A list run (#96, ADR 0012): issues you picked, in your order, one at a time. State in `<CREW_HOME>/lists/<id>.json`.
+
+| Name | Purpose |
+| --- | --- |
+| `ListDeps` | What a run needs: a `Crew`, the store, GitHub, gh for PR reads, and the local diff of the PR (`diff`). |
+| `localDiff` | The PR's change in the main checkout: the base fetched from origin, to the head crew pushed. |
+| `LIST_POLL_MS` | How often a run looks at its PR while it waits: 2 minutes. |
+| `MAX_LIST_FIXES` | Fix checks and review fix jobs a run starts on one PR, together: 2. Then it pauses. |
+| `LIST_MAX_WAIT_MS` | How long a run waits on one PR, or for its issue to start: 24 hours. Then it pauses. |
+| `createList` | Checks and saves a new run. Refuses with every reason at once: no permission gate, a list that is empty, longer than 20 or repeats an issue, another running or paused list in the folder, an issue that is closed, already has a job, or is blocked by an issue not earlier in the list. |
+| `currentJob` | The run's newest job for an issue: its issue job, or a fix job on its PR. A cancelled job a person resumed past does not count. |
+| `driveList` | Drives a run until it ends or pauses, holding the run's lock. Refuses while another run in the folder is running or paused. `skip` leaves the current issue. A paused run resumes with fresh caps. |
+| `cancelList` | Rejects the current job, then ends the run; asks the driving process to stop when there is one. |
+| `tick`, `followJob`, `startNext`, `checkPr`, `startFix` | One step of the run: follow the current job (resume one a crashed process left; pause on a stop), start the next issue (skip a closed, taken or blocked one; pause on one edited since the pick), read the PR (merged, closed, failing checks, changes requested, waiting) and merge it, start a fix job. |
+| `seeChecks` | Keeps the check names seen on each head of the PR, so a check of an earlier head must pass on the new one. |
+| `otherRun`, `dropSkips` | Another running or paused run in the folder (one at a time), and removing the run's skips from a job left behind by Skip or Cancel. At a Cancel, a job another process still holds is left as it is: the cancelled run's job skips nothing anyway. |
+| `takeText` | A resume after an edit: the issue's text now becomes the run's copy, unless GitHub changed it after the person looked (`seen`). |
+| `Seen`, `changedSince` | When the person last looked at each issue (GitHub's `updatedAt`), and why an issue is newer than that. |
+| `finishCancel`, `nap`, `pause`, `skip`, `waited` | Helpers: end a cancelled run, sleep until the next poll (woken by a cancel), and the three ways a step ends. |
+
+## src/list-state.ts
+
+The saved state of list runs, apart from the driver.
+
+| Name | Purpose |
+| --- | --- |
+| `ListRun`, `ListEntry` | The run (status, current index, notes), and one issue (its title and text when picked, outcome, PR, fix count, wait start, the last change request handled). |
+| `LIST_ID` | The run id pattern. |
+| `listRunActive` | Whether a run is running, read from `CREW_HOME`: a list job skips an approval only then. A file that cannot be read counts as not running. |
+| `listsDir`, `loadList`, `saveList`, `listRuns` | The run files. `listRuns` adds `driver`: the pid of the process that drives a run now. |
+
+## src/list-pr.ts
+
+What a list run reads about its PR, through gh from a folder that is not the repo. Every read throws on a gh failure.
+
+| Name | Purpose |
+| --- | --- |
+| `ListPrState`, `readListPr` | The PR now: open, merged or closed, its head and base, draft, GitHub's merge state and review decision, the checks on its head commit, and the names of those that succeeded (not skipped or neutral). |
+| `defaultBranch` | The repo's default branch: where a PR with no chosen base goes. |
+| `changesRequested` | The reviews that ask for changes, from people with write access (`REVIEWER_PERMISSIONS`): whether one still asks, and the newest one crew has not started a fix for. |
+| `behindBy` | How many commits of the base the PR's head lacks. |
+| `prFiles` | The PR's files as GitHub will merge them, for the stop table. A rename counts as a deleted old path. |
+| `ghFor` | The gh of one repo. |
+
+## src/list-stops.ts
+
+The stop table of a list run (#96, ADR 0012), in one place for @oecer's decisions.
+
+| Name | Purpose |
+| --- | --- |
+| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. |
+| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
+| `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
+| `FileChange` | One file of a change, with `binary` when git counts no lines for it. |
+| `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |
+| `listStopNote` | The note for a change: each row that stops and matches, with its files. |
+| `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. |
+| `listPushStop` | The table on the diff before an unattended push. A diff crew cannot read stops it. |
+| `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
 
 ## src/issues.ts
 
@@ -530,6 +611,17 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `text`, `jobId`, `baseBranch`, `repoPath`, `flag`, `costCapArgs` | Field checks. |
 | `defaultCli`, `readdirSafe` | Helpers. |
 
+## src/panel/list-command.ts
+
+The panel's `list` action (#96).
+
+| Name | Purpose |
+| --- | --- |
+| `listCommand` | The argv: `crew board --repo <repo> --issues <n,...>` for a new run, `crew board --list <run> [--skip \| --cancel]` for one that exists. |
+| `seenArgs` | `seen` (issue number to UTC time) as `--seen`, checked. |
+| `listRecord`, `listBusyKey` | What the run record keeps, and what must not run twice: one new run per folder, one action per run. A cancel is never busy. |
+| `resumeLists` | When the panel starts, each running list run whose process is gone goes on. |
+
 ## src/panel/data.ts
 
 | Name | Purpose |
@@ -659,6 +751,14 @@ What the other page files share.
 
 The Board screen: columns, issue and PR cards, and the sheets to start a job, see checks, and merge. Text from GitHub goes through `esc`, and a link only through `httpsUrl`.
 
+## src/panel/ui/list.js
+
+The Board's list runs (#96): **Run a list** (tick issues in your order), and a card for each run with its issues, the current one, the PR, the note, and **Resume**, **Skip** and **Cancel**.
+
+| Name | Purpose |
+| --- | --- |
+| `listStrip` | The running and paused runs, and the newest one that ended. |
+
 ## src/panel/ui/models.js
 
 Pure helpers for the rows of model and reasoning.
@@ -734,6 +834,7 @@ npm test
 | `tests/flow.test.ts` | The state machine, approvals, cap, push rules |
 | `tests/ci.test.ts` | CI mode, hand-off, publish |
 | `tests/board.test.ts` | Ready issues, slots, the pass |
+| `tests/list-run.test.ts`, `tests/list-panel.test.ts` | List runs: the start, the PR loop, the merge conditions, the stop table, restarts, cancel, the commands; the panel action and the resume when the panel starts |
 | `tests/improve.test.ts` | Coach, checks, scoring, replay |
 | `tests/engine.test.ts` | Pi arguments and event parsing |
 | `tests/actions.test.ts` | Git and GitHub actions |

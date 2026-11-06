@@ -11,7 +11,7 @@ That is a new push target. The branch may belong to a colleague or a bot, the ta
 
 ## Decision
 - **Where it pushes.** Only to the head branch of an open PR from this repo. Crew refuses a PR from a fork, a PR whose head is the repo's default branch, `main` or `master`, and a PR with no failing check. The job starts at the head commit the person looked at, and stops if the branch moved since.
-- **Approvals.** A fix job always asks for both the plan and the push approval. It ignores Skip plan approval, Skip push approval and `--auto-approve`, also when a job file says otherwise.
+- **Approvals.** A fix job always asks for both the plan and the push approval. It ignores Skip plan approval, Skip push approval and `--auto-approve`, also when a job file says otherwise. The one exception is a fix job that a list run starts on its own PR (#96): it follows the run's opt-in, see ADR 0012.
 - **Setup and tests.** Crew never runs `worktreeSetup`, never copies `worktreeCopy` files, and never runs the test command itself for a fix job: those would run the branch's code outside the permission gate. The agents may still run the branch's tests inside the gate, as in any job, before any approval and with no sandbox unless the repo sets `sandbox` (#76).
 - **Review.** The reviewer sees only the commits since the job started, not the whole PR.
 - **The push.** Crew pushes only while the PR is still open, from this repo and from that branch. It never opens a new PR for a fix job.
@@ -27,7 +27,7 @@ That is a new push target. The branch may belong to a colleague or a bot, the ta
 
 ## Options considered
 - Run the failing check locally and push only when it passes: catches a fix that still fails, but runs code nobody has read on the host, which #76 and this ADR try to avoid. Possible later inside the `sandbox` container. Not chosen now.
-- Let fix jobs follow the skip settings for your own PRs: hands-off, but the CI logs that shape the task can come from anyone's code. Not chosen; a per-job opt-in is discussed in #96 and #123.
+- Let fix jobs follow the skip settings for your own PRs: hands-off, but the CI logs that shape the task can come from anyone's code. Not chosen; the per-run opt-in of #96 is ADR 0012, and #123 discusses one for a single issue.
 - Push to a new branch and open a second PR: never touches the author's branch, but leaves two PRs for one change. Not chosen.
 
 ## Consequences

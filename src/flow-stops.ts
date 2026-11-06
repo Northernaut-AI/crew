@@ -1,9 +1,10 @@
 import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { plannedTier2, tier2Globs } from "./ci-checks.ts";
+import { plannedTier2, tier2Globs, tier2Hits } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { replyPreview } from "./fix-review.ts";
 import { skipsPlan } from "./flow-steps.ts";
+import { listPlanStop, listPushStop, PUSH_GUARD_GLOBS } from "./list-stops.ts";
 import { type Actions, type Job, PrBaseMismatch, type Step } from "./types.ts";
 
 /**
@@ -15,10 +16,33 @@ export function localPlanStop(job: Job, plan: string): { status: Job["status"]; 
 	const tier2 = plannedTier2(plan, tier2Globs(job.baseRepo ?? job.repo));
 	const list = tier2.slice(0, 5).join(", ");
 	if (tier2.length && job.tier2 === "proposal") return { status: "proposal", note: `plan touches Tier 2 (${list}): no code written (tier2: proposal). The plan is the proposal; a person makes this change` };
-	const note = [tier2.length ? `plan touches Tier 2 (${list}): a crew step cannot change Tier 2 files. Approve only if a person makes those changes, or reject` : undefined, job.reviewNote].filter(Boolean).join("; ") || undefined;
+	const note = [tier2.length ? `plan touches Tier 2 (${list}): a crew step cannot change Tier 2 files. Approve only if a person makes those changes, or reject` : undefined, job.reviewNote, listPlanStop(job, plan)].filter(Boolean).join("; ") || undefined;
 	if (!skipsPlan(job) || note) return { status: "awaiting_plan_approval", ...(note ? { note } : {}) };
 	if (extensionArgs().length) return { status: "awaiting_plan_approval", note: "plan approval is skipped, but this run has no permission gate: a person decides" }; // also on approve or resume (#77)
 	return undefined;
+}
+
+/**
+ * Why an approving review must still wait for a person when the push approval is skipped (#77), or undefined.
+ * Crew skips only the approvals it can stand behind: no gate, a verdict crew rewrote, a cap passed, or a protected file changed each stop it.
+ */
+export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; changed: string[] | undefined; globs: string[]; gateOff: boolean }): string | undefined {
+	if (opts.gateOff) return "push approval is skipped, but this run has no permission gate: a person decides";
+	if (job.pushUrlWas) return `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): a person decides`;
+	if (opts.rewritten) return "the reviewer asked for changes but listed no [must] item; crew counted it as APPROVE, so a person decides";
+	if (job.costTotal > job.costCap) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}: a person decides on the push`;
+	if (!opts.changed) return "crew could not tell which files changed: a person decides";
+	// A list run's job: its stop table holds these files (and more), one source for its plan, push and merge (#96).
+	const hits = job.listRun ? [] : tier2Hits(opts.changed, [...PUSH_GUARD_GLOBS, ...opts.globs]);
+	if (hits.length) return `the change touches protected files (${hits.slice(0, 5).join(", ")}${hits.length > 5 ? ", ..." : ""}): a person decides`;
+	return undefined;
+}
+
+/** `pushNeedsPerson` for the reviewed commit: the changes since the worker started (since the merged base, #131), against the main checkout's risk-map.yml (the worker does not edit that one). */
+export async function unattendedPushStop(actions: Actions, job: Job, headSha: string, rewritten: boolean): Promise<string | undefined> {
+	const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+	const changed = base ? await Promise.resolve().then(() => actions.changedFiles(job.repo, base, headSha)).catch(() => undefined) : undefined;
+	return pushNeedsPerson(job, { rewritten, changed, globs: tier2Globs(job.baseRepo ?? job.repo), gateOff: extensionArgs().length > 0 }) ?? (await listPushStop(actions, job, base, headSha)); // and a list run's table (#96)
 }
 
 /** A worker round the gate stopped from changing Tier 2 files: stop now, not after more review rounds on work that cannot land (#99). */

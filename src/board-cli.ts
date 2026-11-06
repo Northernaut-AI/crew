@@ -1,0 +1,103 @@
+/** `crew board`: an Auto-pick pass, one issue (`--issue`), or a list run (`--issues`, `--list`, #96). Moved out of cli.ts for its file limit. */
+import { resolve } from "node:path";
+import { GitActions } from "./actions.ts";
+import { type BoardJobOptions, GhBoard, runBoard, startIssue } from "./board.ts";
+import type { Crew } from "./flow.ts";
+import { cancelList, createList, driveList, type ListDeps, type Seen } from "./list-run.ts";
+import { LIST_ID, type ListRun } from "./list-state.ts";
+import { readSettings, resolveRunOptions } from "./settings.ts";
+import type { Store } from "./store.ts";
+import type { Job } from "./types.ts";
+
+/** `crew board --issue <n>`: the issue to start, if any. */
+export function boardIssueArg(args: string[]): number | undefined {
+	const at = args.indexOf("--issue");
+	if (at < 0) return undefined;
+	if (args.includes("--dry-run")) throw new Error("--issue starts one job, so --dry-run does not apply");
+	const n = Number(args[at + 1]);
+	if (!(Number.isInteger(n) && n > 0)) throw new Error("--issue must be an issue number");
+	return n;
+}
+
+/** `crew board --issues 12,15,18` (a new list run) or `--list <run> [--skip | --cancel]` (an existing one); undefined for neither. */
+export function listArgs(args: string[]): ({ issues: number[] } | { id: string; action: "resume" | "skip" | "cancel" }) & { seen: Seen } | undefined {
+	const at = (name: string) => {
+		const i = args.indexOf(name);
+		if (i >= 0 && (args[i + 1] === undefined || args[i + 1].startsWith("-"))) throw new Error(`${name} needs a value`);
+		return i >= 0 ? args[i + 1] : undefined;
+	};
+	const [issues, id] = [at("--issues"), at("--list")];
+	const seen = seenArg(at("--seen"));
+	if (Object.keys(seen).length && !issues && !id) throw new Error("--seen goes with --issues or --list");
+	const other = ["--issue", "--max", "--dry-run", ...(id ? ["--repo"] : [])].find((f) => args.includes(f));
+	if ((issues || id) && other) throw new Error(`${issues ? "--issues" : "--list"} does not go with ${other}`);
+	if (issues && id) throw new Error("choose one of --issues and --list");
+	if (args.includes("--skip") && args.includes("--cancel")) throw new Error("choose one of --skip and --cancel");
+	if (!id && (args.includes("--skip") || args.includes("--cancel"))) throw new Error("--skip and --cancel need --list <run>");
+	if (id) {
+		if (!LIST_ID.test(id)) throw new Error("--list needs a list run id (see the panel's Board)");
+		return { id, action: args.includes("--skip") ? "skip" : args.includes("--cancel") ? "cancel" : "resume", seen };
+	}
+	if (issues === undefined) return undefined;
+	const numbers = issues.split(",").map((t) => Number(t.trim()));
+	if (!numbers.length || numbers.some((n) => !(Number.isInteger(n) && n > 0))) throw new Error("--issues must be issue numbers, comma separated: --issues 12,15,18");
+	return { issues: numbers, seen };
+}
+
+/** `--seen 12=2026-11-06T10:00:00Z,15=...`: when the person last looked at each issue (GitHub's updatedAt the panel showed). */
+function seenArg(text: string | undefined): Seen {
+	const seen: Seen = {};
+	for (const part of text ? text.split(",") : []) {
+		const m = /^(\d+)=(\d{4}-\d\d-\d\dT[\d:.]+Z)$/.exec(part.trim());
+		if (!m || Number.isNaN(Date.parse(m[2]))) throw new Error("--seen must be <issue>=<time>, comma separated: --seen 12=2026-11-06T10:00:00Z");
+		seen[Number(m[1])] = m[2];
+	}
+	return seen;
+}
+
+/** A list run in a few lines: each issue's outcome or state, the PR, and what is left. */
+export function listSummary(run: ListRun): string {
+	return [
+		`${run.id}  ${run.status}  ${run.repo}`,
+		...run.issues.map((e, i) => `  #${e.number} ${e.outcome ?? (i === run.index ? "current" : "left")}${e.pr ? ` (PR #${e.pr})` : ""}${e.note ? `: ${e.note}` : ""}`),
+		...(run.note ? [`  note: ${run.note}`] : []),
+		...(run.status === "paused" ? [`  next: crew board --list ${run.id} (resume) | --skip | --cancel`] : []),
+	].join("\n");
+}
+
+export async function boardMain(rest: string[], o: { store: Store; home: string; getCrew: () => Promise<Crew>; summary: (j: Job) => string }): Promise<void> {
+	const settings = readSettings(o.home);
+	// Board jobs never follow the global skips (ADR 0008); a list run sets its own (ADR 0012).
+	const jobOptions: BoardJobOptions = { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}) };
+	const list = listArgs(rest);
+	const repoIdx = rest.indexOf("--repo");
+	const repo = resolve(repoIdx >= 0 ? rest[repoIdx + 1] : process.cwd());
+	if (list) {
+		const { realExec } = await import("./panel/health.ts");
+		const deps: ListDeps = { crew: await o.getCrew(), store: o.store, github: new GhBoard(), exec: realExec, cwd: o.home, home: o.home, jobOptions };
+		if ("issues" in list) {
+			const run = await createList(deps, repo, list.issues, list.seen);
+			console.log(`List run ${run.id}: ${run.issues.map((e) => `#${e.number}`).join(", ")}. Crew approves each plan and push, and merges each PR, unless a stop applies (ADR 0012).`);
+			return void console.log(listSummary(await driveList(deps, run.id)));
+		}
+		return void console.log(listSummary(list.action === "cancel" ? await cancelList(deps, list.id) : await driveList(deps, list.id, list.action, list.seen)));
+	}
+	const maxIdx = rest.indexOf("--max");
+	const max = maxIdx >= 0 ? Number(rest[maxIdx + 1]) : 2;
+	if (!(Number.isInteger(max) && max >= 1 && max <= 4)) throw new Error("--max must be 1-4");
+	const dryRun = rest.includes("--dry-run");
+	const issueNumber = boardIssueArg(rest);
+	if (issueNumber !== undefined) {
+		const { job, warnings } = await startIssue(await o.getCrew(), o.store, new GhBoard(), repo, issueNumber, jobOptions);
+		console.log(o.summary(job));
+		warnings.forEach((w) => console.log(`  warning: ${w}`));
+		return;
+	}
+	const r = await runBoard(await o.getCrew(), o.store, new GitActions(), new GhBoard(), repo, max, dryRun, jobOptions);
+	console.log(`${repo}: ${r.ready} ready, ${r.active.length} active, ${r.waiting} waiting (blocked or PR open)${r.skipped ? `, ${r.skipped} Tier 2 left to people (tier2: skip)` : ""}; max ${max} at once`);
+	r.active.forEach((j) => console.log(`  active #${j.issue}: ${j.id} ${j.status}`));
+	if (dryRun) r.picks.forEach((i) => console.log(`  would start #${i.number} ${i.title}`));
+	if (!r.picks.length) console.log("  nothing to start now");
+	r.started.forEach((j) => console.log(o.summary(j)));
+	r.warnings.forEach((w) => console.log(`  warning: ${w}`));
+}

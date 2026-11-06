@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { after, beforeEach, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels, vendor } from "../src/config.ts";
 import { parsePiJson, PiEngine, withCost } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { noCommitsNote } from "../src/flow-stops.ts";
+import { saveList } from "../src/list-state.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import { type Actions, type Engine, PrBaseMismatch, type StepRequest, type StepResult } from "../src/types.ts";
@@ -1500,4 +1501,76 @@ test("the gate's allowed list reaches a local job only in a sandbox with no netw
 	assert.equal(allowed({ runTests: true, issue: 7 }), undefined, "never a board job on the host");
 	assert.deepEqual(allowed({ sandboxCfg: { image: "node:24", network: "none" }, issue: 7 }), ["npm test"], "a container nothing can leave");
 	assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "bridge" }, issue: 7 }), undefined, "a copied .env could leave over the network");
+});
+
+describe("a list run's job (#96)", () => {
+	const list = { issue: 7, worktree: true, listRun: "l202611060000abcd", skipPlanApproval: true, skipPushApproval: true };
+	/** The run's file, where the job store is (CREW_HOME): a job skips only while its run is running. */
+	const runIs = (status: "running" | "paused") => saveList(process.env.CREW_HOME!, { id: list.listRun, repo: "/repo", status, index: 0, issues: [], createdAt: "2026-11-06", updatedAt: "" });
+	beforeEach(() => runIs("running"));
+
+	test("a paused (or missing) run's job asks a person, whatever it saved", async () => {
+		runIs("paused");
+		assert.equal((await make(reply()).crew.start("t", "/repo", list)).status, "awaiting_plan_approval");
+		assert.equal((await make(reply()).crew.start("t", "/repo", { ...list, listRun: "l202611060000none" })).status, "awaiting_plan_approval");
+	});
+
+	const reply = () => ({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }); // the engine takes replies off these lists
+	const withDiff = (m: ReturnType<typeof make>, files: { path: string; status: "added" | "deleted" | "modified"; removed: number }[]) => (m.actions.diffChanges = async () => files);
+
+	test("skips the plan and push approvals a board job never skips, and opens a PR ready to merge", async () => {
+		const m = make(reply());
+		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 3 }]);
+		const job = await m.crew.start("t", "/repo", list);
+		assert.equal(job.status, "done", job.note);
+		assert.equal(job.listRun, "l202611060000abcd");
+		assert.equal(m.actions.prDraft, false, "the run merges it itself: no draft");
+		assert.match(m.actions.prBody, /Plan and push approved automatically/);
+		assert.match(m.actions.prBody, /List run `l202611060000abcd`: crew merges this PR itself/);
+	});
+
+	test("the stop table stops the push: a .env file, with the file named", async () => {
+		const m = make(reply());
+		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 0 }, { path: ".env", status: "added", removed: 0 }]);
+		const job = await m.crew.start("t", "/repo", list);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.match(job.note ?? "", /list run stop: a \.env file changed or added, but not \.env\.example \(\.env\)/);
+		assert.equal(m.actions.pushes, 0);
+	});
+
+	test("a diff crew cannot list stops the push", async () => {
+		const m = make(reply());
+		const job = await m.crew.start("t", "/repo", list);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.match(job.note ?? "", /could not list the change/);
+	});
+
+	test("the stop table stops the plan: a path it names", async () => {
+		const m = make({ ...reply(), planner: ["| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Delete the old page | src/old.ts | x | 1 |"] });
+		const job = await m.crew.start("t", "/repo", list);
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.match(job.note ?? "", /list run stop: a file deleted.*\(src\/old\.ts\)/);
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner"]);
+	});
+
+	test("no permission gate: the plan waits for a person", async () => {
+		process.env.CREW_PI_NO_EXTENSIONS = "1";
+		try {
+			const job = await make(reply()).crew.start("t", "/repo", list);
+			assert.equal(job.status, "awaiting_plan_approval");
+			assert.match(job.note ?? "", /no permission gate/);
+		} finally {
+			delete process.env.CREW_PI_NO_EXTENSIONS;
+		}
+	});
+
+	test("a fix job of the run skips too, and the #77 files stop it through the run's table", async () => {
+		const m = make(reply());
+		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 0 }, { path: "package.json", status: "modified", removed: 0 }]);
+		m.actions.changed = ["src/a.ts", "package.json"];
+		const job = await m.crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, listRun: "l202611060000abcd", skipPlanApproval: true, skipPushApproval: true });
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.match(job.note ?? "", /list run stop: .*CI config, package\.json or a lockfile \(package\.json\)/);
+		assert.doesNotMatch(job.note ?? "", /protected files/, "one source: the table, not a second list");
+	});
 });

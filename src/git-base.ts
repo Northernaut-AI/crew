@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { FileChange } from "./list-stops.ts";
 import { noHooks, run } from "./run.ts";
 
 /** The base branch for #131: fetching it, the git version the base sync needs, and a merge in progress. Used by src/actions.ts. */
@@ -36,4 +37,29 @@ export async function assertGitVersion(repo: string): Promise<void> {
 export async function mergeHead(repo: string): Promise<string | undefined> {
 	const file = resolve(repo, await run("git", ["rev-parse", "--git-path", "MERGE_HEAD"], repo));
 	return existsSync(file) ? readFileSync(file, "utf8").trim() : undefined;
+}
+
+const STATUS: Record<string, FileChange["status"]> = { A: "added", D: "deleted" };
+
+/**
+ * Each file changed from `from` to `to` (#96): its status, the lines it lost (0 for a binary file) and whether it is a gitlink.
+ * Tree to tree, with no renames, textconv or external diff, so nothing from the repo's config runs or reshapes the output.
+ */
+export async function diffChanges(repo: string, from: string, to: string): Promise<FileChange[]> {
+	const diff = (mode: string) => run("git", ["diff", mode, "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to], repo).then((o) => o.split("\0"));
+	const [raw, num] = await Promise.all([diff("--raw"), diff("--numstat")]);
+	const removed = new Map<string, number | "binary">();
+	for (const entry of num) {
+		const [, del, path] = /^(?:\d+|-)\t(\d+|-)\t(.*)$/s.exec(entry) ?? [];
+		if (path !== undefined) removed.set(path, del === "-" ? "binary" : Number(del));
+	}
+	const out: FileChange[] = [];
+	for (let i = 0; i + 1 < raw.length; i += 2) {
+		const [, oldMode, newMode, status] = /^:(\d+) (\d+) \S+ \S+ (\w)/.exec(raw[i]) ?? [];
+		if (!status) continue;
+		const path = raw[i + 1];
+		const lost = removed.get(path) ?? 0;
+		out.push({ path, status: STATUS[status] ?? "modified", removed: lost === "binary" ? 0 : lost, ...(lost === "binary" ? { binary: true } : {}), ...(newMode === "160000" || oldMode === "160000" ? { gitlink: true } : {}) });
+	}
+	return out;
 }

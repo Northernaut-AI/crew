@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
-import { assertGitVersion, fetchOrigin, mergeHead } from "./git-base.ts";
+import { assertGitVersion, diffChanges, fetchOrigin, mergeHead } from "./git-base.ts";
 import { reviewGh } from "./review-gh.ts";
 import { noHooks, run, type RunError, scrubbedEnv } from "./run.ts";
 import { PrBaseMismatch } from "./types.ts";
@@ -289,6 +289,8 @@ export class GitActions implements Actions {
 		// No rename detection: a renamed file counts as its old and its new path.
 		return (await run("git", ["diff", "--name-only", "--no-renames", "-z", from, to], repo)).split("\0").filter(Boolean);
 	}
+
+	diffChanges = diffChanges;
 
 	async diff(repo: string, from: string, to: string, paths: string[]): Promise<string> {
 		if (!paths.length) return "";

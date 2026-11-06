@@ -12,6 +12,8 @@ import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
 import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts";
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
+import { listRuns, listsDir } from "../list-state.ts";
+import { resumeLists } from "./list-command.ts";
 
 export interface PanelOptions {
 	home: string;
@@ -146,7 +148,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const clients = new Set<ServerResponse>();
 	const watchers: FSWatcher[] = [];
 	const timers = new Map<string, NodeJS.Timeout>();
-	const folders: [string, string][] = [["jobs", join(home, "jobs")], ["improve", join(home, "improve")], ["runs", join(home, "panel", "runs")]];
+	const folders: [string, string][] = [["jobs", join(home, "jobs")], ["improve", join(home, "improve")], ["runs", join(home, "panel", "runs")], ["lists", listsDir(home)]];
+	resumeLists(home, runner); // a list run whose process is gone goes on (#96)
 	for (const [kind, dir] of folders) {
 		mkdirSync(dir, { recursive: true });
 		// The real name: on Windows, a short (8.3) name in the path makes fs.watch abort the whole process.
@@ -260,7 +263,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				} catch (e) {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}
-				const state = { lock: boardState(home, repo), worktrees: listWorktrees(home) };
+				const state = { lock: boardState(home, repo), worktrees: listWorktrees(home), lists: listRuns(home, repo) };
 				if (s.get("lockOnly") === "1") return sendJson(res, 200, { ...state, jobs: [] }); // the Auto-pick sheet: no wait on GitHub
 				const jobs = listJobs(home, { repo });
 				try {

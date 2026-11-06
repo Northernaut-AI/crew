@@ -1,6 +1,6 @@
 # GitHub board
 
-`crew board` reads the open issues of a repo and starts a normal crew job for each issue that is ready. Each job always stops for plan approval and for push approval: other people write issues, so the skip settings do not apply to board jobs (see [Configuration](configuration.md)).
+`crew board` reads the open issues of a repo and starts a normal crew job for each issue that is ready. Each job always stops for plan approval and for push approval: other people write issues, so the skip settings do not apply to board jobs (see [Configuration](configuration.md)). The one exception is a [list run](#list-runs), which you start for issues you chose.
 
 ```
 crew board --repo /path/to/repo --dry-run     # what would start now
@@ -119,8 +119,55 @@ The PR body says `Closes #<issue>`.
 | --- | --- |
 | You closed a PR without merging | Run `crew reject <job>`, so the issue can be picked again. |
 | You want to stop a board job | Run `crew reject <job>`. This frees the issue and the slot. |
+| A list run paused | Read its note on the Board. Approve the job, or fix or merge the PR yourself, then **Resume**; or **Skip** the issue, or **Cancel** the run. |
 | A reviewer asked for changes on a PR | Tap **Fix review** on its card, or run `crew fix-pr --repo <path> --pr <n> --reviews`. Crew makes the changes on the PR's branch, and after the push you approve, it replies on each thread. |
 | A pass says "another crew board pass is running in this repo (or crashed)" | If no pass runs in that repo, delete the file the message names. A pass in another repo does not stop this one. |
+
+## List runs
+
+A list run (#96, ADR 0012 in `docs/adr/0012-list-runs.md`) solves issues you chose, in the order you chose, one after another, with no other input from you:
+
+```
+crew board --repo /path/to/repo --issues 12,15,18
+```
+
+Or tap **Run a list** on the panel's Board, tick the issues in order, and tap **Start the list**.
+
+**At the start.** The list is fixed: an issue opened later cannot join it. Crew keeps each issue's title and text as they were when you picked it, and the job's task is that text: it has no link to the issue, and it tells the agents that this text is the whole task, so they do not read later edits or comments. The panel sends when you saw each issue (GitHub's `updatedAt` on the page), and crew refuses an issue that changed on GitHub after that, also at a resume that takes new text: read it again. If an issue is edited before its job starts, the run pauses ("was edited since you picked it"): read it again, then **Resume** takes the new text, or **Skip** it. Crew refuses the whole list, with each reason, if an issue is closed, already has a job, or is blocked by an issue that is not earlier in the same list. The permission gate must be on: crew refuses a list run under `crew-plain`. One list run at a time in a folder: crew refuses a new run, or a resume, while another run there is running or paused.
+
+**One issue at a time.** Each job starts from the latest base branch (#131), so it has the previous change in it. The next issue starts only when the previous PR is resolved:
+
+| The PR | What crew does |
+| --- | --- |
+| Merged | Starts the next issue. |
+| Closed without a merge | Notes it as rejected, not to be fixed, and starts the next issue. |
+| Open, checks fail | Starts a **Fix checks** job on it, then waits again. |
+| Open, a person with write access asks for changes (their latest review) | Starts a **Fix review** job on it, then waits until that person reviews again. |
+| Open, checks run, a review or branch protection waits | Waits. Crew looks again every 2 minutes (`LIST_POLL_MS`). |
+| Open, all conditions below are true | Crew merges it: `gh pr merge --squash --match-head-commit <head>`. |
+
+Before it starts a fix job or merges, crew checks that the PR's head is the commit crew pushed: a commit someone else pushed pauses the run, because a fix job's review sees only its own change. Crew merges only when all of these are true: the reviewer's verdict on the PR's head is APPROVE; the head is the commit crew pushed; the cost is within the cap; every check on the head commit passed (none runs, none failed, at least one succeeded rather than being skipped or neutral, and each check seen on an earlier head of the PR passed again); the PR still goes into the branch crew opened it into, has no conflict, is not a draft, and is not behind its base; and no stop in the table below applies. Crew checks that the PR is up to date a few seconds before the merge; to close that gap, turn on branch protection's "require branches to be up to date before merging", so GitHub refuses a PR that fell behind. If branch protection needs a person's approval, crew cannot merge: it waits for that person, and the Board says so.
+
+**Approvals.** Crew approves each plan and pushes each PR with no person, for the list's own jobs and for the fix jobs it starts on its own PRs. This comes from the run only, and only while it is running: the global skip settings stay as they are, other board jobs still ask, and a job of a paused, skipped or cancelled run asks a person for each approval (Skip and Cancel also remove its skips). A list run's PR opens ready for review, not as a draft, because crew merges it itself.
+
+**Stops.** The run pauses, with a note that names the reason and the files, when a stop applies. Crew checks the table on the paths the plan names, on the diff before each push, and before each merge on the PR's files from GitHub and the local diff (which also shows gitlinks and binary files). For a list job the table replaces the #77 file check, so one edit changes the plan, the push and the merge. The table is in `src/list-stops.ts` (`LIST_STOPS`), in one place, for @oecer's decisions on #96. The rows marked "to be decided" stop until then:
+
+| The change | Now |
+| --- | --- |
+| A `.env*` file changed or added (not `.env.example`) | Stop |
+| A file deleted, a binary file changed or deleted, or more than 300 lines removed in total (`MAX_REMOVED_LINES`) | Stop (threshold to be decided) |
+| A Tier 2 path in `risk-map.yml` | Stop (to be decided per path) |
+| CI config (`.github/` and others), any `package.json`, a lockfile | Stop (to be decided) |
+| Crew's or the gate's rules (`risk-map.yml`, `.crew.json`, `.pi/`, `product-pack.yml`), git hooks, package manager config (`.npmrc`, `.yarn/` and others) | Stop, always (not for a decision) |
+| A nested git repository (a gitlink) or `.gitmodules` | Stop |
+
+Every job stop pauses the run too: a plan or push that waits for a person (also the #77 checks), `needs_human`, `failed` (a changed git config or a new nested repo fails the job), `over_budget`, a proposal, or a rejected job. So do 2 fix jobs on one PR (`MAX_LIST_FIXES`), 24 hours of waiting on one PR (`LIST_MAX_WAIT_MS`), a conflict, a PR behind its base, and 3 gh errors in a row.
+
+**After a pause.** Decide, then act: approve the job (its job page), merge or update the PR yourself, and then **Resume** (`crew board --list <run>`). A resumed run gets fresh caps. **Skip** (`--skip`) leaves the current issue as it is and goes on. **Cancel** (`--cancel`) rejects the current job and ends the run; an open PR stays open, and the issues not started stay as they were.
+
+**During the run.** An issue that closes, or gets a job outside the run, is skipped and named. An issue blocked by an issue that merged earlier in the run waits for GitHub to close the blocker; one blocked by anything else is skipped. A `risk:tier2` issue waits until no other job holds a slot.
+
+**Restarts.** The run is saved in `<CREW_HOME>/lists/<id>.json` (the issues, the current one, its PR, the fix count, the status and notes). One process drives a run and holds `<CREW_HOME>/lists/<id>.lock`. After a crash or a reboot, the panel starts the run again when it starts, or you run `crew board --list <run>`. The run follows its own jobs (they carry `listRun`) and resumes one a crashed process left, so it never starts a second job for an issue. The board pass lock is held only while a job starts, never for the hours a run takes.
 
 ## Limit: one shared database
 
@@ -128,4 +175,4 @@ All worktrees share one local database. A job that can share slots gets this ins
 
 ## In the panel
 
-The **Board** tab has the same actions: repo, jobs at once, **Dry run** and **Start**. A PR card also has **Fix checks** for failing checks and **Fix review** for changes requested (#132). Open review threads with no review that requests changes have no button: run `crew fix-pr --repo <path> --pr <n> --reviews`. See [Board tab](panel.md#board-tab).
+The **Board** tab has the same actions: repo, jobs at once, **Dry run** and **Start**, and **Run a list** for a list run. A PR card also has **Fix checks** for failing checks and **Fix review** for changes requested (#132). Open review threads with no review that requests changes have no button: run `crew fix-pr --repo <path> --pr <n> --reviews`. See [Board tab](panel.md#board-tab).
