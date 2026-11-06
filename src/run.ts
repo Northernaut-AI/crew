@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 
 /**
  * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
- * pipes, not the terminal, so nothing can wait for typing.
+ * pipes, not the terminal, so nothing can wait for typing. A failure carries the exit code and stdout (`RunError`).
  */
 export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv): Promise<string> {
 	// A repo's core.fsmonitor is a command; -c also reaches nested repos' git processes (GIT_CONFIG_PARAMETERS).
@@ -22,9 +22,12 @@ export function run(cmd: string, args: string[], cwd: string, echo = false, env?
 			if (echo) process.stderr.write(d);
 		});
 		child.on("error", reject);
-		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(new Error(`${cmd} ${args.join(" ")} -> ${code}: ${err.trim() || out.trim()}`))));
+		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(Object.assign(new Error(`${cmd} ${args.join(" ")} -> ${code}: ${err.trim() || out.trim()}`), { exitCode: code, stdout: out }))));
 	});
 }
+
+/** A command that `run` saw fail: some exit codes are answers (`git merge-tree` exits 1 on a conflict). */
+export type RunError = Error & { exitCode: number | null; stdout: string };
 
 /** Never passed to code from the target repo (tests, hooks), which an agent may have written. Defence in depth, not a boundary. */
 const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY/i;

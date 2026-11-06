@@ -44,6 +44,18 @@ The permission gate can block `git commit` and test commands in a step, so crew 
 
 `maxReviewRounds` counts finished reviews. Test fixes and approvals do not use it up. After the limit, each `crew approve` buys one worker step and one review.
 
+## When the base branch moves
+
+Other PRs merge while a job runs. A local job keeps up with its base branch (`--base`, else origin's default branch), so the tests, the review and the PR see the code as it is now (#131).
+
+- At the start, crew fetches the base from origin. A failed fetch stops the start, with the reason in the note. In your own checkout, a local base that is behind origin is fast-forwarded, and one that has diverged stops the start: crew cannot tell if its own commits are meant to be there. The job saves the commit its branch starts from as `syncedSha`.
+- Sync points: before each worker round after the first, when a review approves (before push approval), and just before the push (approved or unattended). At each, crew fetches `origin/<base>` again.
+- The base did not move, or the branch has it already: nothing happens.
+- It moved, with no conflict (checked with `git merge-tree`, which writes no file): crew merges it into the job branch as a merge commit, as crew, with no repo hooks. Never a rebase, so never a force push. The merged code is then tested: with `runTests`, crew runs the test command itself; without it, a worker round runs the tests and fixes what the merge broke. Then the reviewer reviews it, against the merged base (`git diff <syncedSha>...<branch>`), and is told the base's code is not part of the change. Before a worker round, that round itself tests the merge. At push approval or the push, the job goes back through the tests or a worker round and a review, and waits for push approval again.
+- It moved, with a conflict: crew merges nothing. The job stops at `needs_human`. The note lists the conflicting files, the commits on the base that touched them, and what to do. `crew approve` (Approve in the panel): crew starts the merge, a worker round resolves the conflicts and runs the tests, crew commits the merge, and the reviewer checks it. Or merge `origin/<base>` into the branch yourself, resolve, commit and approve: crew sees the merge is done and goes on to the review. A merge commit that still has conflict markers, or a round that did not finish the merge, stops for a person.
+- PR fix jobs and CI jobs do not sync: a fix job goes onto its PR's branch, whose base is that PR's (ADR 0011), and a CI job starts from a fresh checkout and runs for a short time.
+- A job saved before this has no `syncedSha`: at its first sync point crew uses `git merge-base HEAD origin/<base>`.
+
 ## Roles
 
 Each step has one role. A role has a model and a fixed list of tools.
@@ -86,6 +98,9 @@ A project can change the models and can only narrow the tools. See [Configuratio
        |   REQUEST CHANGES, reviews left: round + 1
        +-------------+
                      |
+                     |  APPROVE, and the base branch moved: merged, round + 1, back to the tests or [working]
+                     |                                       (a conflict: [needs_human])
+                     |
                      |  REQUEST CHANGES, no reviews left --> [needs_human]
                      |
                      |  APPROVE, or NEEDS HUMAN
@@ -101,6 +116,7 @@ A project can change the models and can only narrow the tools. See [Configuratio
   [needs_human] -- crew approve --> round + 1, then:
                                     the code changed since the last review: [reviewing]
                                     no new code: [working], with the last review  (never straight to a push)
+  Before a worker round after the first, and at the push: the base branch moved --> merged (or a conflict: [needs_human])
   Before each step: cost over cap --> [over_budget]
   Any error --> [failed], and crew saves where to continue
 ```
@@ -136,6 +152,7 @@ The flow for CI jobs is different. See [CI mode](ci-mode.md#flow). A CI job reac
 - When the worker made no new commit in a round.
 - When a step leaves the job branch.
 - When the branch moved after the review.
+- When the base branch moved and conflicts with the job branch. See [When the base branch moves](#when-the-base-branch-moves).
 - When the cost is over the cap.
 
 ## How crew reads the verdict
@@ -177,7 +194,7 @@ A timeout stops the whole process tree of the step. Then the step counts as an e
 ## Branches
 
 - The job branch is `<branchPrefix><job>`. The default is `crew/<job>`.
-- `crew run` needs a clean checkout. It fetches `--base`, else origin's default branch (what `git ls-remote --symref origin HEAD` says, else `origin/HEAD`, else `main`), from origin, switches to it, fast-forwards it when it is behind origin, then creates the branch. A failed fetch, or a local base that diverged from origin, stops it: crew cannot tell if the local commits are meant to be there.
+- `crew run` needs a clean checkout. It fetches `--base`, else origin's default branch (what `git ls-remote --symref origin HEAD` says, else `origin/HEAD`, else `main`), from origin, switches to it, fast-forwards it when it is behind origin, then creates the branch. A failed fetch, or a local base that diverged from origin, stops it. See [When the base branch moves](#when-the-base-branch-moves).
 - If the branch setup fails, crew sets the job to `cancelled`, prints the error and exits 1.
 - `crew board` uses a new worktree from origin's default branch for each job. See [GitHub board](board.md#worktrees).
 
@@ -268,6 +285,8 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `skipPushApproval` | `--skip-push-approval`, or the global setting at the start: no person approves an approving review. |
 | `autoApprove` | Only on a job saved before the two skips: it skipped both. |
 | `models` | `--model`: this job's models. |
+| `syncedSha` | Local jobs, not fix jobs: the newest commit of `origin/<base>` that the job branch has. See [When the base branch moves](#when-the-base-branch-moves). |
+| `syncMerge` | The last time the base moved past `syncedSha`: `base`, `sha`, the worker `round` that tests or resolves the merge, and `files` when it conflicted. |
 
 Each item in `steps`:
 

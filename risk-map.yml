@@ -12,6 +12,7 @@ tier2:
   - "src/config.ts"
   - "src/settings.ts"
   - "src/flow-steps.ts"
+  - "src/base-sync.ts"
   - "src/sandbox.ts"
   - "src/engines/**"
   - "package.json"

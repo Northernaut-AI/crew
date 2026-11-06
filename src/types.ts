@@ -119,6 +119,16 @@ export interface Job {
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */
 	sandboxCfg?: { image: string; network: "none" | "bridge" };
+	/**
+	 * Local jobs, not fix jobs (#131): the newest commit of origin/<base> this branch has, from where the branch started.
+	 * A job saved before has none until its next sync point, which uses `git merge-base HEAD origin/<base>`.
+	 */
+	syncedSha?: string;
+	/**
+	 * The last time origin/<base> moved past `syncedSha` (src/base-sync.ts): its commit, and the worker round that tests or
+	 * resolves the merge. `files`: the merge conflicts there, so the job stopped at needs_human; `round` is set once approved.
+	 */
+	syncMerge?: { base: string; sha: string; round?: number; files?: string[] };
 }
 
 /** One bug or idea from a step's `crew-issues` block, checked and cleaned (model text). */
@@ -276,6 +286,16 @@ export interface Actions {
 	findIssue(repo: string, title: string): Promise<string | undefined>;
 	/** Opens an issue with one label; returns its URL. */
 	createIssue(repo: string, title: string, body: string, label: string): Promise<string>;
+	/** Local jobs (#131): fetches `base` (else origin's default branch) into origin/<base>; its name and commit. A failed fetch throws. */
+	fetchBase?(repo: string, base?: string): Promise<{ base: string; sha: string }>;
+	/** The files that conflict when `sha` merges into HEAD, from `git merge-tree` (no file is touched); empty: it merges cleanly. */
+	mergeConflicts?(repo: string, sha: string): Promise<string[]>;
+	/** Merges `sha` into the checked-out branch as a merge commit, as crew (identity, no repo hooks). `noCommit`: stops before the commit, conflicts left in the files. */
+	merge?(repo: string, sha: string, message: string, noCommit?: boolean): Promise<void>;
+	/** `git merge-base a b`. */
+	mergeBase?(repo: string, a: string, b: string): Promise<string>;
+	/** `git log` of from..to for `paths`, one `<short sha> <subject>` line per commit, at most 10. */
+	commitsTouching?(repo: string, from: string, to: string, paths: string[]): Promise<string[]>;
 	/** CI: the branch the job started from, known after prepareBranch; the job saves it as `prBase`. */
 	base?: string;
 	/** CI hand-off: writes the branch as a bundle plus handoff.json to `dir`; nothing is pushed. */

@@ -9,6 +9,7 @@ src/
   cli.ts            command line
   flow.ts           the dispatcher (class Crew)
   flow-steps.ts     helpers of the dispatcher
+  base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
   job-lock.ts       one process per job
   engine.ts         runs Pi
@@ -140,6 +141,20 @@ Helpers of the dispatcher.
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
 
+## src/base-sync.ts
+
+A local job keeps up with its base branch (#131). See [When the base branch moves](how-it-works.md#when-the-base-branch-moves).
+
+| Name | Purpose |
+| --- | --- |
+| `syncs` | Only local jobs sync: never a PR fix job or a CI job. |
+| `startSync` | At the start: saves the commit the branch starts from as `syncedSha`. |
+| `syncBase` | A sync point: fetches the base; merges it when it moved, or stops the job at `needs_human` on a conflict. |
+| `beforeWorker` | Top of a worker round: starts the merge for the round that resolves a conflict, else a sync point after the first round. |
+| `mergeRoundMessage` | The commit message that concludes a merge. |
+| `workerRoundStop` | After a worker round: why it stops (no commits, an unfinished merge, conflict markers left), or nothing. |
+| `afterSyncStop` | `crew approve` of a conflict stop: a worker round resolves it, or the review of a merge you made by hand. |
+
 ## src/store.ts
 
 | Name | Purpose |
@@ -245,6 +260,7 @@ The process runner. `src/actions.ts` exports these too.
 | `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. |
 | `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
 | `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
+| `RunError` | The error `run` throws: it carries the exit code and stdout, since some exit codes are answers. |
 
 ## src/actions.ts
 
@@ -258,14 +274,14 @@ The process runner. `src/actions.ts` exports these too.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `statusEntries`, `discardNew`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`.
 
 ## src/prompts.ts
 
 | Name | Purpose |
 | --- | --- |
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. |
-| `reviewBase` | Where the reviewed diff starts: the CI base, else where the worker started. |
+| `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |
 | `reviewVerdict` | The verdict under crew's rule: only a `[must]` item can send work back. |

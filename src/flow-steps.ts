@@ -92,7 +92,7 @@ export async function runTestsTidy(actions: TidyActions | undefined, repo: strin
 export async function testOnce(job: Job, sha: string, runTests: TestRunner, save: () => void, actions?: TidyActions & Pick<Actions, "changedFiles">): Promise<void> {
 	if (job.tested?.sha === sha) return;
 	const { exitCode, output } = await runTestsTidy(actions, job.repo, job.testCommand!, runTests);
-	const base = job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+	const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore; // the merged base: what came from main is not this diff (#131)
 	const changed = actions && base ? await actions.changedFiles(job.repo, base, sha).catch(() => undefined) : undefined;
 	const setup = changed?.filter((f) => TEST_SETUP.test(f) || (TEST_FILE.test(f) && !existsSync(join(job.repo, f))));
 	job.tested = { sha, exitCode, ...(exitCode !== 0 && output ? { output: redact(output) } : {}), ...(setup?.length ? { setupChanged: setup.slice(0, 10) } : {}) };
@@ -190,9 +190,9 @@ export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; changed: s
 	return undefined;
 }
 
-/** `pushNeedsPerson` for the reviewed commit: the changes since the worker started, against the main checkout's risk-map.yml (the worker does not edit that one). */
+/** `pushNeedsPerson` for the reviewed commit: the changes since the worker started (since the merged base, #131), against the main checkout's risk-map.yml (the worker does not edit that one). */
 export async function unattendedPushStop(actions: Actions, job: Job, headSha: string, rewritten: boolean): Promise<string | undefined> {
-	const base = job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+	const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
 	const changed = base ? await Promise.resolve().then(() => actions.changedFiles(job.repo, base, headSha)).catch(() => undefined) : undefined;
 	return pushNeedsPerson(job, { rewritten, changed, globs: tier2Globs(job.baseRepo ?? job.repo), gateOff: extensionArgs().length > 0 });
 }

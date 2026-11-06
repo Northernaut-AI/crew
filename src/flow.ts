@@ -1,6 +1,7 @@
+import { afterSyncStop, beforeWorker, mergeRoundMessage, startSync, syncBase, workerRoundStop } from "./base-sync.ts";
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
-import { localPlanStop, noCommitsNote, pushUrlChange, tier2BlockNote, withPushUrlNote } from "./flow-stops.ts";
+import { localPlanStop, pushUrlChange, tier2BlockNote, withPushUrlNote } from "./flow-stops.ts";
 import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally, unattendedPushStop } from "./flow-steps.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
@@ -40,7 +41,7 @@ const MAX_TEST_FIXES = 2;
  * before a step and removed whenever the job stops, also while it waits for a human. `.git` is read-only there,
  * so crew commits each worker round on the host, as in CI.
  *
- * Local jobs: the permission gate can block git add/commit, so crew commits what each worker round leaves, also with repo hooks off.
+ * Local jobs: the permission gate can block git add/commit, so crew commits what each worker round leaves, also with repo hooks off. They keep up with their base branch at each sync point (src/base-sync.ts, #131).
  * Crew runs the test command before the first worker step and on each new commit before a review. A failure this job caused
  * goes back to the worker (MAX_TEST_FIXES), before any paid review. maxReviewRounds counts finished reviews, not rounds.
  *
@@ -108,6 +109,7 @@ export class Crew {
 					throw err;
 				}
 			}
+			await startSync(this.actions, job);
 			if (job.ci) {
 				if (this.actions.base) job.prBase = this.actions.base; // saved: a later approve or resume has no other way to know the PR's base
 				job.ci.baseSha = (await this.actions.head(job.repo)).sha;
@@ -132,9 +134,9 @@ export class Crew {
 			if (job.status === "needs_human") {
 				to = await afterHuman(this.actions, job);
 				job.round += 1;
-				job.verdict = undefined;
-				job.reviewedSha = undefined;
+				job.verdict = job.reviewedSha = undefined;
 				delete job.testFixes;
+				to = await afterSyncStop(this.actions, job, to);
 			}
 			if (to === "pushing") delete job.autoPushed; // a person approved this push: the PR is no draft for lack of one
 			job.status = to;
@@ -259,6 +261,7 @@ export class Crew {
 						break;
 					}
 					case "working": {
+						if (await beforeWorker(this.actions, job, () => this.store.save(job))) break;
 						if (testsLocally(job) && job.testsBefore === undefined) {
 							job.testsBefore = (await runTestsTidy(this.actions, job.repo, job.testCommand!, testRunnerFor(job, this.runTests, this.docker))).exitCode;
 							this.store.save(job);
@@ -269,11 +272,12 @@ export class Crew {
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
 						const nested = job.sandboxCfg ? nestedGitDirs(job.repo) : [];
 						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`);
-						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`; // one commit: its message becomes the squash title (#90)
+						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : (mergeRoundMessage(job) ?? (job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`)); // one commit: its message becomes the squash title (#90)
 						if (await this.commitAll(job, message)) head = await this.actions.head(job.repo);
 						if (tier2BlockNote(step)) return this.stop(job, "needs_human", tier2BlockNote(step));
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
-						if (!advanced) return this.stop(job, "needs_human", noCommitsNote(job, step));
+						const held = await workerRoundStop(this.actions, job, step, head.sha, advanced);
+						if (held) return this.stop(job, "needs_human", held);
 						step.headAfter = head.sha;
 						job.status = "reviewing";
 						this.store.save(job);
@@ -310,11 +314,9 @@ export class Crew {
 							this.store.save(job);
 							break;
 						}
-						if (verdict === "APPROVE") {
-							// The push sends the reviewed commit: anything left in the tree would stay behind unreviewed.
-							const loose = await this.actions.uncommitted(job.repo);
-							if (loose.length) return this.stop(job, "needs_human", `uncommitted changes after the review: ${loose.slice(0, 5).join(", ")}: commit or remove them, then approve`);
-						}
+						const loose = verdict === "APPROVE" ? await this.actions.uncommitted(job.repo) : []; // the push sends the reviewed commit: anything left in the tree would stay behind unreviewed
+						if (loose.length) return this.stop(job, "needs_human", `uncommitted changes after the review: ${loose.slice(0, 5).join(", ")}: commit or remove them, then approve`);
+						if (verdict === "APPROVE" && (await syncBase(this.actions, job, "push", () => this.store.save(job)))) break; // the base moved: tested and reviewed again first
 						if (verdict === "APPROVE" && !skipsPush(job)) return this.stop(job, "awaiting_push_approval", withPushUrlNote(job, job.note));
 						if (verdict === "APPROVE") {
 							const guard = await unattendedPushStop(this.actions, job, head.sha, verdict !== parseVerdict(report));
@@ -334,9 +336,8 @@ export class Crew {
 					}
 					case "pushing": {
 						const head = await this.actions.head(job.repo);
-						if (job.reviewedSha && head.sha !== job.reviewedSha) {
-							return this.stop(job, "needs_human", `branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}): approve to review again`);
-						}
+						if (job.reviewedSha && head.sha !== job.reviewedSha) return this.stop(job, "needs_human", `branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}): approve to review again`);
+						if (await syncBase(this.actions, job, "push", () => this.store.save(job))) break; // also an approved or unattended push: never onto an old base
 						if (job.ci?.handoff) {
 							await handOff(this.actions, job, job.ci, job.ci.handoff);
 							return this.stop(job, "ready");

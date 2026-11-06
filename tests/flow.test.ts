@@ -82,6 +82,8 @@ class FakeActions implements Actions {
 	async commitAll(_repo: string, message: string) {
 		if (!this.dirty) return false;
 		this.crewCommits.push(message);
+		if (this.merging) this.history.push(this.merging); // the commit concludes a merge crew started
+		this.merging = undefined;
 		this.commit(`crew${this.crewCommits.length}`);
 		this.dirty = false;
 		return true;
@@ -105,6 +107,7 @@ class FakeActions implements Actions {
 		return this.origin;
 	}
 	async push(repo: string, branch: string, sha: string, url?: string) {
+		if (this.remote && this.history.indexOf(this.remote) > this.history.indexOf(sha)) this.forcePushes++;
 		this.pushedUrls.push(url);
 		this.pushedFrom.push(repo);
 		this.pushedBranches.push(branch);
@@ -138,6 +141,36 @@ class FakeActions implements Actions {
 	async changedFiles(_repo: string, from: string) {
 		this.changedFrom = from;
 		return this.changed;
+	}
+	/** Base sync (#131): off until `syncing()`. origin's main, the commits that conflict with the branch, and what crew did. */
+	originMain = "base";
+	conflictsWith = new Set<string>();
+	merges: { sha: string; noCommit: boolean }[] = [];
+	merging?: string;
+	fetches = 0;
+	mergeBaseCalls = 0;
+	logFrom?: string;
+	forcePushes = 0;
+	fetchBase?: Actions["fetchBase"];
+	mergeConflicts?: Actions["mergeConflicts"];
+	merge?: Actions["merge"];
+	mergeBase?: Actions["mergeBase"];
+	commitsTouching?: Actions["commitsTouching"];
+	diff?: Actions["diff"];
+	syncing() {
+		this.fetchBase = async (_r, base) => (this.fetches++, { base: base ?? "main", sha: this.originMain });
+		this.mergeConflicts = async (_r, sha) => (this.conflictsWith.has(sha) ? ["src/a.ts"] : []);
+		this.merge = async (_r, sha, _message, noCommit) => {
+			this.merges.push({ sha, noCommit: !!noCommit });
+			if (noCommit) [this.merging, this.dirty] = [sha, true]; // the conflicts wait in the tree
+			else {
+				this.history.push(sha);
+				this.commit(`merge-${sha}`);
+			}
+		};
+		this.mergeBase = async () => (this.mergeBaseCalls++, "base");
+		this.commitsTouching = async (_r, from) => ((this.logFrom = from), ["abc1234 change a.ts on main"]);
+		return this;
 	}
 	prBody = "";
 	prBase?: string;
@@ -1066,6 +1099,214 @@ describe("a failed step's cost counts (#54)", () => {
 		assert.equal(job.steps.find((s) => s.role === "worker")?.cost, 0.4);
 		assert.ok(job.costTotal >= 0.4, String(job.costTotal));
 		assert.equal((await m.crew.resume(job.id)).status, "over_budget", "the cap counts what the failed step spent");
+	});
+});
+
+describe("a job keeps up with its base branch (#131)", () => {
+	const synced = (replies: Record<string, string[]>, cfg = DEFAULTS) => {
+		const m = make(replies, cfg);
+		m.actions.syncing();
+		return m;
+	};
+	/** origin's main moves to `sha` when the `nth` step of `role` ends; `then` runs there too. */
+	const moveAfter = (m: ReturnType<typeof make>, role: string, sha: string, then = () => {}, nth = 1) => {
+		let n = 0;
+		const runStep = m.engine.runStep.bind(m.engine);
+		m.engine.runStep = async (req) => {
+			const r = await runStep(req);
+			if (req.role === role && ++n === nth) {
+				m.actions.originMain = sha;
+				then();
+			}
+			return r;
+		};
+	};
+	const roles = (m: ReturnType<typeof make>) => m.engine.calls.map((c) => c.role);
+	const prompts = (m: ReturnType<typeof make>, role: string) => m.engine.calls.filter((c) => c.role === role).map((c) => c.prompt);
+
+	test("the start saves the commit the branch starts from; the first worker round does not fetch again", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const job = await m.crew.start("t", "/repo");
+		assert.equal(job.syncedSha, "base");
+		const after = await m.crew.approve(job.id);
+		assert.equal(after.status, "awaiting_push_approval");
+		assert.equal(m.actions.fetches, 1, "only when the review approved");
+		assert.equal((await m.crew.approve(job.id)).status, "done");
+		assert.equal(m.actions.fetches, 2, "and again just before the push");
+		assert.deepEqual(m.actions.merges, []);
+	});
+
+	test("main moved, no conflict, runTests off: a merge commit, a worker round that tests it, then a review", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w", "tests pass, nothing to fix"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		moveAfter(m, "reviewer", "m2", () => (m.engine.commits = false)); // the check round finds nothing to fix
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(roles(m), ["planner", "worker", "reviewer", "worker", "reviewer"]);
+		assert.deepEqual(m.actions.merges, [{ sha: "m2", noCommit: false }]);
+		assert.equal(job.syncedSha, "m2");
+		assert.deepEqual(job.syncMerge, { base: "main", sha: "m2", round: 2 });
+		const [, check] = prompts(m, "worker");
+		assert.match(check, /Crew merged m2 \(the latest origin\/main\) into this branch before this round, with no conflicts\. Run the tests and fix what the merge broke/);
+		const [first, second] = prompts(m, "reviewer");
+		assert.doesNotMatch(first, /was merged into this branch/);
+		assert.match(second, /Review git diff m2\.\.\.crew\//, "the diff leaves out what came from main");
+		assert.match(second, /m2 \(the latest origin\/main\) was merged into this branch\. Code that came from main is not part of this change/);
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.deepEqual(m.actions.pushedShas, ["merge-m2"], "the reviewed merge commit");
+	});
+
+	test("main moved, no conflict, runTests on: crew tests the merge commit, then the reviewer reads it; no worker round", async () => {
+		const repo = join(home, "sync-tests");
+		mkdirSync(repo, { recursive: true });
+		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+		const engine = new FakeEngine({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const actions = new FakeActions().syncing();
+		engine.actions = actions;
+		const tested: string[] = [];
+		const crew = new Crew(new Store(home), engine, actions, () => DEFAULTS, async () => (tested.push(actions.sha), { exitCode: 0 }), new FakeDocker());
+		const m = { crew, engine, actions };
+		moveAfter(m, "reviewer", "m2");
+		const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(roles(m), ["planner", "worker", "reviewer", "reviewer"]);
+		assert.deepEqual(tested, ["base", "sha2", "merge-m2"], "before the work, the work, the merge");
+		assert.equal(job.tested?.sha, "merge-m2");
+		assert.equal(job.syncedSha, "m2");
+	});
+
+	test("before a worker round after the first: main moved, so crew merges it and the round tests it with the review's points", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
+		moveAfter(m, "reviewer", "m2");
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(m.actions.merges, [{ sha: "m2", noCommit: false }]);
+		const round2 = job.steps.find((s) => s.role === "worker" && s.round === 2)!;
+		assert.equal(round2.headBefore, "merge-m2", "merged before the round started");
+		const [, prompt] = prompts(m, "worker");
+		assert.match(prompt, /Crew merged m2 .* before this round/);
+		assert.match(prompt, /Reviewer feedback to address[\s\S]*fix x/);
+	});
+
+	test("main moved after the push was approved: the job goes back through a worker round and a review, then waits again; the push is a fast-forward", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval");
+		m.actions.crashAfterPush = true; // the branch is on origin already
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "failed");
+		m.actions.originMain = "m2";
+		job = await m.crew.resume(job.id);
+		assert.equal(job.status, "awaiting_push_approval", "the merged branch waits for a person again");
+		assert.deepEqual(roles(m).slice(3), ["worker", "reviewer"]);
+		assert.equal(m.actions.pushes, 1);
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.equal(m.actions.pushes, 2);
+		assert.equal(m.actions.pushedShas[1], job.reviewedSha);
+		assert.ok(m.actions.history.indexOf(m.actions.pushedShas[0]) < m.actions.history.indexOf(m.actions.pushedShas[1]));
+		assert.equal(m.actions.forcePushes, 0, "never a force push");
+	});
+
+	test("an unattended push syncs too", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		moveAfter(m, "reviewer", "m2");
+		const job = await m.crew.start("t", "/repo", { autoApprove: true });
+		assert.equal(job.status, "done", job.note);
+		assert.deepEqual(roles(m), ["planner", "worker", "reviewer", "worker", "reviewer"]);
+		assert.deepEqual(m.actions.pushedShas, [job.reviewedSha]);
+		assert.ok(m.actions.history.indexOf("m2") < m.actions.history.indexOf(job.reviewedSha!), "the pushed commit has main in it");
+	});
+
+	test("a conflict: needs_human with the files and main's commits; approve: crew starts the merge, a worker resolves it, the reviewer checks it", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w", "resolved"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		m.actions.conflictsWith.add("m2");
+		moveAfter(m, "reviewer", "m2");
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
+		assert.equal(job.note, `origin/main moved to m2 and conflicts with this branch in src/a.ts. Commits on main that touched them: abc1234 change a.ts on main. Approve to let a worker resolve the conflicts (the reviewer then checks it), or merge origin/main into ${job.branch} yourself, resolve, commit, then approve`);
+		assert.equal(m.actions.logFrom, "base", "main's commits since the branch's base");
+		assert.deepEqual(m.actions.merges, [], "nothing merged");
+		Object.assign(m.engine, { commits: false, leavesChanges: true }); // the worker edits the files; crew commits
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(m.actions.merges, [{ sha: "m2", noCommit: true }]);
+		assert.equal(m.actions.crewCommits.at(-1), `Merge origin/main into ${job.branch} (crew)`);
+		assert.equal(job.syncedSha, "m2");
+		const [, resolve] = prompts(m, "worker");
+		assert.match(resolve, /Crew started merging m2 \(the latest origin\/main\) into this branch, and these files have conflicts: src\/a\.ts\. This round resolves them/);
+		const [, review] = prompts(m, "reviewer");
+		assert.match(review, /src\/a\.ts had conflicts, resolved in the merge commit/);
+		assert.match(review, /Review git diff m2\.\.\./);
+	});
+
+	test("a conflict resolved by hand: approve finds the merge done and goes to the review", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		m.actions.conflictsWith.add("m2");
+		moveAfter(m, "reviewer", "m2");
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
+		m.actions.history.push("m2"); // a person merged origin/main and committed
+		m.actions.commit("by-hand");
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(roles(m), ["planner", "worker", "reviewer", "reviewer"], "no worker round");
+		assert.deepEqual(m.actions.merges, []);
+		assert.equal(job.syncedSha, "m2");
+		assert.equal(job.reviewedSha, "by-hand");
+	});
+
+	test("a resolution that kept conflict markers stops for a person", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w", "done"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.conflictsWith.add("m2");
+		m.actions.diff = async () => "+<<<<<<< HEAD\n+mine\n+=======\n+theirs\n+>>>>>>> m2\n";
+		moveAfter(m, "reviewer", "m2");
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		Object.assign(m.engine, { commits: false, leavesChanges: true });
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "needs_human");
+		assert.match(job.note ?? "", /the merge commit still has conflict markers in src\/a\.ts/);
+	});
+
+	test("PR fix jobs and CI jobs never sync", async () => {
+		const fix = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		fix.actions.originMain = "m2";
+		let job = await fix.crew.approve((await fix.crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x" })).id);
+		assert.equal((await fix.crew.approve(job.id)).status, "done");
+		assert.deepEqual([fix.actions.fetches, fix.actions.merges.length, job.syncedSha], [0, 0, undefined]);
+		const ci = synced({ planner: ["PLAN"] });
+		job = await ci.crew.start("t", "/repo", { ci: {} });
+		assert.deepEqual([ci.actions.fetches, job.syncedSha], [0, undefined]);
+	});
+
+	test("a job saved before #131 has no syncedSha: crew uses the merge-base", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.conflictsWith.add("m2");
+		const started = await m.crew.start("t", "/repo");
+		const store = new Store(home);
+		const old = store.load(started.id);
+		delete old.syncedSha;
+		store.save(old);
+		m.actions.originMain = "m2";
+		const job = await m.crew.approve(started.id);
+		assert.equal(job.status, "needs_human");
+		assert.equal(m.actions.mergeBaseCalls, 1);
+		assert.equal(job.syncedSha, "base");
+		assert.match(job.note ?? "", /conflicts with this branch in src\/a\.ts/);
+	});
+
+	test("a fetch that fails mid-job fails the job; a resume tries again", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const fetchBase = m.actions.fetchBase!;
+		m.actions.fetchBase = async () => {
+			throw new Error("could not fetch main from origin");
+		};
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "failed");
+		assert.match(job.note ?? "", /could not fetch main/);
+		m.actions.fetchBase = fetchBase;
+		job = await m.crew.resume(job.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
 	});
 });
 

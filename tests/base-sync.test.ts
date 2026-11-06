@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { CREW_COMMITTER, GitActions, gitIn } from "../src/actions.ts";
+import { syncs } from "../src/base-sync.ts";
+import { DEFAULTS } from "../src/config.ts";
+import { Crew } from "../src/flow.ts";
+import { pinConfig } from "../src/git-guard.ts";
+import { Store } from "../src/store.ts";
+import type { Engine, Job, StepRequest } from "../src/types.ts";
+
+/** Base sync against real git (#131): a bare origin, the job's checkout, and a second clone that moves origin's main. */
+const tmp = () => mkdtempSync(join(tmpdir(), "crew-sync-"));
+const gitAt = (cwd: string) => (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd, encoding: "utf8" }).trim();
+
+function setup() {
+	const bare = tmp();
+	const dir = tmp();
+	const other = tmp();
+	execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+	const git = gitAt(dir);
+	git("init", "-q", "-b", "main");
+	writeFileSync(join(dir, "a.txt"), "one\ntwo\nthree\n");
+	git("add", ".");
+	git("commit", "-qm", "first");
+	git("remote", "add", "origin", bare);
+	git("push", "-q", "origin", "main");
+	execFileSync("git", ["clone", "-q", "-b", "main", bare, other]);
+	const og = gitAt(other);
+	/** A commit on origin's main, from someone else. */
+	const onMain = (file: string, text: string, subject: string) => {
+		writeFileSync(join(other, file), text);
+		og("add", ".");
+		og("commit", "-qm", subject);
+		og("push", "-q", "origin", "main");
+		return og("rev-parse", "HEAD");
+	};
+	return { dir, git, onMain };
+}
+
+/** The job's branch with one commit of its own, as crew leaves it after a worker round. */
+async function jobBranch(dir: string, git: (...a: string[]) => string, configure = () => {}) {
+	git("switch", "-q", "-c", "crew/j1");
+	writeFileSync(join(dir, "a.txt"), "one\ntwo\nTHREE (job)\n");
+	git("commit", "-qam", "job work");
+	configure();
+	await pinConfig(gitIn, dir);
+	return git("rev-parse", "HEAD");
+}
+
+describe("base sync git actions (#131)", () => {
+	test("fetchBase: origin's main as it is now; a changed config is refused before the fetch", async () => {
+		const { dir, git, onMain } = setup();
+		await jobBranch(dir, git);
+		const a = new GitActions();
+		const moved = onMain("b.txt", "b\n", "add b");
+		assert.deepEqual(await a.fetchBase(dir), { base: "main", sha: moved });
+		assert.deepEqual(await a.fetchBase(dir, "main"), { base: "main", sha: moved });
+		git("config", "core.sshCommand", "touch pwned; ssh"); // a step rewrote the tree's config
+		await assert.rejects(a.fetchBase(dir), /git config of .* changed since the job started \(core\.sshcommand\)/);
+		await assert.rejects(a.fetchBase(dir, "--upload-pack=x"), /refusing to fetch/);
+	});
+
+	test("no conflict: a merge commit as crew, with no repo hook; the branch only grows", async () => {
+		const { dir, git, onMain } = setup();
+		const hooks = join(dir, ".hooks");
+		mkdirSync(hooks);
+		for (const h of ["pre-merge-commit", "post-merge", "commit-msg"]) writeFileSync(join(hooks, h), `#!/bin/sh\ntouch "${join(dir, `ran-${h}`)}"\n`, { mode: 0o755 });
+		const before = await jobBranch(dir, git, () => git("config", "core.hooksPath", hooks));
+		const moved = onMain("b.txt", "b\n", "add b");
+		const a = new GitActions();
+		await a.fetchBase(dir);
+		assert.deepEqual(await a.mergeConflicts(dir, moved), []);
+		assert.equal(git("rev-parse", "HEAD"), before, "merge-tree touches nothing");
+		await a.merge(dir, moved, "Merge origin/main into crew/j1 (crew)");
+		assert.equal(git("rev-parse", "HEAD^1"), before);
+		assert.equal(git("rev-parse", "HEAD^2"), moved);
+		assert.equal(git("log", "-1", "--format=%an <%ae>|%cn|%s"), `${CREW_COMMITTER.name} <${CREW_COMMITTER.email}>|${CREW_COMMITTER.name}|Merge origin/main into crew/j1 (crew)`);
+		assert.equal(git("show", "HEAD:b.txt"), "b");
+		assert.ok(["pre-merge-commit", "post-merge", "commit-msg"].every((h) => !existsSync(join(dir, `ran-${h}`))), "no repo hook ran");
+		assert.equal(await a.mergeBase(dir, "HEAD", moved), moved);
+		await assert.rejects(a.merge(dir, "HEAD", "m"), /refusing to merge HEAD/);
+	});
+
+	test("a conflict: the files and main's commits that touched them; a merge left for the worker, which crew's commit concludes", async () => {
+		const { dir, git, onMain } = setup();
+		const before = await jobBranch(dir, git);
+		const base = git("rev-parse", "main");
+		onMain("c.txt", "c\n", "unrelated");
+		const moved = onMain("a.txt", "one\ntwo\nthree (main)\n", "change a on main");
+		const a = new GitActions();
+		await a.fetchBase(dir);
+		assert.deepEqual(await a.mergeConflicts(dir, moved), ["a.txt"]);
+		assert.deepEqual(await a.commitsTouching(dir, base, moved, ["a.txt"]), [`${moved.slice(0, 7)} change a on main`]);
+		await a.merge(dir, moved, "Merge origin/main into crew/j1 (crew)", true);
+		assert.match(readFileSync(join(dir, "a.txt"), "utf8"), /^<<<<<<< HEAD$/m, "the conflict waits in the file");
+		await a.merge(dir, moved, "Merge origin/main into crew/j1 (crew)", true); // a resume: no second merge
+		assert.equal(git("rev-parse", "HEAD"), before, "nothing committed yet");
+		writeFileSync(join(dir, "a.txt"), "one\ntwo\nTHREE (job and main)\n"); // what the worker does
+		assert.equal(await a.commitAll(dir, "Merge origin/main into crew/j1 (crew)"), true);
+		assert.equal(git("rev-parse", "HEAD^1"), before);
+		assert.equal(git("rev-parse", "HEAD^2"), moved);
+		assert.equal(await a.isAncestor(dir, moved, git("rev-parse", "HEAD")), true);
+	});
+
+	test("only local jobs sync: never a PR fix job or a CI job", () => {
+		const job = { ci: undefined, pushTo: undefined } as Partial<Job> as Job;
+		assert.equal(syncs(job), true);
+		assert.equal(syncs({ ...job, pushTo: "feature/x" }), false);
+		assert.equal(syncs({ ...job, ci: { tier2Globs: [], tests: {} } }), false);
+	});
+});
+
+describe("a real job keeps up with main (#131)", () => {
+	/** Planner, a worker that edits a.txt (crew commits it), a reviewer that approves; `onReview` runs at each review. */
+	const engine = (dir: string, onReview: (n: number) => void, calls: StepRequest[]): Engine => {
+		let reviews = 0;
+		return {
+			async runStep(req) {
+				calls.push(req);
+				if (req.role === "worker" && calls.filter((c) => c.role === "worker").length === 1) writeFileSync(join(req.cwd, "a.txt"), "one\ntwo\nTHREE (job)\n");
+				if (req.role === "reviewer") onReview(++reviews);
+				return { text: req.role === "reviewer" ? "Verdict: APPROVE" : "PLAN", cost: 0 };
+			},
+		};
+	};
+
+	test("a failed fetch stops the start, and the note says why", async () => {
+		const { dir, git } = setup();
+		git("remote", "set-url", "origin", join(tmp(), "gone.git"));
+		const crew = new Crew(new Store(tmp()), engine(dir, () => {}, []), new GitActions(), () => DEFAULTS);
+		await assert.rejects(crew.start("t", dir), /could not fetch main from origin/);
+		assert.equal(git("branch", "--show-current"), "main", "no job branch");
+	});
+
+	test("main moves during the review: crew merges it, a worker round checks it, the reviewer reads only the job's change", async () => {
+		const { dir, git, onMain } = setup();
+		let moved = "";
+		const calls: StepRequest[] = [];
+		const crew = new Crew(new Store(tmp()), engine(dir, (n) => n === 1 && (moved = onMain("b.txt", "b\n", "add b")), calls), new GitActions(), () => DEFAULTS);
+		const started = await crew.start("edit a", dir);
+		assert.equal(started.status, "awaiting_plan_approval", started.note);
+		const start = git("rev-parse", "main");
+		assert.equal(started.syncedSha, start);
+		const job = await crew.approve(started.id);
+		assert.equal(job.status, "awaiting_push_approval", `${job.note}`);
+		assert.equal(job.syncedSha, moved);
+		assert.equal(git("log", "-1", "--format=%P|%s"), `${git("rev-parse", "HEAD^1")} ${moved}|Merge origin/main into ${job.branch} (crew)`, "the merge is the head: the check round changed nothing");
+		assert.equal(job.reviewedSha, git("rev-parse", "HEAD"));
+		const reviews = calls.filter((c) => c.role === "reviewer");
+		assert.match(reviews[0].prompt, new RegExp(`Review git diff ${start}\\.\\.\\.${job.branch}`));
+		assert.match(reviews[1].prompt, new RegExp(`Review git diff ${moved}\\.\\.\\.${job.branch}`));
+		assert.deepEqual(git("diff", "--name-only", `${moved}...${job.branch}`).split("\n"), ["a.txt"], "that diff is the job's change only");
+	});
+
+	test("main conflicts: needs_human with the file; approve: crew starts the merge, the worker resolves it, crew commits it, the reviewer checks it", async () => {
+		const { dir, git, onMain } = setup();
+		let moved = "";
+		const calls: StepRequest[] = [];
+		const base = engine(dir, (n) => n === 1 && (moved = onMain("a.txt", "one\ntwo\nthree (main)\n", "change a on main")), calls);
+		const resolving: Engine = {
+			async runStep(req) {
+				if (req.role === "worker" && /have conflicts: a\.txt/.test(req.prompt)) {
+					assert.match(readFileSync(join(req.cwd, "a.txt"), "utf8"), /^<<<<<<< /m, "crew started the merge before the round");
+					writeFileSync(join(req.cwd, "a.txt"), "one\ntwo\nTHREE (job and main)\n");
+				}
+				return base.runStep(req);
+			},
+		};
+		const crew = new Crew(new Store(tmp()), resolving, new GitActions(), () => DEFAULTS);
+		let job = await crew.approve((await crew.start("edit a", dir)).id);
+		assert.equal(job.status, "needs_human");
+		assert.match(job.note ?? "", new RegExp(`origin/main moved to ${moved.slice(0, 7)} and conflicts with this branch in a\\.txt\\. Commits on main that touched them: ${moved.slice(0, 7)} change a on main\\.`));
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(git("log", "-1", "--format=%s|%an"), `Merge origin/main into ${job.branch} (crew)|${CREW_COMMITTER.name}`);
+		assert.equal(git("rev-parse", "HEAD^2"), moved);
+		assert.equal(git("show", "HEAD:a.txt"), "one\ntwo\nTHREE (job and main)");
+		assert.equal(job.syncedSha, moved);
+		assert.match(calls.filter((c) => c.role === "reviewer").at(-1)!.prompt, /a\.txt had conflicts, resolved in the merge commit/);
+	});
+});
