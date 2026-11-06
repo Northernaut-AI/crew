@@ -13,7 +13,8 @@ import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
-const home = mkdtempSync(join(tmpdir(), "crew-sbx-"));
+// Real path: on macOS tmpdir() is under /var, a link to /private/var, and sandboxRoot resolves links (#31).
+const home = realpathSync(mkdtempSync(join(tmpdir(), "crew-sbx-")));
 after(() => rmSync(home, { recursive: true, force: true }));
 /** A checkout's top folder (gitMount only checks that `.git` is there). */
 const checkout = (dir: string) => (mkdirSync(join(dir, ".git"), { recursive: true }), dir);

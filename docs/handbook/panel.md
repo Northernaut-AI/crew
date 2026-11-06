@@ -353,7 +353,7 @@ The **Docs** link in the header opens this handbook at `/docs`. The page needs n
 
 ## Offline
 
-A service worker keeps the page and the last answer of each API call. While online, the page always asks the network first. Offline, it shows the last data, and actions fail. Issue #12 tracks clearing this cache when the token is removed.
+A service worker keeps the page's own files (HTML, scripts, styles), never an API answer. While online, the page always asks the network first. Offline, the page loads, but it has no data and actions fail.
 
 ## Pull to refresh
 
@@ -375,6 +375,6 @@ Jobs that run continue after a restart, because each one is its own process. The
 - **No live output of a step.** The panel shows a step when it ends.
 - **The run output sheet follows a run for 15 minutes.** After that, it stops following. The run continues, and you can open it again.
 - **Output files.** The panel shows only the last 200 KB of a run.
-- **Old runs stay on disk** (issue #11).
+- **Old runs are removed.** When a run starts, finished runs beyond the newest 200, or older than 30 days, are deleted (#45).
 
 For the API behind these screens, see [Panel HTTP API](panel-api.md).

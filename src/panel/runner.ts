@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SAFE_BRANCH } from "../actions.ts";
@@ -227,6 +227,9 @@ const defaultCli = () => fileURLToPath(new URL("../cli.ts", import.meta.url));
 /** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other). */
 const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr">) => r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
 
+const KEEP_RUNS = 200;
+const KEEP_DAYS = 30;
+
 /** Starts crew CLI runs as detached processes and keeps a record and a log file for each. */
 export class PanelRunner {
 	readonly dir: string;
@@ -287,6 +290,11 @@ export class PanelRunner {
 	}
 
 	start(raw: ActionRequest): RunRecord {
+		try {
+			this.prune();
+		} catch {
+			// best effort: an old run left on disk changes nothing
+		}
 		const req = { ...raw, profile: this.profileFor(raw) };
 		const c = buildCommand(req);
 		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
@@ -343,8 +351,28 @@ export class PanelRunner {
 	readLog(id: string, maxBytes = 200_000): string {
 		if (!RUN_ID.test(id)) throw new Error("invalid run id");
 		if (!existsSync(this.logFile(id))) return "";
-		const s = readFileSync(this.logFile(id), "utf8");
-		return redact(s.length > maxBytes ? s.slice(-maxBytes) : s);
+		// Only the tail is read: a long run's log can be large (#45).
+		const fd = openSync(this.logFile(id), "r");
+		try {
+			const size = fstatSync(fd).size;
+			const buf = Buffer.alloc(Math.min(size, maxBytes));
+			const n = readSync(fd, buf, 0, buf.length, size - buf.length);
+			return redact(buf.toString("utf8", 0, n));
+		} finally {
+			closeSync(fd);
+		}
+	}
+
+	/**
+	 * Finished runs beyond the newest KEEP_RUNS, or older than KEEP_DAYS, go: nothing else removes them, and every busy
+	 * check and run list reads them all (#45). A run still going is never removed.
+	 */
+	prune(now = Date.now()): void {
+		const done = this.records().filter((f) => f.endedAt).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+		for (const [i, f] of done.entries()) {
+			if (i < KEEP_RUNS && now - Date.parse(f.startedAt) < KEEP_DAYS * 86_400_000) continue;
+			for (const file of [this.recordFile(f.id), this.logFile(f.id)]) rmSync(file, { force: true });
+		}
 	}
 }
 
