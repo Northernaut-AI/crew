@@ -14,8 +14,10 @@ export const RESOLVES_THREADS = false;
 
 const BODY_CHARS = 2000;
 const REPLY_CHARS = 300;
-/** Starts the hidden marker in crew's replies. safeMarkdown drops HTML comments from model text, so a worker cannot forge it. */
+/** Ends crew's replies, with the job id. safeMarkdown drops HTML comments from model text, so a worker cannot forge it. */
 const REPLY_MARK = "<!-- crew:review-reply";
+/** Crew's reply: the marker on its own line at the very end, so a comment quoting it mid-text is no reply. */
+const REPLY_END = /\n<!-- crew:review-reply [\w-]+ -->\s*$/;
 /** Every review thread, in pages of 100 (`gh api graphql --paginate` fills `$endCursor`). */
 const THREADS_QUERY = "query($owner: String!, $name: String!, $n: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $n) { reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { id isResolved comments(first: 1) { nodes { databaseId } } } } } } }";
 /** A GitHub login, so it is safe in an API path. */
@@ -73,9 +75,10 @@ export async function readReviewFix(repo: string, n: number, exec: GhExec, cwd: 
 	const { origin, pr, gh } = await readOpenPr(repo, n, exec, cwd, lookedAt);
 	const path = (p: string) => `repos/${origin.owner}/${origin.name}/${p}`;
 	const api = (p: string, jq: string) => gh(["api", path(p), "--hostname", origin.host, "--paginate", "--jq", jq]);
-	const [reviews, comments] = await Promise.all([
+	const [reviews, comments, me] = await Promise.all([
 		api(`pulls/${n}/reviews`, ".[] | {state, user: .user.login, body} | tojson").then((o) => jsonLines<Review>(o)),
 		api(`pulls/${n}/comments`, ".[] | {id, in_reply_to_id, user: .user.login, body, path, line: (.line // .original_line)} | tojson").then((o) => jsonLines<Comment>(o)),
+		gh(["api", "user", "--hostname", origin.host, "--jq", ".login"]).then((o) => o.trim()), // crew posts as this login
 	]);
 	const notes: string[] = [];
 	const resolved = new Map<number, { node: string; isResolved: boolean }>();
@@ -108,7 +111,8 @@ export async function readReviewFix(repo: string, n: number, exec: GhExec, cwd: 
 	const threads: ReviewThread[] = [...open].flatMap(([id, cs]) => {
 		const mine = cs.filter((c) => writers.has(c.user ?? "")).map((c) => ({ id: c.id, user: c.user!, body: c.body ?? "" }));
 		const node = resolved.get(id)?.node;
-		if (!mine.length || mine.at(-1)!.body.includes(REPLY_MARK)) return []; // nothing from a writer, or crew answered last
+		const last = mine.at(-1);
+		if (!last || (last.user === me && REPLY_END.test(last.body))) return []; // nothing from a writer, or crew answered last
 		return [{ id, comments: mine, ...(cs[0].path ? { path: cs[0].path } : {}), ...(cs[0].line ? { line: cs[0].line } : {}), ...(node ? { node } : {}) }];
 	});
 	const fromWriters = asked.filter((r) => writers.has(r.user!)).map((r) => ({ user: r.user!, body: r.body! }));
@@ -134,6 +138,17 @@ export function reviewReply(job: Job, id: number): string {
 /** Hidden in each reply crew posts, with the job id: a later read skips a thread crew answered last, and a resume never posts twice. */
 const replyMark = (job: Job) => `${REPLY_MARK} ${job.id} -->`;
 
+/**
+ * Why GitHub refused a reply for good (a deleted comment, a locked PR): read only from gh's own output, after the last ` -> <code>: `,
+ * never from the command line, which holds the reply's text. A rate limit (a 403 that says so) is not for good: undefined, so it throws.
+ */
+function refusal(e: unknown): string | undefined {
+	const out = /.* -> \d+: ([^]*)$/s.exec(e instanceof Error ? e.message : String(e))?.[1] ?? "";
+	if (/rate limit/i.test(out)) return undefined;
+	const code = /HTTP (403|404|422)\b/.exec(out)?.[1];
+	return code ? `HTTP ${code}` : undefined;
+}
+
 /** The push approval note's part: the exact lines crew will post under your login after the push. */
 export function replyPreview(job: Job): string | undefined {
 	const todo = job.reviewComments?.filter((c) => !c.replied && !c.skipped) ?? [];
@@ -149,14 +164,21 @@ export async function replyToReviews(actions: Actions, job: Job, save: () => voi
 	const todo = job.reviewComments?.filter((c) => !c.replied && !c.skipped) ?? [];
 	if (!todo.length) return;
 	if (!actions.replyToReview || !actions.threadReplies || job.fixPr === undefined) throw new Error("these actions cannot reply on a review thread");
+	if (!actions.branchHas || !job.pushTo || !job.pushedSha) throw new Error("these actions cannot check the pushed commit");
+	const sha = job.pushedSha.slice(0, 7);
+	// A reply names the pushed commit: never one the PR's branch lost since (a force push by its author before a resume).
+	if (!(await actions.branchHas(job.repo, job.pushTo, job.pushedSha))) {
+		for (const c of todo) c.skipped = `the branch no longer has ${sha}`;
+		return save();
+	}
 	const mark = replyMark(job);
 	for (const c of todo) {
 		try {
-			if (!(await actions.threadReplies(job.repo, job.fixPr, c.id)).some((b) => b.includes(mark))) await actions.replyToReview(job.repo, job.fixPr, c.id, `${reviewReply(job, c.id)}\n\n${mark}`);
+			if (!(await actions.threadReplies(job.repo, job.fixPr, c.id)).some((b) => b.trimEnd().endsWith(`\n${mark}`))) await actions.replyToReview(job.repo, job.fixPr, c.id, `${reviewReply(job, c.id)}\n\n${mark}`);
 		} catch (e) {
-			const refused = /HTTP (403|404|422)/.exec(String(e));
-			if (!refused) throw e;
-			c.skipped = `HTTP ${refused[1]}`;
+			const status = refusal(e);
+			if (!status) throw e;
+			c.skipped = status;
 			save();
 			continue;
 		}

@@ -300,6 +300,8 @@ export interface Actions {
 	replyToReview?(repo: string, pr: number, commentId: number, body: string): Promise<void>;
 	/** The bodies of the replies in review thread `commentId` of PR `n` (#132). */
 	threadReplies?(repo: string, pr: number, commentId: number): Promise<string[]>;
+	/** Whether `branch` on origin still contains commit `sha` (#132: a reply names the pushed commit). */
+	branchHas?(repo: string, branch: string, sha: string): Promise<boolean>;
 	/** Resolves a review thread by its GraphQL id (#132; off by default). */
 	resolveReviewThread?(repo: string, thread: string): Promise<void>;
 	/** For a host test run: the tree's changes, and undoing only those that came after (#76). */

@@ -142,6 +142,11 @@ class FakeActions implements Actions {
 	async threadReplies() {
 		return [];
 	}
+	/** False once the PR's branch lost crew's commit (a force push). */
+	branchKeeps = true;
+	async branchHas() {
+		return this.branchKeeps;
+	}
 	openPrCalls: number[] = [];
 	async openPr(_repo: string, n: number) {
 		this.openPrCalls.push(n);
@@ -842,6 +847,20 @@ describe("crew flow", () => {
 		assert.equal(job.status, "done", job.note);
 		assert.equal(actions.pushes, 1, "crew never pushes its older commit over the author's");
 		assert.deepEqual(actions.replies.map((r) => r.args[2]), [10, 20]);
+	});
+
+	test("a resume whose PR branch lost crew's commit (a force push) claims no commit: the replies are skipped and named (#132)", async () => {
+		const { crew, actions } = make({ planner: ["P"], worker: ["comment 10: done"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }] });
+		job = await crew.approve(job.id);
+		actions.replyErrors = ["gh api -> 1: gh: Server Error (HTTP 502)"];
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "failed");
+		actions.branchKeeps = false;
+		job = await crew.resume(job.id);
+		assert.equal(job.status, "done");
+		assert.match(job.note ?? "", /could not reply on review thread 10 \(the branch no longer has \w+\)/);
+		assert.deepEqual(actions.replies, []);
 	});
 
 	test("a reply GitHub refuses (deleted comment, locked PR) does not block the job: it is named in the done note (#132)", async () => {

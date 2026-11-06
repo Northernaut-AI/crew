@@ -15,8 +15,10 @@ export function redact(text: string): string {
  * other issues, ping people, hide content in HTML comments or end our collapsed sections early. Capped at `max` characters.
  */
 export function safeMarkdown(text: string, max: number): string {
-	const out = redact(text.replace(/&(?:#0*64|#[xX]0*40|commat);/g, "@"))
-		.replace(/<!--[\s\S]*?(-->|$)/g, "")
+	let open = text.replace(/&(?:#0*64|#[xX]0*40|commat);/g, "@");
+	// Until none is left: removing `<!-- x -->` from `<!<!-- x -->-- y -->` makes a new comment.
+	for (let was = ""; was !== open; ) [was, open] = [open, open.replace(/<!--[\s\S]*?(-->|$)/g, "")];
+	const out = redact(open)
 		.replace(/<\/?details\b[^>]*>/gi, "")
 		.replace(/\b((?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+)([\w./-]*#\d+)/gi, "$1`$2`")
 		// Broken, not wrapped in backticks: model text can close a code span. A URL stays whole, because a link is no mention;

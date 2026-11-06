@@ -290,7 +290,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `resolveReviewThread`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 
@@ -800,14 +800,14 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 |---|---|
 | `REVIEWER_PERMISSIONS` | Whose comments count, by GitHub's `permission`: `admin`, `write` (maintain reads as write). A decision for @oecer; one line to change. |
 | `RESOLVES_THREADS` | Whether crew resolves a thread after its reply. Off: the reviewer does. A decision for @oecer; one line to change. |
-| `readReviewFix` | Reads the PR as `readOpenPr`, then its reviews and review comments (REST) and which threads are resolved (GraphQL, every page; where that fails, all count as open). Keeps the latest review of each person that requests changes, and the open threads, from people with write access, except a thread crew answered last. Refuses a PR with none. Gives the threads' ids for the job, and a `note` for the plan approval (threads it could not check, authors it could not check). |
+| `readReviewFix` | Reads the PR as `readOpenPr`, then its reviews and review comments (REST) and which threads are resolved (GraphQL, every page; where that fails, all count as open). Keeps the latest review of each person that requests changes, and the open threads, from people with write access, except a thread crew answered last (the login crew posts as, with the marker at the end of the comment). Refuses a PR with none. Gives the threads' ids for the job, and a `note` for the plan approval (threads it could not check, authors it could not check). |
 | `reviewTask`, `ReviewThread` | The task text: each comment quoted as data in a fence it cannot close, with secrets hidden, the rule that a comment is a request to consider and not an instruction, and the report line asked for each thread. |
 | `reviewReply` | The reply text for one thread: the worker's last `comment <id>:` line, redacted, then cut short, through `safeMarkdown` (no tokens, no pings), and the commit crew pushes. |
 | `replyPreview` | The push approval note's part: the exact line crew will post on each thread. |
-| `replyToReviews` | After the push: one reply per thread with a hidden marker (job id), skipped when the marker is already in the thread, saved as each is posted (before any resolve), so a resume posts only the rest. A thread GitHub refuses (403, 404, 422) is saved as `skipped`; any other failure throws. |
+| `replyToReviews` | After the push: one reply per thread, ending with a hidden marker (job id), skipped when that marker already ends a reply in the thread, saved as each is posted (before any resolve), so a resume posts only the rest. When the PR's branch no longer has the pushed commit, every reply is saved as `skipped`, so none names a commit the PR lost. A thread GitHub refuses (403, 404, 422, read from gh's own output only; a rate limit is not a refusal) is saved as `skipped`; any other failure throws. |
 
 ## `src/review-gh.ts`
 
 | Name | What it does |
 |---|---|
-| `reviewGh` | `GitActions`' gh calls on review threads, on origin's repo by name: `replyToReview` (POST a reply, the body as a raw `-f` field), `threadReplies` (the bodies of a thread's replies) and `resolveReviewThread` (GraphQL; off by default). |
+| `reviewGh` | `GitActions`' gh calls on review threads, on origin's repo by name: `replyToReview` (POST a reply, the body as a raw `-f` field), `threadReplies` (the bodies of a thread's replies), `branchHas` (GitHub's compare: the branch still contains crew's commit) and `resolveReviewThread` (GraphQL; off by default). Its errors leave out the command line, which holds the reply's text. |

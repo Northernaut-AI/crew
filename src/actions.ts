@@ -359,6 +359,7 @@ export class GitActions implements Actions {
 	readonly replyToReview = reviewGh.replyToReview;
 	readonly threadReplies = reviewGh.threadReplies;
 	readonly resolveReviewThread = reviewGh.resolveReviewThread;
+	readonly branchHas = reviewGh.branchHas;
 
 	async createPr(repo: string, branch: string, title: string, body: string, base?: string, draft = false): Promise<string> {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into ${base}`);
