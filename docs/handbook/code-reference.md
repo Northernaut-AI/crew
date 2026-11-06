@@ -198,7 +198,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `defaultPiDir`, `gatePackageInstalled` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), and whether its `settings.json` lists the northernaut-pi package. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
-| `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls and the blocked commands. |
+| `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
 | `textOf` | The text of a message's content. |
 | `GATE_BLOCK`, `MAX_BLOCKED` | How crew recognizes a gate refusal, and the most it keeps for each step run. |
@@ -222,6 +222,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `GateRules`, `GateInput` | Types: the rules of the permission gate, and one tool call. |
 | `gateDecision` | Runs the rules on one tool call. Returns the reason if the gate blocks it. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
+| `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused command a person may grant once (#101): only the gate's Jev asks (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The full command on one line, at most 2000 characters, at most 10 for each step. |
 
 ## src/sandbox.ts
 
@@ -355,6 +356,7 @@ The base branch (#131), for `src/actions.ts`.
 | `PrBaseMismatch` | `findPr` found an open PR into another branch than the job's base: the push waits for a person (#40). |
 | `Role`, `JobStatus`, `StepStatus` | Word lists. |
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
+| `CommandAsk` | A command the gate could not check, with its reason (#101). |
 | `Finding` | One issue that a step reported. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
 | `Scenario`, `CiState`, `Handoff` | CI data. |

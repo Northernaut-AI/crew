@@ -85,8 +85,17 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const models = faux({ fauxa: [bash("rm -rf src"), text("done")] });
 		const result = await new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
 		assert.deepEqual(result.blocked, ["rm -rf src"]);
+		assert.equal(result.asks, undefined, "a dangerous command is never grantable (#101)");
 		assert.equal(result.toolCalls, 1);
 		assert.ok(existsSync(join(cwd, "src")));
+	});
+
+	test("a command the gate could not check comes back in full, for a person to grant (#101)", async () => {
+		const command = `echo ${"x".repeat(200)} > out.txt`;
+		const models = faux({ fauxa: [bash(command), text("done")] });
+		const result = await new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+		assert.deepEqual(result.asks, [{ command, reason: "Unchecked command" }]);
+		assert.equal(result.blocked?.[0], command.slice(0, 120));
 	});
 
 	test("one database per job", async () => {

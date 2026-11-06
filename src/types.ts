@@ -43,6 +43,14 @@ export interface Step {
 	blocked?: string[];
 	/** Tier 2 paths the permission gate refused to let the step change (#99). */
 	tier2Blocked?: string[];
+	/** Commands the gate refused only for want of a Jev answer: full, one line (#101). A person may grant them once. */
+	asks?: CommandAsk[];
+}
+
+/** A command the gate could not check, and its reason's title ("Unchecked command (Jev unavailable)"). */
+export interface CommandAsk {
+	command: string;
+	reason: string;
 }
 
 /** A review thread a review fix answers: `id` is its first comment's, `thread` its GraphQL id when crew could read it. */
@@ -253,6 +261,8 @@ export interface StepResult {
 	toolCalls?: number;
 	blocked?: string[];
 	tier2Blocked?: string[];
+	/** Refused commands a person may grant (#101): at most MAX_ASKS, each full and at most MAX_ASK_CHARS. */
+	asks?: CommandAsk[];
 }
 
 /** The only thing the flow needs from an engine. Pi today; Pi Durable later. */

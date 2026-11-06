@@ -55,3 +55,19 @@ export function tier2Refused(reason: string): string[] {
 	const command = /^Command touches Tier 2 or unchecked path\(s\): (.*?) \(blocked: no UI to confirm\): /.exec(reason);
 	return command ? command[1].split(/, (?![^(]*\))/).filter((p) => p && !/\((outside the project|built from a variable[^)]*)\)$/.test(p)).map((p) => p.slice(0, 120)) : [];
 }
+
+/** A command the gate refused only because no one could check it (#101): no Jev answer, or Jev rated it possibly destructive. */
+const GRANTABLE = /^(Unchecked command(?: \(Jev unavailable\))?|Jev: possibly destructive \(\d+%\)) \(blocked: no UI to confirm\): /;
+export const MAX_ASKS = 10;
+export const MAX_ASK_CHARS = 2000;
+
+/**
+ * The refusal as a request a person may grant once (#101, ADR 0013), or undefined. Only the gate's Jev asks are grantable: an allowed
+ * command unlocks nothing else (outbound, crew state, dangerous and Tier 2 come first in the gate). The full command, on one line;
+ * a longer one than MAX_ASK_CHARS is not grantable, since a cut command is not what the step ran.
+ */
+export function grantableAsk(command: string, reason: string): { command: string; reason: string } | undefined {
+	const title = GRANTABLE.exec(reason)?.[1];
+	const line = command.replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+	return title && line && line.length <= MAX_ASK_CHARS ? { command: line, reason: title } : undefined;
+}
