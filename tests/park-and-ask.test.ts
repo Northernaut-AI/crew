@@ -11,6 +11,8 @@ import { localPlanStop } from "../src/flow-stops.ts";
 import { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, CommandAsk, Engine, Job, Step, StepRequest, StepResult } from "../src/types.ts";
+import { parkedConfirm, parkedLine, parkedWhy } from "../src/panel/ui/asks.js";
+import { esc } from "../src/panel/ui/render.js";
 
 const home = mkdtempSync(join(tmpdir(), "crew-park-"));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -244,5 +246,31 @@ describe("park and ask: the rules", () => {
 			for (const [k, v] of [["TYPESAFE_API_KEY", saved.key], ["PI_CODING_AGENT_DIR", saved.dir]] as const) if (v === undefined) delete process.env[k];
 			else process.env[k] = v;
 		}
+	});
+});
+
+describe("park and ask: the panel (#101)", () => {
+	const parked = { id: "j1", status: "needs_human", pendingCommands: [{ command: `echo "<img src=x onerror=alert(1)>"`, reason: "Unchecked command (Jev unavailable)", role: "worker", round: 2 }] };
+
+	test("the job page, the confirm sheets and the Board card name the exact commands, as plain text the page escapes", () => {
+		const why = parkedWhy(parked)!;
+		assert.ok(why.points.some((p) => p.includes(parked.pendingCommands[0].command)));
+		assert.match(why.todo[0], /exactly these commands for one more worker step/);
+		assert.match(esc(why.points[1]), /&lt;img src=x onerror=alert\(1\)&gt;/);
+		assert.deepEqual(parkedConfirm("approve", parked)?.list, [parked.pendingCommands[0].command]);
+		assert.equal(parkedConfirm("approve", parked)?.danger, true, "allowing is the red button");
+		assert.match(parkedConfirm("reject", parked)?.body ?? "", /not cancelled/);
+		assert.match(parkedLine(parked), /^Asks to run 1 command: echo/);
+		assert.equal(parkedWhy({ ...parked, status: "working" }), null);
+		assert.equal(parkedConfirm("approve", { status: "needs_human" }), null);
+	});
+
+	test("the page escapes what asks.js returns", async () => {
+		const { readFileSync } = await import("node:fs");
+		const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
+		assert.match(ui("screens.js"), /c\.list\.map\(\(x\) => `<li class="mono">\$\{esc\(x\)\}<\/li>`\)/);
+		assert.match(ui("screens.js"), /why\.points\.map\(\(t\) => `<li>\$\{esc\(t\)\}<\/li>`\)/);
+		assert.match(ui("board.js"), /\$\{esc\(parkedLine\(j\)\)\}/);
+		assert.match(ui("sw.js"), /"\/asks\.js"/);
 	});
 });

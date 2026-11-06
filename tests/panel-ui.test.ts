@@ -6,7 +6,7 @@ import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "asks.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {

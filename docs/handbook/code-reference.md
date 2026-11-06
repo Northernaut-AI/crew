@@ -39,7 +39,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, board.js, list.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -779,6 +779,17 @@ The Board's list runs (#96): **Run a list** (tick issues in your order), and a c
 | Name | Purpose |
 | --- | --- |
 | `listStrip` | The running and paused runs, and the newest one that ended. |
+
+## src/panel/ui/asks.js
+
+A parked job (#101): the commands it waits on, as plain text. The page escapes all of it.
+
+| Name | Purpose |
+| --- | --- |
+| `parkedOn` | The pending commands of a `needs_human` job, or null. |
+| `parkedWhy`, `parkedHint` | What happened and what to do, and the next-step line, in place of `explainStop` and `nextHint`. |
+| `parkedConfirm` | The Approve and Reject sheets: the exact commands, one per line. Allowing is the red button. |
+| `parkedLine` | One line for the Board card: how many commands wait, and the first one. |
 
 ## src/panel/ui/models.js
 

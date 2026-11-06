@@ -1,3 +1,4 @@
+import { parkedConfirm, parkedHint, parkedWhy } from "/asks.js";
 import { boardScreen } from "/board.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, STATUSES, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
@@ -10,8 +11,8 @@ const proposalOf = (j) => j.ci?.proposal ?? (j.status === "proposal" ? j.steps?.
 
 function confirm(action, job) {
 	const accept = action === "accept";
-	const c = confirmCopy(action, job, state.prBase);
-	sheet(`<h2 id="sheet-title">${esc(c.title)}</h2><p>${esc(c.body)}</p>
+	const c = parkedConfirm(action, job) ?? confirmCopy(action, job, state.prBase);
+	sheet(`<h2 id="sheet-title">${esc(c.title)}</h2><p>${esc(c.body)}</p>${c.list ? `<ul>${c.list.map((x) => `<li class="mono">${esc(x)}</li>`).join("")}</ul>` : ""}
 		${job.profile === "crew-plain" && (accept || action === "approve" || action === "resume") ? `<p class="bad-text">This job started with no permission gate. Its next steps run the same way.</p>` : ""}
 		${action === "reject" ? `<label for="reason">Reason (optional)</label><input id="reason" class="field" maxlength="200">` : ""}
 		${action === "resume" && canRaiseCap(job) ? `<label for="cost-cap">New cost cap in dollars (at most ${MAX_COST_CAP_USD})</label><input id="cost-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" value="${Math.min(MAX_COST_CAP_USD, Math.ceil(job.costTotal) + 5)}">` : ""}
@@ -187,13 +188,13 @@ function stepBlock(j, s, i) {
 async function jobDetail(id) {
 	const j = await api(`/api/jobs/${id}`);
 	const picker = j.status === "awaiting_push_approval" ? await prBasePicker(j) : "";
-	const hint = nextHint(j, state.prBase);
+	const hint = parkedHint(j) ?? nextHint(j, state.prBase);
 	const acts = actionsFor(j);
 	const isMain = (a) => a === "approve" || a === "accept" || a === "resume";
 	const tone = statusChip(j.status).tone;
 	const task = taskParts(j.task);
 	const taskKey = `task:${j.id}`;
-	const why = explainStop(j);
+	const why = parkedWhy(j) ?? explainStop(j);
 	const nextStep = `${hint.text ? `<p>${esc(hint.text)}</p>` : ""}
 		${picker}
 		${hint.command ? `<div class="cmd"><code>${esc(hint.command)}</code><button class="btn" data-copy="${esc(hint.command)}">Copy</button></div>` : ""}
