@@ -368,7 +368,7 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 	const hostname = r.host === "github.com" ? [] : ["--hostname", r.host];
 	const [issues, prs, info] = await Promise.all([
 		gh(["api", "graphql", ...hostname, "-f", `query=${ISSUES_QUERY}`, "-f", `owner=${r.owner}`, "-f", `name=${r.name}`]) as Promise<{ data: { viewer?: { login: string }; repository: { issues: { totalCount?: number; nodes: IssueNode[] } } } }>,
-		gh(["pr", "list", "-R", r.slug, "--state", "open", "--limit", "100", "--json", PR_FIELDS]) as Promise<PrView[]>,
+		gh(["pr", "list", "-R", r.slug, "--state", "open", "--limit", "100", "--json", `${PR_FIELDS},latestReviews`]) as Promise<(PrView & { latestReviews?: { state: string }[] })[]>,
 		gh(["repo", "view", r.slug, "--json", REPO_FIELDS]) as Promise<RepoInfo>,
 	]);
 	return {
@@ -381,7 +381,8 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 		})),
 		prs: prs.map((p) => ({
 			number: p.number, title: p.title, author: p.author?.login ?? "", url: p.url, draft: p.isDraft, fork: p.isCrossRepository, head: p.headRefName, base: p.baseRefName, sha: p.headRefOid,
-			review: p.reviewDecision ?? "", ci: ciState(p.statusCheckRollup ?? []), blockers: mergeBlockers(p, info),
+			// reviewDecision is set only where branch protection requires reviews (#132): a change request counts without it
+			review: p.reviewDecision || (p.latestReviews?.some((v) => v.state === "CHANGES_REQUESTED") ? "CHANGES_REQUESTED" : ""), ci: ciState(p.statusCheckRollup ?? []), blockers: mergeBlockers(p, info),
 		})),
 		methods: mergeMethods(info),
 		issuesNotShown: Math.max(0, (issues.data.repository.issues.totalCount ?? 0) - issues.data.repository.issues.nodes.length),

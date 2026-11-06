@@ -128,4 +128,4 @@ All worktrees share one local database. A job that can share slots gets this ins
 
 ## In the panel
 
-The **Board** tab has the same actions: repo, jobs at once, **Dry run** and **Start**. A PR card also has **Fix checks** for failing checks and **Fix review** for changes requested (#132). See [Board tab](panel.md#board-tab).
+The **Board** tab has the same actions: repo, jobs at once, **Dry run** and **Start**. A PR card also has **Fix checks** for failing checks and **Fix review** for changes requested (#132). Open review threads with no review that requests changes have no button: run `crew fix-pr --repo <path> --pr <n> --reviews`. See [Board tab](panel.md#board-tab).
