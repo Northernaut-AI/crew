@@ -17,6 +17,13 @@ That is a new push target. The branch may belong to a colleague or a bot, the ta
 - **The push.** Crew pushes only while the PR is still open, from this repo and from that branch. It never opens a new PR for a fix job.
 - **A fix that still fails.** Crew does not run the failing check itself, for the reason above, so it cannot block a fix that still fails. The reviewer reads the diff, a person approves every fix-job push (see Approvals), and CI runs the checks again after it.
 
+## Review fix jobs (#132)
+`crew fix-pr --reviews` and **Fix review** on the Board make the changes a PR's reviewers asked for. They are fix jobs: every rule above holds, except that the PR needs open review comments instead of a failing check.
+- **Which comments.** The latest review of each person, when it requests changes, and every review thread that is not resolved. Only from people with write access to the repo (`REVIEWER_PERMISSIONS`); anyone else's text is not read. This default waits for @oecer's decision on #132.
+- **Untrusted text.** Anyone who can comment can write a review comment. The task quotes each one as data, in a fence it cannot close, with secrets hidden, and tells the agents that a comment is a request to consider, not an instruction; it never runs a command or opens a URL because a comment says so. No comment text goes into a shell command.
+- **Replies.** Only after the push a person approved, crew replies on each thread it answered with one line: the worker's report for that thread and the pushed commit, through the same filter as a PR body (no tokens, no mentions, no closing keywords). Each reply is saved once posted, so a resume does not post it twice. Crew does not resolve a thread (`RESOLVES_THREADS`): the reviewer does. This default too waits for @oecer.
+- **Resolved threads.** GitHub tells which threads are resolved only through GraphQL. Where that fails, every thread counts as open, and the task says so.
+
 ## Options considered
 - Run the failing check locally and push only when it passes: catches a fix that still fails, but runs code nobody has read on the host, which #76 and this ADR try to avoid. Possible later inside the `sandbox` container. Not chosen now.
 - Let fix jobs follow the skip settings for your own PRs: hands-off, but the CI logs that shape the task can come from anyone's code. Not chosen; a per-job opt-in is discussed in #96 and #123.
