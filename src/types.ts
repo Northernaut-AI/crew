@@ -1,3 +1,5 @@
+import type { FileChange } from "./list-stops.ts";
+
 export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach";
 
 export type JobStatus =
@@ -92,6 +94,8 @@ export interface Job {
 	reviewNote?: string;
 	/** GitHub issue this job works on (crew board). The PR closes it. */
 	issue?: number;
+	/** The list run that started this job (#96, ADR 0012): its plan and push skip only with this, and its PR opens ready to merge. */
+	listRun?: string;
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
 	assignedByCrew?: boolean;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
@@ -284,6 +288,8 @@ export interface Actions {
 	commitAll?(repo: string, message: string, runHooks?: boolean, trackedOnly?: boolean): Promise<boolean>;
 	/** Paths changed between two commits (repo-relative, forward slashes). */
 	changedFiles(repo: string, from: string, to: string): Promise<string[]>;
+	/** Each file changed between two commits, with its status and the lines it lost: for a list run's stops (#96). */
+	diffChanges?(repo: string, from: string, to: string): Promise<FileChange[]>;
 	/** CI: `git diff -U0` between two commits, only for `paths` (empty `paths`: empty diff). */
 	diff?(repo: string, from: string, to: string, paths: string[]): Promise<string>;
 	/** Commit the remote branch points at, or undefined if it does not exist. `url`: the job's saved push URL instead of `origin`. */

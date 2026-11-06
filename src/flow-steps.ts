@@ -1,7 +1,7 @@
-import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Globs, tier2Hits } from "./ci-checks.ts";
+import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
-import { extensionArgs, type StepError } from "./engine.ts";
+import type { StepError } from "./engine.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { openFixPr, pinPushUrl } from "./flow-stops.ts";
@@ -160,43 +160,11 @@ export function ciProposal(job: Job, tier2: string[]): string {
 /**
  * A job saved before the two flags has `autoApprove`: it skipped both. A board job (`issue`) or a fix job (`pushTo`) never
  * skips, whatever it saved: other people write issues, and a fix pushes to someone else's branch (#90). This also covers
- * jobs saved while #88 and #89 let them skip.
+ * jobs saved while #88 and #89 let them skip. Only a list run's own job does (#96, ADR 0012): the run sets its skips, never the settings.
  */
-const maySkip = (job: Job) => job.issue === undefined && !job.pushTo;
+const maySkip = (job: Job) => (job.issue === undefined && !job.pushTo) || job.listRun !== undefined;
 export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
-
-/** Files that run code on install or test, or point the package manager somewhere else, at any depth. */
-const GUARDED_ANYWHERE = ["package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "product-pack.yml"];
-
-/** Always a person's call before an unattended push, whatever risk-map.yml says: CI config, crew's own rules, git and package manager config. */
-export const PUSH_GUARD_GLOBS = [
-	".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", "Jenkinsfile",
-	"risk-map.yml", ".crew.json", ".pi/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml",
-	...GUARDED_ANYWHERE.flatMap((name) => [name, `**/${name}`]),
-];
-
-/**
- * Why an approving review must still wait for a person when the push approval is skipped (#77), or undefined.
- * Crew skips only the approvals it can stand behind: no gate, a verdict crew rewrote, a cap passed, or a protected file changed each stop it.
- */
-export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; changed: string[] | undefined; globs: string[]; gateOff: boolean }): string | undefined {
-	if (opts.gateOff) return "push approval is skipped, but this run has no permission gate: a person decides";
-	if (job.pushUrlWas) return `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): a person decides`;
-	if (opts.rewritten) return "the reviewer asked for changes but listed no [must] item; crew counted it as APPROVE, so a person decides";
-	if (job.costTotal > job.costCap) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}: a person decides on the push`;
-	if (!opts.changed) return "crew could not tell which files changed: a person decides";
-	const hits = tier2Hits(opts.changed, [...PUSH_GUARD_GLOBS, ...opts.globs]);
-	if (hits.length) return `the change touches protected files (${hits.slice(0, 5).join(", ")}${hits.length > 5 ? ", ..." : ""}): a person decides`;
-	return undefined;
-}
-
-/** `pushNeedsPerson` for the reviewed commit: the changes since the worker started (since the merged base, #131), against the main checkout's risk-map.yml (the worker does not edit that one). */
-export async function unattendedPushStop(actions: Actions, job: Job, headSha: string, rewritten: boolean): Promise<string | undefined> {
-	const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
-	const changed = base ? await Promise.resolve().then(() => actions.changedFiles(job.repo, base, headSha)).catch(() => undefined) : undefined;
-	return pushNeedsPerson(job, { rewritten, changed, globs: tier2Globs(job.baseRepo ?? job.repo), gateOff: extensionArgs().length > 0 });
-}
 
 export function prBody(job: Job): string {
 	if (job.ci) return ciPrBody(job, job.ci);
@@ -209,6 +177,7 @@ export function prBody(job: Job): string {
 			? ["Plan and push approved automatically: no person looked at this before the PR."]
 			: skipsPlan(job) ? ["Plan approved automatically: no person read it before the work began."]
 			: skipsPush(job) ? ["Push approved automatically: a person read the plan, but no one looked at the review before the PR."] : []),
+		...(job.listRun ? [`List run \`${job.listRun}\`: crew merges this PR itself when the review approves, every check passes and no stop applies (ADR 0012).`] : []),
 		...(job.note ? [`Note: ${job.note}`] : []),
 		"",
 		"<details><summary>Plan</summary>",
@@ -321,8 +290,8 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void, job
 		return void (await replyToReviews(actions, job, save)); // a review fix answers its threads, only once pushed (#132)
 	}
 	if (!job.prUrl) {
-		// No person approved this push: a draft, so a merge queue or auto-merge cannot take it before someone looks.
-		job.prUrl = open ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed));
+		// No person approved this push: a draft, so a merge queue or auto-merge cannot take it before someone looks. A list run merges its own (#96).
+		job.prUrl = open ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed && !job.listRun));
 		save();
 	}
 	return undefined;

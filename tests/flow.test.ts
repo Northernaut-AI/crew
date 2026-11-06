@@ -1501,3 +1501,64 @@ test("the gate's allowed list reaches a local job only in a sandbox with no netw
 	assert.deepEqual(allowed({ sandboxCfg: { image: "node:24", network: "none" }, issue: 7 }), ["npm test"], "a container nothing can leave");
 	assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "bridge" }, issue: 7 }), undefined, "a copied .env could leave over the network");
 });
+
+describe("a list run's job (#96)", () => {
+	const list = { issue: 7, worktree: true, listRun: "l202611060000abcd", skipPlanApproval: true, skipPushApproval: true };
+	const reply = () => ({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }); // the engine takes replies off these lists
+	const withDiff = (m: ReturnType<typeof make>, files: { path: string; status: "added" | "deleted" | "modified"; removed: number }[]) => (m.actions.diffChanges = async () => files);
+
+	test("skips the plan and push approvals a board job never skips, and opens a PR ready to merge", async () => {
+		const m = make(reply());
+		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 3 }]);
+		const job = await m.crew.start("t", "/repo", list);
+		assert.equal(job.status, "done", job.note);
+		assert.equal(job.listRun, "l202611060000abcd");
+		assert.equal(m.actions.prDraft, false, "the run merges it itself: no draft");
+		assert.match(m.actions.prBody, /Plan and push approved automatically/);
+		assert.match(m.actions.prBody, /List run `l202611060000abcd`: crew merges this PR itself/);
+	});
+
+	test("the stop table stops the push: a .env file, with the file named", async () => {
+		const m = make(reply());
+		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 0 }, { path: ".env", status: "added", removed: 0 }]);
+		const job = await m.crew.start("t", "/repo", list);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.match(job.note ?? "", /list run stop: a \.env file changed or added, but not \.env\.example \(\.env\)/);
+		assert.equal(m.actions.pushes, 0);
+	});
+
+	test("a diff crew cannot list stops the push", async () => {
+		const m = make(reply());
+		const job = await m.crew.start("t", "/repo", list);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.match(job.note ?? "", /could not list the change/);
+	});
+
+	test("the stop table stops the plan: a path it names", async () => {
+		const m = make({ ...reply(), planner: ["| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Delete the old page | src/old.ts | x | 1 |"] });
+		const job = await m.crew.start("t", "/repo", list);
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.match(job.note ?? "", /list run stop: a file deleted.*\(src\/old\.ts\)/);
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner"]);
+	});
+
+	test("no permission gate: the plan waits for a person", async () => {
+		process.env.CREW_PI_NO_EXTENSIONS = "1";
+		try {
+			const job = await make(reply()).crew.start("t", "/repo", list);
+			assert.equal(job.status, "awaiting_plan_approval");
+			assert.match(job.note ?? "", /no permission gate/);
+		} finally {
+			delete process.env.CREW_PI_NO_EXTENSIONS;
+		}
+	});
+
+	test("a fix job of the run skips too, and the #77 checks still stop it", async () => {
+		const m = make(reply());
+		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 0 }]);
+		m.actions.changed = ["src/a.ts", "package.json"];
+		const job = await m.crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, listRun: "l202611060000abcd", skipPlanApproval: true, skipPushApproval: true });
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.match(job.note ?? "", /protected files \(package\.json\)/);
+	});
+});
