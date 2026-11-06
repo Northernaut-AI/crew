@@ -149,7 +149,7 @@ Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. 
 ## crew approve
 
 ```
-crew approve <job> [--base <branch>]
+crew approve <job> [--base <branch>] [--asks <hash>]
 ```
 
 | Job status | What approve does |
@@ -157,11 +157,12 @@ crew approve <job> [--base <branch>]
 | `awaiting_plan_approval` | Starts the worker and the reviewer. The command waits until they stop. |
 | `awaiting_push_approval` | Pushes and opens the PR. A CI job opens a draft PR. |
 | `needs_human` | Adds one round and reviews your fix again. It never pushes directly. After a base-branch conflict, a worker round resolves it, unless you merged it yourself (then the review). With a merge still unresolved in the tree, it commits nothing and the job waits. |
-| `needs_human`, parked | The note lists the commands the gate could not check. Approve adds one round and runs the same role again (worker or reviewer), with exactly these commands allowed for that one step. See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check). |
+| `needs_human`, parked | The note lists the commands the gate could not check. Approve adds one round and runs the same role again (worker or reviewer), with exactly these commands allowed for that one step. It first commits what you changed by hand. See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check). |
 | any other | Error: `nothing to approve`. |
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
+| `--asks <hash>` | none | A parked job only: the hash of the commands you saw (the panel sends it). Crew refuses when the job waits on other commands now, or on none: look again. Without it, approve grants what the job waits on. |
 | `--base <branch>` | `main`, or the branch saved on the job | The branch that the PR goes into. Only for `awaiting_push_approval`. A local job also syncs with it from then on: at the push, crew merges `origin/<branch>` into the job branch if it is not there yet, and the merged code is tested and reviewed again first. See [When the base branch moves](how-it-works.md#when-the-base-branch-moves). |
 
 Crew checks `--base` before it changes anything. The branch must exist on origin, and it must not be the job's own branch. Crew saves the choice on the job, so a resume keeps it.
@@ -176,7 +177,7 @@ crew reject <job> ["reason"]
 
 Sets the job to `cancelled`. The reason becomes the note. The default note is `rejected by human`.
 
-A parked job (the note lists the commands the gate could not check) is not cancelled. Crew denies those commands, and the reason goes in the note. The job stays at `needs_human` and no step runs. Later steps are told not to run the commands. Then `crew approve` goes on without them, and a second `crew reject` cancels the job. A list run's **Cancel** always cancels the job.
+A parked job (the note lists the commands the gate could not check) is not cancelled. Crew denies those commands. The reason goes in the note, and to later worker and reviewer prompts as data. The panel's **Reject** runs this same command, so on a parked job it denies too. The job stays at `needs_human` and no step runs. Later steps are told not to run the commands. Then `crew approve` goes on without them, and a second `crew reject` cancels the job. A list run's **Cancel** always cancels the job.
 
 - This works from any status, also from `done`.
 - If another crew process runs the job (a terminal, the panel or a board pass), crew asks it to stop that job's step first and waits up to 20 seconds, then cancels the job. Crew never signals that process: it checks for the request twice a second. The stopped step's cost is not counted (#54).

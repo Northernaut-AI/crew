@@ -17,8 +17,7 @@ export function localPlanStop(job: Job, plan: string): { status: Job["status"]; 
 	const list = tier2.slice(0, 5).join(", ");
 	if (tier2.length && job.tier2 === "proposal") return { status: "proposal", note: `plan touches Tier 2 (${list}): no code written (tier2: proposal). The plan is the proposal; a person makes this change` };
 	const note = [tier2.length ? `plan touches Tier 2 (${list}): a crew step cannot change Tier 2 files. Approve only if a person makes those changes, or reject` : undefined, job.reviewNote, listPlanStop(job, plan)].filter(Boolean).join("; ") || undefined;
-	const shown = [note, job.gateWarning].filter(Boolean).join("; ") || undefined; // the #69 warning is said, but stops nothing
-	if (!skipsPlan(job) || note) return { status: "awaiting_plan_approval", ...(shown ? { note: shown } : {}) };
+	if (!skipsPlan(job) || note) return { status: "awaiting_plan_approval", ...(note ? { note } : {}) };
 	if (extensionArgs().length) return { status: "awaiting_plan_approval", note: "plan approval is skipped, but this run has no permission gate: a person decides" }; // also on approve or resume (#77)
 	return undefined;
 }

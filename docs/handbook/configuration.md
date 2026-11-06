@@ -173,7 +173,7 @@ Crew does not read these. Pi reads them, for headless logins. For interactive us
 | --- | --- |
 | `ANTHROPIC_API_KEY` | planner, reproducer, worker, coach (defaults) |
 | `OPENAI_API_KEY` | reviewer (default) |
-| `TYPESAFE_API_KEY` | Jev, the classifier of the permission gate. The panel checks only that it is set. A local job with no Jev key (this, or a Typesafe or Jev login in Pi) and no allowed list warns at the start that every command the gate cannot check will park it (#69). |
+| `TYPESAFE_API_KEY` | Jev, the classifier of the permission gate. The panel checks only that it is set. A local job with no Jev key (this, or a Typesafe or Jev login in Pi) and no allowed list warns at its first step that every command the gate cannot check will park it (#69). Tests never read your key or your Pi folder. |
 
 ### Set by crew
 

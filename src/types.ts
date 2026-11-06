@@ -172,12 +172,14 @@ export interface Job {
 	 * Park and ask (#101, ADR 0013), never for a CI job. `pendingCommands`: what the job waits on at needs_human. `grants`: what
 	 * `crew approve` allowed, for the one step that runs again (that role and round); cleared when that step ends. Only crew's
 	 * approve writes them, from the panel or the CLI, into the job file the gate keeps steps out of. `deniedCommands`: what a
-	 * person refused; later steps are told not to run them, and they never park the job again.
+	 * person refused; later steps are told not to run them, and they never park the job again. `denyReasons`: what the person
+	 * said when they refused, for those later steps (as data).
 	 */
 	pendingCommands?: PendingCommand[];
 	grants?: { role: Role; round: number; commands: string[] };
 	deniedCommands?: string[];
-	/** At the start: the gate has no Jev key and no allowed list applies, so every command it cannot check parks the job (#69). Shown at the plan approval. */
+	denyReasons?: string[];
+	/** At the first step: every command the gate cannot check will park this job (no Jev key and no allowed list, or an engine with no Jev; #69). `crew status` and the job page show it. */
 	gateWarning?: string;
 }
 
@@ -291,6 +293,8 @@ export interface Engine {
 	readonly crewCommits?: boolean;
 	/** False when the engine cannot run steps in the sandbox (DurableEngine): crew fails a sandbox job before it starts a container. */
 	readonly sandbox?: boolean;
+	/** False when the engine's gate never asks Jev (DurableEngine): every command it cannot check is refused (#69 warning). */
+	readonly jev?: boolean;
 }
 
 /** Side effects outside the model: git and GitHub. Swappable in tests. */

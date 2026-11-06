@@ -40,6 +40,8 @@ export class DurableEngine implements Engine {
 	/** The gate blocks git add/commit here (no Jev), so crew commits each worker round. */
 	readonly crewCommits = true;
 	readonly sandbox = false;
+	/** Its gate has no Jev: what Pi's gate would ask Jev about is refused here. */
+	readonly jev = false;
 	private readonly home: string;
 	private readonly models?: Models;
 	private readonly piRepo: string;

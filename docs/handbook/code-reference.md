@@ -11,6 +11,7 @@ src/
   flow-steps.ts     helpers of the dispatcher
   flow-stops.ts     where a job stops, and its note
   flow-asks.ts      park and ask: refused commands a person grants or denies
+  flow-new-job.ts   a new job's file
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
   job-lock.ts       one process per job
@@ -76,7 +77,7 @@ scripts/setup.sh    hooks and tests
 | `refusedInStep` | Refuses the commands that act for a person (`run`, `approve`, `reject`, `resume`, `delete`, `publish`, `merge`, `pr-ready`, `board`, `fix-pr`, `improve`, `panel`, `issues --file`) when `CREW_ROLE` is set, so a step cannot run them. |
 | `ciConfig`, `crewFor` | Build the config and the `Crew` for a job. |
 | `panelArgs` | Parses `crew panel` flags. |
-| `approveArgs` | Parses `crew approve` flags. A missing `--base` value is an error. |
+| `approveArgs` | Parses `crew approve` flags. A missing `--base` or `--asks` value, or a bad hash, is an error. |
 | `resumeArgs` | Parses `crew resume` flags. A bad `--cost-cap` is an error. |
 | `boardIssueArg` | Reads `--issue <n>` for `crew board` (in `src/board-cli.ts`, exported here too). |
 | `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
@@ -91,7 +92,7 @@ Where a job stops, and the note it leaves.
 
 | Name | Purpose |
 | --- | --- |
-| `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. The plan stop also shows the job's `gateWarning` (#69); the warning alone stops nothing. |
+| `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
 | `withPushUrlNote` | The push approval note names a changed push URL, and the line a review fix will post on each thread after the push. |
 | `doneNote` | A done review fix names the threads GitHub refused its reply on. |
@@ -106,7 +107,7 @@ Class `Crew`: the dispatcher. Its constructor takes a store, an engine, actions,
 | Method | Purpose |
 | --- | --- |
 | `start` | Creates a job, sets up its branch or worktree, and advances it. |
-| `approve` | Human approval of a plan, a push or a fix. On a parked job it grants the refused commands once and runs that step again (#101). |
+| `approve` | Human approval of a plan, a push or a fix. On a parked job it grants the refused commands once and runs that step again (#101); `asks` refuses when they changed since the person looked. |
 | `reject` | Cancels a job. `crew reject` of a parked job denies its refused commands instead, and runs no step (#101). |
 | `fileIssues` | Files what the steps reported. Refused while the job runs. |
 | `resume` | Continues a job. Applies a human's higher cap. |
@@ -138,6 +139,7 @@ Helpers of the dispatcher.
 | `isRunning` | Another process may be saving a job with this status. |
 | `filesOnStop` | This job files its findings at this stop. |
 | `afterHuman` | Where a job goes on from `needs_human`: the reviewer if the code changed, else the worker. |
+| `commitHandEdits` | Commits what a person changed by hand while the job waited (not CI, not a sandbox). |
 | `fewFiles` | A short file list for a job note: the first 10 and a count. |
 | `runTestsTidy` | Runs the test command, then undoes only the files the run changed or created. |
 | `testOnce` | Runs the test command once for a commit (tidy), and notes test setup files the diff changed. |
@@ -156,14 +158,23 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 
 | Name | Purpose |
 | --- | --- |
-| `parkOn` | After a worker or reviewer step: the commands it asked for become the job's `pendingCommands`, and the note. Never for a CI job, a denied command, or a command this very step was granted. |
-| `parkNote` | The note of a parked job: the exact commands, and what approve and reject do. |
-| `workerStop` | Why a worker round stops: a base-branch merge stop first, then a park, then no commits. |
-| `grantAsked` | `crew approve` of a parked job: the pending commands become a grant for the same role's step in the next round. |
-| `rejectParked` | `crew reject` of a parked job, under its lock: the commands are denied for the rest of the job, and the job stays at `needs_human`. |
+| `parkOn` | After a worker or reviewer step: the commands it asked for become the job's `pendingCommands`, and the note (after a note the step already left). Never for a CI job, a denied command, or a command this very step was granted. |
+| `parkNote`, `fenced` | The note of a parked job: the exact commands, one per line in a fence that none of them can close, newline and tab shown as `\n` and `\t`, and what approve and reject do. |
+| `GRANT_RISK`, `OTHERS_RISK` | What a grant allows beyond the command, and the line for a board or fix job. The panel says the same words. |
+| `workerStop` | Why a worker round stops: a base-branch merge stop first, then a park, then no commits. A parked round that made commits keeps `headAfter`. |
+| `asksHash`, `asksArgs`, `checkAsks` | The short hash of the commands a parked job waits on; the panel's `asks` as `--asks <hash>`; and the check before `crew approve` changes anything. |
+| `fromHuman` | `crew approve` from `needs_human`: a parked job commits hand edits, then runs the refused role again with its grant; any other goes on as `afterHuman` says. Moved here from `src/flow.ts`. |
+| `isParked`, `rejectParked` | A job that waits on refused commands at `needs_human`; and `crew reject` of one, under its lock: the commands are denied, the reason kept for later prompts, and the job stays at `needs_human`. Not parked any more: reject cancels. |
+| `tidyAsks` | A job that leaves `needs_human` waits on nothing; a cancelled or done job keeps no grant. |
 | `grantedTo` | The grant of one step: its job's `grants`, for that role and round only. Never in CI. |
-| `endGrant` | When a step ends: the grant is cleared, and the step keeps what it was granted in `granted`. |
-| `warnUnchecked` | #69: at the start, when the gate has no Jev key and no allowed list applies, the job's note says every unchecked command will park it. |
+| `endGrant` | When a step finished: the grant is cleared, and the step it was for keeps it in `granted`. |
+| `warnUnchecked` | #69, at the first step: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev). |
+
+## src/flow-new-job.ts
+
+| Name | Purpose |
+| --- | --- |
+| `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout. Moved here from `src/flow.ts` for its file limit. |
 
 ## src/base-sync.ts
 

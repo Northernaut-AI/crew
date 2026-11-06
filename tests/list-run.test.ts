@@ -179,11 +179,11 @@ describe("list run: the start (#96)", () => {
 	});
 
 	test("a parked job pauses the run with its exact commands, and the run never grants them (#101)", async () => {
-		const pendingCommands = [{ command: "npm test -- --runInBand", reason: "Unchecked command (Jev unavailable)", role: "worker" as const, round: 1 }];
-		const h = harness({ issues: [issue(1), issue(2)], onJob: (_j, o) => (o.issue === 1 ? { status: "needs_human", pendingCommands, note: parkNote(pendingCommands) } : undefined) });
+		const pendingCommands = [{ command: "npm test -- --runInBand a.test.ts", reason: "Unchecked command (Jev unavailable)", role: "worker" as const, round: 1 }];
+		const h = harness({ issues: [issue(1), issue(2)], onJob: (j, o) => (o.issue === 1 ? { status: "needs_human", pendingCommands, note: parkNote(j, pendingCommands) } : undefined) });
 		const run = await h.run([1, 2]);
 		assert.equal(run.status, "paused");
-		assert.match(run.note ?? "", /#1: job \S+ is needs_human: the permission gate could not check 1 command .*`npm test -- --runInBand`/);
+		assert.match(run.note ?? "", /#1: job \S+ is needs_human: the permission gate could not check 1 command [^\n]*\n```\nnpm test -- --runInBand a\.test\.ts\n```/);
 		const again = await driveList(h.deps, run.id);
 		assert.equal(again.status, "paused", "a resume while the job waits pauses again");
 		const job = h.store.list().find((j) => j.issue === 1)!;

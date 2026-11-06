@@ -13,6 +13,8 @@ tier2:
   - "src/config.ts"
   - "src/settings.ts"
   - "src/flow-steps.ts"
+  - "src/flow-asks.ts"
+  - "src/flow-new-job.ts"
   - "src/base-sync.ts"
   - "src/sandbox.ts"
   - "src/engines/**"

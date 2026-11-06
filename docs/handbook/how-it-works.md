@@ -183,13 +183,17 @@ A crew step has no screen, so nobody can answer the permission gate during a run
 
 - Crew parks when the worker or reviewer step ends, before the next paid step. The job does not spend more rounds on work that cannot run.
 - Only these refusals park a job: `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`, and `Unchecked command` from the durable engine. A dangerous command, a Tier 2 path, an outbound command or crew's own state stays refused, also after approve. A Tier 2 file change stops the round as before (#99).
-- Crew keeps each command in full, on one line, up to 2000 characters, and at most 10 for each step. A longer command cannot be granted.
-- The grant is for one step. It ends when that step ends, success or not. The step keeps what it was granted in `granted`.
-- The gate also allows a granted command followed by plain words (letters, digits and `_ . , : = / + -`). A grant of `npm test` also allows `npm test --watch`. Exact matches only need a change to the gate.
+- Crew keeps each command as the gate compares it: in full, trimmed, up to 2000 characters, and at most 10 for each step. A multi-line command (a heredoc, a `git commit -m` with a newline) keeps its newlines, so its grant matches.
+- These commands cannot be granted: one longer than 2000 characters; one with a character you cannot see (a control character other than newline and tab, a bidi or zero-width character, a line or paragraph separator, a space other than a plain one); one word alone; and one whose last word is an option (`python3 -c`, `node --eval`). The gate also allows a granted command followed by more plain words (letters, digits and `_ . , : = / + -`), and after an option those words would be code.
+- Wherever crew shows a command (the note, `crew status`, the panel, the prompts), a newline shows as `\n` and a tab as `\t`, one command per line in a fence that the command cannot close.
+- So a grant of `npm test` also allows `npm test --watch`. It runs code in this repo that the worker may have changed, with your login and network. A board or fix job also works from other people's text or code: the screens say so. Exact-only grants need a change to the gate in northernaut-pi; until then, do not use grants unattended.
+- The grant is for one step. It ends when that step finishes; the step keeps it in `granted`. A step that fails or is stopped keeps the grant for its resume, which is the same step.
+- `crew approve --asks <hash>` (the panel sends it) approves only when the job still waits on the commands the page showed. Approve first commits what you changed by hand while the job waited, then runs the same role again.
 - A command that was refused again in its own grant step, or that you denied, does not park the job again. It stays refused.
 - CI jobs never park. They have their own allowed list and no person.
 - A list run pauses on a parked job like on any `needs_human`. The run never grants a command: you approve or reject the job.
-- No Jev key, and no allowed list for the job: at the start, the note says that every command the gate cannot check will park the job. The plan approval shows it again. It is a warning, not a stop.
+- `crew reject` of a parked job denies the commands, and your reason goes to later worker and reviewer prompts as data. A list run's Cancel still cancels the job.
+- At the first step, crew warns when every command the gate cannot check will park the job: with Pi, when Jev has no key and no allowed list applies to the job (a `network: none` sandbox gets its list then); with the durable engine, always, since its gate never asks Jev. The warning is kept in `gateWarning`: `crew status` and the job page show it at every stop. It is a warning, not a stop.
 
 ## How crew reads the verdict
 
@@ -325,9 +329,9 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `syncMerge` | The last time the base moved past `syncedSha`: `base`, `sha`, the worker `round` that tests or resolves the merge, `files` when it conflicted, and `held` when it stopped at `MAX_SYNC_MERGES`. |
 | `syncMerges` | How many times crew merged the base branch into this job. |
 | `pendingCommands` | A parked job: the commands it waits on, each with the gate's reason and the `role` and `round` that asked. See [Commands the gate could not check](#commands-the-gate-could-not-check). |
-| `grants` | What `crew approve` allowed: the `commands`, for the step of that `role` and `round` only. Cleared when a step ends. |
-| `deniedCommands` | The commands a person denied. Later steps are told not to run them. |
-| `gateWarning` | The #69 warning at the start: no Jev key and no allowed list. |
+| `grants` | What `crew approve` allowed: the `commands`, for the step of that `role` and `round` only. Cleared when a step finishes, and when the job is cancelled or done. |
+| `deniedCommands`, `denyReasons` | The commands a person denied, and what they said. Later steps are told not to run them. |
+| `gateWarning` | The #69 warning, set at the first step: every command the gate cannot check will park this job. |
 
 Each item in `steps`:
 
@@ -344,7 +348,7 @@ Each item in `steps`:
 | `headBefore`, `headAfter` | The branch head before and after the step. `headAfter` is for workers only. |
 | `toolCalls` | The number of tool calls. |
 | `blocked` | Shell commands that the permission gate refused. One line each, at most 120 characters, at most 20 for each step run. |
-| `asks` | The refused commands a person may grant, in full: `command` and `reason`. At most 10. |
+| `asks` | The refused commands a person may grant, as the gate compares them: `command` and `reason`. At most 10. |
 | `granted` | The one-time grant this step ran with. |
 
 ## Tier 2

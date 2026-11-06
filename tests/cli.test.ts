@@ -60,6 +60,13 @@ test("approveArgs: job id with an optional --base, in any order", () => {
 	assert.throws(() => approveArgs(["j1", "--base", "--other"]), /--base/);
 });
 
+test("approveArgs: --asks takes the 12-character hash of the commands the person saw (#101)", () => {
+	assert.deepEqual(approveArgs(["j1", "--asks", "0123456789ab"]), { id: "j1", asks: "0123456789ab" });
+	assert.deepEqual(approveArgs(["--asks", "0123456789ab", "j1", "--base", "dev"]), { id: "j1", base: "dev", asks: "0123456789ab" });
+	assert.throws(() => approveArgs(["j1", "--asks"]), /--asks needs/);
+	assert.throws(() => approveArgs(["j1", "--asks", "npm test"]), /asks must be the 12-character hash/);
+});
+
 test("runArgs: filing, approval and models each have an explicit choice", () => {
 	assert.equal(runArgs(["fix", "--file-issues"], "/cwd").noIssues, false, "beats a global off");
 	assert.equal(runArgs(["fix", "--auto-approve"], "/cwd").autoApprove, true);

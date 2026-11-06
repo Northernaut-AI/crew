@@ -53,17 +53,20 @@ export function filesOnStop(job: Job): boolean {
 	return job.steps.some((s) => s.role === "worker");
 }
 
+/** What a person changed by hand while the job waited, committed before crew goes on. Uncommitted edits would be reviewed but never pushed. A sandbox job's tree stays as it is: a person checks it, then commits (see nestedGitDirs). */
+export async function commitHandEdits(actions: Actions, job: Job): Promise<void> {
+	const before = await actions.head(job.repo);
+	if (job.ci || job.sandboxCfg || before.branch !== job.branch) return;
+	if (!actions.commitAll) throw new Error("these actions cannot commit");
+	await actions.commitAll(job.repo, "fix: changes made by hand (crew)", false, job.baseRepo === undefined); // your own checkout: no untracked notes or .env (#80)
+}
+
 /**
  * Where a job goes on from needs_human. New code: the reviewer reads it. No new code: a review would only read the same
  * code again, so the worker gets what is blocking it. A review with no verdict has nothing to hand over, so it runs again.
  */
 export async function afterHuman(actions: Actions, job: Job): Promise<"working" | "reviewing"> {
-	// Uncommitted edits would be reviewed but never pushed. A sandbox job's tree stays as it is: a person checks it, then commits (see nestedGitDirs).
-	const before = await actions.head(job.repo);
-	if (!job.ci && !job.sandboxCfg && before.branch === job.branch) {
-		if (!actions.commitAll) throw new Error("these actions cannot commit");
-		await actions.commitAll(job.repo, "fix: changes made by hand (crew)", false, job.baseRepo === undefined); // your own checkout: no untracked notes or .env (#80)
-	}
+	await commitHandEdits(actions, job);
 	const { sha } = await actions.head(job.repo);
 	const worker = job.steps.findLast((s) => s.role === "worker");
 	const rejected = job.reviewedSha === sha && job.verdict === "REQUEST CHANGES";
@@ -361,11 +364,12 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 /**
  * Runs a step that stops when its job is rejected, and records it. A step that fails still spent money: its cost so far
  * goes to the step and the job before the error goes on (#54), so the cap sees it and a resume adds only the rest.
- * A one-time grant (#101) ends with the step, success or not.
+ * A one-time grant (#101) ends when a step finishes; the step it was for keeps it in `granted`.
  */
 export async function runCounted(engine: Engine, dir: string, job: Job, step: Step, req: StepRequest, save: () => void): Promise<void> {
 	try {
 		recordStep(job, step, await runWatched(engine, dir, job.id, req));
+		endGrant(job, step); // only once the step finished: a failed or killed step resumes with its grant (#101)
 	} catch (e) {
 		const cost = (e as StepError).cost ?? 0;
 		if (cost > 0) {
@@ -374,7 +378,5 @@ export async function runCounted(engine: Engine, dir: string, job: Job, step: St
 			save();
 		}
 		throw e;
-	} finally {
-		if (endGrant(job, step)) save();
 	}
 }

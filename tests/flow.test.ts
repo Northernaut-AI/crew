@@ -830,7 +830,7 @@ describe("crew flow", () => {
 		const { crew, engine } = make({ planner: ["P"], worker: ["w"] });
 		let job = await crew.start("Fix the review comments on PR #9", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [], reviewNote: "crew could not read which review threads are resolved" });
 		assert.equal(job.status, "awaiting_plan_approval");
-		assert.equal(job.note?.split("; ")[0], "crew could not read which review threads are resolved"); // then the #69 warning when this machine has no Jev key
+		assert.equal(job.note, "crew could not read which review threads are resolved");
 		job = await crew.approve(job.id);
 		assert.match(engine.calls.find((c) => c.role === "worker")?.prompt ?? "", /The PR review this job answers/);
 	});
