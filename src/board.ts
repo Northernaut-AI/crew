@@ -179,18 +179,23 @@ export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip" 
 /** The issue a job holds: a board job has its number, a CI job its `owner/repo#N`. */
 const issueOf = (j: Job) => j.issue ?? Number(/#(\d+)$/.exec(j.ci?.issue ?? "")?.[1]);
 
+/** The job that holds issue `n` of this repo, if any: a cancelled one has given it back. */
+export const issueJob = (store: Store, repo: string, n: number) => store.list().find((j) => (j.baseRepo ?? j.repo) === repo && issueOf(j) === n && j.status !== "cancelled");
+
 /**
  * Assigns and starts a job for the issue, unless the repo already has one for it. Undefined when it has.
  * The promise comes back in an object, so the claim ends when the job is saved (start does that before its first await), not when planning ends.
  */
-async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: string, issue: BoardIssue, sharedDb: boolean, warnings: string[], jobOptions: BoardJobOptions): Promise<{ job: Promise<Job> } | undefined> {
+async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: string, issue: BoardIssue, sharedDb: boolean, warnings: string[], jobOptions: BoardJobOptions, listRun?: string): Promise<{ job: Promise<Job> } | undefined> {
 	return withClaim(dirname(store.dir), async () => {
-		if (store.list().some((j) => (j.baseRepo ?? j.repo) === repo && issueOf(j) === issue.number && j.status !== "cancelled")) return undefined;
+		if (issueJob(store, repo, issue.number)) return undefined;
 		const assignedByCrew = await github.assign(repo, issue.number).catch((e) => {
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;
 		});
-		return { job: crew.start(issueTask(issue, sharedDb), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, worktree: true, assignedByCrew }) };
+		// A list run's own job skips both approvals: the run's opt-in, never the settings (#96, ADR 0012).
+		const list = listRun ? { listRun, skipPlanApproval: true, skipPushApproval: true } : {};
+		return { job: crew.start(issueTask(issue, sharedDb), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, worktree: true, assignedByCrew, ...list }) };
 	});
 }
 
@@ -213,6 +218,19 @@ async function giveBack(github: GhBoard, store: Store, repo: string, issue: Boar
 
 /** `crew board --issue <n>`: one issue the human chose, so it ignores slots and order. Still refuses a closed issue, an open blocker and a second job. */
 export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions = {}): Promise<{ job: Job; warnings: string[] }> {
+	const { job, warnings } = await claimChecked(crew, store, github, repo, number, jobOptions);
+	return { job: await job, warnings };
+}
+
+/**
+ * A list run's next issue (#96): as `startIssue`, with the run's skips, under this repo's board pass lock only while it claims, so
+ * a run that lasts hours never holds the lock. Comes back once the job is saved; `job` ends when the job stops.
+ */
+export async function startListIssue(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions, listRun: string): Promise<{ job: Promise<Job>; warnings: string[] }> {
+	return withBoardLock(dirname(store.dir), repo, () => claimChecked(crew, store, github, repo, number, jobOptions, listRun));
+}
+
+async function claimChecked(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions, listRun?: string): Promise<{ job: Promise<Job>; warnings: string[] }> {
 	const issue = await github.issue(repo, number);
 	if (!issue) throw new Error(`#${number} is not open in this repo`);
 	const blockers = issue.blockers.filter((b) => b.open).map((b) => `#${b.number}`);
@@ -220,12 +238,10 @@ export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo
 	const warnings: string[] = [];
 	const setStatus = (i: BoardIssue, s: string) => github.setStatus(repo, i.url, s).catch((e) => warnings.push(`#${i.number}: board status not set to ${s} (${e.message})`));
 	const neighbours = store.list().some((j) => (j.baseRepo ?? j.repo) === repo && holdsSlot(j));
-	const claimed = await claimIssue(crew, store, github, repo, issue, !runsAlone(issue) || neighbours, warnings, jobOptions);
+	const claimed = await claimIssue(crew, store, github, repo, issue, !runsAlone(issue) || neighbours, warnings, jobOptions, listRun);
 	if (!claimed) throw new Error(`#${number} already has a job`);
 	await setStatus(issue, "In Progress");
-	const job = await claimed.job;
-	await giveBack(github, store, repo, issue, job, setStatus, warnings);
-	return { job, warnings };
+	return { job: claimed.job.then(async (job) => (await giveBack(github, store, repo, issue, job, setStatus, warnings), job)), warnings };
 }
 
 export interface BoardResult {
@@ -257,14 +273,19 @@ export function boardLockFile(home: string, repo: string): string {
 
 export async function runBoard(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun = false, jobOptions: BoardJobOptions = {}): Promise<BoardResult> {
 	if (dryRun) return boardPass(crew, store, actions, github, repo, max, true, jobOptions);
-	const lock = boardLockFile(dirname(store.dir), repo);
+	return withBoardLock(dirname(store.dir), repo, () => boardPass(crew, store, actions, github, repo, max, false, jobOptions));
+}
+
+/** Runs `work` holding this repo's board pass lock; refuses at once when another holds it. */
+async function withBoardLock<T>(home: string, repo: string, work: () => Promise<T>): Promise<T> {
+	const lock = boardLockFile(home, repo);
 	try {
 		closeSync(openSync(lock, "wx"));
 	} catch {
 		throw new Error(`another crew board pass is running in this repo (or crashed): if none is, delete ${lock}`);
 	}
 	try {
-		return await boardPass(crew, store, actions, github, repo, max, false, jobOptions);
+		return await work();
 	} finally {
 		rmSync(lock, { force: true });
 	}

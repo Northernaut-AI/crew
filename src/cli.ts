@@ -2,7 +2,7 @@
 import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions, SAFE_BRANCH } from "./actions.ts";
-import { GhBoard, runBoard, startIssue } from "./board.ts";
+import { boardMain } from "./board-cli.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
@@ -18,6 +18,8 @@ import { formatStats, jobStats } from "./stats.ts";
 import { withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
+
+export { boardIssueArg } from "./board-cli.ts";
 
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
@@ -47,6 +49,9 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
   crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews]   start a job that fixes the failing checks of an open PR (--reviews: its open review comments, then replies on each thread), on the PR's own branch (approve it to push)
   crew board [--repo <path>] --issue <n>   start a job for one issue you chose, in its own worktree, and assign it to you
+  crew board [--repo <path>] --issues <n,n,...>   a list run: the issues you chose, in your order, one at a time; it approves each plan
+                                      and push and merges each PR itself, unless a stop applies (needs the permission gate)
+  crew board --list <run> [--skip | --cancel]   resume a list run (--skip: go on without its current issue; --cancel: stop it)
   crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain] [--new-token]   web control panel for your phone (localhost only unless you pass --host)`;
 
 const NEXT: Partial<Record<Job["status"], string>> = {
@@ -286,32 +291,8 @@ async function main(argv: string[]) {
 			if (run.branch) console.log(`  next: review the commit on ${run.branch} in ${piRepo}, then from that folder: git push -u origin ${run.branch} && gh pr create --fill`);
 			return;
 		}
-		case "board": {
-			const repoIdx = rest.indexOf("--repo");
-			const maxIdx = rest.indexOf("--max");
-			const repo = resolve(repoIdx >= 0 ? rest[repoIdx + 1] : process.cwd());
-			const max = maxIdx >= 0 ? Number(rest[maxIdx + 1]) : 2;
-			if (!(Number.isInteger(max) && max >= 1 && max <= 4)) throw new Error("--max must be 1-4");
-			const dryRun = rest.includes("--dry-run");
-			const issueNumber = boardIssueArg(rest);
-			// Board jobs never skip an approval: other people write issues (ADR 0008).
-			const settings = readSettings(home);
-			const jobOptions = { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}) };
-			if (issueNumber !== undefined) {
-				const { job, warnings } = await startIssue(await getCrew(), store, new GhBoard(), repo, issueNumber, jobOptions);
-				console.log(summary(job));
-				warnings.forEach((w) => console.log(`  warning: ${w}`));
-				return;
-			}
-			const r = await runBoard(await getCrew(), store, new GitActions(), new GhBoard(), repo, max, dryRun, jobOptions);
-			console.log(`${repo}: ${r.ready} ready, ${r.active.length} active, ${r.waiting} waiting (blocked or PR open)${r.skipped ? `, ${r.skipped} Tier 2 left to people (tier2: skip)` : ""}; max ${max} at once`);
-			r.active.forEach((j) => console.log(`  active #${j.issue}: ${j.id} ${j.status}`));
-			if (dryRun) r.picks.forEach((i) => console.log(`  would start #${i.number} ${i.title}`));
-			if (!r.picks.length) console.log("  nothing to start now");
-			r.started.forEach((j) => console.log(summary(j)));
-			r.warnings.forEach((w) => console.log(`  warning: ${w}`));
-			return;
-		}
+		case "board":
+			return boardMain(rest, { store, home, getCrew, summary });
 		case "merge":
 		case "pr-ready": {
 			const { repo, pr, sha, method } = prArgs(rest);
@@ -366,16 +347,6 @@ export function prArgs(args: string[]): { repo: string; pr: number; sha?: string
 	const method = value("--method");
 	if (method !== undefined && !["squash", "merge", "rebase"].includes(method)) throw new Error("--method must be squash, merge or rebase");
 	return { repo: resolve(repo), pr, ...(sha ? { sha } : {}), ...(method ? { method: method as MergeMethod } : {}) };
-}
-
-/** `crew board --issue <n>`: the issue to start, if any. */
-export function boardIssueArg(args: string[]): number | undefined {
-	const at = args.indexOf("--issue");
-	if (at < 0) return undefined;
-	if (args.includes("--dry-run")) throw new Error("--issue starts one job, so --dry-run does not apply");
-	const n = Number(args[at + 1]);
-	if (!(Number.isInteger(n) && n > 0)) throw new Error("--issue must be an issue number");
-	return n;
 }
 
 /** Arguments that are not options or option values (options listed take one value). */
