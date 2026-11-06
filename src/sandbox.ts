@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { run } from "./actions.ts";
-import { SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig } from "./config.ts";
+import { SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig, TEST_TIMEOUT_MS } from "./config.ts";
 import type { Engine, Job, TestRunner } from "./types.ts";
 
 /**
@@ -15,15 +15,16 @@ import type { Engine, Job, TestRunner } from "./types.ts";
  * config that a later host `git` command runs; crew commits the agents' changes on the host instead.
  */
 export interface DockerCli {
-	run(args: string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+	/** `timeoutMs`: how long it may run (default: 30 s for `info`, 10 min otherwise); then `code` is -1. */
+	run(args: string[], timeoutMs?: number): Promise<{ code: number; stdout: string; stderr: string }>;
 }
 
 /** The real `docker`: an args array, no shell, hidden window on Windows. */
 export const dockerCli: DockerCli = {
-	run: (args) =>
+	run: (args, timeoutMs) =>
 		new Promise((resolve) => {
 			// `info` answers at once or the daemon is down; `run` may pull the image first.
-			const child = spawn("docker", args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: args[0] === "info" ? 30_000 : 10 * 60_000 });
+			const child = spawn("docker", args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: timeoutMs ?? (args[0] === "info" ? 30_000 : 10 * 60_000) });
 			let stdout = "";
 			let stderr = "";
 			child.stdout.on("data", (d) => (stdout = (stdout + d).slice(-4000)));
@@ -209,10 +210,13 @@ export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: Dock
  */
 export const testRunnerFor = (job: Job, host: TestRunner, docker: DockerCli = dockerCli): TestRunner =>
 	!job.sandboxCfg ? host : async (_repo, command) => {
-		job.sandbox = await ensureSandbox(job, job.sandboxCfg!, docker);
-		const r = await docker.run(["exec", "-e", "CI=1", "-w", "/work", job.sandbox, "sh", "-c", command]);
-		if (r.code < 0) throw new Error(`test command did not finish in sandbox container ${job.sandbox}: ${lastLine(r.stderr) || command}`);
-		const output = `${r.stdout}${r.stderr}`;
-		process.stderr.write(output);
-		return { exitCode: r.code, output };
+		const name = (job.sandbox = await ensureSandbox(job, job.sandboxCfg!, docker));
+		// One stream, in order (exec 2>&1); the same time limit as on the host.
+		const r = await docker.run(["exec", "-e", "CI=1", "-w", "/work", name, "sh", "-c", `exec 2>&1\n${command}`], TEST_TIMEOUT_MS);
+		if (r.code < 0 || r.code === 125) {
+			await removeSandbox(name, docker).catch(() => undefined); // a timed-out exec leaves its command running in the container
+			throw new Error(`test command did not finish in sandbox container ${name}: ${lastLine(r.stderr) || command}`);
+		}
+		process.stderr.write(r.stdout);
+		return { exitCode: r.code, output: r.stdout.slice(-4000) };
 	};

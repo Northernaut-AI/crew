@@ -80,6 +80,8 @@ export const DEFAULTS: CrewConfig = {
 
 /** The highest cost cap any job may have (.crew.json or a CI product-pack budget). */
 export const MAX_COST_CAP_USD = 50;
+/** How long crew's own test run may take, on the host or in a sandbox container. */
+export const TEST_TIMEOUT_MS = 30 * 60_000;
 
 /** Values passed to Pi on the command line: letters, digits and . _ - / : only. */
 export const SAFE_ARG = /^[A-Za-z0-9._\-/:]+$/;

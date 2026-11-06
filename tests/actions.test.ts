@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
-import { GitActions } from "../src/actions.ts";
+import { GitActions, gitIn } from "../src/actions.ts";
+import { pinConfig } from "../src/git-guard.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "crew-actions-"));
 
@@ -107,6 +108,7 @@ describe("git actions", () => {
 		assert.equal(await a.remoteSha(dir, "crew/j1", origin), sha);
 		const wt = join(tmp(), "wt");
 		execFileSync("git", ["worktree", "add", "-q", "-b", "crew/j2", wt], { cwd: dir });
+		await pinConfig(gitIn, wt); // crew pins a worktree when it makes it (#80)
 		writeFileSync(join(wt, "b.txt"), "b");
 		assert.equal(await a.commitAll(wt, "w"), true);
 		const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: wt, encoding: "utf8" }).trim();

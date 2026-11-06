@@ -231,9 +231,9 @@ Crew's own `git status`, `add`, `commit` and `checkout` in a job tree run the fi
 | Name | Purpose |
 | --- | --- |
 | `Git` | Runs git in a folder. |
-| `ownFilters` | The filter drivers in a repo's own config (local and worktree scope, include files too). Reading runs nothing. |
-| `pinFilters` | Pins the drivers of a checkout and of each repo inside it, when a job starts. |
-| `assertFilters` | Throws when the drivers changed since the pin, or a repo inside the checkout has no pin. A folder with no pin is pinned. |
+| `ownConfig` | A repo's own config (local and worktree scope, include files too), without `branch.*`. Reading runs nothing. |
+| `pinConfig` | Pins the config of a checkout and of each repo inside it, when a job starts. One file per folder in `<CREW_HOME>/git-pins/`. |
+| `assertConfig` | Throws when the checkout has no pin, when its config or a nested repo's changed since the pin, or when a repo inside it has no pin. |
 
 ## src/actions.ts
 
@@ -290,6 +290,7 @@ Crew's own `git status`, `add`, `commit` and `checkout` in a job tree run the fi
 | `ALLOWED_TOOLS` | The most each role can have. |
 | `DEFAULTS` | The default settings. |
 | `MAX_COST_CAP_USD` | The highest cap: 50. |
+| `TEST_TIMEOUT_MS` | 30 minutes: how long crew's own test run may take, on the host or in a sandbox container. |
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
 | `validateConfig` | Checks settings. |
 | `repoConfig` | Reads `.crew.json`, with no checks. |

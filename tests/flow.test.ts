@@ -686,7 +686,7 @@ describe("crew flow", () => {
 		assert.deepEqual(host, [], "nothing ran on the host");
 		const execs = docker.calls.filter((c) => c[0] === "exec");
 		assert.equal(execs.length, 2, "before the worker and before the review");
-		for (const e of execs) assert.deepEqual(e, ["exec", "-e", "CI=1", "-w", "/work", `crew-${job.id}`, "sh", "-c", "npm test"]);
+		for (const e of execs) assert.deepEqual(e, ["exec", "-e", "CI=1", "-w", "/work", `crew-${job.id}`, "sh", "-c", "exec 2>&1\nnpm test"]);
 		assert.equal(job.tested?.exitCode, 0);
 	});
 

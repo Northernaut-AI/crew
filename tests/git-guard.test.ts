@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, gitIn, run } from "../src/actions.ts";
-import { ownFilters, pinFilters } from "../src/git-guard.ts";
+import { assertConfig, ownConfig, pinConfig } from "../src/git-guard.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
@@ -25,28 +25,41 @@ function repo(root: string, name: string) {
 const marking = (mark: string) => `node -e "require('fs').writeFileSync(process.argv[1], '')" "${mark.replaceAll("\\", "/")}" && cat`;
 const touch = (file: string) => writeFileSync(file, "a\n"); // same size and content, new mtime: git must run the clean filter to compare
 
-describe("filter drivers in the job tree (#80)", { skip: process.platform === "win32" ? "the marking filter quotes for sh" : false }, () => {
+describe("the job tree's git config (#80)", { skip: process.platform === "win32" ? "the marking filter quotes for sh" : false }, () => {
 	test("a filter a step adds to the checkout's config stops crew's status, add and commit before it runs", async () => {
 		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
 		const dir = repo(root, "r");
-		await pinFilters(gitIn, dir);
+		await pinConfig(gitIn, dir);
 		const a = new GitActions();
 		writeFileSync(join(dir, "b.txt"), "b\n");
-		assert.deepEqual(await a.uncommitted(dir), ["?? b.txt"], "the pinned driver is trusted");
+		assert.deepEqual(await a.uncommitted(dir), ["?? b.txt"], "the pinned config is trusted");
 		const mark = join(root, "ran");
 		git(dir, "config", "filter.f.clean", marking(mark));
 		touch(join(dir, "a.txt"));
-		await assert.rejects(a.uncommitted(dir), /filter drivers in the git config of .* changed since the job started \(filter\.f\.clean\)/);
+		await assert.rejects(a.uncommitted(dir), /git config of .* changed since the job started \(filter\.f\.clean\)/);
 		await assert.rejects(a.commitAll(dir, "x"), /changed since the job started/);
 		await assert.rejects(a.statusEntries(dir), /changed since the job started/);
 		assert.equal(existsSync(mark), false, "the new driver never ran");
+	});
+
+	test("any other key a step adds counts too: a Git LFS extension is a command as well", async () => {
+		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const dir = repo(root, "r");
+		await pinConfig(gitIn, dir);
+		git(dir, "config", "lfs.extension.foo.clean", "/tmp/x.sh");
+		await assert.rejects(new GitActions().uncommitted(dir), /\(lfs\.extension\.foo\.clean\)/);
+		git(dir, "config", "--unset", "lfs.extension.foo.clean");
+		git(dir, "switch", "-qc", "crew/j1");
+		git(dir, "config", "branch.crew/j1.merge", "refs/heads/main");
+		git(dir, "config", "lfs.repositoryformatversion", "0");
+		assert.deepEqual(await new GitActions().uncommitted(dir), [], "branch.* and LFS's version mark are crew's and LFS's own");
 	});
 
 	test("a repo a step creates inside the checkout is refused; one that was there at the start is checked too", async () => {
 		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
 		const dir = repo(root, "r");
 		const old = repo(dir, "old");
-		await pinFilters(gitIn, dir);
+		await pinConfig(gitIn, dir);
 		const a = new GitActions();
 		assert.deepEqual(await a.uncommitted(dir), ["?? old/"], "a nested repo that was there at the start");
 		const mark = join(root, "ran");
@@ -54,31 +67,50 @@ describe("filter drivers in the job tree (#80)", { skip: process.platform === "w
 		touch(join(old, "a.txt"));
 		await assert.rejects(a.uncommitted(dir), /git config of .*old changed since the job started/);
 		git(old, "config", "filter.f.clean", "cat");
-		const made = repo(dir, "made");
+		mkdirSync(join(dir, "deep"));
+		const made = repo(join(dir, "deep"), "made");
 		git(made, "config", "filter.f.clean", marking(mark));
 		touch(join(made, "a.txt"));
 		await assert.rejects(a.commitAll(dir, "x"), /made is a git repository that was not there when the job started/);
 		assert.equal(existsSync(mark), false, "no nested driver ran");
 	});
 
-	test("crew's git status does not run git inside a gitlink, and a folder with no pin is pinned at its first check", async () => {
+	test("a gitlink set to ignore=none in .gitmodules: the check reads its config before any git enters it", async () => {
 		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
 		const dir = repo(root, "r");
 		const sub = repo(dir, "sub");
 		git(dir, "add", "sub");
 		git(dir, "commit", "-qm", "gitlink");
+		await pinConfig(gitIn, dir);
 		const mark = join(root, "ran");
 		git(sub, "config", "filter.f.clean", marking(mark));
+		writeFileSync(join(dir, ".gitmodules"), '[submodule "sub"]\n\tpath = sub\n\tignore = none\n');
 		touch(join(sub, "a.txt"));
-		assert.equal(await run("git", ["status", "--porcelain"], dir), "", "its dirty files are not looked at");
-		assert.equal(existsSync(mark), false, "so its filter driver did not run");
-		const a = new GitActions();
-		assert.deepEqual(await a.uncommitted(dir), [], "no pin yet: pinned now, as for a job from before this check");
-		git(sub, "config", "filter.f.smudge", "cat");
-		await assert.rejects(a.uncommitted(dir), /sub changed since the job started \(filter\.f\.smudge\)/);
+		await assert.rejects(new GitActions().uncommitted(dir), /sub changed since the job started/);
+		assert.equal(existsSync(mark), false, "the check itself ran no status");
+		assert.equal(await run("git", ["status", "--porcelain", "--ignore-submodules=dirty"], dir), "?? .gitmodules", "and the flag beats .gitmodules");
+		assert.equal(existsSync(mark), false);
 	});
 
-	test("ownFilters reads the repo's own config and its include files, not the global one", async () => {
+	test("no pin is a refusal, not a pin: a missing record must not let a step's config through", async () => {
+		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const dir = repo(root, "r");
+		await assert.rejects(new GitActions().uncommitted(dir), /crew has no record of the git config of .* from when the job started/);
+	});
+
+	test("jobs that start at once keep every pin; a folder that is gone loses its pin", async () => {
+		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const dirs = ["a", "b", "c", "d"].map((n) => repo(root, n));
+		await Promise.all(dirs.map((d) => pinConfig(gitIn, d)));
+		for (const d of dirs) await assertConfig(gitIn, d);
+		const pins = () => readdirSync(join(process.env.CREW_HOME!, "git-pins")).filter((f) => f.endsWith(".json")).length;
+		const before = pins();
+		execFileSync("rm", ["-rf", dirs[0]]);
+		await pinConfig(gitIn, dirs[1]);
+		assert.equal(pins(), before - 1);
+	});
+
+	test("ownConfig reads the repo's own config and its include files, not the global one", async () => {
 		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
 		const dir = repo(root, "r");
 		writeFileSync(join(dir, ".git", "more"), "[filter \"g\"]\n\tsmudge = cat\n");
@@ -88,7 +120,9 @@ describe("filter drivers in the job tree (#80)", { skip: process.platform === "w
 		const was = process.env.GIT_CONFIG_GLOBAL;
 		process.env.GIT_CONFIG_GLOBAL = global;
 		try {
-			assert.deepEqual(await ownFilters(gitIn, dir), ["filter.f.clean\ncat", "filter.g.smudge\ncat"]);
+			const config = await ownConfig(gitIn, dir);
+			assert.ok(config.includes("filter.f.clean\ncat") && config.includes("filter.g.smudge\ncat"));
+			assert.ok(!config.some((e) => e.startsWith("filter.lfs")), "your global config is yours");
 		} finally {
 			if (was === undefined) delete process.env.GIT_CONFIG_GLOBAL;
 			else process.env.GIT_CONFIG_GLOBAL = was;
@@ -98,11 +132,14 @@ describe("filter drivers in the job tree (#80)", { skip: process.platform === "w
 	test("approve on your own checkout commits tracked changes and what you staged, not untracked notes", async () => {
 		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
 		const dir = repo(root, "r");
-		writeFileSync(join(dir, "a.txt"), "changed\n");
+		await pinConfig(gitIn, dir);
+		const a = new GitActions();
 		writeFileSync(join(dir, "notes.md"), "mine\n");
+		assert.equal(await a.commitAll(dir, "by hand", false, true), false, "only an untracked file: nothing to commit, no error");
+		writeFileSync(join(dir, "a.txt"), "changed\n");
 		writeFileSync(join(dir, "staged.md"), "add me\n");
 		git(dir, "add", "staged.md");
-		assert.equal(await new GitActions().commitAll(dir, "by hand", false, true), true);
+		assert.equal(await a.commitAll(dir, "by hand", false, true), true);
 		assert.deepEqual(git(dir, "show", "--name-only", "--format=", "HEAD").split("\n").sort(), ["a.txt", "staged.md"]);
 		assert.equal(git(dir, "status", "--porcelain"), "?? notes.md");
 	});

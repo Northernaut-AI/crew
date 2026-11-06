@@ -4,11 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFile
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
-import { GitActions } from "../src/actions.ts";
+import { GitActions, gitIn } from "../src/actions.ts";
+import { pinConfig } from "../src/git-guard.ts";
 import { runTestsTidy, testOnce } from "../src/flow-steps.ts";
 import { reviewBase, reviewerPrompt } from "../src/prompts.ts";
 import type { Job } from "../src/types.ts";
 
+const savedHome = process.env.CREW_HOME;
+const restoreHome = () => (savedHome === undefined ? delete process.env.CREW_HOME : (process.env.CREW_HOME = savedHome));
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
 /** origin with `main` and a PR branch `feature/x`, and a clone of it. */
@@ -43,7 +46,7 @@ describe("PR fix jobs (#90)", () => {
 			assert.equal(existsSync(join(dir, ".env")), false, "your .env waits until a person has looked");
 			assert.equal(git(clone, "tag", "--list", "setup-ran"), "", "the setup command did not run");
 		} finally {
-			delete process.env.CREW_HOME;
+			restoreHome();
 		}
 	});
 
@@ -57,7 +60,7 @@ describe("PR fix jobs (#90)", () => {
 		try {
 			await assert.rejects(new GitActions().prepareWorktree(clone, "crew/j2", { from: "feature/x", sha: head }), /feature\/x moved after you looked/);
 		} finally {
-			delete process.env.CREW_HOME;
+			restoreHome();
 		}
 	});
 
@@ -74,6 +77,7 @@ describe("a host test run (#76, #81)", () => {
 
 	test("what the run writes is undone; ignored files and what was there before stay", async () => {
 		const { clone } = repos();
+		await pinConfig(gitIn, clone);
 		writeFileSync(join(clone, "a.txt"), "the worker's edit\n");
 		writeFileSync(join(clone, "notes.txt"), "mine");
 		const job = local(clone);
@@ -94,6 +98,7 @@ describe("a host test run (#76, #81)", () => {
 
 	test("a file older than the run that the run un-ignored, such as your .env, stays", async () => {
 		const { clone } = repos();
+		await pinConfig(gitIn, clone);
 		writeFileSync(join(clone, ".gitignore"), ".env\nnode_modules/\n# your own edit\n");
 		const old = new Date(Date.now() - 60_000);
 		utimesSync(join(clone, ".env"), old, old);
@@ -114,6 +119,7 @@ describe("a host test run (#76, #81)", () => {
 	test("a status.showUntrackedFiles=no config does not hide a file from the before list", async () => {
 		const { clone } = repos();
 		git(clone, "config", "status.showUntrackedFiles", "no");
+		await pinConfig(gitIn, clone);
 		mkdirSync(join(clone, "notes"));
 		writeFileSync(join(clone, "notes", "mine.txt"), "keep me");
 		await runTestsTidy(new GitActions(), clone, "npm test", async (repo) => {

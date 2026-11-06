@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
-import { GitActions } from "../actions.ts";
+import { GitActions, gitIn } from "../actions.ts";
+import { pinConfig } from "../git-guard.ts";
 import { splitArgs, validateCheck } from "./checks.ts";
 import { EDITABLE } from "./coach.ts";
 import type { Check, Edit, TrialEnv } from "./types.ts";
@@ -83,7 +84,10 @@ export class GitTrialEnv implements TrialEnv {
 
 	async worktree(repo: string, sha: string, branch: string, name: string): Promise<string> {
 		const path = join(this.root, name);
-		if (!existsSync(path)) await git(["worktree", "add", "-b", branch, path, sha], repo);
+		if (!existsSync(path)) {
+			await git(["worktree", "add", "-b", branch, path, sha], repo);
+			await pinConfig(gitIn, path); // crew commits the trial worker's changes there (#80)
+		}
 		return path;
 	}
 

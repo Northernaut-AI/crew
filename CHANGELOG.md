@@ -7,7 +7,7 @@
 - `crew panel --new-token` makes a new panel token before the panel starts, so old links and copies of the token stop working. `crew panel` refuses an unknown option, so a typo cannot keep the old token silently (#36).
 - The Fix checks sheet names the PR's author: the push adds commits to their branch (#90).
 ### Fixed
-- Crew's own `git status`, `add`, `commit` and `checkout` in a job tree no longer run filter drivers that a step wrote. Crew pins the drivers in the repo's own git config, and in each repo inside the tree, when a job starts, and stops the job when one changed or a new repo appeared inside the tree. Its git no longer walks into a nested repo to check its files (#80).
+- Crew's own `git status`, `add`, `commit` and `checkout` in a job tree no longer run commands a step wrote into its git config (filter drivers, Git LFS extensions, `core.hooksPath`). Crew pins the repo's own config, and each nested repo's, when a job starts, and stops the job when any of it changed, when a repo appeared inside the tree, or when the checkout has no pin, so a job started by an older crew stops at its next commit: start it again. Status no longer looks inside a nested repo, and `checkout` of a file runs no repo hook (#80).
 - Approving a `needs_human` job in your own checkout commits tracked changes and what you staged, never an untracked file such as notes or a `.env` (#80).
 - With `runTests`, a sandbox job runs the test command in its container (`docker exec`, `CI=1`). Before, it never ran the tests (#76).
 - On Windows, a server the tests left running is stopped after the shell exited: crew finds it through its parent process id, as `taskkill /t` cannot once the parent is gone (#76).

@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { GitActions, gitIn, run, SAFE_BRANCH, scrubbedEnv, withBodyFile } from "./actions.ts";
-import { pinFilters } from "./git-guard.ts";
+import { pinConfig } from "./git-guard.ts";
 import { type BoardIssue, GhBoard, issueTask } from "./board.ts";
 import { redact } from "./ci-pr-body.ts";
-import { MAX_COST_CAP_USD, parseModelArgs, type RoleModels } from "./config.ts";
+import { MAX_COST_CAP_USD, parseModelArgs, type RoleModels, TEST_TIMEOUT_MS } from "./config.ts";
 import { killOrphans, killTree } from "./engine.ts";
 import type { Crew } from "./flow.ts";
 import type { Handoff, Job, TestRunner } from "./types.ts";
@@ -163,7 +163,6 @@ export const CI_DROP_ENV = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "
 
 export { scrubbedEnv };
 
-const TEST_TIMEOUT_MS = 30 * 60_000;
 const TEST_OUTPUT_CHARS = 4000;
 
 /**
@@ -264,8 +263,8 @@ export class CiGitActions extends GitActions {
 	base = "";
 
 	async prepareBranch(repo: string, branch: string): Promise<void> {
-		await pinFilters(gitIn, repo); // #80
-		if (await run("git", ["status", "--porcelain"], repo)) throw new Error(`Working tree in ${repo} has uncommitted changes`);
+		if (await run("git", ["status", "--porcelain", "--ignore-submodules=dirty"], repo)) throw new Error(`Working tree in ${repo} has uncommitted changes`);
+		await pinConfig(gitIn, repo); // #80
 		this.base = await ciBase(repo);
 		await run("git", ["switch", "-c", branch], repo);
 	}

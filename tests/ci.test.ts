@@ -8,7 +8,9 @@ import {
 	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciPlan, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact, reproTestEdits,
 	planScenarios, resolveTestCommand, safeMarkdown, scenarioProblems, scrubbedEnv, shellTestRunner, splitPrSummary, TEST_FILE, tier2Globs, tier2Hits, yamlValue,
 } from "../src/ci.ts";
+import { gitIn } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
+import { pinConfig } from "../src/git-guard.ts";
 import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { workerPrompt } from "../src/prompts.ts";
@@ -647,6 +649,7 @@ describe("crew run --ci: entry point, gh, processes", () => {
 			}
 		};
 		hook(join(dir, ".git", "hooks"));
+		await pinConfig(gitIn, dir);
 		const actions = new CiGitActions();
 		assert.equal(await actions.commitAll(dir, "nothing"), false, "clean tree: no commit");
 		writeFileSync(join(dir, "a.txt"), "changed");
@@ -667,6 +670,7 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		git("-c", "core.hooksPath=.git/none", "commit", "-q", "-m", "hooks");
 		assert.throws(() => git("commit", "-q", "--allow-empty", "-m", "plain"), "core.hooksPath from the repo config would block it");
 		rmSync(marker, { force: true });
+		await pinConfig(gitIn, dir); // the person set it: a new job pins it
 		writeFileSync(join(dir, "c.txt"), "c");
 		assert.equal(await actions.commitAll(dir, "fix: make the reproduction test pass (crew round 1)"), true);
 		assert.equal(git("log", "-1", "--format=%s"), "fix: make the reproduction test pass (crew round 1)");
