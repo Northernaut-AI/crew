@@ -57,7 +57,7 @@ const MAX_TEST_FIXES = 2;
  * (a local job unless `noIssues`, once its plan passed; a CI job only after its push, with `ci.fileIssues`), or on request at any status but a running one (`fileIssues`).
  */
 export class Crew {
-	private readonly store: Store;
+	readonly store: Store; // public: `crew run --ci` checks crew's spending cap with it before it assigns the issue (#112)
 	private readonly engine: Engine;
 	private readonly actions: Actions;
 	private readonly configFor: (repo: string, base?: string) => CrewConfig;
@@ -173,6 +173,7 @@ export class Crew {
 		if (costCap !== undefined && lockHolder(this.store.dir, id)) return askCostCap(this.store, id, costCap); // the live run takes it at its next check: no second runner
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
+			if (takeCostCap(job, this.store.dir, true)) this.store.save(job); // a cap sent to a run that ended first (#113)
 			if (costCap !== undefined) setCostCap(job, costCap, this.store);
 			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && job.costTotal <= job.costCap))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
 			return this.advance(isRunning(job) ? { ...job, note: undefined } : job); // the old stop reason is not true while it runs (#74)
@@ -382,7 +383,7 @@ export class Crew {
 
 	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */
 	private stop(job: Job, status: Job["status"], note?: string): Job {
-		takeCostCap(job, this.store.dir); // a cap a person sent while it ran (#113), before the status changes
+		takeCostCap(job, this.store.dir, true); // a cap a person sent while it ran (#113), before the status changes; a refused one never fails a stop
 		const left = markProposed(job, status, dirname(this.store.dir)); // a proposal, or a reject of one: a board pass leaves its issue (#137)
 		job.status = status;
 		job.note = [note, left].filter(Boolean).join("; ") || undefined;

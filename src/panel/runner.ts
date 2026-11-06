@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SAFE_BRANCH } from "../actions.ts";
 import { ISSUE_REF } from "../ci.ts";
+import { capHandedOver } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
 import { FULL_SHA } from "../pr.ts";
 import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
@@ -306,12 +307,11 @@ export class PanelRunner {
 		const req = { ...raw, profile: this.profileFor(raw) };
 		const c = buildCommand(req);
 		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
-		const mayOverlap = req.action === "log" || (req.action === "board" && req.dryRun) || (req.action === "resume" && req.costCap !== undefined); // read only, or a new cap that crew hands to the live run (#113)
+		const mayOverlap = req.action === "log" || (req.action === "board" && req.dryRun) || (req.action === "resume" && req.costCap !== undefined && capHandedOver(c.jobId ? getJob(this.home, c.jobId) : undefined)); // read only, or a new cap crew only hands over (#113): never a resume that would run the job
 		const started = req.action === "list" ? listRecord(req) : req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : req.action === "board" ? { repo: resolve(req.repo as string) } : {};
 		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
 		if (!mayOverlap && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
-		// A `run` or `board` record has no job id, so busy() cannot see that it is driving this job.
-		if (!mayOverlap && c.jobId && getJob(this.home, c.jobId)?.liveRun) throw new Error(`busy: another action is running for ${c.jobId}`);
+		if (!mayOverlap && c.jobId && getJob(this.home, c.jobId)?.liveRun) throw new Error(`busy: another action is running for ${c.jobId}`); // a `run` or `board` record has no job id, so busy() cannot see that it drives this job
 		const id = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.padEnd(13, "0");
 		const rec: RunRecord = { id, action: req.action, profile: c.profile, argv: c.args, jobId: c.jobId, ...started, startedAt: new Date().toISOString() };
 		const fd = openSync(this.logFile(id), "a", 0o600);

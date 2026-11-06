@@ -140,6 +140,9 @@ export function takeSentCap(dir: string, id: string): unknown {
 	return (JSON.parse(raw) as { costCap?: unknown })?.costCap;
 }
 
+/** Removes a cap sent for a job that is deleted (#113): nothing will take it. */
+export const dropSentCap = (dir: string, id: string): void => rmSync(capFile(dir, id), { force: true });
+
 /** An AbortSignal that fires when someone asks to stop this job; `stop()` ends the watch. */
 export function watchCancel(dir: string, id: string): { signal: AbortSignal; stop: () => void } {
 	const controller = new AbortController();

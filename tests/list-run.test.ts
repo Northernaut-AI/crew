@@ -269,6 +269,22 @@ describe("list run: one PR at a time (#96)", () => {
 		assert.equal(h.merges[0][7], hex(101), "it merges the fix job's commit");
 	});
 
+	test("failing checks at crew's spending cap: the run pauses at once, before the fix counter goes up, and starts no fix job (#112)", async () => {
+		const h = harness({
+			issues: [issue(1)], pr: () => ({ checks: "failing" }),
+			onJob: (j) => {
+				// Another job spent the rest of the budget while the issue's job ran.
+				writeFileSync(join(h.home, "settings.json"), JSON.stringify({ spendCapUsd: 1, spendWindow: "total" }));
+				h.store.save({ id: "jspent", task: "", repo: "/elsewhere", branch: "b", round: 1, costTotal: 1, costCap: 5, createdAt: j.createdAt, updatedAt: "", status: "done", steps: [{ role: "worker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "2026-11-06T00:00:00Z", endedAt: "2026-11-06T00:01:00Z", cost: 1 }] });
+			},
+		});
+		const run = await h.run([1]);
+		assert.equal(run.status, "paused");
+		assert.match(run.note ?? "", /#1: no new fix job for the failing checks on PR #40: crew's spending cap for all jobs is reached[^]*Resume once the spend is under the cap/);
+		assert.equal(h.starts.length, 1, "no fix job");
+		assert.equal(run.issues[0].fixes, 0);
+	});
+
 	test("changes requested by a writer: a review fix job, then it waits until the reviewer approves; a non-writer's request counts for nothing", async () => {
 		const ask = { id: 7, state: "CHANGES_REQUESTED", user: "alice", body: "Rename x." };
 		const h = harness({

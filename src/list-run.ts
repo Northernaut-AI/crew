@@ -14,6 +14,7 @@
  */
 import { type BoardJobOptions, changedSince, type GhBoard, giveBack, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
 import type { Seen } from "./board.ts";
+import { storeCapReached } from "./budget.ts";
 import { tier2Sources } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
@@ -374,6 +375,8 @@ async function startFix(d: ListDeps, run: ListRun, entry: ListEntry, head: strin
 	const n = entry.pr!;
 	const what = kind === "checks" ? "failing checks" : "changes requested";
 	if (entry.fixes >= MAX_LIST_FIXES) return pause(run, `#${entry.number}: PR #${n} has ${what} after ${MAX_LIST_FIXES} fix jobs: a person decides`);
+	const capped = storeCapReached(d.store); // crew's spending cap (#112): before the fix counter goes up
+	if (capped) return pause(run, `#${entry.number}: no new fix job for the ${what} on PR #${n}: ${capped}. Resume once the spend is under the cap (raise it, or wait for the next window)`);
 	let fix: Awaited<ReturnType<typeof readFixablePr>>;
 	try {
 		fix = await (kind === "checks" ? readFixablePr : readReviewFix)(run.repo, n, d.exec, d.cwd, head);

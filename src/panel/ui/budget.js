@@ -41,9 +41,12 @@ export function spendUpdate(text, badInput, window) {
 	return { update: { spendCapUsd: usd, spendWindow: window } };
 }
 
-/** Same statuses as crew resume --cost-cap takes for a live or waiting job (src/budget.ts checkCostCap), less a push, which spends nothing. Never a CI job. */
-const CAP_STATUSES = ["planning", "reproducing", "working", "reviewing", "awaiting_plan_approval", "awaiting_push_approval", "needs_human"];
-export const canChangeCap = (job) => !job.ci && CAP_STATUSES.includes(job.status);
+/**
+ * Change cost cap only where crew hands the cap over and runs nothing: a job another crew process runs (`runner`), or a job that waits
+ * for a person. Never a CI job, nor during a push, which spends nothing. Same rule as capHandedOver in src/budget.ts.
+ */
+const WAITING = ["awaiting_plan_approval", "awaiting_push_approval", "needs_human"];
+export const canChangeCap = (job) => !job.ci && job.status !== "pushing" && (job.runner !== undefined || WAITING.includes(job.status));
 
 /** The Change cost cap sheet. An over-budget job has its own sheet: Resume with a higher cap. */
 export const capCopy = (job) => ({

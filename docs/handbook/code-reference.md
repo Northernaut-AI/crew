@@ -136,7 +136,7 @@ A fallback model per role (#117): when a step's model cannot serve it, the step 
 | --- | --- |
 | `FALLBACK_PATTERNS` | The one list of "this model cannot serve me" errors, in order: quota, credit or billing, rate limit, model not found, auth. Matched against Pi's `errorMessage` when Pi's `stopReason` is `error`. A test per pattern. |
 | `fallbackReason` | Which kind an error is, or undefined (then crew does not fall back): a gate block, a failed test, bad output, a cancel or a timeout never is. |
-| `runWithFallback` | Runs a step (`runCounted`), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not when the fallback would break the vendor rule against the models the job's other role used, nor over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both. |
+| `runWithFallback` | Checks the step's model against the vendor rule with the models the job's other role used (not CI), then runs the step (`runCounted`), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not when the fallback would break the vendor rule, nor over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with the error in `fallbackFailed`. |
 | `fallbackNotes` | One line per step that used its fallback, for `crew status`. |
 
 ## src/flow-steps.ts
@@ -253,6 +253,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `cancelRequested`, `clearCancel` | Whether someone asked to stop the job, and clearing that request. |
 | `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
 | `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
+| `dropSentCap` | Removes a sent cap; `crew delete` calls it. |
 | `sendCostCap`, `takeSentCap` | A person's new cost cap for a job another process runs (#113): `<jobs>/<id>.cap`, as the cancel request. The runner takes it once, at its next check. Writing the job file instead would be lost, because the runner saves its own copy after each step. |
 
 ## src/engine.ts
@@ -326,12 +327,14 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `SpendReport`, `spendReport` | The cap, its window, the window's start and the spend in it, for `crew stats` and the panel. |
 | `spendLine` | The `crew stats` line. |
 | `capReached` | The stop note when the spend is at the cap or above it, else undefined. |
-| `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, a board pass and a one-issue or list start call it first. |
+| `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, `crew run --ci` (before it assigns the issue), a board pass, a one-issue or list start, and `crew improve` call it first. |
+| `storeCapReached` | The cap's note for a store's home, or undefined. It reads the job files itself and skips one that cannot be read, with a count on stderr, so one bad file never stops every job. A list run checks it before a fix job. |
+| `capHandedOver` | Whether `crew resume --cost-cap` only hands the cap over (a crew process holds the job, or it waits for a person) and runs nothing. The panel runner lets only such a resume past its busy checks. Same rule as `canChangeCap` in the page. |
 | `budgetStop` | Why a job stops before its next model step: a cap a person sent is taken first (#113), then its own cap, then the spending cap. Undefined at pushing and for a waiting job. |
 | `checkCostCap` | Checks a person's new cap for one job (#113) before anything changes: not a CI job, not done, cancelled or failed for good; above 0 and at most $50; for an over-budget job, above what it spent. |
-| `askCostCap` | `crew resume --cost-cap` on a job another process runs: checks the cap, hands it to that process (`sendCostCap`) and starts no second runner. Returns the job as it will be, with a note. |
+| `askCostCap` | `crew resume --cost-cap` on a job another process runs: checks the cap, hands it to that process (`sendCostCap`) and starts no second runner. If that process let go meanwhile, it takes the cap itself under the job's lock. Returns the job as it will be, with a note. |
 | `setCostCap` | The new cap on a job this process holds, saved. A cap sent earlier is dropped first, so it cannot undo this one. |
-| `takeCostCap` | The running loop takes a sent cap at each check and when the job stops, checked again. A file that is not a number fails the job. |
+| `takeCostCap` | The running loop takes a sent cap at each check, checked again; a file that is not a number fails the job. A stop and a resume take it in drop mode: a cap that no longer fits is dropped with a warning, never thrown. |
 
 ## src/stats.ts
 

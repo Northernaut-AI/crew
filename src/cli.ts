@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
-import { spendLine, spendReport } from "./budget.ts";
+import { refuseNewJob, spendLine, spendReport } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
@@ -20,7 +20,7 @@ import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
 import { formatStats, jobStats } from "./stats.ts";
-import { withJobLock } from "./job-lock.ts";
+import { dropSentCap, withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -176,7 +176,9 @@ export async function deleteJob(store: Store, actions: Pick<GitActions, "removeW
 	return withJobLock(store.dir, id, async () => {
 		const found = store.list().find((j) => j.id === id);
 		if (found && DELETABLE.includes(found.status) && !holdsIssue(found) && found.baseRepo && found.repo !== found.baseRepo) await actions.removeWorktree(found.baseRepo, found.repo);
-		return store.remove(id);
+		const gone = store.remove(id);
+		dropSentCap(store.dir, id); // a cap sent for it (#113): nothing will take it now
+		return gone;
 	});
 }
 
@@ -290,6 +292,7 @@ async function main(argv: string[]) {
 			const baseIdx = rest.indexOf("--base");
 			const piRepo = piRepoDir(optionValue(rest, "--pi"));
 			const id = need(positional(rest, ["--pi", "--base"])[0]);
+			refuseNewJob(store); // crew's spending cap (#112); improve's own spend is not counted against it
 			console.log(`Improving from job ${id} (skills in ${piRepo}); ${SAMPLES} runs per arm, cost cap $${IMPROVE_CAP_USD} ...`);
 			const run = await new Improver(store, await createEngine({ ci: false }), new GitTrialEnv(), settingsConfigFor(home)).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
 			console.log(`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}${run.note ? `  (${run.note})` : ""}`);

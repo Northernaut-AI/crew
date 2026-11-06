@@ -110,11 +110,11 @@ A person can change a job's cap after the job started, also while it runs or wai
 crew resume <job> --cost-cap 12
 ```
 
-In the panel: open the job, tap **Change cost cap**, type the cap, and tap **Set cap**.
+In the panel: open the job, tap **Change cost cap**, type the cap, and tap **Set cap**. The button is there only when crew just hands the cap over: another crew process runs the job, or the job waits for you. A stuck job, an over-budget job or a failed job is resumed instead (Resume).
 
 | The job | What happens |
 | --- | --- |
-| Runs in another crew process (it holds the job's lock) | Crew checks the cap and leaves it in `<jobs>/<id>.cap`. It starts no second run. The running process takes it at its next loop check, with no restart, and saves it. It also takes it when the job stops to wait. |
+| Runs in another crew process (it holds the job's lock) | Crew checks the cap and leaves it in `<jobs>/<id>.cap`. It starts no second run. The running process takes it at its next loop check, with no restart, and saves it. It also takes it when the job stops. If that process let go just then, crew takes the cap itself, under the job's lock, and runs nothing. A later resume takes a cap that was left behind. A cap that no longer fits when a job stops (for example below the spend of an over-budget job) is dropped with a warning: a stop or a reject never fails because of it. `crew delete` removes it. |
 | Waits (`awaiting_plan_approval`, `awaiting_push_approval`, `needs_human`) | Crew saves the new cap. The job waits as before. |
 | `over_budget`, `failed` with `resumeFrom` | Crew saves the cap and continues the job, as before. |
 | `done`, `cancelled`, `failed` for good (no `resumeFrom`) | Refused: `its cost cap can no longer change`. |
@@ -124,7 +124,7 @@ The cap must be above 0 and at most $50. A lower cap is allowed. Below the money
 
 Why a separate file for a running job: the running process saves its own copy of the job after each step, so a change written straight into the job file would be lost.
 
-**Who can do this.** Only a person. A crew step has `CREW_ROLE` set, and crew refuses `crew resume` there; the permission gate blocks `crew resume` for a step too, and keeps steps out of `<CREW_HOME>/jobs/`. A job's cap never lifts [the spending cap for all jobs](#the-spending-cap-for-all-jobs).
+**Who can do this.** Only a person. A crew step has `CREW_ROLE` set, and crew refuses `crew resume` there; the permission gate blocks `crew resume` for a step too. The gate is meant to keep steps out of `<CREW_HOME>/jobs/`, but today it matches absolute path text only: a step can still reach `jobs/<id>.cap` through a relative path (see [Who can change it](#who-can-change-it)). A job's cap never lifts [the spending cap for all jobs](#the-spending-cap-for-all-jobs).
 
 ## Example
 
@@ -147,7 +147,7 @@ The next action depends on the verdict:
 
 - The job page shows the cost and a bar. The bar stops at 100%, also when the job is over the cap.
 - For an over-budget job, **Resume** asks for the new cap. The first value is the money spent, rounded up, plus $5, and at most $50. A job that the spending cap for all jobs stopped starts at its own cap.
-- A running or waiting local job has **Change cost cap** (#113). The first value is the current cap.
+- A local job that another crew process runs, or that waits for you, has **Change cost cap** (#113). The first value is the current cap.
 - If the job cannot continue, the page offers only **Reject**, and it says so.
 - New job has an optional **Cost cap** box. It is `--cost-cap` on `crew run`.
 - The API refuses a `costCap` on any action other than `run` and `resume`.
@@ -175,15 +175,15 @@ One limit on what all jobs together may spend (#112). It is on top of each job's
 
 ### What counts
 
-The spend is the cost of every step of every job in the job store (`<CREW_HOME>/jobs/`), in the window. A step counts in the window where it ended (`endedAt`). A step with no end (it failed, it was cut off, or it still runs) counts where it started (`startedAt`). A step whose date does not parse counts in every window, so no cost is lost. Windows are UTC, also when your clock is in another time zone. A deleted job no longer counts. `crew improve` runs are not counted.
+The spend is the cost of every step of every job in the job store (`<CREW_HOME>/jobs/`), in the window. A step counts in the window where it ended (`endedAt`). A step with no end (it failed, it was cut off, or it still runs) counts where it started (`startedAt`). A step whose date does not parse counts in every window, so no cost is lost. Windows are UTC, also when your clock is in another time zone. A deleted job no longer counts. A job file that cannot be read (half written, or broken) is skipped, and crew prints how many it skipped. `crew improve` runs are not counted, but `crew improve` does not start while the cap is reached.
 
 ### When the cap is reached
 
-The cap is reached when the spend is at the cap or above it.
+The cap is reached when the spend is at the cap or above it. Crew checks it before each step, not during one, so jobs that run at the same time can each go over it by up to one step.
 
 | What | Result |
 | --- | --- |
-| A new job: `crew run`, `crew run --ci`, `crew board` (Auto-pick), `crew board --issue` (Start job), a list run, `crew fix-pr` | Refused before crew makes a job file, a branch or a worktree, and before it assigns or moves an issue. The message starts with `no new job:`. A CI run fails with that reason. A list run pauses. |
+| A new job: `crew run`, `crew run --ci`, `crew board` (Auto-pick), `crew board --issue` (Start job), a list run and its fix jobs, `crew fix-pr`, `crew improve` | Refused before crew makes a job file, a branch or a worktree, and before it assigns or moves an issue (also `crew run --ci --issue`). The message starts with `no new job:`. A CI run fails with that reason. A list run pauses, before it counts a fix job. |
 | A running job | It finishes the step that runs. At its next loop check it stops as `over_budget`, with a note that names the cap, the window and the spend. |
 | A push | Never stopped: it costs no model money. |
 | A waiting job | It waits as before. It stops when it goes on and would start a step. |
@@ -210,7 +210,9 @@ A job can continue only when the spend is under the cap again:
 
 ### Who can change it
 
-Only `settings.json` holds it, never `.crew.json`: a worker can write `.crew.json`, and a cap that a worker can raise is not a cap. The permission gate keeps steps out of `settings.json`. Anyone with the panel token can change it through the panel, as for the other settings. A step that gets past the gate could do the same. See [Security](security.md).
+Only `settings.json` holds it, never `.crew.json`: a worker can write `.crew.json`, and a cap that a worker can raise is not a cap. Anyone with the panel token can change it through the panel, as for the other settings.
+
+> **Gap.** The permission gate is meant to keep steps out of `settings.json` and `<CREW_HOME>/jobs/`. Today the gate (northernaut-pi `extensions/lib/gate-rules.ts`, `touchesCrewState`) matches path text only and does not resolve relative paths, so a step can still reach `settings.json` and `jobs/` (also `jobs/<id>.cap`) through a relative path, such as `../../settings.json` from a board worktree in `<CREW_HOME>/worktrees/`. A gate change in northernaut-pi is required before this is a boundary, as for `lists/`. Until then, a step could raise or remove this cap, or its own job's cap. See [Security](security.md).
 
 ## In crew improve
 

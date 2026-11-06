@@ -159,8 +159,8 @@ The job page shows the task, what happened and what to do (for a failed or needs
 | `failed` | Reject, Resume |
 | `over_budget`, can continue | Reject, Resume (asks for a cap) |
 | `over_budget`, cannot continue | Reject |
-| Running, with a live panel run | Change cost cap |
-| Running, no live panel run, has steps ("Stuck?") | Reject, Resume, Change cost cap |
+| Running, a crew process holds the job | Change cost cap |
+| Running, no live panel run, has steps ("Stuck?") | Reject, Resume |
 | Running, no live panel run, no steps ("Stuck?") | Reject |
 | `proposal`, a board job | Accept proposal (the sheet says it posts the proposal on the issue under your name), Reject |
 | `done`, `cancelled`, `proposal` with no issue, `ready` | none |
@@ -207,7 +207,7 @@ This section lists the bugs and ideas that the steps reported outside their task
 
 **Resume** asks for a higher cap, at most $50, and the job continues where it stopped. CI jobs and older jobs cannot continue. A job that the spending cap for all jobs stopped says so: raise that cap in Settings, or wait for its next window, then Resume. See [Budget and cost cap](budget.md).
 
-**Change cost cap** is on a running or waiting local job, not a CI job and not during a push (#113). It asks for the new cap, at most $50, starting at the current one. A running job takes it at its next check, with no restart: the panel starts it even while a run drives the job, because crew only hands the cap to that run. Below what the job spent, it stops as over budget at that check. See [Change the cap of a job](budget.md#change-the-cap-of-a-job).
+**Change cost cap** is on a local job that another crew process runs, or that waits for you; not a CI job and not during a push (#113). It asks for the new cap, at most $50, starting at the current one. A running job takes it at its next check, with no restart: the panel starts it even while a run drives the job, because crew only hands the cap to that run. For any other job, the panel keeps its busy checks: that resume would run the job. Below what the job spent, it stops as over budget at that check. See [Change the cap of a job](budget.md#change-the-cap-of-a-job).
 
 ### Stuck jobs
 
