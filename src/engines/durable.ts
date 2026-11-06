@@ -79,7 +79,7 @@ export class DurableEngine implements Engine {
 						const args = call.arguments as { command?: unknown; path?: unknown; file_path?: unknown };
 						const command = typeof args.command === "string" ? args.command : undefined;
 						const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
-						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands }, rules);
+						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, input: call.arguments, crewHome: this.home }, rules);
 						if (!decision) return undefined;
 						if (command !== undefined && blocked.size < MAX_BLOCKED) blocked.add(command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120));
 						for (const p of tier2Refused(decision.reason)) if (tier2.size < MAX_BLOCKED) tier2.add(p);
@@ -164,7 +164,10 @@ export class DurableEngine implements Engine {
 async function loadGateRules(piRepo: string): Promise<GateRules> {
 	const file = join(piRepo, "extensions", "lib", "gate-rules.ts");
 	if (!existsSync(file)) throw new Error(`gate rules ${file} not found (set CREW_PI_REPO to your northernaut-pi checkout)`);
-	return (await import(pathToFileURL(file).href)) as GateRules;
+	const rules = (await import(pathToFileURL(file).href)) as Partial<GateRules>;
+	// Fails closed: without the crew-state rule a step could read the panel token or write its own job file, grants included (ADR 0013).
+	if (typeof rules.touchesCrewState !== "function") throw new Error(`gate rules ${file} have no touchesCrewState: update your northernaut-pi checkout (37cf2a1 or later) before you run the durable engine`);
+	return rules as GateRules;
 }
 
 /** Spend of the conversation so far, from its `pi.usage` document. */

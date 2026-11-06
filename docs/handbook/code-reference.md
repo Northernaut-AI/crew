@@ -232,14 +232,14 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 
 | Name | Purpose |
 | --- | --- |
-| `DurableEngine` | Experimental engine on Pi Durable, for local jobs. See `docs/adr/0003-durable-engine.md`. |
+| `DurableEngine` | Experimental engine on Pi Durable, for local jobs. See `docs/adr/0003-durable-engine.md`. It refuses to start a step when the northernaut-pi gate rules lack `touchesCrewState`. |
 
 ## src/engines/durable-gate.ts
 
 | Name | Purpose |
 | --- | --- |
 | `GateRules`, `GateInput` | Types: the rules of the permission gate, and one tool call. |
-| `gateDecision` | Runs the rules on one tool call. Returns the reason if the gate blocks it. |
+| `gateDecision` | Runs the rules on one tool call. Returns the reason if the gate blocks it. Crew's own state (`touchesCrewState`) comes first, for every tool, as in the Pi gate. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
 | `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused command a person may grant once (#101): only the gate's Jev asks (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The full command on one line, at most 2000 characters, at most 10 for each step. |
 

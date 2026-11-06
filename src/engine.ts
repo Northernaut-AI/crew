@@ -252,7 +252,7 @@ function textOf(content: unknown): string {
  * block into an error result before running anything, so its tool_execution_end has no durationMs, and the
  * text is the gate's reason ("... (blocked: no UI to confirm): ...", "crew <role> may not send work outside ...").
  */
-const GATE_BLOCK = /blocked|may not send work outside|not approved/i;
+const GATE_BLOCK = /blocked|may not send work outside|may not read or change crew's own state|not approved/i;
 const MAX_BLOCKED = 20;
 
 /**

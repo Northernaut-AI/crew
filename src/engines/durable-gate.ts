@@ -1,7 +1,8 @@
 /**
  * The northernaut-pi permission gate (extensions/permission-gate.ts) as a pure decision, for DurableEngine's
  * `beforeTool` hook. Same order, minus Jev: anything the gate would ask Jev about is blocked, since a crew step
- * has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts).
+ * has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts). First, for every tool, crew's own state
+ * (the panel token, settings, job files, where a one-time grant lives, ADR 0013), as permission-gate.ts does.
  */
 
 /** The parts of northernaut-pi `extensions/lib/gate-rules.ts` the gate uses. */
@@ -12,6 +13,8 @@ export interface GateRules {
 	tier2PathsInCommand(cwd: string, command: string): string[];
 	isTier2Path(cwd: string, raw: string): string | undefined;
 	isAllowedCommand(command: string, allowed: string[]): boolean;
+	/** northernaut-pi 37cf2a1 (#20) and later. DurableEngine refuses to start a step with rules that lack it. */
+	touchesCrewState(text: string, crewHome?: string): boolean;
 }
 
 export interface GateInput {
@@ -21,12 +24,17 @@ export interface GateInput {
 	cwd: string;
 	role: string;
 	allowedCommands?: string[];
+	/** The tool call's whole input, checked for crew's state, and `<CREW_HOME>`. */
+	input?: unknown;
+	crewHome?: string;
 }
 
 const ask = (title: string, detail: string) => ({ block: true as const, reason: `${title} (blocked: no UI to confirm): ${detail}` });
 
 export function gateDecision(input: GateInput, rules: GateRules): { block: true; reason: string } | undefined {
 	const { tool, cwd, role } = input;
+	// Any tool, not only bash: a read of the panel token is enough to approve or merge through the panel.
+	if (rules.touchesCrewState(JSON.stringify(input.input ?? {}), input.crewHome)) return { block: true, reason: `crew ${role} may not read or change crew's own state (the panel token, settings, job files): ${tool}` };
 	if (tool === "bash" || tool === "powershell") {
 		const command = input.command ?? "";
 		if (rules.isOutbound(command)) return { block: true, reason: `crew ${role} may not send work outside (the crew pushes after a human approves): ${command}` };

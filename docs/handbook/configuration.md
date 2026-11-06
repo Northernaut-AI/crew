@@ -157,7 +157,7 @@ Crew does not load `.env` files. Set the variables in your shell. See `.env.exam
 | `CREW_HOME` | `~/.crew` | The folder for jobs, worktrees, trials, improve runs and panel files. |
 | `CREW_PI` | `pi` (`pi.cmd` on Windows) | The command for each step. **It has the permission gate only if Pi loads the northernaut-pi package.** The panel keeps your value for the `crew` profile, and uses `pi` for `crew-plain`. `CREW_ENGINE=durable` does not read it. |
 | `CREW_PI_NO_EXTENSIONS` | not set | `1` adds `--no-extensions` to each step, so Pi loads no package and no gate. The panel sets it for `crew-plain`, and clears it for `crew`. A step on a repo with a `sandbox` is refused with it, because bash would run on the host. |
-| `CREW_PI_REPO` | `~/dev/northernaut-pi` | Your northernaut-pi checkout. The panel's System tab reads skills and branches from it, the durable engine reads the gate rules from it, and `crew improve` edits its skills unless you pass `--pi`. |
+| `CREW_PI_REPO` | `~/dev/northernaut-pi` | Your northernaut-pi checkout. The panel's System tab reads skills and branches from it, the durable engine reads the gate rules from it (it needs 37cf2a1 or later, with `touchesCrewState`), and `crew improve` edits its skills unless you pass `--pi`. |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi's folder. The panel reads `auth.json`, `mcp.json` and `sessions` from it, for names only. |
 | `CREW_ENGINE` | `pi` | The engine for steps. `durable` is the experimental `DurableEngine`, for local jobs only. Crew refuses `durable` with `--ci`, and any other value. |
 | `CREW_MODELS` | not set | CI only. JSON with all four CI roles. See [Operator settings](ci-mode.md#operator-settings). |
