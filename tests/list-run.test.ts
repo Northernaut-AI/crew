@@ -400,7 +400,7 @@ describe("list run: merge only when every condition holds (#96)", () => {
 		["a .env file in the PR", { files: [{ filename: "config/.env.local", status: "added", deletions: 0 }] }, {}, /\.env file changed or added, but not \.env\.example \(config\/\.env\.local\)/, "paused"],
 		["a deleted file", { files: [{ filename: "src/old.ts", status: "removed", deletions: 10 }] }, {}, /a file deleted.*\(src\/old\.ts\)/, "paused"],
 		["many lines removed", { files: [{ filename: "src/a.ts", status: "modified", deletions: MAX_REMOVED_LINES + 1 }] }, {}, /301 lines removed/, "paused"],
-		["a Tier 2 path", { files: [{ filename: ".pi/rules.md", status: "modified", deletions: 0 }] }, {}, /Tier 2 path in risk-map\.yml \(\.pi\/rules\.md\)/, "paused"],
+		["a Tier 2 path", { files: [{ filename: ".pi/rules.md", status: "modified", deletions: 0 }] }, {}, /a Tier 2 path from crew's always-Tier-2 list \(\.pi\/rules\.md\)/, "paused"],
 		["a CI workflow", { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json or a lockfile \(\.github\/workflows\/ci\.yml\)/, "paused"],
 		["a lockfile", { files: [{ filename: "web/package-lock.json", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json or a lockfile \(web\/package-lock\.json\)/, "paused"],
 		["git config", { files: [{ filename: ".gitmodules", status: "added", deletions: 0 }] }, {}, /nested git repository or \.gitmodules \(\.gitmodules\)/, "paused"],
@@ -440,7 +440,7 @@ describe("list run: Tier 2 globs from the settings stop a merge", () => {
 	test("a global glob stops the merge", async () => {
 		const { h, run } = await merge({ tier2Paths: ["web/**"] });
 		assert.equal(run.status, "paused");
-		assert.match(run.note ?? "", /Tier 2 path in risk-map\.yml \(web\/x\.ts\)/);
+		assert.match(run.note ?? "", /a Tier 2 path from settings \(web\/x\.ts\)/);
 		assert.equal(h.merges.length, 0);
 	});
 
@@ -587,7 +587,10 @@ describe("list run: the stop table (#96)", () => {
 		assert.match(listStopNote([f("web/.env.production")], [])!, /\.env file/);
 		assert.match(listStopNote([f("src/x.ts", { status: "deleted" })], [])!, /file deleted.*src\/x\.ts/);
 		assert.match(listStopNote([f("a", { removed: 200 }), f("b", { removed: 101 })], [])!, /301 lines removed/);
-		assert.match(listStopNote([f("src/flow.ts")], ["src/flow.ts"])!, /Tier 2 path/);
+		assert.match(listStopNote([f("src/flow.ts")], ["src/flow.ts"])!, /a Tier 2 path \(risk-map\.yml or settings\) \(src\/flow\.ts\)/, "a glob with no known source names both places (#148)");
+		const sourced = [{ glob: "web/**", source: "global" as const }, { glob: "src/**", source: "risk-map.yml" as const }, { glob: "lib/**", source: "folder" as const }];
+		assert.match(listStopNote([f("web/x.ts"), f("src/a.ts")], sourced)!, /a Tier 2 path from settings and risk-map\.yml \(web\/x\.ts, src\/a\.ts\)/, "each matching glob's source, once");
+		assert.match(listStopNote([f("lib/a.ts")], sourced)!, /a Tier 2 path from settings \(lib\/a\.ts\)/);
 		assert.match(listStopNote([f("package.json")], [])!, /package\.json or a lockfile/);
 		assert.match(listStopNote([f(".husky/pre-commit")], [])!, /git hooks or package manager config \(\.husky\/pre-commit\)/);
 		assert.deepEqual(PUSH_GUARD_GLOBS.filter((g) => !LIST_STOPS.some((r) => (r.id === "ci-deps" || r.id === "rules") && r.hits([f(g.replace("**/", "x/").replace("/**", "/a"))], []).length)), [], "the #77 list is the two rows together");

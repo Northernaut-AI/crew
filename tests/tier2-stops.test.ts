@@ -64,7 +64,7 @@ describe("a list run's plan and push read Tier 2 globs from the settings", () =>
 		const j = job(repo, { listRun: "l202611060000abcd" });
 		assert.equal(listPlanStop(j, PLAN, homeWith(undefined)), undefined);
 		assert.equal(listPlanStop(j, PLAN, homeWith({ repos: { [folder()]: { tier2Paths: ["web/**"] } } })), undefined, "another folder's glob");
-		for (const settings of [{ tier2Paths: ["web/**"] }, { repos: { [repo]: { tier2Paths: ["web/**"] } } }]) assert.match(listPlanStop(j, PLAN, homeWith(settings)) ?? "", /list run stop: a Tier 2 path in risk-map\.yml \(web\/x\.ts\)/);
+		for (const settings of [{ tier2Paths: ["web/**"] }, { repos: { [repo]: { tier2Paths: ["web/**"] } } }]) assert.match(listPlanStop(j, PLAN, homeWith(settings)) ?? "", /list run stop: a Tier 2 path from settings \(web\/x\.ts\)/);
 	});
 
 	test("listPushStop", async () => {
@@ -72,6 +72,6 @@ describe("a list run's plan and push read Tier 2 globs from the settings", () =>
 		const j = job(repo, { listRun: "l202611060000abcd" });
 		assert.equal(await listPushStop(actions, j, "a", "b", homeWith(undefined)), undefined);
 		assert.equal(await listPushStop(actions, j, "a", "b", homeWith({ repos: { [folder()]: { tier2Paths: ["web/**"] } } })), undefined, "another folder's glob");
-		for (const settings of [{ tier2Paths: ["web/**"] }, { repos: { [repo]: { tier2Paths: ["web/**"] } } }]) assert.match((await listPushStop(actions, j, "a", "b", homeWith(settings))) ?? "", /Tier 2 path in risk-map\.yml \(web\/x\.ts\)/);
+		for (const settings of [{ tier2Paths: ["web/**"] }, { repos: { [repo]: { tier2Paths: ["web/**"] } } }]) assert.match((await listPushStop(actions, j, "a", "b", homeWith(settings))) ?? "", /a Tier 2 path from settings \(web\/x\.ts\)/);
 	});
 });

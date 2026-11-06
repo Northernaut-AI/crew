@@ -491,7 +491,8 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
 | `FileChange` | One file of a change, with `binary` when git counts no lines for it. |
 | `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |
-| `listStopNote` | The note for a change: each row that stops and matches, with its files. |
+| `listStopNote` | The note for a change: each row that stops and matches, with its files. The tier2 row names where its matching globs come from (`ruleFor`, #148): `risk-map.yml`, settings, crew's always-Tier-2 list or crew's built-in list; a bare glob, whose source crew does not know, reads "risk-map.yml or settings". |
+| `Tier2Glob` | A Tier 2 glob with its source (`Tier2Source`), or a bare glob. |
 | `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. |
 | `listPushStop` | The table on the diff before an unattended push. A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |

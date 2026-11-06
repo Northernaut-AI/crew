@@ -13,7 +13,7 @@
  * starting new ones, and `withClaim` refuses a second job anyway. The board pass lock is taken only around each start.
  */
 import { type BoardIssue, type BoardJobOptions, type GhBoard, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
-import { tier2Globs } from "./ci-checks.ts";
+import { tier2Sources } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
@@ -335,7 +335,7 @@ async function checkPr(d: ListDeps, run: ListRun, entry: ListEntry, job: Job | u
 	if (behind > 0) return pause(run, `#${entry.number}: PR #${n} is ${behind} commit${behind === 1 ? "" : "s"} behind ${pr.base}: a person updates or merges it, then resumes`);
 	// GitHub's list is what merges; the local diff adds gitlinks and binary files. Removed lines come from the local diff alone.
 	const files = [...(await prFiles(origin, n, d.exec, d.cwd)).map((f) => ({ ...f, removed: 0 })), ...(await (d.diff ?? localDiff)(run.repo, pr.base, pr.head))];
-	const stop = listMergeJobStop(job, pr.head) ?? listStopNote(files, tier2Globs(run.repo, d.home));
+	const stop = listMergeJobStop(job, pr.head) ?? listStopNote(files, tier2Sources(run.repo, d.home));
 	if (stop) return pause(run, `#${entry.number}: crew does not merge PR #${n}: ${stop}`);
 	if (pr.mergeStateStatus === "BLOCKED") return waited(d, run, entry, pr.reviewDecision === "REVIEW_REQUIRED" ? "branch protection requires a person's approval: crew cannot merge, waiting for that person" : "branch protection blocks the merge: waiting");
 	if (!["CLEAN", "HAS_HOOKS"].includes(pr.mergeStateStatus)) return waited(d, run, entry, `GitHub says ${pr.mergeStateStatus}`);

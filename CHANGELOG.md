@@ -12,6 +12,7 @@
 - `crew panel --new-token` makes a new panel token before the panel starts, so old links and copies of the token stop working. `crew panel` refuses an unknown option, so a typo cannot keep the old token silently (#36).
 - The Fix checks sheet names the PR's author: the push adds commits to their branch (#90).
 ### Fixed
+- A list run's stop note names where the Tier 2 glob that stopped it comes from: `a Tier 2 path from settings (web/x.ts)`, `from risk-map.yml`, `from crew's always-Tier-2 list` or `from crew's built-in list`. Before, it always said risk-map.yml, also for a glob set in `settings.json` (#148).
 - `crew approve` reads `--base=dev` (with `=`) and refuses an unknown option such as `--bsae`. Before, both were dropped with no message, and the PR went to the default branch (#151).
 - Model text in a PR body or a review reply can no longer hide content in a nested HTML comment (`<!<!-- x -->-- y -->`): `safeMarkdown` removes comments until none is left (#132).
 - `crew improve`'s judge reviews only a job's own change when crew merged the job's base in: it diffs from the merged base with a three-dot diff (#131).

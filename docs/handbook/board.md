@@ -156,7 +156,7 @@ Before it starts a fix job or merges, crew checks that the PR's head is the comm
 | --- | --- |
 | A `.env*` file changed or added (not `.env.example`) | Stop |
 | A file deleted, a binary file changed or deleted, or more than 300 lines removed in total (`MAX_REMOVED_LINES`) | Stop (threshold to be decided) |
-| A Tier 2 path in `risk-map.yml` | Stop (to be decided per path) |
+| A Tier 2 path: from `risk-map.yml`, the settings (ADR 0013) or crew's own lists. The note names the source. | Stop (to be decided per path) |
 | CI config (`.github/` and others), any `package.json`, a lockfile | Stop (to be decided) |
 | Crew's or the gate's rules (`risk-map.yml`, `.crew.json`, `.pi/`, `product-pack.yml`), git hooks, package manager config (`.npmrc`, `.yarn/` and others) | Stop, always (not for a decision) |
 | A nested git repository (a gitlink) or `.gitmodules` | Stop |
