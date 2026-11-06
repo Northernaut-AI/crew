@@ -151,7 +151,7 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 | `syncs` | Only local jobs sync: never a PR fix job or a CI job. |
 | `MAX_SYNC_MERGES` | After this many merges in one job, a person decides on each more. |
 | `unfinishedMerge` | Before `crew approve` commits your work: a merge with unresolved conflicts keeps the job waiting. |
-| `abortSyncMerge` | `crew reject` aborts crew's own merge in the tree. |
+| `abortSyncMerge` | `crew reject` aborts the merge crew started for a resolve round; a merge you started stays, and the note says so. |
 | `startSync` | At the start: saves the commit the branch starts from as `syncedSha`. |
 | `syncBase` | A sync point: fetches the base; merges it when it moved, or stops the job at `needs_human` on a conflict. |
 | `beforeWorker` | Top of a worker round: starts the merge for the round that resolves a conflict, else a sync point after the first round. |
@@ -289,7 +289,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 

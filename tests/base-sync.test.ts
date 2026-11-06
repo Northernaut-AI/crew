@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { CREW_COMMITTER, GitActions, gitIn } from "../src/actions.ts";
-import { syncs } from "../src/base-sync.ts";
+import { abortSyncMerge, afterSyncStop, beforeWorker, syncs } from "../src/base-sync.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { gitTooOld } from "../src/git-base.ts";
 import { Crew } from "../src/flow.ts";
@@ -130,7 +130,7 @@ describe("base sync git actions (#131)", () => {
 		assert.equal(existsSync(proof), false, "the hook ran");
 	});
 
-	test("a merge runs the tree's filters with no token in their environment", async () => {
+	test("a merge runs the tree's pinned filters with the normal environment: a Git LFS smudge may need its credentials", async () => {
 		const { dir, git, onMain } = setup();
 		const seen = join(tmp(), "seen");
 		await jobBranch(dir, git, () => {
@@ -144,8 +144,7 @@ describe("base sync git actions (#131)", () => {
 		const a = new GitActions();
 		await a.fetchBase(dir);
 		await withToken(() => a.merge(dir, moved, "Merge origin/main into crew/j1 (crew)"));
-		assert.match(readFileSync(seen, "utf8"), /^\[\]$/m, "the filter ran, with no token");
-		assert.doesNotMatch(readFileSync(seen, "utf8"), /secret/);
+		assert.match(readFileSync(seen, "utf8"), /^\[secret-123\]$/m, "the filter ran, with the environment it needs");
 	});
 
 	test("a merge left for the worker: a stale one of another commit is never taken for it; abortMerge undoes only crew's own", async () => {
@@ -164,6 +163,66 @@ describe("base sync git actions (#131)", () => {
 		assert.deepEqual(await a.unmergedFiles(dir), []);
 		assert.equal(git("status", "--porcelain"), "", "the tree is as before the merge");
 		assert.equal(await a.abortMerge(dir, s1), false, "nothing left to abort");
+	});
+
+	/** A job stopped on a conflict with origin's main (`moved`), approved: its next worker round resolves it. */
+	const resolveJob = (dir: string, start: string, moved: string, files = ["a.txt"]): Job =>
+		({ id: "j1", repo: dir, branch: "crew/j1", round: 2, status: "working", syncedSha: start, syncMerge: { base: "main", sha: moved, files, round: 2 }, steps: [{ role: "worker", round: 1, status: "done", headBefore: start }] }) as Partial<Job> as Job;
+
+	test("a resume before the resolve round's worker step was saved finds crew's merge waiting, and goes on", async () => {
+		const { dir, git, onMain } = setup();
+		const start = git("rev-parse", "main");
+		await jobBranch(dir, git);
+		const moved = onMain("a.txt", "one\ntwo\nthree (main)\n", "change a on main");
+		const a = new GitActions();
+		await a.fetchBase(dir);
+		const job = resolveJob(dir, start, moved);
+		assert.equal(await beforeWorker(a, job, () => {}), false);
+		assert.equal(await a.mergeInProgress(dir), moved);
+		// The process died here (or the sandbox would not start): no worker step was saved. A resume runs beforeWorker again.
+		assert.equal(await beforeWorker(a, job, () => {}), false);
+		assert.deepEqual([job.status, job.note, job.syncMerges], ["working", undefined, 1], "no stop, and one merge counted");
+		assert.equal(await a.mergeInProgress(dir), moved);
+	});
+
+	test("a reject aborts the merge crew started; a merge a person started, maybe resolved, is left, and the note says so", async () => {
+		const { dir, git, onMain } = setup();
+		const start = git("rev-parse", "main");
+		await jobBranch(dir, git);
+		const moved = onMain("a.txt", "one\ntwo\nthree (main)\n", "change a on main");
+		const a = new GitActions();
+		await a.fetchBase(dir);
+		const crews = resolveJob(dir, start, moved);
+		await beforeWorker(a, crews, () => {});
+		await abortSyncMerge(a, crews, () => {});
+		assert.equal(await a.mergeInProgress(dir), undefined, "crew's merge is gone");
+		assert.equal(git("status", "--porcelain"), "");
+		const theirs = { ...resolveJob(dir, start, moved), note: "rejected by human" };
+		assert.throws(() => git("merge", "-q", "origin/main"), "the person's merge conflicts");
+		writeFileSync(join(dir, "a.txt"), "one\ntwo\nTHREE (resolved by hand)\n");
+		await abortSyncMerge(a, theirs, () => {});
+		assert.equal(await a.mergeInProgress(dir), moved, "their merge stays");
+		assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "one\ntwo\nTHREE (resolved by hand)\n");
+		assert.match(theirs.note ?? "", /^rejected by human; the checkout .* is still in the middle of a merge, which crew left as it is/);
+	});
+
+	test("a hand merge with conflict markers in a file crew did not see conflict is refused too", async () => {
+		const { dir, git, onMain } = setup();
+		const start = git("rev-parse", "main");
+		await jobBranch(dir, git, () => {
+			writeFileSync(join(dir, "c.txt"), "c (job)\n");
+			git("add", "c.txt");
+			git("commit", "-qm", "c on the job");
+		});
+		onMain("c.txt", "c (main)\n", "c on main");
+		const moved = onMain("a.txt", "one\ntwo\nthree (main)\n", "change a on main");
+		git("fetch", "-q", "origin");
+		assert.throws(() => git("merge", "-q", "origin/main"));
+		writeFileSync(join(dir, "a.txt"), "one\ntwo\nTHREE (both)\n"); // a.txt resolved, c.txt committed with its markers
+		git("commit", "-qam", "merge main");
+		const job = { ...resolveJob(dir, start, moved), status: "needs_human" } as Job;
+		delete job.syncMerge!.round;
+		await assert.rejects(afterSyncStop(new GitActions(), job, "reviewing"), /the merge you made still has conflict markers in c\.txt:/);
 	});
 
 	test("git 2.38 or later", () => {

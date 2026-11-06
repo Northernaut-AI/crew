@@ -28,12 +28,12 @@ export const SAFE_BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
 
 /** Author and committer of the commits crew makes for CI agents (the same identity fix-runner sets). */
 export const CREW_COMMITTER = { name: "Northernaut fix team", email: "fix-team@users.noreply.github.com" };
-/** `-c` options and environment for a commit crew makes: crew's identity, no signing, no repo hooks unless asked. `scrub`: no tokens either. */
-function crewCommit(runHooks = false, scrub = runHooks): { cfg: string[]; env: NodeJS.ProcessEnv } {
+/** `-c` options and environment for a commit crew makes: crew's identity, no signing, no repo hooks unless asked. */
+function crewCommit(runHooks = false): { cfg: string[]; env: NodeJS.ProcessEnv } {
 	const { name, email } = CREW_COMMITTER;
 	const cfg = [...(runHooks ? [] : ["-c", `core.hooksPath=${noHooks()}`]), "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
 	// Identity variables beat user.name/user.email, so they are set too. A hook is repo code a step could have edited, so it gets no tokens.
-	return { cfg, env: { ...(scrub ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email } };
+	return { cfg, env: { ...(runHooks ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email } };
 }
 
 /** The commit's tree routes a path through Git LFS (`filter=lfs` in a .gitattributes). Reads the tree, runs no filter. */
@@ -109,7 +109,7 @@ export class GitActions implements Actions {
 		// Behind: brought up to date. Ahead: kept. Diverged: only you know if its own commits belong there (#131).
 		if (!(await this.isAncestor(repo, origin, local))) {
 			if (!(await this.isAncestor(repo, local, origin))) throw new Error(`your local ${from} has diverged from origin/${from}: crew cannot tell if its own commits are meant to be there. Bring ${from} in line with origin/${from} (push, rebase or reset it), then start the job`);
-			await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--ff-only", "-q", origin], repo, false, scrubbedEnv()); // post-merge is repo code an earlier job's step could have written
+			await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--ff-only", "-q", origin], repo); // post-merge is repo code an earlier job's step could have written; filters keep their env (LFS needs it)
 		}
 		await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
 		await run("git", ["switch", "-c", branch], repo);
@@ -252,7 +252,7 @@ export class GitActions implements Actions {
 		if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`refusing to merge ${sha}`);
 		await assertConfig(gitIn, repo);
 		if (noCommit && (await mergeHead(repo)) === sha) return; // a resume: the merge already waits in the tree
-		const { cfg, env } = crewCommit(false, true); // filters run on a merge: no tokens for them
+		const { cfg, env } = crewCommit(); // the normal env: a Git LFS smudge may need its credentials; the filters are the pinned config
 		await run("git", [...cfg, "merge", "--no-ff", "--no-edit", "-q", ...(noCommit ? ["--no-commit"] : []), "-m", message, sha], repo, false, env).catch(async (e: RunError) => {
 			if (!noCommit || e.exitCode !== 1 || (await mergeHead(repo)) !== sha) throw e; // only this merge's conflicts are left for the worker
 		});
@@ -262,8 +262,13 @@ export class GitActions implements Actions {
 	async abortMerge(repo: string, sha: string): Promise<boolean> {
 		if ((await mergeHead(repo)) !== sha) return false;
 		await assertConfig(gitIn, repo);
-		await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--abort"], repo, false, scrubbedEnv());
+		await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--abort"], repo);
 		return true;
+	}
+
+	/** The commit a merge in the tree waits to conclude, if any. */
+	async mergeInProgress(repo: string): Promise<string | undefined> {
+		return mergeHead(repo);
 	}
 
 	/** Paths with unmerged entries in the index (`git ls-files -u`): a merge with conflicts not yet resolved. Reads the index only. */

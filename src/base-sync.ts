@@ -42,10 +42,19 @@ async function dirtyStop(actions: Actions, job: Job, save: () => void): Promise<
 	return loose.length > 0 && hold(job, `uncommitted changes in the tree, so crew cannot merge the base branch in: ${fewFiles(loose)}: commit or remove them, then approve`, save);
 }
 
-/** Conflict markers that a merge into `head` added to `files` (the diff from `from`). */
-async function markersLeft(actions: Actions, job: Job, from: string | undefined, head: string, files: string[]): Promise<boolean> {
-	const diff = actions.diff && from ? await actions.diff(job.repo, from, head, files) : "";
-	return /^\+(<<<<<<<|>>>>>>>)( |$)/m.test(diff);
+/** Files to which `from..head` added conflict markers: every file it changed, not only the ones crew saw conflict. */
+async function markersLeft(actions: Actions, job: Job, from: string | undefined, head: string): Promise<string[]> {
+	if (!actions.diff || !from) return [];
+	const changed = await actions.changedFiles(job.repo, from, head);
+	const diff = changed.length ? await actions.diff(job.repo, from, head, changed) : "";
+	let file = "";
+	const hits = new Set<string>();
+	for (const line of diff.split("\n")) {
+		const header = /^diff --git a\/.* b\/(.*)$/.exec(line);
+		if (header) file = header[1];
+		else if (/^\+(<<<<<<<|>>>>>>>)( |$)/.test(line)) hits.add(file);
+	}
+	return [...hits];
 }
 
 /** At the start, after the branch or worktree setup fetched origin/<base>: the commit the branch starts from. */
@@ -102,9 +111,12 @@ export async function beforeWorker(actions: Actions, job: Job, save: () => void)
 	const m = job.syncMerge;
 	if (m?.round === job.round && !m.held) {
 		if (!m.files) return false;
+		// Resumed before the worker step was saved: the merge already waits in the tree, with its conflicts.
+		if (m.started && (await actions.mergeInProgress?.(job.repo)) === m.sha) return false;
 		// The worker may not be able to run git (the gate, a sandbox's read-only .git): crew merges, the worker edits, crew commits.
 		if (await dirtyStop(actions, job, save)) return true;
 		await actions.merge(job.repo, m.sha, mergeMessage(job, m.base), true);
+		m.started = true;
 		job.syncMerges = (job.syncMerges ?? 0) + 1;
 		save();
 		return false;
@@ -124,9 +136,11 @@ export async function workerRoundStop(actions: Actions, job: Job, step: Step, he
 	const m = job.syncMerge;
 	if (m?.round !== job.round || m.held) return advanced ? undefined : noCommitsNote(job, step);
 	if (await actions.isAncestor(job.repo, m.sha, head)) job.syncedSha = m.sha;
+	delete m.started; // the round is over: a merge in the tree from now on is not crew's to abort
 	if (!m.files) return undefined;
 	if (!advanced || job.syncedSha !== m.sha) return `the worker round did not finish the merge of origin/${m.base} (${m.sha.slice(0, 7)}): merge it into ${job.branch} yourself, resolve, commit, then approve`;
-	if (await markersLeft(actions, job, step.headBefore, head, m.files)) return `the merge commit still has conflict markers in ${fewFiles(m.files)}: fix them by hand, commit, then approve`;
+	const markers = await markersLeft(actions, job, step.headBefore, head);
+	if (markers.length) return `the merge commit still has conflict markers in ${fewFiles(markers)}: fix them by hand, commit, then approve`;
 	return undefined;
 }
 
@@ -150,17 +164,28 @@ export async function afterSyncStop(actions: Actions, job: Job, to: "working" | 
 	const head = (await actions.head(job.repo)).sha;
 	if (!(await actions.isAncestor(job.repo, m.sha, head))) return "working";
 	// Merged by hand. Refused, as a bad --base is, so the job waits as it was: its markers must not reach a review.
-	if (m.files && (await markersLeft(actions, job, job.syncedSha, head, m.files))) throw new Error(`the merge you made still has conflict markers in ${fewFiles(m.files)}: fix them, commit, then approve`);
+	const markers = await markersLeft(actions, job, job.syncedSha, head);
+	if (markers.length) throw new Error(`the merge you made still has conflict markers in ${fewFiles(markers)}: fix them, commit, then approve`);
 	job.syncedSha = m.sha;
 	return "reviewing";
 }
 
-/** `crew reject`: a rejected job's checkout is not left in the middle of crew's merge. A failure is said in the note. */
+/**
+ * `crew reject`: crew aborts the merge it started for a resolve round, so the checkout is not left in the middle of it. A merge
+ * a person started (and maybe resolved, not yet committed) is theirs: it stays, and the note says so. A failure is said too.
+ */
 export async function abortSyncMerge(actions: Actions, job: Job, save: () => void): Promise<void> {
 	const m = job.syncMerge;
-	if (!m?.files || !syncs(job) || !actions.abortMerge) return;
-	await actions.abortMerge(job.repo, m.sha).catch((e) => {
-		job.note = `${job.note ?? ""}; crew could not abort its merge of origin/${m.base} (${e instanceof Error ? e.message : e}): run git merge --abort in ${job.repo}`;
-		save();
-	});
+	if (!syncs(job) || !actions.mergeInProgress) return;
+	const inTree = await actions.mergeInProgress(job.repo);
+	if (!inTree) return;
+	const say = (text: string) => ((job.note = `${job.note ?? ""}; ${text}`), save());
+	if (!m?.started || inTree !== m.sha || !actions.abortMerge) return say(`the checkout ${job.repo} is still in the middle of a merge, which crew left as it is: commit it, or undo it with git merge --abort`);
+	await actions.abortMerge(job.repo, m.sha).then(
+		() => {
+			delete m.started;
+			save();
+		},
+		(e) => say(`crew could not abort its merge of origin/${m.base} (${e instanceof Error ? e.message : e}): run git merge --abort in ${job.repo}`),
+	);
 }

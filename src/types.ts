@@ -128,9 +128,10 @@ export interface Job {
 	/**
 	 * The last time origin/<base> moved past `syncedSha` (src/base-sync.ts): its commit, and the worker round that tests or
 	 * resolves the merge. `files`: the merge conflicts there, so the job stopped at needs_human; `held`: crew merged it
-	 * MAX_SYNC_MERGES times already, so the job stopped at needs_human. `round` is set once a person approved.
+	 * MAX_SYNC_MERGES times already, so the job stopped at needs_human. `round` is set once a person approved. `started`: crew
+	 * started the merge for the resolve round and it is not finished: a reject aborts only that one.
 	 */
-	syncMerge?: { base: string; sha: string; round?: number; files?: string[]; held?: boolean };
+	syncMerge?: { base: string; sha: string; round?: number; files?: string[]; held?: boolean; started?: boolean };
 	/** Merges of the base branch crew made in this job: past MAX_SYNC_MERGES, a person decides on each more (#131). */
 	syncMerges?: number;
 }
@@ -300,6 +301,8 @@ export interface Actions {
 	mergeBase?(repo: string, a: string, b: string): Promise<string>;
 	/** Aborts crew's own merge of `sha` if it is in progress (a rejected job); true if it did. */
 	abortMerge?(repo: string, sha: string): Promise<boolean>;
+	/** The commit a merge in the tree waits to conclude (MERGE_HEAD), if any. */
+	mergeInProgress?(repo: string): Promise<string | undefined>;
 	/** Paths with unmerged entries in the index: a merge whose conflicts are not resolved yet. */
 	unmergedFiles?(repo: string): Promise<string[]>;
 	/** `git log` of from..to for `paths`, one `<short sha> <subject>` line per commit, at most 10. */

@@ -158,11 +158,13 @@ class FakeActions implements Actions {
 	commitsTouching?: Actions["commitsTouching"];
 	diff?: Actions["diff"];
 	abortMerge?: Actions["abortMerge"];
+	mergeInProgress?: Actions["mergeInProgress"];
 	/** Other bases on origin, for a job whose PR base a person changed. */
 	originOf: Record<string, string> = {};
 	aborted: string[] = [];
 	syncing() {
 		this.fetchBase = async (_r, base) => (this.fetches++, { base: base ?? "main", sha: this.originOf[base ?? "main"] ?? this.originMain });
+		this.mergeInProgress = async () => this.merging;
 		this.abortMerge = async (_r, sha) => {
 			if (this.merging !== sha) return false;
 			[this.merging, this.dirty] = [undefined, false];
@@ -1269,13 +1271,14 @@ describe("a job keeps up with its base branch (#131)", () => {
 	test("a resolution that kept conflict markers stops for a person", async () => {
 		const m = synced({ planner: ["PLAN"], worker: ["w", "done"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.conflictsWith.add("m2");
-		m.actions.diff = async () => "+<<<<<<< HEAD\n+mine\n+=======\n+theirs\n+>>>>>>> m2\n";
+		m.actions.changed = ["src/a.ts", "src/b.ts"];
+		m.actions.diff = async () => "diff --git a/src/a.ts b/src/a.ts\n+fine\ndiff --git a/src/b.ts b/src/b.ts\n+<<<<<<< HEAD\n+mine\n+=======\n+theirs\n+>>>>>>> m2\n";
 		moveAfter(m, "reviewer", "m2");
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		Object.assign(m.engine, { commits: false, leavesChanges: true });
 		job = await m.crew.approve(job.id);
 		assert.equal(job.status, "needs_human");
-		assert.match(job.note ?? "", /the merge commit still has conflict markers in src\/a\.ts/);
+		assert.match(job.note ?? "", /the merge commit still has conflict markers in src\/b\.ts:/, "any file the merge changed, not only the predicted ones");
 	});
 
 	test("a busy main: after 2 merges the next move stops for a person; each approve buys one more merge", async () => {
