@@ -101,7 +101,7 @@ export function workerPrompt(job: Job, plan: string, feedback?: string, crewComm
 /** A worker round right after crew merged the latest base, or that resolves its conflicts (#131). */
 function mergeRoundNote(job: Job): string[] {
 	const m = job.syncMerge;
-	if (m?.round !== job.round) return [];
+	if (m?.round !== job.round || m.held) return [];
 	const from = `${m.sha.slice(0, 7)} (the latest origin/${m.base})`;
 	if (m.files) return [`Crew started merging ${from} into this branch, and these files have conflicts: ${m.files.slice(0, 10).join(", ")}. This round resolves them: keep what both sides meant, remove every conflict marker, then run the tests and fix what fails. Do not run git merge --abort, git reset or git rebase: crew commits the merge when you finish.`];
 	return [`Crew merged ${from} into this branch before this round, with no conflicts. Run the tests and fix what the merge broke. If it broke nothing and nothing else below asks for a fix, change nothing and say so.`];

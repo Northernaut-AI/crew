@@ -51,7 +51,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
 const NEXT: Partial<Record<Job["status"], string>> = {
 	awaiting_plan_approval: "read the plan (crew log <job> planner), then: crew approve <job>",
 	awaiting_push_approval: "check the review (crew log <job> reviewer), then: crew approve <job>",
-	needs_human: "read crew log <job>; crew approve <job> sends the last review to the worker, or fix it by hand first and approve to review your change; or crew reject <job>",
+	needs_human: "read the note and crew log <job>; crew approve <job> goes on as the note says (the last review to the worker, a worker resolves a base-branch conflict), or fix it by hand first and approve to review your change; or crew reject <job>",
 	failed: "see the note; fix the cause, then crew resume <job>",
 	over_budget: "continue with a higher cap: crew resume <job> --cost-cap <usd> (not for CI jobs), or crew reject <job>",
 	proposal: "Tier 2: read the proposal (CI: ci.proposal in the job file; else the plan, crew log <job> planner); a human makes the change",

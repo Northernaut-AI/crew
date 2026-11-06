@@ -48,11 +48,16 @@ The permission gate can block `git commit` and test commands in a step, so crew 
 
 Other PRs merge while a job runs. A local job keeps up with its base branch (`--base`, else origin's default branch), so the tests, the review and the PR see the code as it is now (#131).
 
-- At the start, crew fetches the base from origin. A failed fetch stops the start, with the reason in the note. In your own checkout, a local base that is behind origin is fast-forwarded, and one that has diverged stops the start: crew cannot tell if its own commits are meant to be there. The job saves the commit its branch starts from as `syncedSha`.
+- At the start, crew fetches the base from origin. A failed fetch stops the start, with the reason in the note. In your own checkout, a local base that is behind origin is fast-forwarded, and one that has diverged stops the start: crew cannot tell if its own commits are meant to be there. The job saves the commit its branch starts from as `syncedSha`: HEAD after the setup, which is `origin/<base>`, or your local base when it is ahead of origin (its own commits are then in the job). Git 2.38 or later is checked here.
 - Sync points: before each worker round after the first, when a review approves (before push approval), and just before the push (approved or unattended). At each, crew fetches `origin/<base>` again.
 - The base did not move, or the branch has it already: nothing happens.
 - It moved, with no conflict (checked with `git merge-tree`, which writes no file): crew merges it into the job branch as a merge commit, as crew, with no repo hooks. Never a rebase, so never a force push. The merged code is then tested: with `runTests`, crew runs the test command itself; without it, a worker round runs the tests and fixes what the merge broke. Then the reviewer reviews it, against the merged base (`git diff <syncedSha>...<branch>`), and is told the base's code is not part of the change. Before a worker round, that round itself tests the merge. At push approval or the push, the job goes back through the tests or a worker round and a review, and waits for push approval again.
 - It moved, with a conflict: crew merges nothing. The job stops at `needs_human`. The note lists the conflicting files, the commits on the base that touched them, and what to do. `crew approve` (Approve in the panel): crew starts the merge, a worker round resolves the conflicts and runs the tests, crew commits the merge, and the reviewer checks it. Or merge `origin/<base>` into the branch yourself, resolve, commit and approve: crew sees the merge is done and goes on to the review. A merge commit that still has conflict markers, or a round that did not finish the merge, stops for a person.
+- A busy base: each merge costs a round and a review, so after crew merged the base 2 times in one job (`MAX_SYNC_MERGES`), the next move stops the job at `needs_human` instead. Each `crew approve` from there buys one more merge, with its tests and review. Merging it yourself and approving goes straight to the review.
+- Uncommitted changes in the tree when crew would merge stop the job at `needs_human` with the files: commit or remove them, then approve.
+- Approving a `needs_human` job while a merge in the tree still has unresolved conflicts (`git ls-files -u`) commits nothing: the job stays where it is, with a note to finish or abort that merge first. A merge you made that still has conflict markers is refused the same way.
+- `crew reject` during the round that resolves a conflict aborts crew's merge (`git merge --abort`, no hooks), so the checkout is not left in the middle of it. A merge you started yourself is left alone.
+- `crew approve --base <branch>` at push approval also changes what the job syncs with: at the push, crew merges `origin/<branch>` into the job branch if the branch does not have it yet (a conflict stops the job), and the merged code is tested and reviewed before push approval again.
 - PR fix jobs and CI jobs do not sync: a fix job goes onto its PR's branch, whose base is that PR's (ADR 0011), and a CI job starts from a fresh checkout and runs for a short time.
 - A job saved before this has no `syncedSha`: at its first sync point crew uses `git merge-base HEAD origin/<base>`.
 
@@ -285,8 +290,9 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `skipPushApproval` | `--skip-push-approval`, or the global setting at the start: no person approves an approving review. |
 | `autoApprove` | Only on a job saved before the two skips: it skipped both. |
 | `models` | `--model`: this job's models. |
-| `syncedSha` | Local jobs, not fix jobs: the newest commit of `origin/<base>` that the job branch has. See [When the base branch moves](#when-the-base-branch-moves). |
-| `syncMerge` | The last time the base moved past `syncedSha`: `base`, `sha`, the worker `round` that tests or resolves the merge, and `files` when it conflicted. |
+| `syncedSha` | Local jobs, not fix jobs: at the start, the commit the branch starts from (HEAD after the setup: `origin/<base>`, or your local base when it is ahead); then the newest commit of `origin/<base>` that the job branch has. See [When the base branch moves](#when-the-base-branch-moves). |
+| `syncMerge` | The last time the base moved past `syncedSha`: `base`, `sha`, the worker `round` that tests or resolves the merge, `files` when it conflicted, and `held` when it stopped at `MAX_SYNC_MERGES`. |
+| `syncMerges` | How many times crew merged the base branch into this job. |
 
 Each item in `steps`:
 

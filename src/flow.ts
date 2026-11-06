@@ -1,4 +1,4 @@
-import { afterSyncStop, beforeWorker, mergeRoundMessage, startSync, syncBase, workerRoundStop } from "./base-sync.ts";
+import { abortSyncMerge, afterSyncStop, beforeWorker, mergeRoundMessage, startSync, syncBase, unfinishedMerge, workerRoundStop } from "./base-sync.ts";
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
 import { localPlanStop, pushUrlChange, tier2BlockNote, withPushUrlNote } from "./flow-stops.ts";
@@ -132,6 +132,7 @@ export class Crew {
 			if (!to) throw new Error(`Job ${id} is ${job.status}; nothing to approve`);
 			if (base !== undefined) job.prBase = await checkedPrBase(job, base, this.actions);
 			if (job.status === "needs_human") {
+				if (await unfinishedMerge(this.actions, job, () => this.store.save(job))) return job; // never commit a merge's conflict markers
 				to = await afterHuman(this.actions, job);
 				job.round += 1;
 				job.verdict = job.reviewedSha = undefined;
@@ -150,6 +151,7 @@ export class Crew {
 		if (!(await requestStop(this.store.dir, id))) throw new Error(`Job ${id}: another crew process still runs it; it was asked to stop at its next check. Reject again in a minute.`);
 		return withJobLock(this.store.dir, id, async () => {
 			const job = await this.settle(this.stop(this.store.load(id), "cancelled", note));
+			await abortSyncMerge(this.actions, job, () => this.store.save(job)); // the checkout is not left mid-merge
 			await releaseIssue(this.actions, job, () => this.store.save(job));
 			return job;
 		});
@@ -338,10 +340,7 @@ export class Crew {
 						const head = await this.actions.head(job.repo);
 						if (job.reviewedSha && head.sha !== job.reviewedSha) return this.stop(job, "needs_human", `branch moved since the review (reviewed ${job.reviewedSha.slice(0, 7)}, now ${head.sha.slice(0, 7)}): approve to review again`);
 						if (await syncBase(this.actions, job, "push", () => this.store.save(job))) break; // also an approved or unattended push: never onto an old base
-						if (job.ci?.handoff) {
-							await handOff(this.actions, job, job.ci, job.ci.handoff);
-							return this.stop(job, "ready");
-						}
+						if (job.ci?.handoff) return (await handOff(this.actions, job, job.ci, job.ci.handoff), this.stop(job, "ready"));
 						const held = await pushOnce(this.actions, job, () => this.store.save(job), this.store.dir);
 						return held ? this.stop(job, "awaiting_push_approval", withPushUrlNote(job, held)) : this.stop(job, "done");
 					}

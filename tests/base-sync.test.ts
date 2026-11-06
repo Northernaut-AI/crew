@@ -221,6 +221,50 @@ describe("a real job keeps up with main (#131)", () => {
 		assert.deepEqual(git("diff", "--name-only", `${moved}...${job.branch}`).split("\n"), ["a.txt"], "that diff is the job's change only");
 	});
 
+	test("a hand merge: approve refuses unresolved conflicts and leftover markers, then reviews the finished merge", async () => {
+		const { dir, git, onMain } = setup();
+		let moved = "";
+		const calls: StepRequest[] = [];
+		const crew = new Crew(new Store(tmp()), engine(dir, (n) => n === 1 && (moved = onMain("a.txt", "one\ntwo\nthree (main)\n", "change a on main")), calls), new GitActions(), () => DEFAULTS);
+		let job = await crew.approve((await crew.start("edit a", dir)).id);
+		assert.equal(job.status, "needs_human");
+		git("fetch", "-q", "origin");
+		assert.throws(() => git("merge", "-q", "origin/main"), "a person starts the merge; it conflicts");
+		const head = git("rev-parse", "HEAD");
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "needs_human");
+		assert.equal(job.note, "a merge in the tree still has conflicts in a.txt: finish it (resolve, git add, commit) or abort it (git merge --abort) first, then approve");
+		assert.equal(git("rev-parse", "HEAD"), head, "nothing committed");
+		git("add", "a.txt"); // markers and all
+		git("commit", "-q", "--no-edit");
+		await assert.rejects(crew.approve(job.id), /the merge you made still has conflict markers in a\.txt/);
+		writeFileSync(join(dir, "a.txt"), "one\ntwo\nTHREE (job and main)\n");
+		git("commit", "-qam", "resolve");
+		const reviews = calls.filter((c) => c.role === "reviewer").length;
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(calls.filter((c) => c.role === "reviewer").length, reviews + 1, "straight to the review");
+		assert.equal(calls.filter((c) => c.role === "worker").length, 1, "no worker round");
+		assert.equal(job.syncedSha, moved);
+	});
+
+	test("a worktree job (crew board) syncs too: the merge lands in its worktree, your checkout is untouched", async () => {
+		const { dir, git, onMain } = setup();
+		let moved = "";
+		const calls: StepRequest[] = [];
+		const crew = new Crew(new Store(tmp()), engine(dir, (n) => n === 1 && (moved = onMain("b.txt", "b\n", "add b")), calls), new GitActions(), () => DEFAULTS);
+		const started = await crew.start("edit a", dir, { worktree: true });
+		assert.notEqual(started.repo, dir);
+		const job = await crew.approve(started.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		const wt = gitAt(job.repo);
+		assert.equal(wt("log", "-1", "--format=%s"), `Merge origin/main into ${job.branch} (crew)`);
+		assert.equal(wt("rev-parse", "HEAD^2"), moved);
+		assert.equal(job.syncedSha, moved);
+		assert.equal(git("branch", "--show-current"), "main");
+		assert.equal(git("status", "--porcelain"), "");
+	});
+
 	test("main conflicts: needs_human with the file; approve: crew starts the merge, the worker resolves it, crew commits it, the reviewer checks it", async () => {
 		const { dir, git, onMain } = setup();
 		let moved = "";

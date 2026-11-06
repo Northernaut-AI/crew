@@ -157,8 +157,18 @@ class FakeActions implements Actions {
 	mergeBase?: Actions["mergeBase"];
 	commitsTouching?: Actions["commitsTouching"];
 	diff?: Actions["diff"];
+	abortMerge?: Actions["abortMerge"];
+	/** Other bases on origin, for a job whose PR base a person changed. */
+	originOf: Record<string, string> = {};
+	aborted: string[] = [];
 	syncing() {
-		this.fetchBase = async (_r, base) => (this.fetches++, { base: base ?? "main", sha: this.originMain });
+		this.fetchBase = async (_r, base) => (this.fetches++, { base: base ?? "main", sha: this.originOf[base ?? "main"] ?? this.originMain });
+		this.abortMerge = async (_r, sha) => {
+			if (this.merging !== sha) return false;
+			[this.merging, this.dirty] = [undefined, false];
+			this.aborted.push(sha);
+			return true;
+		};
 		this.mergeConflicts = async (_r, sha) => (this.conflictsWith.has(sha) ? ["src/a.ts"] : []);
 		this.merge = async (_r, sha, _message, noCommit) => {
 			this.merges.push({ sha, noCommit: !!noCommit });
@@ -1266,6 +1276,69 @@ describe("a job keeps up with its base branch (#131)", () => {
 		job = await m.crew.approve(job.id);
 		assert.equal(job.status, "needs_human");
 		assert.match(job.note ?? "", /the merge commit still has conflict markers in src\/a\.ts/);
+	});
+
+	test("a busy main: after 2 merges the next move stops for a person; each approve buys one more merge", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w", "c1", "c2", "c3"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE", "Verdict: APPROVE", "Verdict: APPROVE"] });
+		let reviews = 0;
+		const runStep = m.engine.runStep.bind(m.engine);
+		m.engine.runStep = async (req) => {
+			const r = await runStep(req);
+			if (req.role === "reviewer") m.actions.originMain = `m${++reviews + 1}`; // main moves during every review
+			if (req.role === "reviewer") m.engine.commits = false;
+			return r;
+		};
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
+		assert.equal(job.note, "main keeps moving: it moved again (to m4) after crew merged it 2 times in this job. Approve to merge it once more, then the tests and a review, and on to push approval; or merge it yourself and approve; or reject");
+		assert.deepEqual(m.actions.merges.map((x) => x.sha), ["m2", "m3"]);
+		assert.equal(reviews, 3, "no paid round past the limit");
+		m.engine.runStep = runStep; // main stops moving
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(m.actions.merges.map((x) => x.sha), ["m2", "m3", "m4"]);
+		assert.equal(job.syncMerges, 3);
+		assert.match(prompts(m, "worker").at(-1)!, /Crew merged m4 /);
+	});
+
+	test("uncommitted changes in the tree at a sync merge stop the job with the files, before git merge", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
+		moveAfter(m, "reviewer", "m2", () => (m.actions.dirty = true)); // the reviewer left a file
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
+		assert.equal(job.note, "uncommitted changes in the tree, so crew cannot merge the base branch in: a.ts: commit or remove them, then approve");
+		assert.deepEqual(m.actions.merges, []);
+	});
+
+	test("approve --base <branch> at push approval: the push syncs with that branch, merges it, and waits for a person again", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "awaiting_push_approval");
+		m.actions.originOf.develop = "d1";
+		job = await m.crew.approve(job.id, "develop");
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(m.actions.merges, [{ sha: "d1", noCommit: false }]);
+		assert.deepEqual(job.syncMerge, { base: "develop", sha: "d1", round: 2 });
+		assert.equal(m.actions.pushes, 0);
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.equal(m.actions.prBase, "develop");
+	});
+
+	test("a reject while a worker resolves a conflict aborts crew's merge", async () => {
+		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.conflictsWith.add("m2");
+		moveAfter(m, "reviewer", "m2");
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
+		m.engine.crashOn = "worker"; // the resolve round stops part way
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "failed");
+		assert.equal(m.actions.merging, "m2", "crew's merge waits in the tree");
+		job = await m.crew.reject(job.id);
+		assert.equal(job.status, "cancelled");
+		assert.deepEqual(m.actions.aborted, ["m2"]);
+		assert.equal(m.actions.merging, undefined);
 	});
 
 	test("PR fix jobs and CI jobs never sync", async () => {

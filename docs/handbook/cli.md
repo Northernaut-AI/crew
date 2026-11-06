@@ -156,12 +156,12 @@ crew approve <job> [--base <branch>]
 | --- | --- |
 | `awaiting_plan_approval` | Starts the worker and the reviewer. The command waits until they stop. |
 | `awaiting_push_approval` | Pushes and opens the PR. A CI job opens a draft PR. |
-| `needs_human` | Adds one round and reviews your fix again. It never pushes directly. |
+| `needs_human` | Adds one round and reviews your fix again. It never pushes directly. After a base-branch conflict, a worker round resolves it, unless you merged it yourself (then the review). With a merge still unresolved in the tree, it commits nothing and the job waits. |
 | any other | Error: `nothing to approve`. |
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--base <branch>` | `main`, or the branch saved on the job | The branch that the PR goes into. Only for `awaiting_push_approval`. |
+| `--base <branch>` | `main`, or the branch saved on the job | The branch that the PR goes into. Only for `awaiting_push_approval`. A local job also syncs with it from then on: at the push, crew merges `origin/<branch>` into the job branch if it is not there yet, and the merged code is tested and reviewed again first. See [When the base branch moves](how-it-works.md#when-the-base-branch-moves). |
 
 Crew checks `--base` before it changes anything. The branch must exist on origin, and it must not be the job's own branch. Crew saves the choice on the job, so a resume keeps it.
 

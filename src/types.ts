@@ -120,15 +120,19 @@ export interface Job {
 	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */
 	sandboxCfg?: { image: string; network: "none" | "bridge" };
 	/**
-	 * Local jobs, not fix jobs (#131): the newest commit of origin/<base> this branch has, from where the branch started.
-	 * A job saved before has none until its next sync point, which uses `git merge-base HEAD origin/<base>`.
+	 * Local jobs, not fix jobs (#131): at the start, the commit the branch starts from (HEAD after setup: origin/<base>, or your
+	 * local base when it is ahead); then the newest commit of origin/<base> the branch has. A job saved before has none until its
+	 * next sync point, which uses `git merge-base HEAD origin/<base>`.
 	 */
 	syncedSha?: string;
 	/**
 	 * The last time origin/<base> moved past `syncedSha` (src/base-sync.ts): its commit, and the worker round that tests or
-	 * resolves the merge. `files`: the merge conflicts there, so the job stopped at needs_human; `round` is set once approved.
+	 * resolves the merge. `files`: the merge conflicts there, so the job stopped at needs_human; `held`: crew merged it
+	 * MAX_SYNC_MERGES times already, so the job stopped at needs_human. `round` is set once a person approved.
 	 */
-	syncMerge?: { base: string; sha: string; round?: number; files?: string[] };
+	syncMerge?: { base: string; sha: string; round?: number; files?: string[]; held?: boolean };
+	/** Merges of the base branch crew made in this job: past MAX_SYNC_MERGES, a person decides on each more (#131). */
+	syncMerges?: number;
 }
 
 /** One bug or idea from a step's `crew-issues` block, checked and cleaned (model text). */
