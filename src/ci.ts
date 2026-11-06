@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { GitActions, gitIn, run, SAFE_BRANCH, scrubbedEnv, withBodyFile } from "./actions.ts";
 import { pinConfig } from "./git-guard.ts";
 import { type BoardIssue, GhBoard, issueTask } from "./board.ts";
+import { refuseNewJob } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
 import { MAX_COST_CAP_USD, parseModelArgs, type RoleModels, TEST_TIMEOUT_MS } from "./config.ts";
 import { killOrphans, killTree } from "./engine.ts";
@@ -311,9 +312,11 @@ export async function ciMain(args: string[], makeCrew: () => Crew | Promise<Crew
 		const fromFile = ci.taskFile ? readTaskFile(ci.taskFile) : undefined;
 		const issue = ci.issue ?? fromFile?.issue;
 		const task = fromFile?.task ?? (ci.issue ? await getIssue(ci.issue) : ci.task!);
+		const crew = await makeCrew();
+		refuseNewJob(crew.store); // crew's spending cap (#112): before the issue is assigned
 		// Not in a hand-off: that job has no token, by design.
 		const assignedByCrew = ci.issue && !ci.handoff ? await assign(ci.repo, ci.issue) : false;
-		job = await (await makeCrew()).start(task, ci.repo, {
+		job = await crew.start(task, ci.repo, {
 			...(assignedByCrew ? { assignedByCrew: true } : {}),
 			...(ci.models ? { models: ci.models } : {}),
 			ci: { ...(issue ? { issue } : {}), ...(ci.handoff ? { handoff: ci.handoff } : {}), ...(ci.costCap !== undefined ? { costCap: ci.costCap } : {}), ...(ci.confirmPr ? { confirmPr: true } : {}), ...(ci.runHooks ? { runHooks: true } : {}), ...(ci.fileIssues ? { fileIssues: true } : {}) },

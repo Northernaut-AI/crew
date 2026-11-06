@@ -4,7 +4,7 @@ Crew reads settings from five places.
 
 | Source | Who owns it | Scope |
 | --- | --- | --- |
-| [`settings.json`](#settingsjson) | You, on this machine | Approvals, issue filing, models, extra Tier 2 paths, for all folders or one folder |
+| [`settings.json`](#settingsjson) | You, on this machine | Approvals, issue filing, models, extra Tier 2 paths, for all folders or one folder; the spending cap for all jobs |
 | [`.crew.json`](#crewjson) | The repo | Models, tools, limits, worktree setup |
 | [Environment variables](#environment-variables) | The operator | Pi command, home folder, CI models |
 | [`product-pack.yml`](#product-packyml) | The repo | CI test command, CI budget |
@@ -33,10 +33,12 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `fileIssues` | `true` | New local and board jobs file what their steps reported when they stop, once a worker step ran. Not when you reject the job; a board or fix job files only after its push. CI jobs ignore it: they need `--file-issues`. |
 | `tier2` | `ask` | What a job does when its plan touches Tier 2: see [When a plan touches Tier 2](#when-a-plan-touches-tier-2). A crew step can never change Tier 2 files: the permission gate refuses them, and there is no one to ask. `ask`: stop at plan approval and say so, even with `skipPlanApproval`. `proposal`: end the job as `proposal`, with the plan and no code. On a board job, `crew approve` (**Accept proposal**) posts it on the issue under your gh login and ends the job, and Auto-pick does not pick the issue again, accepted or rejected (#137). `skip`: as `ask`, and board passes (Auto-pick) do not pick `risk:tier2` issues. A worker round that the gate stops from changing a Tier 2 file stops at once, whatever the mode. The panel can change it: each value only makes jobs stop earlier. |
 | `runTests` | `false` | New local jobs run the repo's test command, outside the permission gate, before the first worker step and on each new commit. Without a sandbox it runs on this machine: the worker can change what that command runs (`package.json` scripts, test files), so this runs agent-written code with your login. A job with a `sandbox` runs it in its container instead (`docker exec`, `CI=1`). Board and fix jobs never do. Set it by hand in the file: the panel cannot change it. `crew run --no-run-tests` turns it off for one job. |
-| `models` | none | The model of each role, for all folders. |
+| `models` | none | The model of each role, for all folders. A role can be `{ "model", "fallback" }`: see [Fallback models](#fallback-models). |
 | `repos.<folder>.models` | none | The model of each role, for one folder. The key is the absolute path of the main checkout. |
 | `tier2Paths` | none | More Tier 2 globs, for all folders. See [Tier 2 paths in the settings](#tier-2-paths-in-the-settings). |
 | `repos.<folder>.tier2Paths` | none | More Tier 2 globs, for one folder. A save of a folder's models keeps its `tier2Paths`, and the other way round. |
+| `spendCapUsd` | none | One limit on what all jobs together spend in `spendWindow`, above 0 and at most 5000. Reached: no new job or step starts, and a running job stops as `over_budget` at its next check. A job's own cap cannot lift it. Global only, never per folder or in `.crew.json`. The panel can change it. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs). |
+| `spendWindow` | `month` | The window of `spendCapUsd`: `day` (a UTC calendar day), `month` (a UTC calendar month) or `total` (all time). Only with `spendCapUsd`. |
 
 ### When a plan touches Tier 2
 
@@ -85,6 +87,35 @@ The later row wins, for each role:
 
 `CREW_MODELS` replaces rows 1 to 4. Crew reads rows 1 to 4 each time a command moves a job, so a change reaches the next step of a running job. The job keeps row 5.
 
+### Fallback models
+
+In rows 2 to 4, a role can have a fallback: a second model for when its model cannot run (#117).
+
+```json
+{
+  "models": {
+    "worker": { "model": "anthropic/claude-sonnet-5-5:medium", "fallback": "zai/glm-5.3:high" },
+    "planner": "anthropic/claude-opus-5-5:high"
+  }
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Shape | A name, as before, or exactly `{ "model": ..., "fallback": ... }`. Both names follow [Model names](#model-names). |
+| Not the same model | A fallback equal to its model is refused when you save, also with another reasoning level. |
+| Layers | A row that names a role replaces its model and its fallback both. `crew run --model` (row 5) has no fallback for the roles it names. `CREW_MODELS` has none. |
+| Vendor rule | The reviewer and the worker must be from different vendors in each pair a job can reach: worker or its fallback, with reviewer or its fallback. |
+| When crew uses it | Pi ends the step with `stopReason` `error` and an `errorMessage` that says the model cannot serve: quota, credit or billing, rate limit (after Pi's own retries), model not found, or a login or permission error. An HTTP status counts only at the start of the message (`401 {...}`), as a JSON `"code": 401`, or after "error" or "status" (`Provider returned error 401`, `status code 429`), never as an index such as `messages.401:`. The provider's error types count too (`authentication_error`, `rate_limit_error`, `permission_error`, `not_found_error`, `UNAUTHENTICATED`, `PERMISSION_DENIED`). The list is `FALLBACK_PATTERNS` in `src/flow-fallback.ts`. |
+| When crew does not use it | A blocked command, a failed test, bad output, a cancel, a timeout, an error crew cannot classify, an error from Pi's start (for example no login at all), the durable engine, and `crew improve`. The job fails as before. |
+| What crew does | It runs the step once more, at once, on the fallback, in a new session with the whole prompt. There is no retry loop. The step records the model it used and why: `crew status`, `crew log` and the job page show it, for example `worker round 1: used fallback zai/glm-5.3 because anthropic/claude-sonnet-5-5 could not run (credit or billing: ...)`. The provider's text is redacted and cut to one line. |
+| Both fail | The job fails with one error that names both models ("both models failed" when the fallback could not serve either; else "its fallback ... failed"). The step goes back to its own model, and that fallback and the error stay in its `fallbackFailed` (`crew status` and the job page show a line for each). A resume starts from the model you chose, and may fall back again, in a new session. A crash during the fallback attempt resumes on the fallback. |
+| Every step | Before each model step of a local job, crew checks the vendor rule again: the settings can change while a job runs. A worker is checked against the reviewer now (its model and fallback), not against old reviews. A reviewer is checked against the worker now and every model that wrote code in this job: each worker step's model, the model it fell back from, and each fallback that failed. A clash fails the step. |
+| Run-time stops | Crew does not fall back when the fallback would share a vendor with a model the job's other role already ran on (the settings can change while a job runs), or when the job is over its cap or crew's spending cap. The step then fails with the reason. |
+| Cost | Each attempt counts against the job's cap and the spending cap for all jobs. See [What counts as cost](budget.md#what-counts-as-cost). |
+
+The panel's Settings tab has a fallback model and reasoning under each role. See `docs/adr/0015-fallback-models.md`.
+
 ### Run without approval
 
 > **Warning.** With the plan skip on, no person reads the plan. With the push skip on, no person reads the code before crew pushes and opens a PR, even if a person read the plan. With both on, nobody reads either. The checks are the reviewer's verdict, which is model text, the permission gate, and the stops in the table below. Check that the System tab shows the gate before you turn this on.
@@ -119,7 +150,7 @@ An optional file in the root of the project. All keys are optional. Crew merges 
 
 | Key | Default | Rules |
 | --- | --- | --- |
-| `models` | see [Roles](how-it-works.md#roles) | Merged for each role. Letters, digits and `. _ - / :` only. |
+| `models` | see [Roles](how-it-works.md#roles) | Merged for each role. Letters, digits and `. _ - / :` only. A role can be `{ "model", "fallback" }`: see [Fallback models](#fallback-models). |
 | `tools` | see below | Replaced for each role. Can only narrow the allowed list. |
 | `maxReviewRounds` | 3 | From 1 to 5. Counts finished reviews. |
 | `costCapUsd` | 5 | Above 0, at most 50. Used for new jobs only. |
@@ -132,7 +163,7 @@ Crew ignores keys that it does not know. `.crew.json.example` uses this for its 
 
 ### Rules that crew checks
 
-- The reviewer's vendor must differ from the worker's vendor.
+- The reviewer's vendor must differ from the worker's vendor, with each fallback too.
 - A role cannot get a tool outside its allowed list.
 - A bad value stops the command with an error that starts with `.crew.json:`. It starts with `.crew.json or crew settings:` when settings are in use, and with `job models:` for `--model`.
 

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type FauxReply = { text: string } | { tool: string; args: Record<string, unknown> };
-/** Replies per CREW_ROLE, in order. */
+export type FauxReply = { text: string } | { tool: string; args: Record<string, unknown> } | { error: string };
+/** Replies per CREW_ROLE, or per `<role>@<provider>` (fauxa, fauxb, fauxc), in order. `{ error }`: a provider error. */
 export type FauxScript = Record<string, FauxReply[]>;
 
 let wrapper: string | undefined;

@@ -1065,10 +1065,10 @@ describe("crew flow", () => {
 		assert.equal(job.resumeFrom, undefined);
 	});
 
-	test("a new cap is refused unless the job is over budget, not CI, and knows where to continue", async () => {
+	test("a new cap is refused for a CI job, and for an over-budget job that does not know where to continue; a waiting job takes it (#113)", async () => {
 		const { crew } = make({ planner: ["P"] });
 		const waiting = await crew.start("t", "/repo");
-		await assert.rejects(crew.resume(waiting.id, 10), /over-budget/);
+		assert.deepEqual([(await crew.resume(waiting.id, 10)).costCap, new Store(home).load(waiting.id).status], [10, "awaiting_plan_approval"]);
 		const store = new Store(home);
 		const now = new Date().toISOString();
 		const over = { task: "x", repo: "/repo", branch: "crew/x", status: "over_budget" as const, round: 1, steps: [], costTotal: 6, costCap: 5, createdAt: now, updatedAt: now };

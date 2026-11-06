@@ -8,7 +8,10 @@ import type { Role } from "./types.ts";
  * in its root (same keys, partial). Nothing project-specific lives here.
  */
 export interface CrewConfig {
+	/** Each role's model; in `.crew.json` a name, or `{ model, fallback }` (#117, see `ModelSetting`). */
 	models: Record<Role, string>;
+	/** Worked out from the model settings (#117): the model a role's step runs on once more when its own model cannot serve it. Never a `.crew.json` key of its own. */
+	fallbacks?: RoleModels;
 	tools: Record<Role, string[]>;
 	maxReviewRounds: number;
 	costCapUsd: number;
@@ -23,6 +26,10 @@ export interface CrewConfig {
 
 /** A model per role, for the roles it names. */
 export type RoleModels = Partial<Record<Role, string>>;
+
+/** A role's model in the settings or `.crew.json`: a name, or a name with a fallback for when that model cannot serve the step (#117). */
+export type ModelSetting = string | { model: string; fallback: string };
+export type ModelSettings = Partial<Record<Role, ModelSetting>>;
 
 export interface SandboxConfig {
 	image: string;
@@ -80,6 +87,8 @@ export const DEFAULTS: CrewConfig = {
 
 /** The highest cost cap any job may have (.crew.json or a CI product-pack budget). */
 export const MAX_COST_CAP_USD = 50;
+/** The highest spending cap for all jobs together (settings.json `spendCapUsd`, #112): a typo of a few zeros is refused. */
+export const MAX_SPEND_CAP_USD = 100 * MAX_COST_CAP_USD;
 /** How long crew's own test run may take, on the host or in a sandbox container. */
 export const TEST_TIMEOUT_MS = 30 * 60_000;
 
@@ -98,8 +107,14 @@ export function validateConfig(cfg: CrewConfig, operatorModels = false, source =
 		if (extra.length) throw new Error(`${source}: ${role} may not have ${extra.join(", ")} (allowed: ${ALLOWED_TOOLS[role].join(", ")})`);
 		if (!SAFE_ARG.test(cfg.models[role])) throw new Error(`${source}: invalid model name for ${role}: ${cfg.models[role]}`);
 	}
-	if (!operatorModels && vendor(cfg.models.reviewer) === vendor(cfg.models.worker)) {
-		throw new Error(`${source}: reviewer must use a different model vendor from worker`);
+	for (const [role, fallback] of Object.entries(cfg.fallbacks ?? {}) as [Role, string][]) {
+		if (!validModelName(fallback)) throw new Error(`${source}: invalid fallback model name for ${role}: ${fallback}`);
+		if (sameModel(fallback, cfg.models[role])) throw new Error(`${source}: the fallback for ${role} is its own model (${fallback}): choose another model, or no fallback`);
+	}
+	// Every pair a job can reach: a worker on its model or fallback, reviewed by the reviewer on its model or fallback (#117).
+	const [workers, reviewers] = (["worker", "reviewer"] as const).map((r) => [cfg.models[r], cfg.fallbacks?.[r]].filter((m): m is string => !!m));
+	if (!operatorModels && workers.some((w) => reviewers.some((r) => vendor(r) === vendor(w)))) {
+		throw new Error(`${source}: reviewer must use a different model vendor from worker${workers.length + reviewers.length > 2 ? ", with each fallback too" : ""}`);
 	}
 	if (!SAFE_ARG.test(cfg.branchPrefix) || !cfg.branchPrefix.endsWith("/")) throw new Error(`${source}: branchPrefix must look like 'crew/'`);
 	if (!(cfg.maxReviewRounds >= 1 && cfg.maxReviewRounds <= 5)) throw new Error(`${source}: maxReviewRounds must be 1-5`);
@@ -120,34 +135,76 @@ export function validateConfig(cfg: CrewConfig, operatorModels = false, source =
 }
 
 /** The repo's own `.crew.json`, not yet validated; undefined without one. */
-export function repoConfig(repo: string): Partial<CrewConfig> | undefined {
+export function repoConfig(repo: string): (Partial<Omit<CrewConfig, "models">> & { models?: ModelSettings }) | undefined {
 	const file = join(repo, ".crew.json");
 	return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<CrewConfig>) : undefined;
+}
+
+/** The same model, whatever its reasoning level: a fallback that only changes the level cannot help when the model cannot run. */
+const sameModel = (a: string, b: string) => a.replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "") === b.replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "");
+
+/** One role's model setting as written (#117): a name, or exactly `{ model, fallback }`, two names crew can pass to Pi, not the same model. */
+export function checkModelSetting(role: string, setting: unknown, where: string): void {
+	if (typeof setting === "string") {
+		if (!validModelName(setting)) throw new Error(`${where}: invalid model name for ${role}`);
+		return;
+	}
+	const o = setting as Record<string, unknown>;
+	if (!o || typeof o !== "object" || Array.isArray(o) || Object.keys(o).sort().join() !== "fallback,model" || typeof o.model !== "string" || typeof o.fallback !== "string") {
+		throw new Error(`${where}: ${role} must be a model name, or { "model": ..., "fallback": ... }`);
+	}
+	if (!validModelName(o.model) || !validModelName(o.fallback)) throw new Error(`${where}: invalid model name for ${role}`);
+	if (sameModel(o.model, o.fallback)) throw new Error(`${where}: the fallback for ${role} is its own model (${o.fallback}): choose another model, or no fallback`);
+}
+
+/**
+ * Each role's model and fallback from model settings in order (#117): a later layer that names a role replaces its model and its
+ * fallback both, so a fallback never outlives the model it was chosen for. A plain name is checked later, by `validateConfig`.
+ */
+export function layerModels(base: Record<Role, string>, layers: (ModelSettings | undefined)[], source: string): { models: Record<Role, string>; fallbacks: RoleModels } {
+	const models = { ...base };
+	const fallbacks: RoleModels = {};
+	for (const layer of layers) {
+		for (const [role, setting] of Object.entries(layer ?? {}) as [Role, ModelSetting][]) {
+			if (typeof setting === "string") {
+				models[role] = setting;
+				delete fallbacks[role];
+				continue;
+			}
+			checkModelSetting(role, setting, source);
+			models[role] = setting.model;
+			fallbacks[role] = setting.fallback;
+		}
+	}
+	return { models, fallbacks };
 }
 
 /**
  * `models` (CI only, from CREW_MODELS): the operator's models replace the repo's and the defaults, and the
  * repo may not raise maxReviewRounds above the default (each round is spent on the operator's key).
  */
-export function loadConfig(repo: string, models?: Record<Role, string>, layers: { global?: RoleModels; folder?: RoleModels } = {}): CrewConfig {
+export function loadConfig(repo: string, models?: Record<Role, string>, layers: { global?: ModelSettings; folder?: ModelSettings } = {}): CrewConfig {
 	const local = repoConfig(repo);
 	const fromSettings = !!(layers.global || layers.folder);
 	if (!local && !models && !fromSettings) return DEFAULTS;
+	const source = fromSettings ? ".crew.json or crew settings" : ".crew.json";
 	const cfg: CrewConfig = {
 		...DEFAULTS,
 		...local,
-		models: models ?? { ...DEFAULTS.models, ...layers.global, ...(local?.models ?? {}), ...layers.folder },
+		// The operator's models (CI) replace every layer, fallbacks too.
+		...(models ? { models, fallbacks: {} } : layerModels(DEFAULTS.models, [layers.global, local?.models, layers.folder], source)),
 		tools: { ...DEFAULTS.tools, ...(local?.tools ?? {}) },
 	};
 	if (cfg.sandbox && typeof cfg.sandbox === "object") cfg.sandbox = { network: "none", ...cfg.sandbox };
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
-	return validateConfig(cfg, !!models, fromSettings ? ".crew.json or crew settings" : ".crew.json");
+	return validateConfig(cfg, !!models, source);
 }
 
-/** One job's own models, over everything else. They stay with the job, so a later `.crew.json` cannot change them. */
+/** One job's own models, over everything else. They stay with the job, so a later `.crew.json` cannot change them. A role it names has no fallback (#117). */
 export function withJobModels(cfg: CrewConfig, models: RoleModels | undefined): CrewConfig {
 	if (!models) return cfg;
-	return validateConfig({ ...cfg, models: { ...cfg.models, ...models } }, false, "job models");
+	const fallbacks = Object.fromEntries(Object.entries(cfg.fallbacks ?? {}).filter(([role]) => !(role in models)));
+	return validateConfig({ ...cfg, models: { ...cfg.models, ...models }, fallbacks }, false, "job models");
 }
 
 /** A model name crew passes to Pi. Never a flag: Pi reads the value as an argument. */

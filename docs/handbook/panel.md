@@ -152,14 +152,14 @@ The job page shows the task, what happened and what to do (for a failed or needs
 
 | Job state | Buttons |
 | --- | --- |
-| `awaiting_plan_approval` | Approve, Reject |
-| `needs_human` | Approve, Reject |
+| `awaiting_plan_approval` | Approve, Reject, Change cost cap |
+| `needs_human` | Approve, Reject, Change cost cap |
 | `needs_human`, parked on refused commands | Approve (the sheet says **Allow once**, lists the commands, and says what else the gate allows; it sends a hash of what it showed, so crew refuses if they changed; with only commands that cannot be granted it says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads), Reject (the sheet says **Deny**: the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
-| `awaiting_push_approval` | Accept and create PR, Reject |
+| `awaiting_push_approval` | Accept and create PR, Reject, Change cost cap |
 | `failed` | Reject, Resume |
 | `over_budget`, can continue | Reject, Resume (asks for a cap) |
 | `over_budget`, cannot continue | Reject |
-| Running, with a live panel run | none |
+| Running, a crew process holds the job | Change cost cap |
 | Running, no live panel run, has steps ("Stuck?") | Reject, Resume |
 | Running, no live panel run, no steps ("Stuck?") | Reject |
 | `proposal`, a board job | Accept proposal (the sheet says it posts the proposal on the issue under your name), Reject |
@@ -178,6 +178,7 @@ Each confirm sheet starts the same CLI command that you could type:
 | Reject | `crew reject <job> ["reason"]` |
 | Resume | `crew resume <job>` |
 | Resume, over budget | `crew resume <job> --cost-cap <usd>` |
+| Change cost cap | `crew resume <job> --cost-cap <usd>` |
 | File issues (N) | `crew issues <job> --file` |
 
 ### Accept and create PR
@@ -204,7 +205,9 @@ This section lists the bugs and ideas that the steps reported outside their task
 
 ### Over budget
 
-**Resume** asks for a higher cap, at most $50, and the job continues where it stopped. CI jobs and older jobs cannot continue. See [Budget and cost cap](budget.md).
+**Resume** asks for a higher cap, at most $50, and the job continues where it stopped. CI jobs and older jobs cannot continue. A job that the spending cap for all jobs stopped says so: raise that cap in Settings, or wait for its next window, then Resume. See [Budget and cost cap](budget.md).
+
+**Change cost cap** is on a local job that another crew process runs, or that waits for you; not a CI job and not during a push (#113). It asks for the new cap, at most $50, starting at the current one. A running job takes it at its next check, with no restart: the panel starts it even while a run drives the job, because crew only hands the cap to that run. For any other job, the panel keeps its busy checks: that resume would run the job. Below what the job spent, it stops as over budget at that check. See [Change the cap of a job](budget.md#change-the-cap-of-a-job).
 
 ### Stuck jobs
 
@@ -321,9 +324,10 @@ The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two swit
 | --- | --- |
 | **Run without approval** | A title over **Skip plan approval** and **Skip push approval**, one switch each. The defaults for new local jobs. A note under them says that Board jobs, Auto-pick, Fix checks and Fix review still ask, and that the Start job sheet of one issue has its own switches for that job. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
 | **File issues automatically** | The default for new local and board jobs. |
+| **Spending cap for all jobs** | The cap in dollars (blank: no cap), the window (each UTC day, each UTC month, all time), and the spend now in that window. **Save changes** saves it; it is for all folders, also when **Applies to** names one. A number the browser cannot read is an error, never a removed cap. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs). |
 | **When a plan touches Tier 2** | Ask me (stop for you), Proposal only (end the job with the plan, no code), or Skip on Auto-pick (also leave `risk:tier2` issues to people). Under the menu, each choice has a short text: what the job does, and what happens to the issue on the Board. A line says what Tier 2 is, and **More about Tier 2** opens [When a plan touches Tier 2](configuration.md#when-a-plan-touches-tier-2) in the docs. |
 | **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |
-| A row for each role | What the role does, a model and a reasoning level. The list of models comes from `pi --list-models`, and you can type another name. A blank row inherits what it shows. **Use** fills the row with a suggestion. You still tap **Save changes**. The suggestions are a judgement from the role's job and its price, not measured results. |
+| A row for each role | What the role does, a model and a reasoning level, and under them an optional **Fallback model** and **Fallback reasoning** for when the model cannot run (#117). A fallback needs a model in the same row. See [Fallback models](configuration.md#fallback-models). The list of models comes from `pi --list-models`, and you can type another name. A blank row inherits what it shows. **Use** fills the row with a suggestion. You still tap **Save changes**. The suggestions are a judgement from the role's job and its price, not measured results. |
 
 A folder with no filled rows has no override. A save that breaks the vendor rule is refused, with the reason. The tab sets the coach too, which runs in `crew improve`.
 

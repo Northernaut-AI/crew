@@ -180,6 +180,17 @@ describe("list run: the start (#96)", () => {
 		await assert.rejects(driveList(h.deps, first.id), /l202611060000zzzz is running in this folder/);
 	});
 
+	test("crew's spending cap pauses the run before its next issue starts, and nothing is assigned (#112)", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		const run = await createList(h.deps, "/repo", [1, 2]);
+		writeFileSync(join(h.home, "settings.json"), JSON.stringify({ spendCapUsd: 0.5, spendWindow: "total" }));
+		h.store.save({ id: "jspent", task: "", repo: "/elsewhere", branch: "b", status: "done", round: 1, steps: [{ role: "worker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "2026-11-06T00:00:00Z", endedAt: "2026-11-06T00:01:00Z", cost: 0.5 }], costTotal: 0.5, costCap: 5, createdAt: "2026", updatedAt: "" });
+		const paused = await driveList(h.deps, run.id);
+		assert.equal(paused.status, "paused");
+		assert.match(paused.note ?? "", /#1: no new job: crew's spending cap for all jobs is reached: \$0\.50 spent in total[^]*Resume once the spend is under the cap/);
+		assert.equal(h.starts.length, 0);
+	});
+
 	test("a parked job pauses the run with its exact commands, and the run never grants them (#101)", async () => {
 		const pendingCommands = [{ command: "npm test -- --runInBand a.test.ts", reason: "Unchecked command (Jev unavailable)", role: "worker" as const, round: 1 }];
 		const h = harness({ issues: [issue(1), issue(2)], onJob: (j, o) => (o.issue === 1 ? { status: "needs_human", pendingCommands, note: parkNote(j, pendingCommands) } : undefined) });
@@ -256,6 +267,22 @@ describe("list run: one PR at a time (#96)", () => {
 		assert.equal(h.starts[1].fixSha, hex(100));
 		assert.deepEqual([h.starts[1].listRun, h.starts[1].skipPlanApproval, h.starts[1].skipPushApproval], [run.id, true, true]);
 		assert.equal(h.merges[0][7], hex(101), "it merges the fix job's commit");
+	});
+
+	test("failing checks at crew's spending cap: the run pauses at once, before the fix counter goes up, and starts no fix job (#112)", async () => {
+		const h = harness({
+			issues: [issue(1)], pr: () => ({ checks: "failing" }),
+			onJob: (j) => {
+				// Another job spent the rest of the budget while the issue's job ran.
+				writeFileSync(join(h.home, "settings.json"), JSON.stringify({ spendCapUsd: 1, spendWindow: "total" }));
+				h.store.save({ id: "jspent", task: "", repo: "/elsewhere", branch: "b", round: 1, costTotal: 1, costCap: 5, createdAt: j.createdAt, updatedAt: "", status: "done", steps: [{ role: "worker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "2026-11-06T00:00:00Z", endedAt: "2026-11-06T00:01:00Z", cost: 1 }] });
+			},
+		});
+		const run = await h.run([1]);
+		assert.equal(run.status, "paused");
+		assert.match(run.note ?? "", /#1: no new fix job for the failing checks on PR #40: crew's spending cap for all jobs is reached[^]*Resume once the spend is under the cap/);
+		assert.equal(h.starts.length, 1, "no fix job");
+		assert.equal(run.issues[0].fixes, 0);
 	});
 
 	test("changes requested by a writer: a review fix job, then it waits until the reviewer approves; a non-writer's request counts for nothing", async () => {

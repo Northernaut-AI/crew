@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { noFsmonitorEnv } from "./actions.ts";
+import { refuseNewJob } from "./budget.ts";
 import type { Crew } from "./flow.ts";
 import { withJobLock } from "./job-lock.ts";
 import { leftToPeople, takeBack } from "./proposals-left.ts";
@@ -279,6 +280,7 @@ export async function startListIssue(crew: Crew, store: Store, github: GhBoard, 
 
 /** `text`: a list run's task is the issue's text when the person picked it, never what it says now (#96). */
 async function claimChecked(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions, listRun?: string, text?: { title: string; body: string }): Promise<{ job: Promise<Job>; warnings: string[] }> {
+	refuseNewJob(store); // crew's spending cap (#112): before the issue is assigned or moved
 	const now = await github.issue(repo, number);
 	if (!now) throw new Error(`#${number} is not open in this repo`);
 	const changed = !listRun && anySkip(jobOptions) ? changedSince(now, jobOptions.seen) : undefined; // a skipped job works from the text the person read (#123)
@@ -363,6 +365,7 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	const proposals = [...left].filter((n) => byNumber.has(n) && !active.some((j) => j.issue === n)).length; // left to people (#137): neither ready nor waiting
 	const result: BoardResult = { ready: ready.length, waiting: issues.length - all.length - active.length - proposals, skipped: all.length - ready.length, active, started: [], picks, warnings };
 	if (dryRun || picks.length === 0) return result;
+	refuseNewJob(store); // crew's spending cap (#112): before any issue is assigned or moved
 	const setStatus = (issue: BoardIssue, s: string) =>
 		github.setStatus(repo, issue.url, s).catch((e) => warnings.push(`#${issue.number}: board status not set to ${s} (${e.message})`));
 	const started = await Promise.all(

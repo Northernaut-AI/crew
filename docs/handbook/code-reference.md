@@ -14,6 +14,7 @@ src/
   flow-asks.ts      park and ask: refused commands a person grants or denies
   flow-new-job.ts   a new job's file
   flow-proposal.ts  Accept proposal: a board job's Tier 2 proposal posted on its issue
+  flow-fallback.ts  a fallback model per role, when a step's model cannot serve it
   proposals-left.ts <CREW_HOME>/proposals.json: issues a board pass leaves after a proposal
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
@@ -23,6 +24,7 @@ src/
   sandbox.ts        Docker sandbox for local jobs
   git-guard.ts      filter-driver pins for crew's own git commands
   stats.ts          crew stats
+  budget.ts         the spending cap for all jobs
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
   git-base.ts       fetching the base branch, the git version check
@@ -44,7 +46,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -126,6 +128,17 @@ Class `Crew`: the dispatcher. Its constructor takes a store, an engine, actions,
 | `propose` | CI: the Tier 2 proposal. |
 | `settle` | A stopped job gives up its sandbox container. |
 
+## src/flow-fallback.ts
+
+A fallback model per role (#117): when a step's model cannot serve it, the step runs once more, at once, on the role's fallback.
+
+| Name | Purpose |
+| --- | --- |
+| `FALLBACK_PATTERNS` | The one list of "this model cannot serve me" errors, in order: quota, credit or billing, rate limit, model not found, auth. Matched against Pi's `errorMessage` when Pi's `stopReason` is `error`. A test per pattern. |
+| `fallbackReason` | Which kind an error is, or undefined (then crew does not fall back): a gate block, a failed test, bad output, a cancel or a timeout never is. |
+| `runWithFallback` | Checks the step's model against the vendor rule (not CI): a worker against the reviewer now and its fallback, a reviewer against the worker now and every model that wrote code in the job, failed fallbacks too; then runs the step (`runCounted`), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not when the fallback would break the vendor rule, nor over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with that fallback and the error in `fallbackFailed`. |
+| `fallbackNotes` | One line per step that used its fallback, and one per fallback that failed, for `crew status`. |
+
 ## src/flow-steps.ts
 
 Helpers of the dispatcher.
@@ -151,7 +164,6 @@ Helpers of the dispatcher.
 | `ciChecks` | The CI checks after an approving review. |
 | `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`), or it is a board job a person started for one issue with its own switches (`handPickedSkips`, #123; never a fix job). |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
-| `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
@@ -231,7 +243,7 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 
 ## src/job-lock.ts
 
-One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches every 5 seconds. A lock not touched for 30 seconds is stale. Crew never signals another process: a reject leaves `<jobs>/<id>.cancel` for the holder.
+One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches every 5 seconds. A lock not touched for 30 seconds is stale. Crew never signals another process: a reject leaves `<jobs>/<id>.cancel` for the holder, and a new cost cap leaves `<jobs>/<id>.cap` (#113).
 
 | Name | Purpose |
 | --- | --- |
@@ -241,6 +253,8 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `cancelRequested`, `clearCancel` | Whether someone asked to stop the job, and clearing that request. |
 | `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
 | `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
+| `dropSentCap` | Removes a sent cap; `crew delete` calls it. |
+| `sendCostCap`, `takeSentCap` | A person's new cost cap for a job another process runs (#113): `<jobs>/<id>.cap`, as the cancel request. The runner takes it once, at its next check. Writing the job file instead would be lost, because the runner saves its own copy after each step. |
 
 ## src/engine.ts
 
@@ -301,6 +315,26 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `prepareSandbox` | Sets up the sandbox of a job before a step. |
 | `trialSandbox` | The container of one `crew improve` trial. |
 | `testRunnerFor` | Where crew runs a job's test command: in the job's container for a sandbox job (`docker exec`, `CI=1`), else on the host. |
+
+## src/budget.ts
+
+The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settings.json`, read each time crew checks it.
+
+| Name | Purpose |
+| --- | --- |
+| `windowStart` | The start of the window that holds a moment: midnight UTC, or the 1st of the month UTC. None for `total`. |
+| `spentSince` | What the jobs' steps spent since a moment: a step counts at its end, or at its start with no end. A date that does not parse counts. |
+| `SpendReport`, `spendReport` | The cap, its window, the window's start and the spend in it, for `crew stats` and the panel. |
+| `spendLine` | The `crew stats` line. |
+| `capReached` | The stop note when the spend is at the cap or above it, else undefined. |
+| `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, `crew run --ci` (before it assigns the issue), a board pass, a one-issue or list start, and `crew improve` call it first. |
+| `storeCapReached` | The cap's note for a store's home, or undefined. It reads the job files itself and skips one that cannot be read, with a count on stderr, so one bad file never stops every job. A list run checks it before a fix job. |
+| `capHandedOver` | Whether `crew resume --cost-cap` only hands the cap over (a crew process holds the job, or it waits for a person) and runs nothing. The panel runner lets only such a resume past its busy checks. Same rule as `canChangeCap` in the page. |
+| `budgetStop` | Why a job stops before its next model step: a cap a person sent is taken first (#113), then its own cap, then the spending cap. Undefined at pushing and for a waiting job. |
+| `checkCostCap` | Checks a person's new cap for one job (#113) before anything changes: not a CI job, not done, cancelled or failed for good; above 0 and at most $50; for an over-budget job, above what it spent. |
+| `askCostCap` | `crew resume --cost-cap` on a job another process runs: checks the cap, hands it to that process (`sendCostCap`) and starts no second runner. If that process let go meanwhile, it takes the cap itself under the job's lock. Returns the job as it will be, with a note. |
+| `setCostCap` | The new cap on a job this process holds, saved. A cap sent earlier is dropped first, so it cannot undo this one. |
+| `takeCostCap` | The running loop takes a sent cap at each check, checked again; a file that is not a number fails the job. A stop and a resume take it in drop mode: a cap that no longer fits is dropped with a warning, never thrown. |
 
 ## src/stats.ts
 
@@ -386,6 +420,7 @@ The base branch (#131), for `src/actions.ts`.
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate and a repo, it refuses a Tier 2 list that replaces the built-in one. |
+| `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. |
 
@@ -396,16 +431,20 @@ The base branch (#131), for `src/actions.ts`.
 | `CrewConfig` | The settings type. |
 | `SandboxConfig` | The type of the `sandbox` key. |
 | `RoleModels` | A model for each role that it names. |
+| `ModelSetting`, `ModelSettings` | A role's model in the settings or `.crew.json`: a name, or `{ model, fallback }` (#117). |
+| `checkModelSetting` | One role's model setting as written: a safe name, or exactly `{ model, fallback }` with two safe names that are not the same model (the reasoning level does not count). |
+| `layerModels` | Each role's model and fallback from model settings in order: a later layer that names a role replaces both, so a fallback never outlives its model. |
 | `ARC_TOOLS` | The Arc tools, by exact name. |
 | `ALLOWED_TOOLS` | The most each role can have. |
 | `DEFAULTS` | The default settings. |
 | `MAX_COST_CAP_USD` | The highest cap: 50. |
+| `MAX_SPEND_CAP_USD` | The highest spending cap for all jobs: 5000. |
 | `TEST_TIMEOUT_MS` | 30 minutes: how long crew's own test run may take, on the host or in a sandbox container. |
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
-| `validateConfig` | Checks settings. |
+| `validateConfig` | Checks settings. The vendor rule covers each fallback pair a job can reach (#117). |
 | `repoConfig` | Reads `.crew.json`, with no checks. |
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
-| `withJobModels` | Puts a job's own models over a config, and checks the result. |
+| `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
@@ -857,6 +896,19 @@ A parked job (#101): the commands it waits on, as plain text. The page escapes a
 | `parkedConfirm` | The Approve and Reject sheets: the exact commands, one per line, the ones that cannot be granted marked. Allowing is the red button; with no grantable command, Approve says "Go on". |
 | `parkedLine` | One line for the Board card: how many commands wait, and the first one. |
 
+## src/panel/ui/budget.js
+
+Pure helpers for money on the page: the spending cap for all jobs on the Settings tab (#112), and a job's own cap on its page (#113).
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_SPEND_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
+| `SPEND_WINDOWS` | The window choices and their labels. |
+| `spendNow` | One sentence: the cap and the spend in its window. |
+| `spendSection` | The Settings section: the cap, the window, the spend now. |
+| `spendUpdate` | What **Save changes** sends for the cap, or the error to show. Blank removes the cap; a number the browser could not read is an error. |
+| `canChangeCap`, `capCopy` | Whether the job page offers **Change cost cap** (a running or waiting local job, not at a push), and its sheet. It sends `resume` with `costCap` (#113). |
+
 ## src/panel/ui/models.js
 
 Pure helpers for the rows of model and reasoning.
@@ -867,6 +919,7 @@ Pure helpers for the rows of model and reasoning.
 | `ROLE_INFO` | What each role does, and its suggested models. |
 | `collectModels`, `modelRows` | Reads and draws the rows. |
 | `scopeValues`, `inheritedModels` | What is set at a scope, and what a blank row gets. |
+| `fallbackNotes` | The same lines as `src/flow-fallback.ts`, for the job page. A test keeps them equal. |
 
 ## src/panel/ui/riskmap.js
 

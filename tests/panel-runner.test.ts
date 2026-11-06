@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -158,6 +158,12 @@ describe("panel runner: process", () => {
 		record({ repo, task: "t" });
 		assert.throws(() => runner.start({ action: "resume", profile: "crew", jobId: ID }), /busy/);
 		assert.throws(() => runner.start({ action: "reject", profile: "crew", jobId: ID }), /busy/);
+		assert.throws(() => runner.start({ action: "resume", profile: "crew", jobId: ID, costCap: 9 }), /busy/, "no process holds this job's lock: that resume would run it (#113)");
+		writeFileSync(join(home, "jobs", `${ID}.lock`), JSON.stringify({ token: "t", pid: process.pid, startedAt: new Date().toISOString() }));
+		const cap = runner.start({ action: "resume", profile: "crew", jobId: ID, costCap: 9 }); // a live process holds it: crew only hands the cap over
+		assert.deepEqual(cap.argv, ["resume", ID, "--cost-cap", "9", "--cap-only"], "the CLI only saves it, whatever the lock does meanwhile");
+		await waitFor(() => runner.get(cap.id)?.exitCode === 0);
+		rmSync(join(home, "jobs", `${ID}.lock`));
 		record({ repo, task: "t", endedAt: new Date(Date.now() + 60_000).toISOString() });
 		const r = runner.start({ action: "resume", profile: "crew", jobId: ID });
 		await waitFor(() => runner.get(r.id)?.exitCode === 0);

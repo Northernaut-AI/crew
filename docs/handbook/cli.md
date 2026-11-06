@@ -144,7 +144,7 @@ With a job id, shows that job. With no id, shows all jobs, oldest first.
 crew stats [--json]
 ```
 
-Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. Crew counts steps that still run, but leaves them out of the times. With `--json`, the output is JSON.
+Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. Crew counts steps that still run, but leaves them out of the times. The last line is the spending cap for all jobs, its window and the spend in it (`spend` in the JSON). See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs). With `--json`, the output is JSON.
 
 ## crew approve
 
@@ -204,7 +204,7 @@ Deletes the job file. Crew allows this only for a stopped job: `done`, `cancelle
 ## crew resume
 
 ```
-crew resume [<job>] [--cost-cap <usd>]
+crew resume [<job>] [--cost-cap <usd> [--cap-only]]
 ```
 
 Continues from the last saved point.
@@ -212,14 +212,10 @@ Continues from the last saved point.
 | Flag | Meaning |
 | --- | --- |
 | `<job>` | The job. With no job, crew resumes all jobs in `planning`, `reproducing`, `working`, `reviewing`, `pushing` or `failed`. |
-| `--cost-cap <usd>` | A higher cap for an over-budget job. It needs a job id. |
+| `--cost-cap <usd>` | A new cap for the job, above 0 and at most $50. It needs a job id. |
+| `--cap-only` | With `--cost-cap`: only save the cap, never run the job. The process that runs the job takes it at its next check; with none, crew saves it under the job's lock. The panel's **Change cost cap** sends it, so a run that ends just then cannot make the panel's request run the job. |
 
-`--cost-cap` is refused unless all of these are true:
-
-- The job status is `over_budget`.
-- The job is not a CI job.
-- The job saved `resumeFrom`.
-- The new cap is above the money already spent and at most $50.
+`--cost-cap` works on a job in any status but `done`, `cancelled` and `failed` with no `resumeFrom`, and never on a CI job (#113). When another crew process runs the job, crew hands the cap to that process, which takes it at its next check; it starts no second run. A lower cap is allowed: below the money spent, the job stops as `over_budget` at its next check. For an `over_budget` job the cap must be above the money spent, and the job saved `resumeFrom`. A crew step cannot run it (`CREW_ROLE`). See [Change the cap of a job](budget.md#change-the-cap-of-a-job).
 
 A job stuck in `planning` with no step, on another branch, is cancelled and runs nothing.
 

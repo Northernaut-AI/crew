@@ -1,3 +1,4 @@
+import { spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName, skipsOf } from "/render.js";
 import { riskMapSection } from "/riskmap.js";
@@ -17,14 +18,14 @@ export const JOB_ROLES = ["planner", "worker", "reviewer", "reproducer"];
 /** The choices the model fields offer. Empty when Pi could not list them: the fields still take a typed name. */
 export const modelChoicesList = (choices) => `<datalist id="model-choices">${choices.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`;
 
-/** The role rows of a form, as a `collectModels` answer. */
+/** The role rows of a form, as a `collectModels` answer. A form without fallback fields (New job) sends none. */
 export function readModelRows(prefix, roles) {
-	return collectModels(Object.fromEntries(roles.map((r) => [r, { id: $(`#${prefix}-${r}-model`).value, level: $(`#${prefix}-${r}-level`).value }])));
+	return collectModels(Object.fromEntries(roles.map((r) => [r, { id: $(`#${prefix}-${r}-model`).value, level: $(`#${prefix}-${r}-level`).value, fbId: $(`#${prefix}-${r}fb-model`)?.value ?? "", fbLevel: $(`#${prefix}-${r}fb-level`)?.value ?? "" }])));
 }
 
 export async function settingsScreen() {
 	const riskScope = state.riskScope ?? "";
-	const { settings, defaults, modelChoices, modelsError, riskMap } = await api(`/api/settings${riskScope ? `?repo=${encodeURIComponent(riskScope)}` : ""}`);
+	const { settings, defaults, spend, modelChoices, modelsError, riskMap } = await api(`/api/settings${riskScope ? `?repo=${encodeURIComponent(riskScope)}` : ""}`);
 	const scope = state.settingsScope ?? "";
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
@@ -60,9 +61,10 @@ export async function settingsScreen() {
 				<select id="s-tier2" class="field" aria-describedby="s-tier2-help s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
 			<dl class="options" id="s-tier2-options">${TIER2_OPTIONS.map(([, t, job, board]) => `<dt>${t}</dt><dd>${job} <span class="muted">On the Board: ${board}</span></dd>`).join("")}</dl>
 		</div>
+		${spendSection(settings, spend)}
 		<details class="more"><summary>What still stops a job</summary><ul>
 			<li>A review that says NEEDS HUMAN, or gives no verdict.</li>
-			<li>The last review round, a moved branch, or the cost cap.</li>
+			<li>The last review round, a moved branch, the job's cost cap, or the spending cap for all jobs.</li>
 			<li>Board jobs and jobs with no permission gate always ask for approval. Other people write issues. Start job on one issue can skip, for that job only.</li>
 			<li>These switches are defaults for new jobs. New job can change them for one job. CI jobs use their own boxes there.</li>
 		</ul></details>
@@ -71,12 +73,14 @@ export async function settingsScreen() {
 		<label for="s-scope">Applies to</label>
 		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>
 		<p class="muted">${scope ? "This folder only. A blank row uses the model shown." : "A blank row uses the model shown."}</p>
-		<div class="group">${modelRows("s", ROLES, values, inheritedModels(defaults, settings, scope), ROLE_INFO)}</div>
+		<div class="group">${modelRows("s", ROLES, values, inheritedModels(defaults, settings, scope), ROLE_INFO, true)}</div>
 		${modelChoicesList(modelChoices)}
 		${modelsError ? `<p class="muted">${esc(modelsError)}. Type a model name, as provider/model.</p>` : ""}
 		<details class="more"><summary>How crew picks a model</summary><ul>
 			<li>The later one wins: all folders, the repo's .crew.json, this folder, then one job.</li>
-			<li>The reviewer and the worker must be from different vendors.</li>
+			<li>The reviewer and the worker must be from different vendors, also with their fallbacks.</li>
+			<li>A fallback runs a step once more when its model cannot run: no credit, a quota or rate limit, a model not found, or a login error. Never for a blocked command, a failed test or a cancel. The job page says when a step used one.</li>
+			<li>A fallback belongs to its model: a later layer, or one job's model, replaces both.</li>
 			<li>A change reaches the next step of a running job.</li>
 			<li>Suggestions are a judgement from each role's job and price, not test results. Radius charges per use.</li>
 		</ul></details>
@@ -113,12 +117,14 @@ export async function saveSettingsForm() {
 	const error = $("#s-error");
 	error.textContent = "";
 	const { models, error: rowError } = readModelRows("s", ROLES);
-	if (rowError) {
-		error.textContent = rowError;
+	const cap = $("#s-spend-cap");
+	const spend = spendUpdate(cap.value, cap.validity.badInput, $("#s-spend-window").value);
+	if (rowError || spend.error) {
+		error.textContent = rowError ?? spend.error;
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, tier2: $("#s-tier2").value, models, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {

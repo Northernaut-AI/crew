@@ -1105,6 +1105,7 @@ describe("CI flags", () => {
 	test("ciMain passes the flags to the job", async () => {
 		let opts: unknown;
 		const crew = {
+			store: new Store(mkdtempSync(join(tmpdir(), "crew-ci-flags-"))), // ciMain checks crew's spending cap with it (#112)
 			start: async (_t: string, _r: string, o: unknown) => {
 				opts = o;
 				return { status: "done", prUrl: "u", steps: [], costTotal: 0 } as unknown as Job;

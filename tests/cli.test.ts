@@ -127,6 +127,8 @@ test("resumeArgs: a job with an optional --cost-cap; a bad cap is an error, neve
 	assert.throws(() => resumeArgs(["j1", "--cost-cap", "-5"]), /--cost-cap/);
 	assert.throws(() => resumeArgs(["j1", "--cost-cap", "51"]), /at most 50/);
 	assert.throws(() => resumeArgs(["--cost-cap", "10"]), /needs a job/);
+	assert.deepEqual(resumeArgs(["j1", "--cost-cap", "10", "--cap-only"]), { id: "j1", costCap: 10, capOnly: true });
+	assert.throws(() => resumeArgs(["j1", "--cap-only"]), /--cap-only needs --cost-cap/);
 });
 
 test("positional: options and their values are skipped, first word kept (Phase 4/5 bugs)", () => {

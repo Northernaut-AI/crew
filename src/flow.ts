@@ -1,15 +1,17 @@
 import { dirname } from "node:path";
 import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, workerRoundStop } from "./base-sync.ts";
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
+import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from "./budget.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, warnUnchecked, workerStop } from "./flow-asks.ts";
 import { newJob, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
-import { allowedFor, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, raiseCostCap, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { allowedFor, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { runWithFallback } from "./flow-fallback.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
-import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
-import { cancelRequested, requestStop, withJobLock } from "./job-lock.ts";
+import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
+import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
@@ -26,7 +28,8 @@ const MAX_TEST_FIXES = 2;
  *   needs_human -(approve)-> reviewing if the code changed since the last review, else working with the last review   (never straight to push)
  *   parked (a step's commands the gate could not check, src/flow-asks.ts): needs_human -(approve)-> that step again, those commands allowed once
  *   any point: over_budget | failed | cancelled
- *   over_budget -(resume with a higher cap from a human)-> where it stopped. A push is never stopped: it costs no model money.
+ *   over_budget -(resume with a higher cap from a human, or under crew's spending cap again)-> where it stopped. A push is never stopped: it costs no model money.
+ *   A person may change a job's cap at any status but done, cancelled and failed for good (#113); a running job takes it at its next check.
  *
  * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
  * awaiting_push_approval, and only a human `approve` from there pushes.
@@ -54,7 +57,7 @@ const MAX_TEST_FIXES = 2;
  * (a local job unless `noIssues`, once its plan passed; a CI job only after its push, with `ci.fileIssues`), or on request at any status but a running one (`fileIssues`).
  */
 export class Crew {
-	private readonly store: Store;
+	readonly store: Store; // public: `crew run --ci` checks crew's spending cap with it before it assigns the issue (#112)
 	private readonly engine: Engine;
 	private readonly actions: Actions;
 	private readonly configFor: (repo: string, base?: string) => CrewConfig;
@@ -76,6 +79,7 @@ export class Crew {
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
 	async start(task: string, repo: string, opts: StartOptions = {}): Promise<Job> {
+		refuseNewJob(this.store); // crew's spending cap (#112): before the job file, a branch or a worktree exists
 		const job = newJob(task, repo, withJobModels(this.configFor(repo, repo), opts.models), opts, dirname(this.store.dir));
 		this.store.save(job);
 		return withJobLock(this.store.dir, job.id, async () => { // from the first save, before any await (#55): a reject during setup waits
@@ -163,16 +167,15 @@ export class Crew {
 
 	/**
 	 * Continue a job after a crash or restart, from the last saved point.
-	 * `costCap`: a human's higher cap for an over-budget job. Never re-read from .crew.json here: the worker can write that file.
+	 * `costCap`: a human's new cap (#113). Never re-read from .crew.json here: the worker can write that file. `capOnly` (the panel): only save it, never run the job.
 	 */
-	async resume(id: string, costCap?: number): Promise<Job> {
+	async resume(id: string, costCap?: number, capOnly = false): Promise<Job> {
+		if (costCap !== undefined && (capOnly || lockHolder(this.store.dir, id))) return askCostCap(this.store, id, costCap); // to the live run, or saved under the lock: no run here
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
-			if (costCap !== undefined) {
-				raiseCostCap(job, costCap);
-				this.store.save(job);
-			}
-			if (job.status === "failed" && job.resumeFrom) job.status = job.resumeFrom;
+			if (takeCostCap(job, this.store.dir, true)) this.store.save(job); // a cap sent to a run that ended first (#113)
+			if (costCap !== undefined) setCostCap(job, costCap, this.store);
+			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && job.costTotal <= job.costCap))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
 			return this.advance(isRunning(job) ? { ...job, note: undefined } : job); // the old stop reason is not true while it runs (#74)
 		});
 	}
@@ -211,11 +214,8 @@ export class Crew {
 		try {
 			while (true) {
 				if (cancelRequested(this.store.dir, job.id)) return job; // rejected from another process: it sets the status
-				// Not at pushing: it spends nothing, and stopping there would throw away a reviewed change.
-				if (job.status !== "pushing" && job.costTotal > job.costCap) {
-					if (job.status !== "over_budget") job.resumeFrom = job.status;
-					return this.stop(job, "over_budget", `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}`);
-				}
+				const over = budgetStop(job, this.store); // this job's cap, then crew's spending cap (#112); never at pushing, which spends nothing
+				if (over) return this.stop(Object.assign(job, { resumeFrom: job.status }), "over_budget", over);
 				switch (job.status) {
 					case "planning": {
 						// No step yet, so setup may never have finished: a crash, or a job from before setup failures cancelled it.
@@ -370,7 +370,7 @@ export class Crew {
 		}
 		step.status = "running";
 		this.store.save(job);
-		await runCounted(this.engine, this.store.dir, job, step, stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume), () => this.store.save(job));
+		await runWithFallback(this.engine, this.store, job, step, cfg, prompt, resume); // once more on the role's fallback when its model cannot serve (#117)
 		this.store.save(job);
 		return step;
 	}
@@ -383,6 +383,7 @@ export class Crew {
 
 	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */
 	private stop(job: Job, status: Job["status"], note?: string): Job {
+		takeCostCap(job, this.store.dir, true); // a cap a person sent while it ran (#113), before the status changes; a refused one never fails a stop
 		const left = markProposed(job, status, dirname(this.store.dir)); // a proposal, or a reject of one: a board pass leaves its issue (#137)
 		job.status = status;
 		job.note = [note, left].filter(Boolean).join("; ") || undefined;

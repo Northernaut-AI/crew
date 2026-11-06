@@ -3,11 +3,13 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
+import { refuseNewJob, spendLine, spendReport } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
+import { fallbackNotes } from "./flow-fallback.ts";
 import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
@@ -18,7 +20,7 @@ import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
 import { formatStats, jobStats } from "./stats.ts";
-import { withJobLock } from "./job-lock.ts";
+import { dropSentCap, withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -42,12 +44,14 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew publish --handoff <dir> --repo <path> [--result <file>]
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
-  crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
+  crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs; crew's spending cap and the spend in its window
   crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw); --result: what you did or found, for the next step;
                                       a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job
   crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
-  crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
+  crew resume [<job>] [--cost-cap <usd> [--cap-only]]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets the job's cap,
+                                      also while it runs or waits (a running job takes it at its next check, with no second run);
+                                      --cap-only: only save the cap, never run the job (the panel's Change cost cap)
   crew log <job> [planner|reproducer|worker|reviewer|coach]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
@@ -82,6 +86,7 @@ function summary(job: Job): string {
 		`  task: ${job.task}`,
 		...(job.note ? [`  note: ${job.note}`] : []),
 		...(job.gateWarning && !["done", "cancelled"].includes(job.status) ? [`  warning: ${job.gateWarning}`] : []),
+		...fallbackNotes(job).map((n) => `  fallback: ${n}`),
 		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
 		...(issues ? [`  ${issues}`] : []),
@@ -149,12 +154,14 @@ export function panelArgs(args: string[]): { port: number; host: string; exposed
 }
 
 /** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
-export function resumeArgs(args: string[]): { id?: string; costCap?: number } {
+export function resumeArgs(args: string[]): { id?: string; costCap?: number; capOnly?: true } {
 	const id = positional(args, ["--cost-cap"])[0];
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
+	const capOnly = args.includes("--cap-only");
+	if (capOnly && costCap === undefined) throw new Error("--cap-only needs --cost-cap: crew resume <job> --cost-cap <usd> --cap-only");
 	if (costCap === undefined) return { id };
 	if (!id) throw new Error("--cost-cap needs a job: crew resume <job> --cost-cap <usd>");
-	return { id, costCap };
+	return { id, costCap, ...(capOnly ? { capOnly: true as const } : {}) };
 }
 
 export const UNFINISHED: Job["status"][] = ["planning", "reproducing", "working", "reviewing", "pushing", "failed"];
@@ -172,7 +179,9 @@ export async function deleteJob(store: Store, actions: Pick<GitActions, "removeW
 	return withJobLock(store.dir, id, async () => {
 		const found = store.list().find((j) => j.id === id);
 		if (found && DELETABLE.includes(found.status) && !holdsIssue(found) && found.baseRepo && found.repo !== found.baseRepo) await actions.removeWorktree(found.baseRepo, found.repo);
-		return store.remove(id);
+		const gone = store.remove(id);
+		dropSentCap(store.dir, id); // a cap sent for it (#113): nothing will take it now
+		return gone;
 	});
 }
 
@@ -236,8 +245,9 @@ async function main(argv: string[]) {
 			console.log(rest[0] ? summary(store.load(rest[0])) : store.list().map(summary).join("\n\n") || "no jobs");
 			return;
 		case "stats": {
-			const stats = jobStats(store.list());
-			console.log(rest.includes("--json") ? JSON.stringify(stats, null, 2) : formatStats(stats));
+			const jobs = store.list();
+			const stats = { ...jobStats(jobs), spend: spendReport(readSettings(home), jobs) }; // crew's spending cap and its window (#112)
+			console.log(rest.includes("--json") ? JSON.stringify(stats, null, 2) : `${formatStats(stats)}\n${spendLine(stats.spend)}`);
 			return;
 		}
 		case "approve":
@@ -262,12 +272,12 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "resume": {
-			const { id: only, costCap } = resumeArgs(rest);
+			const { id: only, costCap, capOnly } = resumeArgs(rest);
 			const ids = only ? [only] : store.list().filter((j) => UNFINISHED.includes(j.status)).map((j) => j.id);
 			if (!ids.length) console.log("nothing to resume");
 			const done: Job[] = [];
 			for (const id of ids) {
-				const job = await (await crewFor(id)).resume(id, costCap);
+				const job = await (await crewFor(id)).resume(id, costCap, capOnly);
 				console.log(summary(job));
 				done.push(job);
 			}
@@ -277,7 +287,7 @@ async function main(argv: string[]) {
 		case "log": {
 			const job = store.load(need(rest[0]));
 			for (const s of job.steps.filter((s) => !rest[1] || s.role === rest[1])) {
-				console.log(`\n===== ${s.role} round ${s.round} (${s.model}, ${s.status}, $${s.cost.toFixed(3)}) =====\n${s.output ?? s.error ?? ""}`);
+				console.log(`\n===== ${s.role} round ${s.round} (${s.model}${s.fallbackFrom ? `, fallback for ${s.fallbackFrom.model}` : ""}, ${s.status}, $${s.cost.toFixed(3)}) =====\n${s.output ?? s.error ?? ""}`);
 			}
 			return;
 		}
@@ -285,6 +295,7 @@ async function main(argv: string[]) {
 			const baseIdx = rest.indexOf("--base");
 			const piRepo = piRepoDir(optionValue(rest, "--pi"));
 			const id = need(positional(rest, ["--pi", "--base"])[0]);
+			refuseNewJob(store); // crew's spending cap (#112); improve's own spend is not counted against it
 			console.log(`Improving from job ${id} (skills in ${piRepo}); ${SAMPLES} runs per arm, cost cap $${IMPROVE_CAP_USD} ...`);
 			const run = await new Improver(store, await createEngine({ ci: false }), new GitTrialEnv(), settingsConfigFor(home)).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
 			console.log(`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}${run.note ? `  (${run.note})` : ""}`);
