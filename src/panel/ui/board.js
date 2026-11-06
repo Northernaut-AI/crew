@@ -35,7 +35,15 @@ function prCard(p) {
 		<div class="row"><span class="chip ${c.tone}">${esc(c.text)}</span>${p.draft ? `<span class="chip attention">Draft</span>` : ""}${p.fork ? `<span class="chip attention">Fork</span>` : ""}${p.job ? `<a class="chip active" href="${esc(routeFor({ tab: "jobs", jobId: p.job.id }))}">Crew</a>` : ""}${p.review === "APPROVED" ? `<span class="chip good">Approved</span>` : p.review === "CHANGES_REQUESTED" ? `<span class="chip bad">Changes asked</span>` : ""}</div>
 		<div class="meta">${esc(p.author)} · ${esc(p.head)} into ${esc(p.base)}</div>
 		${p.blockers.length ? `<div class="meta">${esc(p.blockers.join("; "))}</div>` : ""}
-		<div class="bcard-do">${p.draft ? `<button class="btn small" data-pr-ready="${p.number}">Mark ready</button>` : ""}${p.ci.state === "failing" && !p.fork ? (p.fixing ? `<span class="chip active">Fixing</span>` : `<button class="btn small" data-fix-pr="${p.number}">Fix checks</button>`) : ""}<button class="btn small ${p.blockers.length ? "" : "primary"}" data-accept="${p.number}" ${p.blockers.length ? "disabled" : ""}>Accept</button></div></article>`;
+		<div class="bcard-do">${p.draft ? `<button class="btn small" data-pr-ready="${p.number}">Mark ready</button>` : ""}${fixButtons(p)}<button class="btn small ${p.blockers.length ? "" : "primary"}" data-accept="${p.number}" ${p.blockers.length ? "disabled" : ""}>Accept</button></div></article>`;
+}
+
+/** Fix checks for failing CI, Fix review for changes asked (#132); one fix job per PR at a time, and never on a fork. */
+function fixButtons(p) {
+	const checks = p.ci.state === "failing", review = p.review === "CHANGES_REQUESTED";
+	if (p.fork || !(checks || review)) return "";
+	if (p.fixing) return `<span class="chip active">Fixing</span>`;
+	return `${checks ? `<button class="btn small" data-fix-pr="${p.number}">Fix checks</button>` : ""}${review ? `<button class="btn small" data-fix-review="${p.number}">Fix review</button>` : ""}`;
 }
 
 const CHECK_TONE = { passed: "good", failed: "bad", running: "active" };
@@ -56,6 +64,13 @@ function fixSheet(p) {
 		<p class="meta">Failing: ${esc(failed.map((c) => c.name).join(", "))}</p>
 		${p.author ? `<p class="warn">This PR is by <b>${esc(p.author)}</b>: the push adds commits to their branch.</p>` : ""}
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-fix-pr="${p.number}" data-sha="${esc(p.sha)}">Start job</button></div>`);
+}
+
+function fixReviewSheet(p) {
+	sheet(`<h2 id="sheet-title">Fix the review of #${p.number}?</h2><p>${esc(p.title)}</p>
+		<p>Crew starts a job on <span class="mono">${esc(p.head)}</span> with the open review comments from people with write access to the repo. It always asks you to approve the plan and the push. After the push, crew replies on each thread with what changed; the reviewer resolves it.</p>
+		${p.author ? `<p class="warn">This PR is by <b>${esc(p.author)}</b>: the push adds commits to their branch.</p>` : ""}
+		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-fix-review="${p.number}" data-sha="${esc(p.sha)}">Start job</button></div>`);
 }
 
 function acceptSheet(p, methods) {
@@ -152,4 +167,4 @@ async function boardScreen() {
 	</div>`;
 }
 
-export { acceptSheet, autoPickSheet, boardScreen, fixSheet, issueSheet, prSheet, startIssueSheet };
+export { acceptSheet, autoPickSheet, boardScreen, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet };

@@ -16,7 +16,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews"];
 
 export interface ActionRequest {
 	action: string;
@@ -58,6 +58,8 @@ export interface ActionRequest {
 	sha?: string;
 	/** merge: squash, merge or rebase. */
 	method?: string;
+	/** fix-pr: fix the PR's open review comments, not its failing checks (#132). */
+	reviews?: boolean;
 	/** run: this job's budget. resume: a higher cost cap for an over-budget job. */
 	costCap?: number;
 }
@@ -137,6 +139,7 @@ export function buildCommand(r: ActionRequest): Command {
 	if (r.pr !== undefined && !onPr) throw new Error("pr is only allowed for merge, pr-ready and fix-pr");
 	if (r.sha !== undefined && r.action !== "merge" && r.action !== "fix-pr") throw new Error("sha is only allowed for merge and fix-pr");
 	if (r.method !== undefined && r.action !== "merge") throw new Error("method is only allowed for merge");
+	if (r.reviews !== undefined && r.action !== "fix-pr") throw new Error("reviews is only allowed for fix-pr");
 	if (r.base !== undefined && r.action !== "approve" && r.action !== "run") throw new Error("base is only allowed for approve and run");
 	if (r.issueNumber !== undefined) {
 		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
@@ -174,7 +177,7 @@ export function buildCommand(r: ActionRequest): Command {
 		case "fix-pr": {
 			const repo = repoPath(r.repo);
 			if (typeof r.pr !== "number" || !Number.isInteger(r.pr) || r.pr < 1) throw new Error("pr must be a whole number above 0");
-			const base = [r.action, "--repo", repo, "--pr", String(r.pr)];
+			const base = [r.action, "--repo", repo, "--pr", String(r.pr), ...(flag(r.reviews, "reviews") ? ["--reviews"] : [])];
 			if (r.action === "pr-ready") return cmd(base);
 			if (r.action === "fix-pr" && r.sha === undefined) return cmd(base);
 			if (typeof r.sha !== "string" || !FULL_SHA.test(r.sha)) throw new Error("sha must be a full commit id");

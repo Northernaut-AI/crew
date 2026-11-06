@@ -119,6 +119,7 @@ The PR body says `Closes #<issue>`.
 | --- | --- |
 | You closed a PR without merging | Run `crew reject <job>`, so the issue can be picked again. |
 | You want to stop a board job | Run `crew reject <job>`. This frees the issue and the slot. |
+| A reviewer asked for changes on a PR | Tap **Fix review** on its card, or run `crew fix-pr --repo <path> --pr <n> --reviews`. Crew makes the changes on the PR's branch, and after the push you approve, it replies on each thread. |
 | A pass says "another crew board pass is running in this repo (or crashed)" | If no pass runs in that repo, delete the file the message names. A pass in another repo does not stop this one. |
 
 ## Limit: one shared database
@@ -127,4 +128,4 @@ All worktrees share one local database. A job that can share slots gets this ins
 
 ## In the panel
 
-The **Board** tab has the same actions: repo, jobs at once, **Dry run** and **Start**. See [Board tab](panel.md#board-tab).
+The **Board** tab has the same actions: repo, jobs at once, **Dry run** and **Start**. A PR card also has **Fix checks** for failing checks and **Fix review** for changes requested (#132). See [Board tab](panel.md#board-tab).

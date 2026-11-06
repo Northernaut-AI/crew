@@ -263,6 +263,13 @@ describe("panel PR actions", () => {
 		for (const sha of ["abc1234", "--admin", ""]) assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, sha }), /sha must/);
 		assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, method: "squash" }), /method is only/);
 	});
+	test("fix PR reviews: the --reviews option, a boolean, for fix-pr alone (#132)", () => {
+		assert.deepEqual(buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, sha: SHA, reviews: true }).args, ["fix-pr", "--repo", "/r", "--pr", "7", "--reviews", "--sha", SHA]);
+		assert.deepEqual(buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, reviews: false }).args, ["fix-pr", "--repo", "/r", "--pr", "7"]);
+		for (const reviews of ["true", 1, "--admin"]) assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 7, reviews } as never), /reviews must be true or false/);
+		assert.throws(() => buildCommand({ action: "merge", profile: "crew", repo: "/r", pr: 7, sha: SHA, reviews: true }), /reviews is only allowed for fix-pr/);
+		assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew-plain", repo: "/r", pr: 7, reviews: true }), /gate/);
+	});
 	test("those fields belong to those actions", () => {
 		assert.throws(() => buildCommand({ action: "board", profile: "crew", repo: "/r", pr: 7 }), /pr is only/);
 		assert.throws(() => buildCommand({ action: "pr-ready", profile: "crew", repo: "/r", pr: 7, sha: SHA }), /sha is only/);
