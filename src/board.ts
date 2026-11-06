@@ -217,7 +217,7 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
  * another process may have given it back already) and is cleared after, so a later reject cannot remove a person who
  * assigned themselves since (#78).
  */
-async function giveBack(github: GhBoard, store: Store, repo: string, issue: BoardIssue, job: Job, setStatus: (i: BoardIssue, s: string) => Promise<unknown>, warnings: string[]): Promise<void> {
+export async function giveBack(github: GhBoard, store: Store, repo: string, issue: BoardIssue, job: Job, setStatus: (i: BoardIssue, s: string) => Promise<unknown>, warnings: string[]): Promise<void> {
 	if (job.status !== "cancelled") return;
 	await setStatus(issue, "Todo");
 	await withJobLock(store.dir, job.id, async () => {

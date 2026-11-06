@@ -434,7 +434,7 @@ The base branch (#131), for `src/actions.ts`.
 | `runBoard` | One pass, with that repo's lock. |
 | `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. |
 | `startListIssue` | A list run's next issue (#96): as `startIssue`, with the run's id and its two skips and the issue's text from when the person picked it, under the repo's board pass lock only while it claims. Comes back when the job is saved; its `job` ends when the job stops. |
-| `claimChecked`, `claimIssue`, `giveBack` | The checks and the claim both starts share, and giving the issue back when the job was cancelled at the start. |
+| `claimChecked`, `claimIssue`, `giveBack` | The checks and the claim both starts share, and giving the issue back when the job was cancelled at the start. A list run's cancel during a start calls `giveBack` too (#138). |
 | `issueJob` | The job that holds an issue of a repo: one that gave it back (`givesBack`: cancelled, or an accepted proposal) does not. |
 | `withBoardLock` | Runs work with a repo's board pass lock; refuses at once when another holds it. |
 | `boardPass` | The work of one pass. |
@@ -470,7 +470,7 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `takeText` | A resume after an edit: the issue's text now becomes the run's copy, unless GitHub changed it after the person looked (`seen`). |
 | `Seen`, `changedSince` | When the person last looked at each issue (GitHub's `updatedAt`), and why an issue is newer than that. |
 | `finishCancel` | Ends a cancelled run: rejects its current job, then marks the run cancelled. Only the process that holds the run's lock runs it: the driver, or `cancelList` once the driver let go. `cancelList`'s wait is the guard (#138). |
-| `cancelAsked` | A cancel request, or a run file another process marked cancelled, read again from disk. A cancel that comes while `startNext` creates the job: the driver asks that job to stop (`askToStop`), waits for it, then ends the run (#138). |
+| `cancelAsked` | A cancel request, or a run file another process marked cancelled, read again from disk. `startNext` checks it just before the start (then no job starts) and right after; a cancel that came while it created the job makes the driver ask that job to stop (`askToStop`, cleared in a `finally`, also when the start throws), wait for it, end the run, and give the issue back (card to Todo, `giveBack`) (#138). |
 | `nap`, `pause`, `skip`, `waited` | Helpers: sleep until the next poll (woken by a cancel), and the three ways a step ends. |
 
 ## src/list-state.ts

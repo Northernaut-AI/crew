@@ -544,8 +544,11 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 			onJob: (j) => ((asked = existsSync(join(h.store.dir, `${j.id}.cancel`))), (ended = true), asked ? { status: "planning" } : {}),
 		});
 		// The cancel comes from another process after the job is saved, before startListIssue returns (the Board's status call).
-		h.deps.github.setStatus = async () => void writeFileSync(join(listsDir(h.home), `${listRuns(h.home)[0].id}.cancel`), "");
+		const statuses: string[] = [];
+		h.deps.github.setStatus = async (_r, _u, s) => void (statuses.push(s), s === "In Progress" && writeFileSync(join(listsDir(h.home), `${listRuns(h.home)[0].id}.cancel`), ""));
 		const run = await h.run([8, 9]);
+		assert.deepEqual(statuses, ["In Progress", "Todo"], "the issue's card goes back to Todo, as at a reject during a start");
+		assert.ok(!existsSync(join(h.store.dir, `${h.store.list()[0].id}.cancel`)), "the job's stop request is cleared");
 		assert.ok(ended, "the driver returned only after the job it started had stopped");
 		assert.ok(asked, "the job was asked to stop: a reject in the same process would not stop it");
 		await new Promise((r) => setTimeout(r, 20));
@@ -553,6 +556,21 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 		assert.deepEqual([run.status, job.status, h.rejected, h.starts.length], ["cancelled", "cancelled", [job.id], 1], "the job stays rejected, and #9 never starts");
 		assert.equal(loadList(h.home, run.id).status, "cancelled");
 		assert.ok(!existsSync(join(listsDir(h.home), `${run.id}.cancel`)), "the request is cleared");
+	});
+
+	test("a cancel before the start starts no job; one whose start throws still clears the job's stop request (#138)", async () => {
+		const h = harness({ issues: [issue(1)] });
+		let reads = 0;
+		const read = h.deps.github.issue.bind(h.deps.github);
+		// The first read is createList's; the second is startNext's, just before it would start the job.
+		h.deps.github.issue = async (r, n) => (++reads === 2 && writeFileSync(join(listsDir(h.home), `${listRuns(h.home)[0].id}.cancel`), ""), read(r, n));
+		const run = await h.run([1]);
+		assert.deepEqual([run.status, h.starts.length], ["cancelled", 0]);
+		const t = harness({ issues: [issue(1)], onJob: () => { throw new Error("worktree setup failed"); } });
+		t.deps.github.setStatus = async () => void writeFileSync(join(listsDir(t.home), `${listRuns(t.home)[0].id}.cancel`), "");
+		const thrown = await t.run([1]);
+		assert.equal(thrown.status, "cancelled");
+		assert.ok(!existsSync(join(t.store.dir, `${t.store.list()[0].id}.cancel`)), "cleared in a finally");
 	});
 
 	test("an issue whose proposal a person accepted is skipped, not paused on for a missing PR (#137)", async () => {

@@ -12,7 +12,7 @@
  * runs, so a restart picks it up without a second driver. A run's jobs carry `listRun`, so a restart follows them instead of
  * starting new ones, and `withClaim` refuses a second job anyway. The board pass lock is taken only around each start.
  */
-import { type BoardIssue, type BoardJobOptions, type GhBoard, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
+import { type BoardIssue, type BoardJobOptions, type GhBoard, giveBack, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
 import { tier2Sources } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
@@ -290,6 +290,7 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 		return skip(run, entry, `#${n} is blocked by ${open.map((b) => `#${b}`).join(", ")}, not merged in this run: skipped`);
 	}
 	if (runsAlone(issue) && d.store.list().some((j) => (j.baseRepo ?? j.repo) === run.repo && holdsSlot(j))) return waited(d, run, entry, "risk:tier2 runs alone: waiting until no other job holds a slot");
+	if (cancelAsked(d, run.id)) return finishCancel(d, run).then(() => "again"); // before the start: no job at all (#138)
 	let started: Awaited<ReturnType<typeof startListIssue>>;
 	try {
 		started = await startListIssue(d.crew as Crew, d.store, d.github, run.repo, n, d.jobOptions, run.id, { title: entry.title, body: entry.body });
@@ -304,8 +305,16 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 	if (cancelAsked(d, run.id)) {
 		const job = currentJob(d.store, run, entry);
 		if (job) askToStop(d.store.dir, job.id);
-		await started.job;
+		try {
+			await started.job;
+		} finally {
+			if (job) clearCancel(d.store.dir, job.id); // also when the start threw: the request must not stop a later run of this job
+		}
 		await finishCancel(d, run); // rejects the stopped job, then ends the run
+		const warnings: string[] = [];
+		// The start set the issue In Progress, and its own give-back saw no cancelled job: as a reject during a start does.
+		if (job) await giveBack(d.github, d.store, run.repo, issue, d.store.load(job.id), (i, s) => d.github.setStatus(run.repo, i.url, s).catch((e: Error) => warnings.push(`#${n}: board status not set to ${s} (${e.message})`)), warnings);
+		entry.note = warnings.join("; ") || undefined;
 		return "again";
 	}
 	Object.assign(entry, { note: undefined, waitingSince: undefined });
