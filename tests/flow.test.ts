@@ -130,6 +130,11 @@ class FakeActions implements Actions {
 		if (this.pr && this.prInto && this.prInto !== (base ?? "main")) throw new PrBaseMismatch(`the open PR ${this.pr} for ${branch} goes into ${this.prInto}, not ${base ?? "main"}`, this.pr);
 		return this.pr;
 	}
+	/** Replies posted on review threads, with the pushes made before each (#132). */
+	replies: { args: unknown[]; pushes: number }[] = [];
+	async replyToReview(...args: unknown[]) {
+		this.replies.push({ args, pushes: this.pushes });
+	}
 	openPrCalls: number[] = [];
 	async openPr(_repo: string, n: number) {
 		this.openPrCalls.push(n);
@@ -784,6 +789,27 @@ describe("crew flow", () => {
 		assert.deepEqual(actions.pushedBranches, ["feature/x"]);
 		assert.equal(job.prUrl, "https://github.com/o/r/pull/9", "the PR it fixes");
 		assert.equal(actions.prsCreated, 0, "never a second PR from someone's branch (#90)");
+	});
+
+	test("a review fix keeps its threads, asks for both approvals, and replies on each only after the push (#132)", async () => {
+		const { crew, actions, engine } = make({ planner: ["P"], worker: ["done\ncomment 10: renamed it, token ghp_abcdefghijklmnopqrstuvwxyz0123\ncomment 20: kept, it is used by @bob"], reviewer: ["Verdict: APPROVE"] });
+		let job = await crew.start("Fix the review comments on PR #9", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }, { id: 20 }] });
+		assert.deepEqual([job.status, job.pushTo, job.fixPr], ["awaiting_plan_approval", "feature/x", 9]);
+		assert.deepEqual(job.reviewComments, [{ id: 10 }, { id: 20 }]);
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.match(job.note ?? "", /after the push, crew replies on 2 review threads/);
+		assert.match(engine.calls.find((c) => c.role === "worker")?.prompt ?? "", /The PR review this job answers[^]*Fix the review comments on PR #9/);
+		assert.deepEqual(actions.replies, [], "nothing on GitHub before a person approves the push");
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "done");
+		assert.deepEqual(actions.pushedBranches, ["feature/x"]);
+		assert.equal(actions.prsCreated, 0);
+		assert.deepEqual(actions.replies.map((r) => [r.args[1], r.args[2], r.pushes]), [[9, 10, 1], [9, 20, 1]], "one per thread, after the push");
+		const [ten, twenty] = actions.replies.map((r) => String(r.args[3]));
+		assert.match(ten, /^renamed it, token \*\*\* \(crew, pushed /);
+		assert.match(twenty, /@\u200bbob/);
+		assert.deepEqual(job.reviewComments, [{ id: 10, replied: true }, { id: 20, replied: true }]);
 	});
 
 	test("a PR fix starts at the commit the person looked at (#90)", async () => {

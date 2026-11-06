@@ -84,7 +84,8 @@ export function pinPushUrl(jobsDir: string, repo: string, url: string): void {
 /** The push approval note says when origin's push URL changed since crew last pushed from this folder: a person's push pins it (#80). */
 export function withPushUrlNote(job: Job, note?: string): string | undefined {
 	const url = job.pushUrlWas ? `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): check it before you approve` : undefined;
-	return [note, url].filter(Boolean).join("; ") || undefined;
+	const replies = job.reviewComments?.length ? `after the push, crew replies on ${job.reviewComments.length} review thread${job.reviewComments.length === 1 ? "" : "s"} with the worker's report line for each (#132)` : undefined;
+	return [note, url, replies].filter(Boolean).join("; ") || undefined;
 }
 
 /** A fix job's PR while it is open: by its number when the job saved one, since a fork's PR can have the same branch name. */

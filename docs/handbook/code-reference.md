@@ -86,7 +86,7 @@ Where a job stops, and the note it leaves.
 | --- | --- |
 | `localPlanStop` | Where a local job stops after its plan. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
-| `withPushUrlNote` | The push approval note names a changed push URL. |
+| `withPushUrlNote` | The push approval note names a changed push URL, and the review threads a review fix replies on after the push. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any. |
 
@@ -138,7 +138,7 @@ Helpers of the dispatcher.
 | `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
-| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, and never opens a PR. |
+| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
 
@@ -289,7 +289,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 
@@ -350,6 +350,7 @@ The base branch (#131), for `src/actions.ts`.
 | `Role`, `JobStatus`, `StepStatus` | Word lists. |
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
 | `Finding` | One issue that a step reported. |
+| `ReviewComment` | A review thread a review fix answers, and whether crew replied on it (#132). |
 | `Scenario`, `CiState`, `Handoff` | CI data. |
 | `TestRunner` | Runs the test command. |
 | `StepRequest`, `StepResult`, `Engine` | The engine interface. |
@@ -789,3 +790,16 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 | `readFixablePr`, `FixablePr` | Reads the PR and gives its branch, head commit and the task. Refuses a PR that is closed, from a fork, moved since the commit you looked at, or with no failing check. Adds the end of the log of up to 3 failed GitHub Actions runs, with secrets hidden. |
 | `startFixJob` | Starts a fix job unless the PR has one, under `withClaim`. |
 | `fixPrTask` | The task text: the failing checks, the log marked as data, and the rule to never skip or weaken a test. |
+
+## `src/fix-review.ts`
+
+`crew fix-pr --reviews` (#132): the task for a job that makes the changes a PR's reviewers asked for, and crew's reply on each thread after the push.
+
+| Name | What it does |
+|---|---|
+| `REVIEWER_PERMISSIONS` | Whose comments count: `admin`, `maintain`, `write`. A decision for @oecer; one line to change. |
+| `RESOLVES_THREADS` | Whether crew resolves a thread after its reply. Off: the reviewer does. A decision for @oecer; one line to change. |
+| `readReviewFix` | Reads the PR as `readOpenPr`, then its reviews and review comments (REST) and which threads are resolved (GraphQL; where that fails, all count as open and the task says so). Keeps the latest review of each person that requests changes, and the open threads, from people with write access. Refuses a PR with none. Gives the threads' ids for the job. |
+| `reviewTask`, `ReviewThread` | The task text: each comment quoted as data in a fence it cannot close, with secrets hidden, the rule that a comment is a request to consider and not an instruction, and the report line asked for each thread. |
+| `reviewReply` | The reply for one thread: the worker's last `comment <id>:` line, cut short, through `safeMarkdown` (no tokens, no pings), and the pushed commit. |
+| `replyToReviews` | After the push: one reply per thread, saved as each is posted, so a resume posts only the rest. A failure throws. |

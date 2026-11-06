@@ -43,6 +43,14 @@ export interface Step {
 	tier2Blocked?: string[];
 }
 
+/** A review thread a review fix answers: `id` is its first comment's, `thread` its GraphQL id when crew could read it. */
+export interface ReviewComment {
+	id: number;
+	thread?: string;
+	/** Crew posted its reply, so a resume does not post it twice. */
+	replied?: true;
+}
+
 export interface Job {
 	id: string;
 	task: string;
@@ -76,6 +84,8 @@ export interface Job {
 	plain?: boolean;
 	/** The number of the PR a fix job fixes: its push checks that this PR is still open. */
 	fixPr?: number;
+	/** A review fix (`crew fix-pr --reviews`, #132): the review threads it answers. Crew replies on each after the push. */
+	reviewComments?: ReviewComment[];
 	/** GitHub issue this job works on (crew board). The PR closes it. */
 	issue?: number;
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
@@ -282,6 +292,8 @@ export interface Actions {
 	findPr(repo: string, branch: string, base?: string): Promise<string | undefined>;
 	/** The URL of PR `n` when it is open, from this repo (not a fork) and from `branch`. */
 	openPr?(repo: string, n: number, branch: string): Promise<string | undefined>;
+	/** A reply on review thread `commentId` of PR `n` (#132); with `resolveThread` (its GraphQL id), also resolves it. */
+	replyToReview?(repo: string, pr: number, commentId: number, body: string, resolveThread?: string): Promise<void>;
 	/** For a host test run: the tree's changes, and undoing only those that came after (#76). */
 	statusEntries?(repo: string): Promise<string[]>;
 	discardNew?(repo: string, before: string[], since?: number): Promise<void>;

@@ -354,6 +354,14 @@ export class GitActions implements Actions {
 		return pr.state === "OPEN" && !pr.isCrossRepository && pr.headRefName === branch ? pr.url : undefined;
 	}
 
+	/** On origin's repo by name, never one gh would pick from other remotes. `-f` sends the text as it is: no file is read. */
+	async replyToReview(repo: string, pr: number, commentId: number, body: string, resolveThread?: string): Promise<void> {
+		if (![pr, commentId].every(Number.isSafeInteger)) throw new Error(`refusing to reply on comment ${commentId} of PR ${pr}`);
+		const [host, owner, name] = (await originRepo(repo)).split("/");
+		await run("gh", ["api", "--hostname", host, "--method", "POST", `repos/${owner}/${name}/pulls/${pr}/comments/${commentId}/replies`, "-f", `body=${body}`], repo);
+		if (resolveThread) await run("gh", ["api", "graphql", "--hostname", host, "-f", "query=mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }", "-f", `id=${resolveThread}`], repo);
+	}
+
 	async createPr(repo: string, branch: string, title: string, body: string, base?: string, draft = false): Promise<string> {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into ${base}`);
 		// No base: gh opens it into the repo's default branch, which need not be main (#41). `=`: a title starting with "-" stays a value.

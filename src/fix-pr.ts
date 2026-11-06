@@ -6,7 +6,7 @@ import { redact } from "./ci-pr-body.ts";
 import { withClaim } from "./board.ts";
 import { type Check, ciState, type GhExec, type GitHubRepo, originRepo, PR_FIELDS, type PrView } from "./pr.ts";
 import type { Store } from "./store.ts";
-import type { Job } from "./types.ts";
+import type { Job, ReviewComment } from "./types.ts";
 
 const LOG_CHARS = 6000;
 const MAX_RUNS = 3;
@@ -20,6 +20,8 @@ export interface FixablePr {
 	/** The PR's head commit: the job starts there, not at whatever is pushed later. */
 	sha: string;
 	task: string;
+	/** A review fix (#132): the review threads it answers. */
+	comments?: ReviewComment[];
 }
 
 /** The task text. CI logs are written by whatever the build prints, so the worker is told they are data. */
