@@ -210,6 +210,8 @@ details.entry > summary { display: list-item; min-height: var(--tap); padding: 0
 .setting { display: flex; gap: 1rem; align-items: center; padding: 0.8rem 0; }
 .setting + .setting { border-top: 1px solid var(--line); }
 .setting .grow { flex: 1; min-width: 0; }
+/* A menu under its text: beside it, a full-width menu leaves the text no room. */
+.setting.col { flex-direction: column; align-items: stretch; gap: 0.5rem; }
 .setting label { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text); cursor: pointer; }
 .setting p { margin: 0.1rem 0 0; font-size: 0.875rem; color: var(--muted); }
 p.warn { color: var(--attn); }
@@ -221,6 +223,31 @@ p.warn { color: var(--attn); }
 .switch:checked { background: var(--accent); border-color: var(--accent); }
 .switch:checked::before { left: auto; right: 3px; background: var(--bg); }
 .scope-row { margin-top: 0; }
+/* A rule a person must not miss: in the page's flow, next to what it is about, not in a collapsed list. */
+.note { margin: 0.5rem 0 0; padding: 0.6rem 0.8rem; border-left: 3px solid var(--line); border-radius: 0 var(--radius) var(--radius) 0; background: var(--surface); font-size: 0.875rem; }
+.note.warn { border-left-color: var(--attn); }
+.options { margin: 0; padding: 0 0 0.8rem; font-size: 0.875rem; }
+.options dt { margin-top: 0.6rem; font-weight: 600; }
+.options dd { margin: 0.1rem 0 0; }
+.options dd .muted { display: block; }
+/* ---- Files that need a person (Risk map, #149) ---- */
+.note ul { margin: 0.3rem 0; padding-left: 1.25rem; }
+.note p { margin: 0.3rem 0 0; }
+.choice { display: flex; flex-wrap: wrap; gap: 0 1.25rem; border: 0; padding: 0; margin: 0.75rem 0 0; min-width: 0; }
+.choice + .scope-row[hidden] { display: none; }
+.choice legend { padding: 0; font-size: 0.85rem; color: var(--muted); }
+.choice .radio { display: flex; align-items: center; gap: 0.5rem; min-height: var(--tap); margin: 0; font-size: 1rem; color: var(--text); cursor: pointer; }
+.choice input[type="radio"] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
+.risk-list, .rm-rows { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.risk-list li { padding: 0.25rem 0; overflow-wrap: anywhere; }
+.risk-list .muted { margin-left: 0.25rem; }
+.rm-row + .rm-row { margin-top: 0.5rem; }
+.rm-row .row { flex-wrap: nowrap; }
+.rm-row .field { min-width: 0; }
+.rm-row p:empty, #rm-add-problem:empty { display: none; }
+.rm-row p { margin: 0.2rem 0 0; font-size: 0.875rem; }
+.legend { padding: 0; }
+.legend dd { color: var(--muted); }
 .more { margin-top: 0.5rem; color: var(--muted); font-size: 0.9rem; }
 .more > summary { display: list-item; min-height: var(--tap); padding: 0.6rem 0; cursor: pointer; }
 .more ul { margin: 0 0 0.5rem; padding-left: 1.25rem; }

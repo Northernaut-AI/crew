@@ -7,6 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { approveArgs, rejectArgs, boardIssueArg, exitCodeFor, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs, UNFINISHED } from "../src/cli.ts";
+import { boardJobOptions, listArgs } from "../src/board-cli.ts";
 import { piRepoDir } from "../src/config.ts";
 import type { Job } from "../src/types.ts";
 
@@ -170,6 +171,28 @@ test("boardIssueArg: a whole number above 0, not with --dry-run", () => {
 	assert.equal(boardIssueArg(["--issue", "7"]), 7);
 	for (const bad of [["--issue"], ["--issue", "x"], ["--issue", "0"], ["--issue", "1.5"]]) assert.throws(() => boardIssueArg(bad), /--issue/);
 	assert.throws(() => boardIssueArg(["--issue", "7", "--dry-run"]), /--dry-run/);
+});
+
+test("boardJobOptions: a skip only from --issue's own flags, never from the settings, and never with no gate (#123)", () => {
+	const on = { skipPlanApproval: true, skipPushApproval: true, autoApprove: true, fileIssues: false, tier2: "skip" as const };
+	assert.deepEqual(boardJobOptions(on, ["--issue", "7"], false), { noIssues: true, tier2: "skip" }, "the global skips never reach a board job");
+	assert.deepEqual(boardJobOptions(on, ["--max", "2"], false), { noIssues: true, tier2: "skip" });
+	assert.deepEqual(boardJobOptions({}, ["--issue", "7", "--skip-plan-approval"], false), { skipPlanApproval: true });
+	assert.deepEqual(boardJobOptions({}, ["--issue", "7", "--skip-push-approval"], false), { skipPushApproval: true });
+	assert.deepEqual(boardJobOptions({ skipPlanApproval: false }, ["--issue", "7", "--skip-plan-approval", "--skip-push-approval"], false), { skipPlanApproval: true, skipPushApproval: true });
+	for (const args of [["--skip-plan-approval"], ["--max", "2", "--skip-push-approval"], ["--issues", "1,2", "--skip-plan-approval"], ["--list", "l1", "--skip-push-approval"]]) assert.throws(() => boardJobOptions({}, args, false), /go with --issue <n> only/, args.join(" "));
+	assert.throws(() => boardJobOptions({}, ["--issue", "7", "--skip-plan-approval"], true), /needs the permission gate/);
+	assert.deepEqual(boardJobOptions(on, ["--issue", "7"], true), { noIssues: true, tier2: "skip" }, "no gate and no flag: nothing to refuse");
+	assert.deepEqual(boardJobOptions({}, ["--issue", "7", "--skip-push-approval", "--seen", "7=2026-11-06T10:00:00Z"], false), { skipPushApproval: true, seen: "2026-11-06T10:00:00Z" });
+	assert.throws(() => boardJobOptions({}, ["--issue", "7", "--seen", "7=2026-11-06T10:00:00Z"], false), /--seen with --issue goes with a skip/);
+	for (const seen of ["8=2026-11-06T10:00:00Z", "7=2026-11-06T10:00:00Z,8=2026-11-06T10:00:00Z", "7=yesterday"]) assert.throws(() => boardJobOptions({}, ["--issue", "7", "--skip-plan-approval", "--seen", seen], false), /--seen/, seen);
+});
+
+test("crew board refuses --issue beside --issues or --list, and --seen alone (#123)", () => {
+	assert.throws(() => listArgs(["--issues", "1,2", "--issue", "3"]), /--issues does not go with --issue/);
+	assert.throws(() => listArgs(["--list", "l202611060000abcd", "--issue", "3"]), /--list does not go with --issue/);
+	assert.throws(() => listArgs(["--seen", "1=2026-11-06T10:00:00Z"]), /--seen goes with --issue, --issues or --list/);
+	assert.equal(listArgs(["--issue", "3", "--seen", "3=2026-11-06T10:00:00Z"]), undefined, "--seen with --issue is for boardJobOptions");
 });
 
 test("prArgs reads a PR and a commit, and refuses what would read as an option", () => {

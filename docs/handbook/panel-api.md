@@ -120,8 +120,12 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `resume` | `jobId`, `costCap` (optional) | `crew resume <job> [--cost-cap <usd>]` |
 | `log` | `jobId`, `role` (optional) | `crew log <job> [<role>]` |
 | `improve` | `jobId` | `crew improve <job>` |
-| `board` | `repo`, `max` (optional), `dryRun` (optional) | `crew board --repo <repo> --max <n> [--dry-run]` |
+| `board` | `repo`, `max` (optional), `dryRun` (optional). Or `repo` and `issueNumber`, one issue, with `skipPlanApproval` and `skipPushApproval` (optional, `true` or `false`) for that one job, and with a skip `seen` (the issue's `updatedAt` as the page showed it) (#123). The two skips and `seen` are refused without `issueNumber`. | `crew board --repo <repo> --max <n> [--dry-run]`, or `crew board --repo <repo> --issue <n> [--skip-plan-approval] [--skip-push-approval] [--seen <n>=<time>]` |
 | `list` | `repo` and `issues` (1 to 20 issue numbers, in order, none twice): a new list run. Or `listRun` (a run id) and `listDo` (optional: `resume`, `skip`, `cancel` or `dismiss`). Both take `seen` (optional): issue number to GitHub's `updatedAt` as the page showed it (UTC). | `crew board --repo <repo> --issues <n,...> [--seen <n>=<time>,...]`, or `crew board --list <run> [--skip \| --cancel \| --dismiss] [--seen ...]`. Not with `crew-plain`. See [List runs](board.md#list-runs). |
+
+### POST /api/globs
+
+Body: `{ "globs": ["src/**", "/abs"] }`, at most 100 strings (400 otherwise). Answer: `{ problems }`: for each glob, in order, why it cannot be saved as a Tier 2 path, or `null`. The same rule as a save (`globProblem` in `src/settings.ts`). The Settings tab asks it as you type a path (#149). It changes nothing. It needs the token and the same origin, as every POST.
 
 ### Field rules
 

@@ -1,0 +1,116 @@
+// The rows of "Files that need a person" in Settings: add, remove, and check each path as you type, with crew's own rule (#149).
+// The decisions are pure functions in riskmap.js, where the tests reach them; this file only reads and changes the page.
+import { $, api, state } from "/core.js";
+import { openPicker } from "/picker.js";
+import { addProblem, pathRow, pathsToSave, scopeChoice } from "/riskmap.js";
+
+/** Rows added on this page get ids after the ones the screen drew. */
+let added = 1000;
+const rows = () => [...document.querySelectorAll("[data-rm-path]")];
+
+/** "Path 1", "Path 2" ... in the order on screen, after a row is added or removed: an added row's id number is not its place. */
+const renumber = () => rows().forEach((r, i) => r.setAttribute("aria-label", `Path ${i + 1}`));
+
+/** Asks the server why each path cannot be saved (POST /api/globs): the rule lives in src/settings.ts only. Null for a good one. */
+async function problemsOf(paths) {
+	if (!paths.length) return [];
+	return (await api("/api/globs", { globs: paths })).problems;
+}
+
+function showProblem(input, problem) {
+	const out = document.getElementById(input.getAttribute("aria-describedby").split(" ")[0]);
+	out.textContent = problem ?? "";
+	if (problem) input.setAttribute("aria-invalid", "true");
+	else input.removeAttribute("aria-invalid");
+}
+
+/** A failed check (offline, a wrong token) says so where you look; Save paths still goes to the server, which checks again. */
+const checkFailed = (e) => ($("#rm-error").textContent = `Could not check the paths: ${e.message}`);
+
+async function checkRow(input) {
+	try {
+		const sent = input.value;
+		const [problem] = await problemsOf([sent]);
+		// An answer for older text is stale; an empty row is dropped on save, not an error.
+		if (input.isConnected && input.value === sent) showProblem(input, sent.trim() ? problem : null);
+	} catch (e) {
+		checkFailed(e);
+	}
+}
+
+async function addPath() {
+	const input = $("#rm-add");
+	const sent = input.value;
+	let problem;
+	try {
+		problem = addProblem(sent, (await problemsOf([sent]))[0], rows().map((r) => r.value));
+	} catch (e) {
+		return checkFailed(e);
+	}
+	if (input.value !== sent) return; // typed on while the check ran: that text is not checked, so it stays in the box
+	showProblem(input, problem);
+	if (problem) return input.focus();
+	$("#rm-none")?.remove();
+	$("#rm-rows").insertAdjacentHTML("beforeend", pathRow(sent.trim(), added++));
+	renumber();
+	input.value = "";
+	input.focus();
+}
+
+function removePath(button) {
+	const row = button.closest(".rm-row");
+	const next = row.nextElementSibling?.querySelector("[data-rm-path]") ?? row.previousElementSibling?.querySelector("[data-rm-path]") ?? $("#rm-add");
+	row.remove();
+	renumber();
+	next.focus(); // the focus stays in the list, not on the page's top
+}
+
+/**
+ * The paths to save, blank rows left out, or why the save must wait. Every row is checked again first. When the check itself
+ * cannot run, the paths go to the server anyway: its own check (cleanGlobs) refuses a bad one, and that error shows.
+ */
+export async function riskPathsToSave() {
+	const inputs = rows().filter((r) => r.value.trim());
+	let problems = [];
+	try {
+		problems = await problemsOf(inputs.map((r) => r.value));
+		inputs.forEach((r, i) => showProblem(r, problems[i]));
+	} catch {
+		problems = [];
+	}
+	return pathsToSave(inputs.map((r) => r.value), problems, $("#rm-add").value);
+}
+
+/** One wait per row, so typing in the next row does not cancel this one's check. */
+const typing = new WeakMap();
+document.addEventListener("input", (ev) => {
+	if (ev.target.matches?.("[data-rm-path]")) {
+		ev.target.closest(".rm-row").querySelector("[data-rm-remove]").setAttribute("aria-label", `Remove ${ev.target.value.trim()}`);
+		clearTimeout(typing.get(ev.target));
+		typing.set(ev.target, setTimeout(() => checkRow(ev.target), 300));
+	} else if (ev.target.id === "rm-add") showProblem(ev.target, null);
+});
+
+document.addEventListener("keydown", (ev) => {
+	if (ev.target.id === "rm-add" && ev.key === "Enter") {
+		ev.preventDefault();
+		addPath();
+	}
+});
+
+document.addEventListener("click", (ev) => {
+	const t = ev.target.closest("button");
+	if (t?.dataset.rmRemove !== undefined) removePath(t);
+	else if (t && "rmAdd" in t.dataset) addPath();
+});
+
+document.addEventListener("change", (ev) => {
+	if (ev.target.name !== "rm-scope-kind") return;
+	const next = scopeChoice(ev.target.value, state.riskLastFolder, [...($("#rm-scope")?.options ?? [])].map((o) => o.value));
+	if (next.pick) {
+		$("#rm-scope-all").checked = true; // stays true to what is on screen if the picker is cancelled
+		return openPicker("risk");
+	}
+	state.riskScope = next.scope;
+	window.dispatchEvent(new Event("crew:render"));
+});

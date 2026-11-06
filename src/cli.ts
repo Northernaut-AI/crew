@@ -54,7 +54,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
   crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews]   start a job that fixes the failing checks of an open PR (--reviews: its open review comments, then replies on each thread), on the PR's own branch (approve it to push)
-  crew board [--repo <path>] --issue <n>   start a job for one issue you chose, in its own worktree, and assign it to you
+  crew board [--repo <path>] --issue <n> [--skip-plan-approval] [--skip-push-approval] [--seen <n>=<time>]   start a job for one issue you chose, in its own worktree, and assign it to you; the skips are for this job only
   crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...]   a list run: the issues you chose, in your order, one at a time; it approves each plan
                                       and push and merges each PR itself, unless a stop applies (needs the permission gate)
   crew board --list <run> [--skip | --cancel | --dismiss] [--seen <n>=<time>]   resume a list run (--skip: go on without its current issue; --cancel: stop it;

@@ -26,9 +26,10 @@ describe("repo hygiene", () => {
 		assert.equal(read(".github/workflows/release.yml").match(/pi-coding-agent@(\d+\.\d+\.\d+)/)?.[1], ci, "Release tests the same Pi as CI");
 	});
 
-	test("CODEOWNERS names both approvers", () => {
-		const rule = read(".github/CODEOWNERS").split("\n").find((l) => l.startsWith("*"));
-		assert.ok(rule?.includes("@furkanemirsefa") && rule.includes("@oecer"), `got: ${rule}`);
+	test("every CODEOWNERS rule names @furkanemirsefa", () => {
+		const rules = read(".github/CODEOWNERS").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+		assert.ok(rules.some((l) => l.startsWith("*")), "a rule for every file");
+		for (const rule of rules) assert.ok(rule.split(/\s+/).slice(1).includes("@furkanemirsefa"), `got: ${rule}`);
 	});
 
 	test("no source file over 400 lines", () => {

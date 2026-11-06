@@ -1,8 +1,8 @@
 import { parkedLine } from "/asks.js";
 import { boardColumns, ciChip, esc, folderName, httpsUrl, issuesCutNote, jobIssue, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
-import { api, chip, sheet, state, stuckChip } from "/core.js";
-import { listStrip } from "/list.js";
+import { $, api, chip, closeSheet, sheet, state, stuckChip } from "/core.js";
+import { listStrip, seenFor } from "/list.js";
 
 const safeLink = (u, text) => (httpsUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
 
@@ -108,9 +108,35 @@ function startIssueSheet(i) {
 		...(others.length ? [`Already assigned to ${others.join(", ")}.`] : []),
 	];
 	sheet(`<h2 id="sheet-title">Start a job for #${i.number}?</h2><p>${esc(i.title)}</p>
-		<p>Crew works in its own worktree and assigns the issue to you. It always asks you to approve the plan and the push.</p>
+		<p>Crew works in its own worktree and assigns the issue to you. It asks you to approve the plan and the push, unless you turn a switch on below.</p>
 		${warn.map((w) => `<p class="bad-text">${esc(w)}</p>`).join("")}
-		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
+		<h3 id="si-skip-title">For this job only</h3>
+		<div class="group" role="group" aria-labelledby="si-skip-title">
+			<div class="setting"><div class="grow"><label for="si-skip-plan">Skip plan approval</label>
+				<p class="when-off" id="si-skip-plan-off">Crew stops for you after the plan, before any work.</p>
+				<p class="when-on warn" id="si-skip-plan-on">Work starts as soon as the plan is written. No person reads it first: the issue's text, shown below, is the whole task.</p></div>
+				<input type="checkbox" role="switch" id="si-skip-plan" class="switch" aria-describedby="si-skip-plan-off si-skip-plan-on si-skip-note si-text-note"></div>
+			<div class="setting"><div class="grow"><label for="si-skip-push">Skip push approval</label>
+				<p class="when-off" id="si-skip-push-off">Crew stops for you after the review, before the push.</p>
+				<p class="when-on warn" id="si-skip-push-on">Crew pushes and opens a draft PR when the review says APPROVE. It still stops for you when the change touches CI, package or other protected files. It never merges.</p></div>
+				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note si-text-note"></div>
+		</div>
+		<p class="muted" id="si-skip-note">Off by default. The switches in Settings never reach a Board job, and Auto-pick, Fix checks and Fix review always ask.</p>
+		<section class="si-text" id="si-text" aria-labelledby="si-text-title" hidden><h3 id="si-text-title">The text crew works from</h3>
+			<p class="muted" id="si-text-note">With a switch on, this text is the whole task, as you see it now. Crew refuses to start if the issue changed on GitHub since this page loaded it.</p>
+			${i.body ? `<div class="doc md">${agentMarkdown(i.body)}</div>` : `<p class="muted">No text.</p>`}</section>
+		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
+}
+
+/**
+ * The Start job request, with the sheet's switches read before the sheet closes: they apply to this one job (#123). With a skip
+ * it sends when the page loaded the issue (`seen`), so crew works from the text shown here, or refuses.
+ */
+function takeStartIssue(n) {
+	const skips = { ...($("#si-skip-plan")?.checked && { skipPlanApproval: true }), ...($("#si-skip-push")?.checked && { skipPushApproval: true }) };
+	const req = { action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: n, ...skips, ...(Object.keys(skips).length && { seen: seenFor([n]) }) };
+	closeSheet();
+	return req;
 }
 
 /** Asks the server each time it opens: the board lock and the worktrees do not belong to one folder. */
@@ -172,4 +198,9 @@ async function boardScreen() {
 	</div>`;
 }
 
-export { acceptSheet, autoPickSheet, boardScreen, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet };
+/** The issue's text shows once a switch is on: it is then the whole task (#123). */
+document.addEventListener("change", (ev) => {
+	if (ev.target.id === "si-skip-plan" || ev.target.id === "si-skip-push") $("#si-text").hidden = !($("#si-skip-plan").checked || $("#si-skip-push").checked);
+});
+
+export { acceptSheet, autoPickSheet, boardScreen, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue };

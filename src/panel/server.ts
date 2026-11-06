@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { redact } from "../ci-pr-body.ts";
 import { mergeTier2, riskMapGlobs, tier2Builtins } from "../ci-checks.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
-import { type CrewSettings, isLocalPath, readSettings, replacesTier2Defaults, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
+import { type CrewSettings, globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, replacesTier2Defaults, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
@@ -117,6 +117,9 @@ async function readBody(req: IncomingMessage, max = 16_384): Promise<string> {
 	return Buffer.concat(chunks).toString("utf8");
 }
 
+/** 100 rows of 200 characters, each character escaped in JSON at worst. */
+const GLOBS_BODY_MAX = MAX_TIER2_GLOBS * (MAX_GLOB_LENGTH + 3) * 6;
+
 /** The Host a browser sends for a panel on this machine. */
 const LOCAL_HOST = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost\.?|\[::1\])(:\d+)?$/i;
 
@@ -213,13 +216,18 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		} else return sendJson(res, 405, { error: "method not allowed" });
 
 		if (req.method === "POST") {
-			if (path !== "/api/actions" && path !== "/api/settings") return sendJson(res, 404, { error: "not found" });
+			if (path !== "/api/actions" && path !== "/api/settings" && path !== "/api/globs") return sendJson(res, 404, { error: "not found" });
 			let body: Record<string, unknown>;
 			try {
-				body = JSON.parse(await readBody(req));
+				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : undefined));
 				if (!body || typeof body !== "object") throw new Error("not an object");
 			} catch {
 				return sendJson(res, 400, { error: "invalid JSON body" });
+			}
+			if (path === "/api/globs") { // the Risk map rows, checked as you type by the rule a save uses (#149); a body, so 100 long rows fit
+				const globs = body.globs;
+				if (!Array.isArray(globs) || globs.length > MAX_TIER2_GLOBS || !globs.every((g) => typeof g === "string")) return sendJson(res, 400, { error: `globs must be a list of at most ${MAX_TIER2_GLOBS} strings` });
+				return sendJson(res, 200, { problems: globs.map((g) => globProblem(g) ?? null) });
 			}
 			if (path === "/api/settings") {
 				try {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, withJobModels } from "../src/config.ts";
-import { checkSettings, readSettings, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
+import { checkSettings, globProblem, readSettings, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
 
 const root = mkdtempSync(join(tmpdir(), "crew-settings-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -260,6 +260,12 @@ describe("tier2Paths", () => {
 			assert.throws(() => checkSettings({ repos: { "/r": { tier2Paths: v } } }), why, JSON.stringify(v).slice(0, 60));
 		}
 		assert.doesNotThrow(() => checkSettings({ tier2Paths: ["a..b/**", "x".repeat(200)] }), "..inside a name is fine");
+		// One glob, as the panel checks a row (#149): the same rule and words as a save.
+		for (const [g, why] of [["", /cannot be empty/], ["/abs/**", /must not start with \/ or !/], ["!x", /must not start/], ["a/../b", /\.\. segment/], ["a\tb", /control character/], ["x".repeat(201), /at most 200/]] as const) {
+			assert.match(globProblem(g) ?? "", why, g.slice(0, 20));
+			assert.throws(() => updateSettings({}, { tier2Paths: [g] }), new RegExp(`tier2Paths: ${(globProblem(g) ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+		}
+		for (const g of ["src/payments/**", "**/*.sql", " a/** ", "a..b"]) assert.equal(globProblem(g), undefined, g);
 	});
 
 	test("the panel sets the global list, trimmed; an empty list clears the key", () => {

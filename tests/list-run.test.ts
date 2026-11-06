@@ -59,7 +59,7 @@ interface Options {
 	onSleep?: (h: Harness) => void;
 	access?: Record<string, string>;
 }
-type StartOpts = { issue?: number; fixPr?: number; fixBranch?: string; fixSha?: string; listRun?: string; skipPlanApproval?: boolean; skipPushApproval?: boolean; reviewComments?: unknown[]; worktree?: boolean };
+type StartOpts = { issue?: number; fixPr?: number; fixBranch?: string; fixSha?: string; listRun?: string; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean; reviewComments?: unknown[]; worktree?: boolean };
 type Harness = ReturnType<typeof harness>;
 
 /** A crew that ends each job at once, GitHub's issues, and gh for the PR reads, the fix jobs and the merge, all in memory. */
@@ -211,7 +211,8 @@ describe("list run: the start (#96)", () => {
 		assert.doesNotMatch(h.tasks[0], /github\.com|issues\/1/, "no link to the live issue and its comments");
 		assert.match(h.tasks[0], /This text is the whole task/);
 		assert.deepEqual([h.starts[0].listRun, h.starts[0].skipPlanApproval, h.starts[0].skipPushApproval, h.starts[0].worktree], ["l202611060000abcd", true, true, true]);
-		await startIssue(h.deps.crew as Crew, h.store, h.deps.github, "/repo", 2, { skipPlanApproval: true, skipPushApproval: true } as never);
+		assert.equal(h.starts[0].handPickedSkips, undefined, "a list job skips by its run, not as a hand-picked board job");
+		await startIssue(h.deps.crew as Crew, h.store, h.deps.github, "/repo", 2, {});
 		assert.deepEqual([h.starts[1].listRun, h.starts[1].skipPlanApproval, h.starts[1].skipPushApproval], [undefined, undefined, undefined]);
 	});
 

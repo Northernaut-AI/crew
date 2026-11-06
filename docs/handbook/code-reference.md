@@ -44,7 +44,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, riskmap.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -149,7 +149,7 @@ Helpers of the dispatcher.
 | `testOnce` | Runs the test command once for a commit (tidy), and notes test setup files the diff changed. |
 | `openFixPr` | A fix job's PR while it is open, by its saved number. |
 | `ciChecks` | The CI checks after an approving review. |
-| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`). |
+| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`), or it is a board job a person started for one issue with its own switches (`handPickedSkips`, #123; never a fix job). |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
@@ -381,6 +381,7 @@ The base branch (#131), for `src/actions.ts`.
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them. A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
+| `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
 | `settingsTier2`, `replacesTier2Defaults` | The two Tier 2 lists that apply to a folder, and whether a list replaces the built-in one (no `risk-map.yml`, a non-empty list). |
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
@@ -431,7 +432,7 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
-| `BoardJobOptions` | The settings a board job follows: issue filing only. A board job never skips an approval. |
+| `BoardJobOptions` | What a board job follows: issue filing and the Tier 2 mode from the settings, and for `startIssue` alone the two skips the person turned on for that one issue (#123). The global skips never reach it. |
 | `BoardIssue`, `BoardResult` | Types. |
 | `runsAlone` | True for `risk:tier2`. Every other issue may share slots. |
 | `holdsSlot` | True if a job holds a slot. |
@@ -441,13 +442,14 @@ The base branch (#131), for `src/actions.ts`.
 | `urgent` | Sorts `priority:high` first. |
 | `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`, and `left` from `<CREW_HOME>/proposals.json`), every blocker closed. |
 | `pickIssues` | Chooses what to start now. |
-| `issueTask` | Turns an issue into a task. A list run's task has no link to the issue, and says that its text is the whole task. |
+| `issueTask` | Turns an issue into a task. With `copiedText` (a list run's job, or one issue started with a skip, #123), the task has no link to the issue, and says that its text is the whole task. |
+| `Seen`, `changedSince` | When the person last looked at each issue, and why an issue is newer than that. Shared by list runs and a Start job with a skip (#123). |
 | `gh` | Runs the GitHub CLI. |
 | `GhBoard`, `allPages`, `withBlockers` | `issues` reads open issues and blockers, `issue` only one issue. `setStatus` moves the project card. |
 | `withClaim` | A short lock on starting a job for an issue or a PR fix, so one issue or PR gets one job. |
 | `boardLockFile` | The board pass lock of one repo. |
-| `runBoard` | One pass, with that repo's lock. |
-| `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. |
+| `runBoard` | One pass, with that repo's lock. Refuses a skip: Auto-pick picks issues no person chose. |
+| `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. Passes a skip only when the caller set it for this issue, with `handPickedSkips` (#123). |
 | `startListIssue` | A list run's next issue (#96): as `startIssue`, with the run's id and its two skips and the issue's text from when the person picked it, under the repo's board pass lock only while it claims. Comes back when the job is saved; its `job` ends when the job stops. |
 | `claimChecked`, `claimIssue`, `giveBack` | The checks and the claim both starts share, and giving the issue back when the job was cancelled at the start. A list run's cancel during a start calls `giveBack` too (#138). |
 | `issueJob` | The job that holds an issue of a repo: one that gave it back (`givesBack`: cancelled, or an accepted proposal) does not. |
@@ -461,6 +463,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `boardMain` | An Auto-pick pass, one issue (`--issue`), or a list run (`--issues`, `--list`). Board jobs never follow the global skips. |
+| `boardJobOptions` | What a board job follows: filing and the Tier 2 mode from the settings, and the skips only from `--issue`'s own `--skip-plan-approval` and `--skip-push-approval` (#123). Refuses those flags without `--issue`, or with no permission gate (through `resolveRunOptions`). |
 | `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip`, `--cancel` or `--dismiss`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
 | `listSummary` | A list run for the terminal: each issue's outcome, the current one, the PR, the note. |
 
@@ -689,12 +692,13 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 
 ## src/panel/list-command.ts
 
-The panel's `list` action (#96).
+The panel's `list` action (#96), and Start job's `board --issue` (#123).
 
 | Name | Purpose |
 | --- | --- |
 | `listCommand` | The argv: `crew board --repo <repo> --issues <n,...>` for a new run, `crew board --list <run> [--skip \| --cancel \| --dismiss]` for one that exists. |
 | `seenArgs` | `seen` (issue number to UTC time) as `--seen`, checked. |
+| `boardIssueCommand` | Start job's argv: `crew board --repo <repo> --issue <n>`, with `--skip-plan-approval`, `--skip-push-approval` and `--seen` when the request has them. |
 | `listRecord`, `listBusyKey` | What the run record keeps, and what must not run twice: one new run per folder, one action per run. A cancel is never busy. |
 | `listRunEnded` | A `list` record whose run file says done or cancelled: not busy, even while its process closes (#138). A new run's record names no run, so its run is the first of its folder created after the record started. |
 | `resumeLists` | When the panel starts, each running list run whose process is gone goes on. |
@@ -828,6 +832,10 @@ What the other page files share.
 
 The Board screen: columns, issue and PR cards, and the sheets to start a job, see checks, and merge. Text from GitHub goes through `esc`, and a link only through `httpsUrl`.
 
+| Name | Purpose |
+| --- | --- |
+| `takeStartIssue` | The Start job request for one issue, with the sheet's **Skip plan approval** and **Skip push approval** switches read before it closes the sheet (#123). |
+
 ## src/panel/ui/list.js
 
 The Board's list runs (#96): **Run a list** (tick issues in your order), and a card for each run with its issues, the current one, the PR, the note, and **Resume**, **Skip** and **Cancel**; the newest run that ended has **Dismiss** (#138), and a dismissed run is not shown.
@@ -835,6 +843,7 @@ The Board's list runs (#96): **Run a list** (tick issues in your order), and a c
 | Name | Purpose |
 | --- | --- |
 | `listStrip` | The running and paused runs, and the newest one that ended. |
+| `seenFor` | GitHub's `updatedAt` of each issue as the Board shows it, for `seen`. Start job sends it too when a skip is on (#123). |
 
 ## src/panel/ui/asks.js
 
@@ -861,19 +870,29 @@ Pure helpers for the rows of model and reasoning.
 
 ## src/panel/ui/riskmap.js
 
-Pure helpers and markup for the Risk map section of Settings.
+Pure helpers and markup for the **Files that need a person** section of Settings (the Risk map, Tier 2, #149).
 
 | Name | Purpose |
 | --- | --- |
-| `riskMapSection`, `effectiveList` | The section, and the list of paths that apply with a source on each. |
-| `ownGlobs`, `parseGlobLines` | The paths set at a scope, and the paths typed in the box. |
+| `riskMapSection`, `effectiveList` | The section, and the list of paths that apply, with a source on each and a reason on a built-in one. |
+| `ownGlobs`, `pathRow` | The paths set at a scope, and one row for a path: its input, its problem line and its Remove button. |
 | `SOURCE_LABELS` | The words for each source. |
+| `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. Read with `Object.hasOwn`. |
+| `pathsToSave`, `addProblem`, `scopeChoice` | The editor's decisions, pure: what Save paths sends or why it waits, why Add path refuses a path, and the scope after a tap on All folders or This folder. |
+
+## src/panel/ui/riskmap-edit.js
+
+The rows of that section: **Add path** (the button or Enter), **Remove**, the **All folders** / **This folder** choice, and a check of each path as you type, with `POST /api/globs`. The rule is not copied here.
+
+| Name | Purpose |
+| --- | --- |
+| `riskPathsToSave` | The paths to save, blank rows left out, after a check of every row. Says what to fix when a row is refused, or when the Add box still has text. When the check cannot run, the paths go to the server, which checks them again. |
 
 ## src/panel/ui/settings.js
 
 | Name | Purpose |
 | --- | --- |
-| `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab, its Save button, and the Save button of the Risk map. |
+| `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab, its Save button, and **Save paths** of Files that need a person. |
 | `jobDefaults` | What the New job boxes start from. |
 | `JOB_ROLES`, `modelChoicesList`, `readModelRows` | The model rows, shared with New job. |
 
@@ -954,7 +973,7 @@ npm test
 | `tests/stats.test.ts` | `crew stats` |
 | `tests/release-notes.test.ts` | The release notes |
 | `tests/upstream-watch.test.ts` | The upstream watch |
-| `tests/repo-hygiene.test.ts` | README, CODEOWNERS, and no source file over 400 lines |
+| `tests/repo-hygiene.test.ts` | README, CODEOWNERS (every rule names @furkanemirsefa), and no source file over 400 lines |
 | `tests/docs.test.ts` | The handbook against the code: links, exports, flags, variables, routes, statuses. Also the Markdown renderer. |
 
 ## Change rules

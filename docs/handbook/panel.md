@@ -279,7 +279,7 @@ The repo name at the top, with the GitHub mark, is the title of the page. Tap it
 
 Tap an issue to read it. Tap a PR to see each check, with a link to its log.
 
-**Start job** starts a normal job in its own worktree, and assigns the issue to you. It always stops for plan approval and push approval, whatever Settings say. The sheet warns you if the issue is `risk:tier2`, if other jobs are active in the folder, or if someone else has the issue, but you can go on. If you reject the job, crew removes the assignment, but only if crew made it.
+**Start job** starts a normal job in its own worktree, and assigns the issue to you. It stops for plan approval and push approval, whatever Settings say, unless you turn on **Skip plan approval** or **Skip push approval** in its sheet, under **For this job only** (#123). Both are off each time the sheet opens. They apply to that one job, and a skipped push opens a draft PR and still stops for protected files, as for a local job. With a switch on, the sheet shows the issue's text: it is then the whole task, with no link to the issue, and crew refuses to start if GitHub changed the issue after the Board loaded it. The sheet opens with the focus on **Cancel**. See [GitHub board](board.md). The sheet warns you if the issue is `risk:tier2`, if other jobs are active in the folder, or if someone else has the issue, but you can go on. If you reject the job, crew removes the assignment, but only if crew made it.
 
 **Fix checks** shows on a PR that has a failing check and does not come from a fork. It starts a job on the PR's own branch at the commit on the card (it refuses if the PR moved since), with no setup command and no copied `.env` files, and with the failing checks and the end of their log as the task. The job always stops for plan approval and push approval, as **Start job** does. Crew refuses a PR whose head is the default branch. When you approve the push, crew adds its commits to the PR, and GitHub runs the checks again. The card shows **Fixing** while that job is open. If the checks fail again, tap **Fix checks** again. See [`crew fix-pr`](cli.md#crew-fix-pr).
 
@@ -319,26 +319,28 @@ The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two swit
 
 | Control | Meaning |
 | --- | --- |
-| **Run without approval** | A title over **Skip plan approval** and **Skip push approval**, one switch each. The defaults for new local jobs. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
+| **Run without approval** | A title over **Skip plan approval** and **Skip push approval**, one switch each. The defaults for new local jobs. A note under them says that Board jobs, Auto-pick, Fix checks and Fix review still ask, and that the Start job sheet of one issue has its own switches for that job. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
 | **File issues automatically** | The default for new local and board jobs. |
-| **When a plan touches Tier 2** | Ask me (stop for you), Proposal only (end the job with the plan, no code), or Skip on Auto-pick (also leave `risk:tier2` issues to people). See `tier2` in [Configuration](configuration.md#settingsjson). |
+| **When a plan touches Tier 2** | Ask me (stop for you), Proposal only (end the job with the plan, no code), or Skip on Auto-pick (also leave `risk:tier2` issues to people). Under the menu, each choice has a short text: what the job does, and what happens to the issue on the Board. A line says what Tier 2 is, and **More about Tier 2** opens [When a plan touches Tier 2](configuration.md#when-a-plan-touches-tier-2) in the docs. |
 | **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |
 | A row for each role | What the role does, a model and a reasoning level. The list of models comes from `pi --list-models`, and you can type another name. A blank row inherits what it shows. **Use** fills the row with a suggestion. You still tap **Save changes**. The suggestions are a judgement from the role's job and its price, not measured results. |
 
 A folder with no filled rows has no override. A save that breaks the vendor rule is refused, with the reason. The tab sets the coach too, which runs in `crew improve`.
 
-### Risk map
+### Files that need a person
 
-The **Risk map** section is under **Save changes**, and it has its own scope and its own button. **Save paths** sends only the paths, so a save of the models never clears them, and a save of the paths never changes the models. See [Tier 2 paths in the settings](configuration.md#tier-2-paths-in-the-settings).
+This section (the Risk map: Tier 2 paths) is under **Save changes**, and it has its own scope and its own button. **Save paths** sends only the paths, so a save of the models never clears them, and a save of the paths never changes the models. See [Tier 2 paths in the settings](configuration.md#tier-2-paths-in-the-settings).
 
-| Control | Meaning |
+| Part | Meaning |
 | --- | --- |
-| **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |
-| **Paths that apply** | Every glob that crew's checks use for the scope. Each glob has a label for its source: **Always**, **risk-map.yml**, **This folder**, **All folders** or **Built-in**. When nothing is set and the folder has no `risk-map.yml`, the list is the built-in one, and a note says so. |
-| **Paths for this folder** or **Paths for all folders** | One glob per line. **Save paths** replaces the list of the scope. An empty box clears it. A bad glob is refused, with the reason, and nothing changes. |
+| The three tiers | A short block: Tier 0, Tier 1 and Tier 2, with one example each. Only Tier 2 is set here, because crew acts on no other tier. |
+| **Applies to** | **All folders** or **This folder**, one choice. **This folder** shows a folder list and **Choose folder**; with no folder yet, it opens the picker. A line says that the lists add up: a folder uses its `risk-map.yml`, the paths for all folders and its own paths together; in a folder with no `risk-map.yml`, the paths you set replace the built-in list. |
+| **Paths that apply** | Every glob that crew's checks use for the scope. Each has a label for its source: **Always**, **risk-map.yml**, **This folder**, **All folders** or **Built-in**, and a built-in one has its reason (secrets, dependencies, database migrations ...). A legend under the list says what each label means. |
+| The gate note | Right under the list: crew's checks use these paths, the permission gate does not. To have the gate block a path too, add it to the repo's `risk-map.yml`. |
+| **The built-in list** | Always open, next to the paths that apply, each path with its reason. It says if the list is in use for the scope. |
+| **Your paths** | One row per path, each with **Remove**. **Add a path** takes a path, with examples under it; **Add path** or Enter adds the row. Crew checks each path as you type, with the rule a save uses (`POST /api/globs`), and shows the reason under its row. **Save paths** waits until no row is refused, and replaces the list of the scope; no rows clear it. If the check cannot run (offline), **Save paths** sends the paths, and the server's own check answers. |
 
-With no `risk-map.yml`, the paths you save replace the built-in list. The section shows a warning, and the answer to the save carries the same warning. The permission gate does not read these paths: they stop crew's own checks only.
-
+With no `risk-map.yml`, the paths you save replace the built-in list. The section shows a warning, and the answer to the save carries the same warning. Not built yet: a folder picker that suggests real files of the repo, and a count of the files a path matches.
 
 A job that skips an approval shows a chip on its page: **no approvals** when it skips both, **plan not approved** or **push not approved** when it skips one.
 

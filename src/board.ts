@@ -24,6 +24,15 @@ export interface BoardIssue {
 	blockers: { number: number; open: boolean }[];
 }
 
+/** When the person last looked at each issue: GitHub's `updatedAt` as the panel showed it (#96, #123). */
+export type Seen = Record<number, string>;
+
+/** Why `issue` is newer than what the person saw, or undefined. Shared by list runs and a skipped Start job. */
+export function changedSince(issue: BoardIssue, seen: string | undefined): string | undefined {
+	if (seen === undefined || !issue.updatedAt || Date.parse(issue.updatedAt) <= Date.parse(seen)) return undefined;
+	return `#${issue.number} changed on GitHub after you looked at it (updated ${issue.updatedAt}, you saw ${seen}): read it again`;
+}
+
 /** Only a Tier 2 issue runs alone. Every other issue may share slots: the person who picks a `--max` above 1 asked for jobs side by side. */
 export const runsAlone = (i: { labels: string[] }) => i.labels.includes("risk:tier2");
 
@@ -77,12 +86,15 @@ export function pickIssues(ready: BoardIssue[], active: { labels: string[] }[], 
 	return picks;
 }
 
-/** `listRun`: the text the person picked is the whole task, with no link to the live issue, its later edits and comments (#96). */
-export function issueTask(issue: BoardIssue, sharedDb: boolean, listRun = false): string {
+/**
+ * `copiedText`: the text the person read is the whole task, with no link to the live issue, its later edits and comments. For a
+ * list run's job (#96) and for one issue started with a skip (#123): no person reads the plan of either before the work.
+ */
+export function issueTask(issue: BoardIssue, sharedDb: boolean, copiedText = false): string {
 	return [
 		`#${issue.number} ${issue.title}`,
 		"",
-		...(listRun ? ["The issue's text, as the person who chose this issue read it. This text is the whole task: do not read the issue, its comments or other pages on GitHub for more."] : [`GitHub issue ${issue.url}:`]),
+		...(copiedText ? ["The issue's text, as the person who chose this issue read it. This text is the whole task: do not read the issue, its comments or other pages on GitHub for more."] : [`GitHub issue ${issue.url}:`]),
 		issue.body.trim(),
 		...(sharedDb
 			? ["", "Another crew job runs at the same time against the same local database: do not run `bun run db:reset` or the full DB suite; run only the tests your change touches, and say so in your report."]
@@ -190,11 +202,17 @@ export async function withClaim<T>(home: string, work: () => Promise<T>): Promis
 }
 
 /**
- * The settings a board job follows: issue filing and the Tier 2 mode (#100). Never skip an approval: other people write
- * issues, so a person reads the plan and the code before a push (ADR 0008). `tier2: skip` only keeps passes off
- * `risk:tier2` issues; one a person starts asks as usual.
+ * The settings a board job follows: issue filing and the Tier 2 mode (#100). The global skips never reach a board job: other
+ * people write issues, so a person reads the plan and the code before a push (ADR 0008). `tier2: skip` only keeps passes off
+ * `risk:tier2` issues; one a person starts asks as usual. The two skips are for `startIssue` alone: the person who starts one
+ * issue they picked turns them on for that job (#123). Auto-pick refuses them.
  */
-export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip" };
+export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip"; skipPlanApproval?: boolean; skipPushApproval?: boolean; /** With a skip: GitHub's `updatedAt` of the issue when the person read it. */ seen?: string };
+
+const anySkip = (o: BoardJobOptions) => !!(o.skipPlanApproval || o.skipPushApproval);
+
+/** The skips a person turned on for the one issue they started, saved with `handPickedSkips` so the job may use them (#123). */
+const handPicked = (o: BoardJobOptions) => (anySkip(o) ? { ...(o.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(o.skipPushApproval ? { skipPushApproval: true } : {}), handPickedSkips: true } : {});
 
 /** `host/owner/name` of the repo an issue lives in, from its URL: gh's default repo, which in a fork clone is upstream, not origin (#137). */
 export function issueRepoOf(url: string, n: number): string | undefined {
@@ -221,9 +239,10 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;
 		});
-		// A list run's own job skips both approvals: the run's opt-in, never the settings (#96, ADR 0012).
-		const list = listRun ? { listRun, skipPlanApproval: true, skipPushApproval: true } : {};
-		return { job: crew.start(issueTask(issue, sharedDb, !!listRun), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...list }) };
+		// A list run's own job skips both approvals: the run's opt-in, never the settings (#96, ADR 0012). Else only the person's switches for this one issue (#123).
+		const skips = listRun ? { listRun, skipPlanApproval: true, skipPushApproval: true } : handPicked(jobOptions);
+		// With a skip, no person reads the plan: the task is the text the person read, with no link to the live issue (#96, #123).
+		return { job: crew.start(issueTask(issue, sharedDb, !!listRun || anySkip(jobOptions)), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...skips }) };
 	});
 }
 
@@ -262,6 +281,8 @@ export async function startListIssue(crew: Crew, store: Store, github: GhBoard, 
 async function claimChecked(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions, listRun?: string, text?: { title: string; body: string }): Promise<{ job: Promise<Job>; warnings: string[] }> {
 	const now = await github.issue(repo, number);
 	if (!now) throw new Error(`#${number} is not open in this repo`);
+	const changed = !listRun && anySkip(jobOptions) ? changedSince(now, jobOptions.seen) : undefined; // a skipped job works from the text the person read (#123)
+	if (changed) throw new Error(changed);
 	const issue = text ? { ...now, ...text } : now;
 	const blockers = issue.blockers.filter((b) => b.open).map((b) => `#${b.number}`);
 	if (blockers.length) throw new Error(`#${number} is blocked by ${blockers.join(", ")}`);
@@ -302,6 +323,7 @@ export function boardLockFile(home: string, repo: string): string {
 }
 
 export async function runBoard(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun = false, jobOptions: BoardJobOptions = {}): Promise<BoardResult> {
+	if (anySkip(jobOptions)) throw new Error("Auto-pick always asks for the plan and the push: a skip is only for one issue you start (crew board --issue <n>)");
 	if (dryRun) return boardPass(crew, store, actions, github, repo, max, true, jobOptions);
 	return withBoardLock(dirname(store.dir), repo, () => boardPass(crew, store, actions, github, repo, max, false, jobOptions));
 }

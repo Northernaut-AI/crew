@@ -1,11 +1,11 @@
 /** `crew board`: an Auto-pick pass, one issue (`--issue`), or a list run (`--issues`, `--list`, #96). Moved out of cli.ts for its file limit. */
 import { resolve } from "node:path";
 import { GitActions } from "./actions.ts";
-import { type BoardJobOptions, GhBoard, runBoard, startIssue } from "./board.ts";
+import { type BoardJobOptions, GhBoard, runBoard, type Seen, startIssue } from "./board.ts";
 import type { Crew } from "./flow.ts";
-import { cancelList, createList, driveList, type ListDeps, type Seen } from "./list-run.ts";
+import { cancelList, createList, driveList, type ListDeps } from "./list-run.ts";
 import { dismissList, LIST_ID, type ListRun } from "./list-state.ts";
-import { readSettings, resolveRunOptions } from "./settings.ts";
+import { type CrewSettings, readSettings, resolveRunOptions } from "./settings.ts";
 import type { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -19,6 +19,31 @@ export function boardIssueArg(args: string[]): number | undefined {
 	return n;
 }
 
+/**
+ * What a board job follows. Filing and the Tier 2 mode come from the settings; the global skips never do (ADR 0008). Only
+ * `--issue <n>` takes `--skip-plan-approval` and `--skip-push-approval`, for that one job a person started (#123), and only
+ * with the permission gate: `resolveRunOptions` refuses a skip on a plain run, as for `crew run`. It gets no settings, so they cannot add a skip.
+ * With a skip, `--seen <n>=<time>` says when the person read the issue: crew refuses it if GitHub changed it since.
+ */
+export function boardJobOptions(settings: CrewSettings, args: string[], plain: boolean): BoardJobOptions {
+	const flags = { skipPlanApproval: args.includes("--skip-plan-approval") || undefined, skipPushApproval: args.includes("--skip-push-approval") || undefined };
+	const issue = boardIssueArg(args);
+	if ((flags.skipPlanApproval || flags.skipPushApproval) && issue === undefined) throw new Error("--skip-plan-approval and --skip-push-approval go with --issue <n> only: Auto-pick and list runs set their own approvals");
+	const skips = resolveRunOptions({}, flags, plain);
+	const seen = issue === undefined ? undefined : issueSeen(args, issue);
+	if (seen !== undefined && !skips.skipPlanApproval && !skips.skipPushApproval) throw new Error("--seen with --issue goes with a skip: without one, a person reads the plan anyway");
+	return { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}), ...(skips.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(skips.skipPushApproval ? { skipPushApproval: true } : {}), ...(seen !== undefined ? { seen } : {}) };
+}
+
+/** `--issue <n> --seen <n>=<time>`: when the person read that one issue, or undefined with no `--seen`. */
+function issueSeen(args: string[], n: number): string | undefined {
+	const at = args.indexOf("--seen");
+	if (at < 0) return undefined;
+	const seen = seenArg(args[at + 1]);
+	if (Object.keys(seen).length !== 1 || seen[n] === undefined) throw new Error(`--seen with --issue ${n} names that issue only: --seen ${n}=<time>`);
+	return seen[n];
+}
+
 /** `crew board --issues 12,15,18` (a new list run) or `--list <run> [--skip | --cancel | --dismiss]` (an existing one); undefined for neither. */
 export function listArgs(args: string[]): ({ issues: number[] } | { id: string; action: "resume" | "skip" | "cancel" | "dismiss" }) & { seen: Seen } | undefined {
 	const at = (name: string) => {
@@ -28,7 +53,7 @@ export function listArgs(args: string[]): ({ issues: number[] } | { id: string; 
 	};
 	const [issues, id] = [at("--issues"), at("--list")];
 	const seen = seenArg(at("--seen"));
-	if (Object.keys(seen).length && !issues && !id) throw new Error("--seen goes with --issues or --list");
+	if (Object.keys(seen).length && !issues && !id && !args.includes("--issue")) throw new Error("--seen goes with --issue, --issues or --list");
 	const other = ["--issue", "--max", "--dry-run", ...(id ? ["--repo"] : [])].find((f) => args.includes(f));
 	if ((issues || id) && other) throw new Error(`${issues ? "--issues" : "--list"} does not go with ${other}`);
 	if (issues && id) throw new Error("choose one of --issues and --list");
@@ -67,10 +92,9 @@ export function listSummary(run: ListRun): string {
 }
 
 export async function boardMain(rest: string[], o: { store: Store; home: string; getCrew: () => Promise<Crew>; summary: (j: Job) => string }): Promise<void> {
-	const settings = readSettings(o.home);
-	// Board jobs never follow the global skips (ADR 0008); a list run sets its own (ADR 0012).
-	const jobOptions: BoardJobOptions = { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}) };
-	const list = listArgs(rest);
+	// Board jobs never follow the global skips (ADR 0008); a list run sets its own (ADR 0012); one issue may have the person's (#123).
+	const list = listArgs(rest); // first: it refuses --issue beside --issues or --list
+	const jobOptions = boardJobOptions(readSettings(o.home), rest, process.env.CREW_PI_NO_EXTENSIONS === "1");
 	const repoIdx = rest.indexOf("--repo");
 	const repo = resolve(repoIdx >= 0 ? rest[repoIdx + 1] : process.cwd());
 	if (list) {
@@ -90,6 +114,8 @@ export async function boardMain(rest: string[], o: { store: Store; home: string;
 	const dryRun = rest.includes("--dry-run");
 	const issueNumber = boardIssueArg(rest);
 	if (issueNumber !== undefined) {
+		if (jobOptions.skipPlanApproval) console.log("Plan approval is skipped for this job: no person approves the plan.");
+		if (jobOptions.skipPushApproval) console.log("Push approval is skipped for this job: an approving review opens a draft PR with no person.");
 		const { job, warnings } = await startIssue(await o.getCrew(), o.store, new GhBoard(), repo, issueNumber, jobOptions);
 		console.log(o.summary(job));
 		warnings.forEach((w) => console.log(`  warning: ${w}`));

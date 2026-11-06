@@ -1,9 +1,17 @@
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName, skipsOf } from "/render.js";
-import { parseGlobLines, riskMapSection } from "/riskmap.js";
+import { riskMapSection } from "/riskmap.js";
+import { riskPathsToSave } from "/riskmap-edit.js";
 import { $, api, notify, state } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach"];
+
+/** The `tier2` setting: value, label, what the job does, what happens to a Board issue (#136, ADR 0010). Fixed text, no input in it. */
+const TIER2_OPTIONS = [
+	["ask", "Ask me (default)", "The job stops after the plan and names the Tier 2 files, even when Skip plan approval is on. Approve only if a person will make those changes; otherwise reject.", "Auto-pick still picks risk:tier2 issues, one at a time, alone."],
+	["proposal", "Proposal only", "The job ends with the plan as a proposal. No code is written and nothing is pushed: a person makes the change.", "Accept proposal posts the plan on the issue. Auto-pick does not pick that issue again on its own; start it by hand with Start job."],
+	["skip", "Skip on Auto-pick", "A job stops after the plan, as with Ask me.", "Auto-pick leaves risk:tier2 issues alone. Start job on one still works and asks as usual."],
+];
 export const JOB_ROLES = ["planner", "worker", "reviewer", "reproducer"];
 
 /** The choices the model fields offer. Empty when Pi could not list them: the fields still take a typed name. */
@@ -19,7 +27,8 @@ export async function settingsScreen() {
 	const { settings, defaults, modelChoices, modelsError, riskMap } = await api(`/api/settings${riskScope ? `?repo=${encodeURIComponent(riskScope)}` : ""}`);
 	const scope = state.settingsScope ?? "";
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
-	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : [])])];
+	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
+	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : []), ...(state.riskLastFolder ? [state.riskLastFolder] : [])])];
 	const values = scopeValues(settings, scope);
 	const skips = skipsOf(settings);
 	return `<div class="settings">
@@ -30,12 +39,13 @@ export async function settingsScreen() {
 			<div class="setting"><div class="grow"><label for="s-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="s-skip-plan-off">Crew stops for you after the plan, before any work.</p>
 				<p class="when-on warn" id="s-skip-plan-on">Work starts as soon as the plan is written. No person reads it first.</p></div>
-				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on" ${skips.plan ? "checked" : ""}></div>
+				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board" ${skips.plan ? "checked" : ""}></div>
 			<div class="setting"><div class="grow"><label for="s-skip-push">Skip push approval</label>
 				<p class="when-off" id="s-skip-push-off">Crew stops for you after the review, before the push.</p>
 				<p class="when-on warn" id="s-skip-push-on">Crew pushes and opens a PR when the review says APPROVE. It never merges.</p></div>
-				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on" ${skips.push ? "checked" : ""}></div>
+				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" ${skips.push ? "checked" : ""}></div>
 		</div>
+		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks and Fix review still ask for both approvals, because other people write issues and pull requests. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
 		<h3>Issues</h3>
 		<div class="group">
 			<div class="setting"><div class="grow"><label for="s-issues">File issues automatically</label>
@@ -45,14 +55,15 @@ export async function settingsScreen() {
 		</div>
 		<h3>Tier 2</h3>
 		<div class="group">
-			<div class="setting"><div class="grow"><label for="s-tier2">When a plan touches Tier 2</label>
-				<p class="muted" id="s-tier2-help">A crew step can never change Tier 2 files. Ask stops for you, even with plan approval skipped. Proposal ends the job with the plan, and no code. Skip also keeps Auto-pick off risk:tier2 issues.</p></div>
-				<select id="s-tier2" class="field" aria-describedby="s-tier2-help">${[["ask", "Ask me"], ["proposal", "Proposal only"], ["skip", "Skip on Auto-pick"]].map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+			<div class="setting col"><div class="grow"><label for="s-tier2">When a plan touches Tier 2</label>
+				<p class="muted" id="s-tier2-help">Tier 2 files are the risky ones listed under Files that need a person, below: secrets, dependencies, auth, payments. Crew stops for you before a plan or a push that touches one. This setting says what a job does when its plan names one. <a href="/docs#configuration/when-a-plan-touches-tier-2" target="_blank" rel="noopener">More about Tier 2</a></p></div>
+				<select id="s-tier2" class="field" aria-describedby="s-tier2-help s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+			<dl class="options" id="s-tier2-options">${TIER2_OPTIONS.map(([, t, job, board]) => `<dt>${t}</dt><dd>${job} <span class="muted">On the Board: ${board}</span></dd>`).join("")}</dl>
 		</div>
 		<details class="more"><summary>What still stops a job</summary><ul>
 			<li>A review that says NEEDS HUMAN, or gives no verdict.</li>
 			<li>The last review round, a moved branch, or the cost cap.</li>
-			<li>Board jobs and jobs with no permission gate always ask for approval. Other people write issues.</li>
+			<li>Board jobs and jobs with no permission gate always ask for approval. Other people write issues. Start job on one issue can skip, for that job only.</li>
 			<li>These switches are defaults for new jobs. New job can change them for one job. CI jobs use their own boxes there.</li>
 		</ul></details>
 
@@ -77,12 +88,17 @@ export async function settingsScreen() {
 	</div>`;
 }
 
-/** The button sends the Tier 2 paths of the scope on screen, and nothing else: the models above keep what they have. */
+/** The button sends the Tier 2 paths of the scope on screen, and nothing else: the models above keep what they have. A row crew refuses stops it, with the reason on the row. */
 export async function saveRiskMapForm() {
 	const error = $("#rm-error");
 	error.textContent = "";
 	try {
-		const { warning } = await api("/api/settings", { tier2Paths: parseGlobLines($("#rm-paths").value), ...(state.riskScope ? { repo: state.riskScope } : {}) });
+		const { paths, problem } = await riskPathsToSave();
+		if (problem) {
+			error.textContent = problem;
+			return false;
+		}
+		const { warning } = await api("/api/settings", { tier2Paths: paths, ...(state.riskScope ? { repo: state.riskScope } : {}) });
 		notify(warning ? `Paths saved. ${warning}` : "Paths saved.");
 		return true;
 	} catch (e) {

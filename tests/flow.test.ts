@@ -7,6 +7,7 @@ import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels, vendor } from "
 import { parsePiJson, PiEngine, withCost } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { noCommitsNote } from "../src/flow-stops.ts";
+import { skipsPlan, skipsPush } from "../src/flow-steps.ts";
 import { saveList } from "../src/list-state.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { leftToPeople } from "../src/proposals-left.ts";
@@ -274,6 +275,48 @@ describe("auto-approve", () => {
 			assert.doesNotMatch(actions.prBody, /approved automatically/i);
 		});
 	}
+
+	test("a board job a person started for one issue skips what they turned on, and opens a draft PR (#123)", async () => {
+		const { job, actions, engine } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { issue: 7, worktree: true, skipPlanApproval: true, skipPushApproval: true, handPickedSkips: true });
+		assert.equal(job.status, "done", job.note);
+		assert.equal(job.handPickedSkips, true);
+		assert.deepEqual(engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
+		assert.equal(actions.prDraft, true, "an unattended push opens a draft PR (#77)");
+		assert.match(actions.prBody, /Plan and push approved automatically/);
+		const planOnly = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { issue: 7, worktree: true, skipPlanApproval: true, handPickedSkips: true });
+		assert.equal(planOnly.job.status, "awaiting_push_approval", "the push still waits: only the plan switch was on");
+	});
+
+	test("maySkip on hand-made jobs: only the hand-picked mark lets a board job skip, never a fix job (#90, #123)", () => {
+		const j = (o: object) => ({ id: "j1", task: "", repo: "/r", branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", skipPlanApproval: true, skipPushApproval: true, ...o }) as never;
+		const both = (o: object) => [skipsPlan(j(o)), skipsPush(j(o))];
+		assert.deepEqual(both({}), [true, true], "a local job");
+		assert.deepEqual(both({ issue: 7 }), [false, false], "a board job saved with skips (#90)");
+		assert.deepEqual(both({ issue: 7, handPickedSkips: true }), [true, true]);
+		assert.deepEqual(both({ issue: 7, handPickedSkips: true, skipPushApproval: undefined }), [true, false], "only what was turned on");
+		assert.deepEqual(both({ issue: 7, pushTo: "feature/x", handPickedSkips: true }), [false, false], "a fix job never skips, whatever it saved");
+		assert.deepEqual(both({ pushTo: "feature/x", handPickedSkips: true }), [false, false]);
+	});
+
+	test("a hand-picked board job's skipped push still stops for a protected file (#77, #123)", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.changed = [".github/workflows/ci.yml"];
+		const job = await m.crew.start("t", "/repo", { issue: 7, worktree: true, skipPushApproval: true, handPickedSkips: true });
+		assert.equal(job.status, "awaiting_plan_approval");
+		const after = await m.crew.approve(job.id);
+		assert.equal(after.status, "awaiting_push_approval");
+		assert.match(after.note ?? "", /protected files \(\.github\/workflows\/ci\.yml\)/);
+		assert.equal(m.actions.pushes, 0);
+	});
+
+	test("the hand-picked mark never reaches a fix job, a list job or a job with no issue (#123)", async () => {
+		const fix = await run({ planner: ["PLAN"] }, { worktree: true, fixBranch: "feature/x", issue: 7, skipPlanApproval: true, handPickedSkips: true });
+		assert.equal(fix.job.handPickedSkips, undefined);
+		assert.equal(fix.job.status, "awaiting_plan_approval", "a fix job pushes to someone's branch: it asks (#90)");
+		assert.equal((await run({ planner: ["PLAN"] }, { skipPlanApproval: true, handPickedSkips: true })).job.handPickedSkips, undefined);
+		const ci = make({ planner: ["PLAN"] });
+		assert.equal((await ci.crew.start("t", "/repo", { ci: {}, issue: 7, handPickedSkips: true })).handPickedSkips, undefined);
+	});
 
 	test("a CI job stores no skip, even when asked for one (#77)", async () => {
 		const m = make({ planner: ["PLAN"] });
