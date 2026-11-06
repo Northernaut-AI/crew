@@ -325,6 +325,19 @@ The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two swit
 
 A folder with no filled rows has no override. A save that breaks the vendor rule is refused, with the reason. The tab sets the coach too, which runs in `crew improve`.
 
+### Risk map
+
+The **Risk map** section is under **Save changes**, and it has its own scope and its own button. **Save paths** sends only the paths, so a save of the models never clears them, and a save of the paths never changes the models. See [Tier 2 paths in the settings](configuration.md#tier-2-paths-in-the-settings).
+
+| Control | Meaning |
+| --- | --- |
+| **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |
+| **Paths that apply** | Every glob that crew's checks use for the scope. Each glob has a label for its source: **Always**, **risk-map.yml**, **This folder**, **All folders** or **Built-in**. When nothing is set and the folder has no `risk-map.yml`, the list is the built-in one, and a note says so. |
+| **Paths for this folder** or **Paths for all folders** | One glob per line. **Save paths** replaces the list of the scope. An empty box clears it. A bad glob is refused, with the reason, and nothing changes. |
+
+With no `risk-map.yml`, the paths you save replace the built-in list. The section shows a warning, and the answer to the save carries the same warning. The permission gate does not read these paths: they stop crew's own checks only.
+
+
 A job that skips an approval shows a chip on its page: **no approvals** when it skips both, **plan not approved** or **push not approved** when it skips one.
 
 ## System tab

@@ -5,8 +5,9 @@ import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redact } from "../ci-pr-body.ts";
+import { mergeTier2, riskMapGlobs, tier2Builtins } from "../ci-checks.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
-import { readSettings, saveSettings, updateSettings } from "../settings.ts";
+import { type CrewSettings, isLocalPath, readSettings, replacesTier2Defaults, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
@@ -14,6 +15,20 @@ import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts"
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
+
+/** What the Risk map section shows for a scope: the built-in lists, the globs that apply with their sources, and whether a setting replaces the built-in list. */
+function riskMap(settings: CrewSettings, repo: string | undefined) {
+	const global = settings.tier2Paths ?? [];
+	if (!repo) return { ...tier2Builtins(), sources: mergeTier2(undefined, [], global), lowers: global.length > 0 };
+	return { ...tier2Builtins(), sources: mergeTier2(riskMapGlobs(repo), settingsTier2(settings, repo).folder, global), lowers: replacesTier2Defaults(settings, repo) };
+}
+
+/** A save of Tier 2 globs that leaves the built-in list unused for its scope says so: crew's checks then ask less than the permission gate does. */
+function tier2Warning(settings: CrewSettings, update: Record<string, unknown>): string | undefined {
+	if (!Array.isArray(update.tier2Paths) || !update.tier2Paths.length) return undefined;
+	if (typeof update.repo === "string") return replacesTier2Defaults(settings, resolve(update.repo)) ? `These paths replace the built-in Tier 2 list for ${resolve(update.repo)}, which has no risk-map.yml. Crew's own checks use them; the permission gate still uses its own list.` : undefined;
+	return "These paths replace the built-in Tier 2 list in every folder that has no risk-map.yml. Crew's own checks use them; the permission gate still uses its own list.";
+}
 
 export interface PanelOptions {
 	home: string;
@@ -210,7 +225,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				try {
 					const settings = updateSettings(readSettings(home), body);
 					saveSettings(home, settings);
-					return sendJson(res, 200, { settings });
+					const warning = tier2Warning(settings, body);
+					return sendJson(res, 200, { settings, ...(warning ? { warning } : {}) });
 				} catch (e) {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}
@@ -236,8 +252,12 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const repos = [...new Set(listJobs(home).map((j) => j.baseRepo ?? j.repo))];
 				return sendJson(res, 200, { host, allowPlain, profiles: [{ id: "crew", note: "with the permission gate, if Pi loads the northernaut-pi package" }, ...(allowPlain ? [{ id: "crew-plain", note: "no gate" }] : [])], repos });
 			}
-			case "/api/settings":
-				return sendJson(res, 200, { settings: readSettings(home), defaults: DEFAULTS.models, ...(await listModels()) });
+			case "/api/settings": {
+				const repo = s.get("repo") || undefined;
+				if (repo !== undefined && !isLocalPath(repo)) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
+				const settings = readSettings(home);
+				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, riskMap: riskMap(settings, repo && resolve(repo)), ...(await listModels()) });
+			}
 			case "/api/jobs": {
 				const issue = s.get("issue");
 				return sendJson(res, 200, listJobs(home, {

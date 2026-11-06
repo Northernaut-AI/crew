@@ -99,10 +99,10 @@ export function planChanges(plan: string): FileChange[] {
 }
 
 /** The table on a list job's plan: the paths it names. */
-export const listPlanStop = (job: Job, plan: string): string | undefined => (job.listRun ? listStopNote(planChanges(plan), tier2Globs(job.baseRepo ?? job.repo)) : undefined);
+export const listPlanStop = (job: Job, plan: string, home: string): string | undefined => (job.listRun ? listStopNote(planChanges(plan), tier2Globs(job.baseRepo ?? job.repo, home)) : undefined);
 
 /** The table on a list job's diff before an unattended push, from where the worker started (`base`). A diff crew cannot read stops it. */
-export async function listPushStop(actions: Actions, job: Job, base: string | undefined, head: string): Promise<string | undefined> {
+export async function listPushStop(actions: Actions, job: Job, base: string | undefined, head: string, home: string): Promise<string | undefined> {
 	if (!job.listRun) return undefined;
 	let files: FileChange[];
 	try {
@@ -111,7 +111,7 @@ export async function listPushStop(actions: Actions, job: Job, base: string | un
 	} catch (e) {
 		return `list run stop: crew could not list the change (${e instanceof Error ? e.message : e}): a person decides`;
 	}
-	return listStopNote(files, tier2Globs(job.baseRepo ?? job.repo));
+	return listStopNote(files, tier2Globs(job.baseRepo ?? job.repo, home));
 }
 
 /** The job checks before crew merges the PR of a list job: the verdict, the cost, and that the PR's head is the commit crew reviewed and pushed. */

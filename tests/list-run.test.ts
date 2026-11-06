@@ -415,6 +415,30 @@ describe("list run: merge only when every condition holds (#96)", () => {
 	}
 });
 
+describe("list run: Tier 2 globs from the settings stop a merge", () => {
+	const ends = (h: Harness) => h.clock.sleeps === 3 && (h.prs.get(40)!.state = "CLOSED");
+	const merge = async (settings: object) => {
+		const h = harness({ issues: [issue(1)], pr: () => ({ files: [{ filename: "web/x.ts", status: "modified", deletions: 0 }] }), onSleep: ends });
+		writeFileSync(join(h.home, "settings.json"), JSON.stringify(settings));
+		return { h, run: await h.run([1]) };
+	};
+
+	test("a global glob stops the merge", async () => {
+		const { h, run } = await merge({ tier2Paths: ["web/**"] });
+		assert.equal(run.status, "paused");
+		assert.match(run.note ?? "", /Tier 2 path in risk-map\.yml \(web\/x\.ts\)/);
+		assert.equal(h.merges.length, 0);
+	});
+
+	test("this folder's glob stops the merge; another folder's glob does not", async () => {
+		const own = await merge({ repos: { "/repo": { tier2Paths: ["web/**"] } } });
+		assert.equal(own.run.status, "paused");
+		assert.equal(own.h.merges.length, 0);
+		const other = await merge({ repos: { "/other": { tier2Paths: ["web/**"] } } });
+		assert.equal(other.h.merges.length, 1, "the merge went through");
+	});
+});
+
 describe("list run: job stops, restarts and cancel (#96)", () => {
 	test("each job stop pauses the run with the job's note; a person approves the job and resumes", async () => {
 		for (const status of ["awaiting_plan_approval", "awaiting_push_approval", "needs_human", "failed", "over_budget", "proposal"] as const) {

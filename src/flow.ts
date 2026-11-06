@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { abortSyncMerge, afterSyncStop, beforeWorker, mergeRoundMessage, startSync, syncBase, unfinishedMerge, workerRoundStop } from "./base-sync.ts";
 import { ciAllowedCommands, ciCostCap, plannedTier2, planScenarios, resolveTestCommand, shellTestRunner, tier2Globs } from "./ci.ts";
 import { loadConfig, type CrewConfig, type RoleModels, withJobModels } from "./config.ts";
@@ -89,7 +90,7 @@ export class Crew {
 			...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}),
 			// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 			...(opts.worktree ? { baseRepo: repo } : {}),
-			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
+			...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo, dirname(this.store.dir)), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 		};
 		this.store.save(job);
 		return withJobLock(this.store.dir, job.id, async () => { // from the first save, before any await (#55): a reject during setup waits
@@ -228,7 +229,7 @@ export class Crew {
 							if (branch !== job.branch) return this.stop(job, "cancelled", `branch setup never finished (on ${branch || "a detached HEAD"}); refusing to plan here`);
 						}
 						await this.step(job, "planner", cfg, plannerPrompt(job));
-						const local = job.ci ? undefined : localPlanStop(job, lastOutput(job, "planner") ?? "");
+						const local = job.ci ? undefined : localPlanStop(job, lastOutput(job, "planner") ?? "", dirname(this.store.dir));
 						if (local) return this.stop(job, local.status, local.note);
 						if (!job.ci) {
 							job.status = "working";
@@ -321,7 +322,7 @@ export class Crew {
 						if (verdict === "APPROVE" && (await syncBase(this.actions, job, "push", () => this.store.save(job)))) break; // the base moved: tested and reviewed again first
 						if (verdict === "APPROVE" && !skipsPush(job)) return this.stop(job, "awaiting_push_approval", withPushUrlNote(job, job.note));
 						if (verdict === "APPROVE") {
-							const guard = await unattendedPushStop(this.actions, job, head.sha, verdict !== parseVerdict(report));
+							const guard = await unattendedPushStop(this.actions, job, head.sha, verdict !== parseVerdict(report), dirname(this.store.dir));
 							if (guard) return this.stop(job, "awaiting_push_approval", guard);
 							job.autoPushed = true;
 							job.status = "pushing";

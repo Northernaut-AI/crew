@@ -1,0 +1,29 @@
+# 0013. Tier 2 paths in the settings
+
+Date: 2026-11-06
+Status: Accepted
+Deciders: Furkan (approval rules), crew worker (implementation)
+
+## Context
+Tier 2 paths come from the repo's `risk-map.yml`, or from crew's built-in list when a repo has none (ADR 0010). A person who runs crew on a repo that they do not own, or on a repo with no `risk-map.yml`, could not add a path without changing the repo.
+
+Crew's own checks (plan, push, list run, CI) and the permission gate read Tier 2 from two places. Crew reads it in `src/ci-checks.ts`. The gate, in northernaut-pi, reads the repo's `risk-map.yml` and nothing else. The settings file lives outside every checkout (ADR 0008), so it is the one place where a person's rule is safe from a worker.
+
+## Decision
+`settings.json` gets `tier2Paths` for all folders and `repos.<folder>.tier2Paths` for one folder. Every crew check reads one merged list, `tier2Globs(repo, home)`. Each glob appears once, with its source. The order is: `risk-map.yml` and `.pi/**` (always), the repo's `risk-map.yml`, the folder's setting, the global setting. The built-in list applies only when there is no repo file and both settings lists are empty. The panel's Settings tab has a Risk map section that shows the list with the source of each glob.
+
+A glob that could never match (absolute, negated, with a `..` segment, empty, with a control character, over 200 characters) is refused, as is a list over 100 globs.
+
+## Options considered
+- **Settings add to the repo's list (chosen).** A person can raise the guard on any repo. The panel shows where each glob comes from.
+- **A `tier2Exclude` list, to remove built-in paths.** Not built. The gate does not read crew's settings. A path that crew lets through, and that the gate refuses, would make the worker fail in every round, which is the failure that ADR 0010 ended. It needs a gate change in northernaut-pi first.
+- **Write the paths into the repo's `risk-map.yml`.** A worker can edit that file, and the gate protects it, so crew cannot change it either. It is not a choice for a person without write access.
+- **Do nothing.** A repo with no `risk-map.yml` keeps the built-in list, and a person cannot add to it.
+
+## Consequences
+- **The gate does not enforce these paths.** A glob in the settings stops crew's own checks: plan approval, the push check, the list run and CI. It does not stop a worker step from editing the file. The handbook says so.
+- **A list can lower a guard.** With no `risk-map.yml`, a non-empty list replaces the built-in list, so a path that was left out stops nothing. The panel warns when you save. `crew run` with no permission gate (`CREW_PI_NO_EXTENSIONS=1`) refuses to start when it would use such a list, as it refuses the skipped approvals. The check runs when the job starts: a settings change during a job is not checked again.
+- **A panel token reaches `POST /api/settings`**, so a step that gets the token could change the list. ADR 0008 already accepts this for the skips, and the gate blocks reads of `<CREW_HOME>/panel/`.
+- **A broken `settings.json` stops the job** with an error that names the file. Crew does not fall back to the built-in list.
+- **`tests/fixtures/gate-rules.ts` holds its own copy of the built-in list.** It can drift from `src/ci-checks.ts`. A person watches that when either one changes.
+- Related: ADR 0008 (settings and skips), ADR 0010 (Tier 2 without a person), ADR 0012 (list runs, which read this list before each plan, push and merge).

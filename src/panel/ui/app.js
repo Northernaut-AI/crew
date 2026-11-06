@@ -4,7 +4,7 @@ import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state,
 import { acceptSheet, autoPickSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
-import { JOB_ROLES, readModelRows, saveSettingsForm } from "/settings.js";
+import { JOB_ROLES, readModelRows, saveRiskMapForm, saveSettingsForm } from "/settings.js";
 
 let painted = null;
 
@@ -249,6 +249,7 @@ document.addEventListener("click", async (ev) => {
 		return;
 	}
 	if ("saveSettings" in d) return (await saveSettingsForm()) && render();
+	if ("saveRiskmap" in d) return (await saveRiskMapForm()) && render();
 	if ("startJob" in d) {
 		const task = $("#nj-task").value.trim();
 		const repo = $("#nj-repo").value.trim();
@@ -320,6 +321,7 @@ document.addEventListener("change", (ev) => {
 	else if (id === "l-role") state.logFilters.role = ev.target.value;
 	else if (id === "pr-base") state.prBase = ev.target.value;
 	else if (id === "s-scope") state.settingsScope = ev.target.value;
+	else if (id === "rm-scope") state.riskScope = ev.target.value;
 	else if (id === "b-max") return void (state.boardMax = Number(ev.target.value));
 	else if (id === "i-job") return void (state.improveJob = ev.target.value);
 	else if (id === "nj-ci") {

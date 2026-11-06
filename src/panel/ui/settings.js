@@ -1,5 +1,6 @@
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName, skipsOf } from "/render.js";
+import { parseGlobLines, riskMapSection } from "/riskmap.js";
 import { $, api, notify, state } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach"];
@@ -14,9 +15,11 @@ export function readModelRows(prefix, roles) {
 }
 
 export async function settingsScreen() {
-	const { settings, defaults, modelChoices, modelsError } = await api("/api/settings");
+	const riskScope = state.riskScope ?? "";
+	const { settings, defaults, modelChoices, modelsError, riskMap } = await api(`/api/settings${riskScope ? `?repo=${encodeURIComponent(riskScope)}` : ""}`);
 	const scope = state.settingsScope ?? "";
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
+	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : [])])];
 	const values = scopeValues(settings, scope);
 	const skips = skipsOf(settings);
 	return `<div class="settings">
@@ -69,7 +72,24 @@ export async function settingsScreen() {
 
 		<p id="s-error" class="bad-text" role="alert"></p>
 		<button class="btn primary" data-save-settings>Save changes</button>
+
+		${riskMapSection(settings, riskMap, riskScope, riskFolders)}
 	</div>`;
+}
+
+/** The button sends the Tier 2 paths of the scope on screen, and nothing else: the models above keep what they have. */
+export async function saveRiskMapForm() {
+	const error = $("#rm-error");
+	error.textContent = "";
+	try {
+		const { warning } = await api("/api/settings", { tier2Paths: parseGlobLines($("#rm-paths").value), ...(state.riskScope ? { repo: state.riskScope } : {}) });
+		notify(warning ? `Paths saved. ${warning}` : "Paths saved.");
+		return true;
+	} catch (e) {
+		if (e.auth) throw e;
+		error.textContent = e.message;
+		return false;
+	}
 }
 
 /** The button sends the flags and the models of the folder on screen, as one save. */

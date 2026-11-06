@@ -5,8 +5,10 @@ import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
+import { effectiveList, ownGlobs, parseGlobLines, riskMapSection } from "../src/panel/ui/riskmap.js";
+
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -682,6 +684,44 @@ test("a hand-off job's next step is the publish command, as the CLI says (#51)",
 	assert.equal(nextHint({ ...h, id: "j1", status: "ready", repo: "C:\\Users\\First Last\\r", ci: { handoff: "C:\\out dir" } }).command, 'crew publish --handoff "C:\\out dir" --repo "C:\\Users\\First Last\\r"', "spaces are quoted");
 	for (const bad of ["/w/$(rm -rf x)", "/w/a;b", '/w/a"b', "/w/`x`"]) assert.equal(nextHint({ id: "j1", status: "ready", repo: bad, ci: { handoff: "/tmp/out" } }).command, undefined, `nothing to paste for ${bad}`);
 	assert.equal(nextHint({ id: "j1", status: "ready", repo: "/w/r" }).command, undefined, "no hand-off folder saved: no placeholder to copy");
+});
+
+describe("panel Risk map section", () => {
+	const map = { defaults: ["risk-map.yml", ".env*", "package.json"], always: ["risk-map.yml", ".pi/**"], lowers: false, sources: [{ glob: "risk-map.yml", source: "always" }, { glob: "src/<x>/**", source: "global" }, { glob: "**/auth/**", source: "defaults" }] };
+
+	test("each glob shows its source, and a glob cannot break the markup", () => {
+		const html = effectiveList(map);
+		assert.match(html, /<code>risk-map\.yml<\/code> <span class="chip">Always<\/span>/);
+		assert.match(html, /<code>src\/&lt;x&gt;\/\*\*<\/code> <span class="chip">All folders<\/span>/);
+		assert.match(html, /<span class="chip">Built-in<\/span>/);
+	});
+
+	test("the scope's own paths fill the box; the warning shows only when the paths replace the built-in list", () => {
+		const settings = { tier2Paths: ["g/**"], repos: { "/r": { tier2Paths: ["f/**", "h/**"] } } };
+		assert.deepEqual([ownGlobs(settings, ""), ownGlobs(settings, "/r"), ownGlobs(settings, "/none")], [["g/**"], ["f/**", "h/**"], []]);
+		assert.match(riskMapSection(settings, map, "/r", ["/r"]), /<textarea id="rm-paths"[^>]*>f\/\*\*\nh\/\*\*<\/textarea>/);
+		assert.match(riskMapSection(settings, map, "", ["/r"]), /id="rm-warn" hidden/);
+		assert.doesNotMatch(riskMapSection(settings, { ...map, lowers: true }, "", []), /id="rm-warn" hidden/);
+		assert.match(riskMapSection(settings, map, "", []), /Nothing is set, so the built-in list applies/);
+		assert.match(riskMapSection(settings, map, "", []), /permission gate reads the repo's risk-map\.yml alone/);
+	});
+
+	test("one path per line: blanks and spaces go", () => {
+		assert.deepEqual(parseGlobLines("  a/**  \r\n\n b \n"), ["a/**", "b"]);
+		assert.deepEqual(parseGlobLines(""), []);
+	});
+
+	test("it has its own save button and scope, and a models save never sends the paths", () => {
+		const settings = ui("settings.js");
+		assert.match(ui("riskmap.js"), /data-save-riskmap/);
+		assert.match(ui("app.js"), /"saveRiskmap" in d\) return \(await saveRiskMapForm\(\)\) && render\(\)/);
+		assert.match(ui("app.js"), /id === "rm-scope"\) state\.riskScope/);
+		assert.match(settings, /tier2Paths: parseGlobLines\(\$\("#rm-paths"\)\.value\)/);
+		const main = /export async function saveSettingsForm\(\) \{[^]*?\n\}/.exec(settings)![0];
+		assert.doesNotMatch(main, /tier2Paths/, "the main save leaves the paths alone");
+		assert.match(ui("picker.js"), /target === "risk"/);
+		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/riskmap\.js"/);
+	});
 });
 
 describe("panel list runs (#96)", () => {
