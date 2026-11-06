@@ -1570,7 +1570,7 @@ describe("a list run's job (#96)", () => {
 		m.actions.changed = ["src/a.ts", "package.json"];
 		const job = await m.crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, listRun: "l202611060000abcd", skipPlanApproval: true, skipPushApproval: true });
 		assert.equal(job.status, "awaiting_push_approval");
-		assert.match(job.note ?? "", /list run stop: .*CI config, package\.json.*\(PUSH_GUARD_GLOBS\) \(package\.json\)/);
+		assert.match(job.note ?? "", /list run stop: .*CI config, package\.json or a lockfile \(package\.json\)/);
 		assert.doesNotMatch(job.note ?? "", /protected files/, "one source: the table, not a second list");
 	});
 });

@@ -447,8 +447,8 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 
 | Name | Purpose |
 | --- | --- |
-| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; a `PUSH_GUARD_GLOBS` path; a gitlink or `.gitmodules`. Rows to be decided stop. |
-| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77), and the table's ci-deps row: CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
+| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. |
+| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
 | `FileChange` | One file of a change, with `binary` when git counts no lines for it. |
 | `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |

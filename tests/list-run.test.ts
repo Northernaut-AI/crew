@@ -10,7 +10,7 @@ import type { Crew } from "../src/flow.ts";
 import { diffChanges } from "../src/git-base.ts";
 import { cancelList, createList, driveList, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, MAX_LIST_FIXES } from "../src/list-run.ts";
 import { listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
-import { LIST_STOPS, listMergeJobStop, listStopNote, MAX_REMOVED_LINES, planChanges } from "../src/list-stops.ts";
+import { LIST_STOPS, listMergeJobStop, listStopNote, MAX_REMOVED_LINES, planChanges, PUSH_GUARD_GLOBS } from "../src/list-stops.ts";
 import type { GhExec } from "../src/pr.ts";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/types.ts";
@@ -367,10 +367,10 @@ describe("list run: merge only when every condition holds (#96)", () => {
 		["a deleted file", { files: [{ filename: "src/old.ts", status: "removed", deletions: 10 }] }, {}, /a file deleted.*\(src\/old\.ts\)/, "paused"],
 		["many lines removed", { files: [{ filename: "src/a.ts", status: "modified", deletions: MAX_REMOVED_LINES + 1 }] }, {}, /301 lines removed/, "paused"],
 		["a Tier 2 path", { files: [{ filename: ".pi/rules.md", status: "modified", deletions: 0 }] }, {}, /Tier 2 path in risk-map\.yml \(\.pi\/rules\.md\)/, "paused"],
-		["a CI workflow", { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 0 }] }, {}, /PUSH_GUARD_GLOBS\) \(\.github\/workflows\/ci\.yml\)/, "paused"],
-		["a lockfile", { files: [{ filename: "web/package-lock.json", status: "modified", deletions: 0 }] }, {}, /PUSH_GUARD_GLOBS\) \(web\/package-lock\.json\)/, "paused"],
+		["a CI workflow", { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json or a lockfile \(\.github\/workflows\/ci\.yml\)/, "paused"],
+		["a lockfile", { files: [{ filename: "web/package-lock.json", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json or a lockfile \(web\/package-lock\.json\)/, "paused"],
 		["git config", { files: [{ filename: ".gitmodules", status: "added", deletions: 0 }] }, {}, /nested git repository or \.gitmodules \(\.gitmodules\)/, "paused"],
-		["package manager config outside .github/workflows", { files: [{ filename: "web/.npmrc", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json, a lockfile or package manager config.*\(web\/\.npmrc\)/, "paused"],
+		["package manager config outside .github/workflows", { files: [{ filename: "web/.npmrc", status: "modified", deletions: 0 }] }, {}, /gate's rules, git hooks or package manager config \(web\/\.npmrc\)/, "paused"],
 		["a gitlink only the local diff shows", { local: [{ path: "vendor/x", status: "added", removed: 0, gitlink: true }] }, {}, /nested git repository or \.gitmodules \(vendor\/x\)/, "paused"],
 		["a changed binary file", { local: [{ path: "img/logo.png", status: "modified", removed: 0, binary: true }] }, {}, /binary file changed.*\(img\/logo\.png \(binary\)\)/, "paused"],
 		["a head crew did not push", {}, { pushedSha: hex(999) }, /someone pushed to it/, "paused"],
@@ -510,19 +510,21 @@ describe("list run: the stop table (#96)", () => {
 		assert.match(listStopNote([f("src/x.ts", { status: "deleted" })], [])!, /file deleted.*src\/x\.ts/);
 		assert.match(listStopNote([f("a", { removed: 200 }), f("b", { removed: 101 })], [])!, /301 lines removed/);
 		assert.match(listStopNote([f("src/flow.ts")], ["src/flow.ts"])!, /Tier 2 path/);
-		assert.match(listStopNote([f("package.json")], [])!, /package\.json, a lockfile/);
-		assert.match(listStopNote([f(".husky/pre-commit")], [])!, /git hooks \(PUSH_GUARD_GLOBS\) \(\.husky\/pre-commit\)/, "the #77 list is the row");
+		assert.match(listStopNote([f("package.json")], [])!, /package\.json or a lockfile/);
+		assert.match(listStopNote([f(".husky/pre-commit")], [])!, /git hooks or package manager config \(\.husky\/pre-commit\)/);
+		assert.deepEqual(PUSH_GUARD_GLOBS.filter((g) => !LIST_STOPS.some((r) => (r.id === "ci-deps" || r.id === "rules") && r.hits([f(g.replace("**/", "x/").replace("/**", "/a"))], []).length)), [], "the #77 list is the two rows together");
 		assert.match(listStopNote([f("a.png", { binary: true })], [])!, /binary/);
 		assert.equal(listStopNote([f("a.png", { binary: true, status: "added" })], []), undefined, "an added binary loses nothing");
 		assert.match(listStopNote([f("vendor/sub", { gitlink: true })], [])!, /nested git repository/);
-		assert.deepEqual(LIST_STOPS.map((r) => [r.id, r.stops]), [["env", true], ["deleted", true], ["tier2", true], ["ci-deps", true], ["git", true]], "rows to be decided stop");
+		assert.deepEqual(LIST_STOPS.map((r) => [r.id, r.stops]), [["env", true], ["deleted", true], ["tier2", true], ["ci-deps", true], ["rules", true], ["git", true]], "rows to be decided stop");
 	});
 
 	test("a row set to continue does not stop", () => {
 		const row = LIST_STOPS.find((r) => r.id === "ci-deps")!;
 		row.stops = false;
 		try {
-			assert.equal(listStopNote([f(".github/workflows/ci.yml")], []), undefined);
+			assert.equal(listStopNote([f(".github/workflows/ci.yml"), f("package.json"), f("bun.lock")], []), undefined);
+			for (const kept of [".crew.json", ".husky/pre-push", "risk-map.yml", ".pi/rules.md", "web/.npmrc"]) assert.match(listStopNote([f(kept)], [])!, /gate's rules/, `${kept} still stops`);
 		} finally {
 			row.stops = true;
 		}

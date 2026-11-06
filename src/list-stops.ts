@@ -23,15 +23,17 @@ export const MAX_REMOVED_LINES = 300;
 
 const ENV = /(^|\/)\.env[^/]*$/;
 const ENV_EXAMPLE = /(^|\/)\.env\.example$/;
-/** Files that run code on install or test, or point the package manager somewhere else, at any depth. */
-const GUARDED_ANYWHERE = ["package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "product-pack.yml"];
-
-/** The #77 list, and the ci-deps row of the table below: one source. Always a person's call before an unattended push, whatever risk-map.yml says: CI config, crew's own rules, git and package manager config. */
-export const PUSH_GUARD_GLOBS = [
+const anywhere = (names: string[]) => names.flatMap((name) => [name, `**/${name}`]);
+/** CI config, package.json and lockfiles: the ci-deps row, which @oecer decides. */
+const CI_DEPS_GLOBS = [
 	".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", "Jenkinsfile",
-	"risk-map.yml", ".crew.json", ".pi/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml",
-	...GUARDED_ANYWHERE.flatMap((name) => [name, `**/${name}`]),
+	...anywhere(["package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]),
 ];
+/** Crew's and the gate's own rules, git hooks, and package manager config that runs code or points elsewhere: the rules row, which always stops. */
+const RULES_GLOBS = ["risk-map.yml", ".crew.json", ".pi/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml", ...anywhere([".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "product-pack.yml"])];
+
+/** The #77 list: always a person's call before an unattended push outside a list run, whatever risk-map.yml says. The union of the two rows below. */
+export const PUSH_GUARD_GLOBS = [...CI_DEPS_GLOBS, ...RULES_GLOBS];
 
 const GIT_FILES = /(^|\/)\.gitmodules$/;
 
@@ -58,8 +60,10 @@ export const LIST_STOPS: ListStopRow[] = [
 		},
 	},
 	{ id: "tier2", rule: "a Tier 2 path in risk-map.yml", stops: true, hits: (f, tier2) => tier2Hits(paths(f), tier2) }, // to be decided, per path
-	// package.json: any change, crew does not read which section moved. To be decided; #77 pushes outside list runs keep the list.
-	{ id: "ci-deps", rule: "CI config, package.json, a lockfile or package manager config, crew's rules or git hooks (PUSH_GUARD_GLOBS)", stops: true, hits: (f) => tier2Hits(paths(f), PUSH_GUARD_GLOBS) },
+	// package.json: any change, crew does not read which section moved. To be decided.
+	{ id: "ci-deps", rule: "CI config, package.json or a lockfile", stops: true, hits: (f) => tier2Hits(paths(f), CI_DEPS_GLOBS) },
+	// Not for a decision: a change here can turn off a check or run code. Always stops.
+	{ id: "rules", rule: "crew's or the gate's rules, git hooks or package manager config", stops: true, hits: (f) => tier2Hits(paths(f), RULES_GLOBS) },
 	{ id: "git", rule: "a nested git repository or .gitmodules", stops: true, hits: (f) => paths(f.filter((c) => c.gitlink || GIT_FILES.test(c.path))) },
 ];
 
