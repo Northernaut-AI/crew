@@ -475,6 +475,26 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 		assert.equal(h.store.list()[0].skipPlanApproval, undefined, "the cancelled run's job keeps no skip");
 	});
 
+	test("cancel: a job another process still holds after the reject is fine, the cancelled run skips nothing; at a Skip it is an error", async () => {
+		const h = harness({ issues: [issue(1)], onJob: () => ({ status: "awaiting_plan_approval" }) });
+		const run = await h.run([1]);
+		const job = h.store.list()[0];
+		h.store.save({ ...job, skipPlanApproval: true, skipPushApproval: true });
+		h.deps.crew.reject = async (id: string) => {
+			const j = { ...h.store.load(id), status: "working" as const }; // still stopping in the process that runs it
+			h.store.save(j);
+			writeFileSync(join(h.store.dir, `${id}.lock`), JSON.stringify({ token: "x", pid: 1 }));
+			return j;
+		};
+		assert.equal((await cancelList(h.deps, run.id)).status, "cancelled");
+		const other = harness({ issues: [issue(1), issue(2)], onJob: () => ({ status: "awaiting_plan_approval" }) });
+		const paused = await other.run([1, 2]);
+		const left = other.store.list()[0];
+		other.store.save({ ...left, skipPlanApproval: true });
+		writeFileSync(join(other.store.dir, `${left.id}.lock`), JSON.stringify({ token: "x", pid: 1 }));
+		await assert.rejects(driveList(other.deps, paused.id, "skip"), /being run by another crew process/, "a Skip goes on running the list, so a held job is not let through");
+	});
+
 	test("cancel from another process while the run waits: the driver stops at its next check", async () => {
 		const h = harness({ issues: [issue(1), issue(2)], pr: () => ({ checks: "running" }), onSleep: (h) => writeFileSync(join(listsDir(h.home), `${listRuns(h.home)[0].id}.cancel`), "") });
 		const run = await h.run([1, 2]);

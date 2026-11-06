@@ -413,7 +413,7 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `cancelList` | Rejects the current job, then ends the run; asks the driving process to stop when there is one. |
 | `tick`, `followJob`, `startNext`, `checkPr`, `startFix` | One step of the run: follow the current job (resume one a crashed process left; pause on a stop), start the next issue (skip a closed, taken or blocked one; pause on one edited since the pick), read the PR (merged, closed, failing checks, changes requested, waiting) and merge it, start a fix job. |
 | `seeChecks` | Keeps the check names seen on each head of the PR, so a check of an earlier head must pass on the new one. |
-| `otherRun`, `dropSkips` | Another running or paused run in the folder (one at a time), and removing the run's skips from a job left behind by Skip or Cancel. |
+| `otherRun`, `dropSkips` | Another running or paused run in the folder (one at a time), and removing the run's skips from a job left behind by Skip or Cancel. At a Cancel, a job another process still holds is left as it is: the cancelled run's job skips nothing anyway. |
 | `takeText` | A resume after an edit: the issue's text now becomes the run's copy, unless GitHub changed it after the person looked (`seen`). |
 | `Seen`, `changedSince` | When the person last looked at each issue (GitHub's `updatedAt`), and why an issue is newer than that. |
 | `finishCancel`, `nap`, `pause`, `skip`, `waited` | Helpers: end a cancelled run, sleep until the next poll (woken by a cancel), and the three ways a step ends. |

@@ -157,7 +157,7 @@ async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
 	if (job && job.status !== "done" && job.status !== "cancelled") await d.crew.reject(job.id, `list run ${run.id} cancelled`);
 	if (run.status !== "done" && run.status !== "cancelled") Object.assign(run, { status: "cancelled", note: "cancelled by a person: the current job was stopped, the issues not started stay as they were" });
 	saveList(d.home, run);
-	await dropSkips(d, currentJob(d.store, run));
+	await dropSkips(d, currentJob(d.store, run), true);
 	clearCancel(listsDir(d.home), run.id);
 	return run;
 }
@@ -167,14 +167,19 @@ const now = (d: ListDeps) => (d.now ?? Date.now)();
 /** Another list run in the folder that is running or paused: one list run at a time per folder. */
 const otherRun = (d: ListDeps, repo: string, id?: string) => listRuns(d.home, repo).find((r) => r.id !== id && (r.status === "running" || r.status === "paused"));
 
-/** A job the run leaves behind (Skip, Cancel) loses the run's skips: a person approves whatever it does next. */
-async function dropSkips(d: ListDeps, job: Job | undefined): Promise<void> {
+/**
+ * A job the run leaves behind (Skip, Cancel) loses the run's skips: a person approves whatever it does next. `cancelled`: the run
+ * is cancelled, so `maySkip` already refuses the skips; a job another process still holds (it stops after the reject) is fine.
+ */
+async function dropSkips(d: ListDeps, job: Job | undefined, cancelled = false): Promise<void> {
 	if (!job || job.status === "done" || (!job.skipPlanApproval && !job.skipPushApproval)) return;
 	await withJobLock(d.store.dir, job.id, async () => {
 		const saved = d.store.load(job.id);
 		delete saved.skipPlanApproval;
 		delete saved.skipPushApproval;
 		d.store.save(saved);
+	}).catch((e: Error) => {
+		if (!(cancelled && /is being run by another crew process/.test(e.message))) throw e;
 	});
 }
 
