@@ -4,6 +4,7 @@ tier1:
   - "tests/**"
   - "src/prompts.ts"
   - "src/cli.ts"
+  - "src/cli-args.ts"
 tier2:
   - "src/flow.ts"
   - "src/actions.ts"

@@ -109,11 +109,11 @@ export async function fromHuman(actions: Actions, job: Job, save: () => void, re
 	const parked = job.pendingCommands?.[0]?.role;
 	const granted = parked ? takeAsks(job) : false;
 	if (result) job.personResult = result;
-	if (parked === "reviewer" && !granted) {
-		// Nothing to grant: the review stands. Unless a person changed the code, the same round goes on from it, with no new step.
-		const before = (await actions.head(job.repo)).sha;
+	if (parked === "reviewer" && !granted && !result) {
+		// Nothing to grant: the review stands, but only for the commit it read. A hand commit made during the park, or a person's
+		// result text a model must read before the push, gets a new review below.
 		await commitHandEdits(actions, job);
-		if ((await actions.head(job.repo)).sha === before) return "reviewing";
+		if (job.reviewedSha && (await actions.head(job.repo)).sha === job.reviewedSha) return "reviewing";
 	}
 	let to: "working" | "reviewing";
 	if (granted) {
@@ -174,10 +174,13 @@ export async function denyFirst(store: Store, id: string, reason: string | undef
 	return denied;
 }
 
-/** A job that leaves needs_human waits on nothing, and a cancelled or done job keeps no grant. */
+/** A job that leaves needs_human waits on nothing, and a cancelled or done job keeps no grant and no result text. */
 export function tidyAsks(job: Job): void {
 	if (job.status !== "needs_human") delete job.pendingCommands;
-	if (job.status === "cancelled" || job.status === "done") delete job.grants;
+	if (job.status === "cancelled" || job.status === "done") {
+		delete job.grants;
+		delete job.personResult;
+	}
 }
 
 /** What `step`'s request adds to the allowed list: its job's grant, for that role and round only. Never in CI. */

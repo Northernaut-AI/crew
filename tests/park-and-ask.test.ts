@@ -3,11 +3,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { PiJsonCollector } from "../src/engine.ts";
 import { grantableAsk, jevAsk, MAX_ASK_CHARS, MAX_ASKS, Refusals, shownCommand } from "../src/engines/durable-gate.ts";
-import { asksHash, fenced, GRANT_RISK, grantedTo, OTHERS_RISK, parkOn, rejectParked, warnUnchecked, workerStop } from "../src/flow-asks.ts";
+import { asksHash, fenced, GRANT_RISK, grantedTo, OTHERS_RISK, parkOn, rejectParked, tidyAsks, warnUnchecked, workerStop } from "../src/flow-asks.ts";
 import { noCommitsNote } from "../src/flow-stops.ts";
 import { Crew } from "../src/flow.ts";
 import { getJob } from "../src/panel/data.ts";
@@ -344,6 +345,28 @@ describe("park and ask: a local job (#101)", () => {
 		void a;
 	});
 
+	test("a hand commit during a reviewer park never inherits the old APPROVE: a new review runs (S1)", async () => {
+		const { crew, a, calls, store } = make({ planner: ["P"], worker: ["w"], reviewer: [OK, NO] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
+		const parked = await crew.approve((await crew.start("t", "/repo")).id);
+		const reviewed = parked.reviewedSha;
+		a.dirty = true;
+		await a.commitAll("/repo", "a person's commit by hand"); // committed, not just left in the tree
+		const job = await crew.approve(parked.id);
+		assert.deepEqual(calls.slice(0, 4).map((c) => c.role), ["planner", "worker", "reviewer", "reviewer"], "a new review of the new commit");
+		assert.equal(store.load(job.id).steps.find((st) => st.role === "reviewer" && st.round === 2)?.headAfter, "c2", "the new review read the hand commit");
+		assert.notEqual(job.status, "awaiting_push_approval", "the old APPROVE did not carry over: the new review asked for changes");
+		assert.notEqual(store.load(job.id).steps.find((st) => st.role === "reviewer" && st.round === 1)?.headAfter, "c2");
+		assert.equal(reviewed, "c1");
+	});
+
+	test("a --result on a reviewer park runs the review again: a model reads it before any push (S2)", async () => {
+		const { crew, calls, of } = make({ planner: ["P"], worker: ["w"], reviewer: [OK, OK] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
+		const parked = await crew.approve((await crew.start("t", "/repo")).id);
+		await crew.approve(parked.id, undefined, undefined, "make fails on this box");
+		assert.deepEqual(calls.map((c) => c.role), ["planner", "worker", "reviewer", "reviewer"]);
+		assert.match(of("reviewer")[1].prompt, /make fails on this box/);
+	});
+
 	test("--result is only for going on from needs_human", async () => {
 		const { crew } = make({ planner: ["P"] });
 		const job = await crew.start("t", "/repo");
@@ -470,6 +493,17 @@ describe("park and ask: the rules", () => {
 		assert.doesNotMatch(only, /Jev/);
 	});
 
+	test("a cancelled or done job keeps no grant and no result text (S5)", () => {
+		for (const status of ["cancelled", "done"] as const) {
+			const j = job({ status, grants: { role: "worker", round: 2, commands: ["npm test"] }, personResult: "ran it", pendingCommands: [{ ...ask("npm test"), role: "worker", round: 1 }] });
+			tidyAsks(j);
+			assert.deepEqual([j.grants, j.personResult, j.pendingCommands], [undefined, undefined, undefined], status);
+		}
+		const waiting = job({ status: "needs_human", personResult: "ran it" });
+		tidyAsks(waiting);
+		assert.equal(waiting.personResult, "ran it");
+	});
+
 	test("a grant is for its role and round only", () => {
 		const j = job({ grants: { role: "worker", round: 2, commands: ["npm test"] } });
 		assert.deepEqual(grantedTo(j, { role: "worker", round: 2 }), ["npm test"]);
@@ -531,7 +565,7 @@ describe("park and ask: the rules", () => {
 		const parked = { ...job({ id, status: "needs_human", pendingCommands, gateWarning: "WARNING TEXT" }) };
 		parked.note = parkOn(parked, step({ asks: pendingCommands }));
 		writeFileSync(join(crewHome, "jobs", `${id}.json`), JSON.stringify(parked));
-		const out = execFileSync(process.execPath, [new URL("../src/cli.ts", import.meta.url).pathname, "status", id], { env: { ...process.env, CREW_HOME: crewHome }, encoding: "utf8" });
+		const out = execFileSync(process.execPath, [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), "status", id], { env: { ...process.env, CREW_HOME: crewHome }, encoding: "utf8" });
 		assert.match(out, /refused it \(Unchecked command \(Jev unavailable\)\):\n```\ngit commit -m 'a\\nb'\n```\n/);
 		assert.match(out, /  warning: WARNING TEXT/);
 		assert.match(out, new RegExp(`  waits on: git commit -m 'a\\\\nb'\n  asks: ${asksHash(parked)}  \\(crew approve ${id} --asks ${asksHash(parked)}\\)`));
@@ -550,7 +584,7 @@ describe("park and ask: the rules", () => {
 		assert.ok(parked.note?.includes(`\n${long}\n`), "in full");
 		assert.ok(parked.note?.includes(`[too long] echo ${"z".repeat(295)} ... (cut)`));
 		writeFileSync(join(crewHome, "jobs", `${id}.json`), JSON.stringify(parked));
-		const out = execFileSync(process.execPath, [new URL("../src/cli.ts", import.meta.url).pathname, "status", id], { env: { ...process.env, CREW_HOME: crewHome }, encoding: "utf8" });
+		const out = execFileSync(process.execPath, [fileURLToPath(new URL("../src/cli.ts", import.meta.url)), "status", id], { env: { ...process.env, CREW_HOME: crewHome }, encoding: "utf8" });
 		assert.ok(out.includes(`  waits on: ${long}\n`));
 		assert.ok(out.includes(`  waits on: [too long, cannot be granted] echo ${"z".repeat(MAX_ASK_CHARS - 5)}\n`));
 		assert.ok(out.includes(`  asks: ${asksHash(parked)}`));

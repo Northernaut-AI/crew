@@ -7,7 +7,7 @@ import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
-import { asksArgs, asksHash, MAX_RESULT_CHARS } from "./flow-asks.ts";
+import { asksHash } from "./flow-asks.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
@@ -22,6 +22,8 @@ import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
 export { boardIssueArg } from "./board-cli.ts";
+export { approveArgs, need, rejectArgs } from "./cli-args.ts";
+import { approveArgs, need, rejectArgs } from "./cli-args.ts";
 
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
@@ -141,35 +143,6 @@ export function panelArgs(args: string[]): { port: number; host: string; exposed
 	const port = portText === undefined ? 4317 : Number(portText);
 	if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error("--port must be a number from 1 to 65535");
 	return { port, host, exposed: !isLoopback(host), ...(args.includes("--allow-plain") ? { allowPlain: true } : {}), ...(args.includes("--insecure-http") ? { insecureHttp: true } : {}), ...(args.includes("--new-token") ? { newToken: true } : {}) };
-}
-
-/** `crew approve` options. A missing --base value is an error: falling back to main would open the PR against the wrong branch. */
-export function approveArgs(args: string[]): { id: string; base?: string; asks?: string; result?: string } {
-	const id = need(positional(args, ["--base", "--asks", "--result"])[0]);
-	const value = (flag: string, what: string, anyText = false) => {
-		const i = args.indexOf(flag);
-		if (i < 0) return undefined;
-		const v = args[i + 1];
-		if (!v?.trim() || (!anyText && v.startsWith("-"))) throw new Error(`${flag} needs ${what}`);
-		return v;
-	};
-	const base = value("--base", "a branch name");
-	const asks = value("--asks", "the hash of the commands you saw (#101)");
-	const result = value("--result", "a short text: what you did or found", true);
-	if (result && result.length > MAX_RESULT_CHARS) throw new Error(`--result is at most ${MAX_RESULT_CHARS} characters`);
-	return { id, ...(base ? { base } : {}), ...(asks ? { asks: asksArgs(asks)[1] } : {}), ...(result ? { result } : {}) };
-}
-
-/** `crew reject` arguments: the job, an optional reason (the other words), and `--asks <hash>` (the panel: the refused commands it showed, #101). */
-export function rejectArgs(args: string[]): { id: string; reason?: string; asks?: string } {
-	const [id, ...rest] = args;
-	need(id);
-	// Flags only right after the job, and `--` ends them: a reason may then hold any word, `--asks` too.
-	let i = 0;
-	const asks = rest[0] === "--asks" ? ((i = 2), asksArgs(rest[1] ?? "")[1]) : undefined;
-	if (rest[i] === "--") i++;
-	const reason = rest.slice(i).join(" ");
-	return { id, ...(reason ? { reason } : {}), ...(asks ? { asks } : {}) };
 }
 
 /** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
@@ -385,10 +358,6 @@ export function positional(args: string[], valueOptions: string[]): string[] {
 	return out;
 }
 
-function need(id: string | undefined): string {
-	if (!id) throw new Error("job id required (see crew status)");
-	return id;
-}
 
 if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, "/").replace(/^\//, "")}` || process.argv[1]?.endsWith("cli.ts")) main(process.argv.slice(2)).catch((e) => {
 	console.error(`crew: ${e instanceof Error ? e.message : e}`);
