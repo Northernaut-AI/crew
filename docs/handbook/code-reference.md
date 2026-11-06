@@ -193,13 +193,13 @@ Accept proposal (#137): `crew approve` of a board job that ended as `proposal`.
 
 ## src/proposals-left.ts
 
-`<CREW_HOME>/proposals.json` (#137): `<folder>#<issue>` for each board issue whose newest job ended as a proposal. It outlives the job file. Written as `push-urls.json` is. The gate does not protect it yet: a step could only remove entries.
+`<CREW_HOME>/proposals.json` (#137): `<folder>#<issue>` for each board issue whose newest job ended as a proposal. It outlives the job file. Written as `push-urls.json` is. The gate does not protect it yet: a step could remove or add entries, or break the file.
 
 | Name | Purpose |
 | --- | --- |
 | `leaveToPeople` | Records an issue: a board pass leaves it. |
 | `leftToPeople` | The recorded issues of a folder. A file crew cannot read throws, naming it. |
-| `takeBack` | A start of the issue (by hand, or a list run) removes its entry. |
+| `takeBack` | A start of the issue (by hand, or a list run) removes its entry. A file it cannot read or write gives a warning, never a refused start. |
 
 ## src/base-sync.ts
 

@@ -300,6 +300,19 @@ describe("start one issue", () => {
 		rmSync(home, { recursive: true, force: true });
 	});
 
+	test("a broken proposal record never blocks a start by hand: it warns; the board pass stops naming the file (#137)", async () => {
+		const s = setup([issue(1)]);
+		writeFileSync(join(s.home, "proposals.json"), "{ nope");
+		await assert.rejects(runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, true), /proposals\.json is not a JSON object/);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1);
+		await settle();
+		s.gates.at(-1)!();
+		const { job: started, warnings } = await run;
+		assert.equal(started.issue, 1);
+		assert.match(warnings.join("\n"), /#1: started, but its proposal record was not cleared \(.*proposals\.json is not a JSON object/);
+		rmSync(s.home, { recursive: true, force: true });
+	});
+
 	test("a board job saves the repo its issue came from, from the issue's URL: upstream in a fork clone (#137)", async () => {
 		const s = setup([issue(1, { url: "https://github.com/upstream/r/issues/1" }), issue(2, { url: "https://example.com/x" })]);
 		for (const n of [1, 2]) {

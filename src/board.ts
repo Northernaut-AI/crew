@@ -215,7 +215,8 @@ export const issueJob = (store: Store, repo: string, n: number) => store.list().
 async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: string, issue: BoardIssue, sharedDb: boolean, warnings: string[], jobOptions: BoardJobOptions, listRun?: string): Promise<{ job: Promise<Job> } | undefined> {
 	return withClaim(dirname(store.dir), async () => {
 		if (issueJob(store, repo, issue.number)) return undefined;
-		takeBack(dirname(store.dir), repo, issue.number); // a start clears a proposal's record; a board pass never starts a recorded issue (#137)
+		const kept = takeBack(dirname(store.dir), repo, issue.number); // a start clears a proposal's record; a board pass never starts a recorded issue (#137)
+		if (kept) warnings.push(kept);
 		const assignedByCrew = await github.assign(repo, issue.number).catch((e) => {
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;

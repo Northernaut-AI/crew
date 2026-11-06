@@ -3,7 +3,8 @@
  * A board pass leaves them to people, so it never plans the same Tier 2 change in a loop. Kept outside the job files, so deleting
  * the job keeps the record. Starting the issue by hand (Start job, `crew board --issue <n>`, a list run) clears it.
  * Written as push-urls.json is: a tmp file of its own, then a rename, mode 0600. The permission gate does not protect it yet, as
- * `lists/` and `git-pins/`: a step could only remove entries, which costs a plan, not safety.
+ * `lists/` and `git-pins/`: a step could remove entries (a board pass plans those issues again), add entries (Auto-pick leaves those
+ * issues), or break the file (a board pass stops with its name). That costs plans or picks, not safety: a start by hand still works.
  */
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -47,10 +48,18 @@ export function leftToPeople(home: string, repo: string): Set<number> {
 	return new Set(Object.keys(read(home)).filter((k) => k.startsWith(prefix) && /^\d+$/.test(k.slice(prefix.length))).map((k) => Number(k.slice(prefix.length))));
 }
 
-/** A person starts the issue by hand: the record goes, and the new job decides from now on. */
-export function takeBack(home: string, repo: string, n: number): void {
-	const left = read(home);
-	if (!(key(repo, n) in left)) return;
-	delete left[key(repo, n)];
-	write(home, left);
+/**
+ * A person starts the issue by hand: the record goes, and the new job decides from now on. A file crew cannot read or write never
+ * blocks that start: the warning comes back for the start to show.
+ */
+export function takeBack(home: string, repo: string, n: number): string | undefined {
+	try {
+		const left = read(home);
+		if (!(key(repo, n) in left)) return undefined;
+		delete left[key(repo, n)];
+		write(home, left);
+		return undefined;
+	} catch (e) {
+		return `#${n}: started, but its proposal record was not cleared (${e instanceof Error ? e.message : e})`;
+	}
 }
