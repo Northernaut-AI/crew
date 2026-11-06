@@ -85,8 +85,36 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const models = faux({ fauxa: [bash("rm -rf src"), text("done")] });
 		const result = await new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
 		assert.deepEqual(result.blocked, ["rm -rf src"]);
+		assert.equal(result.asks, undefined, "a dangerous command is never grantable (#101)");
 		assert.equal(result.toolCalls, 1);
 		assert.ok(existsSync(join(cwd, "src")));
+	});
+
+	test("a command the gate could not check comes back in full, for a person to grant (#101)", async () => {
+		const command = `echo ${"x".repeat(200)} > out.txt`;
+		const models = faux({ fauxa: [bash(command), text("done")] });
+		const result = await new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+		assert.deepEqual(result.asks, [{ command, reason: "Unchecked command" }]);
+		assert.equal(result.blocked?.[0], command.slice(0, 120));
+	});
+
+	test("crew's own state is refused for any tool: a read of the panel token never runs (#101: the job file holds the grants)", async () => {
+		const home = fresh("home");
+		mkdirSync(join(home, "panel"));
+		writeFileSync(join(home, "panel", "token"), "SECRET-TOKEN");
+		let seen = "";
+		const models = faux({ fauxa: [fauxAssistantMessage(fauxToolCall("read", { path: join(home, "panel", "token") }), { stopReason: "toolUse" }), (ctx) => ((seen = JSON.stringify(ctx.messages)), text("done"))] });
+		await new DurableEngine({ home, models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["read"] }));
+		assert.match(seen, /crew worker may not read or change crew's own state \(the panel token, settings, job files\): read/);
+		assert.doesNotMatch(seen, /SECRET-TOKEN/);
+	});
+
+	test("gate rules with no crew-state rule (an old northernaut-pi) stop the step before it starts", async () => {
+		const old = fresh("old-pi");
+		mkdirSync(join(old, "extensions", "lib"), { recursive: true });
+		writeFileSync(join(old, "extensions", "lib", "gate-rules.ts"), "export const isOutbound = () => false;\n");
+		const models = faux({ fauxa: [text("never")] });
+		await assert.rejects(new DurableEngine({ home: fresh("home"), models, piRepo: old }).runStep(step(fresh("repo"))), /have no touchesCrewState: update your northernaut-pi checkout/);
 	});
 
 	test("one database per job", async () => {

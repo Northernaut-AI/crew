@@ -1,3 +1,4 @@
+import { parkedLine } from "/asks.js";
 import { boardColumns, ciChip, esc, folderName, httpsUrl, issuesCutNote, jobIssue, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { api, chip, sheet, state, stuckChip } from "/core.js";
@@ -28,7 +29,7 @@ function issueCard(i, me) {
 const boardJobCard = (j) => `<a class="card bcard tone-${statusChip(j.status).tone}" href="${esc(routeFor({ tab: "jobs", jobId: j.id }))}">
 	<div class="row">${chip(j.status)}${stuckChip(j)}${j.assignedToMe ? `<span class="chip good">Assigned to you</span>` : ""}</div>
 	<div class="title">${esc(taskParts(j.task).title)}</div>
-	<div class="meta">${jobIssue(j) ? `#${jobIssue(j)} · ` : ""}<span class="num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span> · round ${j.round}</div></a>`;
+	<div class="meta">${jobIssue(j) ? `#${jobIssue(j)} · ` : ""}<span class="num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span> · round ${j.round}</div>${parkedLine(j) ? `<div class="meta mono">${esc(parkedLine(j))}</div>` : ""}</a>`;
 
 function prCard(p) {
 	const c = ciChip(p.ci);

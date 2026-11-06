@@ -521,3 +521,6 @@ button.bcard-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-or
 @media (prefers-reduced-motion: no-preference) {
 	.sheet.picker[open] { animation: sheet-in 0.18s ease-out; }
 }
+
+/* A note can hold a parked job's commands, one per line (#101). */
+.job-note { white-space: pre-wrap; overflow-wrap: anywhere; }

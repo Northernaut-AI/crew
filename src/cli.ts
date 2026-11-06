@@ -6,6 +6,8 @@ import { boardMain } from "./board-cli.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
+import { shownCommand } from "./engines/durable-gate.ts";
+import { asksHash } from "./flow-asks.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
@@ -20,6 +22,8 @@ import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
 export { boardIssueArg } from "./board-cli.ts";
+export { approveArgs, need, rejectArgs } from "./cli-args.ts";
+import { approveArgs, need, rejectArgs } from "./cli-args.ts";
 
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
@@ -38,8 +42,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
   crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs
-  crew approve <job> [--base <branch>]   approve the plan, or the reviewed branch (push + PR into --base, default main)
-  crew reject <job> ["reason"]        cancel a job
+  crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw); --result: what you did or found, for the next step
+  crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
   crew resume [<job>] [--cost-cap <usd>]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets a higher cap for an over-budget job
   crew log <job> [planner|reproducer|worker|reviewer|coach]   show step outputs
@@ -74,6 +78,8 @@ function summary(job: Job): string {
 		`${job.id}  ${job.status}  round ${job.round}  $${job.costTotal.toFixed(2)}/${job.costCap}  ${job.repo}`,
 		`  task: ${job.task}`,
 		...(job.note ? [`  note: ${job.note}`] : []),
+		...(job.gateWarning && !["done", "cancelled"].includes(job.status) ? [`  warning: ${job.gateWarning}`] : []),
+		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
 		...(issues ? [`  ${issues}`] : []),
 		...(next ? [`  next: ${next.replaceAll("<job>", job.id)}`] : []),
@@ -137,16 +143,6 @@ export function panelArgs(args: string[]): { port: number; host: string; exposed
 	const port = portText === undefined ? 4317 : Number(portText);
 	if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error("--port must be a number from 1 to 65535");
 	return { port, host, exposed: !isLoopback(host), ...(args.includes("--allow-plain") ? { allowPlain: true } : {}), ...(args.includes("--insecure-http") ? { insecureHttp: true } : {}), ...(args.includes("--new-token") ? { newToken: true } : {}) };
-}
-
-/** `crew approve` options. A missing --base value is an error: falling back to main would open the PR against the wrong branch. */
-export function approveArgs(args: string[]): { id: string; base?: string } {
-	const id = need(positional(args, ["--base"])[0]);
-	const i = args.indexOf("--base");
-	if (i < 0) return { id };
-	const base = args[i + 1];
-	if (!base || base.startsWith("-")) throw new Error("--base needs a branch name");
-	return { id, base };
 }
 
 /** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
@@ -243,15 +239,17 @@ async function main(argv: string[]) {
 		}
 		case "approve":
 			{
-				const { id, base } = approveArgs(rest);
-				const job = await (await crewFor(id)).approve(id, base);
+				const { id, base, asks, result } = approveArgs(rest);
+				const job = await (await crewFor(id)).approve(id, base, asks, result);
 				console.log(summary(job));
 				process.exitCode = exitCodeFor([job]);
 			}
 			return;
-		case "reject":
-			console.log(summary(await (await getCrew()).reject(need(rest[0]), rest.slice(1).join(" ") || undefined)));
+		case "reject": {
+			const { id, reason, asks } = rejectArgs(rest);
+			console.log(summary(await (await getCrew()).reject(id, reason, asks ?? true))); // a parked job: deny its commands (#101)
 			return;
+		}
 		case "delete": {
 			const job = await deleteJob(store, new GitActions(), need(rest[0]));
 			console.log(`deleted ${job.id}  (${job.status})`);
@@ -360,10 +358,6 @@ export function positional(args: string[], valueOptions: string[]): string[] {
 	return out;
 }
 
-function need(id: string | undefined): string {
-	if (!id) throw new Error("job id required (see crew status)");
-	return id;
-}
 
 if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, "/").replace(/^\//, "")}` || process.argv[1]?.endsWith("cli.ts")) main(process.argv.slice(2)).catch((e) => {
 	console.error(`crew: ${e instanceof Error ? e.message : e}`);

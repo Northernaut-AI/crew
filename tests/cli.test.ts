@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { approveArgs, boardIssueArg, exitCodeFor, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs, UNFINISHED } from "../src/cli.ts";
+import { approveArgs, rejectArgs, boardIssueArg, exitCodeFor, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs, UNFINISHED } from "../src/cli.ts";
 import { piRepoDir } from "../src/config.ts";
 import type { Job } from "../src/types.ts";
 
@@ -58,6 +58,32 @@ test("approveArgs: job id with an optional --base, in any order", () => {
 	// Silently falling back to main would open the PR against the wrong branch.
 	assert.throws(() => approveArgs(["j1", "--base"]), /--base/);
 	assert.throws(() => approveArgs(["j1", "--base", "--other"]), /--base/);
+});
+
+test("approveArgs: --asks takes the 12-character hash of the commands the person saw (#101)", () => {
+	assert.deepEqual(approveArgs(["j1", "--asks", "0123456789ab"]), { id: "j1", asks: "0123456789ab" });
+	assert.deepEqual(approveArgs(["--asks", "0123456789ab", "j1", "--base", "dev"]), { id: "j1", base: "dev", asks: "0123456789ab" });
+	assert.throws(() => approveArgs(["j1", "--asks"]), /--asks needs/);
+	assert.throws(() => approveArgs(["j1", "--asks", "npm test"]), /asks must be the 12-character hash/);
+	assert.deepEqual(approveArgs(["j1", "--asks", "none"]), { id: "j1", asks: "none" });
+	assert.deepEqual(approveArgs(["j1", "--result", "-ran npm test by hand"]), { id: "j1", result: "-ran npm test by hand" });
+	assert.throws(() => approveArgs(["j1", "--result", "x".repeat(1001)]), /at most 1000/);
+	assert.throws(() => approveArgs(["j1", "--result"]), /--result needs/);
+	assert.deepEqual(approveArgs(["j1", "--result", "--base"]), { id: "j1", result: "--base" }, "a flag's value is taken once, left to right");
+	assert.deepEqual(approveArgs(["--result", "--asks none", "j1", "--base", "dev"]), { id: "j1", base: "dev", result: "--asks none" });
+});
+
+test("rejectArgs: the job, the reason words, and --asks with the commands the page showed (#101)", () => {
+	assert.deepEqual(rejectArgs(["j1"]), { id: "j1" });
+	assert.deepEqual(rejectArgs(["j1", "not", "needed"]), { id: "j1", reason: "not needed" });
+	assert.deepEqual(rejectArgs(["j1", "--asks", "0123456789ab", "--", "no"]), { id: "j1", reason: "no", asks: "0123456789ab" });
+	assert.throws(() => rejectArgs(["j1", "--asks"]), /asks must be/);
+	// R6: the flag only right after the job; `--` ends flags, and a reason may be the word --asks itself.
+	assert.deepEqual(rejectArgs(["j1", "--", "--asks"]), { id: "j1", reason: "--asks" });
+	assert.deepEqual(rejectArgs(["j1", "--asks", "none", "--", "--asks", "0123456789ab"]), { id: "j1", reason: "--asks 0123456789ab", asks: "none" });
+	assert.throws(() => rejectArgs(["j1", "why", "--asks", "0123456789ab"]), /put --asks right after the job/, "the old order fails loudly, never a lost hash check");
+	assert.deepEqual(rejectArgs(["j1", "--", "why", "--asks", "x"]), { id: "j1", reason: "why --asks x" }, "after `--` it is just a word");
+	assert.throws(() => rejectArgs([]), /job id/);
 });
 
 test("runArgs: filing, approval and models each have an explicit choice", () => {

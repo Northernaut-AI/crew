@@ -6,7 +6,7 @@ import { after, describe, test } from "node:test";
 import { gateDecision, tier2Refused } from "../src/engines/durable-gate.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 
-const GATE_BLOCK = /blocked|may not send work outside|not approved/i;
+const GATE_BLOCK = /blocked|may not send work outside|may not read or change crew's own state|not approved/i;
 const cwd = mkdtempSync(join(tmpdir(), "crew-gate-"));
 after(() => rmSync(cwd, { recursive: true, force: true }));
 
@@ -57,6 +57,15 @@ describe("gateDecision (permission-gate rules minus Jev)", () => {
 	test("ordinary edit and read are allowed", () => {
 		assert.equal(file("edit", "src/a.ts"), undefined);
 		assert.equal(file("read", ".github/x"), undefined);
+	});
+
+	test("crew's own state is refused first, for any tool, also when the command is allowed (#101: grants live in the job file)", () => {
+		const home = "/home/me/.crew-x";
+		const state = (tool: string, input: object, allowedCommands?: string[]) => gateDecision({ tool, cwd, role: "worker", input, crewHome: home, ...("command" in input ? { command: String(input.command) } : {}), ...(allowedCommands ? { allowedCommands } : {}) }, rules);
+		assert.equal(blocked(state("read", { path: `${home}/panel/token` })), "crew worker may not read or change crew's own state (the panel token, settings, job files): read");
+		assert.match(blocked(state("bash", { command: `cat ${home}/jobs/j1.json` }, [`cat ${home}/jobs/j1.json`])), /^crew worker may not read or change crew's own state/);
+		assert.match(blocked(state("write", { path: "/home/me/.crew/settings.json", content: "{}" })), /crew's own state/);
+		assert.equal(state("read", { path: `${home}/worktrees/j1/src/a.ts` }), undefined, "a worktree job runs inside CREW_HOME");
 	});
 
 	test("every block reason matches crew's GATE_BLOCK", () => {

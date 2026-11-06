@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { defaultPiDir, gatePackageInstalled } from "../engine.ts";
+import { defaultPiDir, gatePackageInstalled, hasJevKey, providerNames } from "../engine.ts";
 import type { GhExec } from "../pr.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
@@ -24,7 +24,7 @@ export interface HealthOptions {
 	env?: Record<string, string | undefined>;
 }
 
-export { defaultPiDir };
+export { defaultPiDir, providerNames };
 
 /** Runs a command with no shell and a short time limit. */
 export const realExec: Exec = (cmd, args, o = {}) =>
@@ -51,12 +51,7 @@ function readJson(file: string): Record<string, unknown> | undefined {
 	}
 }
 
-/** Provider and MCP server names only; the values are never kept. */
-export function providerNames(piDir: string): string[] | undefined {
-	const auth = readJson(join(piDir, "auth.json"));
-	return auth ? Object.keys(auth) : undefined;
-}
-
+/** MCP server names only; the values are never kept. */
 export function mcpServerNames(piDir: string): string[] | undefined {
 	const mcp = readJson(join(piDir, "mcp.json"));
 	if (!mcp) return undefined;
@@ -93,7 +88,7 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 
 	await tool("gh", "GitHub CLI", "gh", ["auth", "status"], "Run `gh auth login`.");
 
-	const jev = !!env.TYPESAFE_API_KEY || !!providers?.some((p) => /typesafe|jev/i.test(p));
+	const jev = hasJevKey(env, piDir);
 	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? "set" : "missing", hint: jev ? undefined : "Set TYPESAFE_API_KEY for the permission gate classifier." });
 
 	const names = Object.keys(env).filter((k) => k.startsWith("CREW_") && env[k]);

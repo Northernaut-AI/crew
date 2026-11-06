@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { SAFE_BRANCH } from "../actions.ts";
 import { boardLockFile } from "../board.ts";
+import { asksHash } from "../flow-asks.ts";
 import { lockHolder } from "../job-lock.ts";
 import { type CiState, ciState, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo, SAFE_REMOTE } from "../pr.ts";
 import type { Job, JobStatus, Role, Step } from "../types.ts";
@@ -50,6 +51,8 @@ export interface JobView extends Job {
 	liveRun?: string;
 	/** The pid of a live crew process that holds the job's lock (a terminal run, or a panel run). Computed, never saved. */
 	runner?: number;
+	/** needs_human (#101): the hash of the refused commands it waits on, or `none`. Approve and Reject send it back, so crew acts only on what the page showed. */
+	asksHash?: string;
 }
 
 export interface JobFilter {
@@ -116,7 +119,7 @@ export function listJobs(home = crewHome(), f: JobFilter = {}): JobView[] {
 		.filter((j) => !f.profile || profileOf(runs, j) === f.profile)
 		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 		.map((j) => {
-			const view: JobView = { ...j, next: nextAction(j.status), profile: profileOf(runs, j) };
+			const view: JobView = { ...j, next: nextAction(j.status), profile: profileOf(runs, j), ...(j.status === "needs_human" ? { asksHash: asksHash(j) } : {}) };
 			if (view.next === "watch") {
 				view.liveRun = live.find((r) => mayDrive(r, j))?.id;
 				view.runner = lockHolder(join(home, "jobs"), j.id); // a run from a terminal is not stuck (#75)

@@ -14,10 +14,9 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
-import { gateDecision, type GateRules, tier2Refused } from "./durable-gate.ts";
+import { gateDecision, type GateRules, Refusals } from "./durable-gate.ts";
 
 const ctx = BACKGROUND_CONTEXT;
-const MAX_BLOCKED = 20;
 
 /** Which conversation each crew session (`<job>-<role>-r<round>`) runs in, inside its job's database. */
 const Sessions = defineDoc<{ ids: Record<string, number> }>({
@@ -40,6 +39,8 @@ export class DurableEngine implements Engine {
 	/** The gate blocks git add/commit here (no Jev), so crew commits each worker round. */
 	readonly crewCommits = true;
 	readonly sandbox = false;
+	/** Its gate has no Jev: what Pi's gate would ask Jev about is refused here. */
+	readonly jev = false;
 	private readonly home: string;
 	private readonly models?: Models;
 	private readonly piRepo: string;
@@ -63,8 +64,7 @@ export class DurableEngine implements Engine {
 		const rules = await loadGateRules(this.piRepo);
 
 		let toolCalls = 0;
-		const blocked = new Set<string>();
-		const tier2 = new Set<string>();
+		const refusals = new Refusals();
 		const Crew = defineExtension({
 			name: "crew",
 			sections: [
@@ -78,10 +78,9 @@ export class DurableEngine implements Engine {
 						const args = call.arguments as { command?: unknown; path?: unknown; file_path?: unknown };
 						const command = typeof args.command === "string" ? args.command : undefined;
 						const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
-						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands }, rules);
+						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, input: call.arguments, crewHome: this.home }, rules);
 						if (!decision) return undefined;
-						if (command !== undefined && blocked.size < MAX_BLOCKED) blocked.add(command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120));
-						for (const p of tier2Refused(decision.reason)) if (tier2.size < MAX_BLOCKED) tier2.add(p);
+						refusals.add(call.name, decision.reason, command?.trim());
 						return { block: decision.reason };
 					},
 				}),
@@ -120,7 +119,7 @@ export class DurableEngine implements Engine {
 			const pending = (await harness.inspect(ctx)).submissions.find((s) => s.conversationId === conv.id);
 			if (!pending && req.resume) {
 				const answer = await lastAnswer(conv);
-				if (answer) return { text: answer, cost: await cost(harness, conv), toolCalls, blocked: [...blocked], ...(tier2.size ? { tier2Blocked: [...tier2] } : {}) };
+				if (answer) return { text: answer, cost: await cost(harness, conv), toolCalls, ...refusals.result() };
 			}
 			const submission = pending ? (await harness.submission(pending.id, ctx))! : await conv.submit({ type: "input", content: req.prompt }, ctx);
 			harness.resume();
@@ -144,7 +143,7 @@ export class DurableEngine implements Engine {
 			}
 			const text = textOf(message.content);
 			if (!text.trim()) throw new Error("durable run's final message has no text");
-			return { text, cost: (await cost(harness, conv)) - costBefore, toolCalls, blocked: [...blocked], ...(tier2.size ? { tier2Blocked: [...tier2] } : {}) };
+			return { text, cost: (await cost(harness, conv)) - costBefore, toolCalls, ...refusals.result() };
 		} finally {
 			clearTimeout(timer);
 			this.open.delete(harness);
@@ -161,7 +160,10 @@ export class DurableEngine implements Engine {
 async function loadGateRules(piRepo: string): Promise<GateRules> {
 	const file = join(piRepo, "extensions", "lib", "gate-rules.ts");
 	if (!existsSync(file)) throw new Error(`gate rules ${file} not found (set CREW_PI_REPO to your northernaut-pi checkout)`);
-	return (await import(pathToFileURL(file).href)) as GateRules;
+	const rules = (await import(pathToFileURL(file).href)) as Partial<GateRules>;
+	// Fails closed: without the crew-state rule a step could read the panel token or write its own job file, grants included (ADR 0014).
+	if (typeof rules.touchesCrewState !== "function") throw new Error(`gate rules ${file} have no touchesCrewState: update your northernaut-pi checkout (37cf2a1 or later) before you run the durable engine`);
+	return rules as GateRules;
 }
 
 /** Spend of the conversation so far, from its `pi.usage` document. */

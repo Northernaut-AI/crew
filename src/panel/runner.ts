@@ -7,6 +7,7 @@ import { ISSUE_REF } from "../ci.ts";
 import { redact } from "../ci-pr-body.ts";
 import { FULL_SHA } from "../pr.ts";
 import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
+import { asksArgs, MAX_RESULT_CHARS } from "../flow-asks.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
 import { listBusyKey, listCommand, listRecord } from "./list-command.ts";
 
@@ -17,7 +18,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "issues", "listRun", "listDo", "seen"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "issues", "listRun", "listDo", "seen", "asks", "result"];
 
 export interface ActionRequest {
 	action: string;
@@ -64,7 +65,7 @@ export interface ActionRequest {
 	/** run: this job's budget. resume: a higher cost cap for an over-budget job. */
 	costCap?: number;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
-	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel"; seen?: Record<string, string>;
+	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel"; seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string;
 }
 
 export interface Command {
@@ -145,6 +146,8 @@ export function buildCommand(r: ActionRequest): Command {
 	if (r.method !== undefined && r.action !== "merge") throw new Error("method is only allowed for merge");
 	if (r.reviews !== undefined && r.action !== "fix-pr") throw new Error("reviews is only allowed for fix-pr");
 	if (r.base !== undefined && r.action !== "approve" && r.action !== "run") throw new Error("base is only allowed for approve and run");
+	if (r.asks !== undefined && r.action !== "approve" && r.action !== "reject") throw new Error("asks is only allowed for approve and reject");
+	if (r.result !== undefined && r.action !== "approve") throw new Error("result is only allowed for approve");
 	if (r.issueNumber !== undefined) {
 		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
 		if (typeof r.issueNumber !== "number" || !Number.isInteger(r.issueNumber) || r.issueNumber < 1) throw new Error("issueNumber must be a whole number above 0");
@@ -194,18 +197,14 @@ export function buildCommand(r: ActionRequest): Command {
 			const id = jobId(r.jobId);
 			return cmd(["issues", id, "--file"], id);
 		}
-		case "approve": {
-			const id = jobId(r.jobId);
-			return cmd(r.base === undefined ? ["approve", id] : ["approve", id, "--base", baseBranch(r.base)], id);
-		}
+		case "approve":
+			return cmd(["approve", jobId(r.jobId), ...(r.base === undefined ? [] : ["--base", baseBranch(r.base)]), ...asksArgs(r.asks), ...(r.result === undefined ? [] : ["--result", text(r.result, "result", MAX_RESULT_CHARS)])], jobId(r.jobId));
 		case "resume": {
 			const id = jobId(r.jobId);
 			return cmd(["resume", id, ...costCapArgs(r.costCap)], id);
 		}
-		case "reject": {
-			const id = jobId(r.jobId);
-			return cmd(r.reason ? ["reject", id, text(r.reason, "reason", 500)] : ["reject", id], id);
-		}
+		case "reject": // flags first, then `--`: the reason is a reason, whatever it says
+			return cmd(["reject", jobId(r.jobId), ...asksArgs(r.asks), ...(r.reason ? ["--", text(r.reason, "reason", 500)] : [])], jobId(r.jobId));
 		case "delete": {
 			const id = jobId(r.jobId);
 			return cmd(["delete", id], id);

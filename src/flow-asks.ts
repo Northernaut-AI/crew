@@ -1,0 +1,211 @@
+import { createHash } from "node:crypto";
+import { afterSyncStop, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
+import { hasJevKey } from "./engine.ts";
+import { shownCommand } from "./engines/durable-gate.ts";
+import { afterHuman, commitHandEdits } from "./flow-steps.ts";
+import { withJobLock } from "./job-lock.ts";
+import type { Store } from "./store.ts";
+import type { Actions, Job, PendingCommand, Step } from "./types.ts";
+
+/**
+ * Park and ask (#101, ADR 0014). A crew step has no UI, so the permission gate refuses what it would ask a person. A command it
+ * refused only for want of a Jev answer parks the job at needs_human when its worker or reviewer step ends, before the next paid
+ * step. `crew approve` grants exactly those commands, once, to the same role's next step; `crew reject` denies them. Nothing else
+ * the gate refuses is grantable (src/engines/durable-gate.ts grantableAsk). CI jobs never park: they have their own allowed
+ * list and no person.
+ */
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const them = (n: number) => (n === 1 ? "it" : "them");
+
+/** `lines` between fences that none of them can close: one backtick longer than the longest run in them. */
+export function fenced(lines: string[]): string[] {
+	const longest = Math.max(2, ...lines.flatMap((l) => [...l.matchAll(/`+/g)].map((m) => m[0].length)));
+	const fence = "`".repeat(longest + 1);
+	return [fence, ...lines, fence];
+}
+
+/** What a grant allows beyond the command, said on every screen that grants (the gate's plain-words rule, ADR 0014). */
+export const GRANT_RISK = "It also allows the same command followed by more plain words; it runs code in this repo that the worker may have changed, with your login and network.";
+/** For a board or fix job: its task is other people's text, or its branch other people's code. */
+export const OTHERS_RISK = "This job works from other people's text or code (a GitHub issue or someone's PR): that text may have led the worker to this command, and that code is what it runs.";
+const actsForOthers = (job: Job) => job.issue !== undefined || !!job.pushTo;
+
+/** A command as a line of a note: shown with every character (shownCommand). Only one too long to grant is cut (the job file has it whole); a grantable one is always shown in full. */
+const noteLine = (command: string, why?: string) => (why === "too long" ? `${shownCommand(command.slice(0, 300))} ... (cut)` : shownCommand(command));
+
+/**
+ * A parked job's note: the exact commands, one per line in a fence, and what approve and reject do with them. The ones no grant can
+ * allow (`why`) come in their own list, each with its reason: the person runs them, then approves to go on without them.
+ */
+export function parkNote(job: Job, pending: PendingCommand[]): string {
+	const { role, round } = pending[0];
+	const reasons = [...new Set(pending.map((p) => p.reason))].join("; ");
+	const n = pending.length;
+	const grantable = pending.filter((p) => !p.why);
+	const ungrantable = pending.filter((p) => p.why);
+	const g = grantable.length;
+	return [
+		`the permission gate could not check ${plural(n, "command")} of the ${role} (round ${round}) and refused ${them(n)} (${reasons}):`,
+		...(g ? [...fenced(grantable.map((p) => noteLine(p.command))), `Approve allows exactly ${g === 1 ? "this command" : "these commands"} for one more ${role} step, which runs now. ${GRANT_RISK}${actsForOthers(job) ? ` ${OTHERS_RISK}` : ""}`] : []),
+		...(ungrantable.length ? [`Refused, cannot be granted: run ${ungrantable.length === 1 ? "it" : "each"} yourself, then approve to go on without ${them(ungrantable.length)}${g ? "" : ` (approve goes on from where the job stopped; it does not run the ${role} again)`}:`, ...fenced(ungrantable.map((p) => `[${p.why}] ${noteLine(p.command, p.why)}`))] : []),
+		`Reject denies ${them(n)}, and later steps are told not to run ${them(n)}`,
+	].join("\n");
+}
+
+/**
+ * Parks the job on what `step` asked, grantable or not: its note, after `before` (a note the step already left), or undefined. Never a
+ * CI job, a command a person denied or went on without, or one this very step was granted: no re-park loop.
+ */
+export function parkOn(job: Job, step: Step, before?: string): string | undefined {
+	if (job.ci) return undefined;
+	const done = new Set([...(job.deniedCommands ?? []), ...(job.ranByPerson ?? []), ...(step.granted ?? [])]);
+	const asks = [...(step.asks ?? []), ...(step.ungrantable ?? [])].filter((a) => !done.has(a.command));
+	if (!asks.length) return undefined;
+	job.pendingCommands = asks.map((a) => ({ ...a, role: step.role, round: step.round }));
+	return [before, parkNote(job, job.pendingCommands)].filter(Boolean).join("; ");
+}
+
+/**
+ * Why a worker round stops: a base-branch merge stop first (a person handles it anyway), then a park, then `held` (no commits, #68).
+ * A parked round that made commits keeps its result in `headAfter`, as a round that goes on to the review does.
+ */
+export function workerStop(job: Job, step: Step, held: string | undefined, head: string, advanced: boolean): string | undefined {
+	if (held && mergeRoundMessage(job)) return held;
+	const parked = parkOn(job, step);
+	if (parked && advanced) step.headAfter = head;
+	return parked ?? held;
+}
+
+/**
+ * A short hash of what a parked job waits on, as the panel showed it, or `none` when it waits on nothing: `crew approve --asks`
+ * refuses when it changed (#101). The panel sends it for every needs_human approve, so a job parked since the page loaded is refused too.
+ */
+export const asksHash = (job: Job): string => (job.pendingCommands?.length ? createHash("sha256").update(JSON.stringify(job.pendingCommands.map((p) => [p.role, p.round, p.command, p.why ?? ""]))).digest("hex").slice(0, 12) : "none");
+const ASKS_HASH = /^([0-9a-f]{12}|none)$/;
+/** The longest `--result` text a person can give with approve (#101). */
+export const MAX_RESULT_CHARS = 1000;
+
+/** The panel's `asks` as CLI arguments: `--asks <hash>`, or none. Anything else is refused. */
+export function asksArgs(value: unknown): string[] {
+	if (value === undefined) return [];
+	if (typeof value !== "string" || !ASKS_HASH.test(value)) throw new Error("asks must be the 12-character hash of the commands the page showed, or none");
+	return ["--asks", value];
+}
+
+/** Checked before `crew approve` changes anything: the commands a person approves are the ones they saw. */
+export function checkAsks(job: Job, asks: string | undefined): void {
+	if (asks === undefined || asks === asksHash(job)) return;
+	if (asks === "none") throw new Error(`Job ${job.id} now waits on refused commands that the page did not show; look again before you approve`);
+	throw new Error(`Job ${job.id}: the commands it waits on changed since you looked (or it waits on none); look again before you approve`);
+}
+
+/**
+ * `crew approve` from needs_human: where the job goes on, or undefined when it stays (a merge in the tree with conflicts). A parked
+ * job commits what a person changed by hand, then runs the refused role again with its grant; any other goes on as `afterHuman` says.
+ */
+export async function fromHuman(actions: Actions, job: Job, save: () => void, result?: string): Promise<"working" | "reviewing" | undefined> {
+	if (await unfinishedMerge(actions, job, save)) return undefined; // never commit a merge's conflict markers
+	const parked = job.pendingCommands?.[0]?.role;
+	const granted = parked ? takeAsks(job) : false;
+	if (result) job.personResult = result;
+	if (parked === "reviewer" && !granted && !result) {
+		// Nothing to grant: the review stands, but only for the commit it read. A hand commit made during the park, or a person's
+		// result text a model must read before the push, gets a new review below.
+		await commitHandEdits(actions, job);
+		if (job.reviewedSha && (await actions.head(job.repo)).sha === job.reviewedSha) return "reviewing";
+	}
+	let to: "working" | "reviewing";
+	if (granted) {
+		await commitHandEdits(actions, job);
+		to = parked === "worker" ? "working" : "reviewing";
+	} else to = await afterHuman(actions, job); // nothing granted: go on as from any needs_human, never the same step again for nothing
+	job.round += 1;
+	job.verdict = job.reviewedSha = undefined;
+	delete job.testFixes;
+	return afterSyncStop(actions, job, to);
+}
+
+/** The grantable pending commands become the grant of the same role's step in the next round, which approve starts; true if any. */
+function takeAsks(job: Job): boolean {
+	const pending = job.pendingCommands ?? [];
+	const commands = pending.filter((p) => !p.why).map((p) => p.command);
+	const ran = pending.filter((p) => p.why).map((p) => p.command);
+	if (commands.length) job.grants = { role: pending[0].role, round: job.round + 1, commands };
+	if (ran.length) job.ranByPerson = [...new Set([...(job.ranByPerson ?? []), ...ran])]; // no grant could allow them: the person went on without
+	delete job.pendingCommands;
+	return commands.length > 0;
+}
+
+/** Waits on refused commands at needs_human. */
+export const isParked = (job: Job): boolean => job.status === "needs_human" && !!job.pendingCommands?.length;
+
+/**
+ * `crew reject` of a parked job, under its lock: the commands are denied for the rest of the job, and the person's reason goes to
+ * later prompts. It stays at needs_human and no step runs; approve goes on without them. Undefined when the job is not parked
+ * (any more), or not on the commands `seen` (their hash) names: `crew reject` then refuses and changes nothing.
+ */
+export const rejectParked = (store: Store, id: string, reason?: string, seen?: string): Promise<Job | undefined> =>
+	withJobLock(store.dir, id, async () => {
+		const job = store.load(id);
+		if (!isParked(job) || (seen !== undefined && seen !== asksHash(job))) return undefined;
+		const commands = job.pendingCommands!.map((p) => p.command);
+		const n = commands.length;
+		job.deniedCommands = [...new Set([...(job.deniedCommands ?? []), ...commands])];
+		if (reason) job.denyReasons = [...new Set([...(job.denyReasons ?? []), reason])];
+		delete job.pendingCommands;
+		job.note = [`a person denied ${plural(n, "command")}${reason ? ` (${reason})` : ""}:`, ...fenced(commands.map(shownCommand)), `Approve to go on without ${them(n)} (the next steps are told not to run ${them(n)}), or reject again to cancel the job`].join("\n");
+		store.save(job);
+		return job;
+	});
+
+/**
+ * `crew reject` with `deny` (#101): the denied job when the person asked to deny, or undefined when reject should cancel it, as any
+ * other job. `deny` true: deny if the job is parked. A hash (the panel's `--asks`) names the commands the person saw. A job no longer
+ * parked on exactly what the person saw is refused, with nothing changed: they asked to deny, not to cancel. `none` (a page that
+ * showed no commands) cancels, unless the job is parked by now.
+ */
+export async function denyFirst(store: Store, id: string, reason: string | undefined, deny: boolean | string): Promise<Job | undefined> {
+	const seen = typeof deny === "string" ? deny : undefined;
+	if (!(seen === "none" ? isParked(store.load(id)) : seen !== undefined || (deny && isParked(store.load(id))))) return undefined;
+	if (seen === "none") throw new Error(`Job ${id} now waits on refused commands that the page did not show; nothing changed. Look again before you reject`);
+	const denied = await rejectParked(store, id, reason, seen);
+	if (!denied) throw new Error(`Job ${id}: the job is no longer waiting on these commands (or waits on others now); nothing changed. Look at it again`);
+	return denied;
+}
+
+/** A job that leaves needs_human waits on nothing, and a cancelled or done job keeps no grant and no result text. */
+export function tidyAsks(job: Job): void {
+	if (job.status !== "needs_human") delete job.pendingCommands;
+	if (job.status === "cancelled" || job.status === "done") {
+		delete job.grants;
+		delete job.personResult;
+	}
+}
+
+/** What `step`'s request adds to the allowed list: its job's grant, for that role and round only. Never in CI. */
+export const grantedTo = (job: Job, step: Pick<Step, "role" | "round">): string[] => (!job.ci && job.grants?.role === step.role && job.grants.round === step.round ? job.grants.commands : []);
+
+/** When a step finished: the grant was for the next step only, and the person's result text for the next prompt. The step a grant was for keeps it, for the record. */
+export function endGrant(job: Job, step: Step): void {
+	if (job.personResult && (step.role === "worker" || step.role === "reviewer")) delete job.personResult;
+	if (!job.grants) return;
+	const granted = grantedTo(job, step);
+	if (granted.length) step.granted = granted;
+	delete job.grants;
+}
+
+/**
+ * #69, at each step start (after the sandbox settings, and so the allowed list, are known): every command the gate cannot check
+ * will park the job. Worked out again each time, so a Jev key added since clears it. With Pi, when Jev has no key and no allowed list applies. With an engine whose gate never asks Jev
+ * (`asksJev` false: DurableEngine), always. A warning, not a stop; never for CI or a run with no gate. Kept in `gateWarning`, which
+ * `crew status` and the job page show at every stop.
+ */
+export function warnUnchecked(job: Job, allowed: string[] | undefined, asksJev = true, jevKey = hasJevKey()): void {
+	const warning = job.ci || job.plain ? undefined
+		: !asksJev ? "this engine's permission gate never asks Jev: every command it cannot check and that is not on this job's allowed list will park the job at needs_human for you to approve or reject"
+		: !jevKey && !allowed?.length ? "the permission gate has no Jev key (TYPESAFE_API_KEY, or a Typesafe login in Pi) and no allowed list applies to this job: every command it cannot check will park the job at needs_human for you to approve or reject"
+		: undefined;
+	if (warning) job.gateWarning = warning;
+	else delete job.gateWarning; // a key added since clears it
+}

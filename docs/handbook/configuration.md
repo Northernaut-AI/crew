@@ -180,7 +180,7 @@ Crew does not load `.env` files. Set the variables in your shell. See `.env.exam
 | `CREW_HOME` | `~/.crew` | The folder for jobs, worktrees, trials, improve runs and panel files. |
 | `CREW_PI` | `pi` (`pi.cmd` on Windows) | The command for each step. **It has the permission gate only if Pi loads the northernaut-pi package.** The panel keeps your value for the `crew` profile, and uses `pi` for `crew-plain`. `CREW_ENGINE=durable` does not read it. |
 | `CREW_PI_NO_EXTENSIONS` | not set | `1` adds `--no-extensions` to each step, so Pi loads no package and no gate. The panel sets it for `crew-plain`, and clears it for `crew`. A step on a repo with a `sandbox` is refused with it, because bash would run on the host. |
-| `CREW_PI_REPO` | `~/dev/northernaut-pi` | Your northernaut-pi checkout. The panel's System tab reads skills and branches from it, the durable engine reads the gate rules from it, and `crew improve` edits its skills unless you pass `--pi`. |
+| `CREW_PI_REPO` | `~/dev/northernaut-pi` | Your northernaut-pi checkout. The panel's System tab reads skills and branches from it, the durable engine reads the gate rules from it (it needs 37cf2a1 or later, with `touchesCrewState`), and `crew improve` edits its skills unless you pass `--pi`. |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi's folder. The panel reads `auth.json`, `mcp.json` and `sessions` from it, for names only. |
 | `CREW_ENGINE` | `pi` | The engine for steps. `durable` is the experimental `DurableEngine`, for local jobs only. Crew refuses `durable` with `--ci`, and any other value. |
 | `CREW_MODELS` | not set | CI only. JSON with all four CI roles. See [Operator settings](ci-mode.md#operator-settings). |
@@ -196,7 +196,7 @@ Crew does not read these. Pi reads them, for headless logins. For interactive us
 | --- | --- |
 | `ANTHROPIC_API_KEY` | planner, reproducer, worker, coach (defaults) |
 | `OPENAI_API_KEY` | reviewer (default) |
-| `TYPESAFE_API_KEY` | Jev, the classifier of the permission gate. The panel checks only that it is set. |
+| `TYPESAFE_API_KEY` | Jev, the classifier of the permission gate. The panel checks only that it is set. A local job with no Jev key (this, or a Typesafe or Jev login in Pi) and no allowed list warns at its first step that every command the gate cannot check will park it (#69). Tests never read your key or your Pi folder. |
 
 ### Set by crew
 
@@ -205,7 +205,7 @@ Do not set these by hand.
 | Variable | Meaning |
 | --- | --- |
 | `CREW_ROLE` | The role of the step. The permission gate blocks outbound commands when it is set. |
-| `CREW_ALLOWED_COMMANDS` | JSON list of the product's commands (`product-pack.yml` `commands`) and the job's test command, which the gate allows without Jev. CI jobs, and local jobs in a sandbox with no network (`network: none`) or with `runTests` on (#69). Never board or fix jobs without a sandbox. Crew removes any value inherited from its own environment. |
+| `CREW_ALLOWED_COMMANDS` | JSON list of the product's commands (`product-pack.yml` `commands`) and the job's test command, which the gate allows without Jev. CI jobs, and local jobs in a sandbox with no network (`network: none`) or with `runTests` on (#69). Never board or fix jobs without a sandbox. A one-time grant from `crew approve` on a parked job is added for that one step, for any job that is not CI (#101). Crew removes any value inherited from its own environment. |
 | `CREW_SANDBOX`, `CREW_SANDBOX_ROOT` | Sandbox jobs only. The container, and the host folder that it mounts. |
 | `GIT_CONFIG_COUNT` | Crew adds `core.fsmonitor=false` to it when it runs `gh`, and keeps any entries that are already set. |
 

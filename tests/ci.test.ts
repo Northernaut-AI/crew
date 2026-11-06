@@ -157,6 +157,19 @@ function ci(o: { files?: Record<string, string>; exits?: number[]; replies?: Par
 }
 const roles = (e: FakeEngine) => e.calls.map((c) => c.role);
 
+describe("crew run --ci: park and ask (#101)", () => {
+	test("a CI step's commands the gate could not check never park the job, and nothing grants them", async () => {
+		const { engine, start } = ci();
+		const run = engine.runStep.bind(engine);
+		engine.runStep = async (req) => ({ ...(await run(req)), asks: [{ command: "npm run lint", reason: "Unchecked command (Jev unavailable)" }] });
+		const job = await start();
+		assert.equal(job.status, "done", job.note);
+		assert.equal(job.pendingCommands, undefined);
+		assert.equal(job.gateWarning, undefined, "no #69 warning in CI");
+		assert.ok(engine.calls.every((c) => !c.allowedCommands?.includes("npm run lint")));
+	});
+});
+
 describe("crew run --ci: arguments, outcome, result", () => {
 	test("parseCiArgs: --model is not the task; --auto-approve is refused: CI asks only with --confirm-pr", () => {
 		const a = parseCiArgs(["--ci", "--model", "worker=a/b:high", "Fix", "it"], "/cwd");

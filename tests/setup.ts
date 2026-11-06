@@ -4,3 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.CREW_HOME ??= mkdtempSync(join(tmpdir(), "crew-test-home-"));
+/** Nor your Pi folder and Jev key: the #69 warning reads them (`hasJevKey`), and no test may depend on this machine's logins. A test that needs a key sets one. */
+process.env.PI_CODING_AGENT_DIR = join(process.env.CREW_HOME, "pi-agent");
+delete process.env.TYPESAFE_API_KEY;

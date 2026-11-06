@@ -4,6 +4,7 @@ tier1:
   - "tests/**"
   - "src/prompts.ts"
   - "src/cli.ts"
+  - "src/cli-args.ts"
 tier2:
   # - "src/flow.ts"
   # - "src/actions.ts"
@@ -13,6 +14,8 @@ tier2:
   # - "src/config.ts"
   # - "src/settings.ts"
   # - "src/flow-steps.ts"
+  # - "src/flow-asks.ts"
+  # - "src/flow-new-job.ts"
   # - "src/base-sync.ts"
   # - "src/sandbox.ts"
   # - "src/engines/**"
