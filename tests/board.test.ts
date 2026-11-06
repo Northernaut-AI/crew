@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, insideRoot } from "../src/actions.ts";
-import { type BoardIssue, type BoardJobOptions, boardLockFile, GhBoard, holdsSlot, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
+import { type BoardIssue, type BoardJobOptions, boardLockFile, GhBoard, holdsSlot, issueRepoOf, issueTask, pickIssues, readyIssues, runBoard, runsAlone, startIssue } from "../src/board.ts";
 import type { Crew } from "../src/flow.ts";
+import { markProposed } from "../src/flow-proposal.ts";
+import { leaveToPeople, leftToPeople } from "../src/proposals-left.ts";
 import { holdsIssue, Store } from "../src/store.ts";
 import type { Actions, Job } from "../src/types.ts";
 
@@ -270,6 +272,46 @@ describe("start one issue", () => {
 			s.gates.at(-1)!();
 			assert.equal((await run).job.issue, n, "Start job by hand still works");
 		}
+		rmSync(s.home, { recursive: true, force: true });
+	});
+
+	test("the proposal record outlives a deleted job; a start by hand clears it; a job saved before proposed still counts (#137)", async () => {
+		const s = setup([issue(3), issue(4), issue(5)]);
+		leaveToPeople(s.home, "/repo", 3); // its job was deleted since
+		const dry = await runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 4, true);
+		assert.deepEqual(dry.picks.map((i) => i.number), [4, 5], "a deleted job's issue is still left to people");
+		assert.equal(dry.waiting, 0, "and it is not counted as waiting");
+		assert.deepEqual(readyIssues([issue(3), issue(6)], [{ ...job(6, "cancelled"), ci: { proposal: "plan", tier2Globs: [], tests: {} } }]).map((i) => i.number), [3], "an old rejected job with a stored proposal");
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 3);
+		await settle();
+		s.gates.at(-1)!();
+		await run;
+		assert.deepEqual([...leftToPeople(s.home, "/repo")], [], "starting it by hand clears the record: the new job decides now");
+		rmSync(s.home, { recursive: true, force: true });
+	});
+
+	test("a proposal record crew cannot read stops the pass with the file's name; one it cannot write is said in the job's note (#137)", () => {
+		const home = mkdtempSync(join(tmpdir(), "crew-left-"));
+		writeFileSync(join(home, "proposals.json"), "[1]");
+		assert.throws(() => leftToPeople(home, "/repo"), /proposals\.json is not a JSON object: fix it, or delete it/);
+		const j = { ...job(3, "planning"), status: "planning" as const };
+		assert.match(markProposed(j, "proposal", home) ?? "", /could not record that issue #3 is left to people .*: a board pass may plan it again/);
+		assert.equal(j.proposed, true);
+		assert.equal(markProposed({ ...job(3, "working") }, "cancelled", home), undefined, "not a proposal: nothing to record");
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	test("a board job saves the repo its issue came from, from the issue's URL: upstream in a fork clone (#137)", async () => {
+		const s = setup([issue(1, { url: "https://github.com/upstream/r/issues/1" }), issue(2, { url: "https://example.com/x" })]);
+		for (const n of [1, 2]) {
+			const run = startIssue(s.crew, s.store, s.github, "/repo", n);
+			await settle();
+			s.gates.at(-1)!();
+			await run;
+		}
+		assert.deepEqual(s.starts.map((x) => (x.opts as { issueRepo?: string }).issueRepo), ["github.com/upstream/r", undefined], "a URL crew cannot read saves none: gh's default repo, as the board");
+		assert.equal(issueRepoOf("https://github.com/o/r/issues/7", 8), undefined, "the URL must name this issue");
+		assert.equal(issueRepoOf("https://github.com/-R/r/issues/7", 7), undefined);
 		rmSync(s.home, { recursive: true, force: true });
 	});
 

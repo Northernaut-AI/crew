@@ -319,6 +319,7 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `issue` | The GitHub issue number, for board jobs. |
 | `proposed` | The job ended as `proposal`. Kept after an accept or a reject, so Auto-pick leaves its issue (#137). |
 | `proposalUrl` | A person accepted the proposal: the comment crew posted on the issue. The job is `done` and gives its issue back. |
+| `issueRepo` | Board jobs: `host/owner/name` of the repo the issue came from, read from its URL. An accepted proposal is posted there (upstream in a fork clone). A job saved before it uses gh's default repo, as the board does. |
 | `baseRepo` | The main checkout, for worktree jobs. |
 | `ci` | CI state, see [CI mode](ci-mode.md#the-ci-part-of-the-job-file). |
 | `findings` | The bugs and ideas that steps reported, see [Issues a job finds](issues.md). |

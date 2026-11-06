@@ -65,7 +65,9 @@ test("approveArgs: --flag=value works, and an unknown option is refused, not dro
 	assert.deepEqual(approveArgs(["--result=ran it: a=b", "j1"]), { id: "j1", result: "ran it: a=b" });
 	assert.throws(() => approveArgs(["j1", "--base="]), /--base needs/);
 	assert.throws(() => approveArgs(["j1", "--base=-x"]), /--base needs/);
-	assert.throws(() => approveArgs(["j1", "--bsae", "dev"]), /unknown option --bsae \(crew approve takes --base, --asks, --result\)/);
+	assert.throws(() => approveArgs(["j1", "--bsae", "dev"]), /unknown option --bsae \(crew approve takes --base, --asks, --result, --post\)/);
+	assert.deepEqual(approveArgs(["j1", "--post"]), { id: "j1", post: true }, "a board proposal (#137)");
+	assert.throws(() => approveArgs(["j1", "--post=yes"]), /unknown option --post /, "a flag, with no value");
 	assert.throws(() => approveArgs(["j1", "--bsae=dev"]), /unknown option --bsae /);
 	assert.throws(() => approveArgs(["j1", "--"]), /unknown option --/);
 });

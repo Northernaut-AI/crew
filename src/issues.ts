@@ -14,8 +14,9 @@ const WHERE = /^[^\s:,`]+:\d+(?:-\d+)?(?:\s*,\s*[^\s:,`]+:\d+(?:-\d+)?)*$/;
 const MAX_PER_PASS = 10;
 export const NOT_FILED = "Issues not filed:";
 
+/** Model text crew posts on GitHub (filed issues, an accepted proposal): safeMarkdown, with emails and home folders hidden too. */
 // ponytail: patterns only, so an unknown secret shape or a person's name gets through; a human can edit a filed issue.
-function clean(text: string, max: number): string {
+export function cleanModelText(text: string, max: number): string {
 	// Addresses before safeMarkdown, which breaks the @ of an address that follows `_`. Secrets before addresses: a URL's password can look like one.
 	return safeMarkdown(redact(text).replace(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/g, "[email]"), max)
 		.replace(/(?:\/Users|\/home)\/[^/\s`]+/g, "~")
@@ -25,13 +26,13 @@ function clean(text: string, max: number): string {
 function checkFinding(item: unknown): Finding | string {
 	if (typeof item !== "object" || item === null) return "an issue must be a JSON object";
 	const { kind, title, where, impact, fix } = item as Record<string, unknown>;
-	const name = typeof title === "string" ? `"${clean(title.slice(0, 80), 200)}"` : "an issue";
+	const name = typeof title === "string" ? `"${cleanModelText(title.slice(0, 80), 200)}"` : "an issue";
 	if (typeof title !== "string" || title.trim().length < 5 || title.length > 120 || /[\r\n]/.test(title)) return `${name}: title must be one line of 5 to 120 characters`;
 	if (kind !== "bug" && kind !== "enhancement") return `${name}: kind must be bug or enhancement`;
 	if (typeof where !== "string" || !WHERE.test(where.trim())) return `${name}: where must be file:line`;
 	if (typeof impact !== "string" || !impact.trim()) return `${name}: impact is required`;
 	if (typeof fix !== "string" || !fix.trim()) return `${name}: fix is required`;
-	return { kind, title: clean(title, 200), where: clean(where.trim(), 500), impact: clean(impact, 2000), fix: clean(fix, 2000) };
+	return { kind, title: cleanModelText(title, 200), where: cleanModelText(where.trim(), 500), impact: cleanModelText(impact, 2000), fix: cleanModelText(fix, 2000) };
 }
 
 export function parseFindings(text: string): { findings: Finding[]; problems: string[] } {

@@ -114,6 +114,8 @@ export interface Job {
 	proposed?: true;
 	/** A person accepted the proposal: the URL of the comment crew posted on the issue. The job is `done` and gives its issue back. */
 	proposalUrl?: string;
+	/** `host/owner/name` of the repo the board issue came from (its URL), which in a fork clone is upstream, not origin (#137). */
+	issueRepo?: string;
 	/** Local jobs: commands the permission gate allows without Jev, as in CI: the repo's pack commands and test command (#69). */
 	allowedCommands?: string[];
 	/** Started with no permission gate (crew-plain): kept on the job, so its profile outlives its pruned run records (#45). */
@@ -275,8 +277,8 @@ export interface Actions {
 	prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string>;
 	/** Removes the assignment crew made on the job's issue. */
 	releaseIssue?(job: Job): Promise<void>;
-	/** A comment on issue `n` of origin with the person's gh login, unless one already ends with `mark`; its URL either way (#137). */
-	commentIssueOnce?(repo: string, n: number, body: string, mark: string): Promise<string>;
+	/** A comment on issue `n` with the person's gh login, unless theirs already ends with `mark`; its URL either way (#137). `slug`: the issue's repo; none: gh's default repo, as GhBoard. */
+	commentIssueOnce?(repo: string, n: number, body: string, mark: string, slug?: string): Promise<string>;
 	/** Removes a job's worktree (only after its branch is pushed). */
 	removeWorktree(repo: string, dir: string): Promise<void>;
 	/** Checked-out branch and its head commit. */

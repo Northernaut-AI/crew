@@ -216,7 +216,7 @@ A job that stopped before its first step (a dirty checkout, for example) offers 
 
 ### Proposal jobs
 
-The page shows the proposal and says what to do next. A board job (one with an issue) has **Accept proposal**: crew posts the proposal as a comment on the issue under your name (your gh login), with tokens hidden and mentions broken, and the job is done. **Reject** drops it. Either way, Auto-pick does not start that issue again; **Start job** on its card does (#137). A job with no issue has nothing to post it on: copy the proposal by hand. A person makes the change.
+The page shows the proposal and says what to do next. A board job (one with an issue) has **Accept proposal**: its sheet says that crew posts the proposal as a comment on the issue under your name (your gh login), with tokens and emails hidden and mentions broken, and it runs `crew approve <job> --post`; then the job is done. **Reject** drops it. Either way, Auto-pick does not start that issue again; **Start job** on its card does (#137). A job with no issue has nothing to post it on: copy the proposal by hand. A person makes the change.
 
 ### New job
 

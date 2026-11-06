@@ -29,6 +29,9 @@ describe("panel runner: argv", () => {
 
 	test("allowed actions map to argv, no shell", () => {
 		assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: ID }).args, ["approve", ID]);
+		assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: ID, post: true }).args, ["approve", ID, "--post"], "Accept proposal (#137)");
+		assert.throws(() => buildCommand({ action: "reject", profile: "crew", jobId: ID, post: true }), /post is only allowed for approve/);
+		assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, post: "yes" as never }), /post must be true or false/);
 		assert.deepEqual(buildCommand({ action: "resume", profile: "crew", jobId: ID }).args, ["resume", ID]);
 		assert.deepEqual(buildCommand({ action: "reject", profile: "crew", jobId: ID, reason: "not needed" }).args, ["reject", ID, "--", "not needed"]); // `--`: a reason is never read as a flag (#101)
 		assert.deepEqual(buildCommand({ action: "reject", profile: "crew", jobId: ID }).args, ["reject", ID]);

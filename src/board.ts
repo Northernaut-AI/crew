@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { noFsmonitorEnv } from "./actions.ts";
 import type { Crew } from "./flow.ts";
 import { withJobLock } from "./job-lock.ts";
+import { leftToPeople, takeBack } from "./proposals-left.ts";
 import { givesBack, type Store } from "./store.ts";
 import type { Actions, Job } from "./types.ts";
 
@@ -32,6 +33,9 @@ export const holdsSlot = (j: Job) => j.issue !== undefined && j.status !== "done
 
 const urgent = (i: BoardIssue) => (i.labels.includes("priority:high") ? 0 : 1);
 
+/** A job ended as a proposal: `proposed`, or one saved before it that is a proposal, or a rejected one with a stored proposal (`ci.proposal`). */
+const endedAsProposal = (j: Job) => !!j.proposed || j.status === "proposal" || (!!j.ci?.proposal && j.status === "cancelled");
+
 /**
  * Issues whose newest job ended as a proposal (#137), whether a person accepted it, rejected it or has not decided: a board pass
  * leaves them, since a new job would plan the same Tier 2 change again. A person starts one by hand (`crew board --issue`).
@@ -39,13 +43,16 @@ const urgent = (i: BoardIssue) => (i.labels.includes("priority:high") ? 0 : 1);
 function proposalIssues(jobs: Job[]): Set<number> {
 	const newest = new Map<number, Job>();
 	for (const j of [...jobs].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) if (j.issue !== undefined) newest.set(j.issue, j);
-	return new Set([...newest].filter(([, j]) => j.proposed || j.status === "proposal").map(([n]) => n));
+	return new Set([...newest].filter(([, j]) => endedAsProposal(j)).map(([n]) => n));
 }
 
-/** Open issues no job has taken, with every blocker closed: priority:high first, then milestone, then number. */
-export function readyIssues(issues: BoardIssue[], jobs: Job[]): BoardIssue[] {
+/**
+ * Open issues no job has taken, with every blocker closed: priority:high first, then milestone, then number. `left`: the issues
+ * `<CREW_HOME>/proposals.json` leaves to people, which outlives a deleted job (src/proposals-left.ts).
+ */
+export function readyIssues(issues: BoardIssue[], jobs: Job[], left: Set<number> = new Set()): BoardIssue[] {
 	// A done job's PR is open until merged, so its issue stays taken; a cancelled job, or an accepted proposal, gives it back.
-	const taken = new Set([...jobs.filter((j) => j.issue !== undefined && !givesBack(j)).map((j) => j.issue), ...proposalIssues(jobs)]);
+	const taken = new Set([...jobs.filter((j) => j.issue !== undefined && !givesBack(j)).map((j) => j.issue), ...proposalIssues(jobs), ...left]);
 	return issues
 		.filter((i) => !taken.has(i.number) && i.blockers.every((b) => !b.open))
 		.sort((a, b) => urgent(a) - urgent(b) || (a.milestone ?? Infinity) - (b.milestone ?? Infinity) || a.number - b.number);
@@ -189,6 +196,12 @@ export async function withClaim<T>(home: string, work: () => Promise<T>): Promis
  */
 export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip" };
 
+/** `host/owner/name` of the repo an issue lives in, from its URL: gh's default repo, which in a fork clone is upstream, not origin (#137). */
+export function issueRepoOf(url: string, n: number): string | undefined {
+	const m = /^https:\/\/(\w[\w.-]*)\/(\w[\w.-]*)\/(\w[\w.-]*)\/issues\/(\d+)$/.exec(url);
+	return m && Number(m[4]) === n ? `${m[1]}/${m[2]}/${m[3]}` : undefined;
+}
+
 /** The issue a job holds: a board job has its number, a CI job its `owner/repo#N`. */
 const issueOf = (j: Job) => j.issue ?? Number(/#(\d+)$/.exec(j.ci?.issue ?? "")?.[1]);
 
@@ -202,13 +215,14 @@ export const issueJob = (store: Store, repo: string, n: number) => store.list().
 async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: string, issue: BoardIssue, sharedDb: boolean, warnings: string[], jobOptions: BoardJobOptions, listRun?: string): Promise<{ job: Promise<Job> } | undefined> {
 	return withClaim(dirname(store.dir), async () => {
 		if (issueJob(store, repo, issue.number)) return undefined;
+		takeBack(dirname(store.dir), repo, issue.number); // a start clears a proposal's record; a board pass never starts a recorded issue (#137)
 		const assignedByCrew = await github.assign(repo, issue.number).catch((e) => {
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;
 		});
 		// A list run's own job skips both approvals: the run's opt-in, never the settings (#96, ADR 0012).
 		const list = listRun ? { listRun, skipPlanApproval: true, skipPushApproval: true } : {};
-		return { job: crew.start(issueTask(issue, sharedDb, !!listRun), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, worktree: true, assignedByCrew, ...list }) };
+		return { job: crew.start(issueTask(issue, sharedDb, !!listRun), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...list }) };
 	});
 }
 
@@ -319,10 +333,11 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	const byNumber = new Map(issues.map((i) => [i.number, i]));
 	const active = jobs.filter(holdsSlot);
 	const activeLabels = active.map((j) => byNumber.get(j.issue!) ?? { labels: [] as string[] });
-	const all = readyIssues(issues, jobs);
+	const left = new Set([...proposalIssues(jobs), ...leftToPeople(dirname(store.dir), repo)]);
+	const all = readyIssues(issues, jobs, left);
 	const ready = all.filter((i) => jobOptions.tier2 !== "skip" || !runsAlone(i));
 	const picks = pickIssues(ready, activeLabels, max);
-	const proposals = [...proposalIssues(jobs)].filter((n) => byNumber.has(n)).length; // left to people (#137): neither ready nor waiting
+	const proposals = [...left].filter((n) => byNumber.has(n) && !active.some((j) => j.issue === n)).length; // left to people (#137): neither ready nor waiting
 	const result: BoardResult = { ready: ready.length, waiting: issues.length - all.length - active.length - proposals, skipped: all.length - ready.length, active, started: [], picks, warnings };
 	if (dryRun || picks.length === 0) return result;
 	const setStatus = (issue: BoardIssue, s: string) =>

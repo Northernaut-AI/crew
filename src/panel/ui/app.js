@@ -235,7 +235,7 @@ document.addEventListener("click", async (ev) => {
 		const [reason, result] = [$("#reason")?.value.trim(), $("#result")?.value.trim()]; // result: a parked job's Go on (#101)
 		const costCap = $("#cost-cap")?.value;
 		closeSheet();
-		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(result && { result }), ...(costCap && { costCap: Number(costCap) }) });
+		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }) });
 		if (!run) return;
 		await followRun(run.id);
 		if (d.do === "delete") go("#jobs");

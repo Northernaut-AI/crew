@@ -114,7 +114,7 @@ describe("panel UI helpers", () => {
 			assert.deepEqual(actionsFor(fixed), ["reject", "delete"]);
 			assert.doesNotMatch(nextHint(fixed).text, /resume/i);
 		}
-		assert.match(nextHint({ id: ID, status: "proposal" }).text, /crew wrote no code\. Read the proposal below\. This job has no issue to post it on: copy the proposal by hand/);
+		assert.match(nextHint({ id: ID, status: "proposal" }).text, /crew wrote no code\. Read the proposal below\. Only a board job's proposal can be posted on its issue: copy this one by hand/);
 		assert.deepEqual(actionsFor({ id: ID, status: "proposal" }), ["delete"]);
 	});
 
@@ -676,6 +676,8 @@ test("a board proposal has Accept proposal, which posts it under your name; the 
 	assert.equal(actionLabel("approve", { id: "j1", status: "needs_human" }), "Approve");
 	const accepted = { id: "j1", status: "done", issue: 7, proposalUrl: "https://github.com/o/r/issues/7#issuecomment-1", steps: [] };
 	assert.ok(actionsFor(accepted).includes("delete"), "an accepted proposal gave its issue back");
+	assert.match(ui("screens.js"), /action === "approve" && job\.status === "proposal" \? `data-post="1"`/, "the Accept sheet sends --post");
+	assert.match(ui("app.js"), /\.\.\.\(d\.post && \{ post: true \}\)/);
 	const cols = boardColumns([{ ...accepted, repo: "/r", branch: "crew/1" }], [{ number: 7, title: "t", assignees: [], labels: [], blockers: [] }], []);
 	assert.equal(cols.todo[0].job, undefined, "its issue card offers Start job by hand");
 });

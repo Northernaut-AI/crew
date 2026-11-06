@@ -14,6 +14,7 @@ src/
   flow-asks.ts      park and ask: refused commands a person grants or denies
   flow-new-job.ts   a new job's file
   flow-proposal.ts  Accept proposal: a board job's Tier 2 proposal posted on its issue
+  proposals-left.ts <CREW_HOME>/proposals.json: issues a board pass leaves after a proposal
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
   job-lock.ts       one process per job
@@ -185,9 +186,20 @@ Accept proposal (#137): `crew approve` of a board job that ended as `proposal`.
 
 | Name | Purpose |
 | --- | --- |
-| `acceptProposal` | Under the job's lock: refuses a job with no issue (copy it by hand) and any approve flag, posts the plan on the issue with the person's gh login (`commentIssueOnce`), marks the job `done` with `proposalUrl`, and removes the assignment crew made. |
-| `proposalComment` | The comment: crew's line, the plan made safe as a PR body is (`safeMarkdown`: tokens hidden, mentions and closing keywords broken, HTML comments dropped, at most 60,000 characters), then the mark. |
+| `acceptProposal` | Under the job's lock: refuses a job that is not a board proposal (CI and local proposals are copied by hand) and `--base`, `--asks` or `--result`. Without `post`, it throws with the comment it would post and changes nothing. With `post`, it posts the plan on the issue, in the issue's repo (`issueRepo`), with the person's gh login (`commentIssueOnce`), marks the job `done` with `proposalUrl`, and removes the assignment crew made. |
+| `proposalComment` | The comment: crew's line, the plan made safe as a filed issue is (`cleanModelText`: tokens, emails and home folders hidden, mentions and closing keywords broken, HTML comments dropped, at most 60,000 characters) with no link definition lines, which render as nothing, then the mark. |
+| `markProposed` | For `Crew.stop` and an accept: a job that becomes or was a `proposal` gets `proposed`, and a board job's issue goes into `<CREW_HOME>/proposals.json`. A record that cannot be written is said in the note. |
 | `proposalMark` | The hidden mark that ends the comment, with the job id, so a second approve after a crash finds the comment and posts nothing. |
+
+## src/proposals-left.ts
+
+`<CREW_HOME>/proposals.json` (#137): `<folder>#<issue>` for each board issue whose newest job ended as a proposal. It outlives the job file. Written as `push-urls.json` is. The gate does not protect it yet: a step could only remove entries.
+
+| Name | Purpose |
+| --- | --- |
+| `leaveToPeople` | Records an issue: a board pass leaves it. |
+| `leftToPeople` | The recorded issues of a folder. A file crew cannot read throws, naming it. |
+| `takeBack` | A start of the issue (by hand, or a list run) removes its entry. |
 
 ## src/base-sync.ts
 
@@ -422,9 +434,11 @@ The base branch (#131), for `src/actions.ts`.
 | `BoardIssue`, `BoardResult` | Types. |
 | `runsAlone` | True for `risk:tier2`. Every other issue may share slots. |
 | `holdsSlot` | True if a job holds a slot. |
+| `issueRepoOf` | `host/owner/name` of the repo an issue lives in, from its URL; saved on the job (`issueRepo`), because in a fork clone it is upstream, not origin (#137). |
+| `endedAsProposal` | `proposed`, a job at `proposal` (also one saved before `proposed`), or a rejected job with a stored `ci.proposal`. |
 | `proposalIssues` | Issues whose newest job ended as a proposal, accepted, rejected or not decided (`proposed`): `readyIssues` leaves them, so a pass never plans the same Tier 2 change in a loop. A person starts one by hand (#137). |
 | `urgent` | Sorts `priority:high` first. |
-| `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`), every blocker closed. |
+| `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`, and `left` from `<CREW_HOME>/proposals.json`), every blocker closed. |
 | `pickIssues` | Chooses what to start now. |
 | `issueTask` | Turns an issue into a task. A list run's task has no link to the issue, and says that its text is the whole task. |
 | `gh` | Runs the GitHub CLI. |
@@ -521,6 +535,7 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | --- | --- |
 | `NOT_FILED` | The start of the note when issues are not filed. |
 | `parseFindings` | Reads the `crew-issues` blocks of a step's text. |
+| `cleanModelText` | Model text crew posts on GitHub, a filed issue's or an accepted proposal's: `safeMarkdown`, with emails and home folders hidden too. |
 | `withoutFindings` | The text without its blocks. |
 | `addFindings` | Saves what a step reported, one for each title. |
 | `pendingFindings` | The findings that are not filed. |
@@ -994,4 +1009,4 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 
 | Name | What it does |
 |---|---|
-| `reviewGh` | `GitActions`' gh calls on review threads, on origin's repo by name: `replyToReview` (POST a reply, the body as a raw `-f` field), `threadReplies` (the bodies of a thread's replies), `branchHas` (GitHub's compare: the branch still contains crew's commit), `resolveReviewThread` (GraphQL; off by default), and `commentIssueOnce` (#137: your comment on the issue that already ends with the mark is taken; else `gh issue comment --body-file`, which prints the new comment's URL). Its errors leave out the command line, which holds the reply's text. |
+| `reviewGh` | `GitActions`' gh calls on review threads, on origin's repo by name: `replyToReview` (POST a reply, the body as a raw `-f` field), `threadReplies` (the bodies of a thread's replies), `branchHas` (GitHub's compare: the branch still contains crew's commit), `resolveReviewThread` (GraphQL; off by default), and `commentIssueOnce` (#137: on the issue's own repo, `host/owner/name` from its URL, or gh's default repo for a job saved before; your comment that already ends with the mark is taken; else `gh issue comment --body-file`, which prints the new comment's URL). Its errors leave out the command line, which holds the reply's text. |
