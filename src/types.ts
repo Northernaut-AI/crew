@@ -72,6 +72,8 @@ export interface Job {
 	tier2?: "proposal";
 	/** Local jobs: commands the permission gate allows without Jev, as in CI: the repo's pack commands and test command (#69). */
 	allowedCommands?: string[];
+	/** Started with no permission gate (crew-plain): kept on the job, so its profile outlives its pruned run records (#45). */
+	plain?: boolean;
 	/** The number of the PR a fix job fixes: its push checks that this PR is still open. */
 	fixPr?: number;
 	/** GitHub issue this job works on (crew board). The PR closes it. */

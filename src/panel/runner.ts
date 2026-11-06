@@ -354,10 +354,11 @@ export class PanelRunner {
 		// Only the tail is read: a long run's log can be large (#45).
 		const fd = openSync(this.logFile(id), "r");
 		try {
+			// 4 KB more than shown, redacted first: a secret cut by the window's start would lose the prefix redact looks for.
 			const size = fstatSync(fd).size;
-			const buf = Buffer.alloc(Math.min(size, maxBytes));
+			const buf = Buffer.alloc(Math.min(size, maxBytes + 4096));
 			const n = readSync(fd, buf, 0, buf.length, size - buf.length);
-			return redact(buf.toString("utf8", 0, n));
+			return redact(buf.toString("utf8", 0, n)).slice(-maxBytes);
 		} finally {
 			closeSync(fd);
 		}
@@ -368,10 +369,16 @@ export class PanelRunner {
 	 * check and run list reads them all (#45). A run still going is never removed.
 	 */
 	prune(now = Date.now()): void {
-		const done = this.records().filter((f) => f.endedAt).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+		const done = this.records().filter((f) => f.endedAt).sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
 		for (const [i, f] of done.entries()) {
-			if (i < KEEP_RUNS && now - Date.parse(f.startedAt) < KEEP_DAYS * 86_400_000) continue;
-			for (const file of [this.recordFile(f.id), this.logFile(f.id)]) rmSync(file, { force: true });
+			// A date that does not parse is kept: NaN is never old.
+			if (i < KEEP_RUNS && !(now - Date.parse(f.startedAt) >= KEEP_DAYS * 86_400_000)) continue;
+			try {
+				// The log first: if it cannot go, the record stays, and the next prune tries again.
+				for (const file of [this.logFile(f.id), this.recordFile(f.id)]) rmSync(file, { force: true });
+			} catch {
+				// a locked file (Windows): the next run start tries again
+			}
 		}
 	}
 }

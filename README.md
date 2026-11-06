@@ -222,7 +222,7 @@ The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay 
   `--result` is read and rewritten: `pr_opened` + `prUrl`, keeping `costUsd`, `costCap`, `tests` and `steps` from the agent
   job. Exit 0, or 1 with a `failed` result and a redacted reason.
 - Hand-off needs the default `branchPrefix` (`crew/`). The base branch is saved on the job (`prBase`), so a resumed
-  hand-off writes the same base.
+  hand-off writes the same base (a job saved before crew kept `prBase` still cannot resume).
 - Without `--handoff`, `--ci` pushes and opens the PR itself, as before.
 
 ## Issues a job finds

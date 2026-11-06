@@ -200,7 +200,12 @@ describe("panel runner: process", () => {
 		assert.equal(left.has("rnew000000000"), true, "the newest stay");
 		assert.equal(left.has("rnew000000200"), false, "beyond the newest 200");
 		writeFileSync(join(runner.dir, "rtail00000000.log"), `${"a".repeat(500)}END sk-abcdefghijklmnopqrstuvwx`);
-		assert.equal(runner.readLog("rtail00000000", 40), `${"a".repeat(9)}END ***`, "the last 40 bytes, with secrets hidden");
+		assert.equal(runner.readLog("rtail00000000", 40), `${"a".repeat(33)}END ***`, "the last 40 characters, with secrets hidden");
+		writeFileSync(join(runner.dir, "rtail00000001.log"), `token sk-abcdefghijklmnopqrstuvwxyz0123 then ${"b".repeat(10)}`);
+		assert.doesNotMatch(runner.readLog("rtail00000001", 30), /mnopqrstuvwxyz/, "a secret cut by the window's start is still hidden");
+		put("rbad000000000", "not a date");
+		runner.prune(now);
+		assert.ok(runner.list().some((r) => r.id === "rbad000000000"), "a date that does not parse is kept");
 	});
 
 	test("readLog refuses ids that are not run ids", () => {

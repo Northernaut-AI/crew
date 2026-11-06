@@ -96,7 +96,7 @@ const startedBy = (r: RunRecord, j: Job) =>
 	r.action === "run" && !r.jobId && !!r.repo && (j.baseRepo ?? j.repo) === r.repo && r.startedAt <= j.createdAt && (!r.endedAt || j.createdAt <= r.endedAt) && (r.issue ? j.ci?.issue === r.issue : j.task === r.task);
 
 /** The profile a job started with. `runs` is newest first, so the same text run twice goes to the right run. */
-const profileOf = (runs: RunRecord[], j: Job) => (runs.find((r) => startedBy(r, j)) ?? runs.findLast((r) => r.jobId === j.id))?.profile;
+const profileOf = (runs: RunRecord[], j: Job): Profile | undefined => (j.plain ? "crew-plain" : (runs.find((r) => startedBy(r, j)) ?? runs.findLast((r) => r.jobId === j.id))?.profile);
 
 export function listJobs(home = crewHome(), f: JobFilter = {}): JobView[] {
 	const runs = listRuns(home);

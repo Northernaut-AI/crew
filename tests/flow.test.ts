@@ -415,6 +415,7 @@ describe("auto-approve", () => {
 				const job = await m.crew.start("t", "/repo", { autoApprove: true });
 				assert.equal(job.status, "awaiting_plan_approval");
 				assert.match(job.note ?? "", /no permission gate/);
+				assert.equal(job.plain, true, "the job keeps that it ran with no gate (#45)");
 				const after = await m.crew.approve(job.id);
 				assert.equal(after.status, "awaiting_push_approval");
 				assert.match(after.note ?? "", /no permission gate/);
