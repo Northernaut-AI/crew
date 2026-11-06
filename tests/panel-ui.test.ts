@@ -6,7 +6,7 @@ import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -682,4 +682,17 @@ test("a hand-off job's next step is the publish command, as the CLI says (#51)",
 	assert.equal(nextHint({ ...h, id: "j1", status: "ready", repo: "C:\\Users\\First Last\\r", ci: { handoff: "C:\\out dir" } }).command, 'crew publish --handoff "C:\\out dir" --repo "C:\\Users\\First Last\\r"', "spaces are quoted");
 	for (const bad of ["/w/$(rm -rf x)", "/w/a;b", '/w/a"b', "/w/`x`"]) assert.equal(nextHint({ id: "j1", status: "ready", repo: bad, ci: { handoff: "/tmp/out" } }).command, undefined, `nothing to paste for ${bad}`);
 	assert.equal(nextHint({ id: "j1", status: "ready", repo: "/w/r" }).command, undefined, "no hand-off folder saved: no placeholder to copy");
+});
+
+describe("panel list runs (#96)", () => {
+	test("the Board picks issues in your order and starts one list run; each run has Resume, Skip and Cancel", () => {
+		const code = ui("list.js");
+		assert.match(ui("board.js"), /data-list-new/);
+		assert.match(ui("board.js"), /\$\{listStrip\(b\.lists, b\.jobs\)\}/);
+		assert.match(code, /action: "list", profile: "crew", repo: state\.boardData\?\.repo, issues/);
+		assert.match(code, /action: "list", profile: "crew", listRun: d\.listRun, listDo: d\.listDo/);
+		for (const what of ["resume", "skip", "cancel"]) assert.match(code, new RegExp(`data-list-do="${what}"`));
+		assert.match(code, /no person has read/, "the sheet says crew merges unread code");
+		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/list\.js"/);
+	});
 });

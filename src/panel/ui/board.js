@@ -1,6 +1,7 @@
 import { boardColumns, ciChip, esc, folderName, httpsUrl, issuesCutNote, jobIssue, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { api, chip, sheet, state, stuckChip } from "/core.js";
+import { listStrip } from "/list.js";
 
 const safeLink = (u, text) => (httpsUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
 
@@ -139,6 +140,7 @@ async function boardScreen() {
 	state.boardData = gh && !gh.error ? { ...gh, repo } : null;
 	const cols = state.boardData ? boardColumns(b.jobs, gh.issues, gh.prs, gh.viewer) : null;
 	state.boardActive = cols?.progress.length ?? 0;
+	state.boardOpen = cols ? [...cols.todo, ...cols.mine].filter((i) => !i.job) : []; // what a list run can take (#96)
 	if (!repo) {
 		return `<div class="board"><div class="empty"><p>Choose a folder to see its issues and pull requests.</p><button class="btn primary" data-pick-folder="board">Choose folder</button></div></div>`;
 	}
@@ -161,8 +163,10 @@ async function boardScreen() {
 			</button>
 			${onGithub && httpsUrl(gh.url) ? `<a class="btn small icon" href="${esc(gh.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(gh.slug)} on GitHub" title="Open on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 17 7M9 7h8v8"/></svg></a>` : ""}
 			<button class="btn small" data-board-auto title="Start the issues that are ready, up to a number you choose">Auto-pick</button>
+			${onGithub ? `<button class="btn small" data-list-new title="Pick issues in your order: crew solves and merges them one after another">Run a list</button>` : ""}
 			<button class="btn small" data-board-refresh>Refresh</button>
 		</div>
+		${listStrip(b.lists, b.jobs)}
 		${main}
 	</div>`;
 }

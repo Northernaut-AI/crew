@@ -8,15 +8,16 @@ import { redact } from "../ci-pr-body.ts";
 import { FULL_SHA } from "../pr.ts";
 import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
+import { listBusyKey, listCommand, listRecord } from "./list-command.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
 const RUN_ID = /^r[a-z0-9]{12,24}$/;
 const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
-const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr"];
+const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "issues", "listRun", "listDo"];
 
 export interface ActionRequest {
 	action: string;
@@ -62,6 +63,8 @@ export interface ActionRequest {
 	reviews?: boolean;
 	/** run: this job's budget. resume: a higher cost cap for an over-budget job. */
 	costCap?: number;
+	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
+	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel";
 }
 
 export interface Command {
@@ -128,7 +131,8 @@ export function buildCommand(r: ActionRequest): Command {
 	if (!ACTIONS.includes(r.action)) throw new Error(`action not allowed: ${r.action}`);
 	const profile: Profile = r.profile;
 	// crew = what the CLI runs by default, and the gate comes with the northernaut-pi package. crew-plain = pi with no package at all.
-	if (profile === "crew-plain" && r.action === "board") throw new Error("the board reads issues that other people write, so it needs the permission gate");
+	if (profile === "crew-plain" && (r.action === "board" || r.action === "list")) throw new Error("the board reads issues that other people write, so it needs the permission gate");
+	for (const k of ["issues", "listRun", "listDo"] as const) if (r[k] !== undefined && r.action !== "list") throw new Error(`${k} is only allowed for list`);
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
 	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
@@ -185,6 +189,7 @@ export function buildCommand(r: ActionRequest): Command {
 			if (r.method !== undefined && !["squash", "merge", "rebase"].includes(r.method)) throw new Error("method must be squash, merge or rebase");
 			return cmd([...base, "--sha", r.sha, ...(r.method ? ["--method", r.method] : [])]);
 		}
+		case "list": return cmd(listCommand(r, repoPath));
 		case "issues": {
 			const id = jobId(r.jobId);
 			return cmd(["issues", id, "--file"], id);
@@ -228,7 +233,7 @@ export function buildCommand(r: ActionRequest): Command {
 const defaultCli = () => fileURLToPath(new URL("../cli.ts", import.meta.url));
 
 /** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other). */
-const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr">) => r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
+const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr" | "listRun" | "listDo">) => r.action === "list" ? listBusyKey(r) : r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
 
 const KEEP_RUNS = 200;
 const KEEP_DAYS = 30;
@@ -302,7 +307,7 @@ export class PanelRunner {
 		const c = buildCommand(req);
 		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
 		const readOnly = req.action === "log" || (req.action === "board" && req.dryRun);
-		const started = req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : req.action === "board" ? { repo: resolve(req.repo as string) } : {};
+		const started = req.action === "list" ? listRecord(req) : req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : req.action === "board" ? { repo: resolve(req.repo as string) } : {};
 		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
 		if (!readOnly && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
 		// A `run` or `board` record has no job id, so busy() cannot see that it is driving this job.

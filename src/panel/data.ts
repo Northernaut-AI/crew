@@ -34,6 +34,9 @@ export interface RunRecord {
 	issueNumber?: number;
 	/** A `merge` or `pr-ready` run. */
 	pr?: number;
+	/** A `list` run (#96): the list run it drives, and what it was asked to do. */
+	listRun?: string;
+	listDo?: string;
 	pid?: number;
 	startedAt: string;
 	endedAt?: string;

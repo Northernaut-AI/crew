@@ -1,0 +1,42 @@
+/** The panel's `list` action (#96): the argv for `crew board --issues` or `crew board --list`, and what must not run twice. */
+import { resolve } from "node:path";
+import { LIST_ID, listRuns } from "../list-run.ts";
+import type { RunRecord } from "./data.ts";
+import type { ActionRequest, PanelRunner } from "./runner.ts";
+
+const DO = ["resume", "skip", "cancel"];
+
+/** A new run (`repo`, `issues`) or an existing one (`listRun`, `listDo`), never both. */
+export function listCommand(r: ActionRequest, repoPath: (v: unknown) => string): string[] {
+	if (r.listRun !== undefined) {
+		if (r.issues !== undefined || r.repo !== undefined) throw new Error("listRun goes alone: the run knows its folder and issues");
+		if (typeof r.listRun !== "string" || !LIST_ID.test(r.listRun)) throw new Error("invalid list run id");
+		if (r.listDo !== undefined && !DO.includes(r.listDo)) throw new Error("listDo must be resume, skip or cancel");
+		return ["board", "--list", r.listRun, ...(r.listDo === "skip" ? ["--skip"] : r.listDo === "cancel" ? ["--cancel"] : [])];
+	}
+	if (r.listDo !== undefined) throw new Error("listDo needs listRun");
+	const issues = r.issues;
+	if (!Array.isArray(issues) || !issues.length || issues.length > 20 || !issues.every((n) => typeof n === "number" && Number.isInteger(n) && n > 0)) throw new Error("issues must be 1 to 20 issue numbers");
+	if (new Set(issues).size !== issues.length) throw new Error("an issue is in the list twice");
+	return ["board", "--repo", repoPath(r.repo), "--issues", issues.join(",")];
+}
+
+/** What the run record keeps: the folder of a new run, or the run it acts on. */
+export const listRecord = (r: ActionRequest): Partial<RunRecord> => (r.listRun !== undefined ? { listRun: r.listRun, ...(r.listDo ? { listDo: r.listDo } : {}) } : { repo: resolve(r.repo as string) });
+
+/** One new run per folder, one action per run at a time. A cancel is never busy: it must reach a run that is being driven. */
+export const listBusyKey = (r: Pick<RunRecord, "repo" | "listRun" | "listDo">): string | undefined => (r.listDo === "cancel" ? undefined : r.listRun ? `list:${r.listRun}` : `list:${r.repo}`);
+
+/**
+ * When the panel starts: each list run still `running` whose driving process is gone (a reboot, a crash) goes on in a new
+ * `list` run. A run that cannot start is said on the console, and the Board shows it with Resume.
+ */
+export function resumeLists(home: string, runner: Pick<PanelRunner, "start">): void {
+	for (const run of listRuns(home).filter((r) => r.status === "running" && !r.driver)) {
+		try {
+			runner.start({ action: "list", profile: "crew", listRun: run.id });
+		} catch (e) {
+			console.error(`crew panel: list run ${run.id} did not resume: ${e instanceof Error ? e.message : e}`);
+		}
+	}
+}
