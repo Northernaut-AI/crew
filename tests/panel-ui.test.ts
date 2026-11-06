@@ -597,6 +597,25 @@ describe("panel board cards", () => {
 		assert.match(code, /<span class="chip attention">Assigned to /);
 		assert.match(ui("app.css"), /repeat\(4, minmax\(0, 1fr\)\)/);
 	});
+	test("Start job has two labelled switches for this job only, off when the sheet opens, and sends only the ones turned on (#123)", () => {
+		const code = ui("board.js");
+		for (const k of ["plan", "push"]) {
+			assert.match(code, new RegExp(`<label for="si-skip-${k}">Skip ${k} approval</label>`));
+			assert.match(code, new RegExp(`<input type="checkbox" role="switch" id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note">`), "off by default: no checked attribute");
+		}
+		assert.match(code, /\$\("#si-skip-plan"\)\?\.checked && \{ skipPlanApproval: true \}/);
+		assert.match(code, /\$\("#si-skip-push"\)\?\.checked && \{ skipPushApproval: true \}/);
+		assert.match(ui("app.js"), /perform\(takeStartIssue\(Number\(d\.doIssue\)\)\)/);
+		assert.doesNotMatch(code, /assigns the issue to you\. It always asks/, "the sheet no longer says it always asks");
+	});
+
+	test("Settings says next to its skip switches that Board jobs still ask, and where the one-job switch is (#123)", () => {
+		const settings = ui("settings.js");
+		assert.match(settings, /<p class="note" id="s-skip-board">[^<]*Board jobs, Auto-pick, Fix checks and Fix review still ask[^<]*Start job sheet[^<]*<\/p>/);
+		assert.match(settings, /aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board"/);
+		assert.match(settings, /aria-describedby="s-skip-push-off s-skip-push-on s-skip-board"/);
+	});
+
 	test("text from GitHub goes through esc, and links through httpsUrl", () => {
 		const code = ui("board.js");
 		for (const field of ["i.title", "p.title", "p.author", "p.head", "p.base", "c.name"]) assert.ok(!code.includes(`\${${field}}`), `${field} is not escaped`);

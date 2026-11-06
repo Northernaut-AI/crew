@@ -52,7 +52,7 @@ export interface ActionRequest {
 	models?: Record<string, string>;
 	/** run with ci: the GitHub issue (owner/repo#N) to work on, in place of a task. */
 	issue?: string;
-	/** board: start a job for this one issue. */
+	/** board: start a job for this one issue; skipPlanApproval and skipPushApproval then apply to that job alone (#123). */
 	issueNumber?: number;
 	/** merge, pr-ready, fix-pr: the pull request. */
 	pr?: number;
@@ -136,7 +136,8 @@ export function buildCommand(r: ActionRequest): Command {
 	for (const k of ["issues", "listRun", "listDo", "seen"] as const) if (r[k] !== undefined && r.action !== "list") throw new Error(`${k} is only allowed for list`);
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
-	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
+	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "models", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
+	for (const k of ["skipPlanApproval", "skipPushApproval"] as const) if (r[k] !== undefined && r.action !== "run" && !(r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for run, and for board with issueNumber (one issue you picked, #123)`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	const onPr = r.action === "merge" || r.action === "pr-ready" || r.action === "fix-pr";
 	if (onPr && r.action !== "fix-pr" && profile === "crew-plain") throw new Error("a merge starts no agent, so crew-plain does not apply to it");
@@ -221,7 +222,7 @@ export function buildCommand(r: ActionRequest): Command {
 		}
 		default: {
 			const repo = repoPath(r.repo);
-			if (r.issueNumber !== undefined) return cmd(["board", "--repo", repo, "--issue", String(r.issueNumber)]);
+			if (r.issueNumber !== undefined) return cmd(["board", "--repo", repo, "--issue", String(r.issueNumber), ...(flag(r.skipPlanApproval, "skipPlanApproval") ? ["--skip-plan-approval"] : []), ...(flag(r.skipPushApproval, "skipPushApproval") ? ["--skip-push-approval"] : [])]);
 			const max = r.max === undefined ? 2 : r.max;
 			if (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > 4) throw new Error("max must be 1-4");
 			return cmd(["board", "--repo", repo, "--max", String(max), ...(r.dryRun ? ["--dry-run"] : [])]);

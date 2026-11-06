@@ -130,6 +130,8 @@ export interface Job {
 	issue?: number;
 	/** The list run that started this job (#96, ADR 0012): its plan and push skip only with this, and its PR opens ready to merge. */
 	listRun?: string;
+	/** A person started this board job for one issue they picked, and turned its skips on for this job only (#123, ADR 0008): its plan and push skip only with this. */
+	handPickedSkips?: boolean;
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
 	assignedByCrew?: boolean;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */

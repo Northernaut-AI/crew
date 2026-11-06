@@ -1,6 +1,6 @@
 # GitHub board
 
-`crew board` reads the open issues of a repo and starts a normal crew job for each issue that is ready. Each job always stops for plan approval and for push approval: other people write issues, so the skip settings do not apply to board jobs (see [Configuration](configuration.md)). The one exception is a [list run](#list-runs), which you start for issues you chose.
+`crew board` reads the open issues of a repo and starts a normal crew job for each issue that is ready. Each job always stops for plan approval and for push approval: other people write issues, so the skip settings do not apply to board jobs (see [Configuration](configuration.md)). There are two exceptions, both for issues you chose: one issue you start with its own skip switches (below), and a [list run](#list-runs).
 
 ```
 crew board --repo /path/to/repo --dry-run     # what would start now
@@ -9,7 +9,7 @@ crew board --repo /path/to/repo [--max 2]     # start it
 
 A pass does its work and exits. Run it again when a job finishes or a PR merges.
 
-To start one issue you chose, use `crew board --repo /path/to/repo --issue <n>`, or **Start job** on the panel's Board. It ignores the slots and the order. It refuses a closed issue, an open blocker and an issue that has a job. A short lock, `board-claim.lock` in crew's folder, makes sure that one issue never gets two jobs. Different issues do not wait for each other's plans.
+To start one issue you chose, use `crew board --repo /path/to/repo --issue <n>`, or **Start job** on the panel's Board. It ignores the slots and the order. It refuses a closed issue, an open blocker and an issue that has a job. Add `--skip-plan-approval`, `--skip-push-approval` or both (the **Start job** sheet's switches) to skip that approval for this one job (#123). They are off by default and never come from the settings. They need the permission gate: with no gate, crew refuses them. A skipped push still stops for a person when the change needs one (CI config, package files, a Tier 2 path and the other rows in [Run without approval](configuration.md#run-without-approval)), and it opens a draft PR. The task links the live issue, so whoever can edit the issue writes part of a job that no person reads first. Auto-pick, **Fix checks** and **Fix review** always ask. A short lock, `board-claim.lock` in crew's folder, makes sure that one issue never gets two jobs. Different issues do not wait for each other's plans.
 
 Crew assigns each issue it starts to the logged-in `gh` user. A failed assign is a warning, and the job goes on. When a job is cancelled, crew removes the assignment, but only if crew made it. `crew run --ci --issue` assigns too. A hand-off job does not, because it has no token.
 

@@ -279,7 +279,7 @@ The repo name at the top, with the GitHub mark, is the title of the page. Tap it
 
 Tap an issue to read it. Tap a PR to see each check, with a link to its log.
 
-**Start job** starts a normal job in its own worktree, and assigns the issue to you. It always stops for plan approval and push approval, whatever Settings say. The sheet warns you if the issue is `risk:tier2`, if other jobs are active in the folder, or if someone else has the issue, but you can go on. If you reject the job, crew removes the assignment, but only if crew made it.
+**Start job** starts a normal job in its own worktree, and assigns the issue to you. It stops for plan approval and push approval, whatever Settings say, unless you turn on **Skip plan approval** or **Skip push approval** in its sheet, under **For this job only** (#123). Both are off each time the sheet opens. They apply to that one job, and a skipped push opens a draft PR and still stops for protected files, as for a local job. See [GitHub board](board.md). The sheet warns you if the issue is `risk:tier2`, if other jobs are active in the folder, or if someone else has the issue, but you can go on. If you reject the job, crew removes the assignment, but only if crew made it.
 
 **Fix checks** shows on a PR that has a failing check and does not come from a fork. It starts a job on the PR's own branch at the commit on the card (it refuses if the PR moved since), with no setup command and no copied `.env` files, and with the failing checks and the end of their log as the task. The job always stops for plan approval and push approval, as **Start job** does. Crew refuses a PR whose head is the default branch. When you approve the push, crew adds its commits to the PR, and GitHub runs the checks again. The card shows **Fixing** while that job is open. If the checks fail again, tap **Fix checks** again. See [`crew fix-pr`](cli.md#crew-fix-pr).
 
@@ -319,7 +319,7 @@ The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two swit
 
 | Control | Meaning |
 | --- | --- |
-| **Run without approval** | A title over **Skip plan approval** and **Skip push approval**, one switch each. The defaults for new local jobs. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
+| **Run without approval** | A title over **Skip plan approval** and **Skip push approval**, one switch each. The defaults for new local jobs. A note under them says that Board jobs, Auto-pick, Fix checks and Fix review still ask, and that the Start job sheet of one issue has its own switches for that job. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
 | **File issues automatically** | The default for new local and board jobs. |
 | **When a plan touches Tier 2** | Ask me (stop for you), Proposal only (end the job with the plan, no code), or Skip on Auto-pick (also leave `risk:tier2` issues to people). See `tier2` in [Configuration](configuration.md#settingsjson). |
 | **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |

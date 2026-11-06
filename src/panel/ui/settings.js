@@ -30,12 +30,13 @@ export async function settingsScreen() {
 			<div class="setting"><div class="grow"><label for="s-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="s-skip-plan-off">Crew stops for you after the plan, before any work.</p>
 				<p class="when-on warn" id="s-skip-plan-on">Work starts as soon as the plan is written. No person reads it first.</p></div>
-				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on" ${skips.plan ? "checked" : ""}></div>
+				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board" ${skips.plan ? "checked" : ""}></div>
 			<div class="setting"><div class="grow"><label for="s-skip-push">Skip push approval</label>
 				<p class="when-off" id="s-skip-push-off">Crew stops for you after the review, before the push.</p>
 				<p class="when-on warn" id="s-skip-push-on">Crew pushes and opens a PR when the review says APPROVE. It never merges.</p></div>
-				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on" ${skips.push ? "checked" : ""}></div>
+				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" ${skips.push ? "checked" : ""}></div>
 		</div>
+		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks and Fix review still ask for both approvals, because other people write issues and pull requests. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
 		<h3>Issues</h3>
 		<div class="group">
 			<div class="setting"><div class="grow"><label for="s-issues">File issues automatically</label>
@@ -52,7 +53,7 @@ export async function settingsScreen() {
 		<details class="more"><summary>What still stops a job</summary><ul>
 			<li>A review that says NEEDS HUMAN, or gives no verdict.</li>
 			<li>The last review round, a moved branch, or the cost cap.</li>
-			<li>Board jobs and jobs with no permission gate always ask for approval. Other people write issues.</li>
+			<li>Board jobs and jobs with no permission gate always ask for approval. Other people write issues. Start job on one issue can skip, for that job only.</li>
 			<li>These switches are defaults for new jobs. New job can change them for one job. CI jobs use their own boxes there.</li>
 		</ul></details>
 

@@ -221,6 +221,9 @@ p.warn { color: var(--attn); }
 .switch:checked { background: var(--accent); border-color: var(--accent); }
 .switch:checked::before { left: auto; right: 3px; background: var(--bg); }
 .scope-row { margin-top: 0; }
+/* A rule a person must not miss: in the page's flow, next to what it is about, not in a collapsed list. */
+.note { margin: 0.5rem 0 0; padding: 0.6rem 0.8rem; border-left: 3px solid var(--line); border-radius: 0 var(--radius) var(--radius) 0; background: var(--surface); font-size: 0.875rem; }
+.note.warn { border-left-color: var(--attn); }
 .more { margin-top: 0.5rem; color: var(--muted); font-size: 0.9rem; }
 .more > summary { display: list-item; min-height: var(--tap); padding: 0.6rem 0; cursor: pointer; }
 .more ul { margin: 0 0 0.5rem; padding-left: 1.25rem; }

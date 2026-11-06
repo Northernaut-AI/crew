@@ -316,7 +316,7 @@ With `--reviews`, the task holds the PR's open review comments, each quoted as d
 
 ```
 crew board [--repo <path>] [--max <n>] [--dry-run]
-crew board [--repo <path>] --issue <n>
+crew board [--repo <path>] --issue <n> [--skip-plan-approval] [--skip-push-approval]
 crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...]
 crew board --list <run> [--skip | --cancel | --dismiss] [--seen <n>=<time>]
 ```
@@ -327,6 +327,7 @@ Does one pass over the open GitHub issues, starts one issue, or runs a list.
 | --- | --- | --- |
 | `--repo <path>` | current folder | The repository. |
 | `--issue <n>` | | Starts a job for this one issue, in its own worktree, and assigns the issue to you. It ignores the slots. It refuses a closed issue, an open blocker, and an issue that has a job. |
+| `--skip-plan-approval`, `--skip-push-approval` | off | With `--issue` only: skip that approval for this one job (#123). They never come from the settings, and they need the permission gate: with no gate they are an error. A skipped push still stops for the files in [Run without approval](configuration.md#run-without-approval), and opens a draft PR. Auto-pick and a list run refuse them. |
 | `--max <n>` | 2 | The most jobs at the same time, from 1 to 4. |
 | `--dry-run` | off | Shows what would start. It changes nothing and takes no lock. |
 | `--issues <n,n,...>` | | A list run (#96): these issues, in this order, one at a time. Crew approves each plan and push, and merges each PR, unless a stop applies. It refuses the list at the start if an issue is closed, has a job, or is blocked by an issue that is not earlier in the list, and it needs the permission gate. The command runs until the list ends or pauses. See [List runs](board.md#list-runs). |

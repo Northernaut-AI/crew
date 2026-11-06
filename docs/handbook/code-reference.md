@@ -149,7 +149,7 @@ Helpers of the dispatcher.
 | `testOnce` | Runs the test command once for a commit (tidy), and notes test setup files the diff changed. |
 | `openFixPr` | A fix job's PR while it is open, by its saved number. |
 | `ciChecks` | The CI checks after an approving review. |
-| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`). |
+| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`), or it is a board job a person started for one issue with its own switches (`handPickedSkips`, #123; never a fix job). |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
@@ -431,7 +431,7 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
-| `BoardJobOptions` | The settings a board job follows: issue filing only. A board job never skips an approval. |
+| `BoardJobOptions` | What a board job follows: issue filing and the Tier 2 mode from the settings, and for `startIssue` alone the two skips the person turned on for that one issue (#123). The global skips never reach it. |
 | `BoardIssue`, `BoardResult` | Types. |
 | `runsAlone` | True for `risk:tier2`. Every other issue may share slots. |
 | `holdsSlot` | True if a job holds a slot. |
@@ -446,8 +446,8 @@ The base branch (#131), for `src/actions.ts`.
 | `GhBoard`, `allPages`, `withBlockers` | `issues` reads open issues and blockers, `issue` only one issue. `setStatus` moves the project card. |
 | `withClaim` | A short lock on starting a job for an issue or a PR fix, so one issue or PR gets one job. |
 | `boardLockFile` | The board pass lock of one repo. |
-| `runBoard` | One pass, with that repo's lock. |
-| `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. |
+| `runBoard` | One pass, with that repo's lock. Refuses a skip: Auto-pick picks issues no person chose. |
+| `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. Passes a skip only when the caller set it for this issue, with `handPickedSkips` (#123). |
 | `startListIssue` | A list run's next issue (#96): as `startIssue`, with the run's id and its two skips and the issue's text from when the person picked it, under the repo's board pass lock only while it claims. Comes back when the job is saved; its `job` ends when the job stops. |
 | `claimChecked`, `claimIssue`, `giveBack` | The checks and the claim both starts share, and giving the issue back when the job was cancelled at the start. A list run's cancel during a start calls `giveBack` too (#138). |
 | `issueJob` | The job that holds an issue of a repo: one that gave it back (`givesBack`: cancelled, or an accepted proposal) does not. |
@@ -461,6 +461,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `boardMain` | An Auto-pick pass, one issue (`--issue`), or a list run (`--issues`, `--list`). Board jobs never follow the global skips. |
+| `boardJobOptions` | What a board job follows: filing and the Tier 2 mode from the settings, and the skips only from `--issue`'s own `--skip-plan-approval` and `--skip-push-approval` (#123). Refuses those flags without `--issue`, or with no permission gate (through `resolveRunOptions`). |
 | `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip`, `--cancel` or `--dismiss`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
 | `listSummary` | A list run for the terminal: each issue's outcome, the current one, the PR, the note. |
 
@@ -827,6 +828,10 @@ What the other page files share.
 ## src/panel/ui/board.js
 
 The Board screen: columns, issue and PR cards, and the sheets to start a job, see checks, and merge. Text from GitHub goes through `esc`, and a link only through `httpsUrl`.
+
+| Name | Purpose |
+| --- | --- |
+| `takeStartIssue` | The Start job request for one issue, with the sheet's **Skip plan approval** and **Skip push approval** switches read before it closes the sheet (#123). |
 
 ## src/panel/ui/list.js
 

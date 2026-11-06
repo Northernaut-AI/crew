@@ -5,7 +5,7 @@ import { type BoardJobOptions, GhBoard, runBoard, startIssue } from "./board.ts"
 import type { Crew } from "./flow.ts";
 import { cancelList, createList, driveList, type ListDeps, type Seen } from "./list-run.ts";
 import { dismissList, LIST_ID, type ListRun } from "./list-state.ts";
-import { readSettings, resolveRunOptions } from "./settings.ts";
+import { type CrewSettings, readSettings, resolveRunOptions } from "./settings.ts";
 import type { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -17,6 +17,18 @@ export function boardIssueArg(args: string[]): number | undefined {
 	const n = Number(args[at + 1]);
 	if (!(Number.isInteger(n) && n > 0)) throw new Error("--issue must be an issue number");
 	return n;
+}
+
+/**
+ * What a board job follows. Filing and the Tier 2 mode come from the settings; the global skips never do (ADR 0008). Only
+ * `--issue <n>` takes `--skip-plan-approval` and `--skip-push-approval`, for that one job a person started (#123), and only
+ * with the permission gate: `resolveRunOptions` refuses a skip on a plain run, as for `crew run`. It gets no settings, so they cannot add a skip.
+ */
+export function boardJobOptions(settings: CrewSettings, args: string[], plain: boolean): BoardJobOptions {
+	const flags = { skipPlanApproval: args.includes("--skip-plan-approval") || undefined, skipPushApproval: args.includes("--skip-push-approval") || undefined };
+	if ((flags.skipPlanApproval || flags.skipPushApproval) && !args.includes("--issue")) throw new Error("--skip-plan-approval and --skip-push-approval go with --issue <n> only: Auto-pick and list runs set their own approvals");
+	const skips = resolveRunOptions({}, flags, plain);
+	return { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}), ...(skips.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(skips.skipPushApproval ? { skipPushApproval: true } : {}) };
 }
 
 /** `crew board --issues 12,15,18` (a new list run) or `--list <run> [--skip | --cancel | --dismiss]` (an existing one); undefined for neither. */
@@ -67,9 +79,8 @@ export function listSummary(run: ListRun): string {
 }
 
 export async function boardMain(rest: string[], o: { store: Store; home: string; getCrew: () => Promise<Crew>; summary: (j: Job) => string }): Promise<void> {
-	const settings = readSettings(o.home);
-	// Board jobs never follow the global skips (ADR 0008); a list run sets its own (ADR 0012).
-	const jobOptions: BoardJobOptions = { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}) };
+	// Board jobs never follow the global skips (ADR 0008); a list run sets its own (ADR 0012); one issue may have the person's (#123).
+	const jobOptions = boardJobOptions(readSettings(o.home), rest, process.env.CREW_PI_NO_EXTENSIONS === "1");
 	const list = listArgs(rest);
 	const repoIdx = rest.indexOf("--repo");
 	const repo = resolve(repoIdx >= 0 ? rest[repoIdx + 1] : process.cwd());
@@ -90,6 +101,8 @@ export async function boardMain(rest: string[], o: { store: Store; home: string;
 	const dryRun = rest.includes("--dry-run");
 	const issueNumber = boardIssueArg(rest);
 	if (issueNumber !== undefined) {
+		if (jobOptions.skipPlanApproval) console.log("Plan approval is skipped for this job: no person approves the plan.");
+		if (jobOptions.skipPushApproval) console.log("Push approval is skipped for this job: an approving review opens a draft PR with no person.");
 		const { job, warnings } = await startIssue(await o.getCrew(), o.store, new GhBoard(), repo, issueNumber, jobOptions);
 		console.log(o.summary(job));
 		warnings.forEach((w) => console.log(`  warning: ${w}`));

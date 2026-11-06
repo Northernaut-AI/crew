@@ -97,7 +97,7 @@ Each approval has its own switch. Crew asks for two approvals, and you can skip 
 
 Crew never merges. A job reads the setting once, when it starts, and keeps it. `--skip-plan-approval` and `--skip-push-approval` turn one on for one job, `--no-skip-plan-approval` and `--no-skip-push-approval` turn one off. `--auto-approve` and `--no-auto-approve` set both, and a flag for one approval beats them.
 
-The setting does not apply to board jobs, because other people write issues. It does not apply to CI jobs, which use `--confirm-pr`. It does not apply with no permission gate: a skip flag is then an error, the global setting has no effect, and a job that skips an approval stops for it when it is approved or resumed in a shell with no gate.
+The setting does not apply to board jobs, because other people write issues. One board job that you start by hand for one issue can skip with its own switches, for that job only: `crew board --issue <n> --skip-plan-approval --skip-push-approval`, or the **Start job** sheet (#123). The table above applies to it too, and Auto-pick, Fix checks and Fix review always ask. It does not apply to CI jobs, which use `--confirm-pr`. It does not apply with no permission gate: a skip flag is then an error, the global setting has no effect, and a job that skips an approval stops for it when it is approved or resumed in a shell with no gate.
 
 Crew never reads this setting from `.crew.json`, because a worker can write that file.
 

@@ -157,9 +157,9 @@ describe("start one issue", () => {
 		const store = new Store(home);
 		const log: string[] = [];
 		const gates: (() => void)[] = [];
-		const starts: { opts: { assignedByCrew?: boolean; worktree?: boolean; issue?: number; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean }; task: string }[] = [];
+		const starts: { opts: { assignedByCrew?: boolean; worktree?: boolean; issue?: number; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }; task: string }[] = [];
 		const crew = {
-			start: (task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean }) => {
+			start: (task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }) => {
 				const j = { ...job(opts.issue!, "planning"), id: `j${opts.issue}${starts.length}`, baseRepo: repo, assignedByCrew: opts.assignedByCrew };
 				store.save(j);
 				starts.push({ opts, task });
@@ -194,16 +194,14 @@ describe("start one issue", () => {
 		assert.deepEqual(warnings, []);
 	});
 
-	test("a board job follows the filing flag, and never skips an approval: other people write issues", async () => {
+	test("a board job follows the filing flag; the old autoApprove shorthand never reaches it", async () => {
 		const s = setup([issue(1)]);
-		// Even a caller that passes the skips (untyped) does not get them through.
-		const run = startIssue(s.crew, s.store, s.github, "/repo", 1, { noIssues: true, skipPlanApproval: true, skipPushApproval: true, autoApprove: true } as BoardJobOptions);
+		const run = startIssue(s.crew, s.store, s.github, "/repo", 1, { noIssues: true, autoApprove: true } as BoardJobOptions);
 		await settle();
 		s.gates[0]();
 		await run;
 		assert.equal(s.starts[0].opts.noIssues, true);
-		assert.equal(s.starts[0].opts.skipPlanApproval, undefined);
-		assert.equal(s.starts[0].opts.skipPushApproval, undefined);
+		assert.deepEqual([s.starts[0].opts.skipPlanApproval, s.starts[0].opts.skipPushApproval, s.starts[0].opts.handPickedSkips], [undefined, undefined, undefined]);
 		assert.equal((s.starts[0].opts as { autoApprove?: boolean }).autoApprove, undefined);
 	});
 
@@ -215,12 +213,36 @@ describe("start one issue", () => {
 		await run;
 		assert.equal(s.starts[0].opts.skipPlanApproval, undefined);
 		assert.equal(s.starts[0].opts.skipPushApproval, undefined);
+		assert.equal(s.starts[0].opts.handPickedSkips, undefined);
+	});
+
+	test("one issue you start skips only what you turned on for it, marked as yours (#123)", async () => {
+		const s = setup([issue(1), issue(2)]);
+		const one = startIssue(s.crew, s.store, s.github, "/repo", 1, { skipPlanApproval: true });
+		await settle();
+		s.gates[0]();
+		await one;
+		assert.deepEqual([s.starts[0].opts.skipPlanApproval, s.starts[0].opts.skipPushApproval, s.starts[0].opts.handPickedSkips], [true, undefined, true]);
+		const both = startIssue(s.crew, s.store, s.github, "/repo", 2, { skipPlanApproval: true, skipPushApproval: true });
+		await settle();
+		s.gates[1]();
+		await both;
+		assert.deepEqual([s.starts[1].opts.skipPlanApproval, s.starts[1].opts.skipPushApproval, s.starts[1].opts.handPickedSkips], [true, true, true]);
+	});
+
+	test("Auto-pick refuses a skip, and starts nothing: it picks issues no person chose (#90, #123)", async () => {
+		const s = setup([issue(1, { labels: ["bug"] })]);
+		for (const o of [{ skipPlanApproval: true }, { skipPushApproval: true }]) {
+			await assert.rejects(runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, false, o), /Auto-pick always asks/);
+			await assert.rejects(runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, true, o), /Auto-pick always asks/, "a dry run too");
+		}
+		assert.equal(s.starts.length, 0);
 	});
 
 	test("a pass with max 2 starts two unlabelled issues, assigns both, and skips no approval", async () => {
 		const bare = (n: number) => issue(n, { labels: ["bug"] });
 		const s = setup([bare(1), bare(2), bare(3)]);
-		const run = runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, false, { skipPlanApproval: true } as BoardJobOptions);
+		const run = runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, false, {});
 		// The second start waits on the claim lock, so its gate opens after the first one is released.
 		for (let i = 0; i < 2; i++) {
 			while (s.gates.length <= i) await settle();
@@ -228,7 +250,7 @@ describe("start one issue", () => {
 		}
 		const r = await run;
 		assert.deepEqual(r.started.map((j) => j.issue).sort(), [1, 2]);
-		assert.deepEqual(s.starts.map((x) => [x.opts.issue, x.opts.assignedByCrew, x.opts.skipPlanApproval]).sort(), [[1, true, undefined], [2, true, undefined]]);
+		assert.deepEqual(s.starts.map((x) => [x.opts.issue, x.opts.assignedByCrew, x.opts.skipPlanApproval, x.opts.handPickedSkips]).sort(), [[1, true, undefined, undefined], [2, true, undefined, undefined]]);
 		rmSync(s.home, { recursive: true, force: true });
 	});
 

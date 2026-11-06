@@ -1,7 +1,7 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
-import { acceptSheet, autoPickSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet } from "/board.js";
+import { acceptSheet, autoPickSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
 import { JOB_ROLES, readModelRows, saveRiskMapForm, saveSettingsForm } from "/settings.js";
@@ -198,8 +198,7 @@ document.addEventListener("click", async (ev) => {
 		return run && followRun(run.id);
 	}
 	if (d.doIssue) {
-		closeSheet();
-		const run = await perform({ action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: Number(d.doIssue) });
+		const run = await perform(takeStartIssue(Number(d.doIssue)));
 		return run && followRun(run.id);
 	}
 	if (d.jobsView) {

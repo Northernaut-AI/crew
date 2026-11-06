@@ -190,11 +190,15 @@ export async function withClaim<T>(home: string, work: () => Promise<T>): Promis
 }
 
 /**
- * The settings a board job follows: issue filing and the Tier 2 mode (#100). Never skip an approval: other people write
- * issues, so a person reads the plan and the code before a push (ADR 0008). `tier2: skip` only keeps passes off
- * `risk:tier2` issues; one a person starts asks as usual.
+ * The settings a board job follows: issue filing and the Tier 2 mode (#100). The global skips never reach a board job: other
+ * people write issues, so a person reads the plan and the code before a push (ADR 0008). `tier2: skip` only keeps passes off
+ * `risk:tier2` issues; one a person starts asks as usual. The two skips are for `startIssue` alone: the person who starts one
+ * issue they picked turns them on for that job (#123). Auto-pick refuses them.
  */
-export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip" };
+export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip"; skipPlanApproval?: boolean; skipPushApproval?: boolean };
+
+/** The skips a person turned on for the one issue they started, saved with `handPickedSkips` so the job may use them (#123). */
+const handPicked = (o: BoardJobOptions) => (o.skipPlanApproval || o.skipPushApproval ? { ...(o.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(o.skipPushApproval ? { skipPushApproval: true } : {}), handPickedSkips: true } : {});
 
 /** `host/owner/name` of the repo an issue lives in, from its URL: gh's default repo, which in a fork clone is upstream, not origin (#137). */
 export function issueRepoOf(url: string, n: number): string | undefined {
@@ -221,9 +225,9 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;
 		});
-		// A list run's own job skips both approvals: the run's opt-in, never the settings (#96, ADR 0012).
-		const list = listRun ? { listRun, skipPlanApproval: true, skipPushApproval: true } : {};
-		return { job: crew.start(issueTask(issue, sharedDb, !!listRun), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...list }) };
+		// A list run's own job skips both approvals: the run's opt-in, never the settings (#96, ADR 0012). Else only the person's switches for this one issue (#123).
+		const skips = listRun ? { listRun, skipPlanApproval: true, skipPushApproval: true } : handPicked(jobOptions);
+		return { job: crew.start(issueTask(issue, sharedDb, !!listRun), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...skips }) };
 	});
 }
 
@@ -302,6 +306,7 @@ export function boardLockFile(home: string, repo: string): string {
 }
 
 export async function runBoard(crew: Crew, store: Store, actions: Actions, github: GhBoard, repo: string, max: number, dryRun = false, jobOptions: BoardJobOptions = {}): Promise<BoardResult> {
+	if (jobOptions.skipPlanApproval || jobOptions.skipPushApproval) throw new Error("Auto-pick always asks for the plan and the push: a skip is only for one issue you start (crew board --issue <n>)");
 	if (dryRun) return boardPass(crew, store, actions, github, repo, max, true, jobOptions);
 	return withBoardLock(dirname(store.dir), repo, () => boardPass(crew, store, actions, github, repo, max, false, jobOptions));
 }

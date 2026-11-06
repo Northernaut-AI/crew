@@ -230,6 +230,19 @@ describe("panel board actions", () => {
 	});
 	test("an issue needs the permission gate", () => {
 		assert.throws(() => buildCommand({ action: "board", profile: "crew-plain", repo: "/r", issueNumber: 7 }), /gate/);
+		assert.throws(() => buildCommand({ action: "board", profile: "crew-plain", repo: "/r", issueNumber: 7, skipPlanApproval: true }), /gate/);
+	});
+	test("one issue takes the Start job switches for its job; Auto-pick never does (#123)", () => {
+		const board = (o: object) => buildCommand({ action: "board", profile: "crew", repo: "/r", ...o } as never).args;
+		assert.deepEqual(board({ issueNumber: 7, skipPlanApproval: true }), ["board", "--repo", "/r", "--issue", "7", "--skip-plan-approval"]);
+		assert.deepEqual(board({ issueNumber: 7, skipPlanApproval: true, skipPushApproval: true }), ["board", "--repo", "/r", "--issue", "7", "--skip-plan-approval", "--skip-push-approval"]);
+		assert.deepEqual(board({ issueNumber: 7, skipPlanApproval: false, skipPushApproval: false }), ["board", "--repo", "/r", "--issue", "7"], "off sends nothing: a board job asks by default");
+		for (const k of ["skipPlanApproval", "skipPushApproval"]) {
+			assert.throws(() => board({ max: 2, [k]: true }), new RegExp(`${k} is only allowed for run, and for board with issueNumber`));
+			assert.throws(() => board({ issueNumber: 7, [k]: "yes" }), new RegExp(`${k} must be true or false`));
+			assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 3, [k]: true } as never), new RegExp(k), "Fix checks and Fix review always ask");
+		}
+		assert.throws(() => board({ issueNumber: 7, autoApprove: true }), /autoApprove is only allowed for run/);
 	});
 });
 

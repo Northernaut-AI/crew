@@ -167,8 +167,9 @@ export function ciProposal(job: Job, tier2: string[]): string {
  * A job saved before the two flags has `autoApprove`: it skipped both. A board job (`issue`) or a fix job (`pushTo`) never
  * skips, whatever it saved: other people write issues, and a fix pushes to someone else's branch (#90). This also covers
  * jobs saved while #88 and #89 let them skip. Only a list run's own job does, while its run is running (#96, ADR 0012): the run sets its skips, never the settings.
+ * And a board job a person started for one issue they picked, with the Start job switches on (`handPickedSkips`, #123): that start sets them, never the settings.
  */
-const maySkip = (job: Job) => (job.issue === undefined && !job.pushTo) || (job.listRun !== undefined && listRunActive(job.listRun));
+const maySkip = (job: Job) => (!job.pushTo && (job.issue === undefined || !!job.handPickedSkips)) || (job.listRun !== undefined && listRunActive(job.listRun));
 export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 
