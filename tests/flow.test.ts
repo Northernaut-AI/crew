@@ -1553,12 +1553,13 @@ describe("a list run's job (#96)", () => {
 		}
 	});
 
-	test("a fix job of the run skips too, and the #77 checks still stop it", async () => {
+	test("a fix job of the run skips too, and the #77 files stop it through the run's table", async () => {
 		const m = make(reply());
-		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 0 }]);
+		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 0 }, { path: "package.json", status: "modified", removed: 0 }]);
 		m.actions.changed = ["src/a.ts", "package.json"];
 		const job = await m.crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, listRun: "l202611060000abcd", skipPlanApproval: true, skipPushApproval: true });
 		assert.equal(job.status, "awaiting_push_approval");
-		assert.match(job.note ?? "", /protected files \(package\.json\)/);
+		assert.match(job.note ?? "", /list run stop: .*CI config, package\.json.*\(PUSH_GUARD_GLOBS\) \(package\.json\)/);
+		assert.doesNotMatch(job.note ?? "", /protected files/, "one source: the table, not a second list");
 	});
 });

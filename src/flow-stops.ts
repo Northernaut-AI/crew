@@ -4,7 +4,7 @@ import { plannedTier2, tier2Globs, tier2Hits } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { replyPreview } from "./fix-review.ts";
 import { skipsPlan } from "./flow-steps.ts";
-import { listPlanStop, listPushStop } from "./list-stops.ts";
+import { listPlanStop, listPushStop, PUSH_GUARD_GLOBS } from "./list-stops.ts";
 import { type Actions, type Job, PrBaseMismatch, type Step } from "./types.ts";
 
 /**
@@ -22,16 +22,6 @@ export function localPlanStop(job: Job, plan: string): { status: Job["status"]; 
 	return undefined;
 }
 
-/** Files that run code on install or test, or point the package manager somewhere else, at any depth. */
-const GUARDED_ANYWHERE = ["package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "product-pack.yml"];
-
-/** Always a person's call before an unattended push, whatever risk-map.yml says: CI config, crew's own rules, git and package manager config. */
-export const PUSH_GUARD_GLOBS = [
-	".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", "Jenkinsfile",
-	"risk-map.yml", ".crew.json", ".pi/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml",
-	...GUARDED_ANYWHERE.flatMap((name) => [name, `**/${name}`]),
-];
-
 /**
  * Why an approving review must still wait for a person when the push approval is skipped (#77), or undefined.
  * Crew skips only the approvals it can stand behind: no gate, a verdict crew rewrote, a cap passed, or a protected file changed each stop it.
@@ -42,7 +32,8 @@ export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; changed: s
 	if (opts.rewritten) return "the reviewer asked for changes but listed no [must] item; crew counted it as APPROVE, so a person decides";
 	if (job.costTotal > job.costCap) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}: a person decides on the push`;
 	if (!opts.changed) return "crew could not tell which files changed: a person decides";
-	const hits = tier2Hits(opts.changed, [...PUSH_GUARD_GLOBS, ...opts.globs]);
+	// A list run's job: its stop table holds these files (and more), one source for its plan, push and merge (#96).
+	const hits = job.listRun ? [] : tier2Hits(opts.changed, [...PUSH_GUARD_GLOBS, ...opts.globs]);
 	if (hits.length) return `the change touches protected files (${hits.slice(0, 5).join(", ")}${hits.length > 5 ? ", ..." : ""}): a person decides`;
 	return undefined;
 }

@@ -2,8 +2,8 @@
  * The stop table of a list run (#96, ADR 0012): what makes crew stop for a person in a run that approves its own plans,
  * pushes and merges. One table in one place, for @oecer's decisions on #96: each row's `stops` says stop (true) or continue
  * (false). A row still "to be decided" stops, which is the safe side. Crew checks the table on the paths the plan names, on
- * the diff before each push (`listPushStop`, from `unattendedPushStop`) and on the PR's files before each merge (src/list-run.ts).
- * The #77 push checks (`pushNeedsPerson`) still apply to every list job too, before this table.
+ * the diff before each push (`listPushStop`, from `unattendedPushStop`) and on the PR's files and local diff before each merge (src/list-run.ts).
+ * For a list job the #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to this table.
  */
 import { tier2Globs, tier2Hits } from "./ci-checks.ts";
 import type { Actions, Job } from "./types.ts";
@@ -14,6 +14,8 @@ export interface FileChange {
 	status: "added" | "deleted" | "modified";
 	removed: number;
 	gitlink?: boolean;
+	/** A binary file: git counts no lines for it, so its removed lines say nothing. */
+	binary?: boolean;
 }
 
 /** More lines removed than this, in all files together, stops the run. To be decided by @oecer (#96). */
@@ -21,8 +23,16 @@ export const MAX_REMOVED_LINES = 300;
 
 const ENV = /(^|\/)\.env[^/]*$/;
 const ENV_EXAMPLE = /(^|\/)\.env\.example$/;
-/** CI workflows, package.json (any change: crew does not read which section moved) and lockfiles, at any depth. */
-const CI_DEPS = [".github/workflows/**", "package.json", "**/package.json", ...["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"].flatMap((f) => [f, `**/${f}`])];
+/** Files that run code on install or test, or point the package manager somewhere else, at any depth. */
+const GUARDED_ANYWHERE = ["package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "product-pack.yml"];
+
+/** The #77 list, and the ci-deps row of the table below: one source. Always a person's call before an unattended push, whatever risk-map.yml says: CI config, crew's own rules, git and package manager config. */
+export const PUSH_GUARD_GLOBS = [
+	".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", "Jenkinsfile",
+	"risk-map.yml", ".crew.json", ".pi/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml",
+	...GUARDED_ANYWHERE.flatMap((name) => [name, `**/${name}`]),
+];
+
 const GIT_FILES = /(^|\/)\.gitmodules$/;
 
 export interface ListStopRow {
@@ -40,14 +50,16 @@ const paths = (files: FileChange[]) => files.map((f) => f.path);
 export const LIST_STOPS: ListStopRow[] = [
 	{ id: "env", rule: "a .env file changed or added, but not .env.example", stops: true, hits: (f) => paths(f).filter((p) => ENV.test(p) && !ENV_EXAMPLE.test(p)) },
 	{
-		id: "deleted", rule: `a file deleted, or more than ${MAX_REMOVED_LINES} lines removed`, stops: true, // threshold to be decided
+		id: "deleted", rule: `a file deleted, a binary file changed, or more than ${MAX_REMOVED_LINES} lines removed`, stops: true, // threshold to be decided
 		hits: (f) => {
 			const removed = f.reduce((n, c) => n + c.removed, 0);
-			return [...paths(f.filter((c) => c.status === "deleted")), ...(removed > MAX_REMOVED_LINES ? [`${removed} lines removed`] : [])];
+			const binary = f.filter((c) => c.binary && c.status !== "added").map((c) => `${c.path} (binary)`); // its lines are not counted
+			return [...paths(f.filter((c) => c.status === "deleted")), ...binary, ...(removed > MAX_REMOVED_LINES ? [`${removed} lines removed`] : [])];
 		},
 	},
 	{ id: "tier2", rule: "a Tier 2 path in risk-map.yml", stops: true, hits: (f, tier2) => tier2Hits(paths(f), tier2) }, // to be decided, per path
-	{ id: "ci-deps", rule: "a CI workflow, package.json or a lockfile", stops: true, hits: (f) => tier2Hits(paths(f), CI_DEPS) }, // to be decided
+	// package.json: any change, crew does not read which section moved. To be decided; #77 pushes outside list runs keep the list.
+	{ id: "ci-deps", rule: "CI config, package.json, a lockfile or package manager config, crew's rules or git hooks (PUSH_GUARD_GLOBS)", stops: true, hits: (f) => tier2Hits(paths(f), PUSH_GUARD_GLOBS) },
 	{ id: "git", rule: "a nested git repository or .gitmodules", stops: true, hits: (f) => paths(f.filter((c) => c.gitlink || GIT_FILES.test(c.path))) },
 ];
 
@@ -63,7 +75,7 @@ const few = (xs: string[]) => `${xs.slice(0, 5).join(", ")}${xs.length > 5 ? `, 
 /** Why the table stops this change, or undefined: one part per row that stops and matches, with its files. */
 export function listStopNote(files: FileChange[], tier2: string[]): string | undefined {
 	const parts = LIST_STOPS.filter((r) => r.stops).flatMap((r) => {
-		const hits = r.hits(files, tier2);
+		const hits = [...new Set(r.hits(files, tier2))]; // GitHub's list and the local diff name the same files
 		return hits.length ? [`${r.rule} (${few(hits)})`] : [];
 	});
 	return parts.length ? `list run stop: ${parts.join("; ")}: a person decides` : undefined;

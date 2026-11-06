@@ -95,8 +95,7 @@ Where a job stops, and the note it leaves.
 | `doneNote` | A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any. |
-| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person: CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
-| `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files, and for a list run's job the stop table (`listPushStop`). Moved here from `src/flow-steps.ts` for its file limit. |
+| `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files, and for a list run's job the stop table (`listPushStop`) in place of the file check. Moved here from `src/flow-steps.ts` for its file limit. |
 
 ## src/flow.ts
 
@@ -282,7 +281,7 @@ The base branch (#131), for `src/actions.ts`.
 | `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws. |
 | `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
 | `mergeHead` | The commit a merge in progress waits to conclude. |
-| `diffChanges` | Each file changed between two commits: added, deleted or modified, the lines it lost, and whether it is a gitlink. Tree to tree, with no renames, textconv or external diff. For a list run's stops (#96). |
+| `diffChanges` | Each file changed between two commits: added, deleted or modified, the lines it lost, and whether it is a gitlink or a binary file. Tree to tree, with no renames, textconv or external diff. For a list run's stops (#96). |
 
 ## src/actions.ts
 
@@ -403,7 +402,8 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 
 | Name | Purpose |
 | --- | --- |
-| `ListDeps` | What a run needs: a `Crew`, the store, GitHub, gh for PR reads. |
+| `ListDeps` | What a run needs: a `Crew`, the store, GitHub, gh for PR reads, and the local diff of the PR (`diff`). |
+| `localDiff` | The PR's change in the main checkout: the base fetched from origin, to the head crew pushed. |
 | `LIST_POLL_MS` | How often a run looks at its PR while it waits: 2 minutes. |
 | `MAX_LIST_FIXES` | Fix checks and review fix jobs a run starts on one PR, together: 2. Then it pauses. |
 | `LIST_MAX_WAIT_MS` | How long a run waits on one PR, or for its issue to start: 24 hours. Then it pauses. |
@@ -445,9 +445,10 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 
 | Name | Purpose |
 | --- | --- |
-| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; a CI workflow, `package.json` or a lockfile; a gitlink or `.gitmodules`. Rows to be decided stop. |
+| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; a `PUSH_GUARD_GLOBS` path; a gitlink or `.gitmodules`. Rows to be decided stop. |
+| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77), and the table's ci-deps row: CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
-| `FileChange` | One file of a change. |
+| `FileChange` | One file of a change, with `binary` when git counts no lines for it. |
 | `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |
 | `listStopNote` | The note for a change: each row that stops and matches, with its files. |
 | `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. |

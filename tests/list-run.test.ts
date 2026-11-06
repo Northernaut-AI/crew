@@ -41,6 +41,8 @@ interface Pr {
 	rollup?: object[];
 	/** The PR's base, over main. */
 	base?: string;
+	/** The local diff of the PR (gitlinks, binaries, removed lines). */
+	local?: { path: string; status: "added" | "deleted" | "modified"; removed: number; gitlink?: boolean; binary?: boolean }[];
 }
 
 interface Options {
@@ -130,6 +132,10 @@ function harness(o: Options) {
 		home, store, prs, starts, tasks, merges, resumed, rejected, clock,
 		deps: {
 			crew: crew as unknown as Crew, store, github, exec, cwd: home, home, jobOptions: {}, now: () => clock.t,
+			diff: async (_r: string, _b: string, head: string) => {
+				const p = [...prs.values()].find((x) => x.head === head)!;
+				return p.local ?? (p.files ?? [{ filename: "src/a.ts", status: "modified", deletions: 2 }]).map((f) => ({ path: f.filename, status: f.status === "removed" ? ("deleted" as const) : f.status === "added" ? ("added" as const) : ("modified" as const), removed: f.deletions }));
+			},
 			sleep: async () => {
 				if (++clock.sleeps > 2000) throw new Error("the run never ended");
 				clock.t += LIST_POLL_MS;
@@ -351,9 +357,12 @@ describe("list run: merge only when every condition holds (#96)", () => {
 		["a deleted file", { files: [{ filename: "src/old.ts", status: "removed", deletions: 10 }] }, {}, /a file deleted.*\(src\/old\.ts\)/, "paused"],
 		["many lines removed", { files: [{ filename: "src/a.ts", status: "modified", deletions: MAX_REMOVED_LINES + 1 }] }, {}, /301 lines removed/, "paused"],
 		["a Tier 2 path", { files: [{ filename: ".pi/rules.md", status: "modified", deletions: 0 }] }, {}, /Tier 2 path in risk-map\.yml \(\.pi\/rules\.md\)/, "paused"],
-		["a CI workflow", { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 0 }] }, {}, /CI workflow.*\(\.github\/workflows\/ci\.yml\)/, "paused"],
-		["a lockfile", { files: [{ filename: "web/package-lock.json", status: "modified", deletions: 0 }] }, {}, /lockfile \(web\/package-lock\.json\)/, "paused"],
+		["a CI workflow", { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 0 }] }, {}, /PUSH_GUARD_GLOBS\) \(\.github\/workflows\/ci\.yml\)/, "paused"],
+		["a lockfile", { files: [{ filename: "web/package-lock.json", status: "modified", deletions: 0 }] }, {}, /PUSH_GUARD_GLOBS\) \(web\/package-lock\.json\)/, "paused"],
 		["git config", { files: [{ filename: ".gitmodules", status: "added", deletions: 0 }] }, {}, /nested git repository or \.gitmodules \(\.gitmodules\)/, "paused"],
+		["package manager config outside .github/workflows", { files: [{ filename: "web/.npmrc", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json, a lockfile or package manager config.*\(web\/\.npmrc\)/, "paused"],
+		["a gitlink only the local diff shows", { local: [{ path: "vendor/x", status: "added", removed: 0, gitlink: true }] }, {}, /nested git repository or \.gitmodules \(vendor\/x\)/, "paused"],
+		["a changed binary file", { local: [{ path: "img/logo.png", status: "modified", removed: 0, binary: true }] }, {}, /binary file changed.*\(img\/logo\.png \(binary\)\)/, "paused"],
 		["a head crew did not push", {}, { pushedSha: hex(999) }, /someone pushed to it/, "paused"],
 		["only skipped checks", { checks: "skipped" }, {}, /no check succeeded on PR #40's head, they were skipped or neutral/, "paused"],
 		["a PR moved to another base", { base: "release" }, {}, /now goes into release, not main/, "paused"],
@@ -486,7 +495,10 @@ describe("list run: the stop table (#96)", () => {
 		assert.match(listStopNote([f("src/x.ts", { status: "deleted" })], [])!, /file deleted.*src\/x\.ts/);
 		assert.match(listStopNote([f("a", { removed: 200 }), f("b", { removed: 101 })], [])!, /301 lines removed/);
 		assert.match(listStopNote([f("src/flow.ts")], ["src/flow.ts"])!, /Tier 2 path/);
-		assert.match(listStopNote([f("package.json")], [])!, /package\.json or a lockfile/);
+		assert.match(listStopNote([f("package.json")], [])!, /package\.json, a lockfile/);
+		assert.match(listStopNote([f(".husky/pre-commit")], [])!, /git hooks \(PUSH_GUARD_GLOBS\) \(\.husky\/pre-commit\)/, "the #77 list is the row");
+		assert.match(listStopNote([f("a.png", { binary: true })], [])!, /binary/);
+		assert.equal(listStopNote([f("a.png", { binary: true, status: "added" })], []), undefined, "an added binary loses nothing");
 		assert.match(listStopNote([f("vendor/sub", { gitlink: true })], [])!, /nested git repository/);
 		assert.deepEqual(LIST_STOPS.map((r) => [r.id, r.stops]), [["env", true], ["deleted", true], ["tier2", true], ["ci-deps", true], ["git", true]], "rows to be decided stop");
 	});
@@ -518,11 +530,13 @@ describe("list run: the stop table (#96)", () => {
 		git("init", "-q");
 		writeFileSync(join(repo, "a.txt"), "1\n2\n3\n");
 		writeFileSync(join(repo, "old.txt"), "x\n");
+		writeFileSync(join(repo, "b.bin"), Buffer.from([0, 1, 2, 0]));
 		git("add", ".");
 		git("commit", "-qm", "one");
 		const from = git("rev-parse", "HEAD");
 		writeFileSync(join(repo, "a.txt"), "1\n");
 		writeFileSync(join(repo, ".env"), "K=v\n");
+		writeFileSync(join(repo, "b.bin"), Buffer.from([0, 9, 9, 0]));
 		git("rm", "-q", "old.txt");
 		git("add", ".");
 		git("update-index", "--add", "--cacheinfo", `160000,${from},sub`);
@@ -531,6 +545,7 @@ describe("list run: the stop table (#96)", () => {
 		assert.deepEqual(changes.sort((a, b) => a.path.localeCompare(b.path)), [
 			{ path: ".env", status: "added", removed: 0 },
 			{ path: "a.txt", status: "modified", removed: 2 },
+			{ path: "b.bin", status: "modified", removed: 0, binary: true },
 			{ path: "old.txt", status: "deleted", removed: 1 },
 			{ path: "sub", status: "added", removed: 0, gitlink: true },
 		]);

@@ -48,17 +48,18 @@ const STATUS: Record<string, FileChange["status"]> = { A: "added", D: "deleted" 
 export async function diffChanges(repo: string, from: string, to: string): Promise<FileChange[]> {
 	const diff = (mode: string) => run("git", ["diff", mode, "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to], repo).then((o) => o.split("\0"));
 	const [raw, num] = await Promise.all([diff("--raw"), diff("--numstat")]);
-	const removed = new Map<string, number>();
+	const removed = new Map<string, number | "binary">();
 	for (const entry of num) {
 		const [, del, path] = /^(?:\d+|-)\t(\d+|-)\t(.*)$/s.exec(entry) ?? [];
-		if (path !== undefined) removed.set(path, del === "-" ? 0 : Number(del));
+		if (path !== undefined) removed.set(path, del === "-" ? "binary" : Number(del));
 	}
 	const out: FileChange[] = [];
 	for (let i = 0; i + 1 < raw.length; i += 2) {
 		const [, oldMode, newMode, status] = /^:(\d+) (\d+) \S+ \S+ (\w)/.exec(raw[i]) ?? [];
 		if (!status) continue;
 		const path = raw[i + 1];
-		out.push({ path, status: STATUS[status] ?? "modified", removed: removed.get(path) ?? 0, ...(newMode === "160000" || oldMode === "160000" ? { gitlink: true } : {}) });
+		const lost = removed.get(path) ?? 0;
+		out.push({ path, status: STATUS[status] ?? "modified", removed: lost === "binary" ? 0 : lost, ...(lost === "binary" ? { binary: true } : {}), ...(newMode === "160000" || oldMode === "160000" ? { gitlink: true } : {}) });
 	}
 	return out;
 }

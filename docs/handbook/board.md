@@ -150,14 +150,14 @@ Before it starts a fix job or merges, crew checks that the PR's head is the comm
 
 **Approvals.** Crew approves each plan and pushes each PR with no person, for the list's own jobs and for the fix jobs it starts on its own PRs. This comes from the run only: the global skip settings stay as they are, and other board jobs still ask. A list run's PR opens ready for review, not as a draft, because crew merges it itself.
 
-**Stops.** The run pauses, with a note that names the reason and the files, when a stop applies. Crew checks the table on the paths the plan names, on the diff before each push, and on the PR's files before each merge. The table is in `src/list-stops.ts` (`LIST_STOPS`), in one place, for @oecer's decisions on #96. The rows marked "to be decided" stop until then:
+**Stops.** The run pauses, with a note that names the reason and the files, when a stop applies. Crew checks the table on the paths the plan names, on the diff before each push, and before each merge on the PR's files from GitHub and the local diff (which also shows gitlinks and binary files). For a list job the table replaces the #77 file check, so one edit changes the plan, the push and the merge. The table is in `src/list-stops.ts` (`LIST_STOPS`), in one place, for @oecer's decisions on #96. The rows marked "to be decided" stop until then:
 
 | The change | Now |
 | --- | --- |
 | A `.env*` file changed or added (not `.env.example`) | Stop |
-| A file deleted, or more than 300 lines removed in total (`MAX_REMOVED_LINES`) | Stop (threshold to be decided) |
+| A file deleted, a binary file changed or deleted, or more than 300 lines removed in total (`MAX_REMOVED_LINES`) | Stop (threshold to be decided) |
 | A Tier 2 path in `risk-map.yml` | Stop (to be decided per path) |
-| A CI workflow (`.github/workflows/`), any `package.json`, a lockfile | Stop (to be decided) |
+| A `PUSH_GUARD_GLOBS` path: CI config (`.github/` and others), any `package.json`, a lockfile, package manager config, crew's rules, git hooks | Stop (to be decided) |
 | A nested git repository (a gitlink) or `.gitmodules` | Stop |
 
 Every job stop pauses the run too: a plan or push that waits for a person (also the #77 checks), `needs_human`, `failed` (a changed git config or a new nested repo fails the job), `over_budget`, a proposal, or a rejected job. So do 2 fix jobs on one PR (`MAX_LIST_FIXES`), 24 hours of waiting on one PR (`LIST_MAX_WAIT_MS`), a conflict, a PR behind its base, and 3 gh errors in a row.

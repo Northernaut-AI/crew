@@ -22,7 +22,8 @@ import { isRunning } from "./flow-steps.ts";
 import { cancelRequested, clearCancel, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { behindBy, changesRequested, defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { type ListEntry, type ListRun, listRuns, listsDir, loadList, saveList } from "./list-state.ts";
-import { LIST_PAUSE_STATUSES, listMergeJobStop, listStopNote } from "./list-stops.ts";
+import { type FileChange, LIST_PAUSE_STATUSES, listMergeJobStop, listStopNote } from "./list-stops.ts";
+import { diffChanges, fetchOrigin } from "./git-base.ts";
 import { type GhExec, mergePr, originRepo } from "./pr.ts";
 import type { Store } from "./store.ts";
 import type { Job } from "./types.ts";
@@ -47,7 +48,12 @@ export interface ListDeps {
 	jobOptions: BoardJobOptions;
 	now?: () => number;
 	sleep?: (ms: number) => Promise<void>;
+	/** The PR's change in the main checkout, from the base on origin to its head: what GitHub's file list cannot say (gitlinks, binary files). */
+	diff?: (repo: string, base: string, head: string) => Promise<FileChange[]>;
 }
+
+/** The base is fetched first; the head is the commit crew pushed from this checkout, and the PR is not behind its base. */
+const localDiff = async (repo: string, base: string, head: string) => diffChanges(repo, (await fetchOrigin(repo, base)).sha, head);
 
 /**
  * Checks and saves a new run; `driveList` runs it. Refuses with every reason at once: no permission gate, an empty, long or
@@ -288,7 +294,9 @@ async function checkPr(d: ListDeps, run: ListRun, entry: ListEntry, job: Job | u
 	if (pr.mergeable === "UNKNOWN" || pr.mergeStateStatus === "UNKNOWN") return waited(d, run, entry, "GitHub is still checking whether the PR can merge");
 	const behind = await behindBy(origin, pr.base, pr.head, d.exec, d.cwd);
 	if (behind > 0) return pause(run, `#${entry.number}: PR #${n} is ${behind} commit${behind === 1 ? "" : "s"} behind ${pr.base}: a person updates or merges it, then resumes`);
-	const stop = listMergeJobStop(job, pr.head) ?? listStopNote(await prFiles(origin, n, d.exec, d.cwd), tier2Globs(run.repo));
+	// GitHub's list is what merges; the local diff adds gitlinks and binary files. Removed lines come from the local diff alone.
+	const files = [...(await prFiles(origin, n, d.exec, d.cwd)).map((f) => ({ ...f, removed: 0 })), ...(await (d.diff ?? localDiff)(run.repo, pr.base, pr.head))];
+	const stop = listMergeJobStop(job, pr.head) ?? listStopNote(files, tier2Globs(run.repo));
 	if (stop) return pause(run, `#${entry.number}: crew does not merge PR #${n}: ${stop}`);
 	if (pr.mergeStateStatus === "BLOCKED") return waited(d, run, entry, pr.reviewDecision === "REVIEW_REQUIRED" ? "branch protection requires a person's approval: crew cannot merge, waiting for that person" : "branch protection blocks the merge: waiting");
 	if (!["CLEAN", "HAS_HOOKS"].includes(pr.mergeStateStatus)) return waited(d, run, entry, `GitHub says ${pr.mergeStateStatus}`);
