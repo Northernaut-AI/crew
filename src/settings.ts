@@ -67,7 +67,7 @@ export const MAX_GLOB_LENGTH = 200;
 /**
  * Why one Tier 2 glob, as typed, cannot be saved, or undefined when it can (trimmed, it is saved as is). A glob that could never
  * match a repo path (absolute, negated, with `..`) is refused: it would look like it worked. The panel asks this for each row
- * as you type (GET /api/globs), so the rule lives here only (#149).
+ * as you type (POST /api/globs), so the rule lives here only (#149).
  */
 export function globProblem(raw: string): string | undefined {
 	const glob = raw.trim();

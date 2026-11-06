@@ -32,4 +32,4 @@ A list run lasts hours. It holds no board lock while it waits, so **Start job** 
 
 A review fix job in a list run posts its replies on the review threads with no person approving the push first; the replies follow the rules of ADR 0011.
 
-#123 asks for the same opt-in for one hand-picked issue. Update: it is built as the **Start job** switches, for that one job (see the #123 update in ADR 0008). Unlike a list run, that job does not merge its PR, opens it as a draft, and keeps the live issue as its task.
+#123 asks for the same opt-in for one hand-picked issue. Update: it is built as the **Start job** switches, for that one job (see the #123 update in ADR 0008). Unlike a list run, that job does not merge its PR and opens it as a draft. With a skip on, it works as a list run's job does from the text the person read: the task is that text with no link to the live issue, and crew refuses an issue changed after the person saw it (`--seen`).

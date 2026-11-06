@@ -99,5 +99,9 @@ export function pathsToSave(values, problems, addText) {
 /** Why Add path refuses `path`: the server's problem, or a path that is in the list already. Null to add it. */
 export const addProblem = (path, problem, values) => problem ?? (values.some((v) => v.trim() === path.trim()) ? `${path.trim()} is in the list already` : null);
 
-/** The scope after a tap on All folders or This folder: this folder is the first one known, else the picker opens. */
-export const scopeChoice = (kind, firstFolder) => (kind === "all" ? { scope: "" } : firstFolder ? { scope: firstFolder } : { pick: true });
+/** The scope after a tap on All folders or This folder: this folder is the last one picked, else the first one listed, else the picker opens. */
+export function scopeChoice(kind, lastFolder, folders) {
+	if (kind === "all") return { scope: "" };
+	const folder = lastFolder || folders[0];
+	return folder ? { scope: folder } : { pick: true };
+}

@@ -234,8 +234,12 @@ describe("panel board actions", () => {
 	});
 	test("one issue takes the Start job switches for its job; Auto-pick never does (#123)", () => {
 		const board = (o: object) => buildCommand({ action: "board", profile: "crew", repo: "/r", ...o } as never).args;
-		assert.deepEqual(board({ issueNumber: 7, skipPlanApproval: true }), ["board", "--repo", "/r", "--issue", "7", "--skip-plan-approval"]);
-		assert.deepEqual(board({ issueNumber: 7, skipPlanApproval: true, skipPushApproval: true }), ["board", "--repo", "/r", "--issue", "7", "--skip-plan-approval", "--skip-push-approval"]);
+		const seen = { 7: "2026-11-06T10:00:00Z" };
+		assert.deepEqual(board({ issueNumber: 7, skipPushApproval: true, seen }), ["board", "--repo", "/r", "--issue", "7", "--skip-push-approval", "--seen", "7=2026-11-06T10:00:00Z"]);
+		assert.deepEqual(board({ issueNumber: 7, skipPlanApproval: true, skipPushApproval: true, seen }), ["board", "--repo", "/r", "--issue", "7", "--skip-plan-approval", "--skip-push-approval", "--seen", "7=2026-11-06T10:00:00Z"]);
+		for (const missing of [{}, { seen: {} }, { seen: { 8: "2026-11-06T10:00:00Z" } }]) {
+			assert.throws(() => board({ issueNumber: 7, skipPlanApproval: true, ...missing }), /a skip needs seen for issue 7/, JSON.stringify(missing));
+		}
 		assert.deepEqual(board({ issueNumber: 7, skipPlanApproval: false, skipPushApproval: false }), ["board", "--repo", "/r", "--issue", "7"], "off sends nothing: a board job asks by default");
 		for (const k of ["skipPlanApproval", "skipPushApproval"]) {
 			assert.throws(() => board({ max: 2, [k]: true }), new RegExp(`${k} is only allowed for run, and for board with issueNumber`));

@@ -8,6 +8,9 @@ import { addProblem, pathRow, pathsToSave, scopeChoice } from "/riskmap.js";
 let added = 1000;
 const rows = () => [...document.querySelectorAll("[data-rm-path]")];
 
+/** "Path 1", "Path 2" ... in the order on screen, after a row is added or removed: an added row's id number is not its place. */
+const renumber = () => rows().forEach((r, i) => r.setAttribute("aria-label", `Path ${i + 1}`));
+
 /** Asks the server why each path cannot be saved (POST /api/globs): the rule lives in src/settings.ts only. Null for a good one. */
 async function problemsOf(paths) {
 	if (!paths.length) return [];
@@ -49,6 +52,7 @@ async function addPath() {
 	if (problem) return input.focus();
 	$("#rm-none")?.remove();
 	$("#rm-rows").insertAdjacentHTML("beforeend", pathRow(sent.trim(), added++));
+	renumber();
 	input.value = "";
 	input.focus();
 }
@@ -57,6 +61,7 @@ function removePath(button) {
 	const row = button.closest(".rm-row");
 	const next = row.nextElementSibling?.querySelector("[data-rm-path]") ?? row.previousElementSibling?.querySelector("[data-rm-path]") ?? $("#rm-add");
 	row.remove();
+	renumber();
 	next.focus(); // the focus stays in the list, not on the page's top
 }
 
@@ -101,7 +106,7 @@ document.addEventListener("click", (ev) => {
 
 document.addEventListener("change", (ev) => {
 	if (ev.target.name !== "rm-scope-kind") return;
-	const next = scopeChoice(ev.target.value, $("#rm-scope")?.options[0]?.value);
+	const next = scopeChoice(ev.target.value, state.riskLastFolder, [...($("#rm-scope")?.options ?? [])].map((o) => o.value));
 	if (next.pick) {
 		$("#rm-scope-all").checked = true; // stays true to what is on screen if the picker is cancelled
 		return openPicker("risk");

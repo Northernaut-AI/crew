@@ -30,7 +30,11 @@ export function boardIssueCommand(r: ActionRequest, repo: string): string[] {
 		if (r[k] !== undefined && typeof r[k] !== "boolean") throw new Error(`${k} must be true or false`);
 		return r[k] === true;
 	};
-	return ["board", "--repo", repo, "--issue", String(r.issueNumber), ...(on("skipPlanApproval") ? ["--skip-plan-approval"] : []), ...(on("skipPushApproval") ? ["--skip-push-approval"] : []), ...seenArgs(r.seen)];
+	const [plan, push] = [on("skipPlanApproval"), on("skipPushApproval")];
+	// The panel always shows the text it sends the time of: a skip without it would start from text nobody saw (the CLI keeps its own rule).
+	const seen = r.seen && typeof r.seen === "object" ? (r.seen as Record<string, unknown>)[String(r.issueNumber)] : undefined;
+	if ((plan || push) && seen === undefined) throw new Error(`a skip needs seen for issue ${r.issueNumber}: when you read its text`);
+	return ["board", "--repo", repo, "--issue", String(r.issueNumber), ...(plan ? ["--skip-plan-approval"] : []), ...(push ? ["--skip-push-approval"] : []), ...seenArgs(r.seen)];
 }
 
 /** `seen` (#96): issue number to GitHub's updatedAt as the page showed it; the CLI refuses an issue changed since. */

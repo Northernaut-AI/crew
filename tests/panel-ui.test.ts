@@ -603,7 +603,7 @@ describe("panel board cards", () => {
 		const code = ui("board.js");
 		for (const k of ["plan", "push"]) {
 			assert.match(code, new RegExp(`<label for="si-skip-${k}">Skip ${k} approval</label>`));
-			assert.match(code, new RegExp(`<input type="checkbox" role="switch" id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note">`), "off by default: no checked attribute");
+			assert.match(code, new RegExp(`<input type="checkbox" role="switch" id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note si-text-note">`), "off by default: no checked attribute");
 		}
 		assert.match(code, /\$\("#si-skip-plan"\)\?\.checked && \{ skipPlanApproval: true \}/);
 		assert.match(code, /\$\("#si-skip-push"\)\?\.checked && \{ skipPushApproval: true \}/);
@@ -612,8 +612,10 @@ describe("panel board cards", () => {
 		const sheetCode = /function startIssueSheet\(i\) \{[^]*?\n\}/.exec(code)![0];
 		assert.match(sheetCode, /<button class="btn" data-close autofocus>Cancel<\/button>/, "the sheet does not open with the focus on a switch");
 		assert.doesNotMatch(sheetCode, /id="si-skip-(plan|push)"[^>]*autofocus/);
-		assert.match(sheetCode, /<section class="si-text"[^]*\$\{i\.body \? `<div class="doc md">\$\{agentMarkdown\(i\.body\)\}<\/div>`/, "the text crew works from, through agentMarkdown (escaped)");
-		assert.match(ui("app.css"), /\.si-text \{ display: none; \}\n\.sheet:has\(#si-skip-plan:checked, #si-skip-push:checked\) \.si-text \{ display: block; \}/, "shown only with a switch on");
+		assert.match(sheetCode, /<section class="si-text" id="si-text" aria-labelledby="si-text-title" hidden>[^]*\$\{i\.body \? `<div class="doc md">\$\{agentMarkdown\(i\.body\)\}<\/div>`/, "the text crew works from, through agentMarkdown (escaped)");
+		assert.match(code, /\$\("#si-text"\)\.hidden = !\(\$\("#si-skip-plan"\)\.checked \|\| \$\("#si-skip-push"\)\.checked\)/, "shown only with a switch on, by the hidden attribute");
+		assert.doesNotMatch(ui("app.css"), /si-text/, "no :has() rule decides it");
+		for (const k of ["plan", "push"]) assert.match(sheetCode, new RegExp(`id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note si-text-note"`));
 		assert.match(code, /\.\.\.\(Object\.keys\(skips\)\.length && \{ seen: seenFor\(\[n\]\) \}\)/, "seen only with a skip");
 	});
 
@@ -771,7 +773,8 @@ describe("panel Risk map section", () => {
 		assert.equal(addProblem("a/**", "bad", []), "bad");
 		assert.equal(addProblem(" a/** ", null, ["a/**"]), "a/** is in the list already");
 		assert.equal(addProblem("c/**", null, ["a/**"]), null);
-		assert.deepEqual([scopeChoice("all", "/r"), scopeChoice("folder", "/r"), scopeChoice("folder", undefined)], [{ scope: "" }, { scope: "/r" }, { pick: true }]);
+		assert.deepEqual(scopeChoice("folder", "/c", ["/a", "/b"]), { scope: "/c" }, "This folder goes back to the last folder picked, not the first listed");
+		assert.deepEqual([scopeChoice("all", "/c", ["/a"]), scopeChoice("folder", undefined, ["/a", "/b"]), scopeChoice("folder", undefined, [])], [{ scope: "" }, { scope: "/a" }, { pick: true }]);
 	});
 
 	test("every built-in path has a reason, kept in one table (#149)", () => {
@@ -815,6 +818,7 @@ describe("panel Risk map section", () => {
 		assert.match(html, /id="rm-add-help">For example <code>src\/payments\/\*\*<\/code>/);
 		assert.match(section({}, map), /<p class="muted" id="rm-none">None yet\.<\/p>/);
 		assert.equal(pathRow("a", 1000).match(/id="rm-path-1000"/)?.length, 1);
+		assert.match(ui("riskmap-edit.js"), /const renumber = \(\) => rows\(\)\.forEach\(\(r, i\) => r\.setAttribute\("aria-label", `Path \$\{i \+ 1\}`\)\);[^]*pathRow\(sent\.trim\(\), added\+\+\)\);\n\trenumber\(\);[^]*row\.remove\(\);\n\trenumber\(\);/, "a row's name is its place on screen, also after Add and Remove");
 	});
 
 	test("one All folders / This folder choice with ids for the focus, and a line that says the lists add up (ADR 0013)", () => {

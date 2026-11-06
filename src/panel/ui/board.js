@@ -115,15 +115,15 @@ function startIssueSheet(i) {
 			<div class="setting"><div class="grow"><label for="si-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="si-skip-plan-off">Crew stops for you after the plan, before any work.</p>
 				<p class="when-on warn" id="si-skip-plan-on">Work starts as soon as the plan is written. No person reads it first: the issue's text, shown below, is the whole task.</p></div>
-				<input type="checkbox" role="switch" id="si-skip-plan" class="switch" aria-describedby="si-skip-plan-off si-skip-plan-on si-skip-note"></div>
+				<input type="checkbox" role="switch" id="si-skip-plan" class="switch" aria-describedby="si-skip-plan-off si-skip-plan-on si-skip-note si-text-note"></div>
 			<div class="setting"><div class="grow"><label for="si-skip-push">Skip push approval</label>
 				<p class="when-off" id="si-skip-push-off">Crew stops for you after the review, before the push.</p>
 				<p class="when-on warn" id="si-skip-push-on">Crew pushes and opens a draft PR when the review says APPROVE. It still stops for you when the change touches CI, package or other protected files. It never merges.</p></div>
-				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note"></div>
+				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note si-text-note"></div>
 		</div>
 		<p class="muted" id="si-skip-note">Off by default. The switches in Settings never reach a Board job, and Auto-pick, Fix checks and Fix review always ask.</p>
-		<section class="si-text" aria-labelledby="si-text-title"><h3 id="si-text-title">The text crew works from</h3>
-			<p class="muted">With a switch on, this text is the whole task, as you see it now. Crew refuses to start if the issue changed on GitHub since this page loaded it.</p>
+		<section class="si-text" id="si-text" aria-labelledby="si-text-title" hidden><h3 id="si-text-title">The text crew works from</h3>
+			<p class="muted" id="si-text-note">With a switch on, this text is the whole task, as you see it now. Crew refuses to start if the issue changed on GitHub since this page loaded it.</p>
 			${i.body ? `<div class="doc md">${agentMarkdown(i.body)}</div>` : `<p class="muted">No text.</p>`}</section>
 		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
 }
@@ -197,5 +197,10 @@ async function boardScreen() {
 		${main}
 	</div>`;
 }
+
+/** The issue's text shows once a switch is on: it is then the whole task (#123). */
+document.addEventListener("change", (ev) => {
+	if (ev.target.id === "si-skip-plan" || ev.target.id === "si-skip-push") $("#si-text").hidden = !($("#si-skip-plan").checked || $("#si-skip-push").checked);
+});
 
 export { acceptSheet, autoPickSheet, boardScreen, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue };
