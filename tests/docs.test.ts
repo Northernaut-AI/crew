@@ -13,7 +13,8 @@ const chapter = (slug: string) => read(`docs/handbook/${slug}.md`);
 const slugs = (CHAPTERS as { slug: string }[]).map((c) => c.slug);
 const withoutFences = (md: string) => md.replace(/^```[\s\S]*?^```/gm, "");
 const sources = (readdirSync(join(root, "src"), { recursive: true }) as string[]).filter((f) => /\.(ts|js)$/.test(f)).map((f) => `src/${f.replaceAll("\\", "/")}`);
-const missing = (names: string[], text: string) => [...new Set(names)].filter((n) => !text.includes(n));
+/** A name counts only as a whole word: `CREW_PI` inside `CREW_PI_REPO`, or `--base` inside `--base-x`, is not it (#36). */
+const missing = (names: string[], text: string) => [...new Set(names)].filter((n) => !new RegExp(`(?<![\\w$-])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w$-])`).test(text));
 
 describe("handbook", () => {
 	test("the chapter list equals the folder", () => {
@@ -41,13 +42,13 @@ describe("handbook", () => {
 
 	test("the CLI chapter has every command and flag in the help", () => {
 		const help = /const HELP = `([\s\S]*?)`;/.exec(read("src/cli.ts"))![1];
-		const words = [...help.matchAll(/crew [a-z]+|--[a-z][a-z-]*/g)].map((m) => m[0]);
+		const words = [...help.matchAll(/crew [a-z][a-z-]*|--[a-z][a-z-]*/g)].map((m) => m[0]);
 		assert.ok(words.length > 20, "the help scan found too little");
 		assert.deepEqual(missing(words, chapter("cli")), []);
 	});
 
 	test("the configuration chapter has every variable crew reads", () => {
-		const names = sources.flatMap((f) => [...read(f).matchAll(/(?:process\.env|\benv)\.([A-Z][A-Za-z_]+)/g)].map((m) => m[1]));
+		const names = sources.flatMap((f) => [...read(f).matchAll(/(?:process\.env|\benv)(?:\.([A-Z][A-Za-z0-9_]+)|\[["'`]([A-Z][A-Za-z0-9_]+)["'`]\])/g)].map((m) => m[1] ?? m[2]));
 		assert.deepEqual(missing(names, chapter("configuration")), []);
 	});
 

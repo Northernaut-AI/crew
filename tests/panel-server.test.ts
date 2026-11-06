@@ -169,6 +169,9 @@ describe("panel server", () => {
 		assert.match(a, /^[0-9a-f]{48}$/);
 		assert.equal(loadToken(home), a);
 		if (process.platform !== "win32") assert.equal(statSync(join(home, "panel", "token")).mode & 0o777, 0o600);
+		const b = loadToken(home, true);
+		assert.notEqual(b, a, "--new-token replaces it (#36)");
+		assert.equal(loadToken(home), b, "and the new one is kept");
 	});
 
 	test("API needs the token", async () => {

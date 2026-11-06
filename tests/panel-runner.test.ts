@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { redact } from "../src/ci-pr-body.ts";
-import { piCommand } from "../src/panel/data.ts";
+import { getJob, piCommand } from "../src/panel/data.ts";
 import { buildCommand, JOB_ID, PanelRunner } from "../src/panel/runner.ts";
 
 const ID = "j202611021906ab12";
@@ -150,10 +150,12 @@ describe("panel runner: process", () => {
 		const { home, runner } = setup();
 		writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify({ id: ID, task: "t", repo, branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:01Z", updatedAt: "" }));
 		const record = (extra: object) => writeFileSync(join(runner.dir, "rlive00000000.json"), JSON.stringify({ id: "rlive00000000", action: "run", profile: "crew", pid: process.pid, startedAt: "2026-11-02T10:00:00Z", ...extra }));
-		record({});
+		record({ repo, task: "another task" });
+		assert.ok(!getJob(home, ID)?.liveRun, "a live run for another task does not drive this job (#36)");
+		record({ repo, task: "t" });
 		assert.throws(() => runner.start({ action: "resume", profile: "crew", jobId: ID }), /busy/);
 		assert.throws(() => runner.start({ action: "reject", profile: "crew", jobId: ID }), /busy/);
-		record({ endedAt: "2026-11-02T10:01:00Z" });
+		record({ repo, task: "t", endedAt: "2026-11-02T10:01:00Z" });
 		const r = runner.start({ action: "resume", profile: "crew", jobId: ID });
 		await waitFor(() => runner.get(r.id)?.exitCode === 0);
 	});

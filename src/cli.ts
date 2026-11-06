@@ -6,7 +6,7 @@ import { GhBoard, runBoard, startIssue } from "./board.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
-import { operatorModels, parseModelArgs, type RoleModels } from "./config.ts";
+import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
 import { createEngine } from "./engines/select.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
@@ -46,7 +46,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
   crew fix-pr --repo <path> --pr <n> [--sha <commit>]   start a job that fixes the failing checks of an open PR, on the PR's own branch (approve it to push)
   crew board [--repo <path>] --issue <n>   start a job for one issue you chose, in its own worktree, and assign it to you
-  crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain]   web control panel for your phone (localhost only unless you pass --host)`;
+  crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain] [--new-token]   web control panel for your phone (localhost only unless you pass --host)`;
 
 const NEXT: Partial<Record<Job["status"], string>> = {
 	awaiting_plan_approval: "read the plan (crew log <job> planner), then: crew approve <job>",
@@ -117,7 +117,7 @@ function ciConfig(home: string) {
 }
 
 /** `crew panel` options. The host stays on this machine unless you name another one on purpose. */
-export function panelArgs(args: string[]): { port: number; host: string; exposed: boolean; allowPlain?: boolean; insecureHttp?: boolean } {
+export function panelArgs(args: string[]): { port: number; host: string; exposed: boolean; allowPlain?: boolean; insecureHttp?: boolean; newToken?: boolean } {
 	const opt = (name: string) => {
 		const i = args.indexOf(name);
 		if (i >= 0 && args[i + 1] === undefined) throw new Error(`${name} needs a value`);
@@ -128,7 +128,7 @@ export function panelArgs(args: string[]): { port: number; host: string; exposed
 	const portText = opt("--port");
 	const port = portText === undefined ? 4317 : Number(portText);
 	if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error("--port must be a number from 1 to 65535");
-	return { port, host, exposed: !isLoopback(host), ...(args.includes("--allow-plain") ? { allowPlain: true } : {}), ...(args.includes("--insecure-http") ? { insecureHttp: true } : {}) };
+	return { port, host, exposed: !isLoopback(host), ...(args.includes("--allow-plain") ? { allowPlain: true } : {}), ...(args.includes("--insecure-http") ? { insecureHttp: true } : {}), ...(args.includes("--new-token") ? { newToken: true } : {}) };
 }
 
 /** `crew approve` options. A missing --base value is an error: falling back to main would open the PR against the wrong branch. */
@@ -272,7 +272,7 @@ async function main(argv: string[]) {
 		case "improve": {
 			const piIdx = rest.indexOf("--pi");
 			const baseIdx = rest.indexOf("--base");
-			const piRepo = resolve(piIdx >= 0 ? rest[piIdx + 1] : resolve(process.env.USERPROFILE ?? process.env.HOME ?? ".", "dev", "northernaut-pi"));
+			const piRepo = piRepoDir(piIdx >= 0 ? rest[piIdx + 1] : undefined);
 			const id = need(positional(rest, ["--pi", "--base"])[0]);
 			console.log(`Improving from job ${id} (skills in ${piRepo}); ${SAMPLES} runs per arm, cost cap $${IMPROVE_CAP_USD} ...`);
 			const run = await new Improver(store, await createEngine({ ci: false }), new GitTrialEnv(), settingsConfigFor(home)).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
@@ -339,9 +339,9 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "panel": {
-			const { port, host, exposed, allowPlain, insecureHttp } = panelArgs(rest);
+			const { port, host, exposed, allowPlain, insecureHttp, newToken } = panelArgs(rest);
 			const { startPanel } = await import("./panel/server.ts");
-			const p = await startPanel({ home: store.dir.replace(/[\\/]jobs$/, ""), port, host, allowPlain, insecureHttp });
+			const p = await startPanel({ home: store.dir.replace(/[\\/]jobs$/, ""), port, host, allowPlain, insecureHttp, newToken });
 			console.log(`crew panel on ${p.url}`);
 			console.log(`Open once (the token stays in the page's address fragment, not sent to the server):\n  ${p.url}/#token=${p.token}`);
 			console.log(`The token is in ${join(store.dir, "..", "panel", "token")} (mode 0600).`);

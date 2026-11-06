@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { piRepoDir } from "../config.ts";
 import { pathToFileURL } from "node:url";
 // shortcut: chord is a transitive dependency of pi-durable 1.5.0, resolved through npm hoisting; declare it exactly once pi-durable stops hoisting it or crew imports more of it.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -48,7 +49,7 @@ export class DurableEngine implements Engine {
 	constructor(opts: { home?: string; models?: Models; piRepo?: string; timeoutMs?: number } = {}) {
 		this.home = opts.home ?? process.env.CREW_HOME ?? join(homedir(), ".crew");
 		this.models = opts.models;
-		this.piRepo = opts.piRepo ?? process.env.CREW_PI_REPO ?? resolve(process.env.USERPROFILE ?? process.env.HOME ?? ".", "dev", "northernaut-pi");
+		this.piRepo = opts.piRepo ?? piRepoDir();
 		this.timeoutMs = opts.timeoutMs ?? 45 * 60_000;
 	}
 

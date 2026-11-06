@@ -47,8 +47,13 @@ describe("panel data", () => {
 		job("own", "pushing");
 		run("r1", { action: "resume", jobId: "own", pid: process.pid });
 		job("started", "planning", "2026-11-02T10:00:01Z");
-		run("r2", { action: "run", pid: process.pid });
+		run("r2", { action: "run", repo: "/r", task: "t", pid: process.pid });
+		run("r0", { action: "run", repo: "/r", task: "another job", pid: process.pid, startedAt: "2026-11-02T09:59:00Z" });
 		job("older", "planning");
+		put(h, { id: "board", task: "#7", repo: "/w/board", baseRepo: "/r", issue: 7, branch: "b", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:02Z", updatedAt: "" });
+		run("r6", { action: "board", repo: "/r", issueNumber: 8, pid: process.pid });
+		run("r7", { action: "board", repo: "/other", pid: process.pid });
+		run("r8", { action: "board", repo: "/r", issueNumber: 7, pid: process.pid });
 		job("ended", "working");
 		run("r3", { action: "approve", jobId: "ended", pid: process.pid, endedAt: "2026-11-02T10:01:00Z" });
 		job("died", "working");
@@ -60,6 +65,7 @@ describe("panel data", () => {
 		assert.equal(view.own.next, "watch");
 		assert.equal(view.started.liveRun, "r2", "a run record has no job id, but it started this job");
 		assert.equal(view.started.next, "watch");
+		assert.equal(view.board.liveRun, "r8", "a board pass for its folder and its issue, not another issue's or another folder's (#36)");
 		for (const id of ["older", "ended", "died"]) {
 			assert.equal(view[id].liveRun, undefined, id);
 			assert.equal(view[id].next, "resume", id);
