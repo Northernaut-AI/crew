@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
@@ -41,3 +44,7 @@ export function noFsmonitorEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const n = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? "") ? Number(env.GIT_CONFIG_COUNT) : 0;
 	return { ...env, GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "core.fsmonitor", [`GIT_CONFIG_VALUE_${n}`]: "false" };
 }
+
+/** An empty folder as core.hooksPath, so no repo hook runs (unlike /dev/null, this works on Windows too). */
+let noHooksDir: string | undefined;
+export const noHooks = () => (noHooksDir ??= mkdtempSync(join(tmpdir(), "crew-nohooks-")));

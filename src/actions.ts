@@ -1,10 +1,11 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
-import { run, type RunError, scrubbedEnv } from "./run.ts";
+import { assertGitVersion, fetchOrigin, mergeHead } from "./git-base.ts";
+import { noHooks, run, type RunError, scrubbedEnv } from "./run.ts";
 import { PrBaseMismatch } from "./types.ts";
 import type { Actions, Job } from "./types.ts";
 
@@ -27,16 +28,12 @@ export const SAFE_BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
 
 /** Author and committer of the commits crew makes for CI agents (the same identity fix-runner sets). */
 export const CREW_COMMITTER = { name: "Northernaut fix team", email: "fix-team@users.noreply.github.com" };
-/** An empty folder as core.hooksPath, so no repo hook runs (unlike /dev/null, this works on Windows too). */
-let noHooksDir: string | undefined;
-const noHooks = () => (noHooksDir ??= mkdtempSync(join(tmpdir(), "crew-nohooks-")));
-
-/** `-c` options and environment for a commit crew makes: crew's identity, no signing, no repo hooks unless asked. */
-function crewCommit(runHooks = false): { cfg: string[]; env: NodeJS.ProcessEnv } {
+/** `-c` options and environment for a commit crew makes: crew's identity, no signing, no repo hooks unless asked. `scrub`: no tokens either. */
+function crewCommit(runHooks = false, scrub = runHooks): { cfg: string[]; env: NodeJS.ProcessEnv } {
 	const { name, email } = CREW_COMMITTER;
 	const cfg = [...(runHooks ? [] : ["-c", `core.hooksPath=${noHooks()}`]), "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
 	// Identity variables beat user.name/user.email, so they are set too. A hook is repo code a step could have edited, so it gets no tokens.
-	return { cfg, env: { ...(runHooks ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email } };
+	return { cfg, env: { ...(scrub ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email } };
 }
 
 /** The commit's tree routes a path through Git LFS (`filter=lfs` in a .gitattributes). Reads the tree, runs no filter. */
@@ -95,17 +92,6 @@ async function defaultBranch(repo: string): Promise<string> {
 	return known && SAFE_BRANCH.test(known) ? known : "main";
 }
 
-/**
- * Fetches `branch` into origin/<branch> and returns its commit. A full refspec: a single-branch clone has no origin/<branch>
- * otherwise (#90). A failed fetch throws: a job never goes on from an old base without saying so (#131).
- */
-async function fetchOrigin(repo: string, branch: string): Promise<{ base: string; sha: string }> {
-	await run("git", ["fetch", "-q", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], repo).catch((e) => {
-		throw new Error(`could not fetch ${branch} from origin, so crew cannot work on the latest ${branch}: ${e instanceof Error ? e.message : e}`);
-	});
-	return { base: branch, sha: await run("git", ["rev-parse", `refs/remotes/origin/${branch}^{commit}`], repo) };
-}
-
 /** git in a folder, for the filter-driver pins (src/git-guard.ts). */
 export const gitIn: Git = (cwd, args) => run("git", args, cwd);
 
@@ -116,13 +102,14 @@ export class GitActions implements Actions {
 		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], repo); // a showUntrackedFiles=no config must not hide a file
 		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
 		const from = base ?? (await defaultBranch(repo));
+		await assertGitVersion(repo);
 		const { sha: origin } = await fetchOrigin(repo, from);
 		await run("git", ["switch", from], repo);
 		const local = await run("git", ["rev-parse", "HEAD"], repo);
 		// Behind: brought up to date. Ahead: kept. Diverged: only you know if its own commits belong there (#131).
 		if (!(await this.isAncestor(repo, origin, local))) {
 			if (!(await this.isAncestor(repo, local, origin))) throw new Error(`your local ${from} has diverged from origin/${from}: crew cannot tell if its own commits are meant to be there. Bring ${from} in line with origin/${from} (push, rebase or reset it), then start the job`);
-			await run("git", ["merge", "--ff-only", "-q", origin], repo);
+			await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--ff-only", "-q", origin], repo, false, scrubbedEnv()); // post-merge is repo code an earlier job's step could have written
 		}
 		await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
 		await run("git", ["switch", "-c", branch], repo);
@@ -133,6 +120,7 @@ export class GitActions implements Actions {
 		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
+		if (!fix) await assertGitVersion(repo); // a fix job does not sync
 		const { sha: now } = await fetchOrigin(repo, from);
 		// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
 		if (fix?.sha && now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
@@ -263,12 +251,24 @@ export class GitActions implements Actions {
 	async merge(repo: string, sha: string, message: string, noCommit = false): Promise<void> {
 		if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`refusing to merge ${sha}`);
 		await assertConfig(gitIn, repo);
-		const mergeHead = resolve(repo, await run("git", ["rev-parse", "--git-path", "MERGE_HEAD"], repo));
-		if (noCommit && existsSync(mergeHead) && readFileSync(mergeHead, "utf8").trim() === sha) return; // a resume: the merge already waits in the tree
-		const { cfg, env } = crewCommit();
-		await run("git", [...cfg, "merge", "--no-ff", "--no-edit", "-q", ...(noCommit ? ["--no-commit"] : []), "-m", message, sha], repo, false, env).catch((e) => {
-			if (!noCommit || !existsSync(mergeHead)) throw e; // with --no-commit, conflicts are left for the worker
+		if (noCommit && (await mergeHead(repo)) === sha) return; // a resume: the merge already waits in the tree
+		const { cfg, env } = crewCommit(false, true); // filters run on a merge: no tokens for them
+		await run("git", [...cfg, "merge", "--no-ff", "--no-edit", "-q", ...(noCommit ? ["--no-commit"] : []), "-m", message, sha], repo, false, env).catch(async (e: RunError) => {
+			if (!noCommit || e.exitCode !== 1 || (await mergeHead(repo)) !== sha) throw e; // only this merge's conflicts are left for the worker
 		});
+	}
+
+	/** Undoes crew's own merge of `sha` (a rejected job's resolve round); a merge of anything else is left alone. True if it aborted. */
+	async abortMerge(repo: string, sha: string): Promise<boolean> {
+		if ((await mergeHead(repo)) !== sha) return false;
+		await assertConfig(gitIn, repo);
+		await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--abort"], repo, false, scrubbedEnv());
+		return true;
+	}
+
+	/** Paths with unmerged entries in the index (`git ls-files -u`): a merge with conflicts not yet resolved. Reads the index only. */
+	async unmergedFiles(repo: string): Promise<string[]> {
+		return [...new Set((await run("git", ["ls-files", "-u", "-z"], repo)).split("\0").filter(Boolean).map((l) => l.slice(l.indexOf("\t") + 1)))];
 	}
 
 	async mergeBase(repo: string, a: string, b: string): Promise<string> {

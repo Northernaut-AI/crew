@@ -294,6 +294,10 @@ export interface Actions {
 	merge?(repo: string, sha: string, message: string, noCommit?: boolean): Promise<void>;
 	/** `git merge-base a b`. */
 	mergeBase?(repo: string, a: string, b: string): Promise<string>;
+	/** Aborts crew's own merge of `sha` if it is in progress (a rejected job); true if it did. */
+	abortMerge?(repo: string, sha: string): Promise<boolean>;
+	/** Paths with unmerged entries in the index: a merge whose conflicts are not resolved yet. */
+	unmergedFiles?(repo: string): Promise<string[]>;
 	/** `git log` of from..to for `paths`, one `<short sha> <subject>` line per commit, at most 10. */
 	commitsTouching?(repo: string, from: string, to: string, paths: string[]): Promise<string[]>;
 	/** CI: the branch the job started from, known after prepareBranch; the job saves it as `prBase`. */

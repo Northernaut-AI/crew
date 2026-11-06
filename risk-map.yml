@@ -8,6 +8,7 @@ tier2:
   - "src/flow.ts"
   - "src/actions.ts"
   - "src/run.ts"
+  - "src/git-base.ts"
   - "src/engine.ts"
   - "src/config.ts"
   - "src/settings.ts"

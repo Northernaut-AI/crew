@@ -19,6 +19,7 @@ src/
   stats.ts          crew stats
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
+  git-base.ts       fetching the base branch, the git version check
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
@@ -261,6 +262,17 @@ The process runner. `src/actions.ts` exports these too.
 | `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
 | `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
 | `RunError` | The error `run` throws: it carries the exit code and stdout, since some exit codes are answers. |
+| `noHooks` | An empty folder for `core.hooksPath`, so no repo hook runs in crew's own git commands. |
+
+## src/git-base.ts
+
+The base branch (#131), for `src/actions.ts`.
+
+| Name | Purpose |
+| --- | --- |
+| `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws. |
+| `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
+| `mergeHead` | The commit a merge in progress waits to conclude. |
 
 ## src/actions.ts
 
@@ -274,7 +286,7 @@ The process runner. `src/actions.ts` exports these too.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`.
+`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`.
 
 ## src/prompts.ts
 

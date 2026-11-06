@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { CREW_COMMITTER, GitActions, gitIn } from "../src/actions.ts";
 import { syncs } from "../src/base-sync.ts";
 import { DEFAULTS } from "../src/config.ts";
+import { gitTooOld } from "../src/git-base.ts";
 import { Crew } from "../src/flow.ts";
 import { pinConfig } from "../src/git-guard.ts";
 import { Store } from "../src/store.ts";
@@ -104,6 +105,70 @@ describe("base sync git actions (#131)", () => {
 		assert.equal(git("rev-parse", "HEAD^1"), before);
 		assert.equal(git("rev-parse", "HEAD^2"), moved);
 		assert.equal(await a.isAncestor(dir, moved, git("rev-parse", "HEAD")), true);
+	});
+
+	/** Runs `use` with GH_TOKEN set, as crew has it, then restores it. */
+	const withToken = async (use: () => Promise<void>) => {
+		const was = process.env.GH_TOKEN;
+		process.env.GH_TOKEN = "secret-123";
+		try {
+			await use();
+		} finally {
+			if (was === undefined) delete process.env.GH_TOKEN;
+			else process.env.GH_TOKEN = was;
+		}
+	};
+
+	test("a fetch runs no repo hook: a step's .git/hooks/reference-transaction never runs, nor sees the token", async () => {
+		const { dir, git, onMain } = setup();
+		await jobBranch(dir, git);
+		const proof = join(tmp(), "pwned");
+		writeFileSync(join(dir, ".git", "hooks", "reference-transaction"), `#!/bin/sh\necho "GH_TOKEN=$GH_TOKEN" >> "${proof}"\n`);
+		chmodSync(join(dir, ".git", "hooks", "reference-transaction"), 0o755); // a hook file, no config change: the pin does not see it
+		const moved = onMain("b.txt", "b\n", "add b");
+		await withToken(async () => assert.equal((await new GitActions().fetchBase(dir)).sha, moved));
+		assert.equal(existsSync(proof), false, "the hook ran");
+	});
+
+	test("a merge runs the tree's filters with no token in their environment", async () => {
+		const { dir, git, onMain } = setup();
+		const seen = join(tmp(), "seen");
+		await jobBranch(dir, git, () => {
+			writeFileSync(join(dir, ".gitattributes"), "*.txt filter=rec\n");
+			git("add", ".gitattributes");
+			git("commit", "-qm", "attributes");
+			git("config", "filter.rec.smudge", `sh -c 'echo "[$GH_TOKEN]" >> "${seen}"; cat'`);
+			git("config", "filter.rec.clean", "cat");
+		});
+		const moved = onMain("b.txt", "b\n", "add b");
+		const a = new GitActions();
+		await a.fetchBase(dir);
+		await withToken(() => a.merge(dir, moved, "Merge origin/main into crew/j1 (crew)"));
+		assert.match(readFileSync(seen, "utf8"), /^\[\]$/m, "the filter ran, with no token");
+		assert.doesNotMatch(readFileSync(seen, "utf8"), /secret/);
+	});
+
+	test("a merge left for the worker: a stale one of another commit is never taken for it; abortMerge undoes only crew's own", async () => {
+		const { dir, git, onMain } = setup();
+		await jobBranch(dir, git);
+		const s1 = onMain("a.txt", "one\ntwo\nthree (main)\n", "change a on main");
+		const a = new GitActions();
+		await a.fetchBase(dir);
+		await a.merge(dir, s1, "Merge s1", true);
+		assert.deepEqual(await a.unmergedFiles(dir), ["a.txt"]);
+		const s2 = onMain("d.txt", "d\n", "add d");
+		await a.fetchBase(dir);
+		await assert.rejects(a.merge(dir, s2, "Merge s2", true), /-> 128/, "git refuses: a merge is in progress");
+		assert.equal(await a.abortMerge(dir, s2), false, "not the merge in the tree");
+		assert.equal(await a.abortMerge(dir, s1), true);
+		assert.deepEqual(await a.unmergedFiles(dir), []);
+		assert.equal(git("status", "--porcelain"), "", "the tree is as before the merge");
+		assert.equal(await a.abortMerge(dir, s1), false, "nothing left to abort");
+	});
+
+	test("git 2.38 or later", () => {
+		for (const v of ["git version 2.38.0", "git version 2.43.0.windows.1", "git version 3.0.1", "git version 2.39.3 (Apple Git-146)"]) assert.equal(gitTooOld(v), false, v);
+		for (const v of ["git version 2.37.9", "git version 1.9.0", "no version"]) assert.equal(gitTooOld(v), true, v);
 	});
 
 	test("only local jobs sync: never a PR fix job or a CI job", () => {
