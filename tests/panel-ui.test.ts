@@ -818,7 +818,7 @@ describe("panel Risk map section", () => {
 		assert.match(html, /id="rm-add-help">For example <code>src\/payments\/\*\*<\/code>/);
 		assert.match(section({}, map), /<p class="muted" id="rm-none">None yet\.<\/p>/);
 		assert.equal(pathRow("a", 1000).match(/id="rm-path-1000"/)?.length, 1);
-		assert.match(ui("riskmap-edit.js"), /const renumber = \(\) => rows\(\)\.forEach\(\(r, i\) => r\.setAttribute\("aria-label", `Path \$\{i \+ 1\}`\)\);[^]*pathRow\(sent\.trim\(\), added\+\+\)\);\n\trenumber\(\);[^]*row\.remove\(\);\n\trenumber\(\);/, "a row's name is its place on screen, also after Add and Remove");
+		assert.match(ui("riskmap-edit.js"), /const renumber = \(\) => rows\(\)\.forEach\(\(r, i\) => r\.setAttribute\("aria-label", `Path \$\{i \+ 1\}`\)\);[^]*pathRow\(sent\.trim\(\), added\+\+\)\);\r?\n\trenumber\(\);[^]*row\.remove\(\);\r?\n\trenumber\(\);/, "a row's name is its place on screen, also after Add and Remove");
 	});
 
 	test("one All folders / This folder choice with ids for the focus, and a line that says the lists add up (ADR 0013)", () => {
