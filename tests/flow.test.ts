@@ -7,6 +7,7 @@ import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels, vendor } from "
 import { parsePiJson, PiEngine, withCost } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { noCommitsNote } from "../src/flow-stops.ts";
+import { skipsPlan, skipsPush } from "../src/flow-steps.ts";
 import { saveList } from "../src/list-state.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { leftToPeople } from "../src/proposals-left.ts";
@@ -284,6 +285,17 @@ describe("auto-approve", () => {
 		assert.match(actions.prBody, /Plan and push approved automatically/);
 		const planOnly = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { issue: 7, worktree: true, skipPlanApproval: true, handPickedSkips: true });
 		assert.equal(planOnly.job.status, "awaiting_push_approval", "the push still waits: only the plan switch was on");
+	});
+
+	test("maySkip on hand-made jobs: only the hand-picked mark lets a board job skip, never a fix job (#90, #123)", () => {
+		const j = (o: object) => ({ id: "j1", task: "", repo: "/r", branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", skipPlanApproval: true, skipPushApproval: true, ...o }) as never;
+		const both = (o: object) => [skipsPlan(j(o)), skipsPush(j(o))];
+		assert.deepEqual(both({}), [true, true], "a local job");
+		assert.deepEqual(both({ issue: 7 }), [false, false], "a board job saved with skips (#90)");
+		assert.deepEqual(both({ issue: 7, handPickedSkips: true }), [true, true]);
+		assert.deepEqual(both({ issue: 7, handPickedSkips: true, skipPushApproval: undefined }), [true, false], "only what was turned on");
+		assert.deepEqual(both({ issue: 7, pushTo: "feature/x", handPickedSkips: true }), [false, false], "a fix job never skips, whatever it saved");
+		assert.deepEqual(both({ pushTo: "feature/x", handPickedSkips: true }), [false, false]);
 	});
 
 	test("a hand-picked board job's skipped push still stops for a protected file (#77, #123)", async () => {

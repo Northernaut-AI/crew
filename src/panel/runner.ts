@@ -9,7 +9,7 @@ import { FULL_SHA } from "../pr.ts";
 import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
 import { asksArgs, MAX_RESULT_CHARS } from "../flow-asks.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
-import { listBusyKey, listCommand, listRecord, listRunEnded } from "./list-command.ts";
+import { boardIssueCommand, listBusyKey, listCommand, listRecord, listRunEnded } from "./list-command.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
@@ -65,7 +65,7 @@ export interface ActionRequest {
 	/** run: this job's budget. resume: a higher cost cap for an over-budget job. */
 	costCap?: number;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
-	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel"; seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string; /** approve of a board proposal (#137): post the comment the sheet showed. */ post?: boolean;
+	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel"; /** list, and board with issueNumber and a skip (#123). */ seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string; /** approve of a board proposal (#137): post the comment the sheet showed. */ post?: boolean;
 }
 
 export interface Command {
@@ -133,7 +133,7 @@ export function buildCommand(r: ActionRequest): Command {
 	const profile: Profile = r.profile;
 	// crew = what the CLI runs by default, and the gate comes with the northernaut-pi package. crew-plain = pi with no package at all.
 	if (profile === "crew-plain" && (r.action === "board" || r.action === "list")) throw new Error("the board reads issues that other people write, so it needs the permission gate");
-	for (const k of ["issues", "listRun", "listDo", "seen"] as const) if (r[k] !== undefined && r.action !== "list") throw new Error(`${k} is only allowed for list`);
+	for (const k of ["issues", "listRun", "listDo", "seen"] as const) if (r[k] !== undefined && r.action !== "list" && !(k === "seen" && r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for list${k === "seen" ? ", and for board with issueNumber" : ""}`);
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
 	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "models", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
@@ -222,7 +222,7 @@ export function buildCommand(r: ActionRequest): Command {
 		}
 		default: {
 			const repo = repoPath(r.repo);
-			if (r.issueNumber !== undefined) return cmd(["board", "--repo", repo, "--issue", String(r.issueNumber), ...(flag(r.skipPlanApproval, "skipPlanApproval") ? ["--skip-plan-approval"] : []), ...(flag(r.skipPushApproval, "skipPushApproval") ? ["--skip-push-approval"] : [])]);
+			if (r.issueNumber !== undefined) return cmd(boardIssueCommand(r, repo));
 			const max = r.max === undefined ? 2 : r.max;
 			if (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > 4) throw new Error("max must be 1-4");
 			return cmd(["board", "--repo", repo, "--max", String(max), ...(r.dryRun ? ["--dry-run"] : [])]);

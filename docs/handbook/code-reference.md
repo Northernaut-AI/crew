@@ -381,7 +381,7 @@ The base branch (#131), for `src/actions.ts`.
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them. A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
-| `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `GET /api/globs`, so the rule is in one place (#149). |
+| `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
 | `settingsTier2`, `replacesTier2Defaults` | The two Tier 2 lists that apply to a folder, and whether a list replaces the built-in one (no `risk-map.yml`, a non-empty list). |
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
@@ -442,7 +442,8 @@ The base branch (#131), for `src/actions.ts`.
 | `urgent` | Sorts `priority:high` first. |
 | `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`, and `left` from `<CREW_HOME>/proposals.json`), every blocker closed. |
 | `pickIssues` | Chooses what to start now. |
-| `issueTask` | Turns an issue into a task. A list run's task has no link to the issue, and says that its text is the whole task. |
+| `issueTask` | Turns an issue into a task. With `copiedText` (a list run's job, or one issue started with a skip, #123), the task has no link to the issue, and says that its text is the whole task. |
+| `Seen`, `changedSince` | When the person last looked at each issue, and why an issue is newer than that. Shared by list runs and a Start job with a skip (#123). |
 | `gh` | Runs the GitHub CLI. |
 | `GhBoard`, `allPages`, `withBlockers` | `issues` reads open issues and blockers, `issue` only one issue. `setStatus` moves the project card. |
 | `withClaim` | A short lock on starting a job for an issue or a PR fix, so one issue or PR gets one job. |
@@ -691,12 +692,13 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 
 ## src/panel/list-command.ts
 
-The panel's `list` action (#96).
+The panel's `list` action (#96), and Start job's `board --issue` (#123).
 
 | Name | Purpose |
 | --- | --- |
 | `listCommand` | The argv: `crew board --repo <repo> --issues <n,...>` for a new run, `crew board --list <run> [--skip \| --cancel \| --dismiss]` for one that exists. |
 | `seenArgs` | `seen` (issue number to UTC time) as `--seen`, checked. |
+| `boardIssueCommand` | Start job's argv: `crew board --repo <repo> --issue <n>`, with `--skip-plan-approval`, `--skip-push-approval` and `--seen` when the request has them. |
 | `listRecord`, `listBusyKey` | What the run record keeps, and what must not run twice: one new run per folder, one action per run. A cancel is never busy. |
 | `listRunEnded` | A `list` record whose run file says done or cancelled: not busy, even while its process closes (#138). A new run's record names no run, so its run is the first of its folder created after the record started. |
 | `resumeLists` | When the panel starts, each running list run whose process is gone goes on. |
@@ -841,6 +843,7 @@ The Board's list runs (#96): **Run a list** (tick issues in your order), and a c
 | Name | Purpose |
 | --- | --- |
 | `listStrip` | The running and paused runs, and the newest one that ended. |
+| `seenFor` | GitHub's `updatedAt` of each issue as the Board shows it, for `seen`. Start job sends it too when a skip is on (#123). |
 
 ## src/panel/ui/asks.js
 
@@ -874,15 +877,16 @@ Pure helpers and markup for the **Files that need a person** section of Settings
 | `riskMapSection`, `effectiveList` | The section, and the list of paths that apply, with a source on each and a reason on a built-in one. |
 | `ownGlobs`, `pathRow` | The paths set at a scope, and one row for a path: its input, its problem line and its Remove button. |
 | `SOURCE_LABELS` | The words for each source. |
-| `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. |
+| `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. Read with `Object.hasOwn`. |
+| `pathsToSave`, `addProblem`, `scopeChoice` | The editor's decisions, pure: what Save paths sends or why it waits, why Add path refuses a path, and the scope after a tap on All folders or This folder. |
 
 ## src/panel/ui/riskmap-edit.js
 
-The rows of that section: **Add path** (the button or Enter), **Remove**, the **All folders** / **This folder** choice, and a check of each path as you type, with `GET /api/globs`. The rule is not copied here.
+The rows of that section: **Add path** (the button or Enter), **Remove**, the **All folders** / **This folder** choice, and a check of each path as you type, with `POST /api/globs`. The rule is not copied here.
 
 | Name | Purpose |
 | --- | --- |
-| `riskPathsToSave` | The paths to save, blank rows left out, after a check of every row. Says what to fix when a row is refused, or when the Add box still has text. |
+| `riskPathsToSave` | The paths to save, blank rows left out, after a check of every row. Says what to fix when a row is refused, or when the Add box still has text. When the check cannot run, the paths go to the server, which checks them again. |
 
 ## src/panel/ui/settings.js
 

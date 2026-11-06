@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
-import { BUILTIN_REASONS, effectiveList, ownGlobs, pathRow, riskMapSection } from "../src/panel/ui/riskmap.js";
+import { addProblem, BUILTIN_REASONS, effectiveList, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 
@@ -609,6 +609,12 @@ describe("panel board cards", () => {
 		assert.match(code, /\$\("#si-skip-push"\)\?\.checked && \{ skipPushApproval: true \}/);
 		assert.match(ui("app.js"), /perform\(takeStartIssue\(Number\(d\.doIssue\)\)\)/);
 		assert.doesNotMatch(code, /assigns the issue to you\. It always asks/, "the sheet no longer says it always asks");
+		const sheetCode = /function startIssueSheet\(i\) \{[^]*?\n\}/.exec(code)![0];
+		assert.match(sheetCode, /<button class="btn" data-close autofocus>Cancel<\/button>/, "the sheet does not open with the focus on a switch");
+		assert.doesNotMatch(sheetCode, /id="si-skip-(plan|push)"[^>]*autofocus/);
+		assert.match(sheetCode, /<section class="si-text"[^]*\$\{i\.body \? `<div class="doc md">\$\{agentMarkdown\(i\.body\)\}<\/div>`/, "the text crew works from, through agentMarkdown (escaped)");
+		assert.match(ui("app.css"), /\.si-text \{ display: none; \}\n\.sheet:has\(#si-skip-plan:checked, #si-skip-push:checked\) \.si-text \{ display: block; \}/, "shown only with a switch on");
+		assert.match(code, /\.\.\.\(Object\.keys\(skips\)\.length && \{ seen: seenFor\(\[n\]\) \}\)/, "seen only with a skip");
 	});
 
 	test("Settings says next to its skip switches that Board jobs still ask, and where the one-job switch is (#123)", () => {
@@ -753,6 +759,21 @@ describe("panel Risk map section", () => {
 		assert.match(html, /<code>\*\*\/auth\/\*\*<\/code> <span class="chip">Built-in<\/span> <span class="muted">sign-in and access<\/span>/);
 	});
 
+	test("a path named like an object key gets no reason (#149)", () => {
+		for (const glob of ["constructor", "__proto__", "toString", "hasOwnProperty"]) assert.match(effectiveList({ sources: [{ glob, source: "global" }] }), new RegExp(`<code>${glob}</code> <span class="chip">All folders</span></li>`), glob);
+	});
+
+	test("the editor's decisions: what Save sends or why it waits, why Add refuses, and the scope after a tap (#149)", () => {
+		assert.deepEqual(pathsToSave([" a/** ", "", "b"], [null, null, null], ""), { paths: ["a/**", "b"], problem: "" }, "blank rows go, the rest are trimmed");
+		assert.match(pathsToSave(["a", "/b"], [null, "bad"], "").problem, /Fix the paths marked in red/);
+		assert.deepEqual(pathsToSave(["a", "/b"], [], ""), { paths: ["a", "/b"], problem: "" }, "no answer from the check: the server checks on save");
+		assert.match(pathsToSave(["a"], [null], "x/**").problem, /Tap Add path/, "what is typed in the Add box is not lost");
+		assert.equal(addProblem("a/**", "bad", []), "bad");
+		assert.equal(addProblem(" a/** ", null, ["a/**"]), "a/** is in the list already");
+		assert.equal(addProblem("c/**", null, ["a/**"]), null);
+		assert.deepEqual([scopeChoice("all", "/r"), scopeChoice("folder", "/r"), scopeChoice("folder", undefined)], [{ scope: "" }, { scope: "/r" }, { pick: true }]);
+	});
+
 	test("every built-in path has a reason, kept in one table (#149)", () => {
 		const { defaults, always } = tier2Builtins();
 		assert.deepEqual([...new Set([...always, ...defaults])].filter((g) => !(BUILTIN_REASONS as Record<string, string>)[g]), []);
@@ -761,7 +782,9 @@ describe("panel Risk map section", () => {
 
 	test("the section says what it does, explains the tiers and the badges, and says why only Tier 2 is here (#149)", () => {
 		const html = section();
-		assert.match(html, /<h2 id="s-risk-title">Files that need a person <span class="chip muted"[^>]*>Tier 2<\/span><\/h2>/);
+		assert.match(html, /<h2 id="s-risk-title">Files that need a person <span class="chip muted">Tier 2<\/span><\/h2>\s*<p>Crew stops for you before a plan or a push that touches one of these files\. A repo's risk-map\.yml calls them Tier 2\.<\/p>/, "the hint is text, not a hover title");
+		assert.doesNotMatch(html, / title="/);
+		assert.doesNotMatch(html, /never changes these files/, "says no more than the code does: the gate does not read settings paths (#145)");
 		for (const t of ["Tier 0", "Tier 1", "Tier 2"]) assert.match(html, new RegExp(`<li><b>${t}</b>[^<]*[^]*?for example`));
 		assert.match(html, /Only Tier 2 is set here, because it is the only tier crew acts on/);
 		assert.match(html, /<dt><span class="chip">Always<\/span><\/dt><dd>[^<]+<\/dd>/);
@@ -784,7 +807,7 @@ describe("panel Risk map section", () => {
 		const html = section(settings, map, "/r", ["/r"]);
 		assert.match(html, /<input id="rm-path-0" class="field grow mono" data-rm-path value="f\/\*\*" aria-label="Path 1" aria-describedby="rm-path-0-problem"/);
 		assert.match(html, /value="h\/&lt;b&gt;\*\*"/, "a path cannot break the markup");
-		assert.match(html, /<button class="btn small" type="button" data-rm-remove="1" aria-label="Remove path 2">Remove<\/button>/);
+		assert.match(html, /<button class="btn small" type="button" data-rm-remove="1" aria-label="Remove h\/&lt;b&gt;\*\*">Remove<\/button>/, "named by its path, escaped");
 		assert.match(html, /<p class="bad-text" id="rm-path-1-problem" aria-live="polite"><\/p>/);
 		assert.doesNotMatch(html, /<textarea/);
 		assert.match(html, /<label for="rm-add">Add a path<\/label>/);
@@ -794,15 +817,16 @@ describe("panel Risk map section", () => {
 		assert.equal(pathRow("a", 1000).match(/id="rm-path-1000"/)?.length, 1);
 	});
 
-	test("one All folders / This folder choice, and a line that says no list wins (ADR 0013)", () => {
+	test("one All folders / This folder choice with ids for the focus, and a line that says the lists add up (ADR 0013)", () => {
 		const all = section({}, map, "", ["/r"]);
 		assert.match(all, /<fieldset class="choice"><legend>Applies to<\/legend>/);
-		assert.match(all, /name="rm-scope-kind" value="all" checked> All folders/);
+		assert.match(all, /id="rm-scope-all" name="rm-scope-kind" value="all" checked> All folders/);
+		assert.match(all, /id="rm-scope-folder" name="rm-scope-kind" value="folder" > This folder/);
 		assert.match(all, /<div class="row scope-row" hidden><select id="rm-scope" class="field grow" aria-label="Folder">/);
 		const one = section({}, map, "/r", ["/r"]);
-		assert.match(one, /name="rm-scope-kind" value="folder" checked> This folder/);
+		assert.match(one, /id="rm-scope-folder" name="rm-scope-kind" value="folder" checked> This folder/);
 		assert.match(one, /<div class="row scope-row" ><select id="rm-scope"/);
-		assert.match(all, /No list wins over another\. A folder uses its repo's risk-map\.yml, the paths for all folders and its own paths together/);
+		assert.match(all, /The lists add up: a folder uses its repo's risk-map\.yml, the paths for all folders and its own paths together\. In a folder with no risk-map\.yml, the paths you set replace the built-in list\./);
 		assert.match(one, /<h3>Your paths for this folder<\/h3>/);
 		assert.match(all, /<h3>Your paths for all folders<\/h3>/);
 	});
@@ -814,10 +838,10 @@ describe("panel Risk map section", () => {
 
 	test("each path is checked on input by the server's rule, and a refused row stops the save (#149)", () => {
 		const edit = ui("riskmap-edit.js");
-		assert.match(edit, /api\(`\/api\/globs\?\$\{new URLSearchParams\(paths\.map\(\(p\) => \["glob", p\]\)\)\}`\)/);
+		assert.match(edit, /api\("\/api\/globs", \{ globs: paths \}\)/, "a POST body: 100 long rows do not fit in a URL");
 		assert.match(edit, /document\.addEventListener\("input"[^]*?\[data-rm-path\][^]*?checkRow/);
 		assert.doesNotMatch(edit, /must not start with|\.\. segment|control character/, "the rule lives in src/settings.ts only");
-		assert.match(edit, /problem: problems\.some\(Boolean\) \? "Fix the paths marked in red, then save\."/);
+		assert.match(edit, /if \(input\.value !== sent\) return;/, "Add clears the box only for the text it checked");
 		assert.match(edit, /textContent = problem \?\? ""/, "a problem is text, never markup");
 		assert.match(edit, /ev\.target\.id === "rm-add" && ev\.key === "Enter"/, "Enter adds, as the button does");
 	});

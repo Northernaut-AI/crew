@@ -62,7 +62,7 @@ function paintPicks() {
 }
 
 /** GitHub's updatedAt of each issue as this page shows it: crew refuses one that changed after you read it here (#96). */
-const seenFor = (numbers) => Object.fromEntries(numbers.flatMap((n) => {
+export const seenFor = (numbers) => Object.fromEntries(numbers.flatMap((n) => {
 	const i = state.boardData?.issues.find((x) => x.number === n);
 	return i?.updatedAt ? [[n, i.updatedAt]] : [];
 }));

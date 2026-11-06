@@ -40,7 +40,7 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 
 ### When a plan touches Tier 2
 
-Tier 2 paths are the risky files of a repo: the `tier2:` list of its [risk-map.yml](#risk-mapyml), crew's built-in list when it has none, and the [paths in the settings](#tier-2-paths-in-the-settings). A crew step can never change them: the permission gate asks a person about each Tier 2 change, and a step has no one to ask. The `tier2` setting decides what a job does when its **plan** names one. The panel's Settings tab shows the same three choices.
+Tier 2 paths are the risky files of a repo: the `tier2:` list of its [risk-map.yml](#risk-mapyml), crew's built-in list when it has none, and the [paths in the settings](#tier-2-paths-in-the-settings). Crew stops for a person before a plan or a push that touches one. A crew step cannot change the paths the permission gate reads (the repo's `risk-map.yml`, or the gate's built-in list): the gate asks a person about each such change, and a step has no one to ask. The gate does not read the paths in the settings (#145). The `tier2` setting decides what a job does when its **plan** names one. The panel's Settings tab shows the same three choices.
 
 | Panel label | Value | What the job does | What happens on the Board |
 | --- | --- | --- | --- |

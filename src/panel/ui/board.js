@@ -2,7 +2,7 @@ import { parkedLine } from "/asks.js";
 import { boardColumns, ciChip, esc, folderName, httpsUrl, issuesCutNote, jobIssue, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { $, api, chip, closeSheet, sheet, state, stuckChip } from "/core.js";
-import { listStrip } from "/list.js";
+import { listStrip, seenFor } from "/list.js";
 
 const safeLink = (u, text) => (httpsUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
 
@@ -114,7 +114,7 @@ function startIssueSheet(i) {
 		<div class="group" role="group" aria-labelledby="si-skip-title">
 			<div class="setting"><div class="grow"><label for="si-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="si-skip-plan-off">Crew stops for you after the plan, before any work.</p>
-				<p class="when-on warn" id="si-skip-plan-on">Work starts as soon as the plan is written. No person reads it first, and whoever wrote or edits this issue writes part of the task.</p></div>
+				<p class="when-on warn" id="si-skip-plan-on">Work starts as soon as the plan is written. No person reads it first: the issue's text, shown below, is the whole task.</p></div>
 				<input type="checkbox" role="switch" id="si-skip-plan" class="switch" aria-describedby="si-skip-plan-off si-skip-plan-on si-skip-note"></div>
 			<div class="setting"><div class="grow"><label for="si-skip-push">Skip push approval</label>
 				<p class="when-off" id="si-skip-push-off">Crew stops for you after the review, before the push.</p>
@@ -122,12 +122,19 @@ function startIssueSheet(i) {
 				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note"></div>
 		</div>
 		<p class="muted" id="si-skip-note">Off by default. The switches in Settings never reach a Board job, and Auto-pick, Fix checks and Fix review always ask.</p>
-		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
+		<section class="si-text" aria-labelledby="si-text-title"><h3 id="si-text-title">The text crew works from</h3>
+			<p class="muted">With a switch on, this text is the whole task, as you see it now. Crew refuses to start if the issue changed on GitHub since this page loaded it.</p>
+			${i.body ? `<div class="doc md">${agentMarkdown(i.body)}</div>` : `<p class="muted">No text.</p>`}</section>
+		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
 }
 
-/** The Start job request, with the sheet's switches read before the sheet closes: they apply to this one job (#123). */
+/**
+ * The Start job request, with the sheet's switches read before the sheet closes: they apply to this one job (#123). With a skip
+ * it sends when the page loaded the issue (`seen`), so crew works from the text shown here, or refuses.
+ */
 function takeStartIssue(n) {
-	const req = { action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: n, ...($("#si-skip-plan")?.checked && { skipPlanApproval: true }), ...($("#si-skip-push")?.checked && { skipPushApproval: true }) };
+	const skips = { ...($("#si-skip-plan")?.checked && { skipPlanApproval: true }), ...($("#si-skip-push")?.checked && { skipPushApproval: true }) };
+	const req = { action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: n, ...skips, ...(Object.keys(skips).length && { seen: seenFor([n]) }) };
 	closeSheet();
 	return req;
 }

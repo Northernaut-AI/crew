@@ -30,7 +30,8 @@ export const BUILTIN_REASONS = {
 /** The globs set at a scope: "" is global, anything else a folder. */
 export const ownGlobs = (settings, scope) => (scope ? settings.repos?.[scope]?.tier2Paths : settings.tier2Paths) ?? [];
 
-const reason = (glob) => (BUILTIN_REASONS[glob] ? ` <span class="muted">${esc(BUILTIN_REASONS[glob])}</span>` : "");
+// Own keys only: a path named `constructor` or `__proto__` is not a built-in one.
+const reason = (glob) => (Object.hasOwn(BUILTIN_REASONS, glob) ? ` <span class="muted">${esc(BUILTIN_REASONS[glob])}</span>` : "");
 
 /** The effective list: each glob with a badge for its source, and why it needs a person when crew knows. */
 export function effectiveList(riskMap) {
@@ -39,12 +40,12 @@ export function effectiveList(riskMap) {
 
 /** One path you set: an input checked as you type, its problem under it, and a Remove button. `n` keeps ids unique on the page. */
 export const pathRow = (glob, n) => `<li class="rm-row"><div class="row"><input id="rm-path-${n}" class="field grow mono" data-rm-path value="${esc(glob)}" aria-label="Path ${n + 1}" aria-describedby="rm-path-${n}-problem" autocapitalize="off" autocorrect="off" spellcheck="false">
-	<button class="btn small" type="button" data-rm-remove="${n}" aria-label="Remove path ${n + 1}">Remove</button></div><p class="bad-text" id="rm-path-${n}-problem" aria-live="polite"></p></li>`;
+	<button class="btn small" type="button" data-rm-remove="${n}" aria-label="Remove ${esc(glob)}">Remove</button></div><p class="bad-text" id="rm-path-${n}-problem" aria-live="polite"></p></li>`;
 
 const TIERS = `<div class="note" id="rm-tiers"><b>The three tiers</b>
 	<ul><li><b>Tier 0</b>, low risk: for example docs (<code>**/*.md</code>). Any reviewer may approve a pull request.</li>
 	<li><b>Tier 1</b>: one person approves the pull request, for example tests (<code>tests/**</code>).</li>
-	<li><b>Tier 2</b>, needs a person: crew never changes these files itself, for example <code>.env</code> files with secrets.</li></ul>
+	<li><b>Tier 2</b>, needs a person: crew stops for you before a plan or a push that touches one, for example <code>.env</code> files with secrets.</li></ul>
 	<p>Only Tier 2 is set here, because it is the only tier crew acts on. Tier 0 and Tier 1 are notes in a repo's risk-map.yml for the people who review its pull requests.</p></div>`;
 
 const LEGEND = `<dl class="options legend" id="rm-legend"><dt><span class="chip">Always</span></dt><dd>Needs a person in every folder, whatever else is set: crew's and the gate's own rules.</dd>
@@ -60,14 +61,14 @@ export function riskMapSection(settings, riskMap, scope, folders) {
 	const own = ownGlobs(settings, scope);
 	const builtin = [...riskMap.always, ...riskMap.defaults.filter((g) => !riskMap.always.includes(g))];
 	const builtinUsed = riskMap.sources.some((s) => s.source === "defaults");
-	return `<h2 id="s-risk-title">Files that need a person <span class="chip muted" title="Tier 2 in risk-map.yml">Tier 2</span></h2>
-		<p>Crew never changes these files by itself. When a job's plan or change touches one, crew stops and asks you first.</p>
+	return `<h2 id="s-risk-title">Files that need a person <span class="chip muted">Tier 2</span></h2>
+		<p>Crew stops for you before a plan or a push that touches one of these files. A repo's risk-map.yml calls them Tier 2.</p>
 		${TIERS}
 		<fieldset class="choice"><legend>Applies to</legend>
-			<label class="radio"><input type="radio" name="rm-scope-kind" value="all" ${scope ? "" : "checked"}> All folders</label>
-			<label class="radio"><input type="radio" name="rm-scope-kind" value="folder" ${scope ? "checked" : ""}> This folder</label></fieldset>
+			<label class="radio"><input type="radio" id="rm-scope-all" name="rm-scope-kind" value="all" ${scope ? "" : "checked"}> All folders</label>
+			<label class="radio"><input type="radio" id="rm-scope-folder" name="rm-scope-kind" value="folder" ${scope ? "checked" : ""}> This folder</label></fieldset>
 		<div class="row scope-row" ${scope ? "" : "hidden"}><select id="rm-scope" class="field grow" aria-label="Folder">${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="risk">Choose folder</button></div>
-		<p class="muted" id="rm-merge">No list wins over another. A folder uses its repo's risk-map.yml, the paths for all folders and its own paths together: a path in any of them needs a person.</p>
+		<p class="muted" id="rm-merge">The lists add up: a folder uses its repo's risk-map.yml, the paths for all folders and its own paths together. In a folder with no risk-map.yml, the paths you set replace the built-in list.</p>
 		<h3>Paths that apply${scope ? " to this folder" : ""}</h3>
 		${effectiveList(riskMap)}
 		<p class="muted" id="rm-note">${scope ? "A risk-map.yml in the folder adds its own paths." : "A folder with a risk-map.yml adds its own paths."}</p>
@@ -87,3 +88,16 @@ export function riskMapSection(settings, riskMap, scope, folders) {
 		<p id="rm-error" class="bad-text" role="alert"></p>
 		<button class="btn primary" data-save-riskmap>Save paths</button>`;
 }
+
+/** What Save paths sends: the rows as typed, blank ones left out, or why it must wait. `problems`: the server's answer per row, none when the check could not run. */
+export function pathsToSave(values, problems, addText) {
+	if (addText.trim()) return { paths: [], problem: "Tap Add path to add what you typed, or clear that box, then save." };
+	const kept = values.filter((v) => v.trim());
+	return { paths: kept.map((v) => v.trim()), problem: problems.some(Boolean) ? "Fix the paths marked in red, then save." : "" };
+}
+
+/** Why Add path refuses `path`: the server's problem, or a path that is in the list already. Null to add it. */
+export const addProblem = (path, problem, values) => problem ?? (values.some((v) => v.trim() === path.trim()) ? `${path.trim()} is in the list already` : null);
+
+/** The scope after a tap on All folders or This folder: this folder is the first one known, else the picker opens. */
+export const scopeChoice = (kind, firstFolder) => (kind === "all" ? { scope: "" } : firstFolder ? { scope: firstFolder } : { pick: true });

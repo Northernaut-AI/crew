@@ -12,7 +12,8 @@
  * runs, so a restart picks it up without a second driver. A run's jobs carry `listRun`, so a restart follows them instead of
  * starting new ones, and `withClaim` refuses a second job anyway. The board pass lock is taken only around each start.
  */
-import { type BoardIssue, type BoardJobOptions, type GhBoard, giveBack, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
+import { type BoardJobOptions, changedSince, type GhBoard, giveBack, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
+import type { Seen } from "./board.ts";
 import { tier2Sources } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
@@ -194,13 +195,6 @@ async function dropSkips(d: ListDeps, job: Job | undefined, cancelled = false): 
  * When the person last looked at each issue: GitHub's `updatedAt` as the panel showed it. A list run refuses an issue that GitHub
  * changed after that, so the text crew keeps is the text the person read. The CLI may leave it out: then the person read it now.
  */
-export type Seen = Record<number, string>;
-
-/** Why `issue` is newer than what the person saw, or undefined. */
-function changedSince(issue: BoardIssue, seen: string | undefined): string | undefined {
-	if (seen === undefined || !issue.updatedAt || Date.parse(issue.updatedAt) <= Date.parse(seen)) return undefined;
-	return `#${issue.number} changed on GitHub after you looked at it (updated ${issue.updatedAt}, you saw ${seen}): read it again`;
-}
 
 /** A person resumed after an edit: the issue's text now is what the run works from, if it is what they saw. A closed issue is skipped by the next step. */
 async function takeText(d: ListDeps, run: ListRun, entry: ListEntry, seen: string | undefined): Promise<void> {

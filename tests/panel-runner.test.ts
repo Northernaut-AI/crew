@@ -243,6 +243,9 @@ describe("panel board actions", () => {
 			assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 3, [k]: true } as never), new RegExp(k), "Fix checks and Fix review always ask");
 		}
 		assert.throws(() => board({ issueNumber: 7, autoApprove: true }), /autoApprove is only allowed for run/);
+		assert.deepEqual(board({ issueNumber: 7, skipPlanApproval: true, seen: { 7: "2026-11-06T10:00:00Z" } }), ["board", "--repo", "/r", "--issue", "7", "--skip-plan-approval", "--seen", "7=2026-11-06T10:00:00Z"], "the text the person read");
+		assert.throws(() => board({ max: 2, seen: { 7: "2026-11-06T10:00:00Z" } }), /seen is only allowed for list, and for board with issueNumber/);
+		assert.throws(() => board({ issueNumber: 7, skipPlanApproval: true, seen: { 7: "--x" } }), /seen must map/);
 	});
 });
 

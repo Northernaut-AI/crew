@@ -47,7 +47,6 @@ Errors have the body `{ "error": "<message>" }`.
 | `GET /api/board` | `repo` (absolute path), `fresh=1` skips the 30 second cache | `{ lock, worktrees, lists, jobs, github }`. `lists`: this folder's list runs, newest first, each with `driver`, the pid of the process that drives it now. `jobs`: this folder's jobs. `github`: `{ slug, url, issues, prs, methods }`, or `{ error }` when it cannot be read (still status 200). Each PR has `ci`, `sha` and `blockers`, the reasons it cannot merge. |
 | `GET /api/system` | | `{ checks, sessions, skills, branches }` |
 | `GET /api/settings` | `repo` (optional, absolute path without `..`; 400 otherwise) | `{ settings, defaults, riskMap, modelChoices, modelsError }`. `modelChoices` comes from `pi --list-models`. `modelsError` is there when Pi lists none. `riskMap`: `{ defaults, always, sources, lowers }` for all folders, or for `repo`. `defaults` and `always` are the built-in lists. `sources` is the list that crew's checks use, as `{ glob, source }` where `source` is `always`, `risk-map.yml`, `folder`, `global` or `defaults`. For a `repo`, it reads only that folder's `risk-map.yml` `tier2:` globs. `lowers` is true when a list in the settings replaces the built-in list. |
-| `GET /api/globs` | `glob`, once for each path (at most 100; 400 above) | `{ problems }`: for each `glob`, in order, why it cannot be saved as a Tier 2 path, or `null`. The same rule as a save (`globProblem` in `src/settings.ts`). The Settings tab asks it as you type a path (#149). It changes nothing. |
 | `GET /api/folders` | `path` (optional; default the browse root) | `{ path, root, kind, parent, entries, more }`. `kind` says if `path` itself is a repo. Folder names only, inside the browse root (the user's home). 400 for a path outside it. |
 | `GET /api/runs` | | Panel runs, newest first |
 | `GET /api/runs/<run>` | | `{ run, log }`. The log has secrets hidden, and only its last 200,000 characters. |
@@ -121,8 +120,12 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `resume` | `jobId`, `costCap` (optional) | `crew resume <job> [--cost-cap <usd>]` |
 | `log` | `jobId`, `role` (optional) | `crew log <job> [<role>]` |
 | `improve` | `jobId` | `crew improve <job>` |
-| `board` | `repo`, `max` (optional), `dryRun` (optional). Or `repo` and `issueNumber`, one issue, with `skipPlanApproval` and `skipPushApproval` (optional, `true` or `false`) for that one job (#123). The two skips are refused without `issueNumber`. | `crew board --repo <repo> --max <n> [--dry-run]`, or `crew board --repo <repo> --issue <n> [--skip-plan-approval] [--skip-push-approval]` |
+| `board` | `repo`, `max` (optional), `dryRun` (optional). Or `repo` and `issueNumber`, one issue, with `skipPlanApproval` and `skipPushApproval` (optional, `true` or `false`) for that one job, and with a skip `seen` (the issue's `updatedAt` as the page showed it) (#123). The two skips and `seen` are refused without `issueNumber`. | `crew board --repo <repo> --max <n> [--dry-run]`, or `crew board --repo <repo> --issue <n> [--skip-plan-approval] [--skip-push-approval] [--seen <n>=<time>]` |
 | `list` | `repo` and `issues` (1 to 20 issue numbers, in order, none twice): a new list run. Or `listRun` (a run id) and `listDo` (optional: `resume`, `skip`, `cancel` or `dismiss`). Both take `seen` (optional): issue number to GitHub's `updatedAt` as the page showed it (UTC). | `crew board --repo <repo> --issues <n,...> [--seen <n>=<time>,...]`, or `crew board --list <run> [--skip \| --cancel \| --dismiss] [--seen ...]`. Not with `crew-plain`. See [List runs](board.md#list-runs). |
+
+### POST /api/globs
+
+Body: `{ "globs": ["src/**", "/abs"] }`, at most 100 strings (400 otherwise). Answer: `{ problems }`: for each glob, in order, why it cannot be saved as a Tier 2 path, or `null`. The same rule as a save (`globProblem` in `src/settings.ts`). The Settings tab asks it as you type a path (#149). It changes nothing. It needs the token and the same origin, as every POST.
 
 ### Field rules
 

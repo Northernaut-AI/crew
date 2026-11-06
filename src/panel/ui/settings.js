@@ -27,7 +27,8 @@ export async function settingsScreen() {
 	const { settings, defaults, modelChoices, modelsError, riskMap } = await api(`/api/settings${riskScope ? `?repo=${encodeURIComponent(riskScope)}` : ""}`);
 	const scope = state.settingsScope ?? "";
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
-	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : [])])];
+	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
+	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : []), ...(state.riskLastFolder ? [state.riskLastFolder] : [])])];
 	const values = scopeValues(settings, scope);
 	const skips = skipsOf(settings);
 	return `<div class="settings">
@@ -55,7 +56,7 @@ export async function settingsScreen() {
 		<h3>Tier 2</h3>
 		<div class="group">
 			<div class="setting col"><div class="grow"><label for="s-tier2">When a plan touches Tier 2</label>
-				<p class="muted" id="s-tier2-help">Tier 2 files are the risky ones listed under Files that need a person, below: secrets, dependencies, auth, payments. A crew step can never change them, so a plan that names one needs a decision. <a href="/docs#configuration/when-a-plan-touches-tier-2" target="_blank" rel="noopener">More about Tier 2</a></p></div>
+				<p class="muted" id="s-tier2-help">Tier 2 files are the risky ones listed under Files that need a person, below: secrets, dependencies, auth, payments. Crew stops for you before a plan or a push that touches one. This setting says what a job does when its plan names one. <a href="/docs#configuration/when-a-plan-touches-tier-2" target="_blank" rel="noopener">More about Tier 2</a></p></div>
 				<select id="s-tier2" class="field" aria-describedby="s-tier2-help s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
 			<dl class="options" id="s-tier2-options">${TIER2_OPTIONS.map(([, t, job, board]) => `<dt>${t}</dt><dd>${job} <span class="muted">On the Board: ${board}</span></dd>`).join("")}</dl>
 		</div>

@@ -230,6 +230,24 @@ describe("start one issue", () => {
 		assert.deepEqual([s.starts[1].opts.skipPlanApproval, s.starts[1].opts.skipPushApproval, s.starts[1].opts.handPickedSkips], [true, true, true]);
 	});
 
+	test("a skipped start works from the text the person read: copied, no link, refused when edited after seen (#123)", async () => {
+		const read = issue(1, { body: "Do the thing.", updatedAt: "2026-11-06T10:00:00Z" });
+		const s = setup([read, issue(2, { body: "Other.", updatedAt: "2026-11-06T12:00:00Z" }), issue(3, { body: "Asked.", updatedAt: "2026-11-06T12:00:00Z" })]);
+		const ok = startIssue(s.crew, s.store, s.github, "/repo", 1, { skipPlanApproval: true, seen: "2026-11-06T10:00:00Z" });
+		await settle();
+		s.gates[0]();
+		await ok;
+		assert.match(s.starts[0].task, /^#1 issue 1\n[^]*This text is the whole task[^]*Do the thing\./);
+		assert.doesNotMatch(s.starts[0].task, /github\.com|issues\/1/, "no link to the live issue and its comments");
+		await assert.rejects(startIssue(s.crew, s.store, s.github, "/repo", 2, { skipPushApproval: true, seen: "2026-11-06T10:00:00Z" }), /#2 changed on GitHub after you looked at it/);
+		assert.equal(s.starts.length, 1, "nothing starts for an issue edited after the person read it");
+		const asks = startIssue(s.crew, s.store, s.github, "/repo", 3, { seen: "2026-11-06T10:00:00Z" });
+		await settle();
+		s.gates[1]();
+		await asks;
+		assert.match(s.starts[1].task, /GitHub issue https:\/\/github\.com\/o\/r\/issues\/3:/, "without a skip, nothing changes: the task links the issue");
+	});
+
 	test("Auto-pick refuses a skip, and starts nothing: it picks issues no person chose (#90, #123)", async () => {
 		const s = setup([issue(1, { labels: ["bug"] })]);
 		for (const o of [{ skipPlanApproval: true }, { skipPushApproval: true }]) {

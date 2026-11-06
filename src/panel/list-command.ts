@@ -1,4 +1,4 @@
-/** The panel's `list` action (#96): the argv for `crew board --issues` or `crew board --list`, and what must not run twice. */
+/** The panel's `list` action (#96): the argv for `crew board --issues` or `crew board --list`, and what must not run twice. Also Start job's `crew board --issue` (#123), which shares `seen`. */
 import { resolve } from "node:path";
 import { LIST_ID, listRuns } from "../list-state.ts";
 import type { RunRecord } from "./data.ts";
@@ -19,6 +19,18 @@ export function listCommand(r: ActionRequest, repoPath: (v: unknown) => string):
 	if (!Array.isArray(issues) || !issues.length || issues.length > 20 || !issues.every((n) => typeof n === "number" && Number.isInteger(n) && n > 0)) throw new Error("issues must be 1 to 20 issue numbers");
 	if (new Set(issues).size !== issues.length) throw new Error("an issue is in the list twice");
 	return ["board", "--repo", repoPath(r.repo), "--issues", issues.join(","), ...seenArgs(r.seen)];
+}
+
+/**
+ * Start job (`board` with `issueNumber`): the skips the person turned on for this one job, and with them `seen`, when they read
+ * the issue (#123). The CLI refuses a skip with no gate, `seen` with no skip, and an issue GitHub changed after `seen`.
+ */
+export function boardIssueCommand(r: ActionRequest, repo: string): string[] {
+	const on = (k: "skipPlanApproval" | "skipPushApproval") => {
+		if (r[k] !== undefined && typeof r[k] !== "boolean") throw new Error(`${k} must be true or false`);
+		return r[k] === true;
+	};
+	return ["board", "--repo", repo, "--issue", String(r.issueNumber), ...(on("skipPlanApproval") ? ["--skip-plan-approval"] : []), ...(on("skipPushApproval") ? ["--skip-push-approval"] : []), ...seenArgs(r.seen)];
 }
 
 /** `seen` (#96): issue number to GitHub's updatedAt as the page showed it; the CLI refuses an issue changed since. */
