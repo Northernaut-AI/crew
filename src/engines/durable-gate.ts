@@ -69,13 +69,25 @@ const GRANTABLE = /^(Unchecked command(?: \(Jev unavailable\))?|Jev: possibly de
 export const MAX_ASKS = 10;
 export const MAX_ASK_CHARS = 2000;
 
+/** A character a person cannot see on screen: every control but newline and tab, format characters (bidi, zero width), line and paragraph separators, and any space but a plain one. */
+const HIDDEN = /[^\P{Cc}\n\t]|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u;
+
 /**
  * The refusal as a request a person may grant once (#101, ADR 0013), or undefined. Only the gate's Jev asks are grantable: an allowed
- * command unlocks nothing else (outbound, crew state, dangerous and Tier 2 come first in the gate). The full command, on one line;
- * a longer one than MAX_ASK_CHARS is not grantable, since a cut command is not what the step ran.
+ * command unlocks nothing else (outbound, crew state, dangerous and Tier 2 come first in the gate). The command is kept as the gate
+ * compares it (trimmed only), so a multi-line command matches its grant. Not grantable:
+ * - one longer than MAX_ASK_CHARS (`tooLong`: the caller measured the whole command before it kept a part), since a cut command is not what the step ran;
+ * - one with a character the person cannot see (HIDDEN);
+ * - one word alone, or one that ends with an option: the gate also allows the entry followed by plain words, and those would be
+ *   the program's arguments, or the option's value (`-c`, `-e`, `--eval` take code).
  */
-export function grantableAsk(command: string, reason: string): { command: string; reason: string } | undefined {
+export function grantableAsk(command: string, reason: string, tooLong = false): { command: string; reason: string } | undefined {
 	const title = GRANTABLE.exec(reason)?.[1];
-	const line = command.replace(/[\x00-\x1f\x7f]+/g, " ").trim();
-	return title && line && line.length <= MAX_ASK_CHARS ? { command: line, reason: title } : undefined;
+	const raw = command.trim();
+	const words = raw.split(/\s+/);
+	if (!title || !raw || tooLong || raw.length > MAX_ASK_CHARS || HIDDEN.test(raw) || words.length < 2 || words.at(-1)!.startsWith("-")) return undefined;
+	return { command: raw, reason: title };
 }
+
+/** A command as a person reads it: newline and tab shown as `\n` and `\t`, so every character is on screen. */
+export const shownCommand = (command: string): string => command.replace(/\n/g, "\\n").replace(/\t/g, "\\t");

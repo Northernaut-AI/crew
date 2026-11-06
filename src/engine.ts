@@ -270,8 +270,8 @@ export class PiJsonCollector {
 	private last: PiEvent["message"] | undefined;
 	private tooLarge = false;
 	private toolCalls = 0;
-	/** Shell commands started and not yet ended, by tool call id: one line, one character past what a grant may hold. */
-	private commands = new Map<string, string>();
+	/** Shell commands started and not yet ended, by tool call id: at most one character past what a grant may hold, and whether the whole was longer. */
+	private commands = new Map<string, { command: string; tooLong: boolean }>();
 	private blocked = new Set<string>();
 	private asks = new Map<string, { command: string; reason: string }>();
 	/** Every tool call started and not yet ended, so a Tier 2 refusal of a file change is seen too. */
@@ -329,18 +329,19 @@ export class PiJsonCollector {
 			this.open.add(id);
 			const command = ev.args?.command;
 			if ((ev.toolName === "bash" || ev.toolName === "powershell") && typeof command === "string") {
-				this.commands.set(id, command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, MAX_ASK_CHARS + 1));
+				this.commands.set(id, { command: command.slice(0, MAX_ASK_CHARS + 1), tooLong: command.trim().length > MAX_ASK_CHARS }); // measured before the cut (#101)
 			}
 			return;
 		}
 		if (!this.open.delete(id)) return;
-		const command = this.commands.get(id);
+		const open = this.commands.get(id);
 		this.commands.delete(id);
+		const command = open?.command;
 		if (ev.isError && ev.durationMs === undefined) for (const p of tier2Refused(textOf(ev.result?.content))) if (this.tier2.size < MAX_BLOCKED) this.tier2.add(p);
 		const reason = textOf(ev.result?.content);
 		if (command === undefined || !ev.isError || ev.durationMs !== undefined || !GATE_BLOCK.test(reason)) return;
-		if (this.blocked.size < MAX_BLOCKED) this.blocked.add(command.slice(0, 120));
-		const ask = grantableAsk(command, reason);
+		if (this.blocked.size < MAX_BLOCKED) this.blocked.add(command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120));
+		const ask = grantableAsk(command, reason, open!.tooLong);
 		if (ask && this.asks.size < MAX_ASKS) this.asks.set(ask.command, ask);
 	}
 

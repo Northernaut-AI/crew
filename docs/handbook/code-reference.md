@@ -241,7 +241,8 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `GateRules`, `GateInput` | Types: the rules of the permission gate, and one tool call. |
 | `gateDecision` | Runs the rules on one tool call. Returns the reason if the gate blocks it. Crew's own state (`touchesCrewState`) comes first, for every tool, as in the Pi gate. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
-| `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused command a person may grant once (#101): only the gate's Jev asks (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The full command on one line, at most 2000 characters, at most 10 for each step. |
+| `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused command a person may grant once (#101): only the gate's Jev asks (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. Never one with a hidden character, one word alone, or one that ends with an option. |
+| `shownCommand` | A command as a person reads it: newline and tab as `\n` and `\t`. |
 
 ## src/sandbox.ts
 
