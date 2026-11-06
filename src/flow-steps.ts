@@ -178,7 +178,7 @@ export function prBody(job: Job): string {
 			? ["Plan and push approved automatically: no person looked at this before the PR."]
 			: skipsPlan(job) ? ["Plan approved automatically: no person read it before the work began."]
 			: skipsPush(job) ? ["Push approved automatically: a person read the plan, but no one looked at the review before the PR."] : []),
-		...(job.listRun ? [`List run \`${job.listRun}\`: crew merges this PR itself when the review approves, every check passes and no stop applies (ADR 0012).`] : []),
+		...(job.listRun ? [`List run \`${job.listRun}\`: crew merges this PR itself when the review approves, its head is the commit crew pushed, a check succeeded and none failed or runs, and no stop applies (ADR 0012).`] : []),
 		...(job.note ? [`Note: ${job.note}`] : []),
 		"",
 		"<details><summary>Plan</summary>",

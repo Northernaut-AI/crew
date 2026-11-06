@@ -46,8 +46,8 @@ function pickRows() {
 function listSheet() {
 	state.listPick = [];
 	sheet(`<h2 id="sheet-title">Run a list</h2>
-		<p>Tick the issues in the order crew should solve them. Crew works on one at a time. For each one, crew approves the plan, pushes, and merges the PR when the review approves, every check passes and no stop applies. The next issue starts when the PR is merged or closed.</p>
-		<p class="warn">Crew merges code into the base branch that no person has read. It stops for a person on a <code>.env</code> file, a deleted file or many removed lines, a Tier 2 path, CI, dependencies or git config, and on every job stop.</p>
+		<p>Tick the issues in the order crew should solve them. Crew works on one at a time. For each one, crew approves the plan, pushes, and merges the PR when the review approves, the head is the commit crew pushed, a check succeeded and none failed or runs, and no stop applies. Crew keeps each issue's text as it is when you start the list; an edit before its job starts pauses the run. The next issue starts when the PR is merged or closed. One list run at a time in a folder.</p>
+		<p class="warn">Crew merges code into the base branch that no person has read. It stops for a person on a <code>.env</code> file, a deleted file, a changed binary file or many removed lines, a Tier 2 path, CI, dependencies or git config, and on every job stop.</p>
 		<div id="list-picks">${pickRows()}</div>
 		<p id="list-order" class="meta">Order: none</p>
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-list-start disabled>Start the list</button></div>`, true);
