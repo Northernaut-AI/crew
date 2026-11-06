@@ -140,7 +140,7 @@ Helpers of the dispatcher.
 | `testOnce` | Runs the test command once for a commit (tidy), and notes test setup files the diff changed. |
 | `openFixPr` | A fix job's PR while it is open, by its saved number. |
 | `ciChecks` | The CI checks after an approving review. |
-| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96). |
+| `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`). |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `raiseCostCap` | Checks a human's higher cap and applies it to an over-budget job. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
@@ -407,12 +407,13 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `LIST_POLL_MS` | How often a run looks at its PR while it waits: 2 minutes. |
 | `MAX_LIST_FIXES` | Fix checks and review fix jobs a run starts on one PR, together: 2. Then it pauses. |
 | `LIST_MAX_WAIT_MS` | How long a run waits on one PR, or for its issue to start: 24 hours. Then it pauses. |
-| `createList` | Checks and saves a new run. Refuses with every reason at once: no permission gate, a list that is empty, longer than 20 or repeats an issue, another running list in the folder, an issue that is closed, already has a job, or is blocked by an issue not earlier in the list. |
+| `createList` | Checks and saves a new run. Refuses with every reason at once: no permission gate, a list that is empty, longer than 20 or repeats an issue, another running or paused list in the folder, an issue that is closed, already has a job, or is blocked by an issue not earlier in the list. |
 | `currentJob` | The run's newest job for an issue: its issue job, or a fix job on its PR. A cancelled job a person resumed past does not count. |
-| `driveList` | Drives a run until it ends or pauses, holding the run's lock. `skip` leaves the current issue. A paused run resumes with fresh caps. |
+| `driveList` | Drives a run until it ends or pauses, holding the run's lock. Refuses while another run in the folder is running or paused. `skip` leaves the current issue. A paused run resumes with fresh caps. |
 | `cancelList` | Rejects the current job, then ends the run; asks the driving process to stop when there is one. |
 | `tick`, `followJob`, `startNext`, `checkPr`, `startFix` | One step of the run: follow the current job (resume one a crashed process left; pause on a stop), start the next issue (skip a closed, taken or blocked one; pause on one edited since the pick), read the PR (merged, closed, failing checks, changes requested, waiting) and merge it, start a fix job. |
 | `seeChecks` | Keeps the check names seen on each head of the PR, so a check of an earlier head must pass on the new one. |
+| `otherRun`, `dropSkips` | Another running or paused run in the folder (one at a time), and removing the run's skips from a job left behind by Skip or Cancel. |
 | `takeText` | A resume after an edit: the issue's text now becomes the run's copy. |
 | `finishCancel`, `nap`, `pause`, `skip`, `waited` | Helpers: end a cancelled run, sleep until the next poll (woken by a cancel), and the three ways a step ends. |
 
@@ -424,6 +425,7 @@ The saved state of list runs, apart from the driver.
 | --- | --- |
 | `ListRun`, `ListEntry` | The run (status, current index, notes), and one issue (its title and text when picked, outcome, PR, fix count, wait start, the last change request handled). |
 | `LIST_ID` | The run id pattern. |
+| `listRunActive` | Whether a run is running, read from `CREW_HOME`: a list job skips an approval only then. A file that cannot be read counts as not running. |
 | `listsDir`, `loadList`, `saveList`, `listRuns` | The run files. `listRuns` adds `driver`: the pid of the process that drives a run now. |
 
 ## src/list-pr.ts

@@ -3,6 +3,7 @@
  * drives a run, so the job flow can ask whether a run is running without loading the driver.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { lockHolder } from "./job-lock.ts";
 
@@ -81,3 +82,15 @@ export function listRuns(home: string, repo?: string): (ListRun & { driver?: num
 	}).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+
+/**
+ * Whether list run `id` is running now, read from `CREW_HOME` as the job store is. A job skips an approval for its run only then
+ * (`maySkip`): a paused, skipped or cancelled run's job asks a person. A file that cannot be read counts as not running.
+ */
+export function listRunActive(id: string): boolean {
+	try {
+		return loadList(process.env.CREW_HOME ?? join(homedir(), ".crew"), id).status === "running";
+	} catch {
+		return false; // no run, or a bad id: the job asks a person, the safe side
+	}
+}

@@ -64,8 +64,8 @@ export async function createList(d: ListDeps, repo: string, numbers: number[]): 
 	if (extensionArgs().length) throw new Error("a list run approves plans, pushes and merges with no person, so it needs the permission gate: not with crew-plain");
 	if (!numbers.length || numbers.length > MAX_ISSUES) throw new Error(`a list run takes 1 to ${MAX_ISSUES} issues`);
 	if (new Set(numbers).size !== numbers.length) throw new Error("an issue is in the list twice");
-	const busy = listRuns(d.home, repo).find((r) => r.status === "running");
-	if (busy) throw new Error(`list run ${busy.id} is running in this folder: cancel it or wait for it to end`);
+	const busy = otherRun(d, repo);
+	if (busy) throw new Error(`list run ${busy.id} is ${busy.status} in this folder: one list run at a time; cancel it or wait for it to end`);
 	const reasons: string[] = [];
 	const entries: ListEntry[] = [];
 	for (const [i, n] of numbers.entries()) {
@@ -102,8 +102,11 @@ export async function driveList(d: ListDeps, id: string, action: "resume" | "ski
 	return withJobLock(dir, id, async () => {
 		const run = loadList(d.home, id);
 		if (run.status === "done" || run.status === "cancelled") return run;
+		const busy = otherRun(d, run.repo, id);
+		if (busy) throw new Error(`list run ${busy.id} is ${busy.status} in this folder: one list run at a time; cancel it first`);
 		const entry = run.issues[run.index];
 		if (entry && action === "skip") {
+			await dropSkips(d, currentJob(d.store, run, entry));
 			Object.assign(entry, { outcome: "skipped", note: "skipped by a person" });
 			run.index++;
 		} else if (entry && run.status === "paused") {
@@ -152,11 +155,26 @@ async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
 	if (job && job.status !== "done" && job.status !== "cancelled") await d.crew.reject(job.id, `list run ${run.id} cancelled`);
 	if (run.status !== "done" && run.status !== "cancelled") Object.assign(run, { status: "cancelled", note: "cancelled by a person: the current job was stopped, the issues not started stay as they were" });
 	saveList(d.home, run);
+	await dropSkips(d, currentJob(d.store, run));
 	clearCancel(listsDir(d.home), run.id);
 	return run;
 }
 
 const now = (d: ListDeps) => (d.now ?? Date.now)();
+
+/** Another list run in the folder that is running or paused: one list run at a time per folder. */
+const otherRun = (d: ListDeps, repo: string, id?: string) => listRuns(d.home, repo).find((r) => r.id !== id && (r.status === "running" || r.status === "paused"));
+
+/** A job the run leaves behind (Skip, Cancel) loses the run's skips: a person approves whatever it does next. */
+async function dropSkips(d: ListDeps, job: Job | undefined): Promise<void> {
+	if (!job || job.status === "done" || (!job.skipPlanApproval && !job.skipPushApproval)) return;
+	await withJobLock(d.store.dir, job.id, async () => {
+		const saved = d.store.load(job.id);
+		delete saved.skipPlanApproval;
+		delete saved.skipPushApproval;
+		d.store.save(saved);
+	});
+}
 
 /** A person resumed after an edit: the issue's text now is what the run works from. A closed issue is skipped by the next step. */
 async function takeText(d: ListDeps, run: ListRun, entry: ListEntry): Promise<void> {

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { openFixPr, pinPushUrl } from "./flow-stops.ts";
 import { replyToReviews } from "./fix-review.ts";
 import { runWatched } from "./job-lock.ts";
+import { listRunActive } from "./list-state.ts";
 import { sandboxRoot } from "./sandbox.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
 import { type Actions, type CiState, type Engine, type Job, PrBaseMismatch, type Role, type Step, type StepRequest, type StepResult, type TestRunner } from "./types.ts";
@@ -160,9 +161,9 @@ export function ciProposal(job: Job, tier2: string[]): string {
 /**
  * A job saved before the two flags has `autoApprove`: it skipped both. A board job (`issue`) or a fix job (`pushTo`) never
  * skips, whatever it saved: other people write issues, and a fix pushes to someone else's branch (#90). This also covers
- * jobs saved while #88 and #89 let them skip. Only a list run's own job does (#96, ADR 0012): the run sets its skips, never the settings.
+ * jobs saved while #88 and #89 let them skip. Only a list run's own job does, while its run is running (#96, ADR 0012): the run sets its skips, never the settings.
  */
-const maySkip = (job: Job) => (job.issue === undefined && !job.pushTo) || job.listRun !== undefined;
+const maySkip = (job: Job) => (job.issue === undefined && !job.pushTo) || (job.listRun !== undefined && listRunActive(job.listRun));
 export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 

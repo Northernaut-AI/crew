@@ -164,7 +164,17 @@ describe("list run: the start (#96)", () => {
 		assert.equal(listRuns(h.home).length, 0, "a refused list saves nothing");
 		const run = await createList(h.deps, "/repo", [1, 2]);
 		assert.deepEqual([run.status, run.index, run.issues.map((e) => e.number)], ["running", 0, [1, 2]]);
-		await assert.rejects(createList(h.deps, "/repo", [1]), /is running in this folder/);
+		await assert.rejects(createList(h.deps, "/repo", [1]), /is running in this folder: one list run at a time/);
+	});
+
+	test("one list run per folder: a paused run blocks a new one, and a resume while another runs is refused", async () => {
+		const h = harness({ issues: [issue(1), issue(2)], onJob: (_j, o) => (o.issue === 1 ? { status: "needs_human" } : undefined) });
+		const first = await h.run([1]);
+		assert.equal(first.status, "paused");
+		await assert.rejects(createList(h.deps, "/repo", [2]), /is paused in this folder: one list run at a time/);
+		const now = new Date().toISOString();
+		saveList(h.home, { id: "l202611060000zzzz", repo: "/repo", status: "running", index: 0, issues: [], createdAt: now, updatedAt: now });
+		await assert.rejects(driveList(h.deps, first.id), /l202611060000zzzz is running in this folder/);
 	});
 
 	test("needs the permission gate: refused under crew-plain", async () => {
@@ -435,12 +445,14 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 		const h = harness({ issues: [issue(1), issue(2), issue(3)], onJob: () => ({ status: "awaiting_plan_approval" }) });
 		const run = await h.run([1, 2, 3]);
 		assert.equal(run.status, "paused");
+		h.store.save({ ...h.store.list()[0], skipPlanApproval: true, skipPushApproval: true });
 		const cancelled = await cancelList(h.deps, run.id);
 		assert.equal(cancelled.status, "cancelled");
 		assert.deepEqual(h.rejected, [h.store.list()[0].id]);
 		assert.deepEqual(cancelled.issues.slice(1).map((e) => e.outcome), [undefined, undefined]);
 		assert.equal(h.starts.length, 1);
 		assert.equal((await driveList(h.deps, run.id)).status, "cancelled", "a cancelled run does not start again");
+		assert.equal(h.store.list()[0].skipPlanApproval, undefined, "the cancelled run's job keeps no skip");
 	});
 
 	test("cancel from another process while the run waits: the driver stops at its next check", async () => {
@@ -462,8 +474,11 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 		assert.deepEqual(h.starts.map((s) => s.issue), [1, 1, 2]);
 		const s = harness({ issues: [issue(1), issue(2)], onJob: (j) => (j.issue === 1 ? { status: "needs_human" } : {}) });
 		const paused = await s.run([1, 2]);
+		const left = s.store.list()[0];
+		s.store.save({ ...left, skipPlanApproval: true, skipPushApproval: true });
 		const skipped = await driveList(s.deps, paused.id, "skip");
 		assert.deepEqual(skipped.issues.map((e) => e.outcome), ["skipped", "merged"]);
+		assert.deepEqual([s.store.load(left.id).skipPlanApproval, s.store.load(left.id).skipPushApproval], [undefined, undefined], "the job left behind asks a person");
 	});
 
 	test("a fix job that stopped does not hold the run once its PR merged", async () => {
