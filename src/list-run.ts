@@ -19,7 +19,7 @@ import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readReviewFix } from "./fix-review.ts";
 import type { Crew } from "./flow.ts";
 import { isRunning } from "./flow-steps.ts";
-import { cancelRequested, clearCancel, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
+import { askToStop, cancelRequested, clearCancel, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { behindBy, changesRequested, defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { type ListEntry, type ListRun, listRuns, listsDir, loadList, saveList } from "./list-state.ts";
 import { type FileChange, LIST_PAUSE_STATUSES, listMergeJobStop, listStopNote } from "./list-stops.ts";
@@ -119,7 +119,7 @@ export async function driveList(d: ListDeps, id: string, action: "resume" | "ski
 		Object.assign(run, { status: "running", note: undefined, errors: 0 });
 		saveList(d.home, run);
 		for (;;) {
-			if (cancelRequested(dir, id)) return finishCancel(d, run);
+			if (cancelAsked(d, id)) return finishCancel(d, run);
 			let next: "again" | "wait";
 			try {
 				next = await tick(d, run);
@@ -152,8 +152,17 @@ export async function cancelList(d: ListDeps, id: string): Promise<ListRun> {
 	return withJobLock(dir, id, async () => finishCancel(d, loadList(d.home, id)));
 }
 
-async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
+/** A cancel request, or a run file another process marked cancelled: re-read, never the copy in memory (#138). */
+const cancelAsked = (d: ListDeps, id: string) => cancelRequested(listsDir(d.home), id) || loadList(d.home, id).status === "cancelled";
+
+/**
+ * Ends a cancelled run: rejects its current job, then marks the run cancelled. Not while another process drives the run and no job
+ * of it is found (#138): that process may be creating the job right now, so it is left to stop it and end the run at its next check.
+ */
+export async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
 	const job = currentJob(d.store, run);
+	const driver = job ? undefined : lockHolder(listsDir(d.home), run.id);
+	if (driver) return { ...run, note: `cancel asked: the process that drives this run${driver > 0 ? ` (pid ${driver})` : ""} may be starting its job; it stops that job and ends the run at its next check` };
 	if (job && job.status !== "done" && job.status !== "cancelled") await d.crew.reject(job.id, `list run ${run.id} cancelled`);
 	if (run.status !== "done" && run.status !== "cancelled") Object.assign(run, { status: "cancelled", note: "cancelled by a person: the current job was stopped, the issues not started stay as they were" });
 	saveList(d.home, run);
@@ -291,9 +300,17 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 		if (/already has a job|is not open|is blocked by/.test(message)) return skip(run, entry, `${message}: skipped`);
 		throw e;
 	}
+	// #138: a cancel that came while the job was being created. The job runs in this process, where a reject cannot stop it
+	// (requestStop waits only for another process): it is asked to stop and waited for, so the driver never outlives a cancelled run.
+	if (cancelAsked(d, run.id)) {
+		const job = currentJob(d.store, run, entry);
+		if (job) askToStop(d.store.dir, job.id);
+		await started.job;
+		await finishCancel(d, run); // rejects the stopped job, then ends the run
+		return "again";
+	}
 	Object.assign(entry, { note: undefined, waitingSince: undefined });
 	saveList(d.home, run); // the board shows the job during the hours it runs
-	if (cancelRequested(listsDir(d.home), run.id)) return "again"; // the loop rejects the new job
 	await started.job;
 	entry.note = started.warnings.join("; ") || undefined;
 	return "again";

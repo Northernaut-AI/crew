@@ -213,6 +213,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `lockHolder` | The pid in a fresh lock another process holds, or nothing. The panel uses it to tell a running job from a stuck one. |
 | `requestStop` | For `crew reject`: leaves the cancel request and waits until the holder lets go. |
 | `cancelRequested`, `clearCancel` | Whether someone asked to stop the job, and clearing that request. |
+| `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
 | `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
 
 ## src/engine.ts
@@ -431,7 +432,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `boardMain` | An Auto-pick pass, one issue (`--issue`), or a list run (`--issues`, `--list`). Board jobs never follow the global skips. |
-| `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip` or `--cancel`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
+| `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip`, `--cancel` or `--dismiss`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
 | `listSummary` | A list run for the terminal: each issue's outcome, the current one, the PR, the note. |
 
 ## src/list-run.ts
@@ -454,7 +455,9 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `otherRun`, `dropSkips` | Another running or paused run in the folder (one at a time), and removing the run's skips from a job left behind by Skip or Cancel. At a Cancel, a job another process still holds is left as it is: the cancelled run's job skips nothing anyway. |
 | `takeText` | A resume after an edit: the issue's text now becomes the run's copy, unless GitHub changed it after the person looked (`seen`). |
 | `Seen`, `changedSince` | When the person last looked at each issue (GitHub's `updatedAt`), and why an issue is newer than that. |
-| `finishCancel`, `nap`, `pause`, `skip`, `waited` | Helpers: end a cancelled run, sleep until the next poll (woken by a cancel), and the three ways a step ends. |
+| `finishCancel` | Ends a cancelled run: rejects its current job, then marks the run cancelled. When another process drives the run and no job of it is found, that process may be creating one: the run is left to it, with a note (#138). |
+| `cancelAsked` | A cancel request, or a run file another process marked cancelled, read again from disk. A cancel that comes while `startNext` creates the job: the driver asks that job to stop (`askToStop`), waits for it, then ends the run (#138). |
+| `nap`, `pause`, `skip`, `waited` | Helpers: sleep until the next poll (woken by a cancel), and the three ways a step ends. |
 
 ## src/list-state.ts
 
@@ -466,6 +469,7 @@ The saved state of list runs, apart from the driver.
 | `LIST_ID` | The run id pattern. |
 | `listRunActive` | Whether a run is running, read from `CREW_HOME`: a list job skips an approval only then. A file that cannot be read counts as not running. |
 | `listsDir`, `loadList`, `saveList`, `listRuns` | The run files. `listRuns` adds `driver`: the pid of the process that drives a run now. |
+| `dismissList` | Dismiss (#138): a run that ended (done or cancelled) gets `dismissed`, under its lock, so the Board no longer shows it. A running or paused run is refused. |
 
 ## src/list-pr.ts
 
@@ -659,9 +663,10 @@ The panel's `list` action (#96).
 
 | Name | Purpose |
 | --- | --- |
-| `listCommand` | The argv: `crew board --repo <repo> --issues <n,...>` for a new run, `crew board --list <run> [--skip \| --cancel]` for one that exists. |
+| `listCommand` | The argv: `crew board --repo <repo> --issues <n,...>` for a new run, `crew board --list <run> [--skip \| --cancel \| --dismiss]` for one that exists. |
 | `seenArgs` | `seen` (issue number to UTC time) as `--seen`, checked. |
 | `listRecord`, `listBusyKey` | What the run record keeps, and what must not run twice: one new run per folder, one action per run. A cancel is never busy. |
+| `listRunEnded` | A `list` record whose run file says done or cancelled: not busy, even while its process closes (#138). A new run's record names no run, so its run is the first of its folder created after the record started. |
 | `resumeLists` | When the panel starts, each running list run whose process is gone goes on. |
 
 ## src/panel/data.ts
@@ -795,7 +800,7 @@ The Board screen: columns, issue and PR cards, and the sheets to start a job, se
 
 ## src/panel/ui/list.js
 
-The Board's list runs (#96): **Run a list** (tick issues in your order), and a card for each run with its issues, the current one, the PR, the note, and **Resume**, **Skip** and **Cancel**.
+The Board's list runs (#96): **Run a list** (tick issues in your order), and a card for each run with its issues, the current one, the PR, the note, and **Resume**, **Skip** and **Cancel**; the newest run that ended has **Dismiss** (#138), and a dismissed run is not shown.
 
 | Name | Purpose |
 | --- | --- |

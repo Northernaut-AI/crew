@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -8,9 +8,9 @@ import { type BoardIssue, type GhBoard, startIssue, startListIssue } from "../sr
 import { listArgs, listSummary } from "../src/board-cli.ts";
 import type { Crew } from "../src/flow.ts";
 import { diffChanges } from "../src/git-base.ts";
-import { cancelList, createList, driveList, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, MAX_LIST_FIXES } from "../src/list-run.ts";
+import { cancelList, createList, driveList, finishCancel, LIST_MAX_WAIT_MS, LIST_POLL_MS, type ListDeps, MAX_LIST_FIXES } from "../src/list-run.ts";
 import { parkNote } from "../src/flow-asks.ts";
-import { listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
+import { dismissList, listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
 import { plannedTier2 } from "../src/ci-checks.ts";
 import { plannerPrompt } from "../src/prompts.ts";
 import { LIST_STOPS, listMergeJobStop, listStopNote, MAX_REMOVED_LINES, planChanges, PUSH_GUARD_GLOBS } from "../src/list-stops.ts";
@@ -535,6 +535,46 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 		await assert.rejects(driveList(other.deps, paused.id, "skip"), /being run by another crew process/, "a Skip goes on running the list, so a held job is not let through");
 	});
 
+	test("a cancel while the job is being created stops that job first, and the driver outlives neither (#138)", async () => {
+		let asked = false;
+		let ended = false;
+		const h = harness({
+			issues: [issue(8), issue(9)],
+			// The job sees the request to stop at its first check and saves nothing more, as the flow's loop does.
+			onJob: (j) => ((asked = existsSync(join(h.store.dir, `${j.id}.cancel`))), (ended = true), asked ? { status: "planning" } : {}),
+		});
+		// The cancel comes from another process after the job is saved, before startListIssue returns (the Board's status call).
+		h.deps.github.setStatus = async () => void writeFileSync(join(listsDir(h.home), `${listRuns(h.home)[0].id}.cancel`), "");
+		const run = await h.run([8, 9]);
+		assert.ok(ended, "the driver returned only after the job it started had stopped");
+		assert.ok(asked, "the job was asked to stop: a reject in the same process would not stop it");
+		await new Promise((r) => setTimeout(r, 20));
+		const job = h.store.list()[0];
+		assert.deepEqual([run.status, job.status, h.rejected, h.starts.length], ["cancelled", "cancelled", [job.id], 1], "the job stays rejected, and #9 never starts");
+		assert.equal(loadList(h.home, run.id).status, "cancelled");
+		assert.ok(!existsSync(join(listsDir(h.home), `${run.id}.cancel`)), "the request is cleared");
+	});
+
+	test("finishCancel leaves a run with no job to the process that drives it (#138)", async () => {
+		const h = harness({ issues: [issue(1)] });
+		const run = await createList(h.deps, "/repo", [1]);
+		writeFileSync(join(listsDir(h.home), `${run.id}.lock`), JSON.stringify({ token: "x", pid: 4242 })); // another process drives it, fresh
+		const left = await finishCancel(h.deps, loadList(h.home, run.id));
+		assert.match(left.note ?? "", /\(pid 4242\) may be starting its job; it stops that job and ends the run at its next check/);
+		assert.equal(loadList(h.home, run.id).status, "running", "not marked cancelled while its job may still be created");
+		assert.deepEqual(h.rejected, []);
+	});
+
+	test("dismiss: only a run that ended, and it stays dismissed (#138)", async () => {
+		const h = harness({ issues: [issue(1), issue(2)], onJob: () => ({ status: "awaiting_plan_approval" }) });
+		const run = await h.run([1, 2]);
+		await assert.rejects(dismissList(h.home, run.id), /is paused: only a run that ended \(done or cancelled\) can be dismissed/);
+		await cancelList(h.deps, run.id);
+		assert.equal((await dismissList(h.home, run.id)).dismissed, true);
+		assert.equal(loadList(h.home, run.id).dismissed, true);
+		assert.equal(listRuns(h.home)[0].dismissed, true, "the Board reads it");
+	});
+
 	test("cancel from another process while the run waits: the driver stops at its next check", async () => {
 		const h = harness({ issues: [issue(1), issue(2)], pr: () => ({ checks: "running" }), onSleep: (h) => writeFileSync(join(listsDir(h.home), `${listRuns(h.home)[0].id}.cancel`), "") });
 		const run = await h.run([1, 2]);
@@ -665,8 +705,9 @@ describe("list run: commands (#96)", () => {
 		assert.deepEqual(listArgs(["--list", "l202611060000abcd"]), { id: "l202611060000abcd", action: "resume", seen: {} });
 		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--skip"]), { id: "l202611060000abcd", action: "skip", seen: {} });
 		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--cancel"]), { id: "l202611060000abcd", action: "cancel", seen: {} });
+		assert.deepEqual(listArgs(["--list", "l202611060000abcd", "--dismiss"]), { id: "l202611060000abcd", action: "dismiss", seen: {} });
 		assert.equal(listArgs(["--max", "2"]), undefined);
-		for (const bad of [["--issues", "1,x"], ["--issues"], ["--issues", "1", "--max", "2"], ["--issues", "1", "--list", "l202611060000abcd"], ["--list", "../x"], ["--skip"], ["--list", "l202611060000abcd", "--repo", "/r"], ["--issues", "1", "--seen", "1=yesterday"], ["--seen", "1=2026-11-06T10:00:00Z"]]) assert.throws(() => listArgs(bad), Error, bad.join(" "));
+		for (const bad of [["--issues", "1,x"], ["--issues"], ["--issues", "1", "--max", "2"], ["--issues", "1", "--list", "l202611060000abcd"], ["--list", "../x"], ["--skip"], ["--dismiss"], ["--list", "l202611060000abcd", "--cancel", "--dismiss"], ["--list", "l202611060000abcd", "--repo", "/r"], ["--issues", "1", "--seen", "1=yesterday"], ["--seen", "1=2026-11-06T10:00:00Z"]]) assert.throws(() => listArgs(bad), Error, bad.join(" "));
 	});
 
 	test("a run's file keeps the list, the current index, the PR and the fix count", async () => {

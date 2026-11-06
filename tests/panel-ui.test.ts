@@ -731,7 +731,9 @@ describe("panel list runs (#96)", () => {
 		assert.match(ui("board.js"), /\$\{listStrip\(b\.lists, b\.jobs\)\}/);
 		assert.match(code, /action: "list", profile: "crew", repo: state\.boardData\?\.repo, issues/);
 		assert.match(code, /action: "list", profile: "crew", listRun: d\.listRun, listDo: d\.listDo/);
-		for (const what of ["resume", "skip", "cancel"]) assert.match(code, new RegExp(`data-list-do="${what}"`));
+		for (const what of ["resume", "skip", "cancel", "dismiss"]) assert.match(code, new RegExp(`data-list-do="${what}"`));
+		assert.match(code, /: `<div class="bcard-do"><button class="btn small" data-list-do="dismiss"/, "an ended run has Dismiss (#138)");
+		assert.match(code, /ended && !ended\.dismissed \? \[ended\]/, "a dismissed run leaves the Board");
 		assert.match(code, /no person has read/, "the sheet says crew merges unread code");
 		assert.match(code, /issues, seen: seenFor\(issues\)/, "the start sends when you saw each issue");
 		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/list\.js"/);

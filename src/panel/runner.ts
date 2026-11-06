@@ -9,7 +9,7 @@ import { FULL_SHA } from "../pr.ts";
 import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
 import { asksArgs, MAX_RESULT_CHARS } from "../flow-asks.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
-import { listBusyKey, listCommand, listRecord } from "./list-command.ts";
+import { listBusyKey, listCommand, listRecord, listRunEnded } from "./list-command.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
@@ -272,13 +272,13 @@ export class PanelRunner {
 		}
 	}
 
-	/** Is something still running for this key (a job id, or "board")? A record whose process died is closed here. */
+	/** Is something still running for this key (a job id, or "board")? Every record whose process died is closed here, a cancel's too (#138). */
 	private busy(key: string): boolean {
 		let found = false;
 		for (const f of this.records()) {
-			if (f.endedAt || busyKey(f) !== key) continue;
-			if (alive(f.pid, f.startedAt)) found = true;
-			else this.closeDead(f);
+			if (f.endedAt) continue;
+			if (!alive(f.pid, f.startedAt)) this.closeDead(f);
+			else if (busyKey(f) === key && !listRunEnded(this.home, f)) found = true;
 		}
 		return found;
 	}

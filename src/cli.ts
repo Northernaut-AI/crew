@@ -55,7 +55,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew board [--repo <path>] --issue <n>   start a job for one issue you chose, in its own worktree, and assign it to you
   crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...]   a list run: the issues you chose, in your order, one at a time; it approves each plan
                                       and push and merges each PR itself, unless a stop applies (needs the permission gate)
-  crew board --list <run> [--skip | --cancel] [--seen <n>=<time>]   resume a list run (--skip: go on without its current issue; --cancel: stop it);
+  crew board --list <run> [--skip | --cancel | --dismiss] [--seen <n>=<time>]   resume a list run (--skip: go on without its current issue; --cancel: stop it;
+                                      --dismiss: take a run that ended off the Board);
                                       --seen: when you last looked at each issue (GitHub's updatedAt); a newer issue is refused
   crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain] [--new-token]   web control panel for your phone (localhost only unless you pass --host)`;
 

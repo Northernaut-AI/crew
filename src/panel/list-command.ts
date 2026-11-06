@@ -4,15 +4,15 @@ import { LIST_ID, listRuns } from "../list-state.ts";
 import type { RunRecord } from "./data.ts";
 import type { ActionRequest, PanelRunner } from "./runner.ts";
 
-const DO = ["resume", "skip", "cancel"];
+const DO = ["resume", "skip", "cancel", "dismiss"];
 
 /** A new run (`repo`, `issues`) or an existing one (`listRun`, `listDo`), never both. */
 export function listCommand(r: ActionRequest, repoPath: (v: unknown) => string): string[] {
 	if (r.listRun !== undefined) {
 		if (r.issues !== undefined || r.repo !== undefined) throw new Error("listRun goes alone: the run knows its folder and issues");
 		if (typeof r.listRun !== "string" || !LIST_ID.test(r.listRun)) throw new Error("invalid list run id");
-		if (r.listDo !== undefined && !DO.includes(r.listDo)) throw new Error("listDo must be resume, skip or cancel");
-		return ["board", "--list", r.listRun, ...(r.listDo === "skip" ? ["--skip"] : r.listDo === "cancel" ? ["--cancel"] : []), ...seenArgs(r.seen)];
+		if (r.listDo !== undefined && !DO.includes(r.listDo)) throw new Error("listDo must be resume, skip, cancel or dismiss");
+		return ["board", "--list", r.listRun, ...(r.listDo && r.listDo !== "resume" ? [`--${r.listDo}`] : []), ...seenArgs(r.seen)];
 	}
 	if (r.listDo !== undefined) throw new Error("listDo needs listRun");
 	const issues = r.issues;
@@ -38,6 +38,16 @@ export const listRecord = (r: ActionRequest): Partial<RunRecord> => (r.listRun !
 
 /** One new run per folder, one action per run at a time. A cancel is never busy: it must reach a run that is being driven. */
 export const listBusyKey = (r: Pick<RunRecord, "repo" | "listRun" | "listDo">): string | undefined => (r.listDo === "cancel" ? undefined : r.listRun ? `list:${r.listRun}` : `list:${r.repo}`);
+
+/**
+ * A `list` record whose run file says done or cancelled (#138): its process may still be closing, but it drives nothing, so it is
+ * not busy. A new run's record names no run: its run is the first one of its folder created after the record started.
+ */
+export function listRunEnded(home: string, rec: Pick<RunRecord, "action" | "repo" | "listRun" | "startedAt">): boolean {
+	if (rec.action !== "list") return false;
+	const run = rec.listRun ? listRuns(home).find((r) => r.id === rec.listRun) : listRuns(home, rec.repo).filter((r) => r.createdAt >= rec.startedAt).at(-1);
+	return run?.status === "done" || run?.status === "cancelled";
+}
 
 /**
  * When the panel starts: each list run still `running` whose driving process is gone (a reboot, a crash) goes on in a new

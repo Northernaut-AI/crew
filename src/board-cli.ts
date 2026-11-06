@@ -4,7 +4,7 @@ import { GitActions } from "./actions.ts";
 import { type BoardJobOptions, GhBoard, runBoard, startIssue } from "./board.ts";
 import type { Crew } from "./flow.ts";
 import { cancelList, createList, driveList, type ListDeps, type Seen } from "./list-run.ts";
-import { LIST_ID, type ListRun } from "./list-state.ts";
+import { dismissList, LIST_ID, type ListRun } from "./list-state.ts";
 import { readSettings, resolveRunOptions } from "./settings.ts";
 import type { Store } from "./store.ts";
 import type { Job } from "./types.ts";
@@ -19,8 +19,8 @@ export function boardIssueArg(args: string[]): number | undefined {
 	return n;
 }
 
-/** `crew board --issues 12,15,18` (a new list run) or `--list <run> [--skip | --cancel]` (an existing one); undefined for neither. */
-export function listArgs(args: string[]): ({ issues: number[] } | { id: string; action: "resume" | "skip" | "cancel" }) & { seen: Seen } | undefined {
+/** `crew board --issues 12,15,18` (a new list run) or `--list <run> [--skip | --cancel | --dismiss]` (an existing one); undefined for neither. */
+export function listArgs(args: string[]): ({ issues: number[] } | { id: string; action: "resume" | "skip" | "cancel" | "dismiss" }) & { seen: Seen } | undefined {
 	const at = (name: string) => {
 		const i = args.indexOf(name);
 		if (i >= 0 && (args[i + 1] === undefined || args[i + 1].startsWith("-"))) throw new Error(`${name} needs a value`);
@@ -32,11 +32,12 @@ export function listArgs(args: string[]): ({ issues: number[] } | { id: string; 
 	const other = ["--issue", "--max", "--dry-run", ...(id ? ["--repo"] : [])].find((f) => args.includes(f));
 	if ((issues || id) && other) throw new Error(`${issues ? "--issues" : "--list"} does not go with ${other}`);
 	if (issues && id) throw new Error("choose one of --issues and --list");
-	if (args.includes("--skip") && args.includes("--cancel")) throw new Error("choose one of --skip and --cancel");
-	if (!id && (args.includes("--skip") || args.includes("--cancel"))) throw new Error("--skip and --cancel need --list <run>");
+	const actions = (["--skip", "--cancel", "--dismiss"] as const).filter((f) => args.includes(f));
+	if (actions.length > 1) throw new Error("choose one of --skip, --cancel and --dismiss");
+	if (!id && actions.length) throw new Error("--skip, --cancel and --dismiss need --list <run>");
 	if (id) {
 		if (!LIST_ID.test(id)) throw new Error("--list needs a list run id (see the panel's Board)");
-		return { id, action: args.includes("--skip") ? "skip" : args.includes("--cancel") ? "cancel" : "resume", seen };
+		return { id, action: actions.length ? (actions[0].slice(2) as "skip" | "cancel" | "dismiss") : "resume", seen };
 	}
 	if (issues === undefined) return undefined;
 	const numbers = issues.split(",").map((t) => Number(t.trim()));
@@ -80,6 +81,7 @@ export async function boardMain(rest: string[], o: { store: Store; home: string;
 			console.log(`List run ${run.id}: ${run.issues.map((e) => `#${e.number}`).join(", ")}. Crew approves each plan and push, and merges each PR, unless a stop applies (ADR 0012).`);
 			return void console.log(listSummary(await driveList(deps, run.id)));
 		}
+		if (list.action === "dismiss") return void console.log(`${listSummary(await dismissList(o.home, list.id))}\n  dismissed: the Board no longer shows it`);
 		return void console.log(listSummary(list.action === "cancel" ? await cancelList(deps, list.id) : await driveList(deps, list.id, list.action, list.seen)));
 	}
 	const maxIdx = rest.indexOf("--max");

@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { lockHolder } from "./job-lock.ts";
+import { lockHolder, withJobLock } from "./job-lock.ts";
 
 export const LIST_ID = /^l\d{12}[a-z0-9]{4}$/;
 
@@ -44,6 +44,8 @@ export interface ListRun {
 	index: number;
 	issues: ListEntry[];
 	errors?: number;
+	/** A person dismissed the ended run (#138): the Board no longer shows it. Only crew writes it, from the panel or the CLI. */
+	dismissed?: true;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -82,6 +84,16 @@ export function listRuns(home: string, repo?: string): (ListRun & { driver?: num
 	}).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** Dismiss (#138, `crew board --list <run> --dismiss`): an ended run, done or cancelled, leaves the Board. Under the run's lock. */
+export function dismissList(home: string, id: string): Promise<ListRun> {
+	return withJobLock(listsDir(home), id, async () => {
+		const run = loadList(home, id);
+		if (run.status !== "done" && run.status !== "cancelled") throw new Error(`list run ${id} is ${run.status}: only a run that ended (done or cancelled) can be dismissed; cancel it first`);
+		run.dismissed = true;
+		saveList(home, run);
+		return run;
+	});
+}
 
 /**
  * Whether list run `id` is running now, read from `CREW_HOME` as the job store is. A job skips an approval for its run only then
