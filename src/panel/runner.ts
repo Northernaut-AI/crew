@@ -270,7 +270,7 @@ export class PanelRunner {
 		let found = false;
 		for (const f of this.records()) {
 			if (f.endedAt || busyKey(f) !== key) continue;
-			if (alive(f.pid)) found = true;
+			if (alive(f.pid, f.startedAt)) found = true;
 			else this.closeDead(f);
 		}
 		return found;
@@ -333,7 +333,7 @@ export class PanelRunner {
 	/** A run whose process died while the panel was down is closed here, as `busy` does, so Logs does not call it running (#50). */
 	list(): RunRecord[] {
 		return this.records()
-			.map((f) => (f.endedAt || alive(f.pid) ? f : this.closeDead(f)))
+			.map((f) => (f.endedAt || alive(f.pid, f.startedAt) ? f : this.closeDead(f)))
 			.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 	}
 

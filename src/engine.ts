@@ -199,6 +199,17 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 	};
 }
 
+/**
+ * Stops what a process that already exited left running: a server the tests started still holds the pipes and its port (#76).
+ * On Windows, taskkill /t finds children only through a live parent, so the tree is rebuilt from ParentProcessId, keeping only
+ * processes started after `since`: a pid reused since then by another program's tree is left alone.
+ */
+export function killOrphans(pid: number | undefined, since: number): void {
+	if (!pid || process.platform !== "win32") return killTree(pid);
+	const script = `$t=[DateTimeOffset]::FromUnixTimeMilliseconds(${Math.floor(since)}).UtcDateTime; $all=@(Get-CimInstance Win32_Process); $ids=@(${pid}); do { $n=$ids.Count; $ids += @($all | Where-Object { ($ids -contains $_.ParentProcessId) -and ($ids -notcontains $_.ProcessId) -and ($_.CreationDate.ToUniversalTime() -ge $t) } | ForEach-Object { $_.ProcessId }) } while ($ids.Count -gt $n); $ids | Select-Object -Skip 1 | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }`;
+	spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, stdio: "ignore" });
+}
+
 /** Stops a step and everything it started (a hung test command, for example). */
 export function killTree(pid: number | undefined): void {
 	if (!pid) return;

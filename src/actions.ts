@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadConfig } from "./config.ts";
+import { assertFilters, type Git, pinFilters } from "./git-guard.ts";
 import { PrBaseMismatch } from "./types.ts";
 import type { Actions, Job } from "./types.ts";
 
@@ -13,7 +14,8 @@ import type { Actions, Job } from "./types.ts";
  */
 export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv): Promise<string> {
 	// A repo's core.fsmonitor is a command; -c also reaches nested repos' git processes (GIT_CONFIG_PARAMETERS).
-	if (cmd === "git") args = ["-c", "core.fsmonitor=false", ...args];
+	// ignoreSubmodules=dirty: status does not run git inside a nested repo, whose filter drivers a step could set (#80).
+	if (cmd === "git") args = ["-c", "core.fsmonitor=false", "-c", "diff.ignoreSubmodules=dirty", ...args];
 	if (cmd === "gh") env = noFsmonitorEnv(env ?? process.env); // gh runs git itself
 	return new Promise((resolve, reject) => {
 		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) });
@@ -121,10 +123,14 @@ async function defaultBranch(repo: string): Promise<string> {
 	return known && SAFE_BRANCH.test(known) ? known : "main";
 }
 
+/** git in a folder, for the filter-driver pins (src/git-guard.ts). */
+export const gitIn: Git = (cwd, args) => run("git", args, cwd);
+
 /** Real git and GitHub actions. */
 export class GitActions implements Actions {
 	async prepareBranch(repo: string, branch: string, base?: string): Promise<void> {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to start from ${base}`);
+		await pinFilters(gitIn, repo); // the drivers a person has when the job starts are the ones crew trusts (#80)
 		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all"], repo); // a showUntrackedFiles=no config must not hide a file
 		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
 		await run("git", ["switch", base ?? (await defaultBranch(repo))], repo);
@@ -148,7 +154,7 @@ export class GitActions implements Actions {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
 			await run("git", ["worktree", "add", "-b", branch, dir, fix?.sha ?? `origin/${from}`], repo);
 			// A fix job runs on someone's PR branch: its install scripts and the copied .env files wait for a person (#90).
-			if (fix) return dir;
+			if (fix) return (await pinFilters(gitIn, dir), dir);
 			for (const f of cfg.worktreeCopy) {
 				if (!existsSync(join(repo, f))) continue;
 				// Git-ignored and untracked only: a copied tracked file could carry local edits into a commit and the PR.
@@ -170,6 +176,7 @@ export class GitActions implements Actions {
 			await run("git", ["branch", "-D", branch], repo).catch(() => undefined);
 			throw err;
 		}
+		await pinFilters(gitIn, dir); // after the setup: it may set up a filter (git-crypt, LFS) on purpose
 		return dir;
 	}
 
@@ -199,6 +206,7 @@ export class GitActions implements Actions {
 	}
 
 	async uncommitted(repo: string): Promise<string[]> {
+		await assertFilters(gitIn, repo);
 		return (await run("git", ["status", "--porcelain", "--untracked-files=all"], repo)).split("\n").map((l) => l.trim()).filter(Boolean);
 	}
 
@@ -207,6 +215,7 @@ export class GitActions implements Actions {
 	 * `status.showUntrackedFiles=no` config must not hide a file (#76). Porcelain v2, whose lines never start with a space.
 	 */
 	async statusEntries(repo: string): Promise<string[]> {
+		await assertFilters(gitIn, repo);
 		const lines = (await run("git", ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"], repo)).split("\0").filter(Boolean);
 		return lines.flatMap((l) => (l.startsWith("? ") ? [`? ${l.slice(2)}`] : l.startsWith("1 ") ? [`M ${l.split(" ").slice(8).join(" ")}`] : l.startsWith("u ") ? [`M ${l.split(" ").slice(10).join(" ")}`] : []));
 	}
@@ -234,13 +243,14 @@ export class GitActions implements Actions {
 		}
 	}
 
-	async commitAll(repo: string, message: string, runHooks = false): Promise<boolean> {
+	/** `trackedOnly`: your own checkout, where an untracked file may be notes or a `.env` (#80): only tracked changes and what you staged. */
+	async commitAll(repo: string, message: string, runHooks = false, trackedOnly = false): Promise<boolean> {
 		if (!(await this.uncommitted(repo)).length) return false;
 		const { name, email } = CREW_COMMITTER;
 		const cfg = [...(runHooks ? [] : ["-c", `core.hooksPath=${noHooks()}`]), "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
 		// Identity variables beat user.name/user.email, so they are set too. A hook is repo code a step could have edited, so it gets no tokens.
 		const env = { ...(runHooks ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
-		await run("git", [...cfg, "add", "-A"], repo, false, env);
+		await run("git", [...cfg, "add", trackedOnly ? "-u" : "-A"], repo, false, env);
 		await run("git", [...cfg, "commit", "-q", "-m", message], repo, false, env);
 		return true;
 	}

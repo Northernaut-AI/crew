@@ -1,7 +1,7 @@
 # 0009. Review loop: who gets the work back, and what can block
 
 Date: 2026-11-05
-Status: Proposed
+Status: Accepted
 Deciders: oecer
 
 ## Context

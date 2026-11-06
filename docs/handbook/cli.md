@@ -69,7 +69,7 @@ Starts a job. The command returns when the plan is ready.
 | `--no-skip-plan-approval` | | Beats a global on, for this job. |
 | `--skip-push-approval` | settings, else off | No person approves an approving review: crew pushes and opens a PR. Beats `--auto-approve`. Refused with no permission gate. |
 | `--no-skip-push-approval` | | Beats a global on, for this job. |
-| `--run-tests` | settings, else off | Crew runs the repo's test command on this machine before the first worker step and on each new commit, outside the permission gate. The worker can change what that command runs, so this runs agent-written code with your login. A sandbox job never runs tests on the host. See [Security](security.md). |
+| `--run-tests` | settings, else off | Crew runs the repo's test command on this machine before the first worker step and on each new commit, outside the permission gate. The worker can change what that command runs, so this runs agent-written code with your login. A sandbox job runs them in its container, never on the host. See [Security](security.md). |
 | `--no-run-tests` | | Beats a global on, for this job. |
 | `--model <role>=<model>` | settings, then `.crew.json` | The model and reasoning of one role for this job, such as `worker=anthropic/claude-sonnet-5-5:high`. Roles: `planner`, `reproducer`, `worker`, `reviewer`. Can repeat. |
 

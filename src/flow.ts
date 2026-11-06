@@ -5,7 +5,7 @@ import { afterHuman, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, 
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, requestStop, withJobLock } from "./job-lock.ts";
-import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, type DockerCli } from "./sandbox.ts";
+import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
@@ -260,7 +260,7 @@ export class Crew {
 					}
 					case "working": {
 						if (testsLocally(job) && job.testsBefore === undefined) {
-							job.testsBefore = (await runTestsTidy(this.actions, job.repo, job.testCommand!, this.runTests)).exitCode;
+							job.testsBefore = (await runTestsTidy(this.actions, job.repo, job.testCommand!, testRunnerFor(job, this.runTests, this.docker))).exitCode;
 							this.store.save(job);
 						}
 						const feedback = testsFail(job) ? undefined : lastOutput(job, "reviewer"); // a test-fix round: only the failure, not a review already addressed (#81)
@@ -283,7 +283,7 @@ export class Crew {
 						const head = await this.actions.head(job.repo);
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `expected branch ${job.branch} checked out for review, found ${head.branch}`);
 						if (testsLocally(job)) {
-							await testOnce(job, head.sha, this.runTests, () => this.store.save(job), this.actions);
+							await testOnce(job, head.sha, testRunnerFor(job, this.runTests, this.docker), () => this.store.save(job), this.actions);
 							if (testsFail(job)) {
 								if ((job.testFixes ?? 0) >= MAX_TEST_FIXES) return this.stop(job, "needs_human", `\`${job.testCommand}\` still fails after ${MAX_TEST_FIXES} fix rounds (exit ${job.tested!.exitCode})`);
 								job.testFixes = (job.testFixes ?? 0) + 1;

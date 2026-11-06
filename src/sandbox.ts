@@ -3,7 +3,7 @@ import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { run } from "./actions.ts";
 import { SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig } from "./config.ts";
-import type { Engine, Job } from "./types.ts";
+import type { Engine, Job, TestRunner } from "./types.ts";
 
 /**
  * Per-job Docker sandbox for local steps (`.crew.json` `sandbox`, off when absent).
@@ -202,3 +202,17 @@ export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCl
 export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<{ name: string; root: string }> {
 	return { name: await ensureSandbox({ id: basename(cwd), repo: cwd }, cfg, docker), root: sandboxRoot(cwd) };
 }
+
+/**
+ * Where crew runs a job's test command itself: in the job's container for a sandbox job, never on the host, because the worker can
+ * edit what the command runs (#76). The container starts again if a stop removed it. `CI=1`, as on the host.
+ */
+export const testRunnerFor = (job: Job, host: TestRunner, docker: DockerCli = dockerCli): TestRunner =>
+	!job.sandboxCfg ? host : async (_repo, command) => {
+		job.sandbox = await ensureSandbox(job, job.sandboxCfg!, docker);
+		const r = await docker.run(["exec", "-e", "CI=1", "-w", "/work", job.sandbox, "sh", "-c", command]);
+		if (r.code < 0) throw new Error(`test command did not finish in sandbox container ${job.sandbox}: ${lastLine(r.stderr) || command}`);
+		const output = `${r.stdout}${r.stderr}`;
+		process.stderr.write(output);
+		return { exitCode: r.code, output };
+	};

@@ -5,6 +5,8 @@ export class FakeDocker implements DockerCli {
 	calls: string[][] = [];
 	available = true;
 	containers = new Map<string, boolean>();
+	/** What `docker exec` exits with (a test command run in the container). */
+	execCode = 0;
 	async run(args: string[]) {
 		this.calls.push(args);
 		const out = (code: number, stdout = "", stderr = "") => ({ code, stdout, stderr });
@@ -23,6 +25,7 @@ export class FakeDocker implements DockerCli {
 			this.containers.set(name, true);
 			return out(0, "abc123\n");
 		}
+		if (args[0] === "exec") return this.containers.get(args[args.indexOf("-w") + 2]) ? out(this.execCode, "tests ran\n") : out(1, "", "No such container");
 		return out(1, "", "unknown command");
 	}
 	running(): string[] {

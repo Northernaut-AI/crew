@@ -339,6 +339,24 @@ describe("crew runs the tests of a local job", () => {
 		assert.equal(alive(), false, "the leftover process is gone");
 	});
 
+	test("Windows: the real runner stops a process the tests left running after cmd.exe exited (#76)", { skip: process.platform !== "win32" }, async () => {
+		const pidFile = join(home, "bg-win.pid");
+		// start /b keeps the child on cmd's pipes; cmd exits, so taskkill /t would find no parent to walk from.
+		const r = await shellTestRunner(home, `start "" /b node -e "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)" "${pidFile}" & ping -n 2 127.0.0.1 >nul & exit 0`);
+		assert.equal(r.exitCode, 0);
+		const pid = Number(readFileSync(pidFile, "utf8"));
+		const alive = () => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		for (let i = 0; i < 40 && alive(); i++) await new Promise((res) => setTimeout(res, 250));
+		assert.equal(alive(), false, "the leftover process is gone");
+	});
+
 	test("the real runner sets CI=1, so watch-mode runners exit", async () => {
 		const r = await shellTestRunner(home, `node -e "process.exit(process.env.CI === '1' ? 0 : 5)"`);
 		assert.equal(r.exitCode, 0);

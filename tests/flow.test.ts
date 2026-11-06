@@ -670,6 +670,26 @@ describe("crew flow", () => {
 		assert.deepEqual(idle.actions.crewCommits, []);
 	});
 
+	test("sandbox job with runTests: crew runs the tests in the job's container, never on the host (#76)", async () => {
+		const repo = join(home, "sbx-tests");
+		mkdirSync(join(repo, ".git"), { recursive: true });
+		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+		const engine = new FakeEngine({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const actions = new FakeActions();
+		engine.actions = actions;
+		Object.assign(engine, { commits: false, leavesChanges: true });
+		const docker = new FakeDocker();
+		const host: string[] = [];
+		const crew = new Crew(new Store(home), engine, actions, () => ({ ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "bridge" } }), async (_r, c) => (host.push(c), { exitCode: 0 }), docker);
+		const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(host, [], "nothing ran on the host");
+		const execs = docker.calls.filter((c) => c[0] === "exec");
+		assert.equal(execs.length, 2, "before the worker and before the review");
+		for (const e of execs) assert.deepEqual(e, ["exec", "-e", "CI=1", "-w", "/work", `crew-${job.id}`, "sh", "-c", "npm test"]);
+		assert.equal(job.tested?.exitCode, 0);
+	});
+
 	test("an agent that cannot commit: crew commits each worker round; the worker is told not to commit", async () => {
 		const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		Object.assign(m.engine, { commits: false, leavesChanges: true });
