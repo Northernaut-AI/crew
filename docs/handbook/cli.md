@@ -168,6 +168,8 @@ crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"]
 
 Crew checks `--base` before it changes anything. The branch must exist on origin, and it must not be the job's own branch. Crew saves the choice on the job, so a resume keeps it.
 
+Each flag also takes the form `--flag=value`, for example `--base=dev`. An unknown option, such as a typo like `--bsae`, is an error: crew does not drop it and open the PR against the default branch (#151).
+
 > The job branch starts from `main`. A PR into another branch can also show commits that crew did not review, or conflicts.
 
 ## crew reject

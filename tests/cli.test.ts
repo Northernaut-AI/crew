@@ -60,6 +60,16 @@ test("approveArgs: job id with an optional --base, in any order", () => {
 	assert.throws(() => approveArgs(["j1", "--base", "--other"]), /--base/);
 });
 
+test("approveArgs: --flag=value works, and an unknown option is refused, not dropped (#151)", () => {
+	assert.deepEqual(approveArgs(["j1", "--base=dev"]), { id: "j1", base: "dev" });
+	assert.deepEqual(approveArgs(["--result=ran it: a=b", "j1"]), { id: "j1", result: "ran it: a=b" });
+	assert.throws(() => approveArgs(["j1", "--base="]), /--base needs/);
+	assert.throws(() => approveArgs(["j1", "--base=-x"]), /--base needs/);
+	assert.throws(() => approveArgs(["j1", "--bsae", "dev"]), /unknown option --bsae \(crew approve takes --base, --asks, --result\)/);
+	assert.throws(() => approveArgs(["j1", "--bsae=dev"]), /unknown option --bsae /);
+	assert.throws(() => approveArgs(["j1", "--"]), /unknown option --/);
+});
+
 test("approveArgs: --asks takes the 12-character hash of the commands the person saw (#101)", () => {
 	assert.deepEqual(approveArgs(["j1", "--asks", "0123456789ab"]), { id: "j1", asks: "0123456789ab" });
 	assert.deepEqual(approveArgs(["--asks", "0123456789ab", "j1", "--base", "dev"]), { id: "j1", base: "dev", asks: "0123456789ab" });
