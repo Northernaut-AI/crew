@@ -7,9 +7,10 @@ import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, warnUnchecked, worke
 import { newJob, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
-import { allowedFor, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, releaseIssue, runCounted, reviewCount, skipsPush, stepRequest, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { allowedFor, checkedPrBase, ciChecks, ciProposal, filesOnStop, handOff, isRunning, lastOutput, fewFiles, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { runWithFallback } from "./flow-fallback.ts";
 import { fileFindings, pendingFindings, uniqueFindings, withFilingNote, withoutFindings } from "./issues.ts";
-import { parseVerdict, plannerPrompt, reproducerPrompt, RESUME_PROMPT, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
+import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import type { Store } from "./store.ts";
@@ -368,7 +369,7 @@ export class Crew {
 		}
 		step.status = "running";
 		this.store.save(job);
-		await runCounted(this.engine, this.store.dir, job, step, stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume), () => this.store.save(job));
+		await runWithFallback(this.engine, this.store, job, step, cfg, prompt, resume); // once more on the role's fallback when its model cannot serve (#117)
 		this.store.save(job);
 		return step;
 	}

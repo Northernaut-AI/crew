@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { ALLOWED_TOOLS, DEFAULTS, type CrewConfig, loadConfig, MAX_SPEND_CAP_USD, type RoleModels, validateConfig, validModelName } from "./config.ts";
+import { ALLOWED_TOOLS, checkModelSetting, DEFAULTS, type CrewConfig, layerModels, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings, validateConfig } from "./config.ts";
 import type { Role } from "./types.ts";
 
 /**
@@ -28,15 +28,15 @@ export interface CrewSettings {
 	 * with no code written. `skip`: as `ask`, and board passes do not pick `risk:tier2` issues.
 	 */
 	tier2?: Tier2Mode;
-	/** For every repo, under each repo's `.crew.json`. */
-	models?: RoleModels;
+	/** For every repo, under each repo's `.crew.json`. A role's model, or `{ model, fallback }` (#117). */
+	models?: ModelSettings;
 	/**
 	 * More Tier 2 globs for every folder, on top of the repo's risk-map.yml. They stop crew's own checks (plan, push, list run, CI);
 	 * the permission gate reads only the repo's risk-map.yml, so it does not enforce them on a worker.
 	 */
 	tier2Paths?: string[];
 	/** Per folder (the job's main checkout), over `.crew.json`. */
-	repos?: Record<string, { models?: RoleModels; tier2Paths?: string[] }>;
+	repos?: Record<string, { models?: ModelSettings; tier2Paths?: string[] }>;
 	/**
 	 * One limit on what all jobs together spend in `spendWindow` (#112, src/budget.ts). Reached: no new job or step starts. Only here,
 	 * never in `.crew.json`, which a worker can write. Absent: no such limit.
@@ -56,8 +56,8 @@ export interface SettingsUpdate {
 	autoApprove?: boolean;
 	fileIssues?: boolean;
 	tier2?: Tier2Mode;
-	/** Replaces the global models, or the folder's with `repo`. Empty clears them. */
-	models?: RoleModels;
+	/** Replaces the global models, or the folder's with `repo`. Empty clears them. A role's model, or `{ model, fallback }` (#117). */
+	models?: ModelSettings;
 	/** Replaces the global Tier 2 globs, or the folder's with `repo`. Empty clears them. */
 	tier2Paths?: string[];
 	repo?: string;
@@ -118,13 +118,13 @@ export const settingsFile = (home: string) => join(home, "settings.json");
 const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 export const isLocalPath = (p: string) => isAbsolute(p) && !/^[\\/]{2}/.test(p) && !p.split(/[\\/]/).includes("..");
 
-function checkModels(v: unknown, where: string): RoleModels {
+function checkModels(v: unknown, where: string): ModelSettings {
 	if (!isPlainObject(v)) throw new Error(`${where} must be an object of role: model`);
 	for (const [role, model] of Object.entries(v)) {
 		if (!ROLES.includes(role as Role)) throw new Error(`${where}: no role named ${role}`);
-		if (typeof model !== "string" || !validModelName(model)) throw new Error(`${where}: invalid model name for ${role}`);
+		checkModelSetting(role, model, where);
 	}
-	return v as RoleModels;
+	return v as ModelSettings;
 }
 
 /** A cap a typo cannot turn into no cap: a finite number above 0, at most MAX_SPEND_CAP_USD. A window only with a cap: alone it would do nothing. */
@@ -243,7 +243,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 			const models = checkModels(update.models, "models");
 			if (Object.keys(models).length) next.models = models;
 			else delete next.models;
-			validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, ...models } }, false, "crew settings");
+			validateConfig({ ...DEFAULTS, ...layerModels(DEFAULTS.models, [models], "crew settings") }, false, "crew settings");
 		}
 		if (update.tier2Paths !== undefined) {
 			const globs = cleanGlobs(update.tier2Paths, "tier2Paths");

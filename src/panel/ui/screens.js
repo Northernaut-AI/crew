@@ -3,7 +3,7 @@ import { boardScreen } from "/board.js";
 import { canChangeCap, capCopy } from "/budget.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, STATUSES, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
-import { modelRows, ROLE_INFO } from "/models.js";
+import { fallbackNotes, modelRows, ROLE_INFO } from "/models.js";
 import { $, api, chip, isSplit, notify, pref, sheet, short, skipChip, state, stuckChip, time } from "/core.js";
 import { JOB_ROLES, jobDefaults, modelChoicesList, settingsScreen } from "/settings.js";
 
@@ -182,7 +182,7 @@ function stepBlock(j, s, i) {
 	const key = `${j.id}:${i}`;
 	const open = state.openSteps[key] ?? (i === j.steps.length - 1 || s.status !== "done");
 	const head = `<h3>${esc(s.role)} · round ${num(s.round)}</h3> <span class="chip ${STEP_TONE[s.status] ?? ""}">${esc(s.status)}</span>
-		<span class="meta">${esc(s.model)} · <span class="num">$${money(s.cost, 3)}</span> · ${esc(time(s.startedAt))}${s.status === "running" ? ` · ${formatElapsed(Date.now() - new Date(s.startedAt))}` : ""}${s.blocked?.length ? ` · <b class="bad-text">${s.blocked.length} blocked</b>` : ""}</span>`;
+		<span class="meta">${esc(s.model)}${s.fallbackFrom ? ` (fallback for ${esc(s.fallbackFrom.model)})` : ""} · <span class="num">$${money(s.cost, 3)}</span> · ${esc(time(s.startedAt))}${s.status === "running" ? ` · ${formatElapsed(Date.now() - new Date(s.startedAt))}` : ""}${s.blocked?.length ? ` · <b class="bad-text">${s.blocked.length} blocked</b>` : ""}</span>`;
 	if (!s.output && !s.error) return `<div class="entry ${esc(s.status)}">${head}</div>`;
 	return `<details class="entry ${esc(s.status)}" data-step="${esc(key)}" ${open ? "open" : ""}><summary>${head}</summary>${s.output ? `<div class="doc md" data-scroll="step-${i}">${agentMarkdown(s.output)}</div>` : `<pre data-scroll="step-${i}">${esc(s.error)}</pre>`}</details>`;
 }
@@ -210,7 +210,7 @@ async function jobDetail(id) {
 		${nextStep.trim() ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="Next step">${nextStep}</section>` : ""}
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd>${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}</dl>
 		${task.body ? `<details class="flag" data-step="${esc(taskKey)}" ${state.openSteps[taskKey] ?? true ? "open" : ""}><summary>Task details</summary><div class="doc md" data-scroll="task">${agentMarkdown(task.body)}</div></details>` : ""}
-		${j.note ? `<p class="job-note">${esc(j.note)}</p>` : ""}${j.gateWarning && !["done", "cancelled"].includes(j.status) ? `<p class="bad-text">${esc(j.gateWarning)}</p>` : ""}
+		${j.note ? `<p class="job-note">${esc(j.note)}</p>` : ""}${fallbackNotes(j).map((n) => `<p class="job-note">${esc(n)}</p>`).join("")}${j.gateWarning && !["done", "cancelled"].includes(j.status) ? `<p class="bad-text">${esc(j.gateWarning)}</p>` : ""}
 		${/^https:\/\//.test(j.prUrl ?? "") ? `<p><a href="${esc(j.prUrl)}" rel="noopener noreferrer">Open the pull request</a></p>` : ""}
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${findingsHtml(j)}

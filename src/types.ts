@@ -55,6 +55,8 @@ export interface Step {
 	crewStateBlocked?: string[];
 	/** The one-time grant this step ran with (#101): kept here for the record once the job's grant is cleared. */
 	granted?: string[];
+	/** The step's own model could not serve it (#117): that model, and why. `model` is then the fallback the step ran on. */
+	fallbackFrom?: { model: string; reason: string };
 }
 
 /** Why a refused Jev ask cannot be granted (src/engines/durable-gate.ts jevAsk). */

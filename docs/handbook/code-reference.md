@@ -14,6 +14,7 @@ src/
   flow-asks.ts      park and ask: refused commands a person grants or denies
   flow-new-job.ts   a new job's file
   flow-proposal.ts  Accept proposal: a board job's Tier 2 proposal posted on its issue
+  flow-fallback.ts  a fallback model per role, when a step's model cannot serve it
   proposals-left.ts <CREW_HOME>/proposals.json: issues a board pass leaves after a proposal
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
@@ -126,6 +127,17 @@ Class `Crew`: the dispatcher. Its constructor takes a store, an engine, actions,
 | `ciChecks` | CI checks after an approving review. |
 | `propose` | CI: the Tier 2 proposal. |
 | `settle` | A stopped job gives up its sandbox container. |
+
+## src/flow-fallback.ts
+
+A fallback model per role (#117): when a step's model cannot serve it, the step runs once more, at once, on the role's fallback.
+
+| Name | Purpose |
+| --- | --- |
+| `FALLBACK_PATTERNS` | The one list of "this model cannot serve me" errors, in order: quota, credit or billing, rate limit, model not found, auth. Matched against Pi's `errorMessage` when Pi's `stopReason` is `error`. A test per pattern. |
+| `fallbackReason` | Which kind an error is, or undefined (then crew does not fall back): a gate block, a failed test, bad output, a cancel or a timeout never is. |
+| `runWithFallback` | Runs a step (`runCounted`), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not when the fallback would break the vendor rule against the models the job's other role used, nor over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both. |
+| `fallbackNotes` | One line per step that used its fallback, for `crew status`. |
 
 ## src/flow-steps.ts
 
@@ -416,6 +428,9 @@ The base branch (#131), for `src/actions.ts`.
 | `CrewConfig` | The settings type. |
 | `SandboxConfig` | The type of the `sandbox` key. |
 | `RoleModels` | A model for each role that it names. |
+| `ModelSetting`, `ModelSettings` | A role's model in the settings or `.crew.json`: a name, or `{ model, fallback }` (#117). |
+| `checkModelSetting` | One role's model setting as written: a safe name, or exactly `{ model, fallback }` with two safe names that are not the same model (the reasoning level does not count). |
+| `layerModels` | Each role's model and fallback from model settings in order: a later layer that names a role replaces both, so a fallback never outlives its model. |
 | `ARC_TOOLS` | The Arc tools, by exact name. |
 | `ALLOWED_TOOLS` | The most each role can have. |
 | `DEFAULTS` | The default settings. |
@@ -423,10 +438,10 @@ The base branch (#131), for `src/actions.ts`.
 | `MAX_SPEND_CAP_USD` | The highest spending cap for all jobs: 5000. |
 | `TEST_TIMEOUT_MS` | 30 minutes: how long crew's own test run may take, on the host or in a sandbox container. |
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
-| `validateConfig` | Checks settings. |
+| `validateConfig` | Checks settings. The vendor rule covers each fallback pair a job can reach (#117). |
 | `repoConfig` | Reads `.crew.json`, with no checks. |
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
-| `withJobModels` | Puts a job's own models over a config, and checks the result. |
+| `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
@@ -901,6 +916,7 @@ Pure helpers for the rows of model and reasoning.
 | `ROLE_INFO` | What each role does, and its suggested models. |
 | `collectModels`, `modelRows` | Reads and draws the rows. |
 | `scopeValues`, `inheritedModels` | What is set at a scope, and what a blank row gets. |
+| `fallbackNotes` | The same lines as `src/flow-fallback.ts`, for the job page. A test keeps them equal. |
 
 ## src/panel/ui/riskmap.js
 

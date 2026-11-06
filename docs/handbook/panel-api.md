@@ -84,7 +84,7 @@ The answer is `200` with `{ "settings": <the new settings> }`, and a `warning` w
 | Field | Rule |
 | --- | --- |
 | `skipPlanApproval`, `skipPushApproval`, `autoApprove`, `fileIssues` | `true` or `false`. Optional. Saving a skip drops the old `autoApprove` from the file. |
-| `models` | Object of role to model name. Replaces the models of its scope. Empty clears them. |
+| `models` | Object of role to model name, or to `{ "model", "fallback" }` (#117). Replaces the models of its scope. Empty clears them. A fallback equal to its model is refused. |
 | `tier2Paths` | List of globs. Replaces the Tier 2 globs of its scope. Empty clears them. Each glob is trimmed, at most 200 characters, with no control character, not starting with `/` or `!` and with no `..` segment. At most 100. |
 | `spendCapUsd` | A number above 0, at most 5000, or `null` to remove the cap and its window. Always for all folders, also with `repo`. |
 | `spendWindow` | `day`, `month` or `total`. Only with a cap. |

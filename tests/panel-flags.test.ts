@@ -241,7 +241,7 @@ describe("new job notice", () => {
 		assert.equal(info.reviewer.suggest[1][1], "zai/glm-5.3:high", "the choice for an account with no Radius balance");
 		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
 		assert.deepEqual(JSON.parse(/const ROLES = (\[.*?\]);/.exec(js)![1]).sort(), Object.keys(info).sort());
-		assert.match(js, /modelRows\("s", ROLES, values, inheritedModels\(defaults, settings, scope\), ROLE_INFO\)/);
+		assert.match(js, /modelRows\("s", ROLES, values, inheritedModels\(defaults, settings, scope\), ROLE_INFO, true\)/, "Settings has the fallback fields (#117)");
 	});
 
 	test("the Settings flags are named switches, and show only the words for their state", () => {

@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { TestContext } from "node:test";
-import { DEFAULTS } from "../src/config.ts";
+import { DEFAULTS, validateConfig } from "../src/config.ts";
 import { GitActions } from "../src/actions.ts";
 import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
+import { fallbackReason } from "../src/flow-fallback.ts";
 import { Store } from "../src/store.ts";
 import type { StepRequest } from "../src/types.ts";
 import { makePiHome, piCommand, skipOrFail } from "./e2e/pi-env.ts";
@@ -66,6 +67,38 @@ describe("crew against real Pi", () => {
 		const session = readFileSync(join(agentDir, "sessions", files[0]), "utf8");
 		assert.match(session, /FIRST PROMPT/);
 		assert.match(session, /SECOND PROMPT/);
+	});
+
+	test("a provider error ends the run with Pi's stopReason and errorMessage, and the worker goes on on its fallback (#117)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const credit = "400 Your credit balance is too low to access the API.";
+		const { dir } = setup(t, {
+			planner: [{ text: "PLAN" }],
+			"worker@fauxa": [{ error: credit }],
+			"worker@fauxc": [{ tool: "bash", args: { command: "echo x > a.txt && git add -A && git commit -m t" } }, { text: "done on the fallback" }],
+			reviewer: [{ text: "Verdict: APPROVE" }],
+		});
+		await assert.rejects(new PiEngine(pi).runStep(step(dir, { role: "worker", sessionId: "j0-worker-r1", model: "fauxa/m1" })), (e: Error) => fallbackReason(e) === "credit or billing");
+		const repo = join(dir, "repo");
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.com"]]) git(repo, "config", k, v);
+		writeFileSync(join(repo, "README.md"), "hi\n");
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "init");
+		const origin = join(dir, "origin.git");
+		execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+		git(repo, "remote", "add", "origin", origin);
+		git(repo, "push", "-q", "-u", "origin", "main");
+		const cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, planner: "fauxa/m1", worker: "fauxa/m1", reviewer: "fauxb/m1" }, fallbacks: { worker: "fauxc/m1" }, tools: { ...DEFAULTS.tools, planner: ["read"], worker: ["read", "bash", "write"], reviewer: ["read", "bash"] } });
+		const crew = new Crew(new Store(join(dir, "home")), new PiEngine(pi), new GitActions(), () => cfg);
+		const job = await crew.approve((await crew.start("add a.txt", repo)).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		const worker = job.steps.find((s) => s.role === "worker")!;
+		assert.equal(worker.model, "fauxc/m1");
+		assert.deepEqual(worker.fallbackFrom, { model: "fauxa/m1", reason: `credit or billing: ${credit}` });
+		assert.match(worker.output ?? "", /done on the fallback/);
+		assert.equal(git(repo, "log", "-1", "--format=%s"), "t");
 	});
 
 	test("full interactive job reaches push approval", async (t) => {

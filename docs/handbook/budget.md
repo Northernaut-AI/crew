@@ -57,7 +57,7 @@ The two uses of the flag differ. On a normal job, it replaces the value in `.cre
 
 The cost is the value that Pi reports: the sum of `usage.cost.total` on each final assistant message of the step. Crew does not calculate prices itself.
 
-A step that fails, times out, or is stopped by a reject still adds what Pi reported until then (every assistant message that finished), so the cap sees it (#54). A resume adds only the resumed part.
+A step that fails, times out, or is stopped by a reject still adds what Pi reported until then (every assistant message that finished), so the cap sees it (#54). A resume adds only the resumed part. A step that ran again on its [fallback model](configuration.md#fallback-models) (#117) adds both attempts. Crew does not start the fallback when the first attempt took the job over its cap or crew's spending cap.
 
 > **Gap.** A message cut off before it ended has no cost in Pi's events yet, and a step cut off by a crash of crew itself adds nothing. Real spend can be a little higher than `costTotal`. `crew improve` counts a fixed estimate for a failed trial step.
 

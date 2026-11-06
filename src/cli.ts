@@ -9,6 +9,7 @@ import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
+import { fallbackNotes } from "./flow-fallback.ts";
 import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
@@ -84,6 +85,7 @@ function summary(job: Job): string {
 		`  task: ${job.task}`,
 		...(job.note ? [`  note: ${job.note}`] : []),
 		...(job.gateWarning && !["done", "cancelled"].includes(job.status) ? [`  warning: ${job.gateWarning}`] : []),
+		...fallbackNotes(job).map((n) => `  fallback: ${n}`),
 		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
 		...(issues ? [`  ${issues}`] : []),
@@ -280,7 +282,7 @@ async function main(argv: string[]) {
 		case "log": {
 			const job = store.load(need(rest[0]));
 			for (const s of job.steps.filter((s) => !rest[1] || s.role === rest[1])) {
-				console.log(`\n===== ${s.role} round ${s.round} (${s.model}, ${s.status}, $${s.cost.toFixed(3)}) =====\n${s.output ?? s.error ?? ""}`);
+				console.log(`\n===== ${s.role} round ${s.round} (${s.model}${s.fallbackFrom ? `, fallback for ${s.fallbackFrom.model}` : ""}, ${s.status}, $${s.cost.toFixed(3)}) =====\n${s.output ?? s.error ?? ""}`);
 			}
 			return;
 		}

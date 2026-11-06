@@ -34,8 +34,11 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  *   then allows without a human or Jev (CI, and local jobs since #69).
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
-/** A step's error, with the cost the step reported before it failed (#54). */
-export type StepError = Error & { cost?: number };
+/**
+ * A step's error, with the cost the step reported before it failed (#54). A run Pi ended itself also carries Pi's `stopReason` and,
+ * from the provider, `modelError` (Pi's `errorMessage`): src/flow-fallback.ts reads them to tell "this model cannot serve" (#117).
+ */
+export type StepError = Error & { cost?: number; stopReason?: string; modelError?: string };
 
 /** `e` as an Error that carries `cost` (when above 0), counted toward the job's cap. */
 export function withCost(e: unknown, cost: number): StepError {
@@ -345,7 +348,8 @@ export class PiJsonCollector {
 		const last = this.last;
 		if (!last) throw new Error("pi produced no assistant message");
 		if (last.stopReason !== "stop") {
-			throw new Error(`pi run did not finish cleanly (stopReason ${last.stopReason ?? "missing"}${last.errorMessage ? `: ${last.errorMessage}` : ""})`);
+			const err: StepError = new Error(`pi run did not finish cleanly (stopReason ${last.stopReason ?? "missing"}${last.errorMessage ? `: ${last.errorMessage}` : ""})`);
+			throw Object.assign(err, { stopReason: last.stopReason ?? "missing", ...(last.errorMessage ? { modelError: last.errorMessage } : {}) });
 		}
 		const text = textOf(last.content);
 		if (!text.trim()) throw new Error("pi's final message has no text");
