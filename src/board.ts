@@ -226,13 +226,15 @@ export async function startIssue(crew: Crew, store: Store, github: GhBoard, repo
  * A list run's next issue (#96): as `startIssue`, with the run's skips, under this repo's board pass lock only while it claims, so
  * a run that lasts hours never holds the lock. Comes back once the job is saved; `job` ends when the job stops.
  */
-export async function startListIssue(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions, listRun: string): Promise<{ job: Promise<Job>; warnings: string[] }> {
-	return withBoardLock(dirname(store.dir), repo, () => claimChecked(crew, store, github, repo, number, jobOptions, listRun));
+export async function startListIssue(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions, listRun: string, text: { title: string; body: string }): Promise<{ job: Promise<Job>; warnings: string[] }> {
+	return withBoardLock(dirname(store.dir), repo, () => claimChecked(crew, store, github, repo, number, jobOptions, listRun, text));
 }
 
-async function claimChecked(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions, listRun?: string): Promise<{ job: Promise<Job>; warnings: string[] }> {
-	const issue = await github.issue(repo, number);
-	if (!issue) throw new Error(`#${number} is not open in this repo`);
+/** `text`: a list run's task is the issue's text when the person picked it, never what it says now (#96). */
+async function claimChecked(crew: Crew, store: Store, github: GhBoard, repo: string, number: number, jobOptions: BoardJobOptions, listRun?: string, text?: { title: string; body: string }): Promise<{ job: Promise<Job>; warnings: string[] }> {
+	const now = await github.issue(repo, number);
+	if (!now) throw new Error(`#${number} is not open in this repo`);
+	const issue = text ? { ...now, ...text } : now;
 	const blockers = issue.blockers.filter((b) => b.open).map((b) => `#${b.number}`);
 	if (blockers.length) throw new Error(`#${number} is blocked by ${blockers.join(", ")}`);
 	const warnings: string[] = [];

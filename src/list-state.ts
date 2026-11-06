@@ -10,7 +10,11 @@ export const LIST_ID = /^l\d{12}[a-z0-9]{4}$/;
 
 export interface ListEntry {
 	number: number;
+	/** The issue's text when the person picked it: the task is built from this, and a change pauses the run. */
 	title: string;
+	body: string;
+	/** The run paused because the issue's text changed; a resume takes the new text. */
+	edited?: true;
 	/** merged: its PR merged. rejected: its PR closed with no merge. skipped: closed, taken, blocked, or a person chose Skip. */
 	outcome?: "merged" | "rejected" | "skipped";
 	note?: string;

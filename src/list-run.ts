@@ -72,7 +72,7 @@ export async function createList(d: ListDeps, repo: string, numbers: number[]): 
 		if (job) reasons.push(`#${n} already has job ${job.id} (${job.status})`);
 		const outside = issue.blockers.filter((b) => b.open && !numbers.slice(0, i).includes(b.number)).map((b) => `#${b.number}`);
 		if (outside.length) reasons.push(`#${n} is blocked by ${outside.join(", ")}, which ${outside.length === 1 ? "is" : "are"} not earlier in the list`);
-		entries.push({ number: n, title: issue.title, fixes: 0 });
+		entries.push({ number: n, title: issue.title, body: issue.body, fixes: 0 }); // the text the person read
 	}
 	if (reasons.length) throw new Error(`cannot start the list: ${reasons.join("; ")}`);
 	const now = new Date();
@@ -101,6 +101,7 @@ export async function driveList(d: ListDeps, id: string, action: "resume" | "ski
 			Object.assign(entry, { outcome: "skipped", note: "skipped by a person" });
 			run.index++;
 		} else if (entry && run.status === "paused") {
+			if (entry.edited) await takeText(d, run, entry);
 			const job = currentJob(d.store, run, entry);
 			Object.assign(entry, { fixes: 0, note: undefined, ...(entry.waitingSince ? { waitingSince: new Date(now(d)).toISOString() } : {}), ...(job?.status === "cancelled" ? { acked: job.id } : {}) });
 		}
@@ -150,6 +151,13 @@ async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
 }
 
 const now = (d: ListDeps) => (d.now ?? Date.now)();
+
+/** A person resumed after an edit: the issue's text now is what the run works from. A closed issue is skipped by the next step. */
+async function takeText(d: ListDeps, run: ListRun, entry: ListEntry): Promise<void> {
+	const issue = await d.github.issue(run.repo, entry.number);
+	if (issue) Object.assign(entry, { title: issue.title, body: issue.body });
+	delete entry.edited;
+}
 
 /** Sleeps LIST_POLL_MS, waking early for a cancel. */
 async function nap(d: ListDeps, dir: string, id: string): Promise<void> {
@@ -218,6 +226,7 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 	const n = entry.number;
 	const issue = await d.github.issue(run.repo, n);
 	if (!issue) return skip(run, entry, `#${n} was closed after the run started: skipped`);
+	if (issue.title !== entry.title || issue.body !== entry.body) return (entry.edited = true), pause(run, `#${n} was edited since you picked it: read it again, then Resume takes the new text, or Skip`);
 	const other = issueJob(d.store, run.repo, n);
 	if (other) return skip(run, entry, `#${n} got job ${other.id} outside this run: skipped`);
 	const open = issue.blockers.filter((b) => b.open).map((b) => b.number);
@@ -229,7 +238,7 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 	if (runsAlone(issue) && d.store.list().some((j) => (j.baseRepo ?? j.repo) === run.repo && holdsSlot(j))) return waited(d, run, entry, "risk:tier2 runs alone: waiting until no other job holds a slot");
 	let started: Awaited<ReturnType<typeof startListIssue>>;
 	try {
-		started = await startListIssue(d.crew as Crew, d.store, d.github, run.repo, n, d.jobOptions, run.id);
+		started = await startListIssue(d.crew as Crew, d.store, d.github, run.repo, n, d.jobOptions, run.id, { title: entry.title, body: entry.body });
 	} catch (e) {
 		const message = e instanceof Error ? e.message : String(e);
 		if (/another crew board pass is running/.test(message)) return waited(d, run, entry, "a board pass is running in this folder: crew starts this issue after it");

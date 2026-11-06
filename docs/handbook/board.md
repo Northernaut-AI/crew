@@ -133,7 +133,7 @@ crew board --repo /path/to/repo --issues 12,15,18
 
 Or tap **Run a list** on the panel's Board, tick the issues in order, and tap **Start the list**.
 
-**At the start.** The list is fixed: an issue opened later cannot join it. Crew refuses the whole list, with each reason, if an issue is closed, already has a job, or is blocked by an issue that is not earlier in the same list. The permission gate must be on: crew refuses a list run under `crew-plain`. One list run at a time runs in a folder.
+**At the start.** The list is fixed: an issue opened later cannot join it. Crew keeps each issue's title and text as they were when you picked it, and the job's task is that text. If an issue is edited before its job starts, the run pauses ("was edited since you picked it"): read it again, then **Resume** takes the new text, or **Skip** it. Crew refuses the whole list, with each reason, if an issue is closed, already has a job, or is blocked by an issue that is not earlier in the same list. The permission gate must be on: crew refuses a list run under `crew-plain`. One list run at a time runs in a folder.
 
 **One issue at a time.** Each job starts from the latest base branch (#131), so it has the previous change in it. The next issue starts only when the previous PR is resolved:
 

@@ -381,7 +381,7 @@ The base branch (#131), for `src/actions.ts`.
 | `boardLockFile` | The board pass lock of one repo. |
 | `runBoard` | One pass, with that repo's lock. |
 | `startIssue` | Starts a job for one issue the human chose. Refuses a closed issue, an open blocker and a second job. |
-| `startListIssue` | A list run's next issue (#96): as `startIssue`, with the run's id and its two skips, under the repo's board pass lock only while it claims. Comes back when the job is saved; its `job` ends when the job stops. |
+| `startListIssue` | A list run's next issue (#96): as `startIssue`, with the run's id and its two skips and the issue's text from when the person picked it, under the repo's board pass lock only while it claims. Comes back when the job is saved; its `job` ends when the job stops. |
 | `claimChecked`, `claimIssue`, `giveBack` | The checks and the claim both starts share, and giving the issue back when the job was cancelled at the start. |
 | `issueJob` | The job that holds an issue of a repo: a cancelled job does not. |
 | `withBoardLock` | Runs work with a repo's board pass lock; refuses at once when another holds it. |
@@ -411,7 +411,8 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `currentJob` | The run's newest job for an issue: its issue job, or a fix job on its PR. A cancelled job a person resumed past does not count. |
 | `driveList` | Drives a run until it ends or pauses, holding the run's lock. `skip` leaves the current issue. A paused run resumes with fresh caps. |
 | `cancelList` | Rejects the current job, then ends the run; asks the driving process to stop when there is one. |
-| `tick`, `followJob`, `startNext`, `checkPr`, `startFix` | One step of the run: follow the current job (resume one a crashed process left; pause on a stop), start the next issue (skip a closed, taken or blocked one), read the PR (merged, closed, failing checks, changes requested, waiting) and merge it, start a fix job. |
+| `tick`, `followJob`, `startNext`, `checkPr`, `startFix` | One step of the run: follow the current job (resume one a crashed process left; pause on a stop), start the next issue (skip a closed, taken or blocked one; pause on one edited since the pick), read the PR (merged, closed, failing checks, changes requested, waiting) and merge it, start a fix job. |
+| `takeText` | A resume after an edit: the issue's text now becomes the run's copy. |
 | `finishCancel`, `nap`, `pause`, `skip`, `waited` | Helpers: end a cancelled run, sleep until the next poll (woken by a cancel), and the three ways a step ends. |
 
 ## src/list-state.ts
@@ -420,7 +421,7 @@ The saved state of list runs, apart from the driver.
 
 | Name | Purpose |
 | --- | --- |
-| `ListRun`, `ListEntry` | The run (status, current index, notes), and one issue (outcome, PR, fix count, wait start, the last change request handled). |
+| `ListRun`, `ListEntry` | The run (status, current index, notes), and one issue (its title and text when picked, outcome, PR, fix count, wait start, the last change request handled). |
 | `LIST_ID` | The run id pattern. |
 | `listsDir`, `loadList`, `saveList`, `listRuns` | The run files. `listRuns` adds `driver`: the pid of the process that drives a run now. |
 
