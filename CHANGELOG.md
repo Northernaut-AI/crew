@@ -11,6 +11,7 @@
   - `crew run --ci --model planner=...` with `CREW_MODELS` that gives the worker and the reviewer one vendor no longer fails: the vendor rule runs only when the job names the worker or the reviewer.
   - A global models save in the panel that breaks a folder's override, or that folder's `.crew.json`, is refused and names the folder, as the docs said.
   - A `repos` key in `settings.json` with a trailing slash, or on Windows with `/` or another letter case, now applies to its folder. Crew saves the keys resolved and refuses two keys for one folder.
+  - A `settings.json` with two `repos` keys for the same folder (for example `/work/app` and `/work/app/`) is now refused, so crew stops with an error that names both: merge them into one key by hand.
   - A model name that starts with `-` (for example `--no-extensions` in `.crew.json`) is refused; before, only `--model` and the settings refused it.
   - On Windows a Pi that exits before it reads its prompt keeps its real error ("pi exited N: ..."), not "write EOF" or "write ECONNRESET".
   - The panel formats at most 50 000 characters of a step's output (or any agent text) and shows the rest as plain text, with a note, and a link's address is at most 2000 characters, so a long one-line output no longer freezes the job page.

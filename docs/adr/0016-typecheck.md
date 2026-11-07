@@ -22,4 +22,4 @@ A type error in `src/` or `tests/` fails CI. TypeScript 7 is the native compiler
 Known limit: `package.json` says `engines` `>=22.19`, but `@types/node` follows `.node-version` (24). The typecheck can accept an API that only Node 24 has, and such code fails on Node 22. `"lib": ["esnext"]` keeps the browser's DOM types out of Node code.
 
 ## Update (2026-11-07, #143)
-northernaut-pi c07c3f6 (#23) types `skipStars` so TypeScript 5.7 and later accept it. CI now pins that commit, and `tests/fixtures/gate-rules.ts` is taken from it: the `@ts-expect-error` is gone, and the copy is verbatim apart from its header.
+northernaut-pi c07c3f6 (#23) types `skipStars` so TypeScript 5.7 and later accept it. CI now pins that commit, and `tests/fixtures/gate-rules.ts` is taken from it: the `@ts-expect-error` is gone, and the copy is verbatim apart from its header. `tests/fixtures/gate-rules-ab2a368.ts` keeps the ab2a368 rules, with that one marked line, so a test checks that the durable engine fails safe with a gate from before `CREW_TIER2_EXCLUDE`; it is never refreshed.
