@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import {
 	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciPlan, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact, reproTestEdits,
-	planScenarios, resolveTestCommand, safeMarkdown, scenarioProblems, scrubbedEnv, shellTestRunner, splitPrSummary, TEST_FILE, tier2Builtins, tier2Globs, tier2Hits, tier2Lowered, tier2Sources, yamlValue,
+	planScenarios, resolveTestCommand, safeMarkdown, scenarioProblems, scrubbedEnv, shellTestRunner, splitPrSummary, TEST_FILE, tier2Builtins, tier2Globs, tier2Hits, settingsTier2Globs, tier2Sources, yamlValue,
 } from "../src/ci.ts";
 import { gitIn } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
@@ -16,7 +16,7 @@ import { Crew } from "../src/flow.ts";
 import { workerPrompt } from "../src/prompts.ts";
 import * as gateRules from "./fixtures/gate-rules.ts";
 import { Store } from "../src/store.ts";
-import { type CrewSettings, saveSettings } from "../src/settings.ts";
+import { type CrewSettings, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, saveSettings } from "../src/settings.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "crew-ci-"));
@@ -312,15 +312,18 @@ describe("Tier 2 globs from the settings", () => {
 		assert.equal(src(b, home)["g/**"], "global");
 	});
 
-	test("the defaults apply only with no repo file and no setting", () => {
-		const home = settingsHome({ tier2Paths: ["g/**"] });
+	test("with no repo file the defaults apply, and a settings list adds to them, as in the gate (#153)", () => {
 		const none = repo();
 		assert.equal(src(none, settingsHome())["**/auth/**"], "defaults");
 		assert.equal(src(none, settingsHome())["risk-map.yml"], "always");
-		assert.equal(src(none, settingsHome({ tier2Paths: [] }))["**/auth/**"], "defaults", "an empty list is no setting");
-		assert.equal(src(none, home)["**/auth/**"], undefined, "a list replaces the defaults");
-		assert.deepEqual(tier2Globs(none, home), ["risk-map.yml", ".pi/**", "**/product-pack.yml", "g/**"]);
-		assert.equal(src(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } }))["package.json"], undefined, "a folder list replaces them too");
+		// The #153 example: tier2Paths ["web/**"], no risk-map.yml. package.json and .env still stop crew's checks, as the gate refuses them.
+		const home = settingsHome({ tier2Paths: ["web/**"] });
+		assert.equal(src(none, home)["**/auth/**"], "defaults", "a list never replaces the defaults");
+		assert.equal(src(none, home)["web/**"], "global");
+		assert.deepEqual(tier2Hits(["package.json", ".env", "web/a.ts", "src/app.ts"], tier2Globs(none, home)), ["package.json", ".env", "web/a.ts"]);
+		assert.equal(src(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } }))["package.json"], "defaults", "nor does a folder list");
+		// The same list as the gate's, given the settings' globs (CREW_TIER2_GLOBS).
+		assert.deepEqual(new Set(tier2Globs(none, home)), new Set(gateRules.tier2Globs(none, settingsTier2Globs(none, home))));
 	});
 
 	test("a repo file with an empty tier2 gets no defaults, with or without settings", () => {
@@ -342,15 +345,22 @@ describe("Tier 2 globs from the settings", () => {
 		assert.throws(() => tier2Globs(repo(), home), /settings\.json/);
 	});
 
-	test("tier2Lowered: true only with no repo file and a non-empty settings list", () => {
-		const withFile = repo({ "risk-map.yml": RISK });
-		const none = repo();
-		assert.equal(tier2Lowered(none, settingsHome()), false);
-		assert.equal(tier2Lowered(none, settingsHome({ tier2Paths: [] })), false);
-		assert.equal(tier2Lowered(none, settingsHome({ tier2Paths: ["g/**"] })), true);
-		assert.equal(tier2Lowered(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } })), true);
-		assert.equal(tier2Lowered(none, settingsHome({ repos: { [withFile]: { tier2Paths: ["f/**"] } } })), false, "another folder's list does not apply");
-		assert.equal(tier2Lowered(withFile, settingsHome({ tier2Paths: ["g/**"] })), false, "a repo file keeps its own list");
+	test("settingsTier2Globs: the folder's globs, then the global ones, once each, and nothing from the repo file or the built-ins (#145)", () => {
+		const r = repo({ "risk-map.yml": RISK });
+		const other = repo();
+		const home = settingsHome({ tier2Paths: ["g/**", "f/**"], repos: { [r]: { tier2Paths: ["f/**", "src/payments/**"] } } });
+		assert.deepEqual(settingsTier2Globs(r, home), ["f/**", "src/payments/**", "g/**"], "a glob the repo file also has is still passed: the gate reads the worktree's file");
+		assert.deepEqual(settingsTier2Globs(other, home), ["g/**", "f/**"], "another folder's list does not apply");
+		assert.deepEqual(settingsTier2Globs(other, settingsHome()), []);
+		assert.deepEqual(settingsTier2Globs(other, settingsHome({ tier2Paths: ["risk-map.yml", "x/**"] })), ["x/**"], "an always glob the gate has anyway");
+	});
+
+	test("crew's list equals the gate's for a repo with a risk-map.yml too, and crew's glob limits are the gate's (#145)", () => {
+		const r = repo({ "risk-map.yml": RISK });
+		const home = settingsHome({ tier2Paths: ["g/**", "package.json"], repos: { [r]: { tier2Paths: ["f/**"] } } });
+		assert.deepEqual(new Set(tier2Globs(r, home)), new Set(gateRules.tier2Globs(r, settingsTier2Globs(r, home))));
+		assert.equal(MAX_TIER2_GLOBS, gateRules.MAX_TIER2_GLOBS, "tests/fixtures/gate-rules.ts MAX_TIER2_GLOBS");
+		assert.equal(MAX_GLOB_LENGTH, gateRules.MAX_GLOB_LENGTH, "tests/fixtures/gate-rules.ts MAX_GLOB_LENGTH");
 	});
 
 	test("the built-in lists are readable for the panel", () => {
@@ -843,12 +853,12 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		assert.deepEqual(Object.keys(env), ["PATH", "HOME"]);
 	});
 
-	test("PiEngine: CI drops the GitHub token from Pi's environment, sets CREW_ROLE and the job's allowlist (Windows and Linux)", async () => {
+	test("PiEngine: CI drops the GitHub token from Pi's environment, sets CREW_ROLE and the job's allowlist, grants and Tier 2 globs (Windows and Linux)", async () => {
 		const dir = repo();
 		const script = join(dir, "fakepi.mjs");
 		writeFileSync(script, [
 			'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {',
-			"  const text = JSON.stringify({ gh: process.env.GH_TOKEN ?? null, role: process.env.CREW_ROLE, allowed: process.env.CREW_ALLOWED_COMMANDS ?? null });",
+			"  const text = JSON.stringify({ gh: process.env.GH_TOKEN ?? null, role: process.env.CREW_ROLE, allowed: process.env.CREW_ALLOWED_COMMANDS ?? null, granted: process.env.CREW_GRANTED_COMMANDS ?? null, tier2: process.env.CREW_TIER2_GLOBS ?? null });",
 			'  process.stdout.write(JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop", usage: { cost: { total: 0.01 } } } }) + "\\n");',
 			"});",
 		].join("\n"));
@@ -859,15 +869,18 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		const req = { role: "reproducer" as const, sessionId: "s1", model: "a/b", tools: ["read"], prompt: "p", cwd: dir, resume: false };
 		const saved = process.env.GH_TOKEN;
 		process.env.GH_TOKEN = "not-a-real-token";
-		process.env.CREW_ALLOWED_COMMANDS = '["inherited; must not reach pi"]';
+		// Values in crew's own shell never reach a step: a step must not get, or pass on, an allowlist, grants or globs crew did not set.
+		const inherited = ["CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS"];
+		for (const k of inherited) process.env[k] = '["inherited; must not reach pi"]';
 		try {
-			const ciReq = { ...req, allowedCommands: ["npm ci", "npm test"] };
-			assert.deepEqual(JSON.parse((await new PiEngine(cmd, 60_000, ["GH_TOKEN"]).runStep(ciReq)).text), { gh: null, role: "reproducer", allowed: '["npm ci","npm test"]' });
-			assert.deepEqual(JSON.parse((await new PiEngine(cmd, 60_000).runStep(req)).text), { gh: "not-a-real-token", role: "reproducer", allowed: null }, "interactive default unchanged, no inherited allowlist");
+			const ciReq = { ...req, allowedCommands: ["npm ci", "npm test"], grantedCommands: ["npm test\nnpm run x"], tier2Globs: ["web/**"] };
+			assert.deepEqual(JSON.parse((await new PiEngine(cmd, 60_000, ["GH_TOKEN"]).runStep(ciReq)).text), { gh: null, role: "reproducer", allowed: '["npm ci","npm test"]', granted: '["npm test\\nnpm run x"]', tier2: '["web/**"]' });
+			assert.deepEqual(JSON.parse((await new PiEngine(cmd, 60_000).runStep(req)).text), { gh: "not-a-real-token", role: "reproducer", allowed: null, granted: null, tier2: null }, "interactive default unchanged, nothing inherited");
+			assert.deepEqual(JSON.parse((await new PiEngine(cmd, 60_000).runStep({ ...req, grantedCommands: [], tier2Globs: [] })).text).granted, null, "an empty list is not passed");
 		} finally {
 			if (saved === undefined) delete process.env.GH_TOKEN;
 			else process.env.GH_TOKEN = saved;
-			delete process.env.CREW_ALLOWED_COMMANDS;
+			for (const k of inherited) delete process.env[k];
 		}
 	});
 });

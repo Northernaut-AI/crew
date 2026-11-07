@@ -182,6 +182,8 @@ Sanitizing removes HTML comments and `<details>` tags, puts closing keywords and
 | `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` | removed | removed |
 | Variables with `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `API_KEY` or `PRIVATE_KEY` in the name | kept (Pi needs its logins) | removed |
 | `CREW_ALLOWED_COMMANDS` | set | not set by crew |
+| `CREW_GRANTED_COMMANDS` | never in CI (a local job's one-time grant only) | not set by crew |
+| `CREW_TIER2_GLOBS` | set when the settings have Tier 2 paths for the folder | not set by crew |
 
 > This is defence in depth, not a security boundary. A `--ci` step also gets no GitHub login of yours: `gh` gets an empty config folder (not logged in), and git an empty credential helper list, no prompts, no ssh agent and no ssh keys (#47). An interactive local job keeps your logins. See [Security](security.md).
 

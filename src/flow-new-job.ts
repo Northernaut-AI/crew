@@ -28,6 +28,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}),
 		// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 		...(opts.worktree ? { baseRepo: repo } : {}),
+		// CI keeps its Tier 2 globs from the job's start; the gate gets the settings' globs read again at each step (CREW_TIER2_GLOBS), which only adds.
 		...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo, home), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 	};
 }

@@ -254,18 +254,6 @@ test("crew run and crew resume exit 1 when the job ends failed (#38)", { skip: p
 	assert.equal(resume.status, 1);
 });
 
-test("crew run with no permission gate is refused when a Tier 2 list in the settings replaces the built-in one", () => {
-	const tmp = mkdtempSync(join(tmpdir(), "crew-tier2-plain-"));
-	const repo = join(tmp, "repo");
-	mkdirSync(repo);
-	mkdirSync(join(tmp, "home"));
-	writeFileSync(join(tmp, "home", "settings.json"), JSON.stringify({ tier2Paths: ["web/**"] }));
-	const run = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "run", "fix it", "--repo", repo], { cwd: tmp, env: { ...process.env, CREW_HOME: join(tmp, "home"), CREW_PI_NO_EXTENSIONS: "1" }, encoding: "utf8" });
-	assert.equal(run.status, 1, run.stdout + run.stderr);
-	assert.match(run.stderr, /Tier 2 paths in the settings replace the built-in list/);
-	assert.doesNotMatch(run.stdout, /Planning in/, "it stopped before the job started");
-});
-
 test("crew fix-pr --reviews reads the review, and starts the job with its threads and the person's note (#132)", () => {
 	// shortcut: a source check, as a real run needs a stub gh and a GitHub-shaped origin; tests/flow.test.ts covers the job itself.
 	const src = readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8");

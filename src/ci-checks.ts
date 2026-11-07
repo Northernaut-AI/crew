@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readSettings, replacesTier2Defaults, settingsTier2 } from "./settings.ts";
+import { readSettings, settingsTier2 } from "./settings.ts";
 import type { Scenario } from "./types.ts";
 
 /** An added line that would stop a test from running or failing (`.skip`, `.only`, `.todo`, `xit`, `fit`...). */
@@ -72,8 +72,8 @@ export function scenarioProblems(diff: string, scenarios: Scenario[]): string[] 
 
 /**
  * Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate (#144), so crew
- * checks every path the gate refuses, except in a repo with no risk-map.yml where a settings list replaces these defaults (ADR 0013,
- * `tier2Lowered`). `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
+ * checks every path the gate refuses. A settings list adds to them, as the gate adds CREW_TIER2_GLOBS (#153, ADR 0013).
+ * `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
  */
 const DEFAULT_TIER2 = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
 /** The gate's own rules, and product-pack.yml, whose `commands` become the CI allowlist. */
@@ -104,15 +104,23 @@ export function riskMapGlobs(repo: string): string[] | undefined {
 }
 
 /**
- * Every Tier 2 glob that applies to this folder, once each, with where it comes from. In this order: the two files that are always
- * Tier 2, the repo's risk-map.yml, this folder's setting, the global setting. With no risk-map.yml and no setting, the built-in
- * defaults. A setting with no risk-map.yml replaces the defaults (`tier2Lowered`). A broken settings.json throws.
- * Only crew's own checks read the settings: the permission gate reads the repo's risk-map.yml alone.
+ * Every Tier 2 glob that applies to this folder, once each, with where it comes from. In this order: the files that are always
+ * Tier 2, the built-in defaults when the repo has no risk-map.yml, the repo's risk-map.yml, this folder's setting, the global
+ * setting. The settings only add, as in the permission gate, which gets them as CREW_TIER2_GLOBS (#145, #153). A broken settings.json throws.
  */
 export function tier2Sources(repo: string, home: string): Tier2Source[] {
 	const { folder, global } = settingsTier2(readSettings(home), repo);
 	return mergeTier2(riskMapGlobs(repo), folder, global);
 }
+
+/**
+ * The globs the settings add for this folder (its own, then the global ones, once each), for the gate's CREW_TIER2_GLOBS (#145).
+ * At most MAX_TIER2_GLOBS, each at most MAX_GLOB_LENGTH characters: `checkSettings` refuses a file with more.
+ */
+export const settingsTier2Globs = (repo: string, home: string): string[] => {
+	const { folder, global } = settingsTier2(readSettings(home), repo);
+	return mergeTier2([], folder, global).filter((s) => s.source === "folder" || s.source === "global").map((s) => s.glob);
+};
 
 /** `tier2Sources` from its three lists: the repo file's (undefined: no file), the folder's and the global one. With no folder, the global scope. */
 export function mergeTier2(file: string[] | undefined, folder: string[], global: string[]): Tier2Source[] {
@@ -121,7 +129,7 @@ export function mergeTier2(file: string[] | undefined, folder: string[], global:
 		for (const glob of globs.map((g) => g.trim())) if (glob && !out.some((o) => o.glob === glob)) out.push({ glob, source });
 	};
 	add(ALWAYS_TIER2, "always");
-	if (!file && !folder.length && !global.length) add(DEFAULT_TIER2, "defaults");
+	if (!file) add(DEFAULT_TIER2, "defaults");
 	add(file ?? [], "risk-map.yml");
 	add(folder, "folder");
 	add(global, "global");
@@ -129,9 +137,6 @@ export function mergeTier2(file: string[] | undefined, folder: string[], global:
 }
 
 export const tier2Globs = (repo: string, home: string): string[] => tier2Sources(repo, home).map((s) => s.glob);
-
-/** True when a setting replaces the built-in defaults: no risk-map.yml in the repo, and a non-empty list for it. */
-export const tier2Lowered = (repo: string, home: string): boolean => replacesTier2Defaults(readSettings(home), repo);
 
 export function globToRegex(glob: string): RegExp {
 	let re = "";

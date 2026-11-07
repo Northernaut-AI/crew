@@ -124,7 +124,7 @@ The cap must be above 0 and at most $50. A lower cap is allowed. Below the money
 
 Why a separate file for a running job: the running process saves its own copy of the job after each step, so a change written straight into the job file would be lost.
 
-**Who can do this.** Only a person. A crew step has `CREW_ROLE` set, and crew refuses `crew resume` there; the permission gate blocks `crew resume` for a step too. The gate is meant to keep steps out of `<CREW_HOME>/jobs/`, but today it matches absolute path text only: a step can still reach `jobs/<id>.cap` through a relative path (see [Who can change it](#who-can-change-it)). A job's cap never lifts [the spending cap for all jobs](#the-spending-cap-for-all-jobs).
+**Who can do this.** Only a person. A crew step has `CREW_ROLE` set, and crew refuses `crew resume` there; the permission gate blocks `crew resume` for a step too. The gate keeps steps out of `<CREW_HOME>/jobs/`, `jobs/<id>.cap` included, also by a relative path (northernaut-pi ab2a368 or later; see [Who can change it](#who-can-change-it)). A job's cap never lifts [the spending cap for all jobs](#the-spending-cap-for-all-jobs).
 
 ## Example
 
@@ -212,7 +212,7 @@ A job can continue only when the spend is under the cap again:
 
 Only `settings.json` holds it, never `.crew.json`: a worker can write `.crew.json`, and a cap that a worker can raise is not a cap. Anyone with the panel token can change it through the panel, as for the other settings.
 
-> **Gap.** The permission gate is meant to keep steps out of `settings.json` and `<CREW_HOME>/jobs/`. Today the gate (northernaut-pi `extensions/lib/gate-rules.ts`, `touchesCrewState`) matches path text only and does not resolve relative paths, so a step can still reach `settings.json` and `jobs/` (also `jobs/<id>.cap`) through a relative path, such as `../../settings.json` from a board worktree in `<CREW_HOME>/worktrees/`. A gate change in northernaut-pi is required before this is a boundary, as for `lists/`. Until then, a step could raise or remove this cap, or its own job's cap. See [Security](security.md).
+> **The gate.** The permission gate keeps steps out of `settings.json`, `<CREW_HOME>/jobs/` (also `jobs/<id>.cap`) and the panel token, by resolved path. Crew needs northernaut-pi ab2a368 or later for that. Before ab2a368 the gate matched this state by path text only. A write by a relative path was already refused (a path outside the project asks, and a crew step has no UI), but a read was not: `cat ../../panel/token` from a board worktree in `<CREW_HOME>/worktrees/` could read the panel token, and with it a step could change this cap through the panel. Paths built at run time (in a script) are not caught by the gate: that relies on Jev and the sandbox. See [Security](security.md).
 
 ## In crew improve
 

@@ -338,13 +338,13 @@ This section (the Risk map: Tier 2 paths) is under **Save changes**, and it has 
 | Part | Meaning |
 | --- | --- |
 | The three tiers | A short block: Tier 0, Tier 1 and Tier 2, with one example each. Only Tier 2 is set here, because crew acts on no other tier. |
-| **Applies to** | **All folders** or **This folder**, one choice. **This folder** shows a folder list and **Choose folder**; with no folder yet, it opens the picker. A line says that the lists add up: a folder uses its `risk-map.yml`, the paths for all folders and its own paths together; in a folder with no `risk-map.yml`, the paths you set replace the built-in list. |
+| **Applies to** | **All folders** or **This folder**, one choice. **This folder** shows a folder list and **Choose folder**; with no folder yet, it opens the picker. A line says that the lists add up: a folder uses its `risk-map.yml` (or the built-in list, when it has none), the paths for all folders and its own paths together. Your paths never remove a path (#153). |
 | **Paths that apply** | Every glob that crew's checks use for the scope. Each has a label for its source: **Always**, **risk-map.yml**, **This folder**, **All folders** or **Built-in**, and a built-in one has its reason (secrets, dependencies, database migrations ...). A legend under the list says what each label means. |
-| The gate note | Right under the list: crew's checks use these paths, the permission gate does not. To have the gate block a path too, add it to the repo's `risk-map.yml`. |
-| **The built-in list** | Always open, next to the paths that apply, each path with its reason. It says if the list is in use for the scope. |
+| The gate note | Right under the list: the permission gate uses your paths too. Crew gives them to the gate for each step (`CREW_TIER2_GLOBS`, #145), so the gate refuses a worker step's edit of such a file. It needs northernaut-pi ab2a368 or later; an older gate uses only the repo's `risk-map.yml`. |
+| **The built-in list** | Always open, next to the paths that apply, each path with its reason. It says if the list is in use for the scope: in every folder with no `risk-map.yml`. |
 | **Your paths** | One row per path, each with **Remove**. **Add a path** takes a path, with examples under it; **Add path** or Enter adds the row. Crew checks each path as you type, with the rule a save uses (`POST /api/globs`), and shows the reason under its row. **Save paths** waits until no row is refused, and replaces the list of the scope; no rows clear it. If the check cannot run (offline), **Save paths** sends the paths, and the server's own check answers. |
 
-With no `risk-map.yml`, the paths you save replace the built-in list. The section shows a warning, and the answer to the save carries the same warning. Not built yet: a folder picker that suggests real files of the repo, and a count of the files a path matches.
+With no `risk-map.yml`, the paths you save add to the built-in list. Not built yet: a folder picker that suggests real files of the repo, and a count of the files a path matches.
 
 A job that skips an approval shows a chip on its page: **no approvals** when it skips both, **plan not approved** or **push not approved** when it skips one.
 
@@ -355,7 +355,7 @@ The tab is read-only. It shows names and yes or no, never a secret value. Result
 | Check | Good when | Otherwise |
 | --- | --- | --- |
 | Pi | `pi --version` works | fail |
-| Permission gate | The northernaut-pi package is in Pi's `settings.json` | fail, or warn if `CREW_PI` is set, because crew cannot see what that command loads |
+| Permission gate | The northernaut-pi package is in Pi's `settings.json`, and its gate is northernaut-pi ab2a368 or later | fail, or warn if `CREW_PI` is set, because crew cannot see what that command loads. warn when the gate is older than ab2a368: a crew step could then read crew's state by a relative path, grants are ignored, and the settings' Tier 2 paths stop only crew's own checks. Crew finds the gate's `extensions/lib/gate-rules.ts` in a local package path, in the folder where Pi installs a git package (`<Pi's folder>/git/<host>/<owner>/northernaut-pi`), or else in `CREW_PI_REPO`, and checks it as the durable engine does. When it finds none (an npm package, say), the row stays ok and says crew could not check the version. The check never stops a step. |
 | Provider logins | `auth.json` in Pi's folder has a name | fail |
 | MCP servers | `mcp.json` names a server with `arc` | warn |
 | GitHub CLI | `gh auth status` works | fail |

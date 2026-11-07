@@ -68,14 +68,14 @@ export function riskMapSection(settings, riskMap, scope, folders) {
 			<label class="radio"><input type="radio" id="rm-scope-all" name="rm-scope-kind" value="all" ${scope ? "" : "checked"}> All folders</label>
 			<label class="radio"><input type="radio" id="rm-scope-folder" name="rm-scope-kind" value="folder" ${scope ? "checked" : ""}> This folder</label></fieldset>
 		<div class="row scope-row" ${scope ? "" : "hidden"}><select id="rm-scope" class="field grow" aria-label="Folder">${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="risk">Choose folder</button></div>
-		<p class="muted" id="rm-merge">The lists add up: a folder uses its repo's risk-map.yml, the paths for all folders and its own paths together. In a folder with no risk-map.yml, the paths you set replace the built-in list.</p>
+		<p class="muted" id="rm-merge">The lists add up: a folder uses its repo's risk-map.yml (or the built-in list, when it has none), the paths for all folders and its own paths together. Your paths never remove a path.</p>
 		<h3>Paths that apply${scope ? " to this folder" : ""}</h3>
 		${effectiveList(riskMap)}
 		<p class="muted" id="rm-note">${scope ? "A risk-map.yml in the folder adds its own paths." : "A folder with a risk-map.yml adds its own paths."}</p>
-		<p class="note warn" id="rm-gate"><b>Crew's checks use these paths; the permission gate does not.</b> The gate reads only the repo's risk-map.yml. A path you add here makes crew stop at the plan and before a push, but it does not stop a worker step from editing that file. To have the gate block it too, add it to the repo's risk-map.yml.</p>
+		<p class="note" id="rm-gate"><b>The permission gate uses your paths too.</b> Crew stops at the plan and before a push, and crew gives your paths to the gate for each step, so the gate refuses a worker step's edit of such a file. This needs northernaut-pi ab2a368 or later: an older gate uses only the repo's risk-map.yml.</p>
 		${LEGEND}
 		<h3>The built-in list</h3>
-		<p class="muted">${builtinUsed ? "In use here: nothing else is set." : "Not in use here. Crew uses it only in a folder with no risk-map.yml, when no path is set."} The Always paths apply everywhere.</p>
+		<p class="muted">${builtinUsed ? (scope ? "In use here: this folder has no risk-map.yml." : "In use in every folder with no risk-map.yml.") : "Not in use here: the folder's risk-map.yml takes its place."} The Always paths apply everywhere.</p>
 		<ul class="risk-list" aria-label="The built-in list">${builtin.map((g) => `<li><code>${esc(g)}</code>${riskMap.always.includes(g) ? ` <span class="chip">Always</span>` : ""}${reason(g)}</li>`).join("")}</ul>
 		<h3>${scope ? "Your paths for this folder" : "Your paths for all folders"}</h3>
 		<ul class="rm-rows" id="rm-rows" aria-label="Your paths">${own.map(pathRow).join("")}</ul>
@@ -84,7 +84,6 @@ export function riskMapSection(settings, riskMap, scope, folders) {
 		<div class="row"><input id="rm-add" class="field grow mono" placeholder="src/payments/**" aria-describedby="rm-add-problem rm-add-help" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn" type="button" data-rm-add>Add path</button></div>
 		<p class="bad-text" id="rm-add-problem" aria-live="polite"></p>
 		<p class="muted" id="rm-add-help">For example <code>src/payments/**</code> (a folder and everything in it), <code>**/*.sql</code> (every .sql file), <code>config/keys.json</code> (one file). <code>*</code> stays inside one folder, <code>**</code> crosses folders.</p>
-		<p class="warn" id="rm-warn" ${riskMap.lowers ? "" : "hidden"}>These paths replace the built-in list here, because there is no risk-map.yml. Add the built-in paths too if you still want them.</p>
 		<p id="rm-error" class="bad-text" role="alert"></p>
 		<button class="btn primary" data-save-riskmap>Save paths</button>`;
 }

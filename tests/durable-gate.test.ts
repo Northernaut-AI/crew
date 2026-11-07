@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { gateDecision, tier2Refused } from "../src/engines/durable-gate.ts";
+import { gateDecision, type GateRules, tier2Refused } from "../src/engines/durable-gate.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 
 const GATE_BLOCK = /blocked|may not send work outside|may not read or change crew's own state|not approved/i;
 const cwd = mkdtempSync(join(tmpdir(), "crew-gate-"));
 after(() => rmSync(cwd, { recursive: true, force: true }));
 
-const bash = (command: string, over: { role?: string; allowedCommands?: string[] } = {}) =>
-	gateDecision({ tool: "bash", command, cwd, role: over.role ?? "worker", ...(over.allowedCommands ? { allowedCommands: over.allowedCommands } : {}) }, rules);
-const file = (tool: string, path: string | undefined) => gateDecision({ tool, ...(path !== undefined ? { path } : {}), cwd, role: "worker" }, rules);
+const bash = (command: string, over: { role?: string; allowedCommands?: string[]; grantedCommands?: string[]; tier2Globs?: string[] } = {}) =>
+	gateDecision({ ...over, tool: "bash", command, cwd, role: over.role ?? "worker", input: { command } }, rules);
+const file = (tool: string, path: string | undefined, tier2Globs?: string[]) => gateDecision({ tool, ...(path !== undefined ? { path } : {}), cwd, role: "worker", ...(tier2Globs ? { tier2Globs } : {}), input: { path } }, rules);
 
 describe("gateDecision (permission-gate rules minus Jev)", () => {
 	const blocks: { block: true; reason: string }[] = [];
@@ -62,14 +62,56 @@ describe("gateDecision (permission-gate rules minus Jev)", () => {
 	test("crew's own state is refused first, for any tool, also when the command is allowed (#101: grants live in the job file)", () => {
 		const home = "/home/me/.crew-x";
 		const state = (tool: string, input: object, allowedCommands?: string[]) => gateDecision({ tool, cwd, role: "worker", input, crewHome: home, ...("command" in input ? { command: String(input.command) } : {}), ...(allowedCommands ? { allowedCommands } : {}) }, rules);
-		assert.equal(blocked(state("read", { path: `${home}/panel/token` })), "crew worker may not read or change crew's own state (the panel token, settings, job files): read");
+		assert.equal(blocked(state("read", { path: `${home}/panel/token` })), "crew worker may not read or change crew's own state (the panel token, settings, job and run files): read: named in the input");
 		assert.match(blocked(state("bash", { command: `cat ${home}/jobs/j1.json` }, [`cat ${home}/jobs/j1.json`])), /^crew worker may not read or change crew's own state/);
 		assert.match(blocked(state("write", { path: "/home/me/.crew/settings.json", content: "{}" })), /crew's own state/);
 		assert.equal(state("read", { path: `${home}/worktrees/j1/src/a.ts` }), undefined, "a worktree job runs inside CREW_HOME");
 	});
 
+	test("crew's state by resolved path, from a job worktree: `../../panel/token`, a `cd`, and the read tool (northernaut-pi #22)", () => {
+		const home = mkdtempSync(join(tmpdir(), "crew-home-"));
+		after(() => rmSync(home, { recursive: true, force: true }));
+		const wt = join(home, "worktrees", "crew-j1");
+		mkdirSync(join(home, "panel"), { recursive: true });
+		mkdirSync(wt, { recursive: true });
+		writeFileSync(join(home, "panel", "token"), "t");
+		const at = (tool: string, input: { command?: string; path?: string }) => gateDecision({ tool, cwd: wt, role: "worker", input, crewHome: home, ...input }, rules);
+		assert.match(blocked(at("bash", { command: "cat ../../panel/token" })), /^crew worker may not read or change crew's own state .*: bash: /);
+		assert.match(blocked(at("bash", { command: "cd ../.. && cat panel/token" })), /crew's own state/);
+		assert.match(blocked(at("read", { path: "../../panel/token" })), /crew's own state .*: read: /);
+		assert.match(blocked(at("grep", { path: "../../lists" })), /crew's own state/, "lists/ too: all of the crew home but worktrees/ and trials/");
+		assert.equal(at("read", { path: "src/a.ts" }), undefined);
+	});
+
+	test("a read-only command that leaves the project is not allowed outright for a crew role", () => {
+		assert.match(blocked(bash("cat ../x")), /^Command touches Tier 2 or unchecked path\(s\): .*outside the project.* \(blocked: no UI to confirm\): cat \.\.\/x$/);
+		assert.equal(bash("cat x"), undefined);
+	});
+
+	test("a grant allows only the exact command, trimmed; the allowed list still takes plain words (CREW_GRANTED_COMMANDS)", () => {
+		assert.equal(bash("  npm test\n", { grantedCommands: ["npm test"] }), undefined);
+		assert.match(blocked(bash("npm test --watch", { grantedCommands: ["npm test"] })), /^Unchecked command \(blocked: no UI to confirm\): npm test --watch$/);
+		assert.equal(bash("npm test --watch", { allowedCommands: ["npm test"] }), undefined, "the product's own list keeps its rule");
+		assert.match(blocked(bash("npm test > package.json", { grantedCommands: ["npm test > package.json"] })), /^Command touches Tier 2/, "Tier 2 comes first");
+		assert.match(blocked(bash("git push", { grantedCommands: ["git push"] })), /may not send work outside/);
+	});
+
+	test("the settings' Tier 2 globs are added to the gate's list, for files and commands (CREW_TIER2_GLOBS)", () => {
+		assert.equal(file("write", "web/a.ts"), undefined);
+		assert.match(blocked(file("write", "web/a.ts", ["web/**"])), /^Tier 2 file \(blocked: no UI to confirm\): web\/a\.ts$/);
+		assert.match(blocked(bash("echo x > web/a.ts", { tier2Globs: ["web/**"], grantedCommands: ["echo x > web/a.ts"] })), /^Command touches Tier 2 or unchecked path\(s\): web\/a\.ts/);
+		assert.match(blocked(file("edit", ".github/x", ["web/**"])), /Tier 2 file/, "never removes one");
+		assert.match(blocked(file("write", "src/a.ts", ["x".repeat(201), " ", " src/** "])), /Tier 2 file/, "the gate's own parse: bad entries are dropped, the others trimmed and used");
+	});
+
+	test("an error in the rules blocks the call, never allows it", () => {
+		const broken = { ...rules, isOutbound: () => { throw new Error("boom"); } } as unknown as GateRules;
+		const d = gateDecision({ tool: "bash", command: "ls", cwd, role: "worker", input: { command: "ls" } }, broken);
+		assert.equal(blocked(d), "Tool call could not be checked (boom) (blocked: no UI to confirm): bash");
+	});
+
 	test("every block reason matches crew's GATE_BLOCK", () => {
-		assert.ok(blocks.length >= 8);
+		assert.ok(blocks.length >= 20);
 		for (const b of blocks) assert.match(b.reason, GATE_BLOCK);
 	});
 });

@@ -46,7 +46,7 @@ Errors have the body `{ "error": "<message>" }`.
 | `GET /api/improve` | | Improve runs, newest first |
 | `GET /api/board` | `repo` (absolute path), `fresh=1` skips the 30 second cache | `{ lock, worktrees, lists, jobs, github }`. `lists`: this folder's list runs, newest first, each with `driver`, the pid of the process that drives it now. `jobs`: this folder's jobs. `github`: `{ slug, url, issues, prs, methods }`, or `{ error }` when it cannot be read (still status 200). Each PR has `ci`, `sha` and `blockers`, the reasons it cannot merge. |
 | `GET /api/system` | | `{ checks, sessions, skills, branches }` |
-| `GET /api/settings` | `repo` (optional, absolute path without `..`; 400 otherwise) | `{ settings, defaults, spend, riskMap, modelChoices, modelsError }`. `spend`: `{ capUsd, window, since, spentUsd }`, the spending cap for all jobs and the spend in its window (`capUsd` absent with no cap, `since` absent for `total`). `modelChoices` comes from `pi --list-models`. `modelsError` is there when Pi lists none. `riskMap`: `{ defaults, always, sources, lowers }` for all folders, or for `repo`. `defaults` and `always` are the built-in lists. `sources` is the list that crew's checks use, as `{ glob, source }` where `source` is `always`, `risk-map.yml`, `folder`, `global` or `defaults`. For a `repo`, it reads only that folder's `risk-map.yml` `tier2:` globs. `lowers` is true when a list in the settings replaces the built-in list. |
+| `GET /api/settings` | `repo` (optional, absolute path without `..`; 400 otherwise) | `{ settings, defaults, spend, riskMap, modelChoices, modelsError }`. `spend`: `{ capUsd, window, since, spentUsd }`, the spending cap for all jobs and the spend in its window (`capUsd` absent with no cap, `since` absent for `total`). `modelChoices` comes from `pi --list-models`. `modelsError` is there when Pi lists none. `riskMap`: `{ defaults, always, sources }` for all folders, or for `repo`. `defaults` and `always` are the built-in lists. `sources` is the list that crew's checks use, as `{ glob, source }` where `source` is `always`, `risk-map.yml`, `folder`, `global` or `defaults`. For a `repo`, it reads only that folder's `risk-map.yml` `tier2:` globs. |
 | `GET /api/folders` | `path` (optional; default the browse root) | `{ path, root, kind, parent, entries, more }`. `kind` says if `path` itself is a repo. Folder names only, inside the browse root (the user's home). 400 for a path outside it. |
 | `GET /api/runs` | | Panel runs, newest first |
 | `GET /api/runs/<run>` | | `{ run, log }`. The log has secrets hidden, and only its last 200,000 characters. |
@@ -79,7 +79,7 @@ data: {"kind":"jobs"}
 POST /api/settings
 ```
 
-The answer is `200` with `{ "settings": <the new settings> }`, and a `warning` when a Tier 2 list replaces the built-in list. A refused save is `400` with `{ "error" }`, and it changes nothing. See [settings.json](configuration.md#settingsjson).
+The answer is `200` with `{ "settings": <the new settings> }`. A refused save is `400` with `{ "error" }`, and it changes nothing. See [settings.json](configuration.md#settingsjson).
 
 | Field | Rule |
 | --- | --- |

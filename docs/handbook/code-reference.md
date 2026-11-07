@@ -149,7 +149,7 @@ Helpers of the dispatcher.
 | `lastOutput` | The last finished output of a role, without its issue blocks. |
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
-| `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor` plus the step's one-time grant (#101). |
+| `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor`; the step's one-time grant (#101) goes in `grantedCommands` (`CREW_GRANTED_COMMANDS`, exact only), and the settings' Tier 2 globs for the job's folder in `tier2Globs` (`CREW_TIER2_GLOBS`, #145). It reads the settings from the crew home it is given. |
 | `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox or with `testsLocally` (#69). |
 | `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. A one-time grant ends with the step, success or not. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
@@ -176,7 +176,7 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | --- | --- |
 | `parkOn` | After a worker or reviewer step: the commands it asked for, grantable or not, become the job's `pendingCommands`, and the note (after a note the step already left). Never for a CI job, a command a person denied or went on without (`ranByPerson`), or one this very step was granted. |
 | `parkNote`, `fenced` | The note of a parked job: the exact commands, one per line in a fence that none of them can close, shown with `shownCommand` and never cut (only a too-long one is), and what approve and reject do. The ones no grant can allow come in their own list, each with its reason: run it yourself, then approve to go on without it. |
-| `GRANT_RISK`, `OTHERS_RISK` | What a grant allows beyond the command, and the line for a board or fix job. The panel says the same words. |
+| `GRANT_RISK`, `OTHERS_RISK` | What a grant allows (only the exact command) and runs, and the line for a board or fix job. The panel says the same words. |
 | `workerStop` | Why a worker round stops: a base-branch merge stop first, then a park, then no commits. A parked round that made commits keeps `headAfter`. |
 | `asksHash`, `asksArgs`, `checkAsks`, `MAX_RESULT_CHARS` | The short hash of the commands a parked job waits on (`none` when it waits on none); the panel's `asks` as `--asks <hash>`; and the check before `crew approve` changes anything, which also refuses `none` once the job is parked.. `MAX_RESULT_CHARS`: the longest `--result` text. |
 | `fromHuman` | `crew approve` from `needs_human`: a parked job with a grant commits hand edits, then runs the refused role again with it. With nothing grantable it goes on as `afterHuman` says, and a review keeps its verdict only when the head is still the commit it reviewed and no `--result` came with the approve: the same round goes on from it, with no new step. A hand commit made during the park, or a result text, gets a new review. A `--result` text goes to the next worker or reviewer prompt. Moved here from `src/flow.ts`. |
@@ -206,7 +206,7 @@ Accept proposal (#137): `crew approve` of a board job that ended as `proposal`.
 
 ## src/proposals-left.ts
 
-`<CREW_HOME>/proposals.json` (#137): `<folder>#<issue>` for each board issue whose newest job ended as a proposal. It outlives the job file. Written as `push-urls.json` is. The gate does not protect it yet: a step could remove or add entries, or break the file.
+`<CREW_HOME>/proposals.json` (#137): `<folder>#<issue>` for each board issue whose newest job ended as a proposal. It outlives the job file. Written as `push-urls.json` is. The gate keeps steps out of it, as out of the rest of the crew home (northernaut-pi ab2a368).
 
 | Name | Purpose |
 | --- | --- |
@@ -264,11 +264,11 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
-| `stepEnv` | The environment of one step. |
+| `stepEnv` | The environment of one step. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `providerNames`, `hasJevKey` | The provider names in Pi's `auth.json` (names only), and whether Jev has a key: `TYPESAFE_API_KEY`, or a Typesafe or Jev login. The panel's health check and the #69 warning use it. |
-| `defaultPiDir`, `gatePackageInstalled` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), and whether its `settings.json` lists the northernaut-pi package. |
+| `defaultPiDir`, `gatePackageInstalled`, `gatePackageSources` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), whether its `settings.json` lists the northernaut-pi package, and those package sources. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
@@ -285,14 +285,16 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 
 | Name | Purpose |
 | --- | --- |
-| `DurableEngine` | Experimental engine on Pi Durable, for local jobs. See `docs/adr/0003-durable-engine.md`. It refuses to start a step when the northernaut-pi gate rules lack `touchesCrewState`. |
+| `DurableEngine` | Experimental engine on Pi Durable, for local jobs. See `docs/adr/0003-durable-engine.md`. It refuses to start a step when the northernaut-pi gate rules are older than ab2a368 (any name in `GATE_RULE_NAMES`, or `FS_BUDGET`, missing), or not found. |
 
 ## src/engines/durable-gate.ts
 
 | Name | Purpose |
 | --- | --- |
-| `GateRules`, `GateInput` | Types: the rules of the permission gate, and one tool call. |
-| `gateDecision` | Runs the rules on one tool call. Returns the reason if the gate blocks it. Crew's own state (`touchesCrewState`) comes first, for every tool, as in the Pi gate. |
+| `GateRules`, `GateInput` | Types: the rules of the permission gate (northernaut-pi ab2a368 or later), and one tool call, with its grants and the settings' Tier 2 globs. |
+| `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` needs before it starts a step. |
+| `missingGateRules` | What a loaded gate-rules module lacks of the ab2a368 contract (`GATE_RULE_NAMES` and `FS_BUDGET`). `DurableEngine` and the panel's health check use it. |
+| `gateDecision` | Runs the rules on one tool call, in the Pi gate's order for a crew role: crew's state by resolved path (`crewStateHit`) for every tool; then outbound, dangerous, read-only, outside and Tier 2 paths (`outsidePathsInCommand`, with the added globs), an exact grant and the allowed list. Returns the reason if the gate blocks it. An error in the rules blocks the call. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
 | `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
 | `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, a hidden character, one word, or ends with an option. `grantableAsk` is one with no `why`. |
@@ -416,10 +418,10 @@ The base branch (#131), for `src/actions.ts`.
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them. A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
 | `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
-| `settingsTier2`, `replacesTier2Defaults` | The two Tier 2 lists that apply to a folder, and whether a list replaces the built-in one (no `risk-map.yml`, a non-empty list). |
+| `settingsTier2` | The two Tier 2 lists that apply to a folder: its own and the global one. `checkSettings` keeps them at most 100 globs together. |
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
-| `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate and a repo, it refuses a Tier 2 list that replaces the built-in one. |
+| `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
 | `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. |
@@ -621,8 +623,9 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `diffLines` | Reads the added and removed lines of a diff. |
 | `TEST_FILE` | The pattern for test files. |
 | `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
-| `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, `risk-map.yml`, folder, global or built-in. They need the crew home, to read the settings. |
-| `riskMapGlobs`, `tier2Builtins`, `tier2Lowered` | The globs in a repo's `risk-map.yml`, the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144), and whether the settings replace the built-in list. |
+| `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, built-in (with no `risk-map.yml`), `risk-map.yml`, folder or global. The settings only add (#153). They need the crew home, to read the settings. |
+| `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each), for the gate's `CREW_TIER2_GLOBS` (#145). |
+| `riskMapGlobs`, `tier2Builtins` | The globs in a repo's `risk-map.yml`, the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144). |
 | `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
 | `planFiles` | The paths in a plan row's Files cell, each with whether the planner marked it `(deleted)` (#139). The marker never hides a path from the Tier 2 check. |
 
@@ -771,7 +774,8 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
 | `providerNames`, `mcpServerNames` | Names only, never values. `providerNames` comes from `src/engine.ts`. |
-| `checkHealth` | Runs all [System checks](panel.md#system-tab). |
+| `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
+| `gateRulesFile` | The installed gate's `extensions/lib/gate-rules.ts`: a local northernaut-pi package path, Pi's git install folder (`<piDir>/git/<host>/<owner>/northernaut-pi`), then the northernaut-pi checkout. |
 | `HealthCache` | Keeps the results for 30 seconds. |
 | `firstLine`, `readJson` | Helpers. |
 

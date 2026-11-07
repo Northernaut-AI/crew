@@ -31,8 +31,8 @@ export interface CrewSettings {
 	/** For every repo, under each repo's `.crew.json`. A role's model, or `{ model, fallback }` (#117). */
 	models?: ModelSettings;
 	/**
-	 * More Tier 2 globs for every folder, on top of the repo's risk-map.yml. They stop crew's own checks (plan, push, list run, CI);
-	 * the permission gate reads only the repo's risk-map.yml, so it does not enforce them on a worker.
+	 * More Tier 2 globs for every folder, on top of the repo's risk-map.yml (or the built-in list, with none: they only add, #153).
+	 * They stop crew's own checks (plan, push, list run, CI), and the permission gate gets them as CREW_TIER2_GLOBS (#145).
 	 */
 	tier2Paths?: string[];
 	/** Per folder (the job's main checkout), over `.crew.json`. */
@@ -151,6 +151,9 @@ export function checkSettings(v: unknown): CrewSettings {
 			for (const key of Object.keys(entry)) if (key !== "models" && key !== "tier2Paths") throw new Error(`repos: ${key} cannot be set for one folder`);
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
 			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
+			// The gate uses only the first MAX_TIER2_GLOBS of CREW_TIER2_GLOBS (#145): a folder's list and the global one together stay within it.
+			const both = new Set([...((entry.tier2Paths as string[] | undefined) ?? []), ...((v.tier2Paths as string[] | undefined) ?? [])]);
+			if (both.size > MAX_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_TIER2_GLOBS} globs (${both.size})`);
 		}
 	}
 	return v as CrewSettings;
@@ -160,15 +163,6 @@ export function checkSettings(v: unknown): CrewSettings {
 export function settingsTier2(settings: CrewSettings, repo: string): { folder: string[]; global: string[] } {
 	const key = Object.keys(settings.repos ?? {}).find((k) => resolve(k) === resolve(repo));
 	return { folder: (key ? settings.repos?.[key]?.tier2Paths : undefined) ?? [], global: settings.tier2Paths ?? [] };
-}
-
-/**
- * True when a Tier 2 list in the settings replaces the built-in defaults for this folder: no risk-map.yml in the repo, and a
- * non-empty list. The permission gate keeps the defaults, so crew's checks and the gate then disagree.
- */
-export function replacesTier2Defaults(settings: CrewSettings, repo: string): boolean {
-	const { folder, global } = settingsTier2(settings, repo);
-	return !existsSync(join(repo, "risk-map.yml")) && (folder.length > 0 || global.length > 0);
 }
 
 /** No file: no settings. A broken file stops the command: falling back to defaults could silently change who approves. */
@@ -194,7 +188,7 @@ export function saveSettings(home: string, settings: CrewSettings): void {
 /** The settings after a save from the panel, refused if no job could run with them. */
 export function updateSettings(current: CrewSettings, update: SettingsUpdate): CrewSettings {
 	// runTests is set by hand in the file only: a panel token (which a step can read) must not turn on code runs outside the gate.
-	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths adds to what stops them; with no risk-map.yml it replaces the built-in list (see tier2Lowered).
+	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "models", "repo", "spendCapUsd", "spendWindow"].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
@@ -278,12 +272,10 @@ export interface RunFlags {
 /**
  * The approvals and filing of a new local job. Per approval, the first answer wins: its own flag, the job's `--auto-approve`,
  * the settings' own skip, the settings' old `autoApprove`. `plain`: this run has no permission gate, and a job with neither a
- * gate nor an approval has nothing left to stop it. With `repo`, a plain run is also refused when a Tier 2 list in the settings
- * replaces the built-in defaults for it: with no gate, crew's own checks would be the only guard, and the list made them weaker.
+ * gate nor an approval has nothing left to stop it.
  */
-export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false, repo?: string): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal" } {
+export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal" } {
 	if (plain && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
-	if (plain && repo !== undefined && replacesTier2Defaults(settings, repo)) throw new Error(`the Tier 2 paths in the settings replace the built-in list for ${repo} (it has no risk-map.yml), and this run has no permission gate (CREW_PI_NO_EXTENSIONS). Remove tier2Paths from settings.json, add a risk-map.yml to the repo, or run with the gate`);
 	const skip = (own: boolean | undefined, global: boolean | undefined) => !plain && (own ?? flags.autoApprove ?? global ?? settings.autoApprove ?? false);
 	const noIssues = flags.noIssues ?? settings.fileIssues === false;
 	return {

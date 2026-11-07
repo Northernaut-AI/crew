@@ -31,7 +31,8 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  * - CREW_ROLE is set, so the permission gate blocks every outbound command (push, PR, POST)
  *   inside the step: only the crew pushes, after a human approves.
  * - CREW_ALLOWED_COMMANDS (JSON) lists the product's own commands and the test command, which the gate
- *   then allows without a human or Jev (CI, and local jobs since #69).
+ *   then allows without a human or Jev (CI, and local jobs since #69). CREW_GRANTED_COMMANDS (JSON) holds a person's
+ *   one-time grants, which the gate allows only as typed (#101), and CREW_TIER2_GLOBS (JSON) the settings' Tier 2 globs (#145).
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
 /**
@@ -50,16 +51,20 @@ export function withCost(e: unknown, cost: number): StepError {
 /** Pi's agent folder: its settings.json lists the packages Pi loads. */
 export const defaultPiDir = (env: NodeJS.ProcessEnv = process.env) => env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 
-/** Is the northernaut-pi package, which brings the permission gate, in Pi's settings? Pi lists a package as a string or as `{ source }`. */
-export function gatePackageInstalled(piDir: string): boolean {
+/** The northernaut-pi package sources, which bring the permission gate, in Pi's settings. Pi lists a package as a string or as `{ source }`. */
+export function gatePackageSources(piDir: string): string[] {
 	let packages: unknown;
 	try {
 		packages = JSON.parse(readFileSync(join(piDir, "settings.json"), "utf8"))?.packages;
 	} catch {
-		return false;
+		return [];
 	}
-	return Array.isArray(packages) && packages.some((p) => /(?:^|[/\\:])northernaut-pi(?:\.git)?(?:@[^/\\]*)?[/\\]?$/.test(String(typeof p === "string" ? p : (p as { source?: unknown })?.source)));
+	const sources = Array.isArray(packages) ? packages.map((p) => String(typeof p === "string" ? p : (p as { source?: unknown })?.source)) : [];
+	return sources.filter((s) => /(?:^|[/\\:])northernaut-pi(?:\.git)?(?:@[^/\\]*)?[/\\]?$/.test(s));
 }
+
+/** Is the northernaut-pi package in Pi's settings? */
+export const gatePackageInstalled = (piDir: string): boolean => gatePackageSources(piDir).length > 0;
 
 /** Provider names in Pi's auth.json. Names only: the values are never kept. */
 export function providerNames(piDir: string): string[] | undefined {
@@ -201,16 +206,18 @@ function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /**
  * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
- * CREW_ALLOWED_COMMANDS (CI) and CREW_SANDBOX/CREW_SANDBOX_ROOT (local sandbox) come only from the job,
- * never from crew's own environment.
+ * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS and CREW_SANDBOX/CREW_SANDBOX_ROOT come only from the job,
+ * never from crew's own environment (a value in your shell would reach every step).
  */
 export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[]): NodeJS.ProcessEnv {
-	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
+	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
 	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropEnv.includes(k) && !fromJob.includes(k)));
 	return {
 		...(dropEnv.length ? noGitHubLogin(kept) : kept),
 		CREW_ROLE: req.role,
 		...(req.allowedCommands ? { CREW_ALLOWED_COMMANDS: JSON.stringify(req.allowedCommands) } : {}),
+		...(req.grantedCommands?.length ? { CREW_GRANTED_COMMANDS: JSON.stringify(req.grantedCommands) } : {}),
+		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
 	};
 }

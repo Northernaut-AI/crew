@@ -78,7 +78,7 @@ export async function runWithFallback(engine: Engine, store: Store, job: Job, st
 	const clash = job.ci ? undefined : vendorClash(job, step.role, step.model, cfg);
 	if (clash) throw new Error(`${step.role}: ${step.model} may not run: ${clash}`);
 	try {
-		return await runCounted(engine, store.dir, job, step, stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume), save);
+		return await runCounted(engine, store.dir, job, step, stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume, store.dir), save);
 	} catch (e) {
 		if (step.fallbackFrom && !cancelRequested(store.dir, job.id)) throw fallbackFailed(step, e, save); // it already ran on its fallback (a resume)
 		const why = fallbackReason(e);
@@ -95,7 +95,7 @@ export async function runWithFallback(engine: Engine, store: Store, job: Job, st
 		save();
 	}
 	try {
-		await runCounted(engine, store.dir, job, step, stepRequest(job, step, cfg, prompt, false), save);
+		await runCounted(engine, store.dir, job, step, stepRequest(job, step, cfg, prompt, false, store.dir), save);
 	} catch (e) {
 		throw cancelRequested(store.dir, job.id) ? e : fallbackFailed(step, e, save);
 	}

@@ -209,25 +209,8 @@ describe("what a new job starts with", () => {
 });
 
 describe("tier2Paths and a run with no gate", () => {
-	const withFile = () => {
-		const r = dir();
-		writeFileSync(join(r, "risk-map.yml"), "tier2:\n  - src/x/**\n");
-		return r;
-	};
-
-	test("refused when the list replaces the defaults for that repo", () => {
-		const repo = dir();
-		assert.throws(() => resolveRunOptions({ tier2Paths: ["web/**"] }, {}, true, repo), /Tier 2 paths in the settings replace the built-in list.*permission gate/);
-		assert.throws(() => resolveRunOptions({ repos: { [repo]: { tier2Paths: ["web/**"] } } }, {}, true, repo), /Tier 2 paths/);
-	});
-
-	test("not refused with a repo file, an empty or another folder's list, a gate, or no repo", () => {
-		const repo = dir();
-		assert.deepEqual(resolveRunOptions({ tier2Paths: ["web/**"] }, {}, true, withFile()), {});
-		assert.deepEqual(resolveRunOptions({ tier2Paths: [] }, {}, true, repo), {});
-		assert.deepEqual(resolveRunOptions({ repos: { [dir()]: { tier2Paths: ["web/**"] } } }, {}, true, repo), {});
-		assert.deepEqual(resolveRunOptions({ tier2Paths: ["web/**"] }, {}, false, repo), {}, "the gate is on");
-		assert.deepEqual(resolveRunOptions({ tier2Paths: ["web/**"] }, {}, true), {}, "no repo to look at");
+	test("not refused: a list in the settings only adds to the built-in one, also with no risk-map.yml (#153)", () => {
+		assert.deepEqual(resolveRunOptions({ tier2Paths: ["web/**"], repos: { [dir()]: { tier2Paths: ["web/**"] } } }, {}, true), {});
 	});
 });
 
@@ -266,6 +249,14 @@ describe("tier2Paths", () => {
 			assert.throws(() => updateSettings({}, { tier2Paths: [g] }), new RegExp(`tier2Paths: ${(globProblem(g) ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 		}
 		for (const g of ["src/payments/**", "**/*.sql", " a/** ", "a..b"]) assert.equal(globProblem(g), undefined, g);
+	});
+
+	test("a folder's list and the global one together hold at most 100 globs: the gate uses only the first 100 of CREW_TIER2_GLOBS (#145)", () => {
+		const globs = (from: number, n: number) => Array.from({ length: n }, (_, i) => `d${from + i}/**`);
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 60), repos: { "/r": { tier2Paths: globs(0, 100) } } }), "a glob in both counts once");
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 50), repos: { "/r": { tier2Paths: globs(50, 50) } } }));
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 50), repos: { "/r": { tier2Paths: globs(50, 51) } } }), /repos: \/r: tier2Paths: with the global tier2Paths, at most 100 globs \(101\)/);
+		assert.throws(() => updateSettings({ repos: { "/r": { tier2Paths: globs(0, 60) } } }, { tier2Paths: globs(60, 41) }), /at most 100 globs/, "a panel save of the global list too");
 	});
 
 	test("the panel sets the global list, trimmed; an empty list clears the key", () => {

@@ -273,7 +273,7 @@ describe("the System tab and the gate", () => {
 		const piDir = join(home, "agent");
 		mkdirSync(piDir, { recursive: true });
 		if (settings) writeFileSync(join(piDir, "settings.json"), JSON.stringify(settings));
-		const checks = await checkHealth({ home, piDir, env, exec: async () => ({ code: 0, out: "1.5.0" }) });
+		const checks = await checkHealth({ home, piDir, env, exec: async () => ({ code: 0, out: "1.5.0" }), piRepo: join(home, "no-pi") });
 		assert.ok(!checks.some((c) => c.id === "northernaut-pi"), "there is no such command to check");
 		return checks.find((c) => c.id === "gate")!;
 	};

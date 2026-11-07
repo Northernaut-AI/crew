@@ -8,7 +8,7 @@ logbook, so a job survives a crash or restart and continues where it stopped.
 
 ## Requirements
 - Node.js 24 (`.node-version`; minimum 22.19), Pi 1.5.0 (tested; `~1.5.0`), Git Bash
-- The shared Pi package `northernaut-pi` installed
+- The shared Pi package `northernaut-pi` installed, ab2a368 or later (its gate reads `CREW_GRANTED_COMMANDS` and `CREW_TIER2_GLOBS`)
 
 ## Setup
 
@@ -328,7 +328,7 @@ CREW_ENGINE=durable crew approve <job>
 ```
 
 Use the same `CREW_ENGINE` for every command of a job. `CREW_PI_REPO` points at your northernaut-pi
-checkout (default `~/dev/northernaut-pi`): the engine loads the permission gate rules from
+checkout (default `~/dev/northernaut-pi`, ab2a368 or later): the engine loads the permission gate rules from
 `extensions/lib/gate-rules.ts` and lists the skills in `skills/`.
 
 How it works: each job has one SQLite file, `~/.crew/durable/<job>.sqlite` (Pi Durable has no

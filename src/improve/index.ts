@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { settingsTier2Globs } from "../ci-checks.ts";
 import { loadConfig, type CrewConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
 import { assertDocker, assertSandboxEngine, dockerCli, nestedGitDirs, removeSandbox, trialSandbox, type DockerCli } from "../sandbox.ts";
@@ -94,7 +95,7 @@ export class Improver {
 			}
 			const coach = await this.engine.runStep({
 				role: "coach", sessionId: `${run.id}-coach`, model: cfg.models.coach, tools: cfg.tools.coach,
-				prompt: coachPrompt(job, listSkillFiles(piRepo)), cwd: piRepo, resume: false,
+				prompt: coachPrompt(job, listSkillFiles(piRepo)), cwd: piRepo, resume: false, ...this.tier2(piRepo),
 			});
 			run.coachCost = coach.cost;
 			run.costTotal = totalCost(run);
@@ -287,12 +288,18 @@ export class Improver {
 		return winners.filter((i) => !dropped.has(i));
 	}
 
+	/** The settings' Tier 2 globs for `folder`, for the gate (CREW_TIER2_GLOBS, #145), as every job step gets them. No grants: improve never parks. */
+	private tier2(folder: string): { tier2Globs?: string[] } {
+		const globs = settingsTier2Globs(folder, this.store.dir);
+		return globs.length ? { tier2Globs: globs } : {};
+	}
+
 	private async step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string) {
 		if (ctx.run.costTotal + STEP_RESERVE_USD > ctx.run.costCap) throw new BudgetExceeded(ctx.run);
 		const sandbox = ctx.cfg.sandbox ? await trialSandbox(cwd, ctx.cfg.sandbox, this.docker) : undefined;
 		if (sandbox) this.containers.add(sandbox.name);
 		try {
-			return await this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS, ...(sandbox ? { sandbox } : {}) });
+			return await this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS, ...this.tier2(ctx.job.baseRepo ?? ctx.job.repo), ...(sandbox ? { sandbox } : {}) });
 		} catch (err) {
 			ctx.run.failedStepCost += FAILED_STEP_ESTIMATE_USD;
 			ctx.run.costTotal = totalCost(ctx.run);
