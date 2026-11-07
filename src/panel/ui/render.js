@@ -195,7 +195,7 @@ export function filingFlags(ci, on) {
 	return on ? { fileIssues: true } : { noIssues: true };
 }
 
-/** Warning text under the New job form. Red (danger) when a box removes a safety step. */
+/** Warning text under the New job form. Red (danger) when a box removes a safety step. A flag left out is off. @param {{ ci?: boolean, skipPermissions?: boolean, confirmPr?: boolean, runHooks?: boolean, noIssues?: boolean, fileIssues?: boolean, skipPlanApproval?: boolean, skipPushApproval?: boolean }} flags */
 export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssues, fileIssues, skipPlanApproval, skipPushApproval }) {
 	const parts = [];
 	if (!ci && skipPlanApproval) parts.push("Plan approval skipped: no person reads the plan before the work begins.");

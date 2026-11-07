@@ -12,6 +12,12 @@ import { readSettings } from "../src/settings.ts";
 const ID = "j202611021906ab12";
 const job = { id: ID, task: "hello <b>", repo: "/r/a", branch: "crew/x", status: "awaiting_plan_approval", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:00Z", updatedAt: "" };
 
+/** What the routes answer, as far as these tests read it (Response.json() gives unknown). */
+type SettingsBody = { settings: { tier2Paths?: string[] }; modelChoices: string[]; modelsError?: string; defaults: Record<string, string>; warning?: string; error: string; riskMap: { always: string[]; defaults: string[]; lowers?: unknown; sources: { glob: string; source: string }[] } };
+type BoardBody = { github: { slug: string; viewer: string; issues: { blockers: number[]; labels: string[]; assignees: string[] }[]; prs: { blockers: number[]; sha: string; review: string }[]; methods: string[]; issuesNotShown: number; error: string }; jobs: { id: string }[]; lock: { locked: boolean } };
+const settingsOf = async (r: Response | Promise<Response>) => (await (await r).json()) as SettingsBody;
+const boardOf = async (r: Response | Promise<Response>) => (await (await r).json()) as BoardBody;
+
 const started: { close: () => Promise<void> }[] = [];
 after(async () => {
 	for (const s of started) await s.close();
@@ -51,13 +57,13 @@ describe("panel server", () => {
 	test("settings: read and saved through the API, with the models Pi lists", async () => {
 		const exec: Exec = async (_cmd, args) => (args[0] === "--list-models" ? { code: 0, out: "provider  model  context\nzai  glm-5.3  1M\nanthropic  claude-opus-5-5  1M\n" } : { code: 1, out: "" });
 		const { home, base, auth } = await boot({ exec });
-		const first = await (await fetch(`${base}/api/settings`, { headers: auth })).json();
+		const first = await settingsOf(fetch(`${base}/api/settings`, { headers: auth }));
 		assert.deepEqual(first.settings, {});
 		assert.deepEqual(first.modelChoices, ["zai/glm-5.3", "anthropic/claude-opus-5-5"]);
 		assert.equal(first.defaults.planner, "anthropic/claude-opus-5-5");
 		const saved = await post(base, { autoApprove: true, models: { planner: "zai/glm-5.3:high" } }, auth);
 		assert.equal(saved.status, 200);
-		assert.deepEqual((await saved.json()).settings, { autoApprove: true, models: { planner: "zai/glm-5.3:high" } });
+		assert.deepEqual((await settingsOf(saved)).settings, { autoApprove: true, models: { planner: "zai/glm-5.3:high" } });
 		assert.deepEqual(readSettings(home), { autoApprove: true, models: { planner: "zai/glm-5.3:high" } });
 	});
 
@@ -69,7 +75,7 @@ describe("panel server", () => {
 		for (const bad of [{ autoApprove: "yes" }, { nope: 1 }, { models: { worker: "--x" } }, { repo: "relative", models: {} }, { models: { reviewer: "anthropic/claude-opus-5-5" } }]) {
 			const r = await post(base, bad, auth);
 			assert.equal(r.status, 400, JSON.stringify(bad));
-			assert.ok((await r.json()).error);
+			assert.ok((await settingsOf(r)).error);
 		}
 		assert.deepEqual(readSettings(home), {});
 	});
@@ -82,16 +88,16 @@ describe("panel server", () => {
 		writeFileSync(join(mapped, "risk-map.yml"), "tier2:\n  - a/**\n");
 		const global = await post(base, { tier2Paths: [" web/** "] }, auth);
 		assert.equal(global.status, 200);
-		const saved = await global.json();
+		const saved = await settingsOf(global);
 		assert.deepEqual(saved.settings.tier2Paths, ["web/**"]);
 		assert.equal(saved.warning, undefined);
 		assert.deepEqual(readSettings(home).tier2Paths, ["web/**"]);
-		const withFile = await (await post(base, { repo: mapped, tier2Paths: ["f/**"] }, auth)).json();
+		const withFile = await settingsOf(post(base, { repo: mapped, tier2Paths: ["f/**"] }, auth));
 		assert.equal(withFile.warning, undefined);
-		const noFile = await (await post(base, { repo: bare, tier2Paths: ["f/**"] }, auth)).json();
+		const noFile = await settingsOf(post(base, { repo: bare, tier2Paths: ["f/**"] }, auth));
 		assert.equal(noFile.warning, undefined, "a folder with no risk-map.yml keeps the built-in list");
 		assert.deepEqual(readSettings(home).repos, { [mapped]: { tier2Paths: ["f/**"] }, [bare]: { tier2Paths: ["f/**"] } });
-		const cleared = await (await post(base, { tier2Paths: [] }, auth)).json();
+		const cleared = await settingsOf(post(base, { tier2Paths: [] }, auth));
 		assert.equal(cleared.warning, undefined);
 		assert.equal(readSettings(home).tier2Paths, undefined);
 	});
@@ -101,7 +107,7 @@ describe("panel server", () => {
 		for (const bad of [{ tier2Paths: ["/abs"] }, { tier2Paths: ["a/../b"] }, { tier2Paths: "web/**" }, { tier2Paths: [3] }, { repo: join(home, "r"), tier2Paths: ["!x"] }]) {
 			const r = await post(base, bad, auth);
 			assert.equal(r.status, 400, JSON.stringify(bad));
-			assert.match((await r.json()).error, /tier2Paths/);
+			assert.match((await settingsOf(r)).error, /tier2Paths/);
 		}
 		assert.deepEqual(readSettings(home), {});
 	});
@@ -112,17 +118,17 @@ describe("panel server", () => {
 		mkdirSync(mapped);
 		writeFileSync(join(mapped, "risk-map.yml"), "tier2:\n  - a/**\n");
 		const get = async (query = "") => fetch(`${base}/api/settings${query}`, { headers: auth });
-		const first = (await (await get()).json()).riskMap;
+		const first = (await settingsOf(get())).riskMap;
 		assert.deepEqual(first.always, ["risk-map.yml", ".pi/**", "**/product-pack.yml"]);
 		assert.ok(first.defaults.includes("**/auth/**"));
 		assert.equal(first.lowers, undefined);
 		assert.deepEqual(first.sources.find((s: { glob: string }) => s.glob === "**/auth/**"), { glob: "**/auth/**", source: "defaults" }, "nothing set: the built-in list applies");
 		await post(base, { tier2Paths: ["g/**"] }, auth);
 		await post(base, { repo: mapped, tier2Paths: ["f/**"] }, auth);
-		const global = (await (await get()).json()).riskMap;
+		const global = (await settingsOf(get())).riskMap;
 		assert.deepEqual(global.sources.at(-1), { glob: "g/**", source: "global" });
 		assert.deepEqual(global.sources.find((s: { glob: string }) => s.glob === "**/auth/**"), { glob: "**/auth/**", source: "defaults" }, "a list adds to the built-in one (#153)");
-		const folder = (await (await get(`?repo=${encodeURIComponent(mapped)}`)).json()).riskMap;
+		const folder = (await settingsOf(get(`?repo=${encodeURIComponent(mapped)}`))).riskMap;
 		assert.deepEqual(folder.sources.map((s: { glob: string; source: string }) => `${s.source}:${s.glob}`), ["always:risk-map.yml", "always:.pi/**", "always:**/product-pack.yml", "risk-map.yml:a/**", "folder:f/**", "global:g/**"]);
 		assert.equal((await get("?repo=relative%2Fpath")).status, 400);
 		assert.equal((await get(`?repo=${encodeURIComponent(`${mapped}/../x`)}`)).status, 400);
@@ -133,12 +139,12 @@ describe("panel server", () => {
 		const check = (globs: unknown, headers: Record<string, string> = auth) => fetch(`${base}/api/globs`, { method: "POST", headers, body: JSON.stringify({ globs }) });
 		const r = await check(["src/**", "/abs", "a/../b", ""]);
 		assert.equal(r.status, 200);
-		const { problems } = await r.json();
+		const { problems } = (await r.json()) as { problems: (string | null)[] };
 		assert.equal(problems[0], null);
-		assert.match(problems[1], /must not start with \/ or !/);
-		assert.match(problems[2], /\.\. segment/);
-		assert.match(problems[3], /cannot be empty/);
-		assert.deepEqual((await (await check([])).json()).problems, []);
+		assert.match(problems[1] ?? "", /must not start with \/ or !/);
+		assert.match(problems[2] ?? "", /\.\. segment/);
+		assert.match(problems[3] ?? "", /cannot be empty/);
+		assert.deepEqual(((await (await check([])).json()) as { problems: unknown[] }).problems, []);
 		assert.equal((await check(["a"], {})).status, 401);
 		assert.equal((await check(Array.from({ length: 101 }, (_, i) => `d${i}`))).status, 400);
 		for (const bad of ["a", [3], null]) assert.equal((await check(bad)).status, 400, JSON.stringify(bad));
@@ -149,9 +155,9 @@ describe("panel server", () => {
 
 	test("settings: a Pi that cannot list models is reported, and the form still works", async () => {
 		const { base, auth } = await boot();
-		const r = await (await fetch(`${base}/api/settings`, { headers: auth })).json();
+		const r = await settingsOf(fetch(`${base}/api/settings`, { headers: auth }));
 		assert.deepEqual(r.modelChoices, []);
-		assert.match(r.modelsError, /list-models/);
+		assert.match(r.modelsError ?? "", /list-models/);
 	});
 
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
@@ -165,7 +171,7 @@ describe("panel server", () => {
 	test("the board reads GitHub for a folder, with blockers and merge state, and runs nothing inside the repo", async () => {
 		const calls: { cmd: string; cwd?: string; args: string[] }[] = [];
 		const { base, auth, home } = await boot({ exec: fakeGitHub(calls) });
-		const r = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}`, { headers: auth })).json();
+		const r = await boardOf(fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}`, { headers: auth }));
 		assert.equal(r.github.slug, "o/r");
 		assert.equal(r.github.viewer, "me");
 		assert.deepEqual(r.github.issues[0].blockers, [1]);
@@ -178,10 +184,10 @@ describe("panel server", () => {
 		assert.deepEqual(r.github.methods, ["squash"]);
 		assert.equal(r.github.issuesNotShown, 102, "103 open, 1 read: the Board says the list is cut (#85)");
 		assert.equal(r.jobs[0].id, ID);
-		const slash = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a/")}`, { headers: auth })).json();
+		const slash = await boardOf(fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a/")}`, { headers: auth }));
 		assert.equal(slash.jobs[0]?.id, ID, "a trailing slash is the same folder (#78)");
 		const before = calls.length;
-		const lockOnly = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}&lockOnly=1`, { headers: auth })).json();
+		const lockOnly = await boardOf(fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}&lockOnly=1`, { headers: auth }));
 		assert.equal(lockOnly.lock.locked, false);
 		assert.equal(lockOnly.github, undefined);
 		assert.equal(calls.length, before, "the Auto-pick sheet does not wait on GitHub");
@@ -208,7 +214,7 @@ describe("panel server", () => {
 		const { base, auth } = await boot({ exec: fakeGitHub([], "/tmp/local\n") });
 		const res = await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}`, { headers: auth });
 		assert.equal(res.status, 200);
-		assert.match((await res.json()).github.error, /origin/);
+		assert.match((await boardOf(res)).github.error, /origin/);
 	});
 
 	test("the board refuses a relative path", async () => {
@@ -219,7 +225,7 @@ describe("panel server", () => {
 	test("a gh failure reaches the page with secrets hidden", async () => {
 		const exec: Exec = async (cmd) => (cmd === "git" ? { code: 0, out: "https://github.com/o/r" } : { code: 1, out: "bad GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz012345\nmore" });
 		const { base, auth } = await boot({ exec });
-		const r = await (await fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}`, { headers: auth })).json();
+		const r = await boardOf(fetch(`${base}/api/board?repo=${encodeURIComponent("/r/a")}`, { headers: auth }));
 		assert.doesNotMatch(r.github.error, /ghp_/);
 	});
 
@@ -228,7 +234,7 @@ describe("panel server", () => {
 		assert.equal((await fetch(`${base}/api/folders`)).status, 401);
 		const inside = await fetch(`${base}/api/folders?path=${encodeURIComponent(home)}`, { headers: auth });
 		assert.equal(inside.status, 200);
-		assert.ok((await inside.json()).entries.some((e: { name: string }) => e.name === "jobs"));
+		assert.ok(((await inside.json()) as { entries: { name: string }[] }).entries.some((e) => e.name === "jobs"));
 		const outside = await fetch(`${base}/api/folders?path=${encodeURIComponent(tmpdir())}`, { headers: auth });
 		assert.equal(outside.status, 400);
 	});
@@ -262,7 +268,7 @@ describe("panel server", () => {
 
 	test("JSON routes", async () => {
 		const { base, auth } = await boot();
-		const j = async (path: string) => (await fetch(`${base}${path}`, { headers: auth })).json() as Promise<any>;
+		const j = async (path: string) => (await fetch(`${base}${path}`, { headers: auth })).json() as Promise<{ id: string; lock: { locked: boolean }; checks: unknown }>;
 		assert.equal((await j(`/api/jobs/${ID}`)).id, ID);
 		assert.equal((await fetch(`${base}/api/jobs/not-an-id`, { headers: auth })).status, 400);
 		assert.equal((await fetch(`${base}/api/jobs/j000000000000zzzz`, { headers: auth })).status, 404);

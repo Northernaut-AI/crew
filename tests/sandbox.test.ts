@@ -88,6 +88,12 @@ class Actions1 implements Actions {
 	async createPr() {
 		return "https://github.com/x/y/pull/1";
 	}
+	async findIssue() {
+		return undefined;
+	}
+	async createIssue() {
+		return "https://github.com/x/y/issues/1";
+	}
 }
 
 function make(replies: Record<string, string[]>, cfg: CrewConfig = sandboxed, configFor: (repo: string) => CrewConfig = () => cfg) {
@@ -160,6 +166,33 @@ describe("sandbox (local jobs)", () => {
 		await ensureSandbox({ id: "d1", repo }, SANDBOX, docker);
 		assert.ok(docker.calls.at(-1)!.includes(`${join(repo, ".git")}:/work/.git:ro`));
 		rmSync(base, { recursive: true, force: true });
+	});
+
+	test("a worktree reached through a linked folder mounts the real git folder, also when git names it through the link (#60)", { skip: process.platform === "win32" && "links: POSIX only; on Windows sandboxRoot keeps the path as given" }, async () => {
+		const real = realpathSync(mkdtempSync(join(tmpdir(), "crew-sbxlink-")));
+		const link = join(home, "wt-link");
+		symlinkSync(real, link);
+		git(link, "init", "-q", "-b", "main", "repo");
+		git(join(link, "repo"), "commit", "-q", "--allow-empty", "-m", "x");
+		git(join(link, "repo"), "worktree", "add", "-q", "-b", "crew/l1", join(link, "wt"));
+		const want = `${join(real, "repo", ".git")}:/repo.git:ro`;
+		const docker = new FakeDocker();
+		await ensureSandbox({ id: "l1", repo: join(link, "wt") }, SANDBOX, docker);
+		assert.ok(docker.calls.find((c) => c[0] === "run")!.includes(want), "the mount names the real git folder");
+		// A git that answers with the link (macOS /var): a shim on PATH, as git there may print it.
+		const bin = mkdtempSync(join(tmpdir(), "crew-sbxgitbin-"));
+		const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+		const shim = ["#!/bin/sh", `case "$*" in *--git-common-dir*) printf '%s\\n' '${link}/repo/.git' '${link}/repo/.git/worktrees/wt'; exit 0;; esac`, `exec '${realGit}' "$@"`, ""];
+		writeFileSync(join(bin, "git"), shim.join("\n"), { mode: 0o755 });
+		const path = process.env.PATH;
+		process.env.PATH = `${bin}:${path}`;
+		try {
+			assert.deepEqual(await gitMount(join(real, "wt")), { kind: "worktree", commonDir: join(real, "repo", ".git"), worktreeName: "wt" });
+		} finally {
+			process.env.PATH = path;
+			rmSync(bin, { recursive: true, force: true });
+			rmSync(real, { recursive: true, force: true });
+		}
 	});
 
 	test("sandboxRoot: links resolved off Windows; on Windows the path as given (a child's cwd keeps junctions)", () => {

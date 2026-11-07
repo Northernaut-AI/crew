@@ -1,0 +1,21 @@
+// `npm run typecheck`: the options of Node's type stripping, which runs these files as they are (no build step).
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "lib": ["esnext"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": ["node"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "strict": true,
+    "skipLibCheck": true,
+    // The panel's browser modules (src/panel/ui/*.js) and scripts/*.mjs that tests import get the types TypeScript infers; they are not checked themselves.
+    "allowJs": true
+  },
+  "include": ["src/**/*.ts", "tests/**/*.ts"],
+  // A Pi extension: Pi loads it, and its types come from Pi's packages, which crew does not install.
+  "exclude": ["tests/e2e/faux.ts"]
+}

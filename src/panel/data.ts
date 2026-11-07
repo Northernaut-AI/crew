@@ -10,7 +10,6 @@ import { type CiState, ciState, mergeBlockers, mergeMethods, type MergeMethod, o
 import type { Job, JobStatus, Role, Step } from "../types.ts";
 import type { Exec } from "./health.ts";
 import { alive } from "./proc.ts";
-// @ts-expect-error plain browser module shared with the UI
 import { nextAction, stalled } from "./ui/render.js";
 
 /** Read-only view of ~/.crew. Nothing here writes to the jobs folder. */

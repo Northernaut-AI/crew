@@ -1,5 +1,6 @@
 // Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit ab2a368 (main, #22: crew state by resolved path,
 // exact grants, crew's Tier 2 globs), for crew's pure gate tests (tests/durable-gate.test.ts). DurableEngine loads the real file at run time.
+// Verbatim except one comment line: the `@ts-expect-error` above `at = skipStars(next)`.
 /**
  * Pure rules for the permission gate, kept separate so they can be unit-tested
  * without Pi. See tests/gate-rules.test.ts. Lives in lib/ so Pi does not load it as an extension.
@@ -164,6 +165,7 @@ export function globMatcher(glob: string, classes = false): { test(path: string)
 					else if ("cls" in t) next[i + 1] ||= t.cls.test(raw) ? 1 : 0;
 					else if (t.ch === c) next[i + 1] = 1;
 				}
+				// @ts-expect-error northernaut-pi types skipStars(at: Uint8Array); TypeScript 5.7+ wants Uint8Array<ArrayBuffer> here. Not yet fixed upstream.
 				at = skipStars(next);
 				if (!at.includes(1)) return false;
 			}

@@ -201,7 +201,7 @@ describe("new job notice", () => {
 
 	test("model rows: blank means inherit; a level with no model is an error, not a guess", () => {
 		assert.deepEqual(collectModels({ worker: { id: "a/b", level: "max" }, planner: { id: "", level: "" }, reviewer: { id: "c/d", level: "" } }), { models: { worker: "a/b:max", reviewer: "c/d" } });
-		assert.match(collectModels({ worker: { id: "", level: "high" } }).error, /worker/);
+		assert.match(collectModels({ worker: { id: "", level: "high" } }).error ?? "", /worker/);
 	});
 
 	test("a row shows the inherited model, and escapes what it shows", () => {
@@ -234,7 +234,7 @@ describe("new job notice", () => {
 	});
 
 	test("the suggested models are valid, pass the vendor rule together, and cover every role Settings offers", () => {
-		const info = ROLE_INFO as Record<string, { suggest: [string, string][] }>;
+		const info: Record<string, { suggest: string[][] }> = ROLE_INFO;
 		const models = Object.fromEntries(Object.entries(info).map(([role, i]) => [role, i.suggest[0][1]]));
 		assert.deepEqual(models, { planner: "anthropic/claude-opus-5-5:high", worker: "anthropic/claude-sonnet-5-5:medium", reviewer: "radius/gpt-6.1-sol:high", reproducer: "anthropic/claude-sonnet-5-5:medium", coach: "anthropic/claude-opus-5-5:high" });
 		assert.doesNotThrow(() => withJobModels(DEFAULTS, models));

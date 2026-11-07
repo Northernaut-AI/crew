@@ -32,7 +32,7 @@ describe("panel: list runs (#96)", () => {
 		mk("l202611060000cccc", "running");
 		writeFileSync(join(listsDir(home), "l202611060000cccc.lock"), JSON.stringify({ token: "x", pid: 1 }));
 		const asked: unknown[] = [];
-		resumeLists(home, { start: (r) => (asked.push(r), {} as never) } as PanelRunner);
+		resumeLists(home, { start: (r) => (asked.push(r), {} as never) });
 		assert.deepEqual(asked, [{ action: "list", profile: "crew", listRun: "l202611060000aaaa" }]);
 	});
 

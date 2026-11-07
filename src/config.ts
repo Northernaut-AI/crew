@@ -195,7 +195,7 @@ export function loadConfig(repo: string, models?: Record<Role, string>, layers: 
 		...(models ? { models, fallbacks: {} } : layerModels(DEFAULTS.models, [layers.global, local?.models, layers.folder], source)),
 		tools: { ...DEFAULTS.tools, ...(local?.tools ?? {}) },
 	};
-	if (cfg.sandbox && typeof cfg.sandbox === "object") cfg.sandbox = { network: "none", ...cfg.sandbox };
+	if (cfg.sandbox && typeof cfg.sandbox === "object") cfg.sandbox = { ...cfg.sandbox, network: "network" in cfg.sandbox ? cfg.sandbox.network : "none" }; // .crew.json may leave it out
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
 	return validateConfig(cfg, !!models, source);
 }
