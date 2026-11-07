@@ -202,13 +202,14 @@ export async function unfinishedMerge(actions: Actions, job: Job, save: () => vo
 /**
  * `crew approve` of a conflict fix (#94, #164), after crew committed the person's hand edits: its merge commit, found again as
  * `workerRoundStop` does, for the reviewer's `git show --remerge-diff`, also when a person resolved a stopped round by hand. With
- * none (the merge was aborted, or never committed), true: the job stays at needs_human, as a non-merge is no conflict fix to review.
+ * none (the merge was aborted, never committed, or rebased or squashed away), true: the job stays at needs_human, as a branch
+ * with no merge is no conflict fix to review.
  */
 export async function conflictFixMerge(actions: Actions, job: Job, save: () => void): Promise<boolean> {
 	const m = job.syncMerge;
 	if (!job.mergeBase || !m || !actions.firstMerge) return false;
 	m.commit = await actions.firstMerge(job.repo, m.sha, (await actions.head(job.repo)).sha);
-	return !m.commit && hold(job, `${job.branch} has no merge commit of origin/${m.base} (${m.sha.slice(0, 7)}): the merge was aborted or not committed, so there is no conflict fix to review. Merge origin/${m.base} into ${job.branch} yourself, resolve, commit, then approve; or reject`, save);
+	return !m.commit && hold(job, `${job.branch} has no merge commit of origin/${m.base} (${m.sha.slice(0, 7)}): the merge was aborted or not committed, or rebased or squashed away (a branch with no merge), so there is no conflict fix to review. Merge origin/${m.base} into ${job.branch} yourself, resolve, commit, then approve; or reject`, save);
 }
 
 /**
