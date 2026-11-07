@@ -1002,6 +1002,7 @@ The handbook page.
 
 ```
 npm test
+npm run typecheck
 ```
 
 | File | Covers |

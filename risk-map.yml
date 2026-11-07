@@ -24,5 +24,6 @@ tier2:
   # - "src/sandbox.ts"
   # - "src/engines/**"
   # - "package.json"
+  # - "tsconfig.json"
   # - ".github/**"
   # - "risk-map.yml"

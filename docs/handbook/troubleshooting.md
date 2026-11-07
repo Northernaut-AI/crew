@@ -136,8 +136,9 @@ The `note` line says why the job stopped. The `next` line says what to do.
 
 ```
 npm test
+npm run typecheck
 ```
 
-All tests must pass before you push. They do not call a model.
+All tests and the typecheck must pass before you push. They do not call a model.
 
 The Docker sandbox tests (`tests/sandbox.integration.test.ts`) pass on Linux. On macOS they are not verified since the #60 fix. A failure there shows the container's user and its mounts: add that to #60.

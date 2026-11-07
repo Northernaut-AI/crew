@@ -28,7 +28,7 @@ const CHANGELOG = `# Changelog
 `;
 
 test("upstream watch: reads our pins from CI and package.json", () => {
-	const pins = ourPins(read(".github/workflows/ci.yml"), read("package.json"));
+	const pins: Record<string, string> = ourPins(read(".github/workflows/ci.yml"), read("package.json"));
 	assert.match(pins["@earendil-works/pi-coding-agent"], /^\d+\.\d+\.\d+$/);
 	assert.equal(pins["@earendil-works/pi-durable"], JSON.parse(read("package.json")).dependencies["@earendil-works/pi-durable"]);
 	assert.throws(() => ourPins("run: npm install pi", read("package.json")), /no pi-coding-agent/);
@@ -58,7 +58,7 @@ test("upstream watch: entries after our version up to latest, wrapped lines join
 
 test("upstream watch: relevant keeps breaking changes and our words, drops the rest", () => {
 	const cli = PACKAGES[0];
-	const hits = relevant(entriesBetween(CHANGELOG, "1.4.0", "1.6.0"), cli.watch).map((h) => h.text);
+	const hits = relevant(entriesBetween(CHANGELOG, "1.4.0", "1.6.0"), cli.watch).map((h: { text: string }) => h.text);
 	assert.deepEqual(hits, ["Removed the old renderer", "`--mode json` emits tool_execution_end for blocked tools with the gate's reason", "New `tool_call` field for extensions"]);
 });
 

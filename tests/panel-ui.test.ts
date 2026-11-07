@@ -658,6 +658,7 @@ describe("explainStop", () => {
 
 	test("a provider error says it is not the code, and Resume continues from the saved step", () => {
 		const e = explainStop(failed);
+		assert.ok(e);
 		assert.match(e.points[0], /reviewer step, round 1 stopped because the model provider did not answer/);
 		assert.match(e.points[0], /says nothing about your code/);
 		assert.ok(e.todo.includes("Check your connection, then Resume."));
@@ -666,13 +667,14 @@ describe("explainStop", () => {
 
 	test("blocked commands and failing tests are named, with the earlier test state", () => {
 		const e = explainStop(failed);
+		assert.ok(e);
 		assert.ok(e.points.some((p) => /permission gate stopped the worker .* 2 commands: "bunx tsc --noEmit", "curl x"/.test(p)));
 		assert.ok(e.points.some((p) => /14 tests failed.*already failed before this job started/.test(p)));
 		assert.ok(e.todo.some((t) => t.includes("/wt")));
 	});
 
 	test("another error shows its text; other statuses and a job with nothing to say give null", () => {
-		assert.match(explainStop({ id: ID, status: "failed", note: "disk full", steps: [] }).points[0], /^The setup failed: disk full/);
+		assert.match(explainStop({ id: ID, status: "failed", note: "disk full", steps: [] })?.points[0] ?? "", /^The setup failed: disk full/);
 		assert.equal(explainStop({ id: ID, status: "working", steps: [] }), null);
 		assert.equal(explainStop({ id: ID, status: "needs_human", steps: [{ role: "worker", round: 1 }] }), null);
 	});

@@ -88,6 +88,12 @@ class Actions1 implements Actions {
 	async createPr() {
 		return "https://github.com/x/y/pull/1";
 	}
+	async findIssue() {
+		return undefined;
+	}
+	async createIssue() {
+		return "https://github.com/x/y/issues/1";
+	}
 }
 
 function make(replies: Record<string, string[]>, cfg: CrewConfig = sandboxed, configFor: (repo: string) => CrewConfig = () => cfg) {

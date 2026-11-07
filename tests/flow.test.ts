@@ -12,7 +12,7 @@ import { saveList } from "../src/list-state.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { leftToPeople } from "../src/proposals-left.ts";
 import { Store } from "../src/store.ts";
-import { type Actions, type Engine, PrBaseMismatch, type StepRequest, type StepResult } from "../src/types.ts";
+import { type Actions, type Engine, type Job, PrBaseMismatch, type StepRequest, type StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-"));
@@ -133,6 +133,7 @@ class FakeActions implements Actions {
 		if (this.pr && this.prInto && this.prInto !== (base ?? "main")) throw new PrBaseMismatch(`the open PR ${this.pr} for ${branch} goes into ${this.prInto}, not ${base ?? "main"}`, this.pr);
 		return this.pr;
 	}
+	diffChanges?: Actions["diffChanges"];
 	/** Replies posted on review threads, with the pushes made before each (#132). */
 	replies: { args: unknown[]; pushes: number }[] = [];
 	/** GitHub's answer to the next replies, in order: an error message, or undefined to post. */
@@ -214,6 +215,12 @@ class FakeActions implements Actions {
 		this.prsCreated++;
 		this.pr = "https://github.com/x/y/pull/1";
 		return this.pr;
+	}
+	async findIssue() {
+		return undefined;
+	}
+	async createIssue() {
+		return "https://github.com/x/y/issues/1";
 	}
 }
 
@@ -903,7 +910,7 @@ describe("crew flow", () => {
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.match(job.note ?? "", /after the push, crew replies on 2 review threads: 10: "renamed it, token \*\*\* \(crew, pushed [^"]+\)"; 20: /);
 		assert.match(engine.calls.find((c) => c.role === "worker")?.prompt ?? "", /The PR review this job answers[^]*Fix the review comments on PR #9/);
-		assert.deepEqual(actions.replies, [], "nothing on GitHub before a person approves the push");
+		assert.equal(actions.replies.length, 0, "nothing on GitHub before a person approves the push");
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "done");
 		assert.deepEqual(actions.pushedBranches, ["feature/x"]);

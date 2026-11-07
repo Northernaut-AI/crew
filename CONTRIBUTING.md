@@ -4,6 +4,8 @@ Same process as northernaut-pi: branch, tests first (`npm test`), push, PR, revi
 
 ## Before a PR
 
+Run `npm test` and `npm run typecheck`. Both must pass; CI runs both. The typecheck is `tsc --noEmit` with `tsconfig.json`: the options of Node's type stripping, and `strict`, for `src/` and `tests/` (ADR 0016). It does not check the panel's browser files (`src/panel/ui/*.js`) or `scripts/*.mjs`. Do not loosen `tsconfig.json`, and do not hide an error with `any`, `@ts-ignore` or `@ts-expect-error`; fix the type. There is no lint script and no linter.
+
 The two tests in `tests/sandbox.integration.test.ts` need Docker. They pass on Linux. On macOS they are not verified since the #60 fix: if one fails there, its message shows the container's user and its mounts; add that to #60.
 
 ## How we decide
@@ -12,6 +14,6 @@ The tier of the paths a PR touches sets who must approve it. The tiers are in `r
 
 - Tier 0 (`**/*.md`): any reviewer model can approve.
 - Tier 1 (`tests/**`, `src/prompts.ts`, `src/cli.ts`, `src/cli-args.ts`): one human approval.
-- Tier 2 (`src/flow.ts`, `src/flow-steps.ts`, `src/flow-asks.ts`, `src/flow-new-job.ts`, `src/flow-proposal.ts`, `src/budget.ts`, `src/flow-fallback.ts`, `src/base-sync.ts`, `src/actions.ts`, `src/review-gh.ts`, `src/run.ts`, `src/git-base.ts`, `src/engine.ts`, `src/config.ts`, `src/settings.ts`, `src/sandbox.ts`, `src/engines/**`, `package.json`, `.github/**`, `risk-map.yml`): the code owner, Furkan (@furkanemirsefa), approves. Say `Tier 2: <files>` in the commit body.
+- Tier 2 (`src/flow.ts`, `src/flow-steps.ts`, `src/flow-asks.ts`, `src/flow-new-job.ts`, `src/flow-proposal.ts`, `src/budget.ts`, `src/flow-fallback.ts`, `src/base-sync.ts`, `src/actions.ts`, `src/review-gh.ts`, `src/run.ts`, `src/git-base.ts`, `src/engine.ts`, `src/config.ts`, `src/settings.ts`, `src/sandbox.ts`, `src/engines/**`, `package.json`, `tsconfig.json`, `.github/**`, `risk-map.yml`): the code owner, Furkan (@furkanemirsefa), approves. Say `Tier 2: <files>` in the commit body.
 
 Write an ADR first when a change adds a dependency, or changes the gate, the engine, the sandbox or the approval rules. Copy `docs/adr/template.md` to `docs/adr/NNNN-short-title.md` and fill in Context, Decision, Options considered, Consequences, Deciders, Date and Status. The PR that makes the change links the ADR.
