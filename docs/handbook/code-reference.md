@@ -287,7 +287,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
-| `stepEnv` | The environment of one step. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment. |
+| `stepEnv` | The environment of one step. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment; on Windows a name in another letter case counts as the same, for these and `dropEnv` (#82). |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `providerNames`, `hasJevKey` | The provider names in Pi's `auth.json` (names only), and whether Jev has a key: `TYPESAFE_API_KEY`, or a Typesafe or Jev login. The panel's health check and the #69 warning use it. |

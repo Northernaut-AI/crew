@@ -152,6 +152,13 @@ describe("crew's checks and the gate leave out the same entries (#143)", () => {
 		assert.equal(stepEnv(req, base, []).CREW_TIER2_EXCLUDE, undefined);
 		assert.equal(stepEnv({ ...req, tier2Exclude: [] }, base, []).CREW_TIER2_EXCLUDE, undefined);
 		assert.equal(stepEnv({ ...req, tier2Exclude: [".env*"] }, base, []).CREW_TIER2_EXCLUDE, '[".env*"]');
+		// Windows: a name in another letter case is the same variable, so it is dropped too (#82).
+		const mixed = { crew_tier2_exclude: '["package.json"]', Crew_Allowed_Commands: '["x"]', crew_role: "planner", gh_token: "t", PATH: "/bin" };
+		const win = stepEnv(req, mixed, ["GH_TOKEN"], "win32");
+		assert.deepEqual(Object.keys(win).filter((k) => /crew_|gh_token/i.test(k)), ["CREW_ROLE"]);
+		assert.equal(win.CREW_ROLE, "worker");
+		assert.ok(win.GH_CONFIG_DIR, "dropping a token still takes the GitHub login away");
+		assert.equal(stepEnv(req, mixed, [], "linux").crew_tier2_exclude, '["package.json"]', "elsewhere it is another variable, which the gate never reads");
 	});
 });
 

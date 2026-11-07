@@ -214,9 +214,12 @@ function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE and CREW_SANDBOX/CREW_SANDBOX_ROOT come only from the job,
  * never from crew's own environment (a value in your shell would reach every step).
  */
-export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[]): NodeJS.ProcessEnv {
-	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
-	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropEnv.includes(k) && !fromJob.includes(k)));
+export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[], platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+	const fromJob = ["CREW_ROLE", "CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
+	// Windows reads `crew_tier2_exclude` as CREW_TIER2_EXCLUDE: there a name in any letter case is the same variable (#82).
+	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
+	const dropped = new Set([...dropEnv, ...fromJob].map(name));
+	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropped.has(name(k))));
 	return {
 		...(dropEnv.length ? noGitHubLogin(kept) : kept),
 		CREW_ROLE: req.role,
