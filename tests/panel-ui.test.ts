@@ -810,8 +810,8 @@ describe("panel Risk map section", () => {
 
 	test("one row per path, each with its own label, problem line and Remove button; an Add path box with examples (#149)", () => {
 		const settings = { tier2Paths: ["g/**"], repos: { "/r": { tier2Paths: ["f/**", "h/<b>**"] } } };
-		assert.deepEqual([ownGlobs(settings, ""), ownGlobs(settings, "/r"), ownGlobs(settings, "/none")], [["g/**"], ["f/**", "h/<b>**"], []]);
-		const html = section(settings, map, "/r", ["/r"]);
+		assert.deepEqual([ownGlobs(settings, ""), ownGlobs(settings, "/r", settings.repos["/r"]), ownGlobs(settings, "/none", {})], [["g/**"], ["f/**", "h/<b>**"], []]);
+		const html = section(settings, { ...map, own: settings.repos["/r"] }, "/r", ["/r"]);
 		assert.match(html, /<input id="rm-path-0" class="field grow mono" data-rm-path value="f\/\*\*" aria-label="Path 1" aria-describedby="rm-path-0-problem"/);
 		assert.match(html, /value="h\/&lt;b&gt;\*\*"/, "a path cannot break the markup");
 		assert.match(html, /<button class="btn small" type="button" data-rm-remove="1" aria-label="Remove h\/&lt;b&gt;\*\*">Remove<\/button>/, "named by its path, escaped");

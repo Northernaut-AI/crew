@@ -18,15 +18,18 @@ import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
 
 /**
- * What the Risk map section shows for a scope: the built-in lists, the globs that apply with their sources, and the built-in entries
- * the settings leave out (#143): `excluded.global` for all folders, `excluded.folder` this folder's own.
+ * What the Risk map section shows for a scope: the built-in lists, the globs that apply with their sources, the built-in entries
+ * the settings leave out (#143): `excluded.global` for all folders, `excluded.folder` this folder's own, and `own`, the folder's entry
+ * as the server matches it (`repoEntry`, #82): the page never looks a folder up in `repos` itself, where a key in another letter case
+ * on Windows would show no paths, and a save would then replace them.
  */
-function riskMap(settings: CrewSettings, repo: string | undefined) {
+export function riskMap(settings: CrewSettings, repo: string | undefined, platform: NodeJS.Platform = process.platform) {
 	const global = settings.tier2Paths ?? [];
 	const globalExclude = settings.tier2Exclude ?? [];
-	if (!repo) return { ...tier2Builtins(), sources: mergeTier2(undefined, [], global, globalExclude), excluded: { global: globalExclude, folder: [] } };
-	const { folder, exclude } = settingsTier2(settings, repo);
-	return { ...tier2Builtins(), sources: mergeTier2(riskMapGlobs(repo), folder, global, exclude), excluded: { global: globalExclude, folder: repoEntry(settings, repo)?.tier2Exclude ?? [] } };
+	if (!repo) return { ...tier2Builtins(), sources: mergeTier2(undefined, [], global, globalExclude), excluded: { global: globalExclude, folder: [] }, own: {} };
+	const { folder, exclude } = settingsTier2(settings, repo, platform);
+	const own = repoEntry(settings, repo, platform) ?? {};
+	return { ...tier2Builtins(), sources: mergeTier2(riskMapGlobs(repo), folder, global, exclude), excluded: { global: globalExclude, folder: own.tier2Exclude ?? [] }, own };
 }
 
 export interface PanelOptions {
@@ -260,9 +263,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			}
 			case "/api/settings": {
 				const repo = s.get("repo") || undefined;
-				if (repo !== undefined && !isLocalPath(repo)) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
+				const models = s.get("models") || undefined; // the models' scope: its entry, matched here (#82)
+				if ([repo, models].some((r) => r !== undefined && !isLocalPath(r))) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
 				const settings = readSettings(home);
-				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home)), riskMap: riskMap(settings, repo && resolve(repo)), ...(await listModels()) });
+				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home)), riskMap: riskMap(settings, repo && resolve(repo)), modelsEntry: (models && repoEntry(settings, models)) || {}, ...(await listModels()) });
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");

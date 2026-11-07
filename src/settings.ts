@@ -226,8 +226,8 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
  * The Tier 2 lists in the settings that apply to this folder: its own globs, the global ones, and the built-in entries both scopes
  * leave out (`exclude`, #143: the two lists together). A folder key matches by `folderKey`.
  */
-export function settingsTier2(settings: CrewSettings, repo: string): { folder: string[]; global: string[]; exclude: string[] } {
-	const own = repoEntry(settings, repo);
+export function settingsTier2(settings: CrewSettings, repo: string, platform: NodeJS.Platform = process.platform): { folder: string[]; global: string[]; exclude: string[] } {
+	const own = repoEntry(settings, repo, platform);
 	return { folder: own?.tier2Paths ?? [], global: settings.tier2Paths ?? [], exclude: [...new Set([...(settings.tier2Exclude ?? []), ...(own?.tier2Exclude ?? [])])] };
 }
 

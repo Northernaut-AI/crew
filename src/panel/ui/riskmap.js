@@ -84,8 +84,8 @@ export function excludeSheet(globs, scope) {
 /** The scope's own `tier2Exclude` after Remove (`add`) or Put back of `globs`: in the order saved, once each. */
 export const nextExclude = (own, globs, add) => (add ? [...new Set([...own, ...globs])] : own.filter((g) => !globs.includes(g)));
 
-/** The globs set at a scope: "" is global, anything else a folder. */
-export const ownGlobs = (settings, scope) => (scope ? settings.repos?.[scope]?.tier2Paths : settings.tier2Paths) ?? [];
+/** The globs set at a scope: "" is global, anything else a folder, whose entry (`own`) the server matched (#82). */
+export const ownGlobs = (settings, scope, own) => (scope ? own?.tier2Paths : settings.tier2Paths) ?? [];
 
 // Own keys only: a path named `constructor` or `__proto__` is not a built-in one.
 const reason = (glob) => (Object.hasOwn(BUILTIN_REASONS, glob) ? ` <span class="muted">${esc(BUILTIN_REASONS[glob])}</span>` : "");
@@ -115,7 +115,7 @@ const LEGEND = `<dl class="options legend" id="rm-legend"><dt><span class="chip"
  * Its own save button: a save of the models above never sends, and never clears, these paths.
  */
 export function riskMapSection(settings, riskMap, scope, folders) {
-	const own = ownGlobs(settings, scope);
+	const own = ownGlobs(settings, scope, riskMap.own);
 	const excluded = riskMap.excluded ?? { global: [], folder: [] };
 	const builtinUsed = riskMap.sources.some((s) => s.source === "defaults");
 	return `<h2 id="s-risk-title">Files that need a person <span class="chip muted">Tier 2</span></h2>
