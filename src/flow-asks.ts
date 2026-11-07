@@ -25,8 +25,8 @@ export function fenced(lines: string[]): string[] {
 	return [fence, ...lines, fence];
 }
 
-/** What a grant allows beyond the command, said on every screen that grants (the gate's plain-words rule, ADR 0014). */
-export const GRANT_RISK = "It also allows the same command followed by more plain words; it runs code in this repo that the worker may have changed, with your login and network.";
+/** What a grant allows and what it runs, said on every screen that grants (exact grants, CREW_GRANTED_COMMANDS, ADR 0014). */
+export const GRANT_RISK = "The gate allows no extra words after a granted command. A granted command runs code in this repo that the worker may have changed, with your login and network.";
 /** For a board or fix job: its task is other people's text, or its branch other people's code. */
 export const OTHERS_RISK = "This job works from other people's text or code (a GitHub issue or someone's PR): that text may have led the worker to this command, and that code is what it runs.";
 const actsForOthers = (job: Job) => job.issue !== undefined || !!job.pushTo;

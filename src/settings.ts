@@ -31,8 +31,8 @@ export interface CrewSettings {
 	/** For every repo, under each repo's `.crew.json`. A role's model, or `{ model, fallback }` (#117). */
 	models?: ModelSettings;
 	/**
-	 * More Tier 2 globs for every folder, on top of the repo's risk-map.yml. They stop crew's own checks (plan, push, list run, CI);
-	 * the permission gate reads only the repo's risk-map.yml, so it does not enforce them on a worker.
+	 * More Tier 2 globs for every folder, on top of the repo's risk-map.yml (or the built-in list, with none: they only add, #153).
+	 * They stop crew's own checks (plan, push, list run, CI), and the permission gate gets them as CREW_TIER2_GLOBS (#145).
 	 */
 	tier2Paths?: string[];
 	/** Per folder (the job's main checkout), over `.crew.json`. */
@@ -151,6 +151,9 @@ export function checkSettings(v: unknown): CrewSettings {
 			for (const key of Object.keys(entry)) if (key !== "models" && key !== "tier2Paths") throw new Error(`repos: ${key} cannot be set for one folder`);
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
 			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
+			// The gate uses only the first MAX_TIER2_GLOBS of CREW_TIER2_GLOBS (#145): a folder's list and the global one together stay within it.
+			const both = new Set([...((entry.tier2Paths as string[] | undefined) ?? []), ...((v.tier2Paths as string[] | undefined) ?? [])]);
+			if (both.size > MAX_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_TIER2_GLOBS} globs (${both.size})`);
 		}
 	}
 	return v as CrewSettings;

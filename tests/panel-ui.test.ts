@@ -787,7 +787,7 @@ describe("panel Risk map section", () => {
 		const html = section();
 		assert.match(html, /<h2 id="s-risk-title">Files that need a person <span class="chip muted">Tier 2<\/span><\/h2>\s*<p>Crew stops for you before a plan or a push that touches one of these files\. A repo's risk-map\.yml calls them Tier 2\.<\/p>/, "the hint is text, not a hover title");
 		assert.doesNotMatch(html, / title="/);
-		assert.doesNotMatch(html, /never changes these files/, "says no more than the code does: the gate does not read settings paths (#145)");
+		assert.doesNotMatch(html, /never changes these files/, "says no more than the code does: an older gate does not read settings paths (#145)");
 		for (const t of ["Tier 0", "Tier 1", "Tier 2"]) assert.match(html, new RegExp(`<li><b>${t}</b>[^<]*[^]*?for example`));
 		assert.match(html, /Only Tier 2 is set here, because it is the only tier crew acts on/);
 		assert.match(html, /<dt><span class="chip">Always<\/span><\/dt><dd>[^<]+<\/dd>/);
@@ -796,7 +796,8 @@ describe("panel Risk map section", () => {
 
 	test("the gate note is a visible note next to the list, and the built-in list is open with its reasons (#145, #149)", () => {
 		const html = section();
-		assert.match(html, /<\/ul>\s*<p class="muted" id="rm-note">[^<]*<\/p>\s*<p class="note warn" id="rm-gate"><b>Crew's checks use these paths; the permission gate does not\.<\/b> The gate reads only the repo's risk-map\.yml/);
+		assert.match(html, /<\/ul>\s*<p class="muted" id="rm-note">[^<]*<\/p>\s*<p class="note" id="rm-gate"><b>The permission gate uses your paths too\.<\/b> Crew stops at the plan and before a push, and crew gives your paths to the gate for each step, so a worker step cannot change such a file\. This needs northernaut-pi ab2a368 or later: an older gate uses only the repo's risk-map\.yml\.<\/p>/);
+		assert.doesNotMatch(html, /the permission gate does not/, "#145: the gate reads them now");
 		assert.doesNotMatch(html, /<details/, "nothing here is folded away");
 		assert.match(html, /<h3>The built-in list<\/h3>\s*<p class="muted">In use in every folder with no risk-map\.yml\./);
 		assert.match(section({}, map, "/r", ["/r"]), /<p class="muted">In use here: this folder has no risk-map\.yml\./);

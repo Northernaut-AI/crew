@@ -72,7 +72,7 @@ export function riskMapSection(settings, riskMap, scope, folders) {
 		<h3>Paths that apply${scope ? " to this folder" : ""}</h3>
 		${effectiveList(riskMap)}
 		<p class="muted" id="rm-note">${scope ? "A risk-map.yml in the folder adds its own paths." : "A folder with a risk-map.yml adds its own paths."}</p>
-		<p class="note warn" id="rm-gate"><b>Crew's checks use these paths; the permission gate does not.</b> The gate reads only the repo's risk-map.yml. A path you add here makes crew stop at the plan and before a push, but it does not stop a worker step from editing that file. To have the gate block it too, add it to the repo's risk-map.yml.</p>
+		<p class="note" id="rm-gate"><b>The permission gate uses your paths too.</b> Crew stops at the plan and before a push, and crew gives your paths to the gate for each step, so a worker step cannot change such a file. This needs northernaut-pi ab2a368 or later: an older gate uses only the repo's risk-map.yml.</p>
 		${LEGEND}
 		<h3>The built-in list</h3>
 		<p class="muted">${builtinUsed ? (scope ? "In use here: this folder has no risk-map.yml." : "In use in every folder with no risk-map.yml.") : "Not in use here: the folder's risk-map.yml takes its place."} The Always paths apply everywhere.</p>

@@ -1,5 +1,5 @@
 import { MAX_ASKS } from "./engines/durable-gate.ts";
-import { reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
+import { reproTestEdits, scenarioProblems, settingsTier2Globs, TEST_FILE, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
@@ -316,16 +316,20 @@ export async function handOff(actions: Actions, job: Job, ci: CiState, dir: stri
 }
 
 /**
- * The engine request for a step: CI allowlist and sandbox come only from the job. A person's one-time grant (#101) goes on top of
- * the allowed list: they saw the exact command, so the #69 limit on the list does not apply to it.
- * shortcut: the gate allows an allowed entry followed by plain words, so a grant of `npm test` also lets `npm test --watch` run; exact-only needs a gate change in northernaut-pi.
+ * The engine request for a step: CI allowlist and sandbox come only from the job. A person's one-time grant (#101) goes to the gate
+ * on its own (CREW_GRANTED_COMMANDS), which allows only that exact command: they saw it, so the #69 limit on the list does not apply.
+ * The settings' Tier 2 globs for the job's folder go to the gate too (#145), read fresh as crew's own checks read them.
  */
-export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean): StepRequest {
-	const allowed = [...(allowedFor(job) ?? []), ...grantedTo(job, step)];
+export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string): StepRequest {
+	const allowed = allowedFor(job) ?? [];
+	const granted = grantedTo(job, step);
+	const tier2 = settingsTier2Globs(job.baseRepo ?? job.repo, home);
 	return {
 		role: step.role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[step.role],
 		prompt, cwd: job.repo, resume,
 		...(allowed.length ? { allowedCommands: allowed } : {}),
+		...(granted.length ? { grantedCommands: granted } : {}),
+		...(tier2.length ? { tier2Globs: tier2 } : {}),
 		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo) } } : {}),
 	};
 }

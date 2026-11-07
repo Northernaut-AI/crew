@@ -149,7 +149,7 @@ Helpers of the dispatcher.
 | `lastOutput` | The last finished output of a role, without its issue blocks. |
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
-| `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor` plus the step's one-time grant (#101). |
+| `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor`; the step's one-time grant (#101) goes in `grantedCommands` (`CREW_GRANTED_COMMANDS`, exact only), and the settings' Tier 2 globs for the job's folder in `tier2Globs` (`CREW_TIER2_GLOBS`, #145). It reads the settings from the crew home it is given. |
 | `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox or with `testsLocally` (#69). |
 | `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. A one-time grant ends with the step, success or not. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
@@ -176,7 +176,7 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | --- | --- |
 | `parkOn` | After a worker or reviewer step: the commands it asked for, grantable or not, become the job's `pendingCommands`, and the note (after a note the step already left). Never for a CI job, a command a person denied or went on without (`ranByPerson`), or one this very step was granted. |
 | `parkNote`, `fenced` | The note of a parked job: the exact commands, one per line in a fence that none of them can close, shown with `shownCommand` and never cut (only a too-long one is), and what approve and reject do. The ones no grant can allow come in their own list, each with its reason: run it yourself, then approve to go on without it. |
-| `GRANT_RISK`, `OTHERS_RISK` | What a grant allows beyond the command, and the line for a board or fix job. The panel says the same words. |
+| `GRANT_RISK`, `OTHERS_RISK` | What a grant allows (only the exact command) and runs, and the line for a board or fix job. The panel says the same words. |
 | `workerStop` | Why a worker round stops: a base-branch merge stop first, then a park, then no commits. A parked round that made commits keeps `headAfter`. |
 | `asksHash`, `asksArgs`, `checkAsks`, `MAX_RESULT_CHARS` | The short hash of the commands a parked job waits on (`none` when it waits on none); the panel's `asks` as `--asks <hash>`; and the check before `crew approve` changes anything, which also refuses `none` once the job is parked.. `MAX_RESULT_CHARS`: the longest `--result` text. |
 | `fromHuman` | `crew approve` from `needs_human`: a parked job with a grant commits hand edits, then runs the refused role again with it. With nothing grantable it goes on as `afterHuman` says, and a review keeps its verdict only when the head is still the commit it reviewed and no `--result` came with the approve: the same round goes on from it, with no new step. A hand commit made during the park, or a result text, gets a new review. A `--result` text goes to the next worker or reviewer prompt. Moved here from `src/flow.ts`. |
@@ -264,7 +264,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
-| `stepEnv` | The environment of one step. |
+| `stepEnv` | The environment of one step. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `providerNames`, `hasJevKey` | The provider names in Pi's `auth.json` (names only), and whether Jev has a key: `TYPESAFE_API_KEY`, or a Typesafe or Jev login. The panel's health check and the #69 warning use it. |
@@ -417,7 +417,7 @@ The base branch (#131), for `src/actions.ts`.
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them. A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
 | `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
-| `settingsTier2` | The two Tier 2 lists that apply to a folder: its own and the global one. |
+| `settingsTier2` | The two Tier 2 lists that apply to a folder: its own and the global one. `checkSettings` keeps them at most 100 globs together. |
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
@@ -623,6 +623,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `TEST_FILE` | The pattern for test files. |
 | `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
 | `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, built-in (with no `risk-map.yml`), `risk-map.yml`, folder or global. The settings only add (#153). They need the crew home, to read the settings. |
+| `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each), for the gate's `CREW_TIER2_GLOBS` (#145). |
 | `riskMapGlobs`, `tier2Builtins` | The globs in a repo's `risk-map.yml`, the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144). |
 | `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
 | `planFiles` | The paths in a plan row's Files cell, each with whether the planner marked it `(deleted)` (#139). The marker never hides a path from the Tier 2 check. |

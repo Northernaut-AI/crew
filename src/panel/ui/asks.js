@@ -15,7 +15,7 @@ export const shownCommand = (command) =>
 const ESCAPES = "(\\\\ is a backslash, \\n, \\t and \\r a newline, tab and carriage return, \\u{hex} any other character)";
 
 /** Same words as GRANT_RISK and OTHERS_RISK in src/flow-asks.ts; a test keeps them equal. */
-export const GRANT_RISK = "It also allows the same command followed by more plain words; it runs code in this repo that the worker may have changed, with your login and network.";
+export const GRANT_RISK = "The gate allows no extra words after a granted command. A granted command runs code in this repo that the worker may have changed, with your login and network.";
 export const OTHERS_RISK = "This job works from other people's text or code (a GitHub issue or someone's PR): that text may have led the worker to this command, and that code is what it runs.";
 const risks = (job) => [GRANT_RISK, ...(job.issue !== undefined || job.pushTo ? [OTHERS_RISK] : [])];
 

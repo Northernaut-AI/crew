@@ -1585,12 +1585,30 @@ test("the gate's allowed list reaches a local job only in a sandbox with no netw
 	const { stepRequest } = await import("../src/flow-steps.ts");
 	const base = { id: "j1", task: "t", repo: "/r", branch: "crew/j1", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", allowedCommands: ["npm test"], testCommand: "npm test" } as Job;
 	const step = { role: "worker", round: 1, model: "m", status: "running", cost: 0 } as Job["steps"][number];
-	const allowed = (over: Partial<Job>) => stepRequest({ ...base, ...over }, step, DEFAULTS, "p", false).allowedCommands;
+	const home = mkdtempSync(join(tmpdir(), "crew-allowed-"));
+	const allowed = (over: Partial<Job>) => stepRequest({ ...base, ...over }, step, DEFAULTS, "p", false, home).allowedCommands;
 	assert.equal(allowed({}), undefined);
 	assert.deepEqual(allowed({ runTests: true }), ["npm test"]);
 	assert.equal(allowed({ runTests: true, issue: 7 }), undefined, "never a board job on the host");
 	assert.deepEqual(allowed({ sandboxCfg: { image: "node:24", network: "none" }, issue: 7 }), ["npm test"], "a container nothing can leave");
 	assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "bridge" }, issue: 7 }), undefined, "a copied .env could leave over the network");
+});
+
+test("a person's grant goes to the gate as its own exact list, never in the allowed list; the settings' Tier 2 globs go too (#101, #145)", async () => {
+	const { stepRequest } = await import("../src/flow-steps.ts");
+	const base = { id: "j1", task: "t", repo: "/r/.worktrees/j1", baseRepo: "/r", branch: "crew/j1", status: "working", round: 2, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", allowedCommands: ["npm ci"], testCommand: "npm ci", runTests: true } as Job;
+	const step = { role: "worker", round: 2, model: "m", status: "running", cost: 0 } as Job["steps"][number];
+	const home = mkdtempSync(join(tmpdir(), "crew-grants-"));
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ tier2Paths: ["web/**"], repos: { "/r": { tier2Paths: ["infra/**", "web/**"] } } }));
+	const req = (over: Partial<Job>) => stepRequest({ ...base, ...over }, step, DEFAULTS, "p", false, home);
+	const granted = req({ grants: { role: "worker", round: 2, commands: ["npm test"] } });
+	assert.deepEqual(granted.allowedCommands, ["npm ci"], "the grant is not in CREW_ALLOWED_COMMANDS: that list also allows more plain words");
+	assert.deepEqual(granted.grantedCommands, ["npm test"]);
+	assert.equal(req({ grants: { role: "reviewer", round: 2, commands: ["npm test"] } }).grantedCommands, undefined, "another role's grant");
+	assert.equal(req({ grants: { role: "worker", round: 2, commands: ["npm test"] }, ci: { allowedCommands: [] } as never }).grantedCommands, undefined, "never in CI");
+	assert.deepEqual(granted.tier2Globs, ["infra/**", "web/**"], "the main checkout's folder list, then the global one, once each");
+	writeFileSync(join(home, "settings.json"), "{}");
+	assert.equal(req({}).tier2Globs, undefined, "none set: nothing to pass");
 });
 
 describe("a list run's job (#96)", () => {

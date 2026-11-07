@@ -113,6 +113,15 @@ export function tier2Sources(repo: string, home: string): Tier2Source[] {
 	return mergeTier2(riskMapGlobs(repo), folder, global);
 }
 
+/**
+ * The globs the settings add for this folder (its own, then the global ones, once each), for the gate's CREW_TIER2_GLOBS (#145).
+ * At most MAX_TIER2_GLOBS, each at most MAX_GLOB_LENGTH characters: `checkSettings` refuses a file with more.
+ */
+export const settingsTier2Globs = (repo: string, home: string): string[] => {
+	const { folder, global } = settingsTier2(readSettings(home), repo);
+	return mergeTier2([], folder, global).filter((s) => s.source === "folder" || s.source === "global").map((s) => s.glob);
+};
+
 /** `tier2Sources` from its three lists: the repo file's (undefined: no file), the folder's and the global one. With no folder, the global scope. */
 export function mergeTier2(file: string[] | undefined, folder: string[], global: string[]): Tier2Source[] {
 	const out: Tier2Source[] = [];

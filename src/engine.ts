@@ -31,7 +31,8 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  * - CREW_ROLE is set, so the permission gate blocks every outbound command (push, PR, POST)
  *   inside the step: only the crew pushes, after a human approves.
  * - CREW_ALLOWED_COMMANDS (JSON) lists the product's own commands and the test command, which the gate
- *   then allows without a human or Jev (CI, and local jobs since #69).
+ *   then allows without a human or Jev (CI, and local jobs since #69). CREW_GRANTED_COMMANDS (JSON) holds a person's
+ *   one-time grants, which the gate allows only as typed (#101), and CREW_TIER2_GLOBS (JSON) the settings' Tier 2 globs (#145).
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
 /**
@@ -201,16 +202,18 @@ function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /**
  * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
- * CREW_ALLOWED_COMMANDS (CI) and CREW_SANDBOX/CREW_SANDBOX_ROOT (local sandbox) come only from the job,
- * never from crew's own environment.
+ * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS and CREW_SANDBOX/CREW_SANDBOX_ROOT come only from the job,
+ * never from crew's own environment (a value in your shell would reach every step).
  */
 export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[]): NodeJS.ProcessEnv {
-	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
+	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
 	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropEnv.includes(k) && !fromJob.includes(k)));
 	return {
 		...(dropEnv.length ? noGitHubLogin(kept) : kept),
 		CREW_ROLE: req.role,
 		...(req.allowedCommands ? { CREW_ALLOWED_COMMANDS: JSON.stringify(req.allowedCommands) } : {}),
+		...(req.grantedCommands?.length ? { CREW_GRANTED_COMMANDS: JSON.stringify(req.grantedCommands) } : {}),
+		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
 	};
 }

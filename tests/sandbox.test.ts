@@ -233,10 +233,12 @@ describe("sandbox (local jobs)", () => {
 		assert.equal(env.CREW_ROLE, "worker");
 		assert.equal(env.PATH, "/bin");
 		assert.equal(env.GH_TOKEN, undefined);
-		const plain = stepEnv(req, { CREW_SANDBOX: "other", CREW_SANDBOX_ROOT: "/x", CREW_ALLOWED_COMMANDS: "[]" }, []);
+		const plain = stepEnv(req, { CREW_SANDBOX: "other", CREW_SANDBOX_ROOT: "/x", CREW_ALLOWED_COMMANDS: "[]", CREW_GRANTED_COMMANDS: '["rm -rf ."]', CREW_TIER2_GLOBS: "[]" }, []);
 		assert.equal(plain.CREW_SANDBOX, undefined);
 		assert.equal(plain.CREW_SANDBOX_ROOT, undefined);
 		assert.equal(plain.CREW_ALLOWED_COMMANDS, undefined);
+		assert.equal(plain.CREW_GRANTED_COMMANDS, undefined, "a grant comes only from the job");
+		assert.equal(plain.CREW_TIER2_GLOBS, undefined);
 		assert.equal(plain.GH_CONFIG_DIR, undefined, "a local job keeps your gh as it is");
 	});
 

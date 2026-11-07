@@ -251,6 +251,14 @@ describe("tier2Paths", () => {
 		for (const g of ["src/payments/**", "**/*.sql", " a/** ", "a..b"]) assert.equal(globProblem(g), undefined, g);
 	});
 
+	test("a folder's list and the global one together hold at most 100 globs: the gate uses only the first 100 of CREW_TIER2_GLOBS (#145)", () => {
+		const globs = (from: number, n: number) => Array.from({ length: n }, (_, i) => `d${from + i}/**`);
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 60), repos: { "/r": { tier2Paths: globs(0, 100) } } }), "a glob in both counts once");
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 50), repos: { "/r": { tier2Paths: globs(50, 50) } } }));
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 50), repos: { "/r": { tier2Paths: globs(50, 51) } } }), /repos: \/r: tier2Paths: with the global tier2Paths, at most 100 globs \(101\)/);
+		assert.throws(() => updateSettings({ repos: { "/r": { tier2Paths: globs(0, 60) } } }, { tier2Paths: globs(60, 41) }), /at most 100 globs/, "a panel save of the global list too");
+	});
+
 	test("the panel sets the global list, trimmed; an empty list clears the key", () => {
 		const s = updateSettings({ autoApprove: true }, { tier2Paths: [" src/pay/** "] });
 		assert.deepEqual(s, { autoApprove: true, tier2Paths: ["src/pay/**"] });
