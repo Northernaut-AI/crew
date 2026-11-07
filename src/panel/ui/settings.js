@@ -29,6 +29,7 @@ export async function settingsScreen() {
 	const scope = state.settingsScope ?? "";
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
+	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
 	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : []), ...(state.riskLastFolder ? [state.riskLastFolder] : [])])];
 	const values = scopeValues(settings, scope);
 	const skips = skipsOf(settings);

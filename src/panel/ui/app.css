@@ -242,6 +242,8 @@ p.warn { color: var(--attn); }
 .risk-list, .rm-rows { margin: 0.5rem 0 0; padding: 0; list-style: none; }
 .risk-list li { padding: 0.25rem 0; overflow-wrap: anywhere; }
 .risk-list .muted { margin-left: 0.25rem; }
+.risk-list li.removed code { text-decoration: line-through; color: var(--muted); }
+.risk-list .btn.small { margin-left: 0.5rem; vertical-align: baseline; }
 .rm-row + .rm-row { margin-top: 0.5rem; }
 .rm-row .row { flex-wrap: nowrap; }
 .rm-row .field { min-width: 0; }

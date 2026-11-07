@@ -134,6 +134,23 @@ describe("panel server", () => {
 		assert.equal((await get(`?repo=${encodeURIComponent(`${mapped}/../x`)}`)).status, 400);
 	});
 
+	test("settings: tier2Exclude is saved per scope, refused for the gate's own rules, and the risk map shows what is left out (#143)", async () => {
+		const { home, base, auth } = await boot();
+		const bare = join(home, "bare");
+		mkdirSync(bare);
+		const get = async (query = "") => (await settingsOf(fetch(`${base}/api/settings${query}`, { headers: auth }))).riskMap as SettingsBody["riskMap"] & { excluded: { global: string[]; folder: string[] } };
+		await post(base, { tier2Exclude: [".github/**"] }, auth);
+		await post(base, { repo: bare, tier2Exclude: ["package.json", "**/package.json"] }, auth);
+		const global = await get();
+		assert.deepEqual(global.excluded, { global: [".github/**"], folder: [] });
+		assert.ok(!global.sources.some((x) => x.glob === ".github/**") && global.sources.some((x) => x.glob === "package.json"));
+		const folder = await get(`?repo=${encodeURIComponent(bare)}`);
+		assert.deepEqual(folder.excluded, { global: [".github/**"], folder: ["package.json", "**/package.json"] });
+		assert.ok(!folder.sources.some((x) => [".github/**", "package.json", "**/package.json"].includes(x.glob)), "both scopes apply in the folder");
+		assert.match((await settingsOf(post(base, { tier2Exclude: [".pi/**"] }, auth))).error, /can never be removed/);
+		assert.deepEqual(readSettings(home).tier2Exclude, [".github/**"], "a refused save changes nothing");
+	});
+
 	test("globs: each path is checked by the save's rule, needs the token, and changes nothing (#149)", async () => {
 		const { home, base, auth } = await boot();
 		const check = (globs: unknown, headers: Record<string, string> = auth) => fetch(`${base}/api/globs`, { method: "POST", headers, body: JSON.stringify({ globs }) });
