@@ -7,6 +7,7 @@ import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, co
 
 import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
+import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
@@ -823,6 +824,16 @@ describe("panel Risk map section", () => {
 		assert.match(section({}, map), /<p class="muted" id="rm-none">None yet\.<\/p>/);
 		assert.equal(pathRow("a", 1000).match(/id="rm-path-1000"/)?.length, 1);
 		assert.match(ui("riskmap-edit.js"), /const renumber = \(\) => rows\(\)\.forEach\(\(r, i\) => r\.setAttribute\("aria-label", `Path \$\{i \+ 1\}`\)\);[^]*pathRow\(sent\.trim\(\), added\+\+\)\);\r?\n\trenumber\(\);[^]*row\.remove\(\);\r?\n\trenumber\(\);/, "a row's name is its place on screen, also after Add and Remove");
+	});
+
+	test("a folder's own paths come from the entry the server matched, also when the saved key is spelled another way (#82, #167)", () => {
+		const settings = { repos: { "C:\\Work\\App": { tier2Paths: ["f/**"] } } };
+		for (const scope of ["c:\\work\\app", "c:/work/app/"]) {
+			const { own } = riskMap(settings, scope, "win32");
+			assert.deepEqual(ownGlobs(settings, scope, own), ["f/**"], `${scope}: the key differs from the scope, so a lookup in repos would find nothing`);
+			assert.match(section(settings, { ...map, own }, scope, [scope]), /value="f\/\*\*"/, scope);
+		}
+		assert.deepEqual(ownGlobs(settings, "/posix/app", riskMap({ repos: { "/posix/App": { tier2Paths: ["f/**"] } } }, "/posix/app", "linux").own), [], "letter case counts off Windows");
 	});
 
 	test("one All folders / This folder choice with ids for the focus, and a line that says the lists add up (ADR 0013)", () => {
