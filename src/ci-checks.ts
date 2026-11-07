@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { run } from "./run.ts";
 import { MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, settingsTier2 } from "./settings.ts";
 import type { Job, Scenario } from "./types.ts";
 
@@ -92,10 +93,22 @@ export interface Tier2Source {
 /** Tier 2 globs from the repo's risk-map.yml (items under `tier2:`), or undefined with no file. Ported from northernaut-pi extensions/lib/gate-rules.ts. */
 export function riskMapGlobs(repo: string): string[] | undefined {
 	const file = join(repo, "risk-map.yml");
-	if (!existsSync(file)) return undefined;
+	return existsSync(file) ? riskMapItems(readFileSync(file, "utf8")) : undefined;
+}
+
+/**
+ * `riskMapGlobs` of the risk-map.yml in commit `ref` (#163), before a worktree of it exists: undefined with no file there. `ref` is
+ * a sha or `origin/<branch>` that crew checked; reads the object store only.
+ */
+export async function riskMapAt(repo: string, ref: string): Promise<string[] | undefined> {
+	const listed = await run("git", ["ls-tree", "--name-only", ref, "--", "risk-map.yml"], repo);
+	return listed ? riskMapItems(await run("git", ["show", `${ref}:risk-map.yml`], repo)) : undefined;
+}
+
+function riskMapItems(text: string): string[] {
 	const globs: string[] = [];
 	let inTier2 = false;
-	for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+	for (const line of text.split(/\r?\n/)) {
 		if (/^\S/.test(line)) inTier2 = /^tier2\s*:/.test(line);
 		const item = inTier2 ? line.match(/^\s*-\s*["']?([^"'#]+?)["']?\s*(#.*)?$/) : null;
 		if (item) globs.push(item[1].trim());

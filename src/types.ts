@@ -302,7 +302,7 @@ export interface Actions {
 	prepareBranch(repo: string, branch: string, base?: string): Promise<void>;
 	/** New worktree with `branch` from origin/`from` (main by default), set up per .crew.json; returns its path. Your checkout is untouched. */
 	/** A worktree on a new branch. `fix`: a PR fix job: start from that branch, at `sha` if given, with no setup and no copied files (the PR's code is not trusted yet). */
-	prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string>;
+	prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined) => void): Promise<string>;
 	/** Removes the assignment crew made on the job's issue. */
 	releaseIssue?(job: Job): Promise<void>;
 	/** A comment on issue `n` with the person's gh login, unless theirs already ends with `mark`; its URL either way (#137). `slug`: the issue's repo; none: gh's default repo, as GhBoard. */

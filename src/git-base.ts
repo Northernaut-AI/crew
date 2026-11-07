@@ -33,6 +33,14 @@ export async function assertGitVersion(repo: string): Promise<void> {
 	gitChecked = true;
 }
 
+/** The commit's tree routes a path through Git LFS (`filter=lfs` in a .gitattributes). Reads the tree, runs no filter. */
+export async function usesLfs(repo: string, sha: string): Promise<boolean> {
+	return run("git", ["grep", "-q", "-e", "filter=lfs", sha, "--", ".gitattributes", ":(glob)**/.gitattributes"], repo).then(
+		() => true,
+		() => false,
+	);
+}
+
 /** The commit a merge in `repo` waits to conclude, if any. */
 export async function mergeHead(repo: string): Promise<string | undefined> {
 	const file = resolve(repo, await run("git", ["rev-parse", "--git-path", "MERGE_HEAD"], repo));

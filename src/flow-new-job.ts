@@ -51,13 +51,18 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 
 /**
  * A job in a worktree (#159): crew's checks also take the worktree's own risk-map.yml (origin's, which the gate reads there),
- * with the main checkout's: the union, and a file's built-in list for a side that has none. Throws past the gate's limits.
+ * with the main checkout's: the union, and a file's built-in list for a side that has none. `here`: that map's globs, also read
+ * from the commit before the worktree exists (#163). Throws past the gate's limits, naming the branch whose map broke them.
  */
-export function addWorktreeMap(job: Job, home: string): void {
-	const here = riskMapGlobs(job.repo);
+export function addWorktreeMap(job: Job, home: string, here = riskMapGlobs(job.repo)): void {
 	const main = job.riskMap?.globs;
 	if (!job.riskMap || (here === undefined && main === undefined)) return; // CI saves its own list; no map on either side: the built-in list
 	const side = (globs: string[] | undefined) => globs ?? tier2Builtins().defaults;
 	job.riskMap = { globs: [...new Set([...side(main), ...side(here)])] };
-	gateTier2Globs(job, home);
+	try {
+		gateTier2Globs(job, home);
+	} catch (e) {
+		// newJob already took the main checkout's map and the settings: what broke the limit came with this branch.
+		throw new Error(`${job.pushTo ? `the PR branch's (${job.pushTo})` : "the base branch's"} risk-map.yml, with the main checkout's and the settings, breaks the permission gate's limit: ${e instanceof Error ? e.message : e}`);
+	}
 }
