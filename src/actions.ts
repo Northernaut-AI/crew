@@ -95,8 +95,7 @@ export class GitActions implements Actions {
 		await run("git", ["switch", "-c", branch], repo);
 	}
 
-	/** `checkMap` (#163) gets the Tier 2 globs of the risk-map.yml the worktree will have, before the add, then of the tree itself; it throws to refuse. */
-	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined) => void): Promise<string> {
+	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined, afterSetup?: boolean) => void): Promise<string> {
 		const from = fix?.from ?? (await defaultBranch(repo));
 		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
@@ -127,7 +126,7 @@ export class GitActions implements Actions {
 				await run(cmd, args, dir);
 			}
 			await pinConfig(gitIn, dir); // after the setup: it may set up a filter (git-crypt, LFS) on purpose
-			checkMap?.(riskMapGlobs(dir)); // the file the gate reads, after the setup: a refusal removes the worktree and its branch below
+			checkMap?.(riskMapGlobs(dir), true); // the file the gate reads, after the setup: a refusal removes the worktree and its branch below
 		} catch (err) {
 			// Leave nothing half-made behind: the job is cancelled and a later pass starts fresh.
 			await this.removeWorktree(repo, dir).catch(() => undefined);
