@@ -87,6 +87,10 @@ export function taskIssue(job: Job): { title: string; body: string } {
 export async function fileTaskIssue(actions: Actions, job: Job, save: () => void): Promise<{ status: "needs_human"; note: string } | undefined> {
 	try {
 		if (job.issue === undefined) {
+			// The PR's repo, also on an approve after `gh repo view` failed in the triage: never origin as a fallback (#114).
+			if (!actions.prRepo) throw new Error("these actions cannot tell which repo gh opens the PR in");
+			job.issueRepo ??= await actions.prRepo(job.repo);
+			save();
 			const { title, body } = taskIssue(job);
 			const url = await actions.createIssue(job.repo, title, body, undefined, job.issueRepo);
 			const n = Number(/\/issues\/(\d+)\s*$/.exec(url.trim())?.[1]);

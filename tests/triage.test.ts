@@ -35,7 +35,11 @@ class GitHubActions extends TinyActions {
 	/** The repo `gh pr create` targets; in a fork clone, upstream, while origin is the fork. */
 	prSlug = "github.com/o/r";
 	slugs: (string | undefined)[] = [];
+	/** How many `prRepo` calls fail before one answers. */
+	failPrRepo = 0;
+	onCreate?: () => void;
 	async prRepo() {
+		if (this.failPrRepo > 0 && this.failPrRepo--) throw new Error("gh repo view: HTTP 502");
 		return this.prSlug;
 	}
 	async searchIssues(_repo: string, o: { kind: "issue" | "pr"; state: string; limit: number; search?: string; slug?: string }) {
@@ -47,6 +51,7 @@ class GitHubActions extends TinyActions {
 		if (this.failCreate) throw new Error(this.failCreate);
 		this.slugs.push(slug);
 		this.created.push({ title: title!, body: body!, ...(label ? { label } : {}) });
+		this.onCreate?.();
 		return "https://github.com/o/r/issues/41\n";
 	}
 	async assignIssue(_repo: string, n: number, slug?: string) {
@@ -324,6 +329,46 @@ describe("review fixes for the duplicate check (#114)", () => {
 	test("--model triager=... for one job, from the CLI and the panel", () => {
 		assert.deepEqual(parseModelArgs(["--model", "triager=anthropic/claude-haiku-5"]), { triager: "anthropic/claude-haiku-5" });
 		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "t", repo: "/repo", models: { triager: "a/b" } }).args.slice(-2), ["--model", "triager=a/b"]);
+	});
+});
+
+describe("the PR's repo on approve, and a reject while crew files the issue (#114)", () => {
+	test("gh repo view failed in the triage: approve resolves it again, so the issue and Closes go to the PR's repo, never origin", async () => {
+		const c = crewWith({ planner: ["PLAN"] });
+		c.actions.failPrRepo = 1;
+		c.actions.prSlug = "github.com/upstream/r";
+		let job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
+		assert.equal(job.status, "needs_human");
+		assert.match(job.note ?? "", /the duplicate check failed \(gh repo view: HTTP 502\)/);
+		assert.equal(job.issueRepo, undefined);
+		job = await c.crew.approve(job.id);
+		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.issueRepo, "github.com/upstream/r");
+		assert.deepEqual(c.actions.slugs, ["github.com/upstream/r", "github.com/upstream/r"], "the create and the assign");
+		assert.match(prBody(job), /^Closes upstream\/r#41$/m);
+	});
+
+	test("a second failure keeps the job waiting, with the error, and creates nothing", async () => {
+		const c = crewWith({ planner: ["PLAN"] });
+		c.actions.failPrRepo = 2;
+		let job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
+		job = await c.crew.approve(job.id);
+		assert.equal(job.status, "needs_human");
+		assert.equal(job.triage, "asks");
+		assert.match(job.note ?? "", /crew could not create the issue \(gh repo view: HTTP 502\)/);
+		assert.deepEqual(c.actions.created, []);
+		assert.equal(c.actions.branch, "");
+	});
+
+	test("a reject while crew files the issue: no branch, no plan", async () => {
+		let c: ReturnType<typeof crewWith> | undefined;
+		c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: ["PLAN"] });
+		c.actions.onCreate = () => writeFileSync(join(c!.store.dir, `${c!.store.list()[0].id}.cancel`), "now");
+		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
+		assert.equal(c.actions.created.length, 1, "the issue was out before the reject");
+		assert.equal(c.actions.branch, "", "the checkout is untouched");
+		assert.deepEqual(c.engine.calls.map((r) => r.role), ["triager"]);
+		assert.equal(job.status, "planning", "the reject sets the status");
 	});
 });
 
