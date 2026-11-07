@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
-import { gateTier2Globs, jobTier2Globs } from "../src/ci-checks.ts";
+import { gateTier2Globs, jobTier2Globs, riskMapAt, riskMapGlobs } from "../src/ci-checks.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
 import { addWorktreeMap, newJob } from "../src/flow-new-job.ts";
@@ -117,16 +117,149 @@ describe("a job's Tier 2 globs (#159)", () => {
 	test("a worktree's own risk-map.yml adds to the main checkout's; a side with no file adds the built-in list; the limits still refuse", () => {
 		const h = home();
 		const job = newJob("t", folder('tier2:\n  - "main/**"\n'), DEFAULTS, { worktree: true }, h);
-		addWorktreeMap(Object.assign(job, { repo: folder('tier2:\n  - "origin/**"\n  - "main/**"\n') }), h);
+		addWorktreeMap(Object.assign(job, { repo: folder('tier2:\n  - "origin/**"\n  - "main/**"\n') }), h, riskMapGlobs(job.repo));
 		assert.deepEqual(job.riskMap, { globs: ["main/**", "origin/**"] });
 		assert.ok(jobTier2Globs(job, h).includes("origin/**"), "crew's checks use it");
 		const none = newJob("t", folder(), DEFAULTS, { worktree: true }, h);
-		addWorktreeMap(Object.assign(none, { repo: folder('tier2:\n  - "origin/**"\n') }), h);
+		addWorktreeMap(Object.assign(none, { repo: folder('tier2:\n  - "origin/**"\n') }), h, riskMapGlobs(none.repo));
 		assert.ok(none.riskMap?.globs?.includes("**/auth/**") && none.riskMap.globs.includes("origin/**"), "no main map: the built-in list, with origin's");
 		const neither = newJob("t", folder(), DEFAULTS, { worktree: true }, h);
-		addWorktreeMap(Object.assign(neither, { repo: folder() }), h);
+		addWorktreeMap(Object.assign(neither, { repo: folder() }), h, riskMapGlobs(neither.repo));
 		assert.deepEqual(neither.riskMap, {});
 		const big = newJob("t", folder(`tier2:\n${Array.from({ length: 60 }, (_, i) => `  - "m${i}/**"`).join("\n")}\n`), DEFAULTS, { worktree: true }, h);
-		assert.throws(() => addWorktreeMap(Object.assign(big, { repo: folder(`tier2:\n${Array.from({ length: 60 }, (_, i) => `  - "o${i}/**"`).join("\n")}\n`) }), h), /123 Tier 2 globs together/);
+		assert.throws(() => addWorktreeMap(Object.assign(big, { repo: folder(`tier2:\n${Array.from({ length: 60 }, (_, i) => `  - "o${i}/**"`).join("\n")}\n`) }), h, riskMapGlobs(big.repo)), /123 Tier 2 globs together/);
+	});
+});
+
+/** #163: a PR branch's risk-map.yml past the gate's limits refuses the job before `git worktree add`, so nothing is left on disk. */
+describe("a worktree's own risk-map.yml past the gate's limits (#163)", () => {
+	/** origin with a small map on main and `map` on feature/x (none: the PR deletes it), plus `big.yml` on main for the setup tests; a clone of main. */
+	function prRepo(map: string | undefined) {
+		const dir = fresh("t2pr");
+		const origin = join(dir, "origin.git");
+		execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+		const repo = join(dir, "repo");
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.com"]]) git(repo, "config", k, v);
+		writeFileSync(join(repo, "risk-map.yml"), 'tier2:\n  - "web/**"\n');
+		writeFileSync(join(repo, "big.yml"), map ?? "");
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "map");
+		git(repo, "remote", "add", "origin", origin);
+		git(repo, "push", "-q", "-u", "origin", "main");
+		git(repo, "checkout", "-q", "-b", "feature/x");
+		if (map === undefined) git(repo, "rm", "-q", "risk-map.yml");
+		else writeFileSync(join(repo, "risk-map.yml"), map);
+		git(repo, "commit", "-q", "-am", "pr map");
+		git(repo, "push", "-q", "origin", "feature/x");
+		const sha = git(repo, "rev-parse", "HEAD");
+		git(repo, "checkout", "-q", "main");
+		git(repo, "branch", "-q", "-D", "feature/x");
+		return { repo, sha };
+	}
+	const many = (n: number) => `tier2:\n${Array.from({ length: n }, (_, i) => `  - "p${i}/**"`).join("\n")}\n`;
+
+	/** `setup`: the main checkout's worktreeSetup (a job that is not a fix job); `before`: runs on the clone before the start. */
+	async function startFix(map: string | undefined, opts: { fix?: boolean; setup?: string[]; before?: (repo: string, sha: string) => void } = {}) {
+		const { repo, sha } = prRepo(map);
+		if (opts.setup) writeFileSync(join(repo, ".crew.json"), JSON.stringify({ worktreeSetup: opts.setup }));
+		opts.before?.(repo, sha);
+		const h = home();
+		const saved = process.env.CREW_HOME;
+		process.env.CREW_HOME = h;
+		try {
+			const engine = new ScriptEngine({ planner: ["PLAN"] });
+			const crew = new Crew(new Store(h), engine, new GitActions(), () => DEFAULTS, undefined, new FakeDocker());
+			const job = await crew.start("fix it", repo, opts.fix === false ? { worktree: true } : { worktree: true, fixBranch: "feature/x", fixSha: sha, fixPr: 7 });
+			const left = { worktrees: existsSync(join(h, "worktrees")) ? readdirSync(join(h, "worktrees")) : "never made", branch: git(repo, "branch", "--list", "--format=%(refname:short)", job.branch), listed: git(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).length };
+			return { job, engine, left };
+		} finally {
+			process.env.CREW_HOME = saved;
+		}
+	}
+
+	test("over 100 globs in the PR branch's map: cancelled with the count, no worktree and no branch", async () => {
+		const { job, engine, left } = await startFix(many(101));
+		assert.equal(job.status, "cancelled");
+		assert.match(job.note ?? "", /^worktree setup failed: the PR branch's \(feature\/x\) risk-map\.yml, with the main checkout's and the settings, breaks the permission gate's limit: risk-map\.yml and the settings have 105 Tier 2 globs together, and the permission gate takes at most 100/);
+		assert.deepEqual(left, { worktrees: "never made", branch: "", listed: 1 }, "refused before the add: no worktree folder was ever made");
+		assert.equal(job.repo, job.baseRepo, "never moved into a worktree");
+		assert.equal(engine.calls.length, 0);
+	});
+
+	test("a glob over 200 characters in the PR branch's map: cancelled naming the glob, no worktree and no branch", async () => {
+		const { job, left } = await startFix(`tier2:\n  - "${"a".repeat(201)}"\n`);
+		assert.equal(job.status, "cancelled");
+		assert.match(job.note ?? "", /the PR branch's \(feature\/x\) risk-map\.yml, .*a Tier 2 glob is over 200 characters \("a{40}"\.\.\.\)/);
+		assert.deepEqual(left, { worktrees: "never made", branch: "", listed: 1 });
+	});
+
+	test("a normal map in the PR branch still works: the job runs in its worktree with both maps", async () => {
+		const { job, engine, left } = await startFix('tier2:\n  - "pr/**"\n');
+		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.deepEqual(job.riskMap, { globs: ["web/**", "pr/**"] });
+		assert.ok(engine.calls[0].tier2Globs?.includes("pr/**"));
+		assert.equal(left.worktrees.length, 1);
+		assert.equal(left.branch, job.branch);
+	});
+
+	test("a PR branch with no risk-map.yml adds the built-in list, as the gate in its worktree uses it; not the main checkout's map again", async () => {
+		const { job, engine } = await startFix(undefined);
+		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.ok(job.riskMap?.globs?.includes("web/**") && job.riskMap.globs.includes(".env*") && job.riskMap.globs.includes("**/auth/**"), `got ${job.riskMap?.globs}`);
+		assert.ok(engine.calls[0].tier2Globs?.includes(".env*"), "and the gate gets them");
+	});
+
+	test("a worktree whose setup removed risk-map.yml adds the built-in list too (the check on the tree)", async () => {
+		const { job } = await startFix('tier2:\n  - "pr/**"\n', { fix: false, setup: ["git", "rm", "-q", "risk-map.yml"] });
+		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.ok(!existsSync(join(job.repo, "risk-map.yml")), "the setup ran");
+		assert.ok(job.riskMap?.globs?.includes("web/**") && job.riskMap.globs.includes(".env*"), `got ${job.riskMap?.globs}`);
+	});
+
+	test("a git failure while crew reads the PR branch's map cancels the job before the add: no worktree, no branch", async () => {
+		const { job, left } = await startFix('tier2:\n  - "pr/**"\n', {
+			before: (repo, sha) => {
+				const tree = git(repo, "rev-parse", `${sha}^{tree}`); // a loose object here: the commit was made in this clone
+				rmSync(join(repo, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+			},
+		});
+		assert.equal(job.status, "cancelled");
+		assert.match(job.note ?? "", /^worktree setup failed: git .*ls-tree -l [0-9a-f]{40} -- risk-map\.yml -> 128/);
+		assert.deepEqual(left, { worktrees: "never made", branch: "", listed: 1 });
+		await assert.rejects(riskMapAt(job.baseRepo!, "no-such-ref"), /ls-tree/, "a ref that does not resolve throws, never reads as no file");
+	});
+
+	test("a PR branch's risk-map.yml over 64 KB is never read: cancelled, no worktree, no branch", async () => {
+		const { job, left } = await startFix(`tier2:\n#${"x".repeat(64 * 1024)}\n`);
+		assert.equal(job.status, "cancelled");
+		assert.match(job.note ?? "", /risk-map\.yml in [0-9a-f]{40} is 65545 bytes, over crew's limit of 65536 \(64 KB\), so crew does not read it/);
+		assert.deepEqual(left, { worktrees: "never made", branch: "", listed: 1 });
+	});
+
+	test("a broken settings.json during the check is said as it is, not blamed on the branch's map", () => {
+		const h = home();
+		const job = newJob("t", folder('tier2:\n  - "web/**"\n'), DEFAULTS, { worktree: true, fixBranch: "feature/x" }, h);
+		writeFileSync(join(h, "settings.json"), "{ not json");
+		assert.throws(() => addWorktreeMap(job, h, ["pr/**"]), (e: Error) => /settings\.json/.test(e.message) && !/PR branch/.test(e.message));
+	});
+
+	test("a map that only goes over the limits after the add (the worktree setup changed it): crew removes its worktree and branch", async () => {
+		const { repo } = prRepo(many(101));
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ worktreeSetup: ["git", "mv", "-f", "big.yml", "risk-map.yml"] }));
+		const h = home();
+		const saved = process.env.CREW_HOME;
+		process.env.CREW_HOME = h;
+		try {
+			const crew = new Crew(new Store(h), new ScriptEngine({ planner: ["PLAN"] }), new GitActions(), () => DEFAULTS, undefined, new FakeDocker());
+			const job = await crew.start("t", repo, { worktree: true });
+			assert.equal(job.status, "cancelled");
+			assert.match(job.note ?? "", /the base branch's risk-map\.yml, or its worktree setup, with the main checkout's and the settings, breaks the permission gate's limit: .*105 Tier 2 globs together/);
+			assert.deepEqual(readdirSync(join(h, "worktrees")), [], "the worktree crew made is gone");
+			assert.equal(git(repo, "branch", "--list", "--format=%(refname:short)", job.branch), "", "and its branch");
+			assert.ok(existsSync(join(repo, "big.yml")), "the main checkout is untouched");
+		} finally {
+			process.env.CREW_HOME = saved;
+		}
 	});
 });

@@ -93,8 +93,8 @@ export class Crew {
 		if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) { job.pushUrlWas = pushUrlChange(this.store.dir, repo, job.pushUrl); this.store.save(job); } // before any step; CI pushes with its checkout's credentials (#80)
 		if (opts.worktree) {
 			try {
-				job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined);
-				addWorktreeMap(job, dirname(this.store.dir)); // the worktree's own risk-map.yml too (#159); over the gate's limits: cancelled
+				// The worktree's own risk-map.yml too (#159), checked before the add (#163); over the gate's limits: cancelled, no worktree or branch left.
+				job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined, (globs, afterSetup) => addWorktreeMap(job, dirname(this.store.dir), globs, afterSetup));
 			} catch (err) {
 				return this.stop(job, "cancelled", `worktree setup failed: ${err instanceof Error ? err.message : err}`); // cancelled, not failed: a resume must never fall back to your checkout
 			}

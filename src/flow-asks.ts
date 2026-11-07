@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterSyncStop, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
+import { afterSyncStop, conflictFixMerge, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
 import { hasJevKey } from "./engine.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
@@ -106,20 +106,15 @@ export function checkAsks(job: Job, asks: string | undefined): void {
  */
 export async function fromHuman(actions: Actions, job: Job, save: () => void, result?: string): Promise<"working" | "reviewing" | undefined> {
 	if (await unfinishedMerge(actions, job, save)) return undefined; // never commit a merge's conflict markers
+	await commitHandEdits(actions, job); // first: a person may have concluded the merge, which the next line looks for
+	if (await conflictFixMerge(actions, job, save)) return undefined; // the reviewer gets the real merge sha (#164); before takeAsks, so a hold keeps the grant
 	const parked = job.pendingCommands?.[0]?.role;
 	const granted = parked ? takeAsks(job) : false;
 	if (result) job.personResult = result;
-	if (parked === "reviewer" && !granted && !result) {
-		// Nothing to grant: the review stands, but only for the commit it read. A hand commit made during the park, or a person's
-		// result text a model must read before the push, gets a new review below.
-		await commitHandEdits(actions, job);
-		if (job.reviewedSha && (await actions.head(job.repo)).sha === job.reviewedSha) return "reviewing";
-	}
-	let to: "working" | "reviewing";
-	if (granted) {
-		await commitHandEdits(actions, job);
-		to = parked === "worker" ? "working" : "reviewing";
-	} else to = await afterHuman(actions, job); // nothing granted: go on as from any needs_human, never the same step again for nothing
+	// Nothing to grant: the review stands, but only for the commit it read. A hand commit made during the park, or a person's
+	// result text a model must read before the push, gets a new review below.
+	if (parked === "reviewer" && !granted && !result && job.reviewedSha && (await actions.head(job.repo)).sha === job.reviewedSha) return "reviewing";
+	const to = granted ? (parked === "worker" ? "working" : "reviewing") : await afterHuman(actions, job); // nothing granted: go on as from any needs_human, never the same step again for nothing
 	job.round += 1;
 	job.verdict = job.reviewedSha = undefined;
 	delete job.testFixes;

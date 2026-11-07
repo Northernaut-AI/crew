@@ -2,9 +2,10 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSy
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { riskMapAt, riskMapGlobs } from "./ci-checks.ts";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
-import { assertGitVersion, diffChanges, fetchOrigin, mergeHead } from "./git-base.ts";
+import { assertGitVersion, diffChanges, fetchOrigin, mergeHead, usesLfs } from "./git-base.ts";
 import { GhBoard } from "./board.ts";
 import { reviewGh } from "./review-gh.ts";
 import { noHooks, run, type RunError, scrubbedEnv, withBodyFile } from "./run.ts";
@@ -36,14 +37,6 @@ function crewCommit(runHooks = false): { cfg: string[]; env: NodeJS.ProcessEnv }
 	const cfg = [...(runHooks ? [] : ["-c", `core.hooksPath=${noHooks()}`]), "-c", `user.name=${name}`, "-c", `user.email=${email}`, "-c", "commit.gpgsign=false"];
 	// Identity variables beat user.name/user.email, so they are set too. A hook is repo code a step could have edited, so it gets no tokens.
 	return { cfg, env: { ...(runHooks ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email } };
-}
-
-/** The commit's tree routes a path through Git LFS (`filter=lfs` in a .gitattributes). Reads the tree, runs no filter. */
-async function usesLfs(repo: string, sha: string): Promise<boolean> {
-	return run("git", ["grep", "-q", "-e", "filter=lfs", sha, "--", ".gitattributes", ":(glob)**/.gitattributes"], repo).then(
-		() => true,
-		() => false,
-	);
 }
 
 /** A --git-dir that does not exist: git looks for no repository, so no repo config above the folder applies. */
@@ -102,7 +95,7 @@ export class GitActions implements Actions {
 		await run("git", ["switch", "-c", branch], repo);
 	}
 
-	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }): Promise<string> {
+	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined, afterSetup?: boolean) => void): Promise<string> {
 		const from = fix?.from ?? (await defaultBranch(repo));
 		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
@@ -111,11 +104,12 @@ export class GitActions implements Actions {
 		const { sha: now } = await fetchOrigin(repo, from);
 		// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
 		if (fix?.sha && now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
+		checkMap?.(await riskMapAt(repo, fix?.sha ?? `origin/${from}`)); // before the add: a refused map leaves no worktree and no branch
 		try {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
 			await run("git", ["worktree", "add", "-b", branch, dir, fix?.sha ?? `origin/${from}`], repo);
 			// A fix job runs on someone's PR branch: its install scripts and the copied .env files wait for a person (#90).
-			if (fix) return (await pinConfig(gitIn, dir), dir); // inside the try: a failed pin removes the worktree
+			if (fix) return (await pinConfig(gitIn, dir), checkMap?.(riskMapGlobs(dir)), dir); // inside the try: a failed pin or a refused map removes the worktree
 			for (const f of cfg.worktreeCopy) {
 				if (!existsSync(join(repo, f))) continue;
 				// Git-ignored and untracked only: a copied tracked file could carry local edits into a commit and the PR.
@@ -132,6 +126,7 @@ export class GitActions implements Actions {
 				await run(cmd, args, dir);
 			}
 			await pinConfig(gitIn, dir); // after the setup: it may set up a filter (git-crypt, LFS) on purpose
+			checkMap?.(riskMapGlobs(dir), true); // the file the gate reads, after the setup: a refusal removes the worktree and its branch below
 		} catch (err) {
 			// Leave nothing half-made behind: the job is cancelled and a later pass starts fresh.
 			await this.removeWorktree(repo, dir).catch(() => undefined);

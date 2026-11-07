@@ -209,7 +209,7 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 
 | Name | Purpose |
 | --- | --- |
-| `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); past the gate's limits it throws, and the job is cancelled. |
+| `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); the worktree side's globs are passed in, and undefined means no file there, so the built-in list. Past the gate's limits it throws, naming the PR branch's or the base branch's map (or its worktree setup), and the job is cancelled; any other error passes through as it is. `prepareWorktree` calls it before `git worktree add` with the map of the commit it will check out, so a refused map leaves no worktree and no branch, and again on the new tree, where a refusal removes both (#163). |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 
 ## src/flow-proposal.ts
@@ -250,6 +250,7 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 | `mergeRoundMessage` | The commit message that concludes a merge. |
 | `workerRoundStop` | After a worker round: why it stops (no commits, an unfinished merge, conflict markers left: also a diff3 base marker, seven `\|`, and a lone `=======` in a conflicted file), or nothing. A conflict fix (#94) also saves its merge commit for the reviewer, and stops when a conflicted file ends up exactly as one side had it. |
 | `afterSyncStop` | `crew approve` of a conflict stop: a worker round resolves it, or the review of a merge you made by hand. |
+| `conflictFixMerge` | `crew approve` of a conflict fix (#164), after crew commits your hand edits and before it takes a parked step's grant: finds its merge commit again (`firstMerge`) and saves it for the reviewer's `git show --remerge-diff`, also after a round that stopped and you resolved by hand. With no merge commit (aborted, not committed, or rebased or squashed away), the job stays at `needs_human` with a note. |
 
 ## src/store.ts
 
@@ -399,6 +400,7 @@ The base branch (#131), for `src/actions.ts`.
 | `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws. |
 | `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
 | `mergeHead` | The commit a merge in progress waits to conclude. |
+| `usesLfs` | A commit's tree routes a path through Git LFS (`filter=lfs` in a `.gitattributes`). Reads the tree, runs no filter. Moved from `src/actions.ts` for its file limit. |
 | `diffChanges` | Each file changed between two commits: added, deleted or modified, the lines it lost, and whether it is a gitlink or a binary file. Tree to tree, with no renames, textconv or external diff. For a list run's stops (#96). |
 
 ## src/actions.ts
@@ -651,8 +653,9 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, built-in (with no `risk-map.yml`), `risk-map.yml`, folder or global. The settings only add (#153). They need the crew home, to read the settings. |
 | `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each) (#145). |
 | `jobTier2Sources`, `jobTier2Globs` | A job's Tier 2 globs (#159): the `risk-map.yml` it read from the main checkout at its start (`job.riskMap`), for the whole job, then the settings, read fresh. A job saved before reads the main checkout's file now. Crew's plan, push and list run checks use these. |
+| `GateLimitError` | What `gateTier2Globs` throws for a list the gate would cut, so `addWorktreeMap` names the branch only for that error (#163). |
 | `gateTier2Globs` | The gate's `CREW_TIER2_GLOBS` for a job's step (#159): every glob crew's own checks use (a CI job: its saved list and the settings). Throws when the list has more than 100 globs or one over 200 characters, the gate's limits; `newJob` calls it, so such a job does not start. |
-| `riskMapGlobs`, `tier2Builtins` | The globs in a repo's `risk-map.yml`, the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144). |
+| `riskMapGlobs`, `riskMapAt`, `tier2Builtins` | The globs in a repo's `risk-map.yml` (`riskMapAt`: in a commit, read with `git show` before a worktree of it exists, #163; a file over 64 KB, or one that is not a blob, throws, as does a git error), the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144). |
 | `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
 | `planFiles` | The paths in a plan row's Files cell, each with whether the planner marked it `(deleted)` (#139). The marker never hides a path from the Tier 2 check. |
 

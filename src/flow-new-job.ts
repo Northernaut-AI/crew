@@ -1,4 +1,4 @@
-import { gateTier2Globs, riskMapGlobs, tier2Builtins } from "./ci-checks.ts";
+import { GateLimitError, gateTier2Globs, riskMapGlobs, tier2Builtins } from "./ci-checks.ts";
 import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./ci.ts";
 import type { CrewConfig, RoleModels } from "./config.ts";
 import { newJobId } from "./store.ts";
@@ -51,13 +51,20 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 
 /**
  * A job in a worktree (#159): crew's checks also take the worktree's own risk-map.yml (origin's, which the gate reads there),
- * with the main checkout's: the union, and a file's built-in list for a side that has none. Throws past the gate's limits.
+ * with the main checkout's: the union, and a file's built-in list for a side that has none. `here`: the worktree's map, read from
+ * the commit before the worktree exists, then from the tree (#163); undefined: no file there, so the built-in list (ADR 0013).
+ * Past the gate's limits it throws, naming the branch whose map broke them (`afterSetup`: or the worktree setup, which ran first).
  */
-export function addWorktreeMap(job: Job, home: string): void {
-	const here = riskMapGlobs(job.repo);
+export function addWorktreeMap(job: Job, home: string, here: string[] | undefined, afterSetup = false): void {
 	const main = job.riskMap?.globs;
 	if (!job.riskMap || (here === undefined && main === undefined)) return; // CI saves its own list; no map on either side: the built-in list
 	const side = (globs: string[] | undefined) => globs ?? tier2Builtins().defaults;
 	job.riskMap = { globs: [...new Set([...side(main), ...side(here)])] };
-	gateTier2Globs(job, home);
+	try {
+		gateTier2Globs(job, home);
+	} catch (e) {
+		if (!(e instanceof GateLimitError)) throw e; // a broken settings.json says so itself
+		// newJob already took the main checkout's map and the settings: what broke the limit came with this branch.
+		throw new Error(`${job.pushTo ? `the PR branch's (${job.pushTo}) risk-map.yml` : `the base branch's risk-map.yml${afterSetup ? ", or its worktree setup" : ""}`}, with the main checkout's and the settings, breaks the permission gate's limit: ${e.message}`);
+	}
 }

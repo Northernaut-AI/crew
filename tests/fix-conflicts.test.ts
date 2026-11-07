@@ -13,7 +13,8 @@ import { conflicted, type GhExec } from "../src/pr.ts";
 import { withPushUrlNote } from "../src/flow-stops.ts";
 import { reviewerPrompt, workerPrompt } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
-import type { StepRequest } from "../src/types.ts";
+import { conflictFixMerge } from "../src/base-sync.ts";
+import type { Actions, CommandAsk, Job, StepRequest } from "../src/types.ts";
 import { ScriptEngine } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
@@ -130,7 +131,8 @@ class PrActions extends GitActions {
 
 const PLAN = "Plan: resolve a.txt\n| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Resolve | a.txt | unit | 1 |\n";
 
-async function conflictJob(base = "main", resolved = "pr and main\n", abort = false, extra: Record<string, string> = {}) {
+/** `asks`: commands the gate could not check in the worker round, which parks the job when the round ends (#101). */
+async function conflictJob(base = "main", resolved = "pr and main\n", abort = false, extra: Record<string, string> = {}, asks?: CommandAsk[]) {
 	const r = repos();
 	const saved = process.env.CREW_HOME;
 	process.env.CREW_HOME = join(r.root, "home");
@@ -139,7 +141,7 @@ async function conflictJob(base = "main", resolved = "pr and main\n", abort = fa
 		worker: [(req: StepRequest) => {
 			if (abort) git(req.cwd, "merge", "--abort");
 			for (const [f, text] of Object.entries({ "a.txt": resolved, ...extra })) writeFileSync(join(req.cwd, f), text);
-			return { text: "resolved a.txt; tests pass", cost: 0.1 };
+			return { text: "resolved a.txt; tests pass", cost: 0.1, ...(asks ? { asks } : {}) };
 		}],
 		reviewer: ["Verdict: APPROVE"],
 	});
@@ -210,6 +212,65 @@ describe("a conflict fix job against real git (#94)", () => {
 			assert.match(job.note ?? "", /the merge commit still has conflict markers in a\.txt/);
 			assert.equal(c.engine.calls.some((r) => r.role === "reviewer"), false);
 			assert.equal(git(c.origin, "rev-parse", "feature/x"), c.head, "nothing pushed");
+		} finally {
+			c.restore();
+		}
+	});
+
+	test("a person fixes the markers by hand and approves: the reviewer gets the real merge sha, not a placeholder (#164)", async () => {
+		const c = await conflictJob("main", "<<<<<<< HEAD\npr\n=======\nmain\n>>>>>>> main\n");
+		try {
+			let job = await c.crew.approve(c.job.id);
+			assert.match(job.note ?? "", /still has conflict markers in a\.txt/);
+			const merge = git(c.job.repo, "rev-parse", "HEAD");
+			assert.equal(job.syncMerge?.commit, undefined, "the marker stop found no merge commit yet");
+			writeFileSync(join(c.job.repo, "a.txt"), "pr and main\n"); // the person's fix, left for crew to commit
+			job = await c.crew.approve(job.id);
+			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.syncMerge?.commit, merge, "crew's merge commit, found again as firstMerge does");
+			const reviewer = c.engine.calls.find((r) => r.role === "reviewer")!;
+			assert.match(reviewer.prompt, new RegExp(`git show --remerge-diff ${merge} shows what the merge commit changed`));
+			assert.doesNotMatch(reviewer.prompt, /<the merge commit on this branch>/);
+		} finally {
+			c.restore();
+		}
+	});
+
+	test("an aborted merge waits at needs_human with a note, never reviewed as a conflict fix; merged by hand, the reviewer gets that merge (#164)", async () => {
+		const c = await conflictJob("main", "pr only\n", true);
+		try {
+			let job = await c.crew.approve(c.job.id);
+			assert.match(job.note ?? "", /the worker round did not finish the merge of origin\/main/);
+			job = await c.crew.approve(job.id);
+			assert.equal(job.status, "needs_human");
+			assert.equal(job.note, `${job.branch} has no merge commit of origin/main (${c.base.slice(0, 7)}): the merge was aborted or not committed, or rebased or squashed away (a branch with no merge), so there is no conflict fix to review. Merge origin/main into ${job.branch} yourself, resolve, commit, then approve; or reject`);
+			assert.equal(c.engine.calls.some((r) => r.role === "reviewer"), false, "no review of a non-merge");
+			assert.equal(job.syncMerge?.commit, undefined);
+			assert.throws(() => git(c.job.repo, "merge", "-q", c.base), "the person's merge has the conflict");
+			writeFileSync(join(c.job.repo, "a.txt"), "pr and main\n");
+			git(c.job.repo, "commit", "-qam", "merge main by hand");
+			const merge = git(c.job.repo, "rev-parse", "HEAD");
+			job = await c.crew.approve(job.id);
+			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.syncMerge?.commit, merge);
+			assert.match(c.engine.calls.find((r) => r.role === "reviewer")!.prompt, new RegExp(`git show --remerge-diff ${merge} `));
+		} finally {
+			c.restore();
+		}
+	});
+
+	test("a parked conflict fix whose merge was then reset away waits with the note and keeps the worker's grant (#164)", async () => {
+		const c = await conflictJob("main", "pr and main\n", false, {}, [{ command: "npm test", reason: "no Jev answer" }]);
+		try {
+			let job = await c.crew.approve(c.job.id);
+			assert.equal(job.status, "needs_human");
+			assert.match(job.note ?? "", /the permission gate could not check 1 command of the worker/);
+			git(c.job.repo, "reset", "-q", "--hard", c.head); // a linear branch: the merge is gone
+			job = await c.crew.approve(job.id);
+			assert.equal(job.status, "needs_human");
+			assert.match(job.note ?? "", /has no merge commit of origin\/main .*rebased or squashed away/);
+			assert.deepEqual(job.pendingCommands?.map((p) => p.command), ["npm test"], "still waits on the command");
+			assert.equal(job.grants, undefined, "the grant was not taken by the stop");
 		} finally {
 			c.restore();
 		}
@@ -320,6 +381,17 @@ describe("a conflict fix job against real git (#94)", () => {
 		} finally {
 			saved === undefined ? delete process.env.CREW_HOME : (process.env.CREW_HOME = saved);
 		}
+	});
+
+	test("approving a job that is not a conflict fix looks for no merge commit: a base sync conflict, a fix job (#164)", async () => {
+		const calls: string[] = [];
+		const actions = { firstMerge: async () => (calls.push("firstMerge"), undefined), head: async () => (calls.push("head"), { branch: "crew/j1", sha: "e".repeat(40) }) } as unknown as Actions;
+		const base = { id: "j1", task: "t", repo: "/w", branch: "crew/j1", status: "needs_human", note: "n", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "" } as Job;
+		for (const job of [{ ...base, syncMerge: { base: "main", sha: "c".repeat(40), files: ["a.txt"] } }, { ...base, pushTo: "feature/x" }, { ...base, pushTo: "feature/x", syncMerge: { base: "main", sha: "c".repeat(40) } }]) {
+			assert.equal(await conflictFixMerge(actions, job, () => calls.push("save")), false);
+			assert.equal(job.note, "n");
+		}
+		assert.deepEqual(calls, []);
 	});
 
 	test("the reviewer prompt names the conflict files and the merged base", () => {

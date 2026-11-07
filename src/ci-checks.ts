@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { run } from "./run.ts";
 import { MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, settingsTier2 } from "./settings.ts";
 import type { Job, Scenario } from "./types.ts";
 
@@ -92,10 +93,29 @@ export interface Tier2Source {
 /** Tier 2 globs from the repo's risk-map.yml (items under `tier2:`), or undefined with no file. Ported from northernaut-pi extensions/lib/gate-rules.ts. */
 export function riskMapGlobs(repo: string): string[] | undefined {
 	const file = join(repo, "risk-map.yml");
-	if (!existsSync(file)) return undefined;
+	return existsSync(file) ? riskMapItems(readFileSync(file, "utf8")) : undefined;
+}
+
+/**
+ * `riskMapGlobs` of the risk-map.yml in commit `ref` (#163), before a worktree of it exists: undefined with no file there. `ref` is
+ * a sha or `origin/<branch>` that crew checked; reads the object store only.
+ */
+export async function riskMapAt(repo: string, ref: string): Promise<string[] | undefined> {
+	const listed = await run("git", ["ls-tree", "-l", ref, "--", "risk-map.yml"], repo); // mode, type, object, size: before any read
+	if (!listed) return undefined;
+	const size = /^\d+ blob [0-9a-f]+ +(\d+)\t/.exec(listed)?.[1];
+	if (size === undefined) throw new Error(`risk-map.yml in ${ref} is not a file that git can read, so crew cannot read its Tier 2 globs`);
+	if (Number(size) > MAX_RISK_MAP_BYTES) throw new Error(`risk-map.yml in ${ref} is ${size} bytes, over crew's limit of ${MAX_RISK_MAP_BYTES} (64 KB), so crew does not read it`);
+	return riskMapItems(await run("git", ["show", `${ref}:risk-map.yml`], repo));
+}
+
+/** Far past what 100 globs of 200 characters need; a bigger file is refused, never read (fail closed). */
+const MAX_RISK_MAP_BYTES = 64 * 1024;
+
+function riskMapItems(text: string): string[] {
 	const globs: string[] = [];
 	let inTier2 = false;
-	for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+	for (const line of text.split(/\r?\n/)) {
 		if (/^\S/.test(line)) inTier2 = /^tier2\s*:/.test(line);
 		const item = inTier2 ? line.match(/^\s*-\s*["']?([^"'#]+?)["']?\s*(#.*)?$/) : null;
 		if (item) globs.push(item[1].trim());
@@ -158,11 +178,14 @@ export const jobTier2Globs = (job: Pick<Job, "repo" | "baseRepo" | "riskMap">, h
  * globs it saved at its start, and the settings now. The gate drops a glob over MAX_GLOB_LENGTH characters and everything past
  * MAX_TIER2_GLOBS without a word, so crew refuses such a list instead (fail closed).
  */
+/** `gateTier2Globs`' refusal: a list the permission gate would cut (#163 names whose map caused it). */
+export class GateLimitError extends Error {}
+
 export function gateTier2Globs(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci">, home: string): string[] {
 	const globs = job.ci ? [...new Set([...job.ci.tier2Globs, ...settingsTier2Globs(job.baseRepo ?? job.repo, home)])] : jobTier2Globs(job, home);
 	const long = globs.find((g) => g.length > MAX_GLOB_LENGTH);
-	if (long) throw new Error(`a Tier 2 glob is over ${MAX_GLOB_LENGTH} characters (${JSON.stringify(long.slice(0, 40))}...), so the permission gate would drop it: shorten it in risk-map.yml or the settings`);
-	if (globs.length > MAX_TIER2_GLOBS) throw new Error(`risk-map.yml and the settings have ${globs.length} Tier 2 globs together, and the permission gate takes at most ${MAX_TIER2_GLOBS}: it would drop the rest. Remove some from risk-map.yml or the settings (tier2Paths)`);
+	if (long) throw new GateLimitError(`a Tier 2 glob is over ${MAX_GLOB_LENGTH} characters (${JSON.stringify(long.slice(0, 40))}...), so the permission gate would drop it: shorten it in risk-map.yml or the settings`);
+	if (globs.length > MAX_TIER2_GLOBS) throw new GateLimitError(`risk-map.yml and the settings have ${globs.length} Tier 2 globs together, and the permission gate takes at most ${MAX_TIER2_GLOBS}: it would drop the rest. Remove some from risk-map.yml or the settings (tier2Paths)`);
 	return globs;
 }
 
