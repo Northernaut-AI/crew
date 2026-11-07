@@ -2,7 +2,7 @@
 // The decisions are pure functions in riskmap.js, where the tests reach them; this file only reads and changes the page.
 import { $, api, closeSheet, notify, sheet, state } from "/core.js";
 import { openPicker } from "/picker.js";
-import { addProblem, excludeSheet, nextExclude, pathRow, pathsToSave, scopeChoice } from "/riskmap.js";
+import { addProblem, dropNote, excludeSheet, nextExclude, pathRow, pathsToSave, scopeChoice } from "/riskmap.js";
 
 /** Rows added on this page get ids after the ones the screen drew. */
 let added = 1000;
@@ -86,7 +86,7 @@ export async function riskPathsToSave() {
  * the paths are: it never sends, and never clears, the rows above. `state.riskExcluded`: what the screen showed (GET /api/settings).
  */
 async function saveExclude(globs, add) {
-	if (saving) return;
+	if (saving) return notify(SAVING); // a repaint during the save drew fresh buttons with no aria-disabled: say why nothing happened (#167)
 	saving = true;
 	// One save at a time: a second tap would send a list made before the first one saved. aria-disabled keeps the focus on the button.
 	const buttons = [...document.querySelectorAll("[data-rm-exclude], [data-rm-putback]")];
@@ -94,8 +94,9 @@ async function saveExclude(globs, add) {
 	const excluded = state.riskExcluded ?? { global: [], folder: [] };
 	const own = state.riskScope ? excluded.folder : excluded.global;
 	try {
-		state.riskExcluded = (await api("/api/settings", { tier2Exclude: nextExclude(own, globs, add), ...(state.riskScope ? { repo: state.riskScope } : {}) })).excluded;
-		notify(add ? `Removed ${globs.join(" and ")} from the built-in list.` : `Put back ${globs.join(" and ")}.`);
+		const answer = await api("/api/settings", { tier2Exclude: nextExclude(own, globs, add), ...(state.riskScope ? { repo: state.riskScope } : {}) });
+		state.riskExcluded = answer.excluded;
+		notify((add ? `Removed ${globs.join(" and ")} from the built-in list.` : `Put back ${globs.join(" and ")}.`) + dropNote(answer.dropped));
 	} catch (e) {
 		notify(e.message, true);
 	} finally {
@@ -105,6 +106,7 @@ async function saveExclude(globs, add) {
 	window.dispatchEvent(new Event("crew:render"));
 }
 let saving = false;
+const SAVING = "A save is still running; try again in a moment";
 
 /** One wait per row, so typing in the next row does not cancel this one's check. */
 const typing = new WeakMap();
@@ -127,7 +129,7 @@ document.addEventListener("click", (ev) => {
 	const t = ev.target.closest("button");
 	if (t?.dataset.rmRemove !== undefined) removePath(t);
 	else if (t && "rmAdd" in t.dataset) addPath();
-	else if (t?.getAttribute("aria-disabled") === "true") return; // a Remove or Put back is saving
+	else if (t?.getAttribute("aria-disabled") === "true") return notify(SAVING); // a Remove or Put back is saving
 	else if (t?.dataset.rmExclude) sheet(excludeSheet(JSON.parse(t.dataset.rmExclude), state.riskScope ?? ""));
 	else if (t?.dataset.rmExcludeConfirm) {
 		closeSheet();

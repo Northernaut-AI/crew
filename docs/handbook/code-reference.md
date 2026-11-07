@@ -46,7 +46,7 @@ src/
   list-stops.ts     list runs: the stop table
   issues.ts         issues that steps report
   improve/          crew improve
-  panel/            control panel: server.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
+  panel/            control panel: server.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
   panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
@@ -461,6 +461,7 @@ The base branch (#131), for `src/actions.ts`.
 | `builtinTier2` | The built-in list less the entries an exclude names exactly, never less than `ALWAYS_TIER2` (#143). |
 | `excludeProblem`, `cleanExclude` | Why an entry cannot be in `tier2Exclude` (not an exact built-in entry, or one of the gate's own rules), and the checked list. |
 | `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |
+| `orphanHalves`, `dropOrphans` | The entries of a folder's list that are half a pair once the global list applies with it, and the `repos` with those taken out (an entry left empty goes). A save that only puts protection back uses them (#167). |
 
 ## src/config.ts
 
@@ -747,6 +748,13 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `ImproveRun` | The run record. |
 | `TrialEnv` | The interface for trial work. |
 
+## src/panel/risk-map.ts
+
+| Name | Purpose |
+| --- | --- |
+| `riskMap` | What the Risk map section shows for a scope: the lists, the sources, `excluded` and the folder's `own` entry as the server matches it (#82). Moved out of `server.ts` for its file limit. |
+| `saveAnswer` | What `POST /api/settings` answers besides the settings: `excluded` for the scope, from the saved settings alone (a `risk-map.yml` that cannot be read never fails a save), and `dropped`, the orphan halves a put back took out of folder lists (#167). |
+
 ## src/panel/server.ts
 
 | Name | Purpose |
@@ -986,7 +994,7 @@ Pure helpers and markup for the **Files that need a person** section of Settings
 | `riskMapSection`, `effectiveList` | The section, and the list of paths that apply, with a source on each and a reason on a built-in one. |
 | `ownGlobs`, `pathRow` | The paths set at a scope, and one row for a path: its input, its problem line and its Remove button. |
 | `BUILTIN_PAIRS`, `builtinRows`, `builtinRow` | The built-in list as rows (#143): an Always entry alone, with no button and the reason it stays; `.env*` with `**/.env*` and `package.json` with `**/package.json` as one row; any other entry alone, with **Remove**, or **Removed** and **Put back**, or **Removed for all folders** in a folder's scope. |
-| `excludeSheet`, `nextExclude` | The confirm sheet before a removal is saved, with the focus on Cancel, and the scope's `tier2Exclude` after Remove or Put back. |
+| `excludeSheet`, `nextExclude`, `dropNote` | The confirm sheet before a removal is saved, with the focus on Cancel, the scope's `tier2Exclude` after Remove or Put back, and the sentence for the orphan halves a save dropped (#167). |
 | `SOURCE_LABELS` | The words for each source. |
 | `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. Read with `Object.hasOwn`. |
 | `pathsToSave`, `addProblem`, `scopeChoice` | The editor's decisions, pure: what Save paths sends or why it waits, why Add path refuses a path, and the scope after a tap on All folders or This folder. |

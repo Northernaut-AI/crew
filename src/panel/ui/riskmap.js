@@ -84,6 +84,9 @@ export function excludeSheet(globs, scope) {
 /** The scope's own `tier2Exclude` after Remove (`add`) or Put back of `globs`: in the order saved, once each. */
 export const nextExclude = (own, globs, add) => (add ? [...new Set([...own, ...globs])] : own.filter((g) => !globs.includes(g)));
 
+/** The sentence for a save's `dropped` (#167): the half a pair that a put back for all folders left in a folder's list, taken out with it. Plain text, for the toast. */
+export const dropNote = (dropped = []) => dropped.map((d) => ` Also took ${d.entries.join(" and ")} out of ${d.folder}: it held only half a pair.`).join("");
+
 /** The globs set at a scope: "" is global, anything else a folder, whose entry (`own`) the server matched (#82). */
 export const ownGlobs = (settings, scope, own) => (scope ? own?.tier2Paths : settings.tier2Paths) ?? [];
 

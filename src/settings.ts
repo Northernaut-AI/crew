@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, DEFAULTS, type CrewConfig, layerModels, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings, validateConfig } from "./config.ts";
-import { cleanExclude, pairProblem } from "./tier2-lists.ts";
+import { cleanExclude, dropOrphans, pairProblem } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
 
 /**
@@ -330,6 +330,12 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 			const exclude = cleanExclude(update.tier2Exclude, "tier2Exclude", false);
 			if (exclude.length) next.tier2Exclude = exclude;
 			else delete next.tier2Exclude;
+			// A save that only puts protection back is never refused for another folder's half pair: that folder's orphan half goes with it (#167).
+			// A save that adds an entry keeps the full check.
+			if (next.repos && exclude.every((g) => (current.tier2Exclude ?? []).includes(g))) {
+				next.repos = dropOrphans(next.repos, exclude);
+				if (!Object.keys(next.repos).length) delete next.repos;
+			}
 		}
 	}
 	return checkSettings(next);

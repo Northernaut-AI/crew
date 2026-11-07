@@ -5,8 +5,9 @@ import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
-import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
+import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
+import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
@@ -825,6 +826,16 @@ describe("panel Risk map section", () => {
 		assert.match(ui("riskmap-edit.js"), /const renumber = \(\) => rows\(\)\.forEach\(\(r, i\) => r\.setAttribute\("aria-label", `Path \$\{i \+ 1\}`\)\);[^]*pathRow\(sent\.trim\(\), added\+\+\)\);\r?\n\trenumber\(\);[^]*row\.remove\(\);\r?\n\trenumber\(\);/, "a row's name is its place on screen, also after Add and Remove");
 	});
 
+	test("a folder's own paths come from the entry the server matched, also when the saved key is spelled another way (#82, #167)", () => {
+		const settings = { repos: { "C:\\Work\\App": { tier2Paths: ["f/**"] } } };
+		for (const scope of ["c:\\work\\app", "c:/work/app/"]) {
+			const { own } = riskMap(settings, scope, "win32");
+			assert.deepEqual(ownGlobs(settings, scope, own), ["f/**"], `${scope}: the key differs from the scope, so a lookup in repos would find nothing`);
+			assert.match(section(settings, { ...map, own }, scope, [scope]), /value="f\/\*\*"/, scope);
+		}
+		assert.deepEqual(ownGlobs(settings, "/posix/app", riskMap({ repos: { "/posix/App": { tier2Paths: ["f/**"] } } }, "/posix/app", "linux").own), [], "letter case counts off Windows");
+	});
+
 	test("one All folders / This folder choice with ids for the focus, and a line that says the lists add up (ADR 0013)", () => {
 		const all = section({}, map, "", ["/r"]);
 		assert.match(all, /<fieldset class="choice"><legend>Applies to<\/legend>/);
@@ -877,11 +888,19 @@ describe("panel Risk map section", () => {
 		assert.match(edit, /api\("\/api\/settings", \{ tier2Exclude: nextExclude\(own, globs, add\), \.\.\.\(state\.riskScope \? \{ repo: state\.riskScope \} : \{\}\) \}\)/, "the scope as for the paths");
 		assert.match(ui("settings.js"), /state\.riskExcluded = riskMap\.excluded;/);
 		// One save at a time, from the list the last save answered (#143 review).
-		assert.match(edit, /if \(saving\) return;\r?\n\tsaving = true;/);
+		assert.match(edit, /if \(saving\) return notify\(SAVING\);[^\n]*\r?\n\tsaving = true;/, "a click that comes while a save runs shows a notice (#167)");
+		assert.match(edit, /const SAVING = "A save is still running; try again in a moment";/);
 		assert.match(edit, /buttons\.forEach\(\(b\) => b\.setAttribute\("aria-disabled", "true"\)\)/);
-		assert.match(edit, /state\.riskExcluded = \(await api\("\/api\/settings", [^\n]*\)\)\.excluded;/);
+		assert.match(edit, /const answer = await api\("\/api\/settings", [^\n]*\);\r?\n\t\tstate\.riskExcluded = answer\.excluded;/);
+		assert.match(edit, /notify\([^\n]*\+ dropNote\(answer\.dropped\)\);/, "a put back says what else it took out (#167)");
 		assert.match(edit, /finally \{\r?\n\t\tsaving = false;\r?\n\t\tbuttons\.forEach\(\(b\) => b\.removeAttribute\("aria-disabled"\)\);/);
-		assert.match(edit, /else if \(t\?\.getAttribute\("aria-disabled"\) === "true"\) return;/);
+		assert.match(edit, /else if \(t\?\.getAttribute\("aria-disabled"\) === "true"\) return notify\(SAVING\);/, "a disabled button says why too (#167)");
+	});
+
+	test("a put back that dropped a folder's orphan half says so (#167)", () => {
+		assert.equal(dropNote(undefined), "");
+		assert.equal(dropNote([]), "");
+		assert.equal(dropNote([{ folder: "/w/<a>", entries: ["package.json"] }, { folder: "/w/b", entries: [".env*"] }]), " Also took package.json out of /w/<a>: it held only half a pair. Also took .env* out of /w/b: it held only half a pair.", "plain text: the toast sets textContent");
 	});
 
 	test("no warning about replacing the built-in list: the paths only add (#153)", () => {
