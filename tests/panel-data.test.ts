@@ -237,8 +237,9 @@ describe("panel folder browser", () => {
 	test("a symlink that leaves the root is not listed and cannot be opened", () => {
 		const root = tree();
 		const out = realpathSync(mkdtempSync(join(tmpdir(), "panel-out-")));
-		symlinkSync(out, join(root, "escape"));
-		symlinkSync(join(root, "plain"), join(root, "inside"));
+		// Junctions: Windows makes them with no Developer Mode or admin, which a symlink needs (EPERM, #82). Elsewhere the type is ignored.
+		symlinkSync(out, join(root, "escape"), "junction");
+		symlinkSync(join(root, "plain"), join(root, "inside"), "junction");
 		assert.deepEqual(Object.keys(kinds(root)).sort(), ["hub", "inside", "lab", "plain", "wt"]);
 		assert.throws(() => listFolders(join(root, "escape"), root), /outside/);
 	});

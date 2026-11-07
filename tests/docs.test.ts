@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { agentMarkdown, headingId, markdownToHtml, taskParts } from "../src/panel/ui/markdown.js";
+import { AGENT_MD_MAX, agentMarkdown, headingId, markdownToHtml, taskParts } from "../src/panel/ui/markdown.js";
 import { CHAPTERS } from "../src/panel/ui/render.js";
 
 /** The handbook against the code, so a new command, flag, variable, route or export cannot go undocumented. */
@@ -197,6 +197,18 @@ describe("text from agents and issues", () => {
 		const started = Date.now();
 		agentMarkdown("[a ".repeat(50_000));
 		assert.ok(Date.now() - started < 1000);
+	});
+	test("a long run of unclosed links renders fast: the href is bounded and the text is cut at 50 000 characters, with a note (#82)", () => {
+		const started = Date.now();
+		const html = agentMarkdown("[a](b".repeat(40_000));
+		assert.ok(Date.now() - started < 1000, `${Date.now() - started} ms`);
+		assert.match(html, /<p class="muted">Truncated: the panel shows the first 50,000 of 200,000 characters\.<\/p>$/);
+		assert.ok(html.length < 51_000, "only the first 50 000 characters are rendered");
+		assert.equal(AGENT_MD_MAX, 50_000);
+		assert.doesNotMatch(agentMarkdown("x".repeat(AGENT_MD_MAX)), /Truncated/);
+		const href = (n: number) => `https://x.dev/${"p".repeat(n - 14)}`;
+		assert.match(agentMarkdown(`[a](${href(2000)})`), /<a href=/, "a 2000-character href is a link");
+		assert.doesNotMatch(agentMarkdown(`[a](${href(2001)})`), /<a href=/, "a longer one is text");
 	});
 	test("nothing to show is empty, not a crash", () => {
 		assert.equal(agentMarkdown(undefined), "");

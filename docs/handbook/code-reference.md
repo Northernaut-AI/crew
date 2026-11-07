@@ -281,7 +281,8 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 
 | Name | Purpose |
 | --- | --- |
-| `piArgs` | Builds Pi's arguments. Refuses MCP tools outside the Arc list. |
+| `piArgs` | Builds Pi's arguments. Refuses MCP tools outside the Arc list, and a model name Pi would read as a flag (#82). |
+| `isClosedPipe` | A write to a Pi that already exited (EPIPE, and EOF or ECONNRESET on Windows, #82): the exit code reports the failure, so the write error is ignored. |
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
@@ -434,11 +435,12 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
-| `CrewSettings`, `SettingsUpdate` | The file's type, and what the panel may send. |
+| `CrewSettings`, `SettingsUpdate`, `RepoSettings` | The file's type, what the panel may send, and one folder's entry under `repos`. |
 | `settingsFile` | The file's path. |
-| `checkSettings` | Refuses anything outside the file's shape. |
+| `checkSettings` | Refuses anything outside the file's shape. Returns the `repos` keys resolved, and refuses two keys for one folder (#82). |
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
-| `updateSettings` | The settings after a save from the panel, refused if no job could run with them. A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
+| `updateSettings` | The settings after a save from the panel, refused if no job could run with them: a global models save is checked with every folder's override and `.crew.json` (#82). A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
+| `folderKey`, `repoKey`, `repoEntry` | How `repos` keys match a folder (#82): resolved, no trailing separator, and on Windows `/` as `\` in any letter case. `repoKey` is the key as written, `repoEntry` its entry. Every lookup of a folder's override uses them. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
 | `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
 | `settingsTier2` | The two Tier 2 lists that apply to a folder: its own and the global one. `checkSettings` keeps them at most 100 globs together. |
@@ -469,7 +471,7 @@ The base branch (#131), for `src/actions.ts`.
 | `validateConfig` | Checks settings. The vendor rule covers each fallback pair a job can reach (#117). |
 | `repoConfig` | Reads `.crew.json`, with no checks. |
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
-| `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
+| `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. The vendor rule runs only when the job names the worker or the reviewer, so CREW_MODELS of one vendor works with `--model planner=...` (#82). |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
@@ -879,7 +881,7 @@ Markdown as safe HTML. It has no DOM access, so the tests load it from disk.
 
 | Name | Purpose |
 | --- | --- |
-| `agentMarkdown` | Text from an agent or an issue as safe HTML: only https links, and no ids. |
+| `agentMarkdown`, `AGENT_MD_MAX` | Text from an agent or an issue as safe HTML: only https links, and no ids. Renders at most the first 50 000 characters, with a note, and a link's href is at most 2000 characters, so a long output cannot freeze the page (#82). |
 | `taskParts` | A job's task as a title (the first line, with no Markdown marks) and a body. |
 | `headingId` | The anchor of a heading. It gives the same anchor as GitHub. |
 | `markdownToHtml` | Turns a chapter into safe HTML. It supports only the Markdown that the handbook uses. |

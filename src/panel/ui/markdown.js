@@ -14,8 +14,8 @@ function docLink(label, href, chapter) {
 }
 
 function inlineMarkdown(text, link) {
-	// A bounded label: an unclosed [ in a long text must not make this scan the rest of it, once per bracket.
-	return text.split(/(`[^`]+`|\*\*.+?\*\*|\*[^*\s][^*\n]*\*|\[[^\]]{1,500}\]\([^)\s]+\))/).map((part, i) => {
+	// A bounded label and href: an unclosed [ or ( in a long text must not make this scan the rest of it, once per bracket (#82).
+	return text.split(/(`[^`]+`|\*\*.+?\*\*|\*[^*\s][^*\n]*\*|\[[^\]]{1,500}\]\([^)\s]{1,2000}\))/).map((part, i) => {
 		if (i % 2 === 0) return esc(part);
 		if (part[0] === "`") return `<code>${esc(part.slice(1, -1))}</code>`;
 		if (part.startsWith("**")) return `<strong>${inlineMarkdown(part.slice(2, -2), link)}</strong>`;
@@ -94,11 +94,19 @@ export const markdownToHtml = (md, chapter = CHAPTERS[0].slug) => renderMarkdown
  * No id on a heading: `# sheet-root` must not take the place of a real part of the page. Levels start below the job page's own.
  * A line break stays, as on GitHub: much of this text is lines, not prose.
  */
-export const agentMarkdown = (md) => renderMarkdown(String(md ?? ""), {
-	link: (label, href) => (httpsUrl(href) ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label),
-	heading: (n, _text, html) => `<h${Math.min(n + 3, 6)}>${html}</h${Math.min(n + 3, 6)}>`,
-	lineBreak: "\n",
-});
+export function agentMarkdown(md) {
+	const text = String(md ?? "");
+	const html = renderMarkdown(text.slice(0, AGENT_MD_MAX), {
+		link: (label, href) => (httpsUrl(href) ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label),
+		heading: (n, _text, html) => `<h${Math.min(n + 3, 6)}>${html}</h${Math.min(n + 3, 6)}>`,
+		lineBreak: "\n",
+	});
+	// A step's output has no limit: a long one would freeze the page (#82). The whole text stays in the job file.
+	return text.length > AGENT_MD_MAX ? `${html}\n<p class="muted">Truncated: the panel shows the first ${AGENT_MD_MAX.toLocaleString("en")} of ${text.length.toLocaleString("en")} characters.</p>` : html;
+}
+
+/** The most of one agent text the panel renders. */
+export const AGENT_MD_MAX = 50_000;
 
 /** A Board job's task is the issue's title, then its Markdown body. The first line names the job; a `#7` with no space after it is an issue number, not a heading. */
 export function taskParts(task) {
