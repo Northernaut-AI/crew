@@ -4,7 +4,7 @@ Same process as northernaut-pi: branch, tests first (`npm test`), push, PR, revi
 
 ## Before a PR
 
-Run `npm test` and `npm run typecheck`. Both must pass; CI runs both. The typecheck is `tsc --noEmit` with `tsconfig.json`: the options of Node's type stripping, and `strict`, for `src/` and `tests/` (ADR 0016). It does not check the panel's browser files (`src/panel/ui/*.js`) or `scripts/*.mjs`. Do not loosen `tsconfig.json`, and do not hide an error with `any`, `@ts-ignore` or `@ts-expect-error`; fix the type. There is no lint script and no linter.
+Run `npm test` and `npm run typecheck`. Both must pass; CI runs both. The typecheck needs the dev dependencies: with `NODE_ENV=production` set, npm leaves them out and `tsc` is not found ("'tsc' is not recognized" on Windows), so run `npm ci --include=dev`, or unset `NODE_ENV`, first. The typecheck is `tsc --noEmit` with `tsconfig.json`: the options of Node's type stripping, and `strict`, for `src/` and `tests/` (ADR 0016). It does not check the panel's browser files (`src/panel/ui/*.js`) or `scripts/*.mjs`. Do not loosen `tsconfig.json`, and do not hide an error with `any`, `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`; fix the type. The one exception is the line marked in `tests/fixtures/gate-rules.ts`, a verbatim copy of northernaut-pi (ADR 0016). There is no lint script and no linter.
 
 The two tests in `tests/sandbox.integration.test.ts` need Docker. They pass on Linux. On macOS they are not verified since the #60 fix: if one fails there, its message shows the container's user and its mounts; add that to #60.
 
