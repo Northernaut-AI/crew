@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, DEFAULTS, type CrewConfig, layerModels, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings, validateConfig } from "./config.ts";
-import { cleanExclude } from "./tier2-lists.ts";
+import { cleanExclude, pairProblem } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
 
 /**
@@ -193,6 +193,9 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 	if (v.models !== undefined) checkModels(v.models, "models");
 	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
 	if (v.tier2Exclude !== undefined) cleanExclude(v.tier2Exclude, "tier2Exclude", true);
+	const globalExclude = (v.tier2Exclude as string[] | undefined) ?? [];
+	const half = pairProblem(globalExclude);
+	if (half) throw new Error(`tier2Exclude: ${half}`);
 	if (v.repos !== undefined) {
 		if (!isPlainObject(v.repos)) throw new Error("repos must be an object of folder: settings");
 		const seen = new Map<string, string>();
@@ -203,6 +206,9 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
 			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
 			if (entry.tier2Exclude !== undefined) cleanExclude(entry.tier2Exclude, `repos: ${repo}: tier2Exclude`, true);
+			// A folder's list and the global one apply together, so a pair split between them is half a pair too (#143).
+			const halfHere = pairProblem([...globalExclude, ...((entry.tier2Exclude as string[] | undefined) ?? [])]);
+			if (halfHere) throw new Error(`repos: ${repo}: tier2Exclude, with the global tier2Exclude: ${halfHere}`);
 			// The gate uses only the first MAX_TIER2_GLOBS of CREW_TIER2_GLOBS (#145): a folder's list and the global one together stay within it.
 			const both = new Set([...((entry.tier2Paths as string[] | undefined) ?? []), ...((v.tier2Paths as string[] | undefined) ?? [])]);
 			if (both.size > MAX_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_TIER2_GLOBS} globs (${both.size})`);

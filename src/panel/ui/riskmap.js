@@ -64,9 +64,10 @@ export function builtinRow(row, own, global, scope, n) {
 	const label = esc(names(row.globs));
 	if (row.always) return `<li>${code} <span class="chip">Always</span>${reason(row.globs[0])} <span class="muted">Cannot be removed: the permission gate keeps it for every job.</span></li>`;
 	const why = reason(row.globs[0]);
-	if (scope && row.globs.every((g) => global.includes(g))) return `<li class="removed">${code} <span class="chip attention">Removed for all folders</span>${why} <span class="muted">Put it back under All folders.</span></li>`;
+	// `some`: one entry of a pair in force already frees files (a hand-edited file from before #143's pair rule), so it shows as removed.
+	if (scope && row.globs.some((g) => global.includes(g))) return `<li class="removed">${code} <span class="chip attention">Removed for all folders</span>${why} <span class="muted">Put it back under All folders.</span></li>`;
 	const data = esc(JSON.stringify(row.globs));
-	if (row.globs.every((g) => own.includes(g))) return `<li class="removed">${code} <span class="chip attention">Removed</span>${why} <button id="rm-builtin-${n}" class="btn small" type="button" data-rm-putback="${data}" aria-label="Put back ${label}">Put back</button></li>`;
+	if (row.globs.some((g) => own.includes(g))) return `<li class="removed">${code} <span class="chip attention">Removed</span>${why} <button id="rm-builtin-${n}" class="btn small" type="button" data-rm-putback="${data}" aria-label="Put back ${label}">Put back</button></li>`;
 	return `<li>${code}${why} <button id="rm-builtin-${n}" class="btn small" type="button" data-rm-exclude="${data}" aria-label="Remove ${label} from the built-in list">Remove</button></li>`;
 }
 

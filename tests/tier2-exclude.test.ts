@@ -10,7 +10,8 @@ import { gateDecision, type GateRules, takesTier2Exclude } from "../src/engines/
 import { addWorktreeMap, newJob } from "../src/flow-new-job.ts";
 import { stepRequest } from "../src/flow-steps.ts";
 import { checkSettings, readSettings, settingsTier2, updateSettings } from "../src/settings.ts";
-import { ALWAYS_TIER2, builtinTier2, DEFAULT_TIER2, excludeProblem } from "../src/tier2-lists.ts";
+import { ALWAYS_TIER2, builtinTier2, DEFAULT_TIER2, excludeProblem, TIER2_PAIRS } from "../src/tier2-lists.ts";
+import { BUILTIN_PAIRS } from "../src/panel/ui/riskmap.js";
 import * as gateRules from "./fixtures/gate-rules.ts";
 import * as oldGateRules from "./fixtures/gate-rules-ab2a368.ts";
 
@@ -45,6 +46,17 @@ describe("tier2Exclude in settings.json (#143)", () => {
 		assert.throws(() => checkSettings({ tier2Exclude: ["package.json", "package.json"] }), /trimmed and listed once/);
 		assert.throws(() => checkSettings({ tier2Exclude: [1] }), /must be a string/);
 		assert.deepEqual(REMOVABLE.filter((g) => excludeProblem(g)), [], "every other built-in entry can be removed");
+	});
+
+	test("half a pair is refused: alone, and split between the global list and a folder's (#143)", () => {
+		const repo = folder();
+		assert.throws(() => checkSettings({ tier2Exclude: ["**/package.json"] }), /tier2Exclude: list both package\.json and \*\*\/package\.json, or neither/);
+		assert.throws(() => checkSettings({ tier2Exclude: [".env*"] }), /list both \.env\* and \*\*\/\.env\*/);
+		assert.throws(() => checkSettings({ repos: { [repo]: { tier2Exclude: ["**/package.json"] } } }), /repos: .*tier2Exclude, with the global tier2Exclude: list both package\.json/);
+		assert.throws(() => checkSettings({ tier2Exclude: ["package.json"], repos: { [repo]: { tier2Exclude: ["**/package.json"] } } }), /list both package\.json and \*\*\/package\.json/);
+		assert.throws(() => updateSettings({}, { tier2Exclude: ["package.json"] }), /list both/, "a save too");
+		assert.doesNotThrow(() => checkSettings({ tier2Exclude: PKG, repos: { [repo]: { tier2Exclude: [".env*", "**/.env*"] } } }));
+		assert.deepEqual(TIER2_PAIRS, BUILTIN_PAIRS, "the panel's rows pair the same entries");
 	});
 
 	test("the panel saves it like tier2Paths: global, or the folder's, merged into the folder's entry; empty clears it", () => {

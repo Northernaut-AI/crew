@@ -26,6 +26,18 @@ export function excludeProblem(entry: string): string | undefined {
 	return undefined;
 }
 
+/**
+ * Entries that only free a file together: the double-star form also matches no folder, so it still protects the root file, while
+ * alone it frees every nested one (#143). The panel shows them as one row (src/panel/ui/riskmap.js BUILTIN_PAIRS, kept equal by a test).
+ */
+export const TIER2_PAIRS: readonly (readonly string[])[] = [[".env*", "**/.env*"], ["package.json", "**/package.json"]];
+
+/** Why the excludes that apply together (`exclude`: the global list, or it with a folder's) hold half a pair, or undefined. */
+export function pairProblem(exclude: readonly string[]): string | undefined {
+	const half = TIER2_PAIRS.find((p) => p.some((g) => exclude.includes(g)) && !p.every((g) => exclude.includes(g)));
+	return half && `list both ${half.join(" and ")}, or neither: one alone frees only some of those files, which is easy to miss`;
+}
+
 /** A `tier2Exclude` list, checked. `exact`: the file's own list must be trimmed and listed once (a save trims and drops repeats instead). */
 export function cleanExclude(v: unknown, where: string, exact: boolean): string[] {
 	if (!Array.isArray(v)) throw new Error(`${where} must be a list of built-in Tier 2 entries`);

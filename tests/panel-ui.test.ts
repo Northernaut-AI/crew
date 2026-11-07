@@ -850,7 +850,8 @@ describe("panel Risk map section", () => {
 		assert.equal((html.match(/data-rm-exclude=/g) ?? []).length, rows.length - always.length, "one Remove for each removable row");
 		const removed = builtinRow(rows[5], ["package.json", "**/package.json"], [], "", 5);
 		assert.match(removed, /^<li class="removed">.*<span class="chip attention">Removed<\/span>.*<button id="rm-builtin-5" [^>]*data-rm-putback="\[&quot;package\.json&quot;,&quot;\*\*\/package\.json&quot;\]" aria-label="Put back package\.json and \*\*\/package\.json">Put back<\/button><\/li>$/);
-		assert.match(builtinRow(rows[5], ["package.json"], [], "", 5), /data-rm-exclude=/, "half removed by hand: Remove takes both");
+		assert.match(builtinRow(rows[5], ["**/package.json"], [], "", 5), /class="removed".*data-rm-putback=/, "half a pair in force (a file from before the pair rule) shows as removed, with Put back");
+		assert.match(builtinRow(rows[5], [], ["package.json"], "/r", 5), /Removed for all folders/, "also when the half is in the global list");
 		const inherited = builtinRow(rows[4], [], [".github/**"], "/r", 4);
 		assert.match(inherited, /Removed for all folders<\/span>.*Put it back under All folders\./);
 		assert.doesNotMatch(inherited, /<button/, "a folder cannot put back what all folders removed");
