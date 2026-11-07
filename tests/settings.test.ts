@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
-import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, withJobModels } from "../src/config.ts";
-import { checkSettings, globProblem, readSettings, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
+import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, validateConfig, withJobModels } from "../src/config.ts";
+import { checkSettings, folderKey, globProblem, readSettings, repoEntry, repoKey, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
 
 const root = mkdtempSync(join(tmpdir(), "crew-settings-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -22,7 +22,8 @@ describe("the settings file", () => {
 
 	test("a save reads back, in a file only you can read", () => {
 		const home = dir();
-		const s = { autoApprove: true, fileIssues: false, models: { worker: "anthropic/claude-sonnet-5-5:high" }, repos: { "/r": { models: { planner: "zai/glm-5.3" } } } };
+		// The key as checkSettings saves it, resolved (#82): `C:\r` on Windows.
+		const s = { autoApprove: true, fileIssues: false, models: { worker: "anthropic/claude-sonnet-5-5:high" }, repos: { [resolve("/r")]: { models: { planner: "zai/glm-5.3" } } } };
 		saveSettings(home, s);
 		assert.deepEqual(readSettings(home), s);
 		if (process.platform !== "win32") assert.equal(statSync(settingsFile(home)).mode & 0o777, 0o600);
@@ -118,6 +119,23 @@ describe("which model a step gets", () => {
 		assert.throws(() => withJobModels(DEFAULTS, { reviewer: "anthropic/claude-opus-5-5" }), /job models: reviewer must use a different model vendor/);
 	});
 
+	test("--model with CREW_MODELS of one vendor: a planner change works, and the vendor rule runs only for a worker or reviewer change (#82)", () => {
+		const ops = operatorModels(JSON.stringify({ planner: "anthropic/p", reproducer: "anthropic/r", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-opus-5-5" }))!;
+		const cfg = loadConfig(dir(), ops);
+		assert.equal(withJobModels(cfg, { planner: "zai/glm-5.3" }).models.planner, "zai/glm-5.3");
+		assert.equal(withJobModels(cfg, { triager: "zai/glm-5.3" }).models.worker, "anthropic/claude-sonnet-5-5");
+		assert.throws(() => withJobModels(cfg, { worker: "anthropic/claude-haiku-5" }), /job models: reviewer must use a different model vendor/);
+		assert.equal(withJobModels(cfg, { worker: "openai/gpt-6-sol" }).models.worker, "openai/gpt-6-sol");
+		assert.throws(() => withJobModels(DEFAULTS, { planner: "-x" }), /job models: invalid model name for planner/, "the other checks still run");
+	});
+
+	test("model names in .crew.json and settings are never a flag (#82)", () => {
+		for (const bad of ["--no-extensions", "-x"]) {
+			assert.throws(() => loadConfig(writeRepo({ planner: bad })), /\.crew\.json: invalid model name for planner/, bad);
+			assert.throws(() => validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: bad } }), /invalid model name for worker/, bad);
+		}
+	});
+
 	test("--model role=model: repeatable, checked, and only for roles a job runs", () => {
 		assert.equal(parseModelArgs(["fix", "--repo", "/r"]), undefined);
 		assert.deepEqual(parseModelArgs(["--model", "planner=a/b:high", "x", "--model", "worker=c/d"]), { planner: "a/b:high", worker: "c/d" });
@@ -153,6 +171,35 @@ describe("saving from the panel", () => {
 		assert.throws(() => updateSettings({}, { repos: {} } as never), /unknown field: repos/);
 		assert.throws(() => updateSettings({}, { autoApprove: "yes" } as never), /autoApprove/);
 		assert.throws(() => updateSettings({}, { repo: "relative", models: {} }), /repo/);
+	});
+
+	test("a global models save that breaks a folder's override, or a folder's .crew.json, is refused and names the folder (#82)", () => {
+		const repo = dir();
+		const s = updateSettings({}, { repo, models: { reviewer: "zai/glm-5.2" } });
+		assert.throws(() => updateSettings(s, { models: { worker: "zai/glm-5.3" } }), new RegExp(`with these models for all folders, ${repo.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")} cannot run a job: .*reviewer must use a different model vendor`));
+		const crewJson = dir();
+		writeFileSync(join(crewJson, ".crew.json"), JSON.stringify({ models: { reviewer: "zai/glm-5.2" } }));
+		const t = updateSettings({}, { repo: crewJson, tier2Paths: ["x/**"] });
+		assert.throws(() => updateSettings(t, { models: { worker: "zai/glm-5.3" } }), /cannot run a job/, "a folder with only paths still has its .crew.json");
+		assert.equal(updateSettings(s, { models: { worker: "google/gemini-3" } }).models?.worker, "google/gemini-3");
+	});
+
+	test("folder keys: one helper matches them, with a trailing slash, and on Windows with / and any letter case (#82)", () => {
+		const repo = dir();
+		const s = checkSettings({ repos: { [`${repo}/`]: { tier2Paths: ["a/**"] } } });
+		assert.deepEqual(Object.keys(s.repos!), [repo], "saved resolved, with no trailing slash");
+		assert.equal(repoKey({ repos: { [`${repo}//`]: {} } }, repo), `${repo}//`, "a hand-edited key still matches as written");
+		assert.throws(() => checkSettings({ repos: { [repo]: {}, [`${repo}/`]: {} } }), /are the same folder/);
+		assert.equal(folderKey("C:/Users/Me/App/", "win32"), folderKey("c:\\users\\me\\app", "win32"));
+		assert.equal(repoKey({ repos: { "C:/Work/App/": { models: { planner: "a/b" } } } }, "c:\\work\\app", "win32"), "C:/Work/App/");
+		assert.equal(repoEntry({ repos: { "C:/Work/App/": { models: { planner: "a/b" } } } }, "C:\\Work\\App", "win32")?.models?.planner, "a/b");
+		assert.equal(repoKey({ repos: { "C:/Work/App": {} } }, "C:\\Work\\Apps", "win32"), undefined);
+		assert.notEqual(folderKey("/Work/App", "linux"), folderKey("/work/app", "linux"), "letter case counts off Windows");
+		const home = dir();
+		saveSettings(home, { repos: { [`${repo}/`]: { models: { planner: "zai/glm-5.2" } } } });
+		assert.equal(settingsConfigFor(home)(repo).models.planner, "zai/glm-5.2", "a step reads the override");
+		const merged = updateSettings(readSettings(home), { repo: `${repo}/`, tier2Paths: ["b/**"] });
+		assert.deepEqual(merged.repos, { [repo]: { models: { planner: "zai/glm-5.2" }, tier2Paths: ["b/**"] } }, "a save for the folder merges into its entry");
 	});
 
 	test("the file is unchanged when a save is refused", () => {
@@ -216,7 +263,7 @@ describe("tier2Paths and a run with no gate", () => {
 
 describe("tier2Paths", () => {
 	test("accepted at the top and per folder, and read back", () => {
-		const s = { tier2Paths: ["src/pay/**", "*.sql"], repos: { "/r": { tier2Paths: ["infra/**"], models: { planner: "zai/glm-5.3" } } } };
+		const s = { tier2Paths: ["src/pay/**", "*.sql"], repos: { [resolve("/r")]: { tier2Paths: ["infra/**"], models: { planner: "zai/glm-5.3" } } } };
 		assert.deepEqual(checkSettings(s), s);
 		const home = dir();
 		saveSettings(home, s);

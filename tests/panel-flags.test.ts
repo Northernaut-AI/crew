@@ -259,8 +259,9 @@ describe("new job notice", () => {
 		const defaults = { worker: "d/w", planner: "d/p" };
 		const settings = { models: { worker: "g/w" }, repos: { "/r": { models: { planner: "f/p" } } } };
 		assert.deepEqual(scopeValues(settings, ""), { worker: "g/w" });
-		assert.deepEqual(scopeValues(settings, "/r"), { planner: "f/p" });
-		assert.deepEqual(scopeValues(settings, "/none"), {});
+		assert.deepEqual(scopeValues(settings, "/r", settings.repos["/r"]), { planner: "f/p" }, "the folder's entry as the server matched it (#82)");
+		assert.deepEqual(scopeValues(settings, "/R", {}), {}, "the page never looks the folder up itself");
+		assert.deepEqual(scopeValues(settings, "/none", {}), {});
 		assert.deepEqual(inheritedModels(defaults, settings, ""), defaults);
 		assert.deepEqual(inheritedModels(defaults, settings, "/r"), { worker: "g/w", planner: "d/p" });
 	});

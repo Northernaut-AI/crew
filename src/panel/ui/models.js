@@ -87,8 +87,8 @@ export function modelRows(prefix, roles, values = {}, inherited = {}, info = {},
 	return `<div class="model-head" aria-hidden="true"><span>Role</span><span>Model</span><span>Reasoning</span></div>${rows.join("")}`;
 }
 
-/** What is set at a scope: "" is global, anything else a folder. */
-export const scopeValues = (settings, scope) => (scope ? settings.repos?.[scope]?.models : settings.models) ?? {};
+/** What is set at a scope: "" is global, anything else a folder, whose entry (`own`) the server matched (#82, GET /api/settings `modelsEntry`). */
+export const scopeValues = (settings, scope, own) => (scope ? own?.models : settings.models) ?? {};
 
 /** What a blank row at this scope gets, as far as the settings know: a repo's `.crew.json` can still choose first. */
 export const inheritedModels = (defaults, settings, scope) => (scope ? { ...defaults, ...Object.fromEntries(Object.entries(settings.models ?? {}).map(([r, m]) => [r, ownModel(m).model])) } : { ...defaults });

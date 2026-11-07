@@ -1,8 +1,8 @@
 // The rows of "Files that need a person" in Settings: add, remove, and check each path as you type, with crew's own rule (#149).
 // The decisions are pure functions in riskmap.js, where the tests reach them; this file only reads and changes the page.
-import { $, api, state } from "/core.js";
+import { $, api, closeSheet, notify, sheet, state } from "/core.js";
 import { openPicker } from "/picker.js";
-import { addProblem, pathRow, pathsToSave, scopeChoice } from "/riskmap.js";
+import { addProblem, excludeSheet, nextExclude, pathRow, pathsToSave, scopeChoice } from "/riskmap.js";
 
 /** Rows added on this page get ids after the ones the screen drew. */
 let added = 1000;
@@ -81,6 +81,31 @@ export async function riskPathsToSave() {
 	return pathsToSave(inputs.map((r) => r.value), problems, $("#rm-add").value);
 }
 
+/**
+ * Saves the scope's built-in entries to leave out (#143), with Remove (`add`, after the confirm sheet) or Put back. On its own, as
+ * the paths are: it never sends, and never clears, the rows above. `state.riskExcluded`: what the screen showed (GET /api/settings).
+ */
+async function saveExclude(globs, add) {
+	if (saving) return;
+	saving = true;
+	// One save at a time: a second tap would send a list made before the first one saved. aria-disabled keeps the focus on the button.
+	const buttons = [...document.querySelectorAll("[data-rm-exclude], [data-rm-putback]")];
+	buttons.forEach((b) => b.setAttribute("aria-disabled", "true"));
+	const excluded = state.riskExcluded ?? { global: [], folder: [] };
+	const own = state.riskScope ? excluded.folder : excluded.global;
+	try {
+		state.riskExcluded = (await api("/api/settings", { tier2Exclude: nextExclude(own, globs, add), ...(state.riskScope ? { repo: state.riskScope } : {}) })).excluded;
+		notify(add ? `Removed ${globs.join(" and ")} from the built-in list.` : `Put back ${globs.join(" and ")}.`);
+	} catch (e) {
+		notify(e.message, true);
+	} finally {
+		saving = false;
+		buttons.forEach((b) => b.removeAttribute("aria-disabled"));
+	}
+	window.dispatchEvent(new Event("crew:render"));
+}
+let saving = false;
+
 /** One wait per row, so typing in the next row does not cancel this one's check. */
 const typing = new WeakMap();
 document.addEventListener("input", (ev) => {
@@ -102,6 +127,12 @@ document.addEventListener("click", (ev) => {
 	const t = ev.target.closest("button");
 	if (t?.dataset.rmRemove !== undefined) removePath(t);
 	else if (t && "rmAdd" in t.dataset) addPath();
+	else if (t?.getAttribute("aria-disabled") === "true") return; // a Remove or Put back is saving
+	else if (t?.dataset.rmExclude) sheet(excludeSheet(JSON.parse(t.dataset.rmExclude), state.riskScope ?? ""));
+	else if (t?.dataset.rmExcludeConfirm) {
+		closeSheet();
+		saveExclude(JSON.parse(t.dataset.rmExcludeConfirm), true);
+	} else if (t?.dataset.rmPutback) saveExclude(JSON.parse(t.dataset.rmPutback), false); // puts a guard back: no sheet
 });
 
 document.addEventListener("change", (ev) => {

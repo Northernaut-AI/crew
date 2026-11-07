@@ -78,7 +78,7 @@ export class DurableEngine implements Engine {
 						const args = call.arguments as { command?: unknown; path?: unknown; file_path?: unknown };
 						const command = typeof args.command === "string" ? args.command : undefined;
 						const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
-						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, grantedCommands: req.grantedCommands, tier2Globs: req.tier2Globs, input: call.arguments, crewHome: this.home }, rules);
+						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, grantedCommands: req.grantedCommands, tier2Globs: req.tier2Globs, tier2Exclude: req.tier2Exclude, input: call.arguments, crewHome: this.home }, rules);
 						if (!decision) return undefined;
 						refusals.add(call.name, decision.reason, command?.trim());
 						return { block: decision.reason };

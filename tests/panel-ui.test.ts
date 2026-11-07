@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
-import { addProblem, BUILTIN_REASONS, effectiveList, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
+import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 
@@ -810,8 +810,8 @@ describe("panel Risk map section", () => {
 
 	test("one row per path, each with its own label, problem line and Remove button; an Add path box with examples (#149)", () => {
 		const settings = { tier2Paths: ["g/**"], repos: { "/r": { tier2Paths: ["f/**", "h/<b>**"] } } };
-		assert.deepEqual([ownGlobs(settings, ""), ownGlobs(settings, "/r"), ownGlobs(settings, "/none")], [["g/**"], ["f/**", "h/<b>**"], []]);
-		const html = section(settings, map, "/r", ["/r"]);
+		assert.deepEqual([ownGlobs(settings, ""), ownGlobs(settings, "/r", settings.repos["/r"]), ownGlobs(settings, "/none", {})], [["g/**"], ["f/**", "h/<b>**"], []]);
+		const html = section(settings, { ...map, own: settings.repos["/r"] }, "/r", ["/r"]);
 		assert.match(html, /<input id="rm-path-0" class="field grow mono" data-rm-path value="f\/\*\*" aria-label="Path 1" aria-describedby="rm-path-0-problem"/);
 		assert.match(html, /value="h\/&lt;b&gt;\*\*"/, "a path cannot break the markup");
 		assert.match(html, /<button class="btn small" type="button" data-rm-remove="1" aria-label="Remove h\/&lt;b&gt;\*\*">Remove<\/button>/, "named by its path, escaped");
@@ -838,6 +838,50 @@ describe("panel Risk map section", () => {
 		assert.doesNotMatch(all, /replace the built-in list/, "#153: they only add");
 		assert.match(one, /<h3>Your paths for this folder<\/h3>/);
 		assert.match(all, /<h3>Your paths for all folders<\/h3>/);
+	});
+
+	test("built-in rows: Remove on each removable one, the pairs as one row, Always rows with a reason and no button (#143)", () => {
+		const { defaults, always } = tier2Builtins();
+		const rows = builtinRows(always, defaults);
+		assert.deepEqual(rows.map((r) => r.globs.join(" ")), ["risk-map.yml", ".pi/**", "**/product-pack.yml", ".env* **/.env*", ".github/**", "package.json **/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**"]);
+		const html = section({}, { defaults, always, sources: [], excluded: { global: [], folder: [] } });
+		for (const g of always) assert.match(html, new RegExp(`<li><code>${g.replace(/[.*]/g, "\\$&")}</code> <span class="chip">Always</span> <span class="muted">[^<]+</span> <span class="muted">Cannot be removed: the permission gate keeps it for every job\\.</span></li>`), g);
+		assert.match(html, /<li><code>package\.json<\/code> <code>\*\*\/package\.json<\/code> <span class="muted">dependencies and scripts<\/span> <button id="rm-builtin-5" class="btn small" type="button" data-rm-exclude="\[&quot;package\.json&quot;,&quot;\*\*\/package\.json&quot;\]" aria-label="Remove package\.json and \*\*\/package\.json from the built-in list">Remove<\/button><\/li>/);
+		assert.equal((html.match(/data-rm-exclude=/g) ?? []).length, rows.length - always.length, "one Remove for each removable row");
+		const removed = builtinRow(rows[5], ["package.json", "**/package.json"], [], "", 5);
+		assert.match(removed, /^<li class="removed">.*<span class="chip attention">Removed<\/span>.*<button id="rm-builtin-5" [^>]*data-rm-putback="\[&quot;package\.json&quot;,&quot;\*\*\/package\.json&quot;\]" aria-label="Put back package\.json and \*\*\/package\.json">Put back<\/button><\/li>$/);
+		assert.match(builtinRow(rows[5], ["**/package.json"], [], "", 5), /class="removed".*data-rm-putback=/, "half a pair in force (a file from before the pair rule) shows as removed, with Put back");
+		assert.match(builtinRow(rows[5], [], ["package.json"], "/r", 5), /Removed for all folders/, "also when the half is in the global list");
+		const inherited = builtinRow(rows[4], [], [".github/**"], "/r", 4);
+		assert.match(inherited, /Removed for all folders<\/span>.*Put it back under All folders\./);
+		assert.doesNotMatch(inherited, /<button/, "a folder cannot put back what all folders removed");
+		assert.match(builtinRow(rows[4], [".github/**"], [".github/**"], "", 4), /data-rm-putback=/, "under All folders it can");
+		assert.match(html, /<p class="note warn" id="rm-exclude-note">Remove takes a built-in entry out for all folders: a job can then change those files with no person approving, in folders with no risk-map\.yml\./);
+	});
+
+	test("the confirm sheet says what a removal does, names the risk, and starts on Cancel (#143)", () => {
+		const html = excludeSheet(["package.json", "**/package.json"], "");
+		assert.match(html, /<h2 id="sheet-title">Remove package\.json and \*\*\/package\.json from the built-in list\?<\/h2>/);
+		assert.match(html, /A job can then change these files with no person approving\. Only in folders with no risk-map\.yml\./);
+		assert.match(html, /<button class="btn" data-close autofocus>Cancel<\/button><button class="btn danger" data-rm-exclude-confirm="\[&quot;package\.json&quot;,&quot;\*\*\/package\.json&quot;\]">Remove<\/button>/);
+		assert.equal((html.match(/autofocus/g) ?? []).length, 1);
+		assert.match(excludeSheet([".github/**"], "/w/<x>"), /runs with the repo&#39;s secrets[^]*Applies to this folder \(\/w\/&lt;x&gt;\)/);
+		assert.match(excludeSheet([".env*", "**/.env*"], ""), /These files hold secrets\./);
+		assert.doesNotMatch(html, /secrets/);
+		assert.deepEqual(nextExclude([".github/**"], ["package.json", "**/package.json"], true), [".github/**", "package.json", "**/package.json"]);
+		assert.deepEqual(nextExclude([".github/**", "package.json", "**/package.json"], ["package.json", "**/package.json"], false), [".github/**"]);
+		assert.deepEqual(nextExclude(["package.json"], ["package.json", "**/package.json"], true), ["package.json", "**/package.json"]);
+		const edit = ui("riskmap-edit.js");
+		assert.match(edit, /dataset\.rmExclude\) sheet\(excludeSheet\(/, "Remove opens the sheet, it saves nothing");
+		assert.match(edit, /dataset\.rmExcludeConfirm\) \{\r?\n\t\tcloseSheet\(\);\r?\n\t\tsaveExclude\(JSON\.parse\(t\.dataset\.rmExcludeConfirm\), true\)/);
+		assert.match(edit, /api\("\/api\/settings", \{ tier2Exclude: nextExclude\(own, globs, add\), \.\.\.\(state\.riskScope \? \{ repo: state\.riskScope \} : \{\}\) \}\)/, "the scope as for the paths");
+		assert.match(ui("settings.js"), /state\.riskExcluded = riskMap\.excluded;/);
+		// One save at a time, from the list the last save answered (#143 review).
+		assert.match(edit, /if \(saving\) return;\r?\n\tsaving = true;/);
+		assert.match(edit, /buttons\.forEach\(\(b\) => b\.setAttribute\("aria-disabled", "true"\)\)/);
+		assert.match(edit, /state\.riskExcluded = \(await api\("\/api\/settings", [^\n]*\)\)\.excluded;/);
+		assert.match(edit, /finally \{\r?\n\t\tsaving = false;\r?\n\t\tbuttons\.forEach\(\(b\) => b\.removeAttribute\("aria-disabled"\)\);/);
+		assert.match(edit, /else if \(t\?\.getAttribute\("aria-disabled"\) === "true"\) return;/);
 	});
 
 	test("no warning about replacing the built-in list: the paths only add (#153)", () => {

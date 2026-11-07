@@ -25,12 +25,14 @@ export function readModelRows(prefix, roles) {
 
 export async function settingsScreen() {
 	const riskScope = state.riskScope ?? "";
-	const { settings, defaults, spend, modelChoices, modelsError, riskMap } = await api(`/api/settings${riskScope ? `?repo=${encodeURIComponent(riskScope)}` : ""}`);
 	const scope = state.settingsScope ?? "";
+	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
+	const { settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry } = await api(`/api/settings${query ? `?${query}` : ""}`);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
+	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
 	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : []), ...(state.riskLastFolder ? [state.riskLastFolder] : [])])];
-	const values = scopeValues(settings, scope);
+	const values = scopeValues(settings, scope, modelsEntry);
 	const skips = skipsOf(settings);
 	return `<div class="settings">
 		<h2>How jobs run</h2>

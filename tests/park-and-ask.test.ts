@@ -80,9 +80,10 @@ describe("which refusals a person may grant (#101)", () => {
 		assert.ok(grantableAsk("echo héllo wörld", JEV_DOWN("x")), "letters of any script are fine");
 	});
 
-	test("one word alone, or a command that ends with an option, is still not grantable (made for the old plain-words rule), and a grant takes no extra words", () => {
-		for (const c of ["make", "python3 -c", "node --eval", "bash -c", "npm test --", "perl -e", "git add -A", "cargo test --release"]) assert.equal(grantableAsk(c, JEV_DOWN(c)), undefined, c);
-		assert.deepEqual([jevAsk("make", JEV_DOWN("x"))?.why, jevAsk("git add -A", JEV_DOWN("x"))?.why, jevAsk(`echo ${"x".repeat(MAX_ASK_CHARS)}`, JEV_DOWN("x"))?.why], ["one word", "ends with an option", "too long"]);
+	test("one word alone, and a command that ends with an option, are grantable since grants are exact (#158); a grant takes no extra words", () => {
+		for (const c of ["make", "npm test --ci", "python3 -c", "node --eval", "bash -c", "npm test --", "perl -e", "git add -A", "cargo test --release"]) assert.deepEqual(grantableAsk(c, JEV_DOWN(c)), ask(c), c);
+		assert.deepEqual([jevAsk("make", JEV_DOWN("x"))?.why, jevAsk("git add -A", JEV_DOWN("x"))?.why, jevAsk(`echo ${"x".repeat(MAX_ASK_CHARS)}`, JEV_DOWN("x"))?.why], [undefined, undefined, "too long"]);
+		assert.ok(!grantAllows("make all", ["make"]) && !grantAllows("npm test --ci --watch", ["npm test --ci"]), "the exact match is what makes them safe to grant");
 		assert.equal(jevAsk("npm test", "Dangerous command (blocked: no UI to confirm): npm test"), undefined, "not a Jev ask at all");
 		assert.ok(isAllowedCommand("npm test --watch", ["npm test"]), "why a grant is not in CREW_ALLOWED_COMMANDS: that list takes more plain words");
 		assert.ok(!grantAllows("npm test --watch", ["npm test"]) && !grantAllows("python3 -c print", ["python3 -c"]), "CREW_GRANTED_COMMANDS takes none");
@@ -136,15 +137,15 @@ describe("which refusals a person may grant (#101)", () => {
 
 	test("both engines' refusal log keeps ungrantable asks and crew-state refusals in their own lists", () => {
 		const r = new Refusals();
-		r.add("bash", JEV_DOWN("git add -A"), "git add -A");
+		r.add("bash", JEV_DOWN("git add\u200b -A"), "git add\u200b -A");
 		r.add("bash", JEV_DOWN("npm test"), "npm test");
 		r.add("read", "crew worker may not read or change crew's own state (the panel token, settings, job files): read");
 		r.add("bash", "crew worker may not read or change crew's own state (the panel token, settings, job files): bash", "cat ~/.crew/panel/token");
 		const out = r.result();
 		assert.deepEqual(out.asks, [ask("npm test")]);
-		assert.deepEqual(out.ungrantable, [{ ...ask("git add -A"), why: "ends with an option" }]);
+		assert.deepEqual(out.ungrantable, [{ ...ask("git add\u200b -A"), why: "hidden character" }]);
 		assert.deepEqual(out.crewStateBlocked, ["read", "cat ~/.crew/panel/token"]);
-		assert.deepEqual(out.blocked, ["git add -A", "npm test", "cat ~/.crew/panel/token"]);
+		assert.deepEqual(out.blocked, ["git add\u200b -A", "npm test", "cat ~/.crew/panel/token"]);
 	});
 });
 

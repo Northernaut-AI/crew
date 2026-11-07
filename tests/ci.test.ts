@@ -15,6 +15,7 @@ import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { workerPrompt } from "../src/prompts.ts";
 import * as gateRules from "./fixtures/gate-rules.ts";
+import { excludeProblem } from "../src/tier2-lists.ts";
 import { Store } from "../src/store.ts";
 import { type CrewSettings, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, saveSettings } from "../src/settings.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -374,6 +375,9 @@ describe("Tier 2 globs from the settings", () => {
 		// The gate's always list is not exported: with an empty risk-map.yml, its tier2Globs is exactly that list.
 		assert.deepEqual(always, gateRules.tier2Globs(repo({ "risk-map.yml": "tier2:\n" })), "tests/fixtures/gate-rules.ts ALWAYS_TIER2");
 		assert.deepEqual(defaults, gateRules.DEFAULT_TIER2, "tests/fixtures/gate-rules.ts DEFAULT_TIER2");
+		// The never-removable set (#143, northernaut-pi ADR 0004): asked to exclude every default, the gate keeps exactly crew's always list, and crew refuses exactly those.
+		assert.deepEqual(gateRules.tier2Globs(repo(), { add: [], exclude: [...defaults] }), always, "tests/fixtures/gate-rules.ts: what CREW_TIER2_EXCLUDE never removes");
+		assert.deepEqual(defaults.filter((g) => excludeProblem(g)?.includes("can never be removed")), always);
 		assert.deepEqual(tier2Hits(["product-pack.yml", "web/product-pack.yml"], tier2Globs(repo({ "risk-map.yml": RISK }), settingsHome())), ["product-pack.yml", "web/product-pack.yml"]);
 	});
 });

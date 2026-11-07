@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { ARC_TOOLS, SAFE_ARG, SAFE_PATH } from "./config.ts";
+import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { MAX_ASK_CHARS, Refusals } from "./engines/durable-gate.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -16,6 +16,7 @@ export function piArgs(sessionId: string, model: string, tools: readonly string[
 	const mcp = tools.filter((t) => t.startsWith("mcp__"));
 	const unknown = mcp.filter((t) => !(ARC_TOOLS as readonly string[]).includes(t));
 	if (unknown.length) throw new Error(`Refusing MCP tools not on the Arc allowlist: ${unknown.join(", ")}`);
+	if (!validModelName(model)) throw new Error(`Refusing unsafe model name for pi: ${model}`); // a leading - would be read as a flag (#82)
 	return ["--mode", "json", "--session-id", sessionId, "--model", model, "--tools", tools.join(","), ...(mcp.length ? [] : ["--no-mcp"]), "--print"];
 }
 
@@ -32,7 +33,8 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  *   inside the step: only the crew pushes, after a human approves.
  * - CREW_ALLOWED_COMMANDS (JSON) lists the product's own commands and the test command, which the gate
  *   then allows without a human or Jev (CI, and local jobs since #69). CREW_GRANTED_COMMANDS (JSON) holds a person's
- *   one-time grants, which the gate allows only as typed (#101), and CREW_TIER2_GLOBS (JSON) every Tier 2 glob crew's checks use: the job's risk map and the settings (#145, #159).
+ *   one-time grants, which the gate allows only as typed (#101), CREW_TIER2_GLOBS (JSON) every Tier 2 glob crew's checks use: the job's risk map and the settings (#145, #159),
+ *   and CREW_TIER2_EXCLUDE (JSON) the built-in entries the settings leave out (#143).
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
 /**
@@ -95,13 +97,18 @@ export class PiEngine implements Engine {
 	private readonly command: string;
 	private readonly timeoutMs: number;
 	private readonly dropEnv: string[];
+	private readonly spawnPi: typeof spawn;
 
-	/** `dropEnv`: variables Pi (and every command it runs) must not get, e.g. the GitHub token in CI. */
-	constructor(command = process.env.CREW_PI ?? (process.platform === "win32" ? "pi.cmd" : "pi"), timeoutMs = 45 * 60_000, dropEnv: string[] = []) {
+	/**
+	 * `dropEnv`: variables Pi (and every command it runs) must not get, e.g. the GitHub token in CI. `spawnPi`: tests only, to reach
+	 * the child's streams (a Windows-only pipe error, #82).
+	 */
+	constructor(command = process.env.CREW_PI ?? (process.platform === "win32" ? "pi.cmd" : "pi"), timeoutMs = 45 * 60_000, dropEnv: string[] = [], spawnPi: typeof spawn = spawn) {
 		if (/["%!^&|<>]/.test(command)) throw new Error(`Unsafe CREW_PI path: ${command}`);
 		this.command = command;
 		this.timeoutMs = timeoutMs;
 		this.dropEnv = dropEnv;
+		this.spawnPi = spawnPi;
 	}
 
 	runStep(req: StepRequest): Promise<StepResult> {
@@ -127,7 +134,7 @@ export class PiEngine implements Engine {
 		const line = [this.command, ...args].map((a) => `"${a}"`).join(" ");
 		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `"${line}"`]] : [this.command, args];
 		return new Promise((resolve, reject) => {
-			const child = spawn(cmd, cmdArgs, {
+			const child = this.spawnPi(cmd, cmdArgs, {
 				cwd: req.cwd,
 				windowsHide: true,
 				windowsVerbatimArguments: isCmd,
@@ -168,12 +175,15 @@ export class PiEngine implements Engine {
 			});
 			// Pi may exit before it reads its prompt. The close handler reports that exit code, so the broken pipe is not a second error.
 			child.stdin.on("error", (e: NodeJS.ErrnoException) => {
-				if (e.code !== "EPIPE") fail(e);
+				if (!isClosedPipe(e)) fail(e);
 			});
 			child.stdin.end(req.prompt);
 		});
 	}
 }
+
+/** A write to a Pi that already exited: EPIPE, or on Windows often EOF or ECONNRESET (#82). The exit code says why, so this is no error of its own. */
+export const isClosedPipe = (e: NodeJS.ErrnoException): boolean => e.code === "EPIPE" || e.code === "EOF" || e.code === "ECONNRESET";
 
 let emptyGhConfig: string | undefined;
 /** A new empty folder; a read-only temp folder gets a path that does not exist, which gh reads as empty too. */
@@ -206,18 +216,22 @@ function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /**
  * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
- * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS and CREW_SANDBOX/CREW_SANDBOX_ROOT come only from the job,
+ * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE and CREW_SANDBOX/CREW_SANDBOX_ROOT come only from the job,
  * never from crew's own environment (a value in your shell would reach every step).
  */
-export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[]): NodeJS.ProcessEnv {
-	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
-	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropEnv.includes(k) && !fromJob.includes(k)));
+export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[], platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+	const fromJob = ["CREW_ROLE", "CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
+	// Windows reads `crew_tier2_exclude` as CREW_TIER2_EXCLUDE: there a name in any letter case is the same variable (#82).
+	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
+	const dropped = new Set([...dropEnv, ...fromJob].map(name));
+	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropped.has(name(k))));
 	return {
 		...(dropEnv.length ? noGitHubLogin(kept) : kept),
 		CREW_ROLE: req.role,
 		...(req.allowedCommands ? { CREW_ALLOWED_COMMANDS: JSON.stringify(req.allowedCommands) } : {}),
 		...(req.grantedCommands?.length ? { CREW_GRANTED_COMMANDS: JSON.stringify(req.grantedCommands) } : {}),
 		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
+		...(req.tier2Exclude?.length ? { CREW_TIER2_EXCLUDE: JSON.stringify(req.tier2Exclude) } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
 	};
 }

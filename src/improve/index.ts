@@ -288,7 +288,10 @@ export class Improver {
 		return winners.filter((i) => !dropped.has(i));
 	}
 
-	/** The settings' Tier 2 globs for `folder`, for the gate (CREW_TIER2_GLOBS, #145), as every job step gets them. No grants: improve never parks. */
+	/**
+	 * The settings' Tier 2 globs for `folder`, for the gate (CREW_TIER2_GLOBS, #145), as every job step gets them. No grants: improve never parks.
+	 * No `tier2Exclude` (#143): improve is no job with a risk map saved at its start, so its steps keep the whole built-in list (fails safe).
+	 */
 	private tier2(folder: string): { tier2Globs?: string[] } {
 		const globs = settingsTier2Globs(folder, this.store.dir);
 		return globs.length ? { tier2Globs: globs } : {};

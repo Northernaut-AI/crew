@@ -1,0 +1,54 @@
+/**
+ * Crew's built-in Tier 2 lists, and what `tier2Exclude` may take out of them (#143). Its own module, so the settings check and
+ * crew's Tier 2 checks (src/ci-checks.ts) read one copy.
+ */
+
+/**
+ * Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate (#144), so crew
+ * checks every path the gate refuses. A settings list adds to them, as the gate adds CREW_TIER2_GLOBS (#153, ADR 0013).
+ * `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
+ */
+export const DEFAULT_TIER2: readonly string[] = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
+/** The gate's own rules, and product-pack.yml, whose `commands` become the CI allowlist. The gate never removes these (northernaut-pi ADR 0004). */
+export const ALWAYS_TIER2: readonly string[] = ["risk-map.yml", ".pi/**", "**/product-pack.yml"];
+
+/** The built-in list less the entries `exclude` names exactly: what the gate uses with no risk-map.yml and CREW_TIER2_EXCLUDE. Never less than ALWAYS_TIER2. */
+export const builtinTier2 = (exclude: readonly string[] = []): string[] => DEFAULT_TIER2.filter((g) => ALWAYS_TIER2.includes(g) || !exclude.includes(g));
+
+/**
+ * Why `entry` cannot be in `tier2Exclude`, or undefined. Only an exact entry of the built-in list, never one of the gate's own
+ * rules: the gate ignores anything else, so crew would check less than the gate.
+ */
+export function excludeProblem(entry: string): string | undefined {
+	const shown = JSON.stringify(entry.slice(0, 40));
+	if (ALWAYS_TIER2.includes(entry)) return `${shown} is one of the permission gate's own rules and can never be removed`;
+	if (!DEFAULT_TIER2.includes(entry)) return `${shown} is not an entry of the built-in list; tier2Exclude removes only these, as written: ${DEFAULT_TIER2.filter((g) => !ALWAYS_TIER2.includes(g)).join(", ")}`;
+	return undefined;
+}
+
+/**
+ * Entries that only free a file together: the double-star form also matches no folder, so it still protects the root file, while
+ * alone it frees every nested one (#143). The panel shows them as one row (src/panel/ui/riskmap.js BUILTIN_PAIRS, kept equal by a test).
+ */
+export const TIER2_PAIRS: readonly (readonly string[])[] = [[".env*", "**/.env*"], ["package.json", "**/package.json"]];
+
+/** Why the excludes that apply together (`exclude`: the global list, or it with a folder's) hold half a pair, or undefined. */
+export function pairProblem(exclude: readonly string[]): string | undefined {
+	const half = TIER2_PAIRS.find((p) => p.some((g) => exclude.includes(g)) && !p.every((g) => exclude.includes(g)));
+	return half && `list both ${half.join(" and ")}, or neither: one alone frees only some of those files, which is easy to miss`;
+}
+
+/** A `tier2Exclude` list, checked. `exact`: the file's own list must be trimmed and listed once (a save trims and drops repeats instead). */
+export function cleanExclude(v: unknown, where: string, exact: boolean): string[] {
+	if (!Array.isArray(v)) throw new Error(`${where} must be a list of built-in Tier 2 entries`);
+	const out: string[] = [];
+	for (const raw of v) {
+		if (typeof raw !== "string") throw new Error(`${where}: each entry must be a string`);
+		const entry = raw.trim();
+		const problem = excludeProblem(entry);
+		if (problem) throw new Error(`${where}: ${problem}`);
+		if (exact && (entry !== raw || out.includes(entry))) throw new Error(`${where}: entries must be trimmed and listed once`);
+		if (!out.includes(entry)) out.push(entry);
+	}
+	return out;
+}

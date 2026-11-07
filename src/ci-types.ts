@@ -16,6 +16,8 @@ export interface CiState {
 	/** Test command and Tier 2 globs, read once before any agent step. */
 	testCommand?: string;
 	tier2Globs: string[];
+	/** The settings' `tier2Exclude` that `tier2Globs` left out (#143): only when the repo had no risk-map.yml. Passed as CREW_TIER2_EXCLUDE. */
+	tier2Exclude?: string[];
 	/** The product's own commands (product-pack.yml + test command), read once; the gate allows them headless. */
 	allowedCommands?: string[];
 	/** Commit the job branched from, and the reproducer's last commit. */

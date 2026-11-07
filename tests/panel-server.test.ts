@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { get, request } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import type { Exec } from "../src/panel/health.ts";
-import { loadToken, startPanel } from "../src/panel/server.ts";
+import { loadToken, riskMap, startPanel } from "../src/panel/server.ts";
 import { readSettings } from "../src/settings.ts";
 
 const ID = "j202611021906ab12";
@@ -132,6 +132,44 @@ describe("panel server", () => {
 		assert.deepEqual(folder.sources.map((s: { glob: string; source: string }) => `${s.source}:${s.glob}`), ["always:risk-map.yml", "always:.pi/**", "always:**/product-pack.yml", "risk-map.yml:a/**", "folder:f/**", "global:g/**"]);
 		assert.equal((await get("?repo=relative%2Fpath")).status, 400);
 		assert.equal((await get(`?repo=${encodeURIComponent(`${mapped}/../x`)}`)).status, 400);
+	});
+
+	test("settings: tier2Exclude is saved per scope, refused for the gate's own rules, and the risk map shows what is left out (#143)", async () => {
+		const { home, base, auth } = await boot();
+		const bare = join(home, "bare");
+		mkdirSync(bare);
+		const get = async (query = "") => (await settingsOf(fetch(`${base}/api/settings${query}`, { headers: auth }))).riskMap as SettingsBody["riskMap"] & { excluded: { global: string[]; folder: string[] } };
+		assert.deepEqual(((await (await post(base, { tier2Exclude: [".github/**"] }, auth)).json()) as { excluded: object }).excluded, { global: [".github/**"], folder: [] }, "a save answers the scope's list");
+		assert.deepEqual(((await (await post(base, { repo: `${bare}/`, tier2Exclude: ["package.json", "**/package.json"] }, auth)).json()) as { excluded: object }).excluded, { global: [".github/**"], folder: ["package.json", "**/package.json"] });
+		const global = await get();
+		assert.deepEqual(global.excluded, { global: [".github/**"], folder: [] });
+		assert.ok(!global.sources.some((x) => x.glob === ".github/**") && global.sources.some((x) => x.glob === "package.json"));
+		const folder = await get(`?repo=${encodeURIComponent(bare)}`);
+		assert.deepEqual(folder.excluded, { global: [".github/**"], folder: ["package.json", "**/package.json"] });
+		assert.ok(!folder.sources.some((x) => [".github/**", "package.json", "**/package.json"].includes(x.glob)), "both scopes apply in the folder");
+		assert.match((await settingsOf(post(base, { tier2Exclude: [".pi/**"] }, auth))).error, /can never be removed/);
+		assert.deepEqual(readSettings(home).tier2Exclude, [".github/**"], "a refused save changes nothing");
+	});
+
+	test("settings: the page gets each scope's own entry as the server matches it, also a Windows key in another letter case (#82)", async () => {
+		const settings = { tier2Exclude: [".github/**"], repos: { "C:\\Work\\App": { tier2Paths: ["f/**"], tier2Exclude: ["package.json", "**/package.json"], models: { planner: "zai/glm-5.2" } } } };
+		const map = riskMap(settings, "c:\\work\\app", "win32");
+		assert.deepEqual(map.own, settings.repos["C:\\Work\\App"], "the entry, though the key differs in case");
+		assert.deepEqual(map.excluded, { global: [".github/**"], folder: ["package.json", "**/package.json"] });
+		assert.ok(map.sources.some((x) => x.glob === "f/**" && x.source === "folder"));
+		assert.deepEqual(riskMap(settings, "c:\\work\\app", "linux").own, {}, "letter case counts off Windows");
+		assert.deepEqual(riskMap(settings, undefined).own, {});
+		const { home, base, auth } = await boot();
+		const folder = join(home, "app");
+		mkdirSync(folder);
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ repos: { [folder]: { tier2Paths: ["f/**"], models: { planner: "zai/glm-5.2" } } } }));
+		const r = (await (await fetch(`${base}/api/settings?repo=${encodeURIComponent(`${folder}/`)}&models=${encodeURIComponent(`${folder}/`)}`, { headers: auth })).json()) as { riskMap: { own: object }; modelsEntry: object };
+		assert.deepEqual([r.riskMap.own, r.modelsEntry], [{ tier2Paths: ["f/**"], models: { planner: "zai/glm-5.2" } }, { tier2Paths: ["f/**"], models: { planner: "zai/glm-5.2" } }], "a scope written another way gets its entry");
+		assert.equal((await fetch(`${base}/api/settings?models=relative`, { headers: auth })).status, 400);
+		const ui = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
+		assert.match(ui, /scopeValues\(settings, scope, modelsEntry\)/);
+		assert.match(readFileSync(new URL("../src/panel/ui/riskmap.js", import.meta.url), "utf8"), /ownGlobs\(settings, scope, riskMap\.own\)/);
+		assert.doesNotMatch(ui + readFileSync(new URL("../src/panel/ui/models.js", import.meta.url), "utf8"), /settings\.repos\?\.\[/, "no lookup of a folder in repos on the page");
 	});
 
 	test("globs: each path is checked by the save's rule, needs the token, and changes nothing (#149)", async () => {

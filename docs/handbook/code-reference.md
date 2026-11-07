@@ -31,6 +31,7 @@ src/
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
+  tier2-lists.ts    the built-in Tier 2 lists, and what tier2Exclude may remove
   types.ts          shared types
   ci-types.ts       the data of a CI job (CiState, Scenario, Handoff)
   ci.ts             headless mode
@@ -281,11 +282,12 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 
 | Name | Purpose |
 | --- | --- |
-| `piArgs` | Builds Pi's arguments. Refuses MCP tools outside the Arc list. |
+| `piArgs` | Builds Pi's arguments. Refuses MCP tools outside the Arc list, and a model name Pi would read as a flag (#82). |
+| `isClosedPipe` | A write to a Pi that already exited (EPIPE, and EOF or ECONNRESET on Windows, #82): the exit code reports the failure, so the write error is ignored. |
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
-| `stepEnv` | The environment of one step. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment. |
+| `stepEnv` | The environment of one step. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment; on Windows a name in another letter case counts as the same, for these and `dropEnv` (#82). |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `providerNames`, `hasJevKey` | The provider names in Pi's `auth.json` (names only), and whether Jev has a key: `TYPESAFE_API_KEY`, or a Typesafe or Jev login. The panel's health check and the #69 warning use it. |
@@ -314,11 +316,12 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | --- | --- |
 | `GateRules`, `GateInput` | Types: the rules of the permission gate (northernaut-pi ab2a368 or later), and one tool call, with its grants and the settings' Tier 2 globs. |
 | `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` needs before it starts a step. |
+| `Tier2Extra`, `takesTier2Exclude` | Crew's changes to the gate's Tier 2 list, as the gate's `Tier2Extra` (a plain list adds; `{ add, exclude }` also leaves built-in entries out, northernaut-pi ADR 0004), and whether the loaded rules take the object (c07c3f6 or later). Older rules would read it as no added globs, so they get the plain list and the excludes do nothing (#143). |
 | `missingGateRules` | What a loaded gate-rules module lacks of the ab2a368 contract (`GATE_RULE_NAMES` and `FS_BUDGET`). `DurableEngine` and the panel's health check use it. |
 | `gateDecision` | Runs the rules on one tool call, in the Pi gate's order for a crew role: crew's state by resolved path (`crewStateHit`) for every tool; then outbound, dangerous, read-only, outside and Tier 2 paths (`outsidePathsInCommand`, with the added globs), an exact grant and the allowed list. Returns the reason if the gate blocks it. An error in the rules blocks the call. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
 | `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
-| `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, a hidden character, one word, or ends with an option. `grantableAsk` is one with no `why`. |
+| `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, or a hidden character ("one word" and "ends with an option" only in job files saved before #158). `grantableAsk` is one with no `why`. |
 | `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |
 
 ## src/sandbox.ts
@@ -434,20 +437,30 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
-| `CrewSettings`, `SettingsUpdate` | The file's type, and what the panel may send. |
+| `CrewSettings`, `SettingsUpdate`, `RepoSettings` | The file's type, what the panel may send, and one folder's entry under `repos`. |
 | `settingsFile` | The file's path. |
-| `checkSettings` | Refuses anything outside the file's shape. |
+| `checkSettings` | Refuses anything outside the file's shape. Returns the `repos` keys resolved, and refuses two keys for one folder (#82). |
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
-| `updateSettings` | The settings after a save from the panel, refused if no job could run with them. A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
+| `updateSettings` | The settings after a save from the panel, refused if no job could run with them: a global models save is checked with every folder's override and `.crew.json` (#82). A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
+| `folderKey`, `repoKey`, `repoEntry` | How `repos` keys match a folder (#82): resolved, no trailing separator, and on Windows `/` as `\` in any letter case. `repoKey` is the key as written, `repoEntry` its entry. Every lookup of a folder's override uses them. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
 | `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
-| `settingsTier2` | The two Tier 2 lists that apply to a folder: its own and the global one. `checkSettings` keeps them at most 100 globs together. |
+| `settingsTier2` | The Tier 2 lists that apply to a folder: its own and the global globs (`checkSettings` keeps them at most 100 together), and the built-in entries both scopes leave out (`exclude`, #143). |
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
 | `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. |
+
+## src/tier2-lists.ts
+
+| Name | Purpose |
+| --- | --- |
+| `DEFAULT_TIER2`, `ALWAYS_TIER2` | Crew's built-in Tier 2 list and the gate's own rules, equal to the gate's (a test compares them with `tests/fixtures/gate-rules.ts`). |
+| `builtinTier2` | The built-in list less the entries an exclude names exactly, never less than `ALWAYS_TIER2` (#143). |
+| `excludeProblem`, `cleanExclude` | Why an entry cannot be in `tier2Exclude` (not an exact built-in entry, or one of the gate's own rules), and the checked list. |
+| `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |
 
 ## src/config.ts
 
@@ -469,7 +482,7 @@ The base branch (#131), for `src/actions.ts`.
 | `validateConfig` | Checks settings. The vendor rule covers each fallback pair a job can reach (#117). |
 | `repoConfig` | Reads `.crew.json`, with no checks. |
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
-| `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
+| `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. The vendor rule runs only when the job names the worker or the reviewer, so CREW_MODELS of one vendor works with `--model planner=...` (#82). |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
@@ -650,8 +663,9 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `diffLines` | Reads the added and removed lines of a diff. |
 | `TEST_FILE` | The pattern for test files. |
 | `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
-| `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, built-in (with no `risk-map.yml`), `risk-map.yml`, folder or global. The settings only add (#153). They need the crew home, to read the settings. |
+| `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, built-in (with no `risk-map.yml`), `risk-map.yml`, folder or global. The settings only add (#153). `mergeTier2` leaves the settings' excludes out of the built-in list (never the always list), before the settings' globs, as the gate does (#143). They need the crew home, to read the settings. |
 | `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each) (#145). |
+| `settingsTier2Exclude`, `jobTier2Exclude` | The built-in entries the settings leave out for a folder (`tier2Exclude`, both scopes, #143), and for a job's checks and steps (`CREW_TIER2_EXCLUDE`): only a job that saw no `risk-map.yml` on any side at its start; a CI job, those it saved then (`ci.tier2Exclude`). |
 | `jobTier2Sources`, `jobTier2Globs` | A job's Tier 2 globs (#159): the `risk-map.yml` it read from the main checkout at its start (`job.riskMap`), for the whole job, then the settings, read fresh. A job saved before reads the main checkout's file now. Crew's plan, push and list run checks use these. |
 | `GateLimitError` | What `gateTier2Globs` throws for a list the gate would cut, so `addWorktreeMap` names the branch only for that error (#163). |
 | `gateTier2Globs` | The gate's `CREW_TIER2_GLOBS` for a job's step (#159): every glob crew's own checks use (a CI job: its saved list and the settings). Throws when the list has more than 100 globs or one over 200 characters, the gate's limits; `newJob` calls it, so such a job does not start. |
@@ -879,7 +893,7 @@ Markdown as safe HTML. It has no DOM access, so the tests load it from disk.
 
 | Name | Purpose |
 | --- | --- |
-| `agentMarkdown` | Text from an agent or an issue as safe HTML: only https links, and no ids. |
+| `agentMarkdown`, `AGENT_MD_MAX` | Text from an agent or an issue as safe HTML: only https links, and no ids. Formats at most the first 50 000 characters and shows the rest as escaped plain text, with a note, and a link's href is at most 2000 characters, so a long output cannot freeze the page and nothing is hidden (#82). |
 | `taskParts` | A job's task as a title (the first line, with no Markdown marks) and a body. |
 | `headingId` | The anchor of a heading. It gives the same anchor as GitHub. |
 | `markdownToHtml` | Turns a chapter into safe HTML. It supports only the Markdown that the handbook uses. |
@@ -971,6 +985,8 @@ Pure helpers and markup for the **Files that need a person** section of Settings
 | --- | --- |
 | `riskMapSection`, `effectiveList` | The section, and the list of paths that apply, with a source on each and a reason on a built-in one. |
 | `ownGlobs`, `pathRow` | The paths set at a scope, and one row for a path: its input, its problem line and its Remove button. |
+| `BUILTIN_PAIRS`, `builtinRows`, `builtinRow` | The built-in list as rows (#143): an Always entry alone, with no button and the reason it stays; `.env*` with `**/.env*` and `package.json` with `**/package.json` as one row; any other entry alone, with **Remove**, or **Removed** and **Put back**, or **Removed for all folders** in a folder's scope. |
+| `excludeSheet`, `nextExclude` | The confirm sheet before a removal is saved, with the focus on Cancel, and the scope's `tier2Exclude` after Remove or Put back. |
 | `SOURCE_LABELS` | The words for each source. |
 | `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. Read with `Object.hasOwn`. |
 | `pathsToSave`, `addProblem`, `scopeChoice` | The editor's decisions, pure: what Save paths sends or why it waits, why Add path refuses a path, and the scope after a tap on All folders or This folder. |
@@ -1047,6 +1063,7 @@ npm run typecheck
 | --- | --- |
 | `tests/flow.test.ts` | The state machine, approvals, cap, push rules |
 | `tests/ci.test.ts` | CI mode, hand-off, publish |
+| `tests/tier2-exclude.test.ts` | `tier2Exclude` (#143): the setting, crew's lists and the gate's, the joined list, worktree and CI jobs, `CREW_TIER2_EXCLUDE`, the durable engine with new and older rules |
 | `tests/board.test.ts` | Ready issues, slots, the pass |
 | `tests/list-run.test.ts`, `tests/list-panel.test.ts` | List runs: the start, the PR loop, the merge conditions, the stop table, restarts, cancel, the commands; the panel action and the resume when the panel starts |
 | `tests/improve.test.ts` | Coach, checks, scoring, replay |

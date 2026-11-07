@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { spawn, type SpawnOptions } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ALLOWED_TOOLS, ARC_TOOLS, DEFAULTS, validateConfig } from "../src/config.ts";
-import { missingGate, PiJsonCollector, PiEngine, parsePiJson, piArgs } from "../src/engine.ts";
+import { isClosedPipe, missingGate, PiJsonCollector, PiEngine, parsePiJson, piArgs } from "../src/engine.ts";
 
 test("piArgs keeps MCP off when a role has no Arc tools", () => {
 	const a = piArgs("j-coach-r1", "m/x", ["read", "grep"]);
@@ -16,6 +17,35 @@ test("piArgs turns MCP on only for the exact Arc tools listed", () => {
 	const a = piArgs("j-worker-r1", "m/x", ["read", ...ARC_TOOLS]);
 	assert.ok(!a.includes("--no-mcp"));
 	assert.equal(a[a.indexOf("--tools") + 1], ["read", ...ARC_TOOLS].join(","));
+});
+
+test("piArgs refuses a model name that Pi would read as a flag (#82)", () => {
+	for (const m of ["--no-extensions", "-x", "a b", ""]) assert.throws(() => piArgs("s", m, ["read"]), /unsafe model name/, m);
+	assert.equal(piArgs("s", "anthropic/claude-sonnet-5-5:high", ["read"])[5], "anthropic/claude-sonnet-5-5:high");
+});
+
+test("a write to a Pi that already exited is no error of its own: EPIPE, and EOF and ECONNRESET as Windows reports it (#82)", () => {
+	const err = (code: string) => Object.assign(new Error(`write ${code}`), { code });
+	for (const code of ["EPIPE", "EOF", "ECONNRESET"]) assert.ok(isClosedPipe(err(code)), code);
+	for (const code of ["EACCES", "ENOENT", "ERR_STREAM_DESTROYED"]) assert.ok(!isClosedPipe(err(code)), code);
+	assert.ok(!isClosedPipe(new Error("no code")));
+});
+
+test("a pipe error on Pi's stdin after an early exit keeps the real \"pi exited N\" error, for EOF and ECONNRESET too (#82)", { skip: process.platform === "win32" ? "the fake Pi is a shell script" : false }, async () => {
+	const dir = mkdtempSync(join(tmpdir(), "crew-pipe-"));
+	const fake = join(dir, "fake-pi");
+	writeFileSync(fake, "#!/bin/sh\ncat > /dev/null\necho boom >&2\nexit 3\n", { mode: 0o755 });
+	// Linux only ever reports EPIPE: the test makes the child's stdin report what Windows does, before Pi's exit is seen.
+	const withPipeError = (code: string) => ((cmd: string, args: string[], opts: SpawnOptions) => {
+		const child = spawn(cmd, args, opts);
+		queueMicrotask(() => child.stdin?.emit("error", Object.assign(new Error(`write ${code}`), { code })));
+		return child;
+	}) as unknown as typeof spawn; // spawn's overloads cannot be written as one function type
+	for (const code of ["EPIPE", "EOF", "ECONNRESET"]) {
+		const req = { role: "worker", sessionId: "s", model: "m/x", tools: ["read"], cwd: dir, prompt: "p" } as never;
+		await assert.rejects(new PiEngine(fake, 60_000, [], withPipeError(code)).runStep(req), /^Error: pi exited 3: boom/, code);
+	}
+	await assert.rejects(new PiEngine(fake, 60_000, [], withPipeError("EACCES")).runStep({ role: "worker", sessionId: "s", model: "m/x", tools: ["read"], cwd: dir, prompt: "p" } as never), /write EACCES/, "any other stdin error is the step's error");
 });
 
 test("piArgs refuses any MCP tool that is not on the Arc allowlist, including wildcards", () => {
