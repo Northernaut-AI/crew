@@ -8,7 +8,7 @@ import { ensureSandbox, hostUser, removeSandbox, sandboxRoot, sandboxRunArgs } f
 import { skipOrFail } from "./e2e/pi-env.ts";
 
 const docker = (args: string[], timeout = 30_000) => spawnSync("docker", args, { encoding: "utf8", timeout, windowsHide: true });
-/** For a failure message: who the container runs as and what it sees of its mounts (#60 is not verified on macOS). */
+/** Only for a failure message: who the container runs as and what it sees of its mounts (#60 is not verified on macOS). */
 const seenIn = (name: string) => docker(["exec", name, "sh", "-c", "id; ls -lnd /work /work/.git /repo.git 2>&1"]).stdout;
 
 /** Real Docker: a container started with crew's own arguments sees only its folder, at /work, with no network. */
@@ -32,7 +32,7 @@ test("sandbox container: writes reach the job folder, no network, nothing else o
 	const exec = (cmd: string[]) => docker(["exec", "-w", "/work", name, ...cmd], 60_000);
 
 	const write = exec(["sh", "-c", "echo ok > /work/ok.txt"]);
-	assert.equal(write.status, 0, `${write.stderr}${seenIn(name)}`);
+	if (write.status !== 0) assert.fail(`write in /work exited ${write.status}: ${write.stderr}${seenIn(name)}`);
 	assert.ok(existsSync(join(dir, "ok.txt")));
 	assert.equal(readFileSync(join(dir, "ok.txt"), "utf8").trim(), "ok");
 
@@ -72,7 +72,7 @@ test("sandbox container: .git is read-only for a checkout and for a worktree (cr
 		const name = await ensureSandbox({ id, repo: folder }, cfg);
 		const exec = (cmd: string) => docker(["exec", "-w", "/work", name, "sh", "-c", cmd], 60_000);
 		const status = exec("git status --porcelain && git rev-parse --abbrev-ref HEAD");
-		assert.equal(status.status, 0, `${folder}: ${status.stderr}${seenIn(name)}`);
+		if (status.status !== 0) assert.fail(`${folder}: git status exited ${status.status}: ${status.stderr}${seenIn(name)}`);
 		assert.match(status.stdout, folder === wt ? /crew\/it/ : /main/);
 		const hook = exec(`echo x > ${gitPath}/hooks/pre-commit`);
 		assert.notEqual(hook.status, 0, `${folder}: a hook could be written in the container`);

@@ -86,7 +86,8 @@ export async function gitMount(root: string): Promise<GitMount> {
 	const [commonDir, gitDir] = (await run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"], root)).split(/\r?\n/);
 	// resolve(): git prints C:/... on Windows, join gives C:\...
 	if (!commonDir || !gitDir || resolve(dirname(gitDir)) !== resolve(commonDir, "worktrees")) throw new Error(`${root}: .git is a file but not a git worktree (${gitDir})`);
-	return { kind: "worktree", commonDir: resolve(commonDir), worktreeName: basename(gitDir) };
+	// Resolved as the root is: a git folder named through a link (macOS /var) would mount another path than the one the .git file names (#60).
+	return { kind: "worktree", commonDir: resolve(sandboxRoot(commonDir)), worktreeName: basename(gitDir) };
 }
 
 /** A name git opens as `.git`: case-insensitive filesystems (Windows, macOS), Windows' trailing dots and spaces, 8.3 short names (northernaut-pi gate rule). */

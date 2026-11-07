@@ -141,4 +141,4 @@ npm run typecheck
 
 All tests and the typecheck must pass before you push. They do not call a model.
 
-The Docker sandbox tests (`tests/sandbox.integration.test.ts`) pass on Linux. On macOS they are not verified since the #60 fix. A failure there shows the container's user and its mounts: add that to #60.
+The Docker sandbox tests (`tests/sandbox.integration.test.ts`) pass on Linux. On macOS they are not verified yet (#60 stays open until a Mac run passes). The first test had a test bug; in the worktree case crew now resolves the shared git folder as it resolves the job folder. A failure there shows the container's user and its mounts: add that to #60.
