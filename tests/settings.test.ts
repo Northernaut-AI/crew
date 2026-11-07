@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, withJobModels } from "../src/config.ts";
+import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, validateConfig, withJobModels } from "../src/config.ts";
 import { checkSettings, globProblem, readSettings, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
 
 const root = mkdtempSync(join(tmpdir(), "crew-settings-"));
@@ -116,6 +116,23 @@ describe("which model a step gets", () => {
 		assert.equal(cfg.models.planner, "zai/glm-5.3:max");
 		assert.equal(DEFAULTS.models.planner, "anthropic/claude-opus-5-5", "the shared defaults stay as they were");
 		assert.throws(() => withJobModels(DEFAULTS, { reviewer: "anthropic/claude-opus-5-5" }), /job models: reviewer must use a different model vendor/);
+	});
+
+	test("--model with CREW_MODELS of one vendor: a planner change works, and the vendor rule runs only for a worker or reviewer change (#82)", () => {
+		const ops = operatorModels(JSON.stringify({ planner: "anthropic/p", reproducer: "anthropic/r", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-opus-5-5" }))!;
+		const cfg = loadConfig(dir(), ops);
+		assert.equal(withJobModels(cfg, { planner: "zai/glm-5.3" }).models.planner, "zai/glm-5.3");
+		assert.equal(withJobModels(cfg, { triager: "zai/glm-5.3" }).models.worker, "anthropic/claude-sonnet-5-5");
+		assert.throws(() => withJobModels(cfg, { worker: "anthropic/claude-haiku-5" }), /job models: reviewer must use a different model vendor/);
+		assert.equal(withJobModels(cfg, { worker: "openai/gpt-6-sol" }).models.worker, "openai/gpt-6-sol");
+		assert.throws(() => withJobModels(DEFAULTS, { planner: "-x" }), /job models: invalid model name for planner/, "the other checks still run");
+	});
+
+	test("model names in .crew.json and settings are never a flag (#82)", () => {
+		for (const bad of ["--no-extensions", "-x"]) {
+			assert.throws(() => loadConfig(writeRepo({ planner: bad })), /\.crew\.json: invalid model name for planner/, bad);
+			assert.throws(() => validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: bad } }), /invalid model name for worker/, bad);
+		}
 	});
 
 	test("--model role=model: repeatable, checked, and only for roles a job runs", () => {

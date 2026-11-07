@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ALLOWED_TOOLS, ARC_TOOLS, DEFAULTS, validateConfig } from "../src/config.ts";
-import { missingGate, PiJsonCollector, PiEngine, parsePiJson, piArgs } from "../src/engine.ts";
+import { isClosedPipe, missingGate, PiJsonCollector, PiEngine, parsePiJson, piArgs } from "../src/engine.ts";
 
 test("piArgs keeps MCP off when a role has no Arc tools", () => {
 	const a = piArgs("j-coach-r1", "m/x", ["read", "grep"]);
@@ -16,6 +16,18 @@ test("piArgs turns MCP on only for the exact Arc tools listed", () => {
 	const a = piArgs("j-worker-r1", "m/x", ["read", ...ARC_TOOLS]);
 	assert.ok(!a.includes("--no-mcp"));
 	assert.equal(a[a.indexOf("--tools") + 1], ["read", ...ARC_TOOLS].join(","));
+});
+
+test("piArgs refuses a model name that Pi would read as a flag (#82)", () => {
+	for (const m of ["--no-extensions", "-x", "a b", ""]) assert.throws(() => piArgs("s", m, ["read"]), /unsafe model name/, m);
+	assert.equal(piArgs("s", "anthropic/claude-sonnet-5-5:high", ["read"])[5], "anthropic/claude-sonnet-5-5:high");
+});
+
+test("a write to a Pi that already exited is no error of its own: EPIPE, and EOF and ECONNRESET as Windows reports it (#82)", () => {
+	const err = (code: string) => Object.assign(new Error(`write ${code}`), { code });
+	for (const code of ["EPIPE", "EOF", "ECONNRESET"]) assert.ok(isClosedPipe(err(code)), code);
+	for (const code of ["EACCES", "ENOENT", "ERR_STREAM_DESTROYED"]) assert.ok(!isClosedPipe(err(code)), code);
+	assert.ok(!isClosedPipe(new Error("no code")));
 });
 
 test("piArgs refuses any MCP tool that is not on the Arc allowlist, including wildcards", () => {

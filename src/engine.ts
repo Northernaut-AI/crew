@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { ARC_TOOLS, SAFE_ARG, SAFE_PATH } from "./config.ts";
+import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { MAX_ASK_CHARS, Refusals } from "./engines/durable-gate.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -16,6 +16,7 @@ export function piArgs(sessionId: string, model: string, tools: readonly string[
 	const mcp = tools.filter((t) => t.startsWith("mcp__"));
 	const unknown = mcp.filter((t) => !(ARC_TOOLS as readonly string[]).includes(t));
 	if (unknown.length) throw new Error(`Refusing MCP tools not on the Arc allowlist: ${unknown.join(", ")}`);
+	if (!validModelName(model)) throw new Error(`Refusing unsafe model name for pi: ${model}`); // a leading - would be read as a flag (#82)
 	return ["--mode", "json", "--session-id", sessionId, "--model", model, "--tools", tools.join(","), ...(mcp.length ? [] : ["--no-mcp"]), "--print"];
 }
 
@@ -168,12 +169,15 @@ export class PiEngine implements Engine {
 			});
 			// Pi may exit before it reads its prompt. The close handler reports that exit code, so the broken pipe is not a second error.
 			child.stdin.on("error", (e: NodeJS.ErrnoException) => {
-				if (e.code !== "EPIPE") fail(e);
+				if (!isClosedPipe(e)) fail(e);
 			});
 			child.stdin.end(req.prompt);
 		});
 	}
 }
+
+/** A write to a Pi that already exited: EPIPE, or on Windows often EOF or ECONNRESET (#82). The exit code says why, so this is no error of its own. */
+export const isClosedPipe = (e: NodeJS.ErrnoException): boolean => e.code === "EPIPE" || e.code === "EOF" || e.code === "ECONNRESET";
 
 let emptyGhConfig: string | undefined;
 /** A new empty folder; a read-only temp folder gets a path that does not exist, which gh reads as empty too. */

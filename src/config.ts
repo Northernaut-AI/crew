@@ -110,7 +110,7 @@ export function validateConfig(cfg: CrewConfig, operatorModels = false, source =
 	for (const role of Object.keys(ALLOWED_TOOLS) as Role[]) {
 		const extra = cfg.tools[role].filter((t) => !ALLOWED_TOOLS[role].includes(t));
 		if (extra.length) throw new Error(`${source}: ${role} may not have ${extra.join(", ")} (allowed: ${ALLOWED_TOOLS[role].join(", ")})`);
-		if (!SAFE_ARG.test(cfg.models[role])) throw new Error(`${source}: invalid model name for ${role}: ${cfg.models[role]}`);
+		if (!validModelName(cfg.models[role])) throw new Error(`${source}: invalid model name for ${role}: ${cfg.models[role]}`);
 	}
 	for (const [role, fallback] of Object.entries(cfg.fallbacks ?? {}) as [Role, string][]) {
 		if (!validModelName(fallback)) throw new Error(`${source}: invalid fallback model name for ${role}: ${fallback}`);
@@ -205,11 +205,14 @@ export function loadConfig(repo: string, models?: Record<Role, string>, layers: 
 	return validateConfig(cfg, !!models, source);
 }
 
-/** One job's own models, over everything else. They stay with the job, so a later `.crew.json` cannot change them. A role it names has no fallback (#117). */
+/**
+ * One job's own models, over everything else. They stay with the job, so a later `.crew.json` cannot change them. A role it names has no fallback (#117).
+ * The vendor rule runs only when the job names the worker or the reviewer: `cfg` was checked already, and CREW_MODELS may give both one vendor (#82).
+ */
 export function withJobModels(cfg: CrewConfig, models: RoleModels | undefined): CrewConfig {
 	if (!models) return cfg;
 	const fallbacks = Object.fromEntries(Object.entries(cfg.fallbacks ?? {}).filter(([role]) => !(role in models)));
-	return validateConfig({ ...cfg, models: { ...cfg.models, ...models }, fallbacks }, false, "job models");
+	return validateConfig({ ...cfg, models: { ...cfg.models, ...models }, fallbacks }, !("worker" in models || "reviewer" in models), "job models");
 }
 
 /** A model name crew passes to Pi. Never a flag: Pi reads the value as an argument. */
