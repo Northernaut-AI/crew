@@ -139,8 +139,8 @@ describe("panel server", () => {
 		const bare = join(home, "bare");
 		mkdirSync(bare);
 		const get = async (query = "") => (await settingsOf(fetch(`${base}/api/settings${query}`, { headers: auth }))).riskMap as SettingsBody["riskMap"] & { excluded: { global: string[]; folder: string[] } };
-		assert.deepEqual((await (await post(base, { tier2Exclude: [".github/**"] }, auth)).json()).excluded, { global: [".github/**"], folder: [] }, "a save answers the scope's list");
-		assert.deepEqual((await (await post(base, { repo: `${bare}/`, tier2Exclude: ["package.json", "**/package.json"] }, auth)).json()).excluded, { global: [".github/**"], folder: ["package.json", "**/package.json"] });
+		assert.deepEqual(((await (await post(base, { tier2Exclude: [".github/**"] }, auth)).json()) as { excluded: object }).excluded, { global: [".github/**"], folder: [] }, "a save answers the scope's list");
+		assert.deepEqual(((await (await post(base, { repo: `${bare}/`, tier2Exclude: ["package.json", "**/package.json"] }, auth)).json()) as { excluded: object }).excluded, { global: [".github/**"], folder: ["package.json", "**/package.json"] });
 		const global = await get();
 		assert.deepEqual(global.excluded, { global: [".github/**"], folder: [] });
 		assert.ok(!global.sources.some((x) => x.glob === ".github/**") && global.sources.some((x) => x.glob === "package.json"));

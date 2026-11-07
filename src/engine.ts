@@ -97,13 +97,18 @@ export class PiEngine implements Engine {
 	private readonly command: string;
 	private readonly timeoutMs: number;
 	private readonly dropEnv: string[];
+	private readonly spawnPi: typeof spawn;
 
-	/** `dropEnv`: variables Pi (and every command it runs) must not get, e.g. the GitHub token in CI. */
-	constructor(command = process.env.CREW_PI ?? (process.platform === "win32" ? "pi.cmd" : "pi"), timeoutMs = 45 * 60_000, dropEnv: string[] = []) {
+	/**
+	 * `dropEnv`: variables Pi (and every command it runs) must not get, e.g. the GitHub token in CI. `spawnPi`: tests only, to reach
+	 * the child's streams (a Windows-only pipe error, #82).
+	 */
+	constructor(command = process.env.CREW_PI ?? (process.platform === "win32" ? "pi.cmd" : "pi"), timeoutMs = 45 * 60_000, dropEnv: string[] = [], spawnPi: typeof spawn = spawn) {
 		if (/["%!^&|<>]/.test(command)) throw new Error(`Unsafe CREW_PI path: ${command}`);
 		this.command = command;
 		this.timeoutMs = timeoutMs;
 		this.dropEnv = dropEnv;
+		this.spawnPi = spawnPi;
 	}
 
 	runStep(req: StepRequest): Promise<StepResult> {
@@ -129,7 +134,7 @@ export class PiEngine implements Engine {
 		const line = [this.command, ...args].map((a) => `"${a}"`).join(" ");
 		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `"${line}"`]] : [this.command, args];
 		return new Promise((resolve, reject) => {
-			const child = spawn(cmd, cmdArgs, {
+			const child = this.spawnPi(cmd, cmdArgs, {
 				cwd: req.cwd,
 				windowsHide: true,
 				windowsVerbatimArguments: isCmd,
