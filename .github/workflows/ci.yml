@@ -18,7 +18,16 @@ jobs:
       - run: npm run typecheck
       - name: Install Pi 1.5.0 for the end-to-end tests
         run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" @earendil-works/pi-coding-agent@1.5.0
+      - name: Check out the permission gate for the real-gate test (northernaut-pi, private, read-only token)
+        uses: actions/checkout@v7
+        with:
+          repository: Northernaut-AI/northernaut-pi
+          ref: ab2a3683c4233f471f5ba393e927e9a375b7ac09
+          token: ${{ secrets.NORTHERNAUT_PI_TOKEN }}
+          path: northernaut-pi
+          persist-credentials: false
       - run: npm test
         env:
           CREW_E2E_PI: ${{ runner.temp }}/pi/node_modules/.bin/pi
           CREW_E2E_REQUIRED: "1"
+          CREW_PI_REPO: ${{ github.workspace }}/northernaut-pi
