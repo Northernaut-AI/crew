@@ -235,7 +235,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				try {
 					const settings = updateSettings(readSettings(home), body);
 					saveSettings(home, settings);
-					return sendJson(res, 200, { settings });
+					// `excluded`: the scope's built-in entries left out now, so the next Remove or Put back starts from them (#143).
+					return sendJson(res, 200, { settings, excluded: riskMap(settings, typeof body.repo === "string" ? resolve(body.repo) : undefined).excluded });
 				} catch (e) {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}

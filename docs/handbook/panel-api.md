@@ -79,16 +79,17 @@ data: {"kind":"jobs"}
 POST /api/settings
 ```
 
-The answer is `200` with `{ "settings": <the new settings> }`. A refused save is `400` with `{ "error" }`, and it changes nothing. See [settings.json](configuration.md#settingsjson).
+The answer is `200` with `{ "settings": <the new settings>, "excluded": { "global", "folder" } }`: `excluded` is the built-in entries left out for the scope of `repo` (or all folders), as `riskMap.excluded` (#143). A refused save is `400` with `{ "error" }`, and it changes nothing. See [settings.json](configuration.md#settingsjson).
 
 | Field | Rule |
 | --- | --- |
 | `skipPlanApproval`, `skipPushApproval`, `autoApprove`, `fileIssues` | `true` or `false`. Optional. Saving a skip drops the old `autoApprove` from the file. |
 | `models` | Object of role to model name, or to `{ "model", "fallback" }` (#117). Replaces the models of its scope. Empty clears them. A fallback equal to its model is refused. |
 | `tier2Paths` | List of globs. Replaces the Tier 2 globs of its scope. Empty clears them. Each glob is trimmed, at most 200 characters, with no control character, not starting with `/` or `!` and with no `..` segment. At most 100. |
+| `tier2Exclude` | List of built-in Tier 2 entries to leave out (#143). Replaces the list of its scope. Empty clears it. Only exact entries of the built-in list, never `risk-map.yml`, `.pi/**` or `**/product-pack.yml`, and never half of `package.json` / `**/package.json` or `.env*` / `**/.env*`, also with the other list. |
 | `spendCapUsd` | A number above 0, at most 5000, or `null` to remove the cap and its window. Always for all folders, also with `repo`. |
 | `spendWindow` | `day`, `month` or `total`. Only with a cap. |
-| `repo` | Absolute path, no `..`. The folder that `models` or `tier2Paths` is for. It needs one of them. Without it, they are for all folders. A save for one of them keeps the other one of the folder. |
+| `repo` | Absolute path, no `..`. The folder that `models`, `tier2Paths` or `tier2Exclude` is for. It needs one of them. Without it, they are for all folders. A save for one of them keeps the other one of the folder. |
 
 Crew refuses a field that it does not know, a role that it does not know, a model name that is not safe, and models that break the vendor rule.
 

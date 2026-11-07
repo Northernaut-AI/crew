@@ -876,6 +876,12 @@ describe("panel Risk map section", () => {
 		assert.match(edit, /dataset\.rmExcludeConfirm\) \{\r?\n\t\tcloseSheet\(\);\r?\n\t\tsaveExclude\(JSON\.parse\(t\.dataset\.rmExcludeConfirm\), true\)/);
 		assert.match(edit, /api\("\/api\/settings", \{ tier2Exclude: nextExclude\(own, globs, add\), \.\.\.\(state\.riskScope \? \{ repo: state\.riskScope \} : \{\}\) \}\)/, "the scope as for the paths");
 		assert.match(ui("settings.js"), /state\.riskExcluded = riskMap\.excluded;/);
+		// One save at a time, from the list the last save answered (#143 review).
+		assert.match(edit, /if \(saving\) return;\r?\n\tsaving = true;/);
+		assert.match(edit, /buttons\.forEach\(\(b\) => b\.setAttribute\("aria-disabled", "true"\)\)/);
+		assert.match(edit, /state\.riskExcluded = \(await api\("\/api\/settings", [^\n]*\)\)\.excluded;/);
+		assert.match(edit, /finally \{\r?\n\t\tsaving = false;\r?\n\t\tbuttons\.forEach\(\(b\) => b\.removeAttribute\("aria-disabled"\)\);/);
+		assert.match(edit, /else if \(t\?\.getAttribute\("aria-disabled"\) === "true"\) return;/);
 	});
 
 	test("no warning about replacing the built-in list: the paths only add (#153)", () => {
