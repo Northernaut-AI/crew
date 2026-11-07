@@ -1,23 +1,33 @@
 /**
- * The northernaut-pi permission gate (extensions/permission-gate.ts) as a pure decision, for DurableEngine's
- * `beforeTool` hook. Same order, minus Jev: anything the gate would ask Jev about is blocked, since a crew step
- * has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts). First, for every tool, crew's own state
- * (the panel token, settings, job files, where a one-time grant lives, ADR 0014), as permission-gate.ts does.
+ * The northernaut-pi permission gate (extensions/permission-gate.ts) as a pure decision, for DurableEngine's `beforeTool` hook.
+ * Same order and the same rules as the gate for a crew role (northernaut-pi ab2a368, #22), minus Jev: anything the gate would
+ * ask Jev about is blocked, since a crew step has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts).
+ * First, for every tool, crew's own state by resolved path (the panel token, settings, job files, where a one-time grant
+ * lives, ADR 0014); then, for a shell command, outbound, dangerous, read-only, Tier 2 and outside paths, the exact grants and
+ * the allowed list; for a file change, Tier 2. Crew's settings Tier 2 globs are added to the gate's list, as CREW_TIER2_GLOBS.
  */
 
 import type { CommandAsk, NotGrantable } from "../types.ts";
 
-/** The parts of northernaut-pi `extensions/lib/gate-rules.ts` the gate uses. */
+/** The parts of northernaut-pi `extensions/lib/gate-rules.ts` the gate uses. DurableEngine refuses to start a step with rules that lack one. */
 export interface GateRules {
 	isOutbound(command: string): boolean;
 	isDangerous(command: string): boolean;
 	isReadOnly(command: string): boolean;
-	tier2PathsInCommand(cwd: string, command: string): string[];
-	isTier2Path(cwd: string, raw: string): string | undefined;
 	isAllowedCommand(command: string, allowed: string[]): boolean;
-	/** northernaut-pi 37cf2a1 (#20) and later. DurableEngine refuses to start a step with rules that lack it. */
-	touchesCrewState(text: string, crewHome?: string): boolean;
+	parseAllowedCommands(raw: string | undefined): string[];
+	/** The rules below are northernaut-pi ab2a368 (#22) and later. `fsr`: one RealPaths per tool call, as the gate makes it. */
+	tier2PathsInCommand(cwd: string, command: string, extraGlobs: string[], crew: boolean, fsr: unknown): string[];
+	isTier2Path(cwd: string, raw: string, extraGlobs: string[], fsr: unknown): string | undefined;
+	outsidePathsInCommand(cwd: string, command: string, fsr: unknown): string[];
+	crewStateHit(cwd: string, tool: string, input: unknown, crewHome: string | undefined, fsr: unknown): string | undefined;
+	parseTier2Globs(raw: string | undefined): string[];
+	RealPaths: new (budget: number) => unknown;
+	FS_BUDGET: number;
 }
+
+/** The functions and the class DurableEngine checks for before it trusts a gate-rules file (and FS_BUDGET, a number). */
+export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "outsidePathsInCommand", "crewStateHit", "parseTier2Globs", "RealPaths"] as const;
 
 export interface GateInput {
 	tool: string;
@@ -26,30 +36,62 @@ export interface GateInput {
 	cwd: string;
 	role: string;
 	allowedCommands?: string[];
+	/** A person's one-time grants (ADR 0014), as CREW_GRANTED_COMMANDS: only the exact command, trimmed. */
+	grantedCommands?: string[];
+	/** Crew's settings Tier 2 globs, as CREW_TIER2_GLOBS: added to the gate's list. */
+	tier2Globs?: string[];
 	/** The tool call's whole input, checked for crew's state, and `<CREW_HOME>`. */
 	input?: unknown;
 	crewHome?: string;
 }
 
 const ask = (title: string, detail: string) => ({ block: true as const, reason: `${title} (blocked: no UI to confirm): ${detail}` });
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** The gate's decision on one tool call. Fails closed: an error in the rules blocks the call, never allows it. */
 export function gateDecision(input: GateInput, rules: GateRules): { block: true; reason: string } | undefined {
+	try {
+		return decide(input, rules);
+	} catch (e) {
+		return ask(`Tool call could not be checked (${message(e)})`, input.tool);
+	}
+}
+
+function decide(input: GateInput, rules: GateRules): { block: true; reason: string } | undefined {
 	const { tool, cwd, role } = input;
+	// One resolver per tool call, with the gate's file-system budget: each folder is read once for all checks.
+	const fsr = new rules.RealPaths(rules.FS_BUDGET);
 	// Any tool, not only bash: a read of the panel token is enough to approve or merge through the panel.
-	if (rules.touchesCrewState(JSON.stringify(input.input ?? {}), input.crewHome)) return { block: true, reason: `crew ${role} may not read or change crew's own state (the panel token, settings, job files): ${tool}` };
+	const state = rules.crewStateHit(cwd, tool, input.input ?? {}, input.crewHome, fsr);
+	if (state) return { block: true, reason: `crew ${role} may not read or change crew's own state (the panel token, settings, job and run files): ${tool}: ${state}` };
+	// The gate parses CREW_TIER2_GLOBS and CREW_GRANTED_COMMANDS; the same parse here keeps its rules (trimmed; globs: at most 100, each at most 200 characters).
+	const extraTier2 = rules.parseTier2Globs(JSON.stringify(input.tier2Globs ?? []));
 	if (tool === "bash" || tool === "powershell") {
 		const command = input.command ?? "";
 		if (rules.isOutbound(command)) return { block: true, reason: `crew ${role} may not send work outside (the crew pushes after a human approves): ${command}` };
 		if (rules.isDangerous(command)) return ask("Dangerous command", command);
-		if (rules.isReadOnly(command)) return undefined;
-		const tier2 = rules.tier2PathsInCommand(cwd, command);
+		let outside: string[];
+		let tier2: string[];
+		try {
+			outside = rules.outsidePathsInCommand(cwd, command, fsr);
+			tier2 = rules.isReadOnly(command) && !outside.length ? [] : [...new Set([...outside, ...rules.tier2PathsInCommand(cwd, command, extraTier2, true, fsr)])];
+		} catch (e) {
+			return ask(`Command could not be checked (${message(e)})`, command);
+		}
+		if (rules.isReadOnly(command) && !outside.length) return undefined;
 		if (tier2.length) return ask(`Command touches Tier 2 or unchecked path(s): ${tier2.join(", ")}`, command);
+		if (rules.parseAllowedCommands(JSON.stringify(input.grantedCommands ?? [])).includes(command.trim())) return undefined;
 		if (rules.isAllowedCommand(command, input.allowedCommands ?? [])) return undefined;
 		return ask("Unchecked command", command);
 	}
 	if (tool === "edit" || tool === "write") {
 		if (!input.path) return ask("File change with no path", tool);
-		const hit = rules.isTier2Path(cwd, input.path);
+		let hit: string | undefined;
+		try {
+			hit = rules.isTier2Path(cwd, input.path, extraTier2, fsr);
+		} catch (e) {
+			return ask(`File change could not be checked (${message(e)})`, input.path);
+		}
 		if (hit) return ask("Tier 2 file", hit);
 	}
 	return undefined;
@@ -82,10 +124,9 @@ const HIDDEN = /[^\P{Cc}\n\t\r]|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u;
  * - "too long": over MAX_ASK_CHARS (`tooLong`: the caller measured the trimmed command before it kept a part); a cut command is not
  *   what the step ran, so only the cut is kept, to show;
  * - "hidden character": one the person cannot see (HIDDEN);
- * - "one word", "ends with an option": the gate also allows the entry followed by plain words. After one word those are the whole
- *   argument list; after an option they are its value, which can be code (`python3 -c`, `node --eval`). Other grants still take
- *   plain words, which can also be what runs: a grant of `go run x.go` allows `go run x.go y.go`, one of `env CI=1 npm test`
- *   allows `env CI=1 npm test a`. The screens say so (GRANT_RISK).
+ * - "one word", "ends with an option": made for the gate's old rule, when a grant went in CREW_ALLOWED_COMMANDS and so also allowed
+ *   more plain words (after one word the whole argument list, after an option its value, which can be code: `python3 -c`). Grants
+ *   are exact now (CREW_GRANTED_COMMANDS, northernaut-pi ab2a368), and these two stay refused: a person runs them by hand.
  */
 export function jevAsk(command: string, reason: string, tooLong = false): CommandAsk | undefined {
 	const title = GRANTABLE.exec(reason)?.[1];

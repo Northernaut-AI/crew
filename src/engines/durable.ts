@@ -14,7 +14,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
-import { gateDecision, type GateRules, Refusals } from "./durable-gate.ts";
+import { GATE_RULE_NAMES, gateDecision, type GateRules, Refusals } from "./durable-gate.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
@@ -32,7 +32,7 @@ const Sessions = defineDoc<{ ids: Record<string, number> }>({
  *   a tool it cut off is not run again: the model gets an `interrupted` error result.
  * - Tools: Pi Durable's `read`, `write`, `edit` and `bash`, as far as `req.tools` names them (no grep/find/ls, no MCP).
  * - The northernaut-pi permission gate runs as a `beforeTool` hook (src/engines/durable-gate.ts), with the rules
- *   loaded from `<piRepo>/extensions/lib/gate-rules.ts`. There is no Jev: what would ask Jev is blocked.
+ *   loaded from `<piRepo>/extensions/lib/gate-rules.ts` (ab2a368 or later). There is no Jev: what would ask Jev is blocked.
  * - Models from the environment's API keys only (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...); no Pi logins.
  */
 export class DurableEngine implements Engine {
@@ -78,7 +78,7 @@ export class DurableEngine implements Engine {
 						const args = call.arguments as { command?: unknown; path?: unknown; file_path?: unknown };
 						const command = typeof args.command === "string" ? args.command : undefined;
 						const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
-						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, input: call.arguments, crewHome: this.home }, rules);
+						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, grantedCommands: req.grantedCommands, tier2Globs: req.tier2Globs, input: call.arguments, crewHome: this.home }, rules);
 						if (!decision) return undefined;
 						refusals.add(call.name, decision.reason, command?.trim());
 						return { block: decision.reason };
@@ -160,10 +160,12 @@ export class DurableEngine implements Engine {
 async function loadGateRules(piRepo: string): Promise<GateRules> {
 	const file = join(piRepo, "extensions", "lib", "gate-rules.ts");
 	if (!existsSync(file)) throw new Error(`gate rules ${file} not found (set CREW_PI_REPO to your northernaut-pi checkout)`);
-	const rules = (await import(pathToFileURL(file).href)) as Partial<GateRules>;
-	// Fails closed: without the crew-state rule a step could read the panel token or write its own job file, grants included (ADR 0014).
-	if (typeof rules.touchesCrewState !== "function") throw new Error(`gate rules ${file} have no touchesCrewState: update your northernaut-pi checkout (37cf2a1 or later) before you run the durable engine`);
-	return rules as GateRules;
+	const rules = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+	// Fails closed: without the crew-state rule by resolved path, the exact grants and the added Tier 2 globs, a step could read the
+	// panel token through `../..`, run a granted command with more words, or change a file a settings glob protects (#145).
+	const missing = [...GATE_RULE_NAMES.filter((n) => typeof rules[n] !== "function"), ...(typeof rules.FS_BUDGET === "number" ? [] : ["FS_BUDGET"])];
+	if (missing.length) throw new Error(`gate rules ${file} have no ${missing.join(", ")}: update your northernaut-pi checkout (ab2a368 or later) before you run the durable engine`);
+	return rules as unknown as GateRules;
 }
 
 /** Spend of the conversation so far, from its `pi.usage` document. */

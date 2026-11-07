@@ -105,16 +105,34 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		let seen = "";
 		const models = faux({ fauxa: [fauxAssistantMessage(fauxToolCall("read", { path: join(home, "panel", "token") }), { stopReason: "toolUse" }), (ctx) => ((seen = JSON.stringify(ctx.messages)), text("done"))] });
 		await new DurableEngine({ home, models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["read"] }));
-		assert.match(seen, /crew worker may not read or change crew's own state \(the panel token, settings, job files\): read/);
+		assert.match(seen, /crew worker may not read or change crew's own state \(the panel token, settings, job and run files\): read/);
 		assert.doesNotMatch(seen, /SECRET-TOKEN/);
 	});
 
-	test("gate rules with no crew-state rule (an old northernaut-pi) stop the step before it starts", async () => {
-		const old = fresh("old-pi");
-		mkdirSync(join(old, "extensions", "lib"), { recursive: true });
-		writeFileSync(join(old, "extensions", "lib", "gate-rules.ts"), "export const isOutbound = () => false;\n");
-		const models = faux({ fauxa: [text("never")] });
-		await assert.rejects(new DurableEngine({ home: fresh("home"), models, piRepo: old }).runStep(step(fresh("repo"))), /have no touchesCrewState: update your northernaut-pi checkout/);
+	test("gate rules older than northernaut-pi ab2a368, or none, stop the step before it starts: it fails closed, never allows", async () => {
+		const gate = (body: string) => {
+			const old = fresh("old-pi");
+			mkdirSync(join(old, "extensions", "lib"), { recursive: true });
+			writeFileSync(join(old, "extensions", "lib", "gate-rules.ts"), body);
+			return old;
+		};
+		const run = (piRepo: string) => new DurableEngine({ home: fresh("home"), models: faux({ fauxa: [text("never")] }), piRepo }).runStep(step(fresh("repo")));
+		await assert.rejects(run(gate("export const isOutbound = () => false;\n")), /have no isDangerous, .*crewStateHit.*: update your northernaut-pi checkout \(ab2a368 or later\)/);
+		// 37cf2a1 (#20): a text check only, no grants, no added globs.
+		const fns = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "touchesCrewState"];
+		await assert.rejects(run(gate(fns.map((f) => `export const ${f} = () => false;`).join("\n"))), /have no outsidePathsInCommand, crewStateHit, parseTier2Globs, RealPaths, FS_BUDGET:/);
+		await assert.rejects(run(fresh("no-pi")), /gate rules .* not found/);
+	});
+
+	test("a granted command runs as typed; with one more word it is refused, and a settings Tier 2 glob is enforced (#101, #145)", async () => {
+		const cwd = fresh("repo");
+		const models = faux({ fauxa: [bash("touch a.txt"), bash("touch a.txt b.txt"), fauxAssistantMessage(fauxToolCall("write", { path: "web/x.txt", content: "x" }), { stopReason: "toolUse" }), text("done")] });
+		const result = await new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash", "write"], grantedCommands: ["touch a.txt"], tier2Globs: ["web/**"] }));
+		assert.ok(existsSync(join(cwd, "a.txt")), "the grant ran");
+		assert.ok(!existsSync(join(cwd, "b.txt")), "no extra words");
+		assert.deepEqual(result.asks, [{ command: "touch a.txt b.txt", reason: "Unchecked command" }]);
+		assert.deepEqual(result.tier2Blocked, ["web/x.txt"]);
+		assert.ok(!existsSync(join(cwd, "web")));
 	});
 
 	test("one database per job", async () => {
