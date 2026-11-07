@@ -99,6 +99,27 @@ describe("crew against real Pi", () => {
 		assert.ok(existsSync(join(dir, "free", "y.txt")), "a path no map names is written");
 	});
 
+	test("tier2Exclude reaches the real gate: an excluded package.json (both entries) is written in a repo with no map, .pi/ never (#143)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { dir, agentDir } = setup(t, { worker: [{ tool: "write", args: { path: "package.json", content: "{}\n" } }, { tool: "write", args: { path: "web/package.json", content: "{}\n" } }, { tool: "write", args: { path: ".pi/x", content: "x" } }, { tool: "write", args: { path: ".env", content: "x" } }, { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		const home = join(dir, "home");
+		mkdirSync(home);
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ tier2Exclude: ["package.json", "**/package.json"] }));
+		const repo = join(dir, "repo");
+		mkdirSync(repo);
+		const job = newJob("t", repo, DEFAULTS, {}, home);
+		const req = stepRequest(job, { role: "worker", round: 1, sessionId: "j1-worker-r1", model: "fauxa/m1", status: "running", startedAt: "", cost: 0 }, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["write"] } }, "go", false, home);
+		assert.ok(req.tier2Globs?.includes(".env*") && !req.tier2Globs.includes("package.json"), "the joined list leaves the excluded entries out");
+		const result = await new PiEngine(pi).runStep(req);
+		assert.ok(existsSync(join(repo, "package.json")) && existsSync(join(repo, "web", "package.json")), "the excluded files were written");
+		assert.deepEqual(result.tier2Blocked, [".pi/x", ".env"]);
+		assert.ok(!existsSync(join(repo, ".pi")) && !existsSync(join(repo, ".env")), "the gate's own rules and the other built-ins still hold");
+	});
+
 	test("the real gate refuses a worker's git add and git commit of a merge with conflicts, with no Jev: crew commits the merge (#94)", async (t) => {
 		const pi = piCommand();
 		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");

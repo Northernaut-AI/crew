@@ -1,4 +1,4 @@
-import { GateLimitError, gateTier2Globs, riskMapGlobs, tier2Builtins } from "./ci-checks.ts";
+import { GateLimitError, gateTier2Globs, riskMapGlobs, settingsTier2Exclude, tier2Builtins } from "./ci-checks.ts";
 import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./ci.ts";
 import type { CrewConfig, RoleModels } from "./config.ts";
 import { newJobId } from "./store.ts";
@@ -43,10 +43,16 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...(opts.triage ? { startOptions: { ...(opts.worktree ? { worktree: true } : {}), ...(opts.fixBranch ? { fixBranch: opts.fixBranch } : {}), ...(opts.fixSha ? { fixSha: opts.fixSha } : {}), ...(opts.base ? { base: opts.base } : {}) } } : {}),
 		...(opts.ci ? {} : { riskMap: globs ? { globs } : {} }),
 		// CI keeps its Tier 2 globs from the job's start; the gate gets the settings' globs read again at each step (CREW_TIER2_GLOBS), which only adds.
-		...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo, home), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
+		...(opts.ci ? { ci: { ...(opts.ci.issue ? { issue: opts.ci.issue } : {}), ...(opts.ci.handoff ? { handoff: opts.ci.handoff } : {}), ...(opts.ci.confirmPr ? { confirmPr: true } : {}), ...(opts.ci.runHooks ? { runHooks: true } : {}), ...(opts.ci.fileIssues ? { fileIssues: true } : {}), ...(testCommand ? { testCommand } : {}), tier2Globs: tier2Globs(repo, home), ...ciExclude(repo, home), allowedCommands: ciAllowedCommands(repo, testCommand), tests: {} } } : {}),
 	};
 	gateTier2Globs(job, home);
 	return job;
+}
+
+/** A CI job's excludes (#143): the settings' `tier2Exclude` when the repo has no risk-map.yml at the start, as `tier2Globs` applied them, saved with them. */
+function ciExclude(repo: string, home: string): { tier2Exclude?: string[] } {
+	const exclude = riskMapGlobs(repo) === undefined ? settingsTier2Exclude(repo, home) : [];
+	return exclude.length ? { tier2Exclude: exclude } : {};
 }
 
 /**
@@ -58,6 +64,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 export function addWorktreeMap(job: Job, home: string, here: string[] | undefined, afterSetup = false): void {
 	const main = job.riskMap?.globs;
 	if (!job.riskMap || (here === undefined && main === undefined)) return; // CI saves its own list; no map on either side: the built-in list
+	// A map on either side: the job gets no excludes (#143, `jobTier2Exclude`), so a side with no map takes the whole built-in list.
 	const side = (globs: string[] | undefined) => globs ?? tier2Builtins().defaults;
 	job.riskMap = { globs: [...new Set([...side(main), ...side(here)])] };
 	try {

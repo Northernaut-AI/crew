@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { describe, test } from "node:test";
+import { gateTier2Globs, jobTier2Exclude, jobTier2Globs, mergeTier2, riskMapGlobs, settingsTier2Exclude, tier2Builtins, tier2Globs } from "../src/ci-checks.ts";
+import { DEFAULTS } from "../src/config.ts";
+import { stepEnv } from "../src/engine.ts";
+import { gateDecision, type GateRules, takesTier2Exclude } from "../src/engines/durable-gate.ts";
+import { addWorktreeMap, newJob } from "../src/flow-new-job.ts";
+import { stepRequest } from "../src/flow-steps.ts";
+import { checkSettings, readSettings, settingsTier2, updateSettings } from "../src/settings.ts";
+import { ALWAYS_TIER2, builtinTier2, DEFAULT_TIER2, excludeProblem } from "../src/tier2-lists.ts";
+import * as gateRules from "./fixtures/gate-rules.ts";
+
+/** #143: `tier2Exclude` leaves built-in Tier 2 entries out, in crew's checks and in the gate (CREW_TIER2_EXCLUDE, northernaut-pi ADR 0004). */
+
+const fresh = (name: string) => mkdtempSync(join(tmpdir(), `crew-${name}-`));
+const home = (settings?: object) => {
+	const h = fresh("t2xhome");
+	if (settings) writeFileSync(join(h, "settings.json"), JSON.stringify(settings));
+	return h;
+};
+const folder = (map?: string) => {
+	const r = fresh("t2xrepo");
+	if (map !== undefined) writeFileSync(join(r, "risk-map.yml"), map);
+	return r;
+};
+const PKG = ["package.json", "**/package.json"];
+const REMOVABLE = DEFAULT_TIER2.filter((g) => !ALWAYS_TIER2.includes(g));
+const step = { role: "worker", round: 1, sessionId: "s", model: "m", status: "running", startedAt: "", cost: 0 } as const;
+
+describe("tier2Exclude in settings.json (#143)", () => {
+	test("takes only exact entries of the built-in list, never the gate's own rules, globally and per folder", () => {
+		const repo = folder();
+		assert.deepEqual(checkSettings({ tier2Exclude: REMOVABLE, repos: { [repo]: { tier2Exclude: PKG } } }).tier2Exclude, REMOVABLE);
+		for (const always of ALWAYS_TIER2) {
+			assert.throws(() => checkSettings({ tier2Exclude: [always] }), /permission gate's own rules and can never be removed/, always);
+			assert.throws(() => checkSettings({ repos: { [repo]: { tier2Exclude: [always] } } }), /repos: .*tier2Exclude: .*can never be removed/, always);
+		}
+		for (const bad of ["*.json", "package.*", "PACKAGE.JSON", "src/auth/**", ".git", "**"]) assert.throws(() => checkSettings({ tier2Exclude: [bad] }), /not an entry of the built-in list/, bad);
+		assert.throws(() => checkSettings({ tier2Exclude: " package.json" }), /must be a list/);
+		assert.throws(() => checkSettings({ tier2Exclude: [" package.json"] }), /trimmed and listed once/, "the file's own list as it stands");
+		assert.throws(() => checkSettings({ tier2Exclude: ["package.json", "package.json"] }), /trimmed and listed once/);
+		assert.throws(() => checkSettings({ tier2Exclude: [1] }), /must be a string/);
+		assert.deepEqual(REMOVABLE.filter((g) => excludeProblem(g)), [], "every other built-in entry can be removed");
+	});
+
+	test("the panel saves it like tier2Paths: global, or the folder's, merged into the folder's entry; empty clears it", () => {
+		const repo = folder();
+		const s = updateSettings({}, { tier2Exclude: [" .env*", "**/.env*", ".env*"] });
+		assert.deepEqual(s.tier2Exclude, [".env*", "**/.env*"], "trimmed, once each");
+		const t = updateSettings(updateSettings(s, { repo, tier2Paths: ["x/**"] }), { repo, tier2Exclude: PKG });
+		assert.deepEqual(t.repos, { [repo]: { tier2Paths: ["x/**"], tier2Exclude: PKG } });
+		assert.deepEqual(settingsTier2(t, repo).exclude, [".env*", "**/.env*", ...PKG], "the two scopes add up");
+		assert.deepEqual(settingsTier2(t, folder()).exclude, [".env*", "**/.env*"]);
+		assert.equal(updateSettings(t, { tier2Exclude: [] }).tier2Exclude, undefined);
+		assert.deepEqual(updateSettings(t, { repo, tier2Exclude: [] }).repos, { [repo]: { tier2Paths: ["x/**"] } });
+		assert.throws(() => updateSettings(t, { repo, tier2Exclude: [".pi/**"] }), /can never be removed/);
+		assert.doesNotThrow(() => updateSettings({}, { repo, tier2Exclude: PKG }), "a folder save of excludes alone");
+	});
+
+	test("never from .crew.json: a worker can write that file", () => {
+		const repo = folder();
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ tier2Exclude: PKG }));
+		assert.ok(tier2Globs(repo, home()).includes("package.json"));
+	});
+});
+
+describe("crew's checks and the gate leave out the same entries (#143)", () => {
+	test("no risk-map.yml: the built-in list less the excludes, never the always list; a map is never changed", () => {
+		assert.deepEqual(new Set(mergeTier2(undefined, [], [], PKG).map((s) => s.glob)), new Set(builtinTier2(PKG)));
+		assert.ok(!builtinTier2(PKG).includes("package.json") && !builtinTier2(PKG).includes("**/package.json"));
+		assert.deepEqual(builtinTier2(DEFAULT_TIER2), [...ALWAYS_TIER2], "never less than the gate's own rules");
+		const mapped = folder('tier2:\n  - "package.json"\n');
+		assert.ok(tier2Globs(mapped, home({ tier2Exclude: PKG })).includes("package.json"), "a repo map is the repo owners' decision");
+		assert.ok(tier2Globs(folder(), home({ tier2Exclude: PKG, tier2Paths: ["package.json"] })).includes("package.json"), "a settings glob puts it back, as in the gate");
+	});
+
+	test("the built-in and never-removable lists equal the gate's (tests/fixtures/gate-rules.ts)", () => {
+		const bare = folder();
+		assert.deepEqual(tier2Builtins().defaults, gateRules.DEFAULT_TIER2);
+		// Asked to remove everything, the gate keeps exactly its never-removable entries: crew's ALWAYS_TIER2.
+		assert.deepEqual(gateRules.tier2Globs(bare, { add: [], exclude: [...gateRules.DEFAULT_TIER2] }), [...ALWAYS_TIER2]);
+		for (const g of REMOVABLE) assert.ok(!gateRules.tier2Globs(bare, { add: [], exclude: [g] }).includes(g), `the gate removes ${g}`);
+	});
+
+	test("a job with no risk-map.yml: the joined list crew sends in CREW_TIER2_GLOBS leaves the excluded entries out, so the gate does not put them back", () => {
+		const repo = folder();
+		const h = home({ tier2Exclude: PKG, tier2Paths: ["web/**"] });
+		const job = newJob("t", repo, DEFAULTS, {}, h);
+		const req = stepRequest(job, step, DEFAULTS, "p", false, h);
+		assert.deepEqual(req.tier2Exclude, PKG);
+		const gate = gateRules.tier2Globs(repo, { add: req.tier2Globs ?? [], exclude: req.tier2Exclude ?? [] });
+		assert.deepEqual(new Set(gate), new Set(jobTier2Globs(job, h)), "crew checks what the gate checks");
+		assert.ok(!gate.includes("package.json") && gate.includes("web/**"));
+		assert.equal(stepRequest(newJob("t", folder(), DEFAULTS, {}, home()), step, DEFAULTS, "p", false, home()).tier2Exclude, undefined, "none: not passed");
+	});
+
+	test("a job that saw a risk-map.yml at its start gets no excludes, even when a step deletes the map (the gate picks its branch at each call)", () => {
+		const repo = folder('tier2:\n  - "secret/**"\n');
+		const h = home({ tier2Exclude: PKG });
+		const job = newJob("t", repo, DEFAULTS, {}, h);
+		rmSync(join(repo, "risk-map.yml"));
+		const req = stepRequest(job, step, DEFAULTS, "p", false, h);
+		assert.equal(req.tier2Exclude, undefined);
+		assert.ok(gateRules.tier2Globs(repo, { add: req.tier2Globs ?? [], exclude: req.tier2Exclude ?? [] }).includes("package.json"), "the gate, now with no map, keeps package.json");
+		assert.deepEqual(jobTier2Exclude({ ...job, riskMap: undefined }, h), [], "a job saved before #159: none");
+	});
+
+	test("a worktree job with a map on either side gets no excludes, and the side with none takes the whole built-in list", () => {
+		const h = home({ tier2Exclude: PKG });
+		for (const [main, here] of [['tier2:\n  - "main/**"\n', undefined], [undefined, 'tier2:\n  - "origin/**"\n']]) {
+			const job = newJob("t", folder(main), DEFAULTS, { worktree: true }, h);
+			addWorktreeMap(Object.assign(job, { repo: folder(here) }), h, riskMapGlobs(job.repo));
+			assert.ok(job.riskMap?.globs?.includes("package.json") && job.riskMap.globs.includes("**/package.json"));
+			assert.ok(gateTier2Globs(job, h).includes("package.json"));
+			assert.equal(stepRequest(job, step, DEFAULTS, "p", false, h).tier2Exclude, undefined);
+		}
+		const neither = newJob("t", folder(), DEFAULTS, { worktree: true }, h);
+		addWorktreeMap(Object.assign(neither, { repo: folder() }), h, undefined);
+		assert.deepEqual(stepRequest(neither, step, DEFAULTS, "p", false, h).tier2Exclude, PKG, "no map on either side");
+	});
+
+	test("a CI job saves its excludes with its list at the start, and only with no risk-map.yml", () => {
+		const repo = folder();
+		const h = home({ tier2Exclude: [".github/**"] });
+		const job = newJob("t", repo, DEFAULTS, { ci: {} }, h);
+		assert.ok(!job.ci?.tier2Globs.includes(".github/**") && job.ci?.tier2Globs.includes("package.json"));
+		assert.deepEqual(job.ci?.tier2Exclude, [".github/**"]);
+		assert.deepEqual(stepRequest(job, step, DEFAULTS, "p", false, home()).tier2Exclude, [".github/**"], "the saved ones, not the settings now");
+		assert.equal(newJob("t", folder('tier2:\n  - "x/**"\n'), DEFAULTS, { ci: {} }, h).ci?.tier2Exclude, undefined);
+		assert.deepEqual(settingsTier2Exclude(repo, h), [".github/**"]);
+	});
+
+	test("CREW_TIER2_EXCLUDE comes only from the job: JSON when set, absent when empty, never from crew's own environment", () => {
+		const req = { role: "worker" as const, sessionId: "s", model: "a/b", tools: ["read"], prompt: "p", cwd: ".", resume: false };
+		const base = { CREW_TIER2_EXCLUDE: '["package.json","**/package.json"]', PATH: "/bin" };
+		assert.equal(stepEnv(req, base, []).CREW_TIER2_EXCLUDE, undefined);
+		assert.equal(stepEnv({ ...req, tier2Exclude: [] }, base, []).CREW_TIER2_EXCLUDE, undefined);
+		assert.equal(stepEnv({ ...req, tier2Exclude: [".env*"] }, base, []).CREW_TIER2_EXCLUDE, '[".env*"]');
+	});
+});
+
+describe("the durable engine's gate applies the excludes through the gate's own rules (#143)", () => {
+	const cwd = folder();
+	const write = (path: string, tier2Exclude?: string[], r: GateRules = gateRules) => gateDecision({ tool: "write", path, cwd, role: "worker", ...(tier2Exclude ? { tier2Exclude } : {}), input: { path } }, r);
+	const sed = (path: string, tier2Exclude: string[], r: GateRules = gateRules) => gateDecision({ tool: "bash", command: `sed -i s/a/b/ ${path}`, cwd, role: "worker", grantedCommands: [`sed -i s/a/b/ ${path}`], tier2Exclude, input: {} }, r);
+
+	test("an excluded built-in is not Tier 2 for a write or a command; the gate's own rules stay", () => {
+		assert.ok(takesTier2Exclude(gateRules));
+		assert.match(write("package.json")?.reason ?? "", /^Tier 2 file/);
+		assert.equal(write("package.json", PKG), undefined);
+		assert.equal(sed("web/package.json", PKG), undefined);
+		assert.match(write("package.json", ["package.json"])?.reason ?? "", /^Tier 2 file/, "`**/package.json` still matches the root file");
+		assert.match(write(".pi/x", [".pi/**", ...PKG])?.reason ?? "", /^Tier 2 file/);
+		assert.match(sed("package.json", [...PKG, "x".repeat(201)]) ? "blocked" : "allowed", /allowed/, "the gate's own parse: a bad entry is dropped");
+	});
+
+	test("rules from before CREW_TIER2_EXCLUDE (ab2a368) get the plain list: the excludes do nothing, crew's globs still apply", async () => {
+		const dir = fresh("oldgate");
+		const old = join(dir, "gate-rules.ts");
+		writeFileSync(old, execFileSync("git", ["show", "cf2ae02:tests/fixtures/gate-rules.ts"], { cwd: import.meta.dirname, encoding: "utf8" }));
+		const oldRules = (await import(pathToFileURL(old).href)) as unknown as GateRules;
+		assert.ok(!takesTier2Exclude(oldRules));
+		assert.match(write("package.json", PKG, oldRules)?.reason ?? "", /^Tier 2 file/);
+		const d = gateDecision({ tool: "write", path: "web/a.ts", cwd, role: "worker", tier2Globs: ["web/**"], tier2Exclude: PKG, input: {} }, oldRules);
+		assert.match(d?.reason ?? "", /^Tier 2 file/, "an object would make the old rules drop crew's globs: the plain list keeps them");
+	});
+});
+
+test("readSettings returns tier2Exclude as saved", () => {
+	const h = home({ tier2Exclude: PKG });
+	assert.deepEqual(readSettings(h).tier2Exclude, PKG);
+});

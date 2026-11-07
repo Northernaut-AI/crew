@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "./run.ts";
 import { MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, settingsTier2 } from "./settings.ts";
+import { ALWAYS_TIER2, builtinTier2, DEFAULT_TIER2 } from "./tier2-lists.ts";
 import type { Job, Scenario } from "./types.ts";
 
 /** An added line that would stop a test from running or failing (`.skip`, `.only`, `.todo`, `xit`, `fit`...). */
@@ -71,16 +72,7 @@ export function scenarioProblems(diff: string, scenarios: Scenario[]): string[] 
 	return [...(missing.length ? [`no scenario-<n> test for ${missing.join(", ")}`] : []), ...(skips.length ? [`a test is skipped, focused or todo in ${skips.join(", ")}`] : [])];
 }
 
-/**
- * Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate (#144), so crew
- * checks every path the gate refuses. A settings list adds to them, as the gate adds CREW_TIER2_GLOBS (#153, ADR 0013).
- * `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
- */
-const DEFAULT_TIER2 = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
-/** The gate's own rules, and product-pack.yml, whose `commands` become the CI allowlist. */
-const ALWAYS_TIER2 = ["risk-map.yml", ".pi/**", "**/product-pack.yml"];
-
-/** The built-in Tier 2 lists, for the panel to show what applies when nothing else is set. */
+/** The built-in Tier 2 lists (src/tier2-lists.ts), for the panel to show what applies when nothing else is set. */
 export const tier2Builtins = (): { defaults: string[]; always: string[] } => ({ defaults: [...DEFAULT_TIER2], always: [...ALWAYS_TIER2] });
 
 /** Where a Tier 2 glob comes from. */
@@ -129,9 +121,12 @@ function riskMapItems(text: string): string[] {
  * setting. The settings only add, as in the permission gate, which gets them as CREW_TIER2_GLOBS (#145, #153). A broken settings.json throws.
  */
 export function tier2Sources(repo: string, home: string): Tier2Source[] {
-	const { folder, global } = settingsTier2(readSettings(home), repo);
-	return mergeTier2(riskMapGlobs(repo), folder, global);
+	const { folder, global, exclude } = settingsTier2(readSettings(home), repo);
+	return mergeTier2(riskMapGlobs(repo), folder, global, exclude);
 }
+
+/** The built-in entries the settings leave out for this folder (`tier2Exclude`, #143), for the gate's CREW_TIER2_EXCLUDE. A broken settings.json throws. */
+export const settingsTier2Exclude = (repo: string, home: string): string[] => settingsTier2(readSettings(home), repo).exclude;
 
 /**
  * The globs the settings add for this folder (its own, then the global ones, once each), for the gate's CREW_TIER2_GLOBS (#145).
@@ -142,14 +137,18 @@ export const settingsTier2Globs = (repo: string, home: string): string[] => {
 	return mergeTier2([], folder, global).filter((s) => s.source === "folder" || s.source === "global").map((s) => s.glob);
 };
 
-/** `tier2Sources` from its three lists: the repo file's (undefined: no file), the folder's and the global one. With no folder, the global scope. */
-export function mergeTier2(file: string[] | undefined, folder: string[], global: string[]): Tier2Source[] {
+/**
+ * `tier2Sources` from its lists: the repo file's (undefined: no file), the folder's, the global one, and the built-in entries the
+ * settings leave out (#143). As in the gate: the excludes apply only with no file, never to the always list, and before the
+ * settings' globs, so a glob in the settings puts an entry back. With no folder, the global scope.
+ */
+export function mergeTier2(file: string[] | undefined, folder: string[], global: string[], exclude: readonly string[] = []): Tier2Source[] {
 	const out: Tier2Source[] = [];
-	const add = (globs: string[], source: Tier2Origin) => {
+	const add = (globs: readonly string[], source: Tier2Origin) => {
 		for (const glob of globs.map((g) => g.trim())) if (glob && !out.some((o) => o.glob === glob)) out.push({ glob, source });
 	};
 	add(ALWAYS_TIER2, "always");
-	if (!file) add(DEFAULT_TIER2, "defaults");
+	if (!file) add(builtinTier2(exclude), "defaults");
 	add(file ?? [], "risk-map.yml");
 	add(folder, "folder");
 	add(global, "global");
@@ -162,12 +161,23 @@ export const tier2Globs = (repo: string, home: string): string[] => tier2Sources
  * A job's Tier 2 globs, with their sources (#159). The repo map is the one crew read from the main checkout at the job's start
  * (`job.riskMap`), for the whole job: a worker cannot change that file, and an edit a person makes there later does not move the
  * rules under a running job. A job saved before has none, and reads the main checkout's file now, as before. The settings are
- * read fresh: they only add.
+ * read fresh: their globs add, and their `tier2Exclude` (#143) leaves built-in entries out of a job with no map (`jobTier2Exclude`).
  */
 export function jobTier2Sources(job: Pick<Job, "repo" | "baseRepo" | "riskMap">, home: string): Tier2Source[] {
 	const repo = job.baseRepo ?? job.repo;
 	const { folder, global } = settingsTier2(readSettings(home), repo);
-	return mergeTier2(job.riskMap ? job.riskMap.globs : riskMapGlobs(repo), folder, global);
+	return mergeTier2(job.riskMap ? job.riskMap.globs : riskMapGlobs(repo), folder, global, jobTier2Exclude(job, home));
+}
+
+/**
+ * The settings' `tier2Exclude` for a job's steps (CREW_TIER2_EXCLUDE) and crew's checks, read fresh, or none (#143). Only for a job
+ * that saw no risk-map.yml at its start on any side (`riskMap` `{}`): the gate picks its branch by whether the file exists at each
+ * call, so a step that deletes a map would otherwise switch the gate onto the excludes. A job saved before #159 gets none. A CI
+ * job: the excludes it saved at its start (`ci.tier2Exclude`).
+ */
+export function jobTier2Exclude(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci">, home: string): string[] {
+	if (job.ci) return job.ci.tier2Exclude ?? [];
+	return job.riskMap && !job.riskMap.globs ? settingsTier2Exclude(job.baseRepo ?? job.repo, home) : [];
 }
 
 export const jobTier2Globs = (job: Pick<Job, "repo" | "baseRepo" | "riskMap">, home: string): string[] => jobTier2Sources(job, home).map((s) => s.glob);

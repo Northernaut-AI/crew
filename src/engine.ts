@@ -33,7 +33,8 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  *   inside the step: only the crew pushes, after a human approves.
  * - CREW_ALLOWED_COMMANDS (JSON) lists the product's own commands and the test command, which the gate
  *   then allows without a human or Jev (CI, and local jobs since #69). CREW_GRANTED_COMMANDS (JSON) holds a person's
- *   one-time grants, which the gate allows only as typed (#101), and CREW_TIER2_GLOBS (JSON) every Tier 2 glob crew's checks use: the job's risk map and the settings (#145, #159).
+ *   one-time grants, which the gate allows only as typed (#101), CREW_TIER2_GLOBS (JSON) every Tier 2 glob crew's checks use: the job's risk map and the settings (#145, #159),
+ *   and CREW_TIER2_EXCLUDE (JSON) the built-in entries the settings leave out (#143).
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
 /**
@@ -210,11 +211,11 @@ function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /**
  * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
- * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS and CREW_SANDBOX/CREW_SANDBOX_ROOT come only from the job,
+ * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE and CREW_SANDBOX/CREW_SANDBOX_ROOT come only from the job,
  * never from crew's own environment (a value in your shell would reach every step).
  */
 export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[]): NodeJS.ProcessEnv {
-	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
+	const fromJob = ["CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
 	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropEnv.includes(k) && !fromJob.includes(k)));
 	return {
 		...(dropEnv.length ? noGitHubLogin(kept) : kept),
@@ -222,6 +223,7 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 		...(req.allowedCommands ? { CREW_ALLOWED_COMMANDS: JSON.stringify(req.allowedCommands) } : {}),
 		...(req.grantedCommands?.length ? { CREW_GRANTED_COMMANDS: JSON.stringify(req.grantedCommands) } : {}),
 		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
+		...(req.tier2Exclude?.length ? { CREW_TIER2_EXCLUDE: JSON.stringify(req.tier2Exclude) } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
 	};
 }

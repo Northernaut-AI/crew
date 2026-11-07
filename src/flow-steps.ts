@@ -1,5 +1,5 @@
 import { MAX_ASKS } from "./engines/durable-gate.ts";
-import { gateTier2Globs, reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
+import { gateTier2Globs, jobTier2Exclude, reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
@@ -331,18 +331,20 @@ export async function handOff(actions: Actions, job: Job, ci: CiState, dir: stri
 /**
  * The engine request for a step: CI allowlist and sandbox come only from the job. A person's one-time grant (#101) goes to the gate
  * on its own (CREW_GRANTED_COMMANDS), which allows only that exact command: they saw it, so the #69 limit on the list does not apply.
- * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh. `home`: the crew home.
+ * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh, and the built-in entries the settings leave out of a job with no map (#143, `jobTier2Exclude`). `home`: the crew home.
  */
 export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string): StepRequest {
 	const allowed = allowedFor(job) ?? [];
 	const granted = grantedTo(job, step);
 	const tier2 = gateTier2Globs(job, home);
+	const exclude = jobTier2Exclude(job, home);
 	return {
 		role: step.role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[step.role],
 		prompt, cwd: job.repo, resume,
 		...(allowed.length ? { allowedCommands: allowed } : {}),
 		...(granted.length ? { grantedCommands: granted } : {}),
 		...(tier2.length ? { tier2Globs: tier2 } : {}),
+		...(exclude.length ? { tier2Exclude: exclude } : {}),
 		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo) } } : {}),
 	};
 }

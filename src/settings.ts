@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, DEFAULTS, type CrewConfig, layerModels, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings, validateConfig } from "./config.ts";
+import { cleanExclude } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
 
 /**
@@ -46,6 +47,12 @@ export interface CrewSettings {
 	 * They stop crew's own checks (plan, push, list run, CI), and the permission gate gets them as CREW_TIER2_GLOBS (#145).
 	 */
 	tier2Paths?: string[];
+	/**
+	 * Built-in Tier 2 entries to leave out, exactly as written, for every folder (#143, northernaut-pi ADR 0004). Only in a folder with
+	 * no risk-map.yml; never the gate's own rules (risk-map.yml, .pi, product-pack.yml). The gate gets them as CREW_TIER2_EXCLUDE. Lowers a guard
+	 * on purpose: a job can then change those files with no person approving. Only here, never in `.crew.json`.
+	 */
+	tier2Exclude?: string[];
 	/** Per folder (the job's main checkout), over `.crew.json`. Keys are matched by `folderKey`. */
 	repos?: Record<string, RepoSettings>;
 	/**
@@ -61,6 +68,8 @@ export interface CrewSettings {
 export interface RepoSettings {
 	models?: ModelSettings;
 	tier2Paths?: string[];
+	/** Added to the global `tier2Exclude` for this folder: both lists apply. */
+	tier2Exclude?: string[];
 }
 
 export const SPEND_WINDOWS = ["day", "month", "total"] as const;
@@ -79,6 +88,8 @@ export interface SettingsUpdate {
 	models?: ModelSettings;
 	/** Replaces the global Tier 2 globs, or the folder's with `repo`. Empty clears them. */
 	tier2Paths?: string[];
+	/** Replaces the global built-in entries to leave out, or the folder's with `repo` (#143). Empty clears them. */
+	tier2Exclude?: string[];
 	repo?: string;
 	/** The spending cap for all jobs, always global, also with `repo`. null removes it, and its window with it. */
 	spendCapUsd?: number | null;
@@ -175,21 +186,23 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "models", "repos", "spendCapUsd", "spendWindow"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	checkTier2(v.tier2);
 	checkSpend(v);
 	if (v.models !== undefined) checkModels(v.models, "models");
 	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
+	if (v.tier2Exclude !== undefined) cleanExclude(v.tier2Exclude, "tier2Exclude", true);
 	if (v.repos !== undefined) {
 		if (!isPlainObject(v.repos)) throw new Error("repos must be an object of folder: settings");
 		const seen = new Map<string, string>();
 		for (const [repo, entry] of Object.entries(v.repos)) {
 			if (!isLocalPath(repo)) throw new Error(`repos: ${repo} must be an absolute local path without ..`);
 			if (!isPlainObject(entry)) throw new Error(`repos: ${repo} must be an object`);
-			for (const key of Object.keys(entry)) if (key !== "models" && key !== "tier2Paths") throw new Error(`repos: ${key} cannot be set for one folder`);
+			for (const key of Object.keys(entry)) if (key !== "models" && key !== "tier2Paths" && key !== "tier2Exclude") throw new Error(`repos: ${key} cannot be set for one folder`);
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
 			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
+			if (entry.tier2Exclude !== undefined) cleanExclude(entry.tier2Exclude, `repos: ${repo}: tier2Exclude`, true);
 			// The gate uses only the first MAX_TIER2_GLOBS of CREW_TIER2_GLOBS (#145): a folder's list and the global one together stay within it.
 			const both = new Set([...((entry.tier2Paths as string[] | undefined) ?? []), ...((v.tier2Paths as string[] | undefined) ?? [])]);
 			if (both.size > MAX_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_TIER2_GLOBS} globs (${both.size})`);
@@ -203,9 +216,13 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 	return v as CrewSettings;
 }
 
-/** The two Tier 2 lists in the settings that apply to this folder: its own, and the global one. A folder key matches by `folderKey`. */
-export function settingsTier2(settings: CrewSettings, repo: string): { folder: string[]; global: string[] } {
-	return { folder: repoEntry(settings, repo)?.tier2Paths ?? [], global: settings.tier2Paths ?? [] };
+/**
+ * The Tier 2 lists in the settings that apply to this folder: its own globs, the global ones, and the built-in entries both scopes
+ * leave out (`exclude`, #143: the two lists together). A folder key matches by `folderKey`.
+ */
+export function settingsTier2(settings: CrewSettings, repo: string): { folder: string[]; global: string[]; exclude: string[] } {
+	const own = repoEntry(settings, repo);
+	return { folder: own?.tier2Paths ?? [], global: settings.tier2Paths ?? [], exclude: [...new Set([...(settings.tier2Exclude ?? []), ...(own?.tier2Exclude ?? [])])] };
 }
 
 /** No file: no settings. A broken file stops the command: falling back to defaults could silently change who approves. */
@@ -233,7 +250,8 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	// runTests is set by hand in the file only: a panel token (which a step can read) must not turn on code runs outside the gate.
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "models", "repo", "spendCapUsd", "spendWindow"].includes(k));
+	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow"].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.spendCapUsd === null) {
@@ -258,7 +276,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	}
 	if (update.repo !== undefined) {
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
-		if (update.models === undefined && update.tier2Paths === undefined) throw new Error("repo needs models or tier2Paths");
+		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined) throw new Error("repo needs models, tier2Paths or tier2Exclude");
 		const repo = resolve(update.repo);
 		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models. A key written another way (#82) is that entry.
 		const { [repoKey(next, repo) ?? repo]: old, ...others } = next.repos ?? {};
@@ -272,6 +290,11 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 			const globs = cleanGlobs(update.tier2Paths, "tier2Paths");
 			if (globs.length) entry.tier2Paths = globs;
 			else delete entry.tier2Paths;
+		}
+		if (update.tier2Exclude !== undefined) {
+			const exclude = cleanExclude(update.tier2Exclude, "tier2Exclude", false);
+			if (exclude.length) entry.tier2Exclude = exclude;
+			else delete entry.tier2Exclude;
 		}
 		const repos = Object.keys(entry).length ? { ...others, [repo]: entry } : others;
 		if (Object.keys(repos).length) next.repos = repos;
@@ -296,6 +319,11 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 			const globs = cleanGlobs(update.tier2Paths, "tier2Paths");
 			if (globs.length) next.tier2Paths = globs;
 			else delete next.tier2Paths;
+		}
+		if (update.tier2Exclude !== undefined) {
+			const exclude = cleanExclude(update.tier2Exclude, "tier2Exclude", false);
+			if (exclude.length) next.tier2Exclude = exclude;
+			else delete next.tier2Exclude;
 		}
 	}
 	return checkSettings(next);

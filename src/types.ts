@@ -269,6 +269,8 @@ export interface StepRequest {
 	grantedCommands?: string[];
 	/** Tier 2 globs from crew's settings (#145), passed to Pi as CREW_TIER2_GLOBS: the gate adds them to its own list. */
 	tier2Globs?: string[];
+	/** Built-in Tier 2 entries the settings leave out (#143), passed to Pi as CREW_TIER2_EXCLUDE: the gate drops them only with no risk-map.yml. */
+	tier2Exclude?: string[];
 	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */
 	sandbox?: { name: string; root: string };
 }

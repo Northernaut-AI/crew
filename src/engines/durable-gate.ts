@@ -4,10 +4,16 @@
  * ask Jev about is blocked, since a crew step has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts).
  * First, for every tool, crew's own state by resolved path (the panel token, settings, job files, where a one-time grant
  * lives, ADR 0014); then, for a shell command, outbound, dangerous, read-only, Tier 2 and outside paths, the exact grants and
- * the allowed list; for a file change, Tier 2. Crew's Tier 2 globs (the job's risk map and the settings, #159) are added to the gate's list, as CREW_TIER2_GLOBS.
+ * the allowed list; for a file change, Tier 2. Crew's Tier 2 globs (the job's risk map and the settings, #159) are added to the gate's list, as CREW_TIER2_GLOBS,
+ * and the settings' excludes (#143) leave built-in entries out, as CREW_TIER2_EXCLUDE, when the rules take them (`takesTier2Exclude`).
  */
 
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { CommandAsk, NotGrantable } from "../types.ts";
+
+/** Crew's changes to the gate's Tier 2 list (northernaut-pi `Tier2Extra`, ADR 0004): a plain list adds globs; `{ add, exclude }` also leaves built-in entries out. */
+export type Tier2Extra = string[] | { add: string[]; exclude: string[] };
 
 /** The parts of northernaut-pi `extensions/lib/gate-rules.ts` the gate uses. DurableEngine refuses to start a step with rules that lack one. */
 export interface GateRules {
@@ -17,13 +23,30 @@ export interface GateRules {
 	isAllowedCommand(command: string, allowed: string[]): boolean;
 	parseAllowedCommands(raw: string | undefined): string[];
 	/** The rules below are northernaut-pi ab2a368 (#22) and later. `fsr`: one RealPaths per tool call, as the gate makes it. */
-	tier2PathsInCommand(cwd: string, command: string, extraGlobs: string[], crew: boolean, fsr: unknown): string[];
-	isTier2Path(cwd: string, raw: string, extraGlobs: string[], fsr: unknown): string | undefined;
+	tier2PathsInCommand(cwd: string, command: string, extraGlobs: Tier2Extra, crew: boolean, fsr: unknown): string[];
+	isTier2Path(cwd: string, raw: string, extraGlobs: Tier2Extra, fsr: unknown): string | undefined;
 	outsidePathsInCommand(cwd: string, command: string, fsr: unknown): string[];
 	crewStateHit(cwd: string, tool: string, input: unknown, crewHome: string | undefined, fsr: unknown): string | undefined;
 	parseTier2Globs(raw: string | undefined): string[];
 	RealPaths: new (budget: number) => unknown;
 	FS_BUDGET: number;
+	/** The gate's list for `cwd`; only `takesTier2Exclude` calls it. */
+	tier2Globs?(cwd: string, extra: Tier2Extra): string[];
+}
+
+/** A folder with no risk-map.yml in it, so `tier2Globs` gives the built-in list. */
+const NO_MAP = join(tmpdir(), "crew-no-such-folder", String(process.pid));
+
+/**
+ * Do these rules take `{ add, exclude }` (northernaut-pi ADR 0004)? Rules from before read the object as no added globs at all, which
+ * would drop crew's globs, so with them crew passes the plain list and no excludes: the excludes do nothing, which fails safe.
+ */
+export function takesTier2Exclude(rules: GateRules): boolean {
+	try {
+		return typeof rules.tier2Globs === "function" && !rules.tier2Globs(NO_MAP, { add: [], exclude: ["package.json"] }).includes("package.json");
+	} catch {
+		return false;
+	}
 }
 
 /** The functions and the class DurableEngine checks for before it trusts a gate-rules file (and FS_BUDGET, a number). */
@@ -43,6 +66,8 @@ export interface GateInput {
 	grantedCommands?: string[];
 	/** Crew's Tier 2 globs (the job's risk map and the settings, #159), as CREW_TIER2_GLOBS: added to the gate's list. */
 	tier2Globs?: string[];
+	/** Built-in entries the settings leave out (#143), as CREW_TIER2_EXCLUDE: only with no risk-map.yml, never the gate's own. */
+	tier2Exclude?: string[];
 	/** The tool call's whole input, checked for crew's state, and `<CREW_HOME>`. */
 	input?: unknown;
 	crewHome?: string;
@@ -67,8 +92,10 @@ function decide(input: GateInput, rules: GateRules): { block: true; reason: stri
 	// Any tool, not only bash: a read of the panel token is enough to approve or merge through the panel.
 	const state = rules.crewStateHit(cwd, tool, input.input ?? {}, input.crewHome, fsr);
 	if (state) return { block: true, reason: `crew ${role} may not read or change crew's own state (the panel token, settings, job and run files): ${tool}: ${state}` };
-	// The gate parses CREW_TIER2_GLOBS and CREW_GRANTED_COMMANDS; the same parse here keeps its rules (trimmed; globs: at most 100, each at most 200 characters).
-	const extraTier2 = rules.parseTier2Globs(JSON.stringify(input.tier2Globs ?? []));
+	// The gate parses CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE and CREW_GRANTED_COMMANDS; the same parse here keeps its rules (trimmed; globs: at most 100, each at most 200 characters).
+	const add = rules.parseTier2Globs(JSON.stringify(input.tier2Globs ?? []));
+	const exclude = rules.parseTier2Globs(JSON.stringify(input.tier2Exclude ?? []));
+	const extraTier2: Tier2Extra = exclude.length && takesTier2Exclude(rules) ? { add, exclude } : add;
 	if (tool === "bash" || tool === "powershell") {
 		const command = input.command ?? "";
 		if (rules.isOutbound(command)) return { block: true, reason: `crew ${role} may not send work outside (the crew pushes after a human approves): ${command}` };
