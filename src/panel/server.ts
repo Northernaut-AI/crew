@@ -8,7 +8,7 @@ import { spendReport } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
 import { mergeTier2, riskMapGlobs, tier2Builtins } from "../ci-checks.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
-import { type CrewSettings, globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
+import { type CrewSettings, globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveAnswer, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
@@ -235,8 +235,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				try {
 					const settings = updateSettings(readSettings(home), body);
 					saveSettings(home, settings);
-					// `excluded`: the scope's built-in entries left out now, so the next Remove or Put back starts from them (#143).
-					return sendJson(res, 200, { settings, excluded: riskMap(settings, typeof body.repo === "string" ? resolve(body.repo) : undefined).excluded });
+					return sendJson(res, 200, { settings, ...saveAnswer(settings, body.repo) }); // after the save: a failure here must not look like a refused save (#167)
 				} catch (e) {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}

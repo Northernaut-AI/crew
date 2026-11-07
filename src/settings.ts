@@ -336,6 +336,16 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 }
 
 /**
+ * What POST /api/settings answers besides the settings: `excluded`, the scope's built-in entries left out now, so the next Remove or
+ * Put back starts from them (#143). Built from the settings alone, never from risk-map.yml: a map that cannot be read must not turn a
+ * saved change into an error (#167).
+ */
+export function saveAnswer(settings: CrewSettings, repo: unknown, platform: NodeJS.Platform = process.platform): { excluded: { global: string[]; folder: string[] } } {
+	const folder = typeof repo === "string" ? (repoEntry(settings, resolve(repo), platform)?.tier2Exclude ?? []) : [];
+	return { excluded: { global: settings.tier2Exclude ?? [], folder } };
+}
+
+/**
  * The config for a step: read fresh each time a command moves a job, like `.crew.json`.
  * `repo` is the job's checkout (its `.crew.json`); `base` is the folder the override is saved under, for a worktree its main checkout.
  */
