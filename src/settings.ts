@@ -23,6 +23,11 @@ export interface CrewSettings {
 	 */
 	triageNewJobs?: boolean;
 	/**
+	 * New jobs file the ideas (`enhancement`) their steps report right after each step that ends cleanly, not when the job stops
+	 * (#118, src/issues.ts `fileEnhancementsNow`). Absent: off. `crew run --file-enhancements` / `--no-file-enhancements` beat it.
+	 */
+	fileEnhancements?: boolean;
+	/**
 	 * New local jobs (no sandbox) run the repo's test command on this machine, outside the permission gate. Absent: off.
 	 * The worker can edit what that command runs (package.json scripts, test files), so this runs agent-written code
 	 * with your login. Never for board or fix jobs.
@@ -62,6 +67,7 @@ export interface SettingsUpdate {
 	autoApprove?: boolean;
 	fileIssues?: boolean;
 	triageNewJobs?: boolean;
+	fileEnhancements?: boolean;
 	tier2?: Tier2Mode;
 	/** Replaces the global models, or the folder's with `repo`. Empty clears them. A role's model, or `{ model, fallback }` (#117). */
 	models?: ModelSettings;
@@ -73,7 +79,7 @@ export interface SettingsUpdate {
 	spendWindow?: SpendWindow;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements"];
 export const TIER2_MODES = ["ask", "proposal", "skip"] as const;
 export type Tier2Mode = (typeof TIER2_MODES)[number];
 const checkTier2 = (v: unknown) => {
@@ -214,6 +220,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	}
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
 	if (update.triageNewJobs !== undefined) next.triageNewJobs = update.triageNewJobs; // it only adds a stop before a job starts
+	if (update.fileEnhancements !== undefined) next.fileEnhancements = update.fileEnhancements; // as fileIssues: the panel can already file
 	if (update.tier2 !== undefined) {
 		checkTier2(update.tier2);
 		if (update.tier2 === "ask") delete next.tier2;
@@ -277,6 +284,8 @@ export interface RunFlags {
 	runTests?: boolean;
 	/** The duplicate check first (see `CrewSettings.triageNewJobs`). */
 	triage?: boolean;
+	/** Ideas filed after each step (see `CrewSettings.fileEnhancements`). */
+	fileEnhancements?: boolean;
 }
 
 /**
@@ -284,7 +293,7 @@ export interface RunFlags {
  * the settings' own skip, the settings' old `autoApprove`. `plain`: this run has no permission gate, and a job with neither a
  * gate nor an approval has nothing left to stop it.
  */
-export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal"; triage?: true } {
+export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal"; triage?: true; fileEnhancements?: true } {
 	if (plain && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
 	const triage = flags.triage ?? settings.triageNewJobs ?? false;
 	if (plain && triage) throw new Error("the duplicate check reads issues and PRs that other people write, so it needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS): start with --no-triage, or with the gate");
@@ -298,5 +307,6 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 		// Saved on the job: a Tier 2 plan then ends as a proposal. `skip` is for board passes; a job someone started asks.
 		...(settings.tier2 === "proposal" ? { tier2: "proposal" as const } : {}),
 		...(triage ? { triage: true } : {}),
+		...(!noIssues && (flags.fileEnhancements ?? settings.fileEnhancements) ? { fileEnhancements: true } : {}),
 	};
 }

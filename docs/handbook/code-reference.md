@@ -607,7 +607,8 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | `pendingFindings` | The findings that are not filed. |
 | `issueBody` | The text of a filed issue. |
 | `fileFindings` | Files what is left, at most 10. Returns a note if some are left. |
-| `fileAll` | Files what the steps reported, once each, and puts what is left in the job's note. Moved from `src/flow.ts`. |
+| `fileAll` | Files what the steps reported, once each, and puts what is left in the job's note. Moved from `src/flow.ts`. `auto` (a stop): a `fileEnhancements` job's ideas keep to `MAX_ENHANCEMENTS_PER_JOB`. |
+| `fileEnhancementsNow`, `MAX_ENHANCEMENTS_PER_JOB` | #118: after a step that ended cleanly, a `fileEnhancements` job files its pending ideas at once, labelled `enhancement`, at most 10 a pass and 20 new issues a job; never a CI job without `ci.fileIssues`, never with `noIssues`. Always saves the job. `fileFindings` also skips an open issue that names every `file:line` of the `where` (a host-side `searchIssues`, shared with #114). |
 | `withFilingNote` | The stop reason, then what is still not filed. |
 | `uniqueFindings` | The first report of each problem, by title or by file and line. |
 | `issuesLine` | One line for the job summary. |

@@ -20,7 +20,8 @@ All four roles get this instruction: planner, reproducer, worker and reviewer. I
   when the push is done, or when you ask:
         |
         v
-  search for the same title, open or closed
+  search for the same title, open or closed,
+  then for an open issue that names the same file:line
         |                     |
         | none                | found: marked "already exists"
         v
@@ -61,10 +62,11 @@ Crew refuses an item that breaks a rule. A block with bad JSON, or with no array
 | After a push, board job | Yes, unless the global setting is off. |
 | After a push, CI job | Only with `--file-issues`. This is model text that can come from an outside report, and it goes to the repo with the operator's token. |
 | CI hand-off job | Only on request. It has no token. In the hosted hand-off flow nobody asks, so its findings are never filed. |
+| After each step that ends cleanly, New job with **File ideas right away** (`fileEnhancements`, #118) | Its ideas (`enhancement`) only, at once, even before the plan is approved. Bugs keep the rows above. At most 10 in one pass and 20 new issues in one job (`MAX_ENHANCEMENTS_PER_JOB`); the stop's filing keeps to the 20 too, and `crew issues <job> --file` files the rest. Not with `--no-issues` or **File issues automatically** off. Never a CI job without `--file-issues`; board and fix jobs keep the rows above. |
 | You run `crew issues <job> --file` | Yes, at any status except a running one. |
 | You tap **File issues (N)** in the panel | Same as above. |
 
-A rejected or failed job can therefore still file what it found.
+A rejected or failed job can therefore still file what it found. A rejected job also keeps every idea that was already filed: the job saves each issue's URL, so no later pass files it again.
 
 Crew files from the main checkout, because a job's worktree may be gone by then. The issue goes to the GitHub repository of `origin`. Crew stops if `origin` is not on GitHub.
 
@@ -93,7 +95,8 @@ Found by crew job `<job>`. It is outside that job's task, so the job did not fix
 - A zero-width space follows each `@` in model text, also in code such as `@types/node`, so that nobody gets a ping. Text copied from a PR or an issue can therefore break.
 - At most 10 issues go in one pass, because this text is model output and can come from an outside report. Ask again to file the rest.
 - Removal of secrets and emails works by pattern only. Crew also shortens home folder paths. A secret with an unusual shape can pass. Read the text first.
-- Only an exact title counts as a duplicate, in any letter case. A reworded duplicate gets filed.
+- A duplicate is an issue with the exact title, open or closed, in any letter case, or an open issue whose text names every `file:line` of the `where` (#118). A reworded duplicate at another place gets filed.
+- A failed `gh issue create` stays on the finding: the job page shows it, and `crew status` shows the first error in the issues line. The next pass tries it again.
 - A filing failure never fails a pushed job. The note says what failed, and asking again retries what is left.
 
 ## New job and its issue
@@ -137,13 +140,15 @@ crew issues <job>            # list what the steps reported
 crew issues <job> --file     # file what is left
 crew run ... --no-issues     # local job: do not file on push
 crew run ... --file-issues   # local job: file on push, also with the global setting off
+crew run ... --file-enhancements      # local job: file ideas after each step (#118)
+crew run ... --no-file-enhancements   # local job: ideas wait for the stop, also with the global setting on
 crew run --ci ... --file-issues   # CI job: file on push
 ```
 
 The job summary shows one line, for example:
 
 ```
-issues: filed #31, #32; already exist #12; 1 not filed (crew issues <job> --file)
+issues: filed #31, #32; already exist #12; 1 not filed, first error: gh exit 1: ... (crew issues <job> --file)
 ```
 
 In the panel, the job page shows a **Discovered issues** section, and New job has a **File issues automatically** box. See [Control panel](panel.md#discovered-issues).

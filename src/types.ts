@@ -168,6 +168,8 @@ export interface Job {
 	findingProblems?: string[];
 	/** `--no-issues` (local jobs): pushing files nothing; `crew issues <job> --file` still does. */
 	noIssues?: boolean;
+	/** New job with `fileEnhancements` (#118): ideas are filed after each step that ends cleanly, not when the job stops. Read once at the start. */
+	fileEnhancements?: boolean;
 	/** The flags or the global settings, read once at the start, never from the repo: the plan passes with no person. */
 	skipPlanApproval?: boolean;
 	/** Same source: an approving review goes on to push and open a PR with no person. */

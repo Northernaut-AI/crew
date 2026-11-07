@@ -11,7 +11,7 @@ import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushS
 import { allowedFor, checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { runWithFallback } from "./flow-fallback.ts";
 import { afterReproducer } from "./flow-repro.ts";
-import { fileAll, pendingFindings, withoutFindings } from "./issues.ts";
+import { fileAll, fileEnhancementsNow, pendingFindings, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
@@ -56,7 +56,7 @@ const MAX_TEST_FIXES = 2;
  * goes back to the worker (MAX_TEST_FIXES), before any paid review. maxReviewRounds counts finished reviews, not rounds.
  *
  * Steps report bugs and ideas outside their task in a `crew-issues` block; crew files them when the job stops
- * (a local job unless `noIssues`, once its plan passed; a CI job only after its push, with `ci.fileIssues`), or on request at any status but a running one (`fileIssues`).
+ * (a local job unless `noIssues`, once its plan passed; a CI job only after its push, with `ci.fileIssues`), or on request at any status but a running one (`fileIssues`). With `fileEnhancements` a New job's ideas go out after each step (#118).
  */
 export class Crew {
 	readonly store: Store; // public: `crew run --ci` checks crew's spending cap with it before it assigns the issue (#112)
@@ -216,7 +216,7 @@ export class Crew {
 			await releaseSandbox(job, this.docker);
 			this.store.save(job);
 		}
-		if (filesOnStop(job) && pendingFindings(job).length) await fileAll(this.actions, job, () => this.store.save(job));
+		if (filesOnStop(job) && pendingFindings(job).length) await fileAll(this.actions, job, () => this.store.save(job), true);
 		return job;
 	}
 
@@ -375,7 +375,7 @@ export class Crew {
 		step.status = "running";
 		this.store.save(job);
 		await runWithFallback(this.engine, this.store, job, step, cfg, prompt, resume); // once more on the role's fallback when its model cannot serve (#117)
-		this.store.save(job);
+		await fileEnhancementsNow(this.actions, job, () => this.store.save(job)); // the step ended cleanly: its ideas go out now, with `fileEnhancements` (#118)
 		return step;
 	}
 

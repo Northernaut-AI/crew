@@ -51,7 +51,7 @@ j202611021906ab12  awaiting_plan_approval  round 1  $0.42/5  /path/to/repo
 crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--run-tests | --no-run-tests]
                [--auto-approve | --no-auto-approve]
                [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval]
-               [--triage | --no-triage] [--model <role>=<model>]
+               [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]
 ```
 
 Starts a job. The command returns when the plan is ready.
@@ -73,6 +73,8 @@ Starts a job. The command returns when the plan is ready.
 | `--no-run-tests` | | Beats a global on, for this job. |
 | `--triage` | settings (`triageNewJobs`), else off | Check for a duplicate first (#114): before any branch exists, a triager reads the repo's issues and PRs. A match stops the job (`cancelled`) and names it. With none, crew opens an issue for the task, assigns it to you and runs the job for it. Not sure, or a failed gh call: the job waits at `needs_human`; `crew approve` opens the issue and starts. See [New job and its issue](issues.md#new-job-and-its-issue). Refused with no permission gate. |
 | `--no-triage` | | Beats a global on, for this job. |
+| `--file-enhancements` | settings (`fileEnhancements`), else off | File the ideas the steps report right after each step, labelled `enhancement` (#118), at most 20 in the job. Bugs wait for the stop. Not with `--no-issues`. See [When crew files](issues.md#when-crew-files). |
+| `--no-file-enhancements` | | Beats a global on, for this job. |
 | `--model <role>=<model>` | settings, then `.crew.json` | The model and reasoning of one role for this job, such as `worker=anthropic/claude-sonnet-5-5:high`. Roles: `planner`, `reproducer`, `worker`, `reviewer`. Can repeat. |
 
 All words that are not flags become the task. `--confirm-pr` and `--run-hooks` need `--ci`: without it, they are an error. Any other unknown flag is an error too, so a typo such as `--no-auto-aprove` cannot leave a skip on.

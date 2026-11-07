@@ -54,7 +54,7 @@ export class TinyActions implements Actions {
 	async createPr() {
 		return "https://github.com/x/y/pull/1";
 	}
-	async findIssue() {
+	async findIssue(_repo?: string, _title?: string): Promise<string | undefined> {
 		return undefined;
 	}
 	async createIssue() {
