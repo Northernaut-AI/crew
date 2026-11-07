@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, validateConfig, withJobModels } from "../src/config.ts";
 import { checkSettings, folderKey, globProblem, readSettings, repoEntry, repoKey, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
@@ -22,7 +22,8 @@ describe("the settings file", () => {
 
 	test("a save reads back, in a file only you can read", () => {
 		const home = dir();
-		const s = { autoApprove: true, fileIssues: false, models: { worker: "anthropic/claude-sonnet-5-5:high" }, repos: { "/r": { models: { planner: "zai/glm-5.3" } } } };
+		// The key as checkSettings saves it, resolved (#82): `C:\r` on Windows.
+		const s = { autoApprove: true, fileIssues: false, models: { worker: "anthropic/claude-sonnet-5-5:high" }, repos: { [resolve("/r")]: { models: { planner: "zai/glm-5.3" } } } };
 		saveSettings(home, s);
 		assert.deepEqual(readSettings(home), s);
 		if (process.platform !== "win32") assert.equal(statSync(settingsFile(home)).mode & 0o777, 0o600);
@@ -262,7 +263,7 @@ describe("tier2Paths and a run with no gate", () => {
 
 describe("tier2Paths", () => {
 	test("accepted at the top and per folder, and read back", () => {
-		const s = { tier2Paths: ["src/pay/**", "*.sql"], repos: { "/r": { tier2Paths: ["infra/**"], models: { planner: "zai/glm-5.3" } } } };
+		const s = { tier2Paths: ["src/pay/**", "*.sql"], repos: { [resolve("/r")]: { tier2Paths: ["infra/**"], models: { planner: "zai/glm-5.3" } } } };
 		assert.deepEqual(checkSettings(s), s);
 		const home = dir();
 		saveSettings(home, s);
