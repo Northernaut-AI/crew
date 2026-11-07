@@ -151,6 +151,18 @@ describe("panel server", () => {
 		assert.deepEqual(readSettings(home).tier2Exclude, [".github/**"], "a refused save changes nothing");
 	});
 
+	test("settings: Put back for all folders succeeds when a folder holds half a pair, and the answer names the dropped half (#167)", async () => {
+		const { home, base, auth } = await boot();
+		const folder = join(home, "half");
+		mkdirSync(folder);
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ tier2Exclude: ["package.json", "**/package.json"], repos: { [folder]: { tier2Exclude: ["package.json"] } } }));
+		const res = await post(base, { tier2Exclude: [] }, auth);
+		assert.equal(res.status, 200);
+		const body = (await res.json()) as { excluded: object; dropped: object };
+		assert.deepEqual([body.excluded, body.dropped], [{ global: [], folder: [] }, [{ folder, entries: ["package.json"] }]]);
+		assert.deepEqual(readSettings(home), {}, "saved, with the folder's orphan half gone");
+	});
+
 	test("settings: a risk-map.yml that cannot be read does not turn a saved change into an error (#167)", async () => {
 		const { home, base, auth } = await boot();
 		const repo = join(home, "mapdir");

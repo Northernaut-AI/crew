@@ -2,7 +2,7 @@
 // The decisions are pure functions in riskmap.js, where the tests reach them; this file only reads and changes the page.
 import { $, api, closeSheet, notify, sheet, state } from "/core.js";
 import { openPicker } from "/picker.js";
-import { addProblem, excludeSheet, nextExclude, pathRow, pathsToSave, scopeChoice } from "/riskmap.js";
+import { addProblem, dropNote, excludeSheet, nextExclude, pathRow, pathsToSave, scopeChoice } from "/riskmap.js";
 
 /** Rows added on this page get ids after the ones the screen drew. */
 let added = 1000;
@@ -94,8 +94,9 @@ async function saveExclude(globs, add) {
 	const excluded = state.riskExcluded ?? { global: [], folder: [] };
 	const own = state.riskScope ? excluded.folder : excluded.global;
 	try {
-		state.riskExcluded = (await api("/api/settings", { tier2Exclude: nextExclude(own, globs, add), ...(state.riskScope ? { repo: state.riskScope } : {}) })).excluded;
-		notify(add ? `Removed ${globs.join(" and ")} from the built-in list.` : `Put back ${globs.join(" and ")}.`);
+		const answer = await api("/api/settings", { tier2Exclude: nextExclude(own, globs, add), ...(state.riskScope ? { repo: state.riskScope } : {}) });
+		state.riskExcluded = answer.excluded;
+		notify((add ? `Removed ${globs.join(" and ")} from the built-in list.` : `Put back ${globs.join(" and ")}.`) + dropNote(answer.dropped));
 	} catch (e) {
 		notify(e.message, true);
 	} finally {

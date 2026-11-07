@@ -38,6 +38,12 @@ export function pairProblem(exclude: readonly string[]): string | undefined {
 	return half && `list both ${half.join(" and ")}, or neither: one alone frees only some of those files, which is easy to miss`;
 }
 
+/** The entries of a folder's `list` that are half a pair once the global list and `list` apply together: what a put back of the global entries leaves behind (#167). */
+export function orphanHalves(global: readonly string[], list: readonly string[]): string[] {
+	const all = [...global, ...list];
+	return TIER2_PAIRS.filter((p) => p.some((g) => all.includes(g)) && !p.every((g) => all.includes(g))).flat().filter((g) => list.includes(g));
+}
+
 /** A `tier2Exclude` list, checked. `exact`: the file's own list must be trimmed and listed once (a save trims and drops repeats instead). */
 export function cleanExclude(v: unknown, where: string, exact: boolean): string[] {
 	if (!Array.isArray(v)) throw new Error(`${where} must be a list of built-in Tier 2 entries`);

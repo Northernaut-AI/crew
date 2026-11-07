@@ -79,7 +79,7 @@ data: {"kind":"jobs"}
 POST /api/settings
 ```
 
-The answer is `200` with `{ "settings": <the new settings>, "excluded": { "global", "folder" } }`: `excluded` is the built-in entries left out for the scope of `repo` (or all folders), as `riskMap.excluded` (#143), built from the saved settings alone: a `risk-map.yml` that cannot be read never turns a saved change into a `400` (#167). A refused save is `400` with `{ "error" }`, and it changes nothing. See [settings.json](configuration.md#settingsjson).
+The answer is `200` with `{ "settings": <the new settings>, "excluded": { "global", "folder" } }`: `excluded` is the built-in entries left out for the scope of `repo` (or all folders), as `riskMap.excluded` (#143), built from the saved settings alone: a `risk-map.yml` that cannot be read never turns a saved change into a `400` (#167). `dropped` lists the orphan halves a put back for all folders took out of folder lists, as `[{ "folder", "entries" }]` (empty otherwise; #167). A refused save is `400` with `{ "error" }`, and it changes nothing. See [settings.json](configuration.md#settingsjson).
 
 | Field | Rule |
 | --- | --- |

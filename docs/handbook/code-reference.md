@@ -986,7 +986,7 @@ Pure helpers and markup for the **Files that need a person** section of Settings
 | `riskMapSection`, `effectiveList` | The section, and the list of paths that apply, with a source on each and a reason on a built-in one. |
 | `ownGlobs`, `pathRow` | The paths set at a scope, and one row for a path: its input, its problem line and its Remove button. |
 | `BUILTIN_PAIRS`, `builtinRows`, `builtinRow` | The built-in list as rows (#143): an Always entry alone, with no button and the reason it stays; `.env*` with `**/.env*` and `package.json` with `**/package.json` as one row; any other entry alone, with **Remove**, or **Removed** and **Put back**, or **Removed for all folders** in a folder's scope. |
-| `excludeSheet`, `nextExclude` | The confirm sheet before a removal is saved, with the focus on Cancel, and the scope's `tier2Exclude` after Remove or Put back. |
+| `excludeSheet`, `nextExclude`, `dropNote` | The confirm sheet before a removal is saved, with the focus on Cancel, the scope's `tier2Exclude` after Remove or Put back, and the sentence for the orphan halves a save dropped (#167). |
 | `SOURCE_LABELS` | The words for each source. |
 | `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. Read with `Object.hasOwn`. |
 | `pathsToSave`, `addProblem`, `scopeChoice` | The editor's decisions, pure: what Save paths sends or why it waits, why Add path refuses a path, and the scope after a tap on All folders or This folder. |

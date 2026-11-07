@@ -9,7 +9,7 @@ import { stepEnv } from "../src/engine.ts";
 import { gateDecision, type GateRules, takesTier2Exclude } from "../src/engines/durable-gate.ts";
 import { addWorktreeMap, newJob } from "../src/flow-new-job.ts";
 import { stepRequest } from "../src/flow-steps.ts";
-import { checkSettings, readSettings, settingsTier2, updateSettings } from "../src/settings.ts";
+import { checkSettings, readSettings, saveAnswer, settingsTier2, updateSettings } from "../src/settings.ts";
 import { ALWAYS_TIER2, builtinTier2, DEFAULT_TIER2, excludeProblem, TIER2_PAIRS } from "../src/tier2-lists.ts";
 import { BUILTIN_PAIRS } from "../src/panel/ui/riskmap.js";
 import * as gateRules from "./fixtures/gate-rules.ts";
@@ -71,6 +71,30 @@ describe("tier2Exclude in settings.json (#143)", () => {
 		assert.deepEqual(updateSettings(t, { repo, tier2Exclude: [] }).repos, { [repo]: { tier2Paths: ["x/**"] } });
 		assert.throws(() => updateSettings(t, { repo, tier2Exclude: [".pi/**"] }), /can never be removed/);
 		assert.doesNotThrow(() => updateSettings({}, { repo, tier2Exclude: PKG }), "a folder save of excludes alone");
+	});
+
+	test("a save that only puts protection back is not refused for another folder's half pair; its orphan half is dropped (#167)", () => {
+		const a = folder();
+		const b = folder();
+		const current = checkSettings({ tier2Exclude: PKG, repos: { [a]: { tier2Exclude: ["package.json"] }, [b]: { tier2Paths: ["x/**"], tier2Exclude: ["package.json"] } } });
+		const after = updateSettings(current, { tier2Exclude: [] });
+		assert.equal(after.tier2Exclude, undefined);
+		assert.deepEqual(after.repos, { [b]: { tier2Paths: ["x/**"] } }, "the orphan half is gone, an entry left empty goes, other settings stay");
+		assert.deepEqual(saveAnswer(current, after, undefined).dropped, [{ folder: a, entries: ["package.json"] }, { folder: b, entries: ["package.json"] }], "the answer names what was dropped");
+		assert.deepEqual(saveAnswer(current, after, undefined).excluded, { global: [], folder: [] });
+		const some = updateSettings(checkSettings({ tier2Exclude: [...PKG, ".github/**"], repos: { [a]: { tier2Exclude: ["package.json"] } } }), { tier2Exclude: [".github/**"] });
+		assert.deepEqual([some.tier2Exclude, some.repos], [[".github/**"], undefined], "a put back of one pair, with another entry kept");
+		const unchanged = checkSettings({ tier2Exclude: PKG, repos: { [a]: { tier2Exclude: ["package.json"] } } });
+		assert.deepEqual(updateSettings(unchanged, { tier2Exclude: PKG }).repos, unchanged.repos, "nothing put back: nothing dropped");
+		assert.deepEqual(saveAnswer(unchanged, updateSettings(unchanged, { tier2Exclude: PKG }), undefined).dropped, []);
+	});
+
+	test("a save that removes protection keeps the full half-pair check, also when it puts something back too (#167)", () => {
+		const a = folder();
+		const current = checkSettings({ tier2Exclude: PKG, repos: { [a]: { tier2Exclude: ["package.json"] } } });
+		assert.throws(() => updateSettings(current, { tier2Exclude: [".github/**"] }), /list both package\.json and \*\*\/package\.json/, "global: the pair out, .github in: adds an entry, so the folder's half is still refused");
+		assert.throws(() => updateSettings({}, { tier2Exclude: ["package.json"] }), /list both/);
+		assert.throws(() => updateSettings(checkSettings({ tier2Exclude: PKG }), { tier2Exclude: ["package.json"] }), /list both/, "a put back that leaves the global list itself half a pair is still refused");
 	});
 
 	test("never from .crew.json: a worker can write that file", () => {

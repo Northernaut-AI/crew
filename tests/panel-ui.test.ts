@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
-import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
+import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
@@ -890,9 +890,16 @@ describe("panel Risk map section", () => {
 		// One save at a time, from the list the last save answered (#143 review).
 		assert.match(edit, /if \(saving\) return;\r?\n\tsaving = true;/);
 		assert.match(edit, /buttons\.forEach\(\(b\) => b\.setAttribute\("aria-disabled", "true"\)\)/);
-		assert.match(edit, /state\.riskExcluded = \(await api\("\/api\/settings", [^\n]*\)\)\.excluded;/);
+		assert.match(edit, /const answer = await api\("\/api\/settings", [^\n]*\);\r?\n\t\tstate\.riskExcluded = answer\.excluded;/);
+		assert.match(edit, /notify\([^\n]*\+ dropNote\(answer\.dropped\)\);/, "a put back says what else it took out (#167)");
 		assert.match(edit, /finally \{\r?\n\t\tsaving = false;\r?\n\t\tbuttons\.forEach\(\(b\) => b\.removeAttribute\("aria-disabled"\)\);/);
 		assert.match(edit, /else if \(t\?\.getAttribute\("aria-disabled"\) === "true"\) return;/);
+	});
+
+	test("a put back that dropped a folder's orphan half says so (#167)", () => {
+		assert.equal(dropNote(undefined), "");
+		assert.equal(dropNote([]), "");
+		assert.equal(dropNote([{ folder: "/w/<a>", entries: ["package.json"] }, { folder: "/w/b", entries: [".env*"] }]), " Also took package.json out of /w/<a>: it held only half a pair. Also took .env* out of /w/b: it held only half a pair.", "plain text: the toast sets textContent");
 	});
 
 	test("no warning about replacing the built-in list: the paths only add (#153)", () => {

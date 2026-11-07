@@ -233,9 +233,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			}
 			if (path === "/api/settings") {
 				try {
-					const settings = updateSettings(readSettings(home), body);
+					const before = readSettings(home);
+					const settings = updateSettings(before, body);
 					saveSettings(home, settings);
-					return sendJson(res, 200, { settings, ...saveAnswer(settings, body.repo) }); // after the save: a failure here must not look like a refused save (#167)
+					return sendJson(res, 200, { settings, ...saveAnswer(before, settings, body.repo) }); // after the save: a failure here must not look like a refused save (#167)
 				} catch (e) {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}
