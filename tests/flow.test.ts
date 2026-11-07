@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, describe, test } from "node:test";
-import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels, vendor } from "../src/config.ts";
+import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels } from "../src/config.ts";
 import { parsePiJson, PiEngine, withCost } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { noCommitsNote } from "../src/flow-stops.ts";
@@ -637,11 +637,14 @@ describe("models for one job", () => {
 		assert.equal(engine.calls.find((c) => c.role === "reviewer")?.model, DEFAULTS.models.reviewer);
 	});
 
-	test("a choice no job could run with is refused before anything is saved", async () => {
-		const { crew, engine, actions } = make({});
-		await assert.rejects(crew.start("t", "/repo", { models: { reviewer: DEFAULTS.models.worker } }), /job models: reviewer must use a different model vendor/);
+	test("a choice no job could run with is refused before anything is saved; same model for reviewer and worker works (#170)", async () => {
+		const { crew, engine, actions } = make({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		await assert.rejects(crew.start("t", "/repo", { models: { reviewer: "-x" } }), /job models: invalid model name for reviewer/);
 		assert.equal(engine.calls.length, 0);
 		assert.equal(actions.branch, "");
+		const job = await crew.start("t", "/repo", { models: { reviewer: DEFAULTS.models.worker } });
+		await crew.approve(job.id);
+		assert.equal(engine.calls.find((c) => c.role === "reviewer")?.model, DEFAULTS.models.worker);
 	});
 
 	test("the config is asked with the job's checkout and the folder it came from", async () => {
@@ -1126,13 +1129,12 @@ describe("engine and config guards (review round 1)", () => {
 		);
 		assert.throws(() => new PiEngine('pi.cmd" & calc'), /Unsafe/);
 	});
-	test("config: role tools can only narrow; reviewer different vendor; sane limits", () => {
+	test("config: role tools can only narrow; any valid model vendor; sane limits", () => {
 		const dir = mkdtempSync(join(tmpdir(), "crew-cfg-"));
 		const bad = [
 			{ tools: { planner: ["read", "codemode"] } },
 			{ tools: { reviewer: ["read", "edit"] } },
 			{ tools: { worker: ["powershell"] } },
-			{ models: { reviewer: "github-copilot/claude-opus-5.5" } },
 			{ models: { worker: "x & calc" } },
 			{ costCapUsd: 1000 },
 			{ worktreeCopy: ["../secrets.env"] },
@@ -1144,19 +1146,20 @@ describe("engine and config guards (review round 1)", () => {
 			writeFileSync(join(dir, ".crew.json"), JSON.stringify(cfg));
 			assert.throws(() => loadConfig(dir), JSON.stringify(cfg));
 		}
-		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ costCapUsd: 2, tools: { worker: ["read", "edit"] } }));
+		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ costCapUsd: 2, tools: { worker: ["read", "edit"] }, models: { reviewer: "anthropic/claude-sonnet-5-5" } }));
 		const ok = loadConfig(dir);
 		assert.equal(ok.costCapUsd, 2);
+		assert.equal(ok.models.reviewer, "anthropic/claude-sonnet-5-5");
 		assert.deepEqual(ok.tools.worker, ["read", "edit"]);
 		rmSync(dir, { recursive: true, force: true });
 		assert.equal(loadConfig(home), DEFAULTS);
 	});
-	test("CI operator models (CREW_MODELS): all CI roles, safe names, reviewer model differs from worker's; replace the repo's", () => {
-		const ops = { planner: "anthropic/claude-opus-5-5", reproducer: "anthropic/claude-sonnet-5-5", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-opus-5-5" };
+	test("CI operator models (CREW_MODELS): all CI roles, safe names; replace the repo's", () => {
+		const ops = { planner: "anthropic/claude-opus-5-5", reproducer: "anthropic/claude-sonnet-5-5", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-sonnet-5-5" };
 		assert.equal(operatorModels(undefined), undefined, "not set: today's behaviour");
 		const models = operatorModels(JSON.stringify(ops))!;
-		assert.deepEqual(models, { ...ops, coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager }, "same vendor is fine for the operator; the coach and the triager do not run in CI");
-		for (const bad of ["", "nope", "[]", "null", JSON.stringify({ ...ops, reviewer: ops.worker }), JSON.stringify({ ...ops, worker: undefined }), JSON.stringify({ ...ops, planner: "x & calc" }), JSON.stringify({ ...ops, coach: "a/b" }), JSON.stringify({ ...ops, extra: "a/b" })]) {
+		assert.deepEqual(models, { ...ops, coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager }, "same model is fine for the operator (#170); the coach and the triager do not run in CI");
+		for (const bad of ["", "nope", "[]", "null", JSON.stringify({ ...ops, planner: "-x" }), JSON.stringify({ ...ops, worker: undefined }), JSON.stringify({ ...ops, planner: "x & calc" }), JSON.stringify({ ...ops, coach: "a/b" }), JSON.stringify({ ...ops, extra: "a/b" })]) {
 			assert.throws(() => operatorModels(bad), /CREW_MODELS/, bad);
 		}
 		const dir = mkdtempSync(join(tmpdir(), "crew-cfg-"));
@@ -1170,8 +1173,6 @@ describe("engine and config guards (review round 1)", () => {
 		assert.equal(loadConfig(dir, models).maxReviewRounds, 1, "lowering is fine");
 		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ tools: { worker: ["powershell"] } }));
 		assert.throws(() => loadConfig(dir, models), /worker may not have/);
-		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ models: { reviewer: "anthropic/claude-opus-5-5" } }));
-		assert.throws(() => loadConfig(dir), /different model vendor/, "without CREW_MODELS the vendor rule still applies");
 		rmSync(dir, { recursive: true, force: true });
 	});
 	test("worktree job: runs in its own worktree, keeps the issue, PR closes it", async () => {
@@ -1234,12 +1235,11 @@ describe("engine and config guards (review round 1)", () => {
 		actions.branch = "somewhere-else";
 		assert.equal((await crew.resume(first.id)).status, "awaiting_plan_approval");
 	});
-	test("parseVerdict and vendor", () => {
+	test("parseVerdict", () => {
 		assert.equal(parseVerdict("x\nVerdict: APPROVE\n"), "APPROVE");
 		assert.equal(parseVerdict("**Verdict:** REQUEST CHANGES"), "REQUEST CHANGES");
 		assert.equal(parseVerdict("Verdict: NEEDS HUMAN (Tier 2)"), "NEEDS HUMAN");
 		assert.equal(parseVerdict("I approve"), undefined);
-		assert.notEqual(vendor(DEFAULTS.models.worker), vendor(DEFAULTS.models.reviewer));
 	});
 });
 

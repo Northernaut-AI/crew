@@ -99,32 +99,34 @@ describe("which model a step gets", () => {
 		assert.deepEqual(settingsConfigFor(home, ops)(repo).models, ops);
 	});
 
-	test("the vendor rule holds for settings, and says where to look", () => {
+	test("any model vendor, and the same model for worker and reviewer, is allowed across every layer (#170)", () => {
 		const repo = dir();
-		assert.throws(() => loadConfig(repo, undefined, { global: { worker: "openai/gpt-6-sol" } }), /crew settings: reviewer must use a different model vendor/);
-		assert.throws(() => loadConfig(repo, undefined, { folder: { reviewer: "anthropic/claude-opus-5-5" } }), /crew settings: reviewer must use a different model vendor/);
+		assert.equal(loadConfig(repo, undefined, { global: { worker: "openai/gpt-6-sol" } }).models.worker, "openai/gpt-6-sol");
+		assert.equal(loadConfig(repo, undefined, { folder: { reviewer: "anthropic/claude-sonnet-5-5" } }).models.reviewer, "anthropic/claude-sonnet-5-5");
+		const sameRepo = writeRepo({ worker: "anthropic/claude-opus-5-5", reviewer: "anthropic/claude-opus-5-5" });
+		assert.equal(loadConfig(sameRepo).models.reviewer, "anthropic/claude-opus-5-5");
 	});
 
 	test("loadConfig with no layers keeps the shared defaults and the .crew.json wording", () => {
 		assert.equal(loadConfig(dir()), DEFAULTS);
-		const repo = writeRepo({ reviewer: "anthropic/claude-opus-5-5" });
-		assert.throws(() => loadConfig(repo), /^Error: \.crew\.json: reviewer must/);
+		const repo = writeRepo({ reviewer: "a b" });
+		assert.throws(() => loadConfig(repo), /^Error: \.crew\.json: invalid model name for reviewer/);
 	});
 
-	test("job models win, and the vendor rule still holds", () => {
+	test("job models win, including same vendor and same model (#170)", () => {
 		assert.equal(withJobModels(DEFAULTS, undefined), DEFAULTS);
-		const cfg = withJobModels(DEFAULTS, { planner: "zai/glm-5.3:max" });
+		const cfg = withJobModels(DEFAULTS, { planner: "zai/glm-5.3:max", reviewer: DEFAULTS.models.worker });
 		assert.equal(cfg.models.planner, "zai/glm-5.3:max");
+		assert.equal(cfg.models.reviewer, DEFAULTS.models.worker);
 		assert.equal(DEFAULTS.models.planner, "anthropic/claude-opus-5-5", "the shared defaults stay as they were");
-		assert.throws(() => withJobModels(DEFAULTS, { reviewer: "anthropic/claude-opus-5-5" }), /job models: reviewer must use a different model vendor/);
 	});
 
-	test("--model with CREW_MODELS of one vendor: a planner change works, and the vendor rule runs only for a worker or reviewer change (#82)", () => {
-		const ops = operatorModels(JSON.stringify({ planner: "anthropic/p", reproducer: "anthropic/r", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-opus-5-5" }))!;
+	test("--model with CREW_MODELS: any valid model works, including same vendor and same model (#82, #170)", () => {
+		const ops = operatorModels(JSON.stringify({ planner: "anthropic/p", reproducer: "anthropic/r", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-sonnet-5-5" }))!;
 		const cfg = loadConfig(dir(), ops);
 		assert.equal(withJobModels(cfg, { planner: "zai/glm-5.3" }).models.planner, "zai/glm-5.3");
 		assert.equal(withJobModels(cfg, { triager: "zai/glm-5.3" }).models.worker, "anthropic/claude-sonnet-5-5");
-		assert.throws(() => withJobModels(cfg, { worker: "anthropic/claude-haiku-5" }), /job models: reviewer must use a different model vendor/);
+		assert.equal(withJobModels(cfg, { worker: "anthropic/claude-haiku-5" }).models.worker, "anthropic/claude-haiku-5");
 		assert.equal(withJobModels(cfg, { worker: "openai/gpt-6-sol" }).models.worker, "openai/gpt-6-sol");
 		assert.throws(() => withJobModels(DEFAULTS, { planner: "-x" }), /job models: invalid model name for planner/, "the other checks still run");
 	});
@@ -165,23 +167,20 @@ describe("saving from the panel", () => {
 
 	test("refused: what no job could run with, and what the panel has no business sending", () => {
 		const repo = dir();
-		assert.throws(() => updateSettings({}, { models: { reviewer: "anthropic/claude-opus-5-5" } }), /crew settings: reviewer must/);
-		assert.throws(() => updateSettings({}, { repo, models: { reviewer: "anthropic/claude-opus-5-5" } }), /crew settings: reviewer must/);
+		assert.throws(() => updateSettings({}, { models: { reviewer: "--bad" } }), /models: invalid model name for reviewer/);
+		assert.throws(() => updateSettings({}, { repo, models: { reviewer: "a b" } }), /models: invalid model name for reviewer/);
 		assert.throws(() => updateSettings({}, { repo }), /repo needs models/);
 		assert.throws(() => updateSettings({}, { repos: {} } as never), /unknown field: repos/);
 		assert.throws(() => updateSettings({}, { autoApprove: "yes" } as never), /autoApprove/);
 		assert.throws(() => updateSettings({}, { repo: "relative", models: {} }), /repo/);
 	});
 
-	test("a global models save that breaks a folder's override, or a folder's .crew.json, is refused and names the folder (#82)", () => {
+	test("same-vendor and same-model worker and reviewer save cleanly globally and per folder (#170)", () => {
 		const repo = dir();
-		const s = updateSettings({}, { repo, models: { reviewer: "zai/glm-5.2" } });
-		assert.throws(() => updateSettings(s, { models: { worker: "zai/glm-5.3" } }), new RegExp(`with these models for all folders, ${repo.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")} cannot run a job: .*reviewer must use a different model vendor`));
-		const crewJson = dir();
-		writeFileSync(join(crewJson, ".crew.json"), JSON.stringify({ models: { reviewer: "zai/glm-5.2" } }));
-		const t = updateSettings({}, { repo: crewJson, tier2Paths: ["x/**"] });
-		assert.throws(() => updateSettings(t, { models: { worker: "zai/glm-5.3" } }), /cannot run a job/, "a folder with only paths still has its .crew.json");
-		assert.equal(updateSettings(s, { models: { worker: "google/gemini-3" } }).models?.worker, "google/gemini-3");
+		const s = updateSettings({}, { repo, models: { reviewer: "zai/glm-5.3" } });
+		const both = updateSettings(s, { models: { worker: "zai/glm-5.3", reviewer: "zai/glm-5.3" } });
+		assert.deepEqual(both.models, { worker: "zai/glm-5.3", reviewer: "zai/glm-5.3" });
+		assert.deepEqual(both.repos, { [repo]: { models: { reviewer: "zai/glm-5.3" } } });
 	});
 
 	test("folder keys: one helper matches them, with a trailing slash, and on Windows with / and any letter case (#82)", () => {

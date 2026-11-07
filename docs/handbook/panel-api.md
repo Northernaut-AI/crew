@@ -91,7 +91,7 @@ The answer is `200` with `{ "settings": <the new settings>, "excluded": { "globa
 | `spendWindow` | `day`, `month` or `total`. Only with a cap. |
 | `repo` | Absolute path, no `..`. The folder that `models`, `tier2Paths` or `tier2Exclude` is for. It needs one of them. Without it, they are for all folders. A save for one of them keeps the other one of the folder. |
 
-Crew refuses a field that it does not know, a role that it does not know, a model name that is not safe, and models that break the vendor rule.
+Crew refuses a field that it does not know, a role that it does not know, a model name that is not safe, and a fallback equal to its own model.
 
 ## Start an action
 

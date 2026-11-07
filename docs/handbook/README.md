@@ -75,6 +75,5 @@ A person merges the PR on GitHub. Crew never merges.
 
 - Crew pushes only after a human approves, except in [CI mode](ci-mode.md), which opens a draft PR only. `--confirm-pr` adds the approval back to CI mode.
 - Crew pushes only the exact commit that the reviewer looked at.
-- The reviewer uses a different model vendor from the worker.
 - A job stops when its cost goes over its [cost cap](budget.md). A push is never stopped by the cap.
 - Crew steps are **not sandboxed**. Run crew only on code that you trust. See [Security](security.md).

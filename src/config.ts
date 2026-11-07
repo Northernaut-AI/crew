@@ -67,11 +67,10 @@ export const DEFAULTS: CrewConfig = {
 		planner: "anthropic/claude-opus-5-5",
 		reproducer: "anthropic/claude-sonnet-5-5",
 		worker: "anthropic/claude-sonnet-5-5",
-		// Always a different vendor from the worker.
 		reviewer: "openai/gpt-6-sol",
 		// Learns from finished jobs (crew improve). Read-only.
 		coach: "anthropic/claude-opus-5-5",
-		// New job's duplicate check (#114). No vendor rule: it writes no code and reviews none; crew checks its answer.
+		// New job's duplicate check (#114). Writes no code and reviews none; crew checks its answer.
 		triager: "anthropic/claude-sonnet-5-5",
 	},
 	tools: {
@@ -105,8 +104,7 @@ export const SAFE_ARG = /^[A-Za-z0-9._\-/:]+$/;
  */
 export const SAFE_PATH = /^[A-Za-z0-9._\-/:\\ ~]+$/;
 
-/** `operatorModels`: models crew's operator set (CREW_MODELS), checked there; the vendor rule is for `.crew.json` and defaults. */
-export function validateConfig(cfg: CrewConfig, operatorModels = false, source = ".crew.json"): CrewConfig {
+export function validateConfig(cfg: CrewConfig, source = ".crew.json"): CrewConfig {
 	for (const role of Object.keys(ALLOWED_TOOLS) as Role[]) {
 		const extra = cfg.tools[role].filter((t) => !ALLOWED_TOOLS[role].includes(t));
 		if (extra.length) throw new Error(`${source}: ${role} may not have ${extra.join(", ")} (allowed: ${ALLOWED_TOOLS[role].join(", ")})`);
@@ -115,11 +113,6 @@ export function validateConfig(cfg: CrewConfig, operatorModels = false, source =
 	for (const [role, fallback] of Object.entries(cfg.fallbacks ?? {}) as [Role, string][]) {
 		if (!validModelName(fallback)) throw new Error(`${source}: invalid fallback model name for ${role}: ${fallback}`);
 		if (sameModel(fallback, cfg.models[role])) throw new Error(`${source}: the fallback for ${role} is its own model (${fallback}): choose another model, or no fallback`);
-	}
-	// Every pair a job can reach: a worker on its model or fallback, reviewed by the reviewer on its model or fallback (#117).
-	const [workers, reviewers] = (["worker", "reviewer"] as const).map((r) => [cfg.models[r], cfg.fallbacks?.[r]].filter((m): m is string => !!m));
-	if (!operatorModels && workers.some((w) => reviewers.some((r) => vendor(r) === vendor(w)))) {
-		throw new Error(`${source}: reviewer must use a different model vendor from worker${workers.length + reviewers.length > 2 ? ", with each fallback too" : ""}`);
 	}
 	if (!SAFE_ARG.test(cfg.branchPrefix) || !cfg.branchPrefix.endsWith("/")) throw new Error(`${source}: branchPrefix must look like 'crew/'`);
 	if (!(cfg.maxReviewRounds >= 1 && cfg.maxReviewRounds <= 5)) throw new Error(`${source}: maxReviewRounds must be 1-5`);
@@ -202,17 +195,14 @@ export function loadConfig(repo: string, models?: Record<Role, string>, layers: 
 	};
 	if (cfg.sandbox && typeof cfg.sandbox === "object") cfg.sandbox = { ...cfg.sandbox, network: "network" in cfg.sandbox ? cfg.sandbox.network : "none" }; // .crew.json may leave it out
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
-	return validateConfig(cfg, !!models, source);
+	return validateConfig(cfg, source);
 }
 
-/**
- * One job's own models, over everything else. They stay with the job, so a later `.crew.json` cannot change them. A role it names has no fallback (#117).
- * The vendor rule runs only when the job names the worker or the reviewer: `cfg` was checked already, and CREW_MODELS may give both one vendor (#82).
- */
+/** One job's own models, over everything else. They stay with the job, so a later `.crew.json` cannot change them. A role it names has no fallback (#117). */
 export function withJobModels(cfg: CrewConfig, models: RoleModels | undefined): CrewConfig {
 	if (!models) return cfg;
 	const fallbacks = Object.fromEntries(Object.entries(cfg.fallbacks ?? {}).filter(([role]) => !(role in models)));
-	return validateConfig({ ...cfg, models: { ...cfg.models, ...models }, fallbacks }, !("worker" in models || "reviewer" in models), "job models");
+	return validateConfig({ ...cfg, models: { ...cfg.models, ...models }, fallbacks }, "job models");
 }
 
 /** A model name crew passes to Pi. Never a flag: Pi reads the value as an argument. */
@@ -237,7 +227,7 @@ export const JOB_ROLES: Role[] = [...CI_ROLES, "triager"];
 
 /**
  * CI only: CREW_MODELS, JSON `{planner, reproducer, worker, reviewer}` set by whoever runs crew (never the repo).
- * Undefined when the variable is not set. The reviewer must use a different model from the worker (not vendor).
+ * Undefined when the variable is not set.
  */
 export function operatorModels(raw: string | undefined): Record<Role, string> | undefined {
 	if (raw === undefined) return undefined;
@@ -248,18 +238,10 @@ export function operatorModels(raw: string | undefined): Record<Role, string> | 
 		throw new Error("CREW_MODELS must be a JSON object {role: model}");
 	}
 	if (!m || typeof m !== "object" || Array.isArray(m)) throw new Error("CREW_MODELS must be a JSON object {role: model}");
-	const bad = CI_ROLES.filter((r) => typeof m[r] !== "string" || !SAFE_ARG.test(m[r] as string));
+	const bad = CI_ROLES.filter((r) => typeof m[r] !== "string" || !validModelName(m[r] as string));
 	const unknown = Object.keys(m).filter((k) => !CI_ROLES.includes(k as Role));
 	if (bad.length || unknown.length) throw new Error(`CREW_MODELS needs a valid model name for each of ${CI_ROLES.join(", ")} and nothing else (bad: ${[...bad, ...unknown].join(", ")})`);
-	if (m.reviewer === m.worker) throw new Error("CREW_MODELS: reviewer must use a different model from worker");
 	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager };
-}
-
-/** "github-copilot/claude-sonnet-5.5" -> "claude"; "anthropic/x" -> "anthropic". */
-export function vendor(model: string): string {
-	const id = model.split("/").pop() ?? model;
-	const family = id.split("-")[0];
-	return ["claude", "gpt", "gemini", "grok", "mai"].includes(family) ? family : model.split("/")[0];
 }
 
 /** The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. One rule for the CLI, the panel and the durable engine (#56). */

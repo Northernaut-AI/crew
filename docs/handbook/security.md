@@ -9,8 +9,7 @@
   Layer 2  Permission gate      inside each step (northernaut-pi)
   Layer 3  Tool allowlist       --tools, --no-mcp, Arc by exact name
   Layer 4  Exact-commit push    only the reviewed commit
-  Layer 5  Second-vendor review the reviewer is not the worker's vendor
-  Layer 6  Cost cap             per job, and for all jobs: see the budget chapter
+  Layer 5  Cost cap             per job, and for all jobs: see the budget chapter
 ```
 
 | Guard | What it does | Where |

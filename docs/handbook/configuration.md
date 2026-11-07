@@ -123,13 +123,11 @@ In rows 2 to 4, a role can have a fallback: a second model for when its model ca
 | Shape | A name, as before, or exactly `{ "model": ..., "fallback": ... }`. Both names follow [Model names](#model-names). |
 | Not the same model | A fallback equal to its model is refused when you save, also with another reasoning level. |
 | Layers | A row that names a role replaces its model and its fallback both. `crew run --model` (row 5) has no fallback for the roles it names. `CREW_MODELS` has none. |
-| Vendor rule | The reviewer and the worker must be from different vendors in each pair a job can reach: worker or its fallback, with reviewer or its fallback. |
 | When crew uses it | Pi ends the step with `stopReason` `error` and an `errorMessage` that says the model cannot serve: quota, credit or billing, rate limit (after Pi's own retries), model not found, or a login or permission error. An HTTP status counts only at the start of the message (`401 {...}`), as a JSON `"code": 401`, or after "error" or "status" (`Provider returned error 401`, `status code 429`), never as an index such as `messages.401:`. The provider's error types count too (`authentication_error`, `rate_limit_error`, `permission_error`, `not_found_error`, `UNAUTHENTICATED`, `PERMISSION_DENIED`). The list is `FALLBACK_PATTERNS` in `src/flow-fallback.ts`. |
 | When crew does not use it | A blocked command, a failed test, bad output, a cancel, a timeout, an error crew cannot classify, an error from Pi's start (for example no login at all), the durable engine, and `crew improve`. The job fails as before. |
 | What crew does | It runs the step once more, at once, on the fallback, in a new session with the whole prompt. There is no retry loop. The step records the model it used and why: `crew status`, `crew log` and the job page show it, for example `worker round 1: used fallback zai/glm-5.3 because anthropic/claude-sonnet-5-5 could not run (credit or billing: ...)`. The provider's text is redacted and cut to one line. |
 | Both fail | The job fails with one error that names both models ("both models failed" when the fallback could not serve either; else "its fallback ... failed"). The step goes back to its own model, and that fallback and the error stay in its `fallbackFailed` (`crew status` and the job page show a line for each). A resume starts from the model you chose, and may fall back again, in a new session. A crash during the fallback attempt resumes on the fallback. |
-| Every step | Before each model step of a local job, crew checks the vendor rule again: the settings can change while a job runs. A worker is checked against the reviewer now (its model and fallback), not against old reviews. A reviewer is checked against the worker now and every model that wrote code in this job: each worker step's model, the model it fell back from, and each fallback that failed. A clash fails the step. |
-| Run-time stops | Crew does not fall back when the fallback would share a vendor with a model the job's other role already ran on (the settings can change while a job runs), or when the job is over its cap or crew's spending cap. The step then fails with the reason. |
+| Run-time stops | Crew does not fall back when the job is over its cap or crew's spending cap. The step then fails with the reason. |
 | Cost | Each attempt counts against the job's cap and the spending cap for all jobs. See [What counts as cost](budget.md#what-counts-as-cost). |
 
 The panel's Settings tab has a fallback model and reasoning under each role. See `docs/adr/0015-fallback-models.md`.
@@ -181,7 +179,7 @@ Crew ignores keys that it does not know. `.crew.json.example` uses this for its 
 
 ### Rules that crew checks
 
-- The reviewer's vendor must differ from the worker's vendor, with each fallback too.
+- A role's fallback cannot be its own model.
 - A role cannot get a tool outside its allowed list.
 - A bad value stops the command with an error that starts with `.crew.json:`. It starts with `.crew.json or crew settings:` when settings are in use, and with `job models:` for `--model`.
 
@@ -218,18 +216,6 @@ A model name is `provider/model`. Add `:level` to set the reasoning level: `off`
 ```
 
 Run `pi --list-models` to see the current names.
-
-### How crew finds the vendor
-
-The vendor is the first word of the model id if that word is `claude`, `gpt`, `gemini`, `grok` or `mai`. Otherwise it is the provider.
-
-| Model | Vendor |
-| --- | --- |
-| `anthropic/claude-sonnet-5-5` | `claude` |
-| `radius/claude-opus-5-5` | `claude` |
-| `openai/gpt-6-sol` | `gpt` |
-| `zai/glm-5.3` | `zai` |
-| `radius/glm-5.3` | `radius` |
 
 ## Environment variables
 

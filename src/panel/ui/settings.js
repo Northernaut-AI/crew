@@ -88,7 +88,6 @@ export async function settingsScreen() {
 		${modelsError ? `<p class="muted">${esc(modelsError)}. Type a model name, as provider/model.</p>` : ""}
 		<details class="more"><summary>How crew picks a model</summary><ul>
 			<li>The later one wins: all folders, the repo's .crew.json, this folder, then one job.</li>
-			<li>The reviewer and the worker must be from different vendors, also with their fallbacks.</li>
 			<li>A fallback runs a step once more when its model cannot run: no credit, a quota or rate limit, a model not found, or a login error. Never for a blocked command, a failed test or a cancel. The job page says when a step used one.</li>
 			<li>A fallback belongs to its model: a later layer, or one job's model, replaces both.</li>
 			<li>A change reaches the next step of a running job.</li>

@@ -87,14 +87,13 @@ describe("the fallback setting (#117)", () => {
 		assert.throws(() => checkModelSetting("worker", { model: "a/b:high", fallback: "a/b:low" }, "models"), /the fallback for worker is its own model/, "a level alone cannot help");
 	});
 
-	test("refused at save time: the same model, a bad name, and a fallback that breaks the vendor rule", () => {
+	test("refused at save time: the same model as its own fallback or a bad name; same vendor or model across roles is allowed (#170)", () => {
 		assert.throws(() => updateSettings({}, { models: { worker: { model: "zai/glm-5.3", fallback: "zai/glm-5.3" } } }), /its own model/);
 		assert.throws(() => checkSettings({ models: { worker: { model: "zai/glm-5.3", fallback: "--model" } } }), /invalid model name/);
-		assert.throws(() => updateSettings({}, { models: { worker: { model: "anthropic/claude-sonnet-5-5", fallback: "openai/gpt-6.1" } } }), /reviewer must use a different model vendor from worker, with each fallback too/, "the default reviewer is gpt");
-		assert.throws(() => updateSettings({}, { models: { reviewer: { model: "openai/gpt-6-sol", fallback: "radius/claude-opus-5-5" } } }), /different model vendor/);
-		const ok = updateSettings({}, { models: { worker: { model: "anthropic/claude-sonnet-5-5", fallback: "zai/glm-5.3" } } });
-		assert.deepEqual(ok.models, { worker: { model: "anthropic/claude-sonnet-5-5", fallback: "zai/glm-5.3" } });
-		assert.throws(() => updateSettings({}, { repo: "/r", models: { worker: { model: "zai/glm-5.3", fallback: "openai/gpt-6.1" } } }), /different model vendor/, "a folder's save too");
+		const ok = updateSettings({}, { models: { worker: { model: "anthropic/claude-sonnet-5-5", fallback: "openai/gpt-6-sol" }, reviewer: { model: "anthropic/claude-sonnet-5-5", fallback: "anthropic/claude-opus-5-5" } } });
+		assert.deepEqual(ok.models, { worker: { model: "anthropic/claude-sonnet-5-5", fallback: "openai/gpt-6-sol" }, reviewer: { model: "anthropic/claude-sonnet-5-5", fallback: "anthropic/claude-opus-5-5" } });
+		const folder = updateSettings({}, { repo: "/r", models: { worker: { model: "zai/glm-5.3", fallback: "openai/gpt-6.1" }, reviewer: "openai/gpt-6.1" } });
+		assert.deepEqual(folder.repos?.["/r"]?.models, { worker: { model: "zai/glm-5.3", fallback: "openai/gpt-6.1" }, reviewer: "openai/gpt-6.1" });
 	});
 
 	test("layers: a later layer that names a role replaces its model and fallback; one job's --model drops it", () => {
@@ -204,61 +203,15 @@ describe("a step on its fallback (#117)", () => {
 		assert.deepEqual([last.model, last.sessionId, last.resume, last.prompt], ["zai/glm-5.3", `${job.id}-worker-r1-fallback`, true, RESUME_PROMPT]);
 	});
 
-	test("vendors swapped while a job runs: the worker is checked against the reviewer now, not against old reviews", async () => {
-		let cfg: CrewConfig = validateConfig({ ...DEFAULTS, maxReviewRounds: 1, models: { ...DEFAULTS.models, worker: "anthropic/claude-sonnet-5-5", reviewer: "openai/gpt-6-sol" } });
-		const m = tinyCrew({ planner: ["P"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] x", "Verdict: APPROVE"] });
+	test("worker and reviewer can share a vendor or be the same model, including on a fallback (#170)", async () => {
+		const cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: "anthropic/claude-sonnet-5-5", reviewer: "openai/gpt-6-sol" }, fallbacks: { reviewer: "anthropic/claude-sonnet-5-5" } });
+		const m = tinyCrew({ planner: ["P"] }, { cfg });
 		const crew = new Crew(m.store, m.engine, m.actions, () => cfg, undefined, new FakeDocker());
-		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [works(m), works(m)];
-		const waiting = await crew.approve((await crew.start("t", "/repo")).id);
-		assert.match(waiting.note ?? "", /still REQUEST CHANGES/);
-		cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: "openai/gpt-6.1", reviewer: "google/gemini-3-pro" } });
-		const job = await crew.approve(waiting.id);
+		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [works(m)];
+		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.reviewer = [throws(modelError("400 Your credit balance is too low")), "Verdict: APPROVE"];
+		const job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
-		assert.deepEqual(m.engine.calls.map((c) => c.model).slice(-2), ["openai/gpt-6.1", "google/gemini-3-pro"], "an openai worker after an openai review is fine: the reviewer now is google");
-	});
-
-	test("a fallback that failed counts as a code writer: a reviewer of its vendor is refused", async () => {
-		let cfg: CrewConfig = withFallbacks({ worker: "zai/glm-5.3" });
-		const m = tinyCrew({ planner: ["P"] });
-		const crew = new Crew(m.store, m.engine, m.actions, () => cfg, undefined, new FakeDocker());
-		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("400 Your credit balance is too low")), throws(new Error("worker step timed out after 45 min")), works(m)];
-		const failed = await crew.approve((await crew.start("t", "/repo")).id);
-		assert.equal(failed.status, "failed");
-		cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, reviewer: "zai/glm-5.3:high" } });
-		const job = await crew.resume(failed.id);
-		assert.equal(job.note, "reviewer: zai/glm-5.3:high may not run: it is the same vendor as the code written by zai/glm-5.3");
-	});
-
-	test("the vendor rule is checked before every model step, not only a fallback", async () => {
-		let cfg: CrewConfig = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: "zai/glm-5.3" } });
-		const m = tinyCrew({ planner: ["P"], reviewer: ["no verdict here"] });
-		const crew = new Crew(m.store, m.engine, m.actions, () => cfg, undefined, new FakeDocker());
-		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [works(m)];
-		const waiting = await crew.approve((await crew.start("t", "/repo")).id);
-		assert.equal(waiting.status, "needs_human");
-		cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, reviewer: "zai/glm-5.3:high" } }); // valid alone: a claude worker now
-		const calls = m.engine.calls.length;
-		const job = await crew.approve(waiting.id);
-		assert.equal(job.status, "failed");
-		assert.equal(job.note, "reviewer: zai/glm-5.3:high may not run: it is the same vendor as the code written by zai/glm-5.3");
-		assert.equal(m.engine.calls.length, calls, "no step ran");
-	});
-
-	test("a fallback that would break the vendor rule at run time fails the step loudly instead", async () => {
-		const home = mkdtempSync(join(tmpdir(), "crew-fbv-"));
-		let cfg: CrewConfig = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: "zai/glm-5.3" } });
-		const m = tinyCrew({ planner: ["P"] }, { home });
-		const crew = new Crew(m.store, m.engine, m.actions, () => cfg, undefined, new FakeDocker());
-		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [works(m)];
-		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.reviewer = ["no verdict here", throws(modelError("400 Your credit balance is too low"))];
-		const waiting = await crew.approve((await crew.start("t", "/repo")).id);
-		assert.equal(waiting.note, "reviewer gave no verdict");
-		// The settings change while the job waits: now a claude worker, and a reviewer whose fallback is the vendor round 1's worker ran on.
-		cfg = validateConfig({ ...DEFAULTS, fallbacks: { reviewer: "zai/glm-5.3" } });
-		const job = await crew.approve(waiting.id);
-		assert.equal(job.status, "failed", job.note);
-		assert.equal(job.note, "reviewer: openai/gpt-6-sol cannot run (credit or billing: 400 Your credit balance is too low), and its fallback zai/glm-5.3 may not run: it is the same vendor as the code written by zai/glm-5.3");
-		assert.equal(m.engine.calls.filter((c) => c.role === "reviewer").length, 2, "no third run on the fallback");
+		assert.deepEqual(m.engine.calls.filter((c) => c.role === "reviewer").map((c) => c.model), ["openai/gpt-6-sol", "anthropic/claude-sonnet-5-5"]);
 	});
 
 	test("over the job's cap after the first attempt: no fallback, the step fails with the cap, and a resume stops it as over budget", async () => {

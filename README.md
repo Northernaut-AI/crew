@@ -35,7 +35,7 @@ Jobs live in `~/.crew/jobs/<job>.json`. Merge the PR on GitHub after CI (protect
 | --- | --- | --- |
 | planner | `anthropic/claude-opus-5-5` | read-only |
 | worker | `anthropic/claude-sonnet-5-5` | read, bash, edit, write (branch `crew/<job>`, never pushes) |
-| reviewer | `openai/gpt-6-sol` (always a different vendor) | read-only + bash to rerun tests |
+| reviewer | `openai/gpt-6-sol` | read-only + bash to rerun tests |
 
 - Planner, worker and reviewer can also call **Arc's 5 read-only MCP tools** (search, component docs, list, rule files, install-command text; names in `ARC_TOOLS`, `src/config.ts`). They are listed by exact name, so no other MCP server or tool reaches a crew step; a role without them (the coach, or one narrowed in `.crew.json`) runs with `--no-mcp`. Needs `arc` in `~/.pi/agent/mcp.json` and `pi mcp login arc`.
 - Stops for a human: after the plan, before any push, on `NEEDS HUMAN` (Tier 2), after 3 reviews, if the worker changed nothing, if the tests still fail after 2 fix rounds, or over the cost cap ($5 per job).
@@ -192,8 +192,7 @@ Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an o
 The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay for the run, set these instead:
 - `CREW_MODELS` (environment): JSON `{"planner": "...", "reproducer": "...", "worker": "...", "reviewer": "..."}`,
   all four, each a model name of letters, digits and `. _ - / :`, nothing else. The repo's `.crew.json` `models` are
-  then ignored, and the reviewer must use a different **model** from the worker (the vendor rule is for `.crew.json`
-  and the defaults). The repo may also not raise `maxReviewRounds` above the default (3); it may lower it.
+  then ignored. The repo may also not raise `maxReviewRounds` above the default (3); it may lower it.
   A malformed `CREW_MODELS` fails the job (result `failed`) before any step. Not set: models as before.
 - `--cost-cap <usd>`: a number above 0 and at most 50. The job's cap is the lowest of it, `budgets.per_ticket_usd`
   and `.crew.json` `costCapUsd` (each only if set), so the repo can lower your budget but never raise it.
@@ -306,8 +305,8 @@ worktrees, board lock, Pi sessions, skills, `improve/*` branches).
 ## Tweak per project
 
 Optional `.crew.json` in the project root, same keys as `src/config.ts` (`models`, `tools`,
-`maxReviewRounds`, `costCapUsd`, `branchPrefix`, `worktreeCopy`, `worktreeSetup`). Guards: the reviewer must use a different vendor
-from the worker, and the planner stays read-only. In CI, `CREW_MODELS` and `--cost-cap` override it (see "Operator settings"). The project's `AGENTS.md`, `risk-map.yml` and
+`maxReviewRounds`, `costCapUsd`, `branchPrefix`, `worktreeCopy`, `worktreeSetup`). Guards: the planner stays read-only,
+and role tools can only narrow crew's allowlist. In CI, `CREW_MODELS` and `--cost-cap` override it (see "Operator settings"). The project's `AGENTS.md`, `risk-map.yml` and
 `product-pack.yml` are read by the agents at run time.
 
 ## Engine

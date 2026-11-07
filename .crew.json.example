@@ -1,6 +1,6 @@
 {
   "_modelOptions": {
-    "_note": "Not read as settings. Reasoning level = ':level' suffix on a model id (off, minimal, low, medium, high, xhigh, max); without it Pi uses medium. Suggested, not benchmarked: planner/reviewer/coach high, worker/reproducer medium. Copy a line into 'models' below, then delete this whole _modelOptions block. WARNING: every radius/ model is pay-as-you-go and fails with 402 until the Radius account has a balance. Reviewer must be a different vendor than worker (claude vs gpt vs gemini ...). Ids from `pi --list-models` on 2026-11-02; run it again for the current list.",
+    "_note": "Not read as settings. Reasoning level = ':level' suffix on a model id (off, minimal, low, medium, high, xhigh, max); without it Pi uses medium. Suggested, not benchmarked: planner/reviewer/coach high, worker/reproducer medium. Copy a line into 'models' below, then delete this whole _modelOptions block. WARNING: every radius/ model is pay-as-you-go and fails with 402 until the Radius account has a balance. Ids from `pi --list-models` on 2026-11-02; run it again for the current list.",
     "anthropic": [
       "anthropic/claude-fable-5-1",
       "anthropic/claude-fable-5",
@@ -13,7 +13,7 @@
       "anthropic/claude-haiku-5-5",
       "anthropic/claude-haiku-4-5"
     ],
-    "zai, GLM Coding Plan (tested working: glm-5.3; vendor 'zai' passes the rule against a Claude worker)": [
+    "zai, GLM Coding Plan (tested working: glm-5.3)": [
       "zai/glm-5.3",
       "zai/glm-5.3-highspeed",
       "zai/glm-5.3-flash",
@@ -46,7 +46,7 @@
       "radius/kimi-k3",
       "radius/minimax-m3"
     ],
-    "radius, routers (vendor counts as radius)": [
+    "radius, routers": [
       "radius/precise",
       "radius/balanced",
       "radius/cheap"
