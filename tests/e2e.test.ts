@@ -84,6 +84,35 @@ describe("crew against real Pi", () => {
 		assert.ok(existsSync(join(dir, "free", "y.txt")), "a path no map names is written");
 	});
 
+	test("the real gate refuses a worker's git add and git commit of a merge with conflicts, with no Jev: crew commits the merge (#94)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { dir, agentDir } = setup(t, { worker: [{ tool: "write", args: { path: "a.txt", content: "both\n" } }, { tool: "bash", args: { command: "git add a.txt" } }, { tool: "bash", args: { command: "git commit --no-edit" } }, { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		const repo = join(dir, "repo");
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.com"]]) git(repo, "config", k, v);
+		writeFileSync(join(repo, "a.txt"), "base\n");
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "init");
+		git(repo, "switch", "-q", "-c", "pr");
+		writeFileSync(join(repo, "a.txt"), "pr\n");
+		git(repo, "commit", "-q", "-am", "pr side");
+		git(repo, "switch", "-q", "main");
+		writeFileSync(join(repo, "a.txt"), "main\n");
+		git(repo, "commit", "-q", "-am", "main side");
+		git(repo, "switch", "-q", "pr");
+		assert.throws(() => git(repo, "merge", "--no-ff", "--no-commit", "main"), "the merge stops on the conflict");
+		const result = await new PiEngine(pi).runStep(step(repo, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash", "write"] }));
+		assert.deepEqual(result.blocked, ["git add a.txt", "git commit --no-edit"], "both refused: no Jev answer, and a step has no UI");
+		assert.deepEqual([...(result.asks ?? []), ...(result.ungrantable ?? [])].map((a) => a.reason), ["Unchecked command (Jev unavailable)", "Unchecked command (Jev unavailable)"], "an ordinary command to the gate: Jev decides, and with none it parks");
+		assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "both\n", "the worker may edit the file");
+		assert.ok(existsSync(join(repo, ".git", "MERGE_HEAD")), "the merge is still waiting: the worker could not conclude it");
+		assert.match(git(repo, "ls-files", "-u"), /a\.txt/, "nor stage the resolution");
+	});
+
 	test("tool calls are counted", async (t) => {
 		const pi = piCommand();
 		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");

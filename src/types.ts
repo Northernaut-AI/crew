@@ -128,7 +128,7 @@ export interface Job {
 	fixPr?: number;
 	/** A review fix (`crew fix-pr --reviews`, #132): the review threads it answers. Crew replies on each after the push. */
 	reviewComments?: ReviewComment[];
-	/** A review fix: what the person should know at the plan approval (threads crew could not check). */
+	/** A fix job: what the person should know at the plan approval (a review fix: threads crew could not check; a conflict fix: Tier 2 files in the conflict, #94). */
 	reviewNote?: string;
 	/** GitHub issue this job works on (crew board). The PR closes it. */
 	issue?: number;

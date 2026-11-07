@@ -18,7 +18,6 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
 
 /** How many worker rounds in a row may go to a failing test before a person decides. */
 const MAX_TEST_FIXES = 2;
-
 /**
  * The dispatcher. Every change to a job is saved before and after each step,
  * so `resume` can always pick up from the logbook.
@@ -75,7 +74,7 @@ export class Crew {
 
 	/**
 	 * `worktree`: run in a new git worktree (crew board), so jobs never share or touch your checkout.
-	 * `fixBranch` (with `worktree`): start from that branch on origin and push back to it, to fix an open PR.
+	 * `fixBranch` (with `worktree`): start from that branch on origin and push back to it, to fix an open PR; `mergeBase`: merge that base in first (#94).
 	 * `ci`: headless CI job; test command, budget and Tier 2 globs are read from the repo now, before any step.
 	 */
 	async start(task: string, repo: string, opts: StartOptions = {}): Promise<Job> {
@@ -99,7 +98,8 @@ export class Crew {
 					throw err;
 				}
 			}
-			await startSync(this.actions, job);
+			const merge = await startSync(this.actions, job, opts.mergeBase, dirname(this.store.dir)); // a conflict fix starts its merge here (#94): if it cannot, cancelled
+			if (merge) return this.stop(job, "cancelled", merge);
 			if (job.ci) {
 				if (this.actions.base) job.prBase = this.actions.base; // saved: a later approve or resume has no other way to know the PR's base
 				job.ci.baseSha = (await this.actions.head(job.repo)).sha;

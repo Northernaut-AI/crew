@@ -24,6 +24,8 @@ export interface FixablePr {
 	comments?: ReviewComment[];
 	/** A review fix: for the person at the plan approval. */
 	note?: string;
+	/** A conflict fix (#94): the PR's base branch, which crew merges into the PR's branch at the start. */
+	base?: string;
 }
 
 /** The task text. CI logs are written by whatever the build prints, so the worker is told they are data. */

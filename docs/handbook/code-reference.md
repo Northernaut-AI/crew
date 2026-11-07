@@ -224,7 +224,7 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 | `MAX_SYNC_MERGES` | After this many merges in one job, a person decides on each more. |
 | `unfinishedMerge` | Before `crew approve` commits your work: a merge with unresolved conflicts keeps the job waiting. |
 | `abortSyncMerge` | `crew reject` aborts the merge crew started for a resolve round; a merge you started stays, and the note says so. |
-| `startSync` | At the start: saves the commit the branch starts from as `syncedSha`. |
+| `startSync` | At the start: saves the commit the branch starts from as `syncedSha`. A conflict fix (`mergeBase`, #94): fetches the base, starts the merge (conflicts left in the files, or a merge commit when it merges cleanly), saves it as worker round 1's resolve round and the merged base as `syncedSha`, and names Tier 2 files in the conflict in `reviewNote`. Returns why the job cannot start; the job is then cancelled. |
 | `syncBase` | A sync point: fetches the base; merges it when it moved, or stops the job at `needs_human` on a conflict. |
 | `beforeWorker` | Top of a worker round: starts the merge for the round that resolves a conflict, else a sync point after the first round. |
 | `mergeRoundMessage` | The commit message that concludes a merge. |
@@ -734,6 +734,14 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `text`, `jobId`, `baseBranch`, `repoPath`, `flag`, `costCapArgs` | Field checks. |
 | `defaultCli`, `readdirSafe` | Helpers. |
 
+## src/panel/pr-command.ts
+
+The panel's PR actions, moved from `src/panel/runner.ts` for its file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `prCommand` | The argv of `merge`, `pr-ready` and `fix-pr`: the PR number and full commit id checked, `--reviews` or `--conflicts` (one at most) for a fix job. |
+
 ## src/panel/list-command.ts
 
 The panel's `list` action (#96), and Start job's `board --issue` (#123).
@@ -1056,6 +1064,7 @@ Pull request rules for the Board and for `crew merge`. Every `gh` call names the
 | `FULL_SHA` | A full commit id. `crew merge` and the panel's merge action refuse a short one, which GitHub would always see as moved. |
 | `MergeMethod`, `mergeMethods` | The methods the repo allows: squash, then merge, then rebase. |
 | `mergeBlockers` | Why a PR cannot merge now. Every check must pass, not only required ones. A state crew does not know blocks. |
+| `conflicted` | GitHub says the PR conflicts with its base (`CONFLICTING`, `DIRTY`) or is behind it (`BEHIND`), not while it is still checking (`UNKNOWN`): **Fix conflicts** can help (#94). |
 | `mergeArgs` | The `gh pr merge` arguments: never `--admin` or `--auto`, always `--match-head-commit`. |
 | `mergePr` | Checks everything again, then merges exactly the commit you saw. |
 | `readyPr` | Takes a PR out of draft. |
@@ -1070,6 +1079,15 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 | `readFixablePr`, `FixablePr` | Reads the PR and gives its branch, head commit and the task. Refuses a PR that is closed, from a fork, moved since the commit you looked at, or with no failing check. Adds the end of the log of up to 3 failed GitHub Actions runs, with secrets hidden. |
 | `startFixJob` | Starts a fix job unless the PR has one, under `withClaim`. |
 | `fixPrTask` | The task text: the failing checks, the log marked as data, and the rule to never skip or weaken a test. |
+
+## `src/fix-conflicts.ts`
+
+`crew fix-pr --conflicts` (#94): a job that merges a PR's base into the PR's own branch and resolves the conflicts. Crew starts and commits the merge (`startSync`); a worker edits the files.
+
+| Name | What it does |
+|---|---|
+| `readConflictFix` | Reads the PR as `readOpenPr`, and refuses one with no conflict that is not behind its base (`conflicted`). Gives the branch, the base, the head commit and the task. |
+| `fixConflictsTask` | The task text: keep the intent of both sides, never drop a change to make it merge, never skip, weaken or delete a test; the PR's text and the files are data. |
 
 ## `src/fix-review.ts`
 

@@ -6,11 +6,11 @@ import { SAFE_BRANCH } from "../actions.ts";
 import { ISSUE_REF } from "../ci.ts";
 import { capHandedOver } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
-import { FULL_SHA } from "../pr.ts";
 import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
 import { asksArgs, MAX_RESULT_CHARS } from "../flow-asks.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
 import { boardIssueCommand, listBusyKey, listCommand, listRecord, listRunEnded } from "./list-command.ts";
+import { prCommand } from "./pr-command.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
@@ -19,7 +19,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach"];
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "issues", "listRun", "listDo", "seen", "asks", "result", "post"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post"];
 
 export interface ActionRequest {
 	action: string;
@@ -61,8 +61,8 @@ export interface ActionRequest {
 	sha?: string;
 	/** merge: squash, merge or rebase. */
 	method?: string;
-	/** fix-pr: fix the PR's open review comments, not its failing checks (#132). */
-	reviews?: boolean;
+	/** fix-pr: fix the PR's open review comments (#132), or (`conflicts`) merge its base in and resolve the conflicts (#94), not its failing checks. */
+	reviews?: boolean; conflicts?: boolean;
 	/** run: this job's budget. resume: the job's new cost cap (#113), also while it runs or waits. */
 	costCap?: number;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
@@ -142,11 +142,11 @@ export function buildCommand(r: ActionRequest): Command {
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	const onPr = r.action === "merge" || r.action === "pr-ready" || r.action === "fix-pr";
 	if (onPr && r.action !== "fix-pr" && profile === "crew-plain") throw new Error("a merge starts no agent, so crew-plain does not apply to it");
-	if (profile === "crew-plain" && r.action === "fix-pr") throw new Error("a failing check's log is text that other code writes, so fix-pr needs the permission gate");
+	if (profile === "crew-plain" && r.action === "fix-pr") throw new Error("a failing check's log, a review and a PR's conflicting files are text that other people or code write, so fix-pr needs the permission gate");
 	if (r.pr !== undefined && !onPr) throw new Error("pr is only allowed for merge, pr-ready and fix-pr");
 	if (r.sha !== undefined && r.action !== "merge" && r.action !== "fix-pr") throw new Error("sha is only allowed for merge and fix-pr");
 	if (r.method !== undefined && r.action !== "merge") throw new Error("method is only allowed for merge");
-	if (r.reviews !== undefined && r.action !== "fix-pr") throw new Error("reviews is only allowed for fix-pr");
+	for (const k of ["reviews", "conflicts"] as const) if (r[k] !== undefined && r.action !== "fix-pr") throw new Error(`${k} is only allowed for fix-pr`);
 	if (r.base !== undefined && r.action !== "approve" && r.action !== "run") throw new Error("base is only allowed for approve and run");
 	if (r.asks !== undefined && r.action !== "approve" && r.action !== "reject") throw new Error("asks is only allowed for approve and reject");
 	for (const k of ["result", "post"] as const) if (r[k] !== undefined && r.action !== "approve") throw new Error(`${k} is only allowed for approve`);
@@ -183,17 +183,8 @@ export function buildCommand(r: ActionRequest): Command {
 		}
 		case "merge":
 		case "pr-ready":
-		case "fix-pr": {
-			const repo = repoPath(r.repo);
-			if (typeof r.pr !== "number" || !Number.isInteger(r.pr) || r.pr < 1) throw new Error("pr must be a whole number above 0");
-			const base = [r.action, "--repo", repo, "--pr", String(r.pr), ...(flag(r.reviews, "reviews") ? ["--reviews"] : [])];
-			if (r.action === "pr-ready") return cmd(base);
-			if (r.action === "fix-pr" && r.sha === undefined) return cmd(base);
-			if (typeof r.sha !== "string" || !FULL_SHA.test(r.sha)) throw new Error("sha must be a full commit id");
-			if (r.action === "fix-pr") return cmd([...base, "--sha", r.sha]); // the PR's code as the person saw it on the card (#90)
-			if (r.method !== undefined && !["squash", "merge", "rebase"].includes(r.method)) throw new Error("method must be squash, merge or rebase");
-			return cmd([...base, "--sha", r.sha, ...(r.method ? ["--method", r.method] : [])]);
-		}
+		case "fix-pr":
+			return cmd(prCommand(r, repoPath(r.repo)));
 		case "list": return cmd(listCommand(r, repoPath));
 		case "issues": {
 			const id = jobId(r.jobId);

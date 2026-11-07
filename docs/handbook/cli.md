@@ -21,7 +21,7 @@ Run `crew` with no command to see the short help.
 | [`crew board`](#crew-board) | Starts jobs for ready GitHub issues, one issue you chose, or a list of issues you chose (a list run). |
 | [`crew merge`](#crew-merge) | Merges a PR at the commit you looked at. |
 | [`crew pr-ready`](#crew-pr-ready) | Takes a PR out of draft. |
-| [`crew fix-pr`](#crew-fix-pr) | Starts a job that fixes the failing checks, or with `--reviews` the review comments, of an open PR. |
+| [`crew fix-pr`](#crew-fix-pr) | Starts a job that fixes the failing checks, with `--reviews` the review comments, or with `--conflicts` the merge conflicts, of an open PR. |
 | [`crew panel`](#crew-panel) | Starts the web control panel. |
 
 ## Errors and exit codes
@@ -292,7 +292,7 @@ Takes a PR out of draft. Crew's CI PRs start as drafts, and a draft cannot merge
 ## crew fix-pr
 
 ```
-crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews]
+crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews | --conflicts]
 ```
 
 Starts a job that fixes the failing checks of an open PR. The job works in its own worktree, started from the PR's branch on origin. Its task holds the failing checks and the end of their log. It always stops for plan approval and push approval, whatever your settings say: it pushes to a branch someone else may own, with commits shaped by CI log text that other code wrote. Crew refuses a PR from a fork, and a PR whose head is the default branch, `main` or `master`. It prints the PR's author before it starts. Crew does not run the repo's `worktreeSetup` or copy its `worktreeCopy` files for a fix job: the branch's install scripts and your `.env` files wait until a person has looked. The reviewer reviews only the commits the job made. The push goes to the PR's branch, so the PR updates and its checks run again. Crew opens no second PR, and it refuses to push once the PR is merged or closed.
@@ -303,10 +303,13 @@ Starts a job that fixes the failing checks of an open PR. The job works in its o
 | `--pr <n>` | The PR number. Required. |
 | `--sha <commit>` | The head commit you looked at, as a full id. Crew refuses to start if the PR moved since. The panel's **Fix checks** and **Fix review** always send it. |
 | `--reviews` | Fix the PR's open review comments, not its failing checks (#132). See below. |
+| `--conflicts` | Merge the PR's base into its branch and resolve the conflicts (#94). See below. Not with `--reviews`. |
 
 Crew refuses a PR that is closed, from a fork, or with no failing check, and a PR that already has a fix job that is not done or cancelled. If the branch moved since the job started, the push fails; start a new fix job.
 
 With `--reviews`, the task holds the PR's open review comments, each quoted as data, not as instructions: the text of each person's latest review when it requests changes, and every comment in a review thread that is not resolved. Only comments from people with write access to the repo count: GitHub's `permission` for them is `admin` or `write` (a maintainer reads as `write`). A comment from anyone else is not read; one whose author crew cannot check (a bot, a deleted account) is named in the plan approval note. A thread where crew's own reply is the last writer comment waits for the reviewer. Crew refuses a PR with no such comment. The same rules apply as for failing checks: the PR's own branch, both approvals, no setup and no copied `.env` files. The push approval note shows the line crew will post on each thread. After the push you approve, crew posts them: the worker's report for that thread and the commit it pushed, with tokens hidden and mentions broken, so nobody is pinged, and a hidden marker so crew never posts the same reply twice. A thread GitHub refuses (a deleted comment, a locked PR) is skipped and named in the job's note; a rate limit is retried on `crew resume`. If the PR's branch no longer has crew's commit when it replies (its author force-pushed before a resume), crew posts nothing and the note says so. Crew does not resolve a thread: the reviewer does. Crew reads which threads are resolved with GitHub's GraphQL API; where that fails, every thread counts as open, and the plan approval note says so. This is also the way to answer open threads on a PR that has no review requesting changes, which shows no **Fix review** button.
+
+With `--conflicts` (#94), the PR must conflict with its base, or be behind it, as GitHub says now: crew refuses it while GitHub is still checking. At the start, crew fetches `origin/<base>` and merges it into the PR's branch in the job's worktree, so the plan already sees the conflicts. It never rebases: the push adds a merge commit, so it is a fast-forward of the PR's branch. A merge that cannot start for another reason (the base cannot be fetched, the branch has it already) cancels the job with the reason. The first worker round resolves the files, keeping the intent of both sides; it is told never to drop a change to make it merge and never to skip, weaken or delete a test. Crew commits the merge after that round, with both parents: the permission gate refuses a worker's `git add` and `git commit` that Jev has not checked. A round that leaves a conflict marker, or that ends without the merge, stops the job for you. The reviewer reads `git diff <base>...<branch>` from the merged base: the PR's own change with the resolutions, not what came from the base. A conflict in a Tier 2 file is named at the plan approval: a crew step cannot change it, so you resolve it yourself, then approve. The same rules apply as for failing checks: the PR's own branch, both approvals, no setup and no copied `.env` files, and one fix job per PR. The subcommand is `fix-pr`, so the permission gate's block on `crew fix-pr` in a step covers it too.
 
 ## crew board
 

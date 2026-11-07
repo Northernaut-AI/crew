@@ -40,12 +40,12 @@ function prCard(p) {
 		<div class="bcard-do">${p.draft ? `<button class="btn small" data-pr-ready="${p.number}">Mark ready</button>` : ""}${fixButtons(p)}<button class="btn small ${p.blockers.length ? "" : "primary"}" data-accept="${p.number}" ${p.blockers.length ? "disabled" : ""}>Accept</button></div></article>`;
 }
 
-/** Fix checks for failing CI, Fix review for changes asked (#132); one fix job per PR at a time, and never on a fork. */
+/** Fix checks for failing CI, Fix review for changes asked (#132), Fix conflicts for a conflict or a branch behind its base (#94); one fix job per PR at a time, and never on a fork. */
 function fixButtons(p) {
-	const checks = p.ci.state === "failing", review = p.review === "CHANGES_REQUESTED";
-	if (p.fork || !(checks || review)) return "";
+	const checks = p.ci.state === "failing", review = p.review === "CHANGES_REQUESTED", conflicts = p.conflicted === true;
+	if (p.fork || !(checks || review || conflicts)) return "";
 	if (p.fixing) return `<span class="chip active">Fixing</span>`;
-	return `${checks ? `<button class="btn small" data-fix-pr="${p.number}">Fix checks</button>` : ""}${review ? `<button class="btn small" data-fix-review="${p.number}">Fix review</button>` : ""}`;
+	return `${checks ? `<button class="btn small" data-fix-pr="${p.number}">Fix checks</button>` : ""}${review ? `<button class="btn small" data-fix-review="${p.number}">Fix review</button>` : ""}${conflicts ? `<button class="btn small" data-fix-conflicts="${p.number}">Fix conflicts</button>` : ""}`;
 }
 
 const CHECK_TONE = { passed: "good", failed: "bad", running: "active" };
@@ -73,6 +73,14 @@ function fixReviewSheet(p) {
 		<p>Crew starts a job on <span class="mono">${esc(p.head)}</span> with the open review comments from people with write access to the repo. It always asks you to approve the plan and the push. After the push, crew replies on each thread with what changed; the reviewer resolves it.</p>
 		${p.author ? `<p class="warn">This PR is by <b>${esc(p.author)}</b>: the push adds commits to their branch.</p>` : ""}
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-do-fix-review="${p.number}" data-sha="${esc(p.sha)}">Start job</button></div>`);
+}
+
+function fixConflictsSheet(p) {
+	sheet(`<h2 id="sheet-title">Fix the conflicts of #${p.number}?</h2><p>${esc(p.title)}</p>
+		<p>Crew starts a job on <span class="mono">${esc(p.head)}</span>. It merges <b>${esc(p.base)}</b> into it, and a worker resolves the conflicts, keeping what both sides meant. It never drops a change to make it merge. The reviewer reads the resolution. It always asks you to approve the plan and the push. A push adds a merge commit to this PR, and its checks run again.</p>
+		<p class="meta">${esc(p.blockers.join("; "))}</p>
+		${p.author ? `<p class="warn">This PR is by <b>${esc(p.author)}</b>: the push adds commits to their branch.</p>` : ""}
+		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-do-fix-conflicts="${p.number}" data-sha="${esc(p.sha)}">Start job</button></div>`);
 }
 
 function acceptSheet(p, methods) {
@@ -203,4 +211,4 @@ document.addEventListener("change", (ev) => {
 	if (ev.target.id === "si-skip-plan" || ev.target.id === "si-skip-push") $("#si-text").hidden = !($("#si-skip-plan").checked || $("#si-skip-push").checked);
 });
 
-export { acceptSheet, autoPickSheet, boardScreen, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue };
+export { acceptSheet, autoPickSheet, boardScreen, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue };

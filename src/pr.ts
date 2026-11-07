@@ -132,6 +132,13 @@ export function mergeBlockers(pr: PrView, info: RepoInfo): string[] {
 	return out;
 }
 
+/**
+ * A PR that Fix conflicts can help (#94): GitHub says it conflicts with its base, or that its branch is behind. Not while GitHub
+ * is still working it out (`UNKNOWN`, which it says for a while after a push): that is no conflict yet.
+ */
+export const conflicted = (pr: Pick<PrView, "mergeable" | "mergeStateStatus">): boolean =>
+	pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY" || (pr.mergeStateStatus === "BEHIND" && pr.mergeable !== "UNKNOWN");
+
 /** Never --admin, never --auto. --match-head-commit: the merge fails if the branch moved after the human looked. */
 export const mergeArgs = (n: number, slug: string, method: MergeMethod, sha: string): string[] => ["pr", "merge", String(n), "-R", slug, `--${method}`, "--match-head-commit", sha, "--delete-branch"];
 

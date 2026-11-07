@@ -5,6 +5,7 @@ import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
 import { refuseNewJob, spendLine, spendReport } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
+import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
@@ -57,7 +58,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
-  crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews]   start a job that fixes the failing checks of an open PR (--reviews: its open review comments, then replies on each thread), on the PR's own branch (approve it to push)
+  crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews | --conflicts]   start a job that fixes the failing checks of an open PR (--reviews: its open review comments, then replies on each thread;
+                                      --conflicts: merges its base in and resolves the conflicts), on the PR's own branch (approve it to push)
   crew board [--repo <path>] --issue <n> [--skip-plan-approval] [--skip-push-approval] [--seen <n>=<time>]   start a job for one issue you chose, in its own worktree, and assign it to you; the skips are for this job only
   crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...]   a list run: the issues you chose, in your order, one at a time; it approves each plan
                                       and push and merges each PR itself, unless a stop applies (needs the permission gate)
@@ -328,10 +330,11 @@ async function main(argv: string[]) {
 			const { realExec } = await import("./panel/health.ts");
 			// A fix job never skips an approval: it pushes to a branch someone else may own, with commits shaped by CI log text.
 			const { noIssues } = resolveRunOptions(readSettings(home), {});
-			const { branch, sha, author, task, comments, note } = await (rest.includes("--reviews") ? readReviewFix : readFixablePr)(repo, pr, realExec, home, lookedAt);
+			if (rest.includes("--reviews") && rest.includes("--conflicts")) throw new Error("choose one of --reviews and --conflicts");
+			const { branch, sha, author, task, comments, note, base } = await (rest.includes("--reviews") ? readReviewFix : rest.includes("--conflicts") ? readConflictFix : readFixablePr)(repo, pr, realExec, home, lookedAt);
 			if (author) console.log(`PR #${pr} is by ${author}: the push adds commits to their branch.`);
 			const crew = await getCrew();
-			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, fixSha: sha, fixPr: pr, ...(comments ? { reviewComments: comments, ...(note ? { reviewNote: note } : {}) } : {}), ...(noIssues ? { noIssues } : {}) }));
+			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, fixSha: sha, fixPr: pr, ...(base ? { mergeBase: base } : {}), ...(comments ? { reviewComments: comments, ...(note ? { reviewNote: note } : {}) } : {}), ...(noIssues ? { noIssues } : {}) }));
 			console.log(summary(job));
 			process.exitCode = exitCodeFor([job]);
 			return;
@@ -357,7 +360,7 @@ export function prArgs(args: string[]): { repo: string; pr: number; sha?: string
 	const value = (name: string) => optionValue(args, name);
 	const repo = value("--repo");
 	const pr = Number(value("--pr"));
-	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready --repo <path> --pr <n>; crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews]");
+	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready --repo <path> --pr <n>; crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews | --conflicts]");
 	const sha = value("--sha");
 	if (sha !== undefined && !FULL_SHA.test(sha)) throw new Error("--sha must be a full commit id (40 hex characters)");
 	const method = value("--method");
