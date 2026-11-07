@@ -29,7 +29,7 @@ let gitChecked = false;
 export async function assertGitVersion(repo: string): Promise<void> {
 	if (gitChecked) return;
 	const version = await run("git", ["--version"], repo);
-	if (gitTooOld(version)) throw new Error(`${version}: crew needs git 2.38 or later (git merge-tree --write-tree), to bring the base branch into a job`);
+	if (gitTooOld(version)) throw new Error(`${version}: crew needs git 2.38 or later (git merge-tree --write-tree, and git show --remerge-diff for a conflict fix's review), to bring the base branch into a job`);
 	gitChecked = true;
 }
 

@@ -1,5 +1,5 @@
 import { MAX_ASKS } from "./engines/durable-gate.ts";
-import { reproTestEdits, scenarioProblems, settingsTier2Globs, TEST_FILE, tier2Hits } from "./ci-checks.ts";
+import { gateTier2Globs, reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
@@ -51,6 +51,12 @@ export function filesOnStop(job: Job): boolean {
 	if (job.noIssues || job.status === "cancelled" || isRunning(job)) return false;
 	if (job.issue !== undefined || job.pushTo) return job.status === "done";
 	return job.steps.some((s) => s.role === "worker");
+}
+
+/** Agents may not be able to commit (a sandbox has `.git` read-only; the gate can block git commit), so crew commits what a step left on the host, with no repo hooks (true if it committed). Moved from src/flow.ts for its file limit. */
+export async function commitStep(actions: Actions, job: Job, message: string): Promise<boolean> {
+	if (!actions.commitAll) throw new Error("these actions cannot commit");
+	return actions.commitAll(job.repo, message, job.ci?.runHooks);
 }
 
 /** What a person changed by hand while the job waited, committed before crew goes on. Uncommitted edits would be reviewed but never pushed. A sandbox job's tree stays as it is: a person checks it, then commits (see nestedGitDirs). */
@@ -163,12 +169,15 @@ const maySkip = (job: Job) => (!job.pushTo && (job.issue === undefined || !!job.
 export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 
+/** `owner/name#n` when the issue's repo is known (`host/owner/name`), so the PR closes it also from another repo (a fork clone, #114). */
+const closesRef = (n: number, repo?: string) => `${repo ? `${repo.split("/").slice(-2).join("/")}` : ""}#${n}`;
+
 export function prBody(job: Job): string {
 	if (job.ci) return ciPrBody(job, job.ci);
 	return [
 		`Crew job \`${job.id}\`: ${job.task}`,
 		"",
-		...(job.issue !== undefined ? [`Closes #${job.issue}`, ""] : []),
+		...(job.issue !== undefined ? [`Closes ${closesRef(job.issue, job.issueRepo)}`, ""] : []),
 		`Review rounds: ${reviewCount(job)}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
 		...(skipsPlan(job) && skipsPush(job)
 			? ["Plan and push approved automatically: no person looked at this before the PR."]
@@ -243,6 +252,10 @@ export function ciPrBody(job: Job, ci: CiState): string {
  * themselves since (#78). The job stays cancelled if this fails: the note says so, and the flag stays for a retry.
  */
 export async function releaseIssue(actions: Actions, job: Job, save: () => void): Promise<void> {
+	if (job.issueOpened && job.status === "cancelled") {
+		job.note = `${job.note ?? ""}; issue #${job.issue}${job.issueRepo ? ` in ${job.issueRepo}` : ""}, which crew opened for this task, stays open: close it on GitHub if nobody needs it`;
+		save();
+	}
 	if (!job.assignedByCrew || !actions.releaseIssue) return;
 	await actions.releaseIssue(job).then(() => {
 		delete job.assignedByCrew;
@@ -318,12 +331,12 @@ export async function handOff(actions: Actions, job: Job, ci: CiState, dir: stri
 /**
  * The engine request for a step: CI allowlist and sandbox come only from the job. A person's one-time grant (#101) goes to the gate
  * on its own (CREW_GRANTED_COMMANDS), which allows only that exact command: they saw it, so the #69 limit on the list does not apply.
- * The settings' Tier 2 globs for the job's folder go to the gate too (#145), read fresh as crew's own checks read them.
+ * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh. `home`: the crew home.
  */
 export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string): StepRequest {
 	const allowed = allowedFor(job) ?? [];
 	const granted = grantedTo(job, step);
-	const tier2 = settingsTier2Globs(job.baseRepo ?? job.repo, home);
+	const tier2 = gateTier2Globs(job, home);
 	return {
 		role: step.role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[step.role],
 		prompt, cwd: job.repo, resume,
@@ -346,7 +359,7 @@ export const allowedFor = (job: Job): string[] | undefined => job.ci?.allowedCom
 export function recordStep(job: Job, step: Step, result: StepResult): void {
 	step.status = "done";
 	step.output = result.text;
-	addFindings(job, result.text);
+	if (step.role !== "triager") addFindings(job, result.text); // the triager read anyone's issue text: only its verdict is used (#114)
 	step.cost += result.cost;
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];

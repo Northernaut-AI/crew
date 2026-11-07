@@ -7,11 +7,23 @@ import type { Actions, Finding, Job } from "./types.ts";
  * approved the push (or asked with `crew issues <job> --file`). Everything here is model text: checked, then cleaned.
  */
 
+/** An issue or PR as crew's duplicate checks read it. `body` is other people's text. */
+export interface IssueRef {
+	kind: "issue" | "pr";
+	number: number;
+	title: string;
+	url: string;
+	state: string;
+	body: string;
+}
+
 /** To a closing fence, or to the end of the text when a cut-off step never wrote one. */
 const BLOCK = /^[ \t]*```crew-issues[ \t]*\r?\n([\s\S]*?)(?:^[ \t]*```[ \t]*(?:\r?\n|$)|(?![\s\S]))/gm;
 const WHERE = /^[^\s:,`]+:\d+(?:-\d+)?(?:\s*,\s*[^\s:,`]+:\d+(?:-\d+)?)*$/;
 /** One pass, so text injected through a reported bug cannot flood the tracker. The rest wait for the next pass. */
 const MAX_PER_PASS = 10;
+/** `fileEnhancements` (#118): the most ideas crew files for one job while it runs, so a loop cannot flood the tracker. */
+export const MAX_ENHANCEMENTS_PER_JOB = 20;
 export const NOT_FILED = "Issues not filed:";
 
 /** Model text crew posts on GitHub (filed issues, an accepted proposal): safeMarkdown, with emails and home folders hidden too. */
@@ -111,14 +123,27 @@ export function issueBody(f: Finding, jobId: string): string {
 }
 
 /**
- * Files what is left, up to MAX_PER_PASS. Searches first; a crash between filing and saving is then safe too.
- * One failure never stops the rest. Returns a note when something is still not filed.
+ * An open issue whose text names every place in `f.where` (#118): the same report, in other words. A host-side `gh issue list
+ * --search`, as the duplicate check of New job (#114) uses; never a model. Actions that cannot search find none.
  */
-export async function fileFindings(actions: Pick<Actions, "findIssue" | "createIssue">, job: Job, save: () => void): Promise<string | undefined> {
+async function samePlaceIssue(actions: Pick<Actions, "searchIssues">, repo: string, f: Finding): Promise<string | undefined> {
+	const refs = f.where.split(",").map((w) => w.trim()).filter(Boolean);
+	if (!actions.searchIssues || !refs.length) return undefined;
+	const found = await actions.searchIssues(repo, { kind: "issue", state: "open", limit: 20, search: `"${refs[0].replace(/["\\]/g, " ")}" in:body` });
+	const named = (body: string, ref: string) => new RegExp(`(?<![\\w./-])${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`).test(body); // src/a.ts:1 is not src/a.ts:12
+	return found.find((i) => refs.every((r) => named(i.body, r)))?.url;
+}
+
+/**
+ * Files `which` (what is left by default), up to MAX_PER_PASS. Searches first for the same title, open or closed, and with
+ * `samePlace` (automatic idea filing, #118) for an open issue at the same place for an idea; a crash between filing and saving is
+ * then safe too. One failure never stops the rest. Returns a note when some of `which` is still not filed.
+ */
+export async function fileFindings(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void, which = pendingFindings(job), samePlace = false): Promise<string | undefined> {
 	const repo = job.baseRepo ?? job.repo;
-	for (const f of pendingFindings(job).slice(0, MAX_PER_PASS)) {
+	for (const f of which.filter((x) => !x.issueUrl).slice(0, MAX_PER_PASS)) {
 		try {
-			const existing = await actions.findIssue(repo, f.title);
+			const existing = (await actions.findIssue(repo, f.title)) ?? (samePlace && f.kind === "enhancement" ? await samePlaceIssue(actions, repo, f) : undefined);
 			if (existing) f.duplicate = true;
 			f.issueUrl = existing ?? (await actions.createIssue(repo, f.title, issueBody(f, job.id), f.kind));
 			delete f.error;
@@ -128,10 +153,41 @@ export async function fileFindings(actions: Pick<Actions, "findIssue" | "createI
 		}
 		save();
 	}
-	const left = pendingFindings(job);
+	const left = which.filter((f) => !f.issueUrl);
 	if (!left.length) return undefined;
 	const failed = left.find((f) => f.error);
 	return `${NOT_FILED} ${left.length} issue(s)${failed ? `, first error: ${failed.error}` : ""}. Retry: crew issues ${job.id} --file`;
+}
+
+/**
+ * Files what the job's steps reported, once each, and puts what is still not filed in the job's note. `auto` (a stop, not a
+ * person's `crew issues --file`): a `fileEnhancements` job's ideas stay within MAX_ENHANCEMENTS_PER_JOB (#118).
+ */
+export async function fileAll(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void, auto = false): Promise<void> {
+	if (job.findings) job.findings = uniqueFindings(job.findings);
+	const pending = pendingFindings(job);
+	const which = auto && job.fileEnhancements ? [...pending.filter((f) => f.kind === "bug"), ...ideasWithinCap(job)] : pending;
+	job.note = withFilingNote(job.note, await fileFindings(actions, job, save, which, auto && !!job.fileEnhancements));
+	save();
+}
+
+/** A `fileEnhancements` job's ideas not filed yet, as many as MAX_ENHANCEMENTS_PER_JOB still allows (new issues count, not duplicates). */
+function ideasWithinCap(job: Job): Finding[] {
+	const filed = (job.findings ?? []).filter((f) => f.kind === "enhancement" && f.issueUrl && !f.duplicate).length;
+	return pendingFindings(job).filter((f) => f.kind === "enhancement").slice(0, Math.max(0, MAX_ENHANCEMENTS_PER_JOB - filed));
+}
+
+/**
+ * `fileEnhancements` (#118), after a step that ended cleanly: its ideas go out at once, labeled `enhancement`, up to MAX_PER_PASS
+ * and MAX_ENHANCEMENTS_PER_JOB new issues in all. Bugs wait for the job's stop, as before. Never a CI job without `ci.fileIssues`,
+ * never a job that files nothing (`noIssues`). A filed idea keeps its URL on the job, so the stop's filing skips it and a reject
+ * keeps it. A failure stays on the finding and in the note. Always saves the job.
+ */
+export async function fileEnhancementsNow(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void, cancelled = false): Promise<void> {
+	const on = job.fileEnhancements && !job.noIssues && (!job.ci || job.ci.fileIssues) && !cancelled; // a reject while the step ran: nothing more goes out
+	const ideas = on ? ideasWithinCap(job) : [];
+	if (ideas.length) job.note = withFilingNote(job.note, await fileFindings(actions, job, save, ideas, true));
+	save();
 }
 
 /** The stop reason, then what is still not filed. An older filing note goes: this one replaces it. */
@@ -151,7 +207,8 @@ export function issuesLine(job: Job): string | undefined {
 	if (!all.length) return undefined;
 	const filed = all.filter((f) => f.issueUrl && !f.duplicate).map(number);
 	const dup = all.filter((f) => f.duplicate).map(number);
-	const left = pendingFindings(job).length;
-	const parts = [...(filed.length ? [`filed ${filed.join(", ")}`] : []), ...(dup.length ? [`already exist ${dup.join(", ")}`] : []), ...(left ? [`${left} not filed (crew issues ${job.id} --file)`] : [])];
+	const left = pendingFindings(job);
+	const failed = left.find((f) => f.error)?.error; // a failed gh issue create stays on the job (#118), also after a later stop note
+	const parts = [...(filed.length ? [`filed ${filed.join(", ")}`] : []), ...(dup.length ? [`already exist ${dup.join(", ")}`] : []), ...(left.length ? [`${left.length} not filed${failed ? `, first error: ${failed}` : ""} (crew issues ${job.id} --file)`] : [])];
 	return `issues: ${parts.join("; ")}`;
 }

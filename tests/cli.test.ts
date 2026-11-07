@@ -254,11 +254,11 @@ test("crew run and crew resume exit 1 when the job ends failed (#38)", { skip: p
 	assert.equal(resume.status, 1);
 });
 
-test("crew fix-pr --reviews reads the review, and starts the job with its threads and the person's note (#132)", () => {
+test("crew fix-pr --reviews reads the review, and starts the job with its threads and the person's note (#132); --conflicts its base (#94)", () => {
 	// shortcut: a source check, as a real run needs a stub gh and a GitHub-shaped origin; tests/flow.test.ts covers the job itself.
 	const src = readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8");
-	assert.match(src, /await \(rest\.includes\("--reviews"\) \? readReviewFix : readFixablePr\)\(repo, pr, realExec, home, lookedAt\)/);
-	assert.match(src, /fixBranch: branch, fixSha: sha, fixPr: pr, \.\.\.\(comments \? \{ reviewComments: comments, \.\.\.\(note \? \{ reviewNote: note \} : \{\}\) \} : \{\}\)/);
+	assert.match(src, /await \(rest\.includes\("--reviews"\) \? readReviewFix : rest\.includes\("--conflicts"\) \? readConflictFix : readFixablePr\)\(repo, pr, realExec, home, lookedAt\)/);
+	assert.match(src, /fixBranch: branch, fixSha: sha, fixPr: pr, \.\.\.\(base \? \{ mergeBase: base \} : \{\}\), \.\.\.\(comments \? \{ reviewComments: comments, \.\.\.\(note \? \{ reviewNote: note \} : \{\}\) \} : \{\}\)/);
 });
 
 test("crew approve of a board proposal without --post prints the comment and the --post command, exits 0 and changes nothing (#137)", () => {

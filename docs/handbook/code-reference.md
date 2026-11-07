@@ -167,6 +167,7 @@ Helpers of the dispatcher.
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
+| `commitStep` | Crew commits what a step left on the host, with no repo hooks (CI: `runHooks`). Moved from `src/flow.ts`. |
 
 ## src/flow-asks.ts
 
@@ -186,10 +187,29 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | `endGrant` | When a step finished: the grant is cleared (the step it was for keeps it in `granted`), and a worker or reviewer step clears the person's `--result` text. |
 | `warnUnchecked` | #69, at each step start: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev), and clears it otherwise. |
 
+## src/flow-triage.ts
+
+New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --triage`. It runs before any branch exists.
+
+| Name | Purpose |
+| --- | --- |
+| `triageCandidates` | Origin's newest issues (50) and PRs (30), open or closed, and those GitHub's search finds for the longest words of the task's first line, once each. Crew reads them with gh itself (`searchIssues`): the step gets no gh. A failed call throws. |
+| `parseTriage`, `TriageVerdict` | The triager's answer, checked as `parseFindings` checks issue blocks: exactly one `crew-triage` block, exactly `{ "duplicateOf", "reason" }`, and `duplicateOf` null or `#<n>` of an issue or PR crew listed from this repo. Anything else is a `problem`. The reason is cleaned (`cleanModelText`). |
+| `triageStop`, `asks` | A duplicate: `cancelled`, with a note that names it; crew closes and links nothing. No usable answer: `needs_human` with `triage: "asks"`, so approve files the issue and starts. |
+| `taskIssue`, `fileTaskIssue` | The task's issue (first line as title, the task as body, both cleaned), created with no label in the repo the PR will go to (`issueRepo`, from `prRepo`: gh's default repo, as `gh pr create`), then assigned to you there (`assignIssue`, `GhBoard.assign`). Each once: a retry does what is left. A failed call returns the `needs_human` stop that names it. |
+| `runTriage`, `TriageRun` | The whole check, with the dispatcher's step (the job's cap, crew's spending cap and the fallback model rules apply) and stop. It resolves `issueRepo` first. A reject during the step returns before any issue or branch. Any failure asks a person. |
+
+## src/flow-repro.ts
+
+| Name | Purpose |
+| --- | --- |
+| `afterReproducer` | CI: after the reproducer's step, crew commits its test, which must be a new commit with nothing loose, and runs the tests, which must fail. Why the job stops, or nothing. Moved from `src/flow.ts` for its file limit. |
+
 ## src/flow-new-job.ts
 
 | Name | Purpose |
 | --- | --- |
+| `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); past the gate's limits it throws, and the job is cancelled. |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 
 ## src/flow-proposal.ts
@@ -224,11 +244,11 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 | `MAX_SYNC_MERGES` | After this many merges in one job, a person decides on each more. |
 | `unfinishedMerge` | Before `crew approve` commits your work: a merge with unresolved conflicts keeps the job waiting. |
 | `abortSyncMerge` | `crew reject` aborts the merge crew started for a resolve round; a merge you started stays, and the note says so. |
-| `startSync` | At the start: saves the commit the branch starts from as `syncedSha`. |
+| `startSync` | At the start: saves the commit the branch starts from as `syncedSha`. A conflict fix (`job.mergeBase`, #94, started from the loop's first planning step, also after a crash): fetches the base, starts the merge (conflicts left in the files, or a merge commit when it merges cleanly), saves it as worker round 1's resolve round and the merged base as `syncedSha`, and names Tier 2 files in the conflict in `reviewNote`. Returns why the job cannot start; the job is then cancelled. |
 | `syncBase` | A sync point: fetches the base; merges it when it moved, or stops the job at `needs_human` on a conflict. |
 | `beforeWorker` | Top of a worker round: starts the merge for the round that resolves a conflict, else a sync point after the first round. |
 | `mergeRoundMessage` | The commit message that concludes a merge. |
-| `workerRoundStop` | After a worker round: why it stops (no commits, an unfinished merge, conflict markers left), or nothing. |
+| `workerRoundStop` | After a worker round: why it stops (no commits, an unfinished merge, conflict markers left: also a diff3 base marker, seven `\|`, and a lone `=======` in a conflicted file), or nothing. A conflict fix (#94) also saves its merge commit for the reviewer, and stops when a conflicted file ends up exactly as one side had it. |
 | `afterSyncStop` | `crew approve` of a conflict stop: a worker round resolves it, or the review of a merge you made by hand. |
 
 ## src/store.ts
@@ -399,6 +419,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. |
+| `triagerPrompt` | The triager's text (#114): the task, and every issue and PR crew listed (number, kind, state, title, the start of the body) as data, and the one `crew-triage` block it answers with. |
 | `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |
@@ -450,6 +471,7 @@ The base branch (#131), for `src/actions.ts`.
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
+| `JOB_ROLES` | The roles one job's `--model` can name: the CI roles and the triager (#114). |
 | `operatorModels` | Parses `CREW_MODELS`. |
 | `piRepoDir` | The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. The CLI, the panel and the durable engine all use it. |
 | `vendor` | Finds the vendor of a model. |
@@ -463,11 +485,12 @@ The base branch (#131), for `src/actions.ts`.
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
+| `IssueRef`, `StartSetup` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118), in `src/issues.ts`; a triaged job's start options, in `src/flow-new-job.ts`. Re-exported here. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
 | `StepRequest`, `StepResult`, `Engine` | The engine interface. |
-| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). |
+| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists the issues or PRs of origin or a given repo (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you, `prRepo` gives the repo `gh pr create` targets (#114). `createIssue` takes no label or one, and a repo. `firstMerge` finds the merge of a commit (#94). |
 
 ## src/board.ts
 
@@ -586,6 +609,8 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | `pendingFindings` | The findings that are not filed. |
 | `issueBody` | The text of a filed issue. |
 | `fileFindings` | Files what is left, at most 10. Returns a note if some are left. |
+| `fileAll` | Files what the steps reported, once each, and puts what is left in the job's note. Moved from `src/flow.ts`. `auto` (a stop): a `fileEnhancements` job's ideas keep to `MAX_ENHANCEMENTS_PER_JOB`. |
+| `fileEnhancementsNow`, `MAX_ENHANCEMENTS_PER_JOB` | #118: after a step that ended cleanly, a `fileEnhancements` job files its pending ideas at once, labelled `enhancement`, at most 10 a pass and 20 new issues a job; never a CI job without `ci.fileIssues`, never with `noIssues`. Always saves the job. `fileFindings` also skips an open issue that names every `file:line` of the `where` (a host-side `searchIssues`, shared with #114). |
 | `withFilingNote` | The stop reason, then what is still not filed. |
 | `uniqueFindings` | The first report of each problem, by title or by file and line. |
 | `issuesLine` | One line for the job summary. |
@@ -624,7 +649,9 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `TEST_FILE` | The pattern for test files. |
 | `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
 | `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, built-in (with no `risk-map.yml`), `risk-map.yml`, folder or global. The settings only add (#153). They need the crew home, to read the settings. |
-| `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each), for the gate's `CREW_TIER2_GLOBS` (#145). |
+| `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each) (#145). |
+| `jobTier2Sources`, `jobTier2Globs` | A job's Tier 2 globs (#159): the `risk-map.yml` it read from the main checkout at its start (`job.riskMap`), for the whole job, then the settings, read fresh. A job saved before reads the main checkout's file now. Crew's plan, push and list run checks use these. |
+| `gateTier2Globs` | The gate's `CREW_TIER2_GLOBS` for a job's step (#159): every glob crew's own checks use (a CI job: its saved list and the settings). Throws when the list has more than 100 globs or one over 200 characters, the gate's limits; `newJob` calls it, so such a job does not start. |
 | `riskMapGlobs`, `tier2Builtins` | The globs in a repo's `risk-map.yml`, the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144). |
 | `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
 | `planFiles` | The paths in a plan row's Files cell, each with whether the planner marked it `(deleted)` (#139). The marker never hides a path from the Tier 2 check. |
@@ -731,6 +758,14 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `PanelRunner` | Starts CLI runs as separate processes. Methods: `start`, `get`, `list`, `readLog`, `busy`, `records`, `save`. |
 | `text`, `jobId`, `baseBranch`, `repoPath`, `flag`, `costCapArgs` | Field checks. |
 | `defaultCli`, `readdirSafe` | Helpers. |
+
+## src/panel/pr-command.ts
+
+The panel's PR actions, moved from `src/panel/runner.ts` for its file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `prCommand` | The argv of `merge`, `pr-ready` and `fix-pr`: the PR number and full commit id checked, `--reviews` or `--conflicts` (one at most) for a fix job. |
 
 ## src/panel/list-command.ts
 
@@ -1054,6 +1089,7 @@ Pull request rules for the Board and for `crew merge`. Every `gh` call names the
 | `FULL_SHA` | A full commit id. `crew merge` and the panel's merge action refuse a short one, which GitHub would always see as moved. |
 | `MergeMethod`, `mergeMethods` | The methods the repo allows: squash, then merge, then rebase. |
 | `mergeBlockers` | Why a PR cannot merge now. Every check must pass, not only required ones. A state crew does not know blocks. |
+| `conflicted` | GitHub says the PR conflicts with its base (`CONFLICTING`, `DIRTY`) or is behind it (`BEHIND`), not while it is still checking (`UNKNOWN`): **Fix conflicts** can help (#94). |
 | `mergeArgs` | The `gh pr merge` arguments: never `--admin` or `--auto`, always `--match-head-commit`. |
 | `mergePr` | Checks everything again, then merges exactly the commit you saw. |
 | `readyPr` | Takes a PR out of draft. |
@@ -1068,6 +1104,15 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 | `readFixablePr`, `FixablePr` | Reads the PR and gives its branch, head commit and the task. Refuses a PR that is closed, from a fork, moved since the commit you looked at, or with no failing check. Adds the end of the log of up to 3 failed GitHub Actions runs, with secrets hidden. |
 | `startFixJob` | Starts a fix job unless the PR has one, under `withClaim`. |
 | `fixPrTask` | The task text: the failing checks, the log marked as data, and the rule to never skip or weaken a test. |
+
+## `src/fix-conflicts.ts`
+
+`crew fix-pr --conflicts` (#94): a job that merges a PR's base into the PR's own branch and resolves the conflicts. Crew starts and commits the merge (`startSync`); a worker edits the files.
+
+| Name | What it does |
+|---|---|
+| `readConflictFix` | Reads the PR as `readOpenPr`, and refuses one with no conflict that is not behind its base (`conflicted`). Gives the branch, the base, the head commit and the task. |
+| `fixConflictsTask` | The task text: keep the intent of both sides, never drop a change to make it merge, never skip, weaken or delete a test; the PR's text and the files are data. |
 
 ## `src/fix-review.ts`
 

@@ -58,6 +58,8 @@ export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 	worker: ["read", "grep", "find", "ls", "bash", "edit", "write", ...ARC_TOOLS],
 	reviewer: ["read", "grep", "find", "ls", "bash", ...ARC_TOOLS],
 	coach: ["read", "grep", "find", "ls"],
+	// Reads only: crew runs the gh reads itself and puts the issues and PRs in the prompt (#114), so it never needs bash or gh.
+	triager: ["read", "grep", "find", "ls"],
 };
 
 export const DEFAULTS: CrewConfig = {
@@ -69,6 +71,8 @@ export const DEFAULTS: CrewConfig = {
 		reviewer: "openai/gpt-6-sol",
 		// Learns from finished jobs (crew improve). Read-only.
 		coach: "anthropic/claude-opus-5-5",
+		// New job's duplicate check (#114). No vendor rule: it writes no code and reviews none; crew checks its answer.
+		triager: "anthropic/claude-sonnet-5-5",
 	},
 	tools: {
 		planner: [...ALLOWED_TOOLS.planner],
@@ -77,6 +81,7 @@ export const DEFAULTS: CrewConfig = {
 		// bash so it can rerun tests; the permission gate blocks anything destructive or outbound.
 		reviewer: [...ALLOWED_TOOLS.reviewer],
 		coach: [...ALLOWED_TOOLS.coach],
+		triager: [...ALLOWED_TOOLS.triager],
 	},
 	maxReviewRounds: 3,
 	costCapUsd: 5,
@@ -216,7 +221,7 @@ export function parseModelArgs(args: string[]): RoleModels | undefined {
 	args.forEach((arg, i) => {
 		if (arg !== "--model") return;
 		const [, role, model] = /^([^=]*)=(.*)$/.exec(args[i + 1] ?? "") ?? [];
-		if (!CI_ROLES.includes(role as Role) || !validModelName(model ?? "")) throw new Error(`--model needs <role>=<model>, with a role of ${CI_ROLES.join(", ")} and a model of letters, digits and . _ - / : (got ${args[i + 1] ?? "nothing"})`);
+		if (!JOB_ROLES.includes(role as Role) || !validModelName(model ?? "")) throw new Error(`--model needs <role>=<model>, with a role of ${JOB_ROLES.join(", ")} and a model of letters, digits and . _ - / : (got ${args[i + 1] ?? "nothing"})`);
 		out[role as Role] = model;
 	});
 	return Object.keys(out).length ? out : undefined;
@@ -224,6 +229,8 @@ export function parseModelArgs(args: string[]): RoleModels | undefined {
 
 /** Roles a CI job runs; CREW_MODELS must name exactly these (the coach only runs in `crew improve`). */
 export const CI_ROLES: Role[] = ["planner", "reproducer", "worker", "reviewer"];
+/** Roles one job's `--model` can name: a CI job's, and the triager of a New job's duplicate check (#114). */
+export const JOB_ROLES: Role[] = [...CI_ROLES, "triager"];
 
 /**
  * CI only: CREW_MODELS, JSON `{planner, reproducer, worker, reviewer}` set by whoever runs crew (never the repo).
@@ -242,7 +249,7 @@ export function operatorModels(raw: string | undefined): Record<Role, string> | 
 	const unknown = Object.keys(m).filter((k) => !CI_ROLES.includes(k as Role));
 	if (bad.length || unknown.length) throw new Error(`CREW_MODELS needs a valid model name for each of ${CI_ROLES.join(", ")} and nothing else (bad: ${[...bad, ...unknown].join(", ")})`);
 	if (m.reviewer === m.worker) throw new Error("CREW_MODELS: reviewer must use a different model from worker");
-	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach };
+	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager };
 }
 
 /** "github-copilot/claude-sonnet-5.5" -> "claude"; "anthropic/x" -> "anthropic". */

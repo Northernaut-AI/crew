@@ -1,7 +1,7 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
-import { acceptSheet, autoPickSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
+import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
 import { JOB_ROLES, readModelRows, saveRiskMapForm, saveSettingsForm } from "/settings.js";
@@ -178,13 +178,13 @@ document.addEventListener("click", async (ev) => {
 		const p = state.boardData?.prs.find((x) => String(x.number) === (d.pr || d.accept));
 		return p && (d.pr ? prSheet(p) : acceptSheet(p, state.boardData.methods));
 	}
-	if (d.fixPr || d.fixReview) {
-		const p = state.boardData?.prs.find((x) => String(x.number) === (d.fixPr || d.fixReview));
-		return p && (d.fixPr ? fixSheet(p) : fixReviewSheet(p));
+	if (d.fixPr || d.fixReview || d.fixConflicts) {
+		const p = state.boardData?.prs.find((x) => String(x.number) === (d.fixPr || d.fixReview || d.fixConflicts));
+		return p && (d.fixPr ? fixSheet(p) : d.fixReview ? fixReviewSheet(p) : fixConflictsSheet(p));
 	}
-	if (d.doFixPr || d.doFixReview) {
+	if (d.doFixPr || d.doFixReview || d.doFixConflicts) {
 		closeSheet();
-		const run = await perform({ action: "fix-pr", profile: "crew", repo: state.boardData?.repo, pr: Number(d.doFixPr || d.doFixReview), sha: d.sha, ...(d.doFixReview && { reviews: true }) });
+		const run = await perform({ action: "fix-pr", profile: "crew", repo: state.boardData?.repo, pr: Number(d.doFixPr || d.doFixReview || d.doFixConflicts), sha: d.sha, ...(d.doFixReview && { reviews: true }), ...(d.doFixConflicts && { conflicts: true }) });
 		return run && followRun(run.id);
 	}
 	if (d.prReady) {

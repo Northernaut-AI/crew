@@ -6,7 +6,7 @@ import { SAFE_BRANCH } from "../actions.ts";
 import { boardLockFile } from "../board.ts";
 import { asksHash } from "../flow-asks.ts";
 import { lockHolder } from "../job-lock.ts";
-import { type CiState, ciState, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo, SAFE_REMOTE } from "../pr.ts";
+import { type CiState, ciState, conflicted, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo, SAFE_REMOTE } from "../pr.ts";
 import type { Job, JobStatus, Role, Step } from "../types.ts";
 import type { Exec } from "./health.ts";
 import { alive } from "./proc.ts";
@@ -330,8 +330,8 @@ export interface BoardCardPr {
 	sha: string;
 	review: string;
 	ci: CiState;
-	/** Why it cannot merge now; empty when it can. */
-	blockers: string[];
+	/** Why it cannot merge now; empty when it can. `conflicted`: Fix conflicts can help (`conflicted` in src/pr.ts, #94). */
+	blockers: string[]; conflicted: boolean;
 }
 
 export interface BoardData {
@@ -390,7 +390,7 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 		prs: prs.map((p) => ({
 			number: p.number, title: p.title, author: p.author?.login ?? "", url: p.url, draft: p.isDraft, fork: p.isCrossRepository, head: p.headRefName, base: p.baseRefName, sha: p.headRefOid,
 			// reviewDecision is set only where branch protection requires reviews (#132): a change request counts without it
-			review: p.reviewDecision || (p.latestReviews?.some((v) => v.state === "CHANGES_REQUESTED") ? "CHANGES_REQUESTED" : ""), ci: ciState(p.statusCheckRollup ?? []), blockers: mergeBlockers(p, info),
+			review: p.reviewDecision || (p.latestReviews?.some((v) => v.state === "CHANGES_REQUESTED") ? "CHANGES_REQUESTED" : ""), ci: ciState(p.statusCheckRollup ?? []), blockers: mergeBlockers(p, info), conflicted: conflicted(p),
 		})),
 		methods: mergeMethods(info),
 		issuesNotShown: Math.max(0, (issues.data.repository.issues.totalCount ?? 0) - issues.data.repository.issues.nodes.length),

@@ -1155,7 +1155,7 @@ describe("engine and config guards (review round 1)", () => {
 		const ops = { planner: "anthropic/claude-opus-5-5", reproducer: "anthropic/claude-sonnet-5-5", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-opus-5-5" };
 		assert.equal(operatorModels(undefined), undefined, "not set: today's behaviour");
 		const models = operatorModels(JSON.stringify(ops))!;
-		assert.deepEqual(models, { ...ops, coach: DEFAULTS.models.coach }, "same vendor is fine for the operator");
+		assert.deepEqual(models, { ...ops, coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager }, "same vendor is fine for the operator; the coach and the triager do not run in CI");
 		for (const bad of ["", "nope", "[]", "null", JSON.stringify({ ...ops, reviewer: ops.worker }), JSON.stringify({ ...ops, worker: undefined }), JSON.stringify({ ...ops, planner: "x & calc" }), JSON.stringify({ ...ops, coach: "a/b" }), JSON.stringify({ ...ops, extra: "a/b" })]) {
 			assert.throws(() => operatorModels(bad), /CREW_MODELS/, bad);
 		}
@@ -1601,7 +1601,7 @@ test("the gate's allowed list reaches a local job only in a sandbox with no netw
 	assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "bridge" }, issue: 7 }), undefined, "a copied .env could leave over the network");
 });
 
-test("a person's grant goes to the gate as its own exact list, never in the allowed list; the settings' Tier 2 globs go too (#101, #145)", async () => {
+test("a person's grant goes to the gate as its own exact list, never in the allowed list; the job's Tier 2 globs go too (#101, #145, #159)", async () => {
 	const { stepRequest } = await import("../src/flow-steps.ts");
 	const base = { id: "j1", task: "t", repo: "/r/.worktrees/j1", baseRepo: "/r", branch: "crew/j1", status: "working", round: 2, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", allowedCommands: ["npm ci"], testCommand: "npm ci", runTests: true } as Job;
 	const step = { role: "worker", round: 2, model: "m", status: "running", cost: 0 } as Job["steps"][number];
@@ -1612,10 +1612,11 @@ test("a person's grant goes to the gate as its own exact list, never in the allo
 	assert.deepEqual(granted.allowedCommands, ["npm ci"], "the grant is not in CREW_ALLOWED_COMMANDS: that list also allows more plain words");
 	assert.deepEqual(granted.grantedCommands, ["npm test"]);
 	assert.equal(req({ grants: { role: "reviewer", round: 2, commands: ["npm test"] } }).grantedCommands, undefined, "another role's grant");
-	assert.equal(req({ grants: { role: "worker", round: 2, commands: ["npm test"] }, ci: { allowedCommands: [] } as never }).grantedCommands, undefined, "never in CI");
-	assert.deepEqual(granted.tier2Globs, ["infra/**", "web/**"], "the main checkout's folder list, then the global one, once each");
+	assert.equal(req({ grants: { role: "worker", round: 2, commands: ["npm test"] }, ci: { allowedCommands: [], tier2Globs: [] } as never }).grantedCommands, undefined, "never in CI");
+	assert.deepEqual(granted.tier2Globs?.slice(-2), ["infra/**", "web/**"], "the main checkout's folder list, then the global one, once each");
+	assert.deepEqual(granted.tier2Globs?.slice(0, 3), ["risk-map.yml", ".pi/**", "**/product-pack.yml"], "after the job's own risk map: here none, so the built-in list (#159)");
 	writeFileSync(join(home, "settings.json"), "{}");
-	assert.equal(req({}).tier2Globs, undefined, "none set: nothing to pass");
+	assert.equal(req({ riskMap: { globs: [] } }).tier2Globs?.length, 3, "none set and an empty map: the always list only");
 });
 
 describe("a list run's job (#96)", () => {

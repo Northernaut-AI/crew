@@ -5,6 +5,7 @@ import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
 import { refuseNewJob, spendLine, spendReport } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
+import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
@@ -31,8 +32,10 @@ import { approveArgs, need, rejectArgs } from "./cli-args.ts";
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
   crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--run-tests]
-                 [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--model <role>=<model>]
-                                      start a job (plans, then waits for your approval); --skip-plan-approval: no person approves the plan;
+                 [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]
+                                      start a job (plans, then waits for your approval); --triage: a triager first checks the repo's issues and PRs
+                                      for the same work, then the task becomes an issue assigned to you (or the job stops and names it); --file-enhancements: ideas are filed
+                                      after each step, not when the job stops; --skip-plan-approval: no person approves the plan;
                                       --skip-push-approval: no person approves an approving review; --auto-approve: both;
                                       --model picks one role's model and reasoning for this job, and can repeat; each flag beats crew's settings
   crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]
@@ -52,12 +55,13 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew resume [<job>] [--cost-cap <usd> [--cap-only]]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets the job's cap,
                                       also while it runs or waits (a running job takes it at its next check, with no second run);
                                       --cap-only: only save the cap, never run the job (the panel's Change cost cap)
-  crew log <job> [planner|reproducer|worker|reviewer|coach]   show step outputs
+  crew log <job> [planner|reproducer|worker|reviewer|coach|triager]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
-  crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews]   start a job that fixes the failing checks of an open PR (--reviews: its open review comments, then replies on each thread), on the PR's own branch (approve it to push)
+  crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews | --conflicts]   start a job that fixes the failing checks of an open PR (--reviews: its open review comments, then replies on each thread;
+                                      --conflicts: merges its base in and resolves the conflicts), on the PR's own branch (approve it to push)
   crew board [--repo <path>] --issue <n> [--skip-plan-approval] [--skip-push-approval] [--seen <n>=<time>]   start a job for one issue you chose, in its own worktree, and assign it to you; the skips are for this job only
   crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...]   a list run: the issues you chose, in your order, one at a time; it approves each plan
                                       and push and merges each PR itself, unless a stop applies (needs the permission gate)
@@ -96,10 +100,10 @@ function summary(job: Job): string {
 }
 
 const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model", "--base"];
-const RUN_FLAGS = ["--no-issues", "--file-issues", "--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval", "--run-tests", "--no-run-tests"];
+const RUN_FLAGS = ["--no-issues", "--file-issues", "--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval", "--run-tests", "--no-run-tests", "--triage", "--no-triage", "--file-enhancements", "--no-file-enhancements"];
 
 /** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
-export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; base?: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; runTests?: boolean; models?: RoleModels; costCap?: number } {
+export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; base?: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; runTests?: boolean; triage?: boolean; fileEnhancements?: boolean; models?: RoleModels; costCap?: number } {
 	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
 	// A typo in an opt-out (`--no-auto-aprove`) must not leave the global skip on (#77).
 	for (let i = 0; i < args.length; i++) {
@@ -111,17 +115,19 @@ export function runArgs(args: string[], cwd = process.cwd()): { task: string; re
 		return args.includes(on) ? true : args.includes(off) ? false : undefined;
 	};
 	const task = positional(args, RUN_VALUE_OPTIONS).join(" ").trim();
-	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--run-tests | --no-run-tests] [--model <role>=<model>]');
+	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--run-tests | --no-run-tests] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]');
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
 	const noIssues = choice("--no-issues", "--file-issues");
 	const autoApprove = choice("--auto-approve", "--no-auto-approve");
 	const skipPlanApproval = choice("--skip-plan-approval", "--no-skip-plan-approval");
 	const skipPushApproval = choice("--skip-push-approval", "--no-skip-push-approval");
 	const runTests = choice("--run-tests", "--no-run-tests");
+	const triage = choice("--triage", "--no-triage");
+	const fileEnhancements = choice("--file-enhancements", "--no-file-enhancements");
 	const models = parseModelArgs(args);
 	const base = optionValue(args, "--base");
 	if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error("--base must be a branch name");
-	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(base ? { base } : {}), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(skipPlanApproval !== undefined ? { skipPlanApproval } : {}), ...(skipPushApproval !== undefined ? { skipPushApproval } : {}), ...(runTests !== undefined ? { runTests } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}) };
+	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(base ? { base } : {}), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(skipPlanApproval !== undefined ? { skipPlanApproval } : {}), ...(skipPushApproval !== undefined ? { skipPushApproval } : {}), ...(runTests !== undefined ? { runTests } : {}), ...(triage !== undefined ? { triage } : {}), ...(fileEnhancements !== undefined ? { fileEnhancements } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}) };
 }
 
 /** A CI job keeps its rules in whichever process approves or resumes it: no tokens for Pi, plain push, draft PR, its own base. */
@@ -219,9 +225,9 @@ async function main(argv: string[]) {
 				process.exitCode = await ciMain(rest, async () => new Crew(store, await createEngine({ ci: true, dropEnv: CI_DROP_ENV }), new CiGitActions(), ciConfig(home)));
 				return;
 			}
-			const { task, repo, autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, ...opts } = runArgs(rest);
-			const chosen = resolveRunOptions(readSettings(home), { autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests }, process.env.CREW_PI_NO_EXTENSIONS === "1");
-			console.log(`Planning in ${repo} ...`);
+			const { task, repo, autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements, ...opts } = runArgs(rest);
+			const chosen = resolveRunOptions(readSettings(home), { autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements }, process.env.CREW_PI_NO_EXTENSIONS === "1");
+			console.log(chosen.triage ? `Checking ${repo}'s issues and PRs for the same work first ...` : `Planning in ${repo} ...`);
 			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
 			if (chosen.skipPushApproval) console.log("Push approval is skipped: an approving review opens the PR with no person.");
 			if (chosen.runTests) console.log("WARNING: crew runs the repo's test command on this machine, outside the permission gate. The worker can change what it runs (package.json scripts, test files). A sandbox job runs no tests on the host.");
@@ -328,10 +334,11 @@ async function main(argv: string[]) {
 			const { realExec } = await import("./panel/health.ts");
 			// A fix job never skips an approval: it pushes to a branch someone else may own, with commits shaped by CI log text.
 			const { noIssues } = resolveRunOptions(readSettings(home), {});
-			const { branch, sha, author, task, comments, note } = await (rest.includes("--reviews") ? readReviewFix : readFixablePr)(repo, pr, realExec, home, lookedAt);
+			if (rest.includes("--reviews") && rest.includes("--conflicts")) throw new Error("choose one of --reviews and --conflicts");
+			const { branch, sha, author, task, comments, note, base } = await (rest.includes("--reviews") ? readReviewFix : rest.includes("--conflicts") ? readConflictFix : readFixablePr)(repo, pr, realExec, home, lookedAt);
 			if (author) console.log(`PR #${pr} is by ${author}: the push adds commits to their branch.`);
 			const crew = await getCrew();
-			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, fixSha: sha, fixPr: pr, ...(comments ? { reviewComments: comments, ...(note ? { reviewNote: note } : {}) } : {}), ...(noIssues ? { noIssues } : {}) }));
+			const job = await startFixJob(store, home, repo, pr, branch, () => crew.start(task, repo, { worktree: true, fixBranch: branch, fixSha: sha, fixPr: pr, ...(base ? { mergeBase: base } : {}), ...(comments ? { reviewComments: comments, ...(note ? { reviewNote: note } : {}) } : {}), ...(noIssues ? { noIssues } : {}) }));
 			console.log(summary(job));
 			process.exitCode = exitCodeFor([job]);
 			return;
@@ -357,7 +364,7 @@ export function prArgs(args: string[]): { repo: string; pr: number; sha?: string
 	const value = (name: string) => optionValue(args, name);
 	const repo = value("--repo");
 	const pr = Number(value("--pr"));
-	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready --repo <path> --pr <n>; crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews]");
+	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready --repo <path> --pr <n>; crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews | --conflicts]");
 	const sha = value("--sha");
 	if (sha !== undefined && !FULL_SHA.test(sha)) throw new Error("--sha must be a full commit id (40 hex characters)");
 	const method = value("--method");

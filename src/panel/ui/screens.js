@@ -235,7 +235,7 @@ async function logsScreen() {
 	const [entries, running, runs] = await Promise.all([api(`/api/log?${p}`), api("/api/running"), api("/api/runs")]);
 	const shown = filterLog(entries, { q: f.q }).reverse();
 	return `<div class="stack">
-		<div class="row"><select id="l-role" class="field grow" aria-label="Agent"><option value="">All agents</option>${["planner", "reproducer", "worker", "reviewer", "coach"].map((r) => `<option ${f.role === r ? "selected" : ""}>${r}</option>`).join("")}</select>
+		<div class="row"><select id="l-role" class="field grow" aria-label="Agent"><option value="">All agents</option>${["planner", "reproducer", "worker", "reviewer", "coach", "triager"].map((r) => `<option ${f.role === r ? "selected" : ""}>${r}</option>`).join("")}</select>
 		<input id="l-q" class="field grow" type="search" placeholder="Search text" value="${esc(f.q)}" aria-label="Search logs">
 		<input id="l-job" class="field grow" placeholder="Job id" value="${esc(f.jobId)}" aria-label="Job id" autocapitalize="off"><input id="l-repo" class="field grow" placeholder="Repo path" value="${esc(f.repo)}" aria-label="Repo" autocapitalize="off"></div>
 		<div class="columns" data-results>

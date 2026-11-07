@@ -8,7 +8,7 @@ export interface Stats {
 	byRole: Record<Role, RoleStats>;
 }
 
-const ROLES: Role[] = ["planner", "reproducer", "worker", "reviewer", "coach"];
+const ROLES: Role[] = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"];
 
 /** Nearest-rank percentile of an ascending list; 0 for an empty list. */
 function percentile(sorted: number[], q: number): number {

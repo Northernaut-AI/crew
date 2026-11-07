@@ -1,3 +1,4 @@
+import { jobTier2Globs, tier2Hits } from "./ci-checks.ts";
 import { noCommitsNote } from "./flow-stops.ts";
 import { fewFiles, testsLocally } from "./flow-steps.ts";
 import type { Actions, Job, Step } from "./types.ts";
@@ -15,6 +16,10 @@ import type { Actions, Job, Step } from "./types.ts";
  *
  * Sync points: before each worker round after the first, when a review approves (before push approval), and at the push.
  * PR fix jobs follow their PR's base (ADR 0011) and CI jobs start fresh for a short run: neither syncs.
+ *
+ * A conflict fix (`crew fix-pr --conflicts`, #94) is a PR fix job that merges once, at its start: crew merges origin/<base> into
+ * the PR's branch (conflicts left in the files, or a merge commit when it merges cleanly), and worker round 1 is the resolve round
+ * above. Then it follows its PR's base as any fix job.
  */
 
 /** Each merge costs a round and a review: past this many in one job, a person decides on each more (a busy main). */
@@ -25,7 +30,7 @@ export const syncs = (job: Job): boolean => !job.ci && !job.pushTo;
 type SyncActions = Actions & Required<Pick<Actions, "fetchBase" | "mergeConflicts" | "merge" | "mergeBase" | "commitsTouching">>;
 const canSync = (a: Actions): a is SyncActions => !!(a.fetchBase && a.mergeConflicts && a.merge && a.mergeBase && a.commitsTouching);
 
-const mergeMessage = (job: Job, base: string) => `Merge origin/${base} into ${job.branch} (crew)`;
+const mergeMessage = (job: Job, base: string) => `Merge origin/${base} into ${job.pushTo ?? job.branch} (crew)`;
 
 /** Stops the job at needs_human with `note`; true, so the dispatcher goes on from the new status. */
 function hold(job: Job, note: string, save: () => void): true {
@@ -42,8 +47,11 @@ async function dirtyStop(actions: Actions, job: Job, save: () => void): Promise<
 	return loose.length > 0 && hold(job, `uncommitted changes in the tree, so crew cannot merge the base branch in: ${fewFiles(loose)}: commit or remove them, then approve`, save);
 }
 
-/** Files to which `from..head` added conflict markers: every file it changed, not only the ones crew saw conflict. */
-async function markersLeft(actions: Actions, job: Job, from: string | undefined, head: string): Promise<string[]> {
+/**
+ * Files to which `from..head` added conflict markers: `<<<<<<<` or `>>>>>>>` in every file it changed, and in the files that had
+ * conflicts (`conflicted`) also `|||||||` (diff3) and a line that is only `=======`, which elsewhere can be a heading underline.
+ */
+async function markersLeft(actions: Actions, job: Job, from: string | undefined, head: string, conflicted: string[] = []): Promise<string[]> {
 	if (!actions.diff || !from) return [];
 	const changed = await actions.changedFiles(job.repo, from, head);
 	const diff = changed.length ? await actions.diff(job.repo, from, head, changed) : "";
@@ -52,14 +60,36 @@ async function markersLeft(actions: Actions, job: Job, from: string | undefined,
 	for (const line of diff.split("\n")) {
 		const header = /^diff --git a\/.* b\/(.*)$/.exec(line);
 		if (header) file = header[1];
-		else if (/^\+(<<<<<<<|>>>>>>>)( |$)/.test(line)) hits.add(file);
+		else if (/^\+(<<<<<<<|>>>>>>>)( |\r?$)/.test(line) || (conflicted.includes(file) && /^\+(\|\|\|\|\|\|\|( |\r?$)|=======\r?$)/.test(line))) hits.add(file);
 	}
 	return [...hits];
 }
 
-/** At the start, after the branch or worktree setup fetched origin/<base>: the commit the branch starts from. */
-export async function startSync(actions: Actions, job: Job): Promise<void> {
+/**
+ * At the start, after the branch or worktree setup fetched origin/<base>: the commit the branch starts from. A conflict fix (#94,
+ * `mergeBase`): crew starts the merge of origin/<mergeBase>, so the plan already sees the conflicts. Returns why the job cannot
+ * start (it is then cancelled, never failed: a resume would plan without the merge). `syncedSha` is the merged base from here, so
+ * the reviewer's diff (`reviewBase`) is the PR's change on the new base, with the resolutions, not the base's own history.
+ */
+export async function startSync(actions: Actions, job: Job, mergeBase?: string, home?: string): Promise<string | undefined> {
 	if (syncs(job) && canSync(actions)) job.syncedSha = (await actions.head(job.repo)).sha;
+	if (mergeBase === undefined || !job.pushTo) return undefined;
+	try {
+		if (!canSync(actions)) throw new Error("these actions cannot merge");
+		const { base, sha } = await actions.fetchBase(job.repo, mergeBase);
+		const head = (await actions.head(job.repo)).sha;
+		if (await actions.isAncestor(job.repo, sha, head)) return `${job.pushTo} already has origin/${base} (${sha.slice(0, 7)}): there is nothing to merge`;
+		const files = await actions.mergeConflicts(job.repo, sha);
+		await actions.merge(job.repo, sha, mergeMessage(job, base), files.length > 0); // exit 1 with this merge waiting is the conflict; anything else throws
+		job.syncMerge = { base, sha, round: job.round, ...(files.length ? { files, started: true } : { commit: (await actions.head(job.repo)).sha }) };
+		job.syncMerges = 1;
+		job.syncedSha = sha;
+		const tier2 = home === undefined ? [] : tier2Hits(files, jobTier2Globs(job, home));
+		if (tier2.length) job.reviewNote = `the conflict includes Tier 2 file${tier2.length === 1 ? "" : "s"} (${fewFiles(tier2)}), which a crew step cannot change: approve only if a person resolves ${tier2.length === 1 ? "it" : "them"}, or reject`;
+		return undefined;
+	} catch (e) {
+		return `the merge of origin/${mergeBase} could not start: ${e instanceof Error ? e.message : e}`;
+	}
 }
 
 /**
@@ -135,13 +165,29 @@ export const mergeRoundMessage = (job: Job): string | undefined => (job.syncMerg
 export async function workerRoundStop(actions: Actions, job: Job, step: Step, head: string, advanced: boolean): Promise<string | undefined> {
 	const m = job.syncMerge;
 	if (m?.round !== job.round || m.held) return advanced ? undefined : noCommitsNote(job, step);
-	if (await actions.isAncestor(job.repo, m.sha, head)) job.syncedSha = m.sha;
+	const merged = await actions.isAncestor(job.repo, m.sha, head);
+	if (merged) job.syncedSha = m.sha;
 	delete m.started; // the round is over: a merge in the tree from now on is not crew's to abort
 	if (!m.files) return undefined;
-	if (!advanced || job.syncedSha !== m.sha) return `the worker round did not finish the merge of origin/${m.base} (${m.sha.slice(0, 7)}): merge it into ${job.branch} yourself, resolve, commit, then approve`;
-	const markers = await markersLeft(actions, job, step.headBefore, head);
+	if (!advanced || !merged) return `the worker round did not finish the merge of origin/${m.base} (${m.sha.slice(0, 7)}): merge it into ${job.branch} yourself, resolve, commit, then approve`;
+	const markers = await markersLeft(actions, job, step.headBefore, head, m.files);
 	if (markers.length) return `the merge commit still has conflict markers in ${fewFiles(markers)}: fix them by hand, commit, then approve`;
+	if (job.mergeBase && step.headBefore) {
+		m.commit = await actions.firstMerge?.(job.repo, m.sha, head); // the merge itself, for the reviewer's `git show --remerge-diff` (#94)
+		return oneSideKept(actions, job, m.files, m.sha, step.headBefore, head);
+	}
 	return undefined;
+}
+
+/**
+ * A conflict fix (#94): a conflicted file that ended up exactly as one side had it. Keeping one side can be right, but it can also
+ * drop the other side's change to make the merge go through, which a diff from the merged base does not show. A person decides.
+ */
+async function oneSideKept(actions: Actions, job: Job, files: string[], base: string, pr: string, head: string): Promise<string | undefined> {
+	const [fromBase, fromPr] = await Promise.all([actions.changedFiles(job.repo, base, head), actions.changedFiles(job.repo, pr, head)]);
+	const kept = files.flatMap((f) => (!fromBase.includes(f) ? [`${f} (as on ${job.syncMerge?.base ?? "the base"})`] : !fromPr.includes(f) ? [`${f} (as on ${job.pushTo ?? "the PR branch"})`] : []));
+	if (!kept.length) return undefined;
+	return `the resolution keeps only one side of ${fewFiles(kept)}: that can be right, but it may drop the other side's change. Check it (git show --remerge-diff ${job.syncMerge?.commit?.slice(0, 12) ?? "the merge commit"}), fix it if needed and commit, then approve; or reject`;
 }
 
 /**
@@ -164,7 +210,7 @@ export async function afterSyncStop(actions: Actions, job: Job, to: "working" | 
 	const head = (await actions.head(job.repo)).sha;
 	if (!(await actions.isAncestor(job.repo, m.sha, head))) return "working";
 	// Merged by hand. Refused, as a bad --base is, so the job waits as it was: its markers must not reach a review.
-	const markers = await markersLeft(actions, job, job.syncedSha, head);
+	const markers = await markersLeft(actions, job, job.syncedSha, head, m.files);
 	if (markers.length) throw new Error(`the merge you made still has conflict markers in ${fewFiles(markers)}: fix them, commit, then approve`);
 	job.syncedSha = m.sha;
 	return "reviewing";

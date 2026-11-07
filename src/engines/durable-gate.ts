@@ -4,7 +4,7 @@
  * ask Jev about is blocked, since a crew step has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts).
  * First, for every tool, crew's own state by resolved path (the panel token, settings, job files, where a one-time grant
  * lives, ADR 0014); then, for a shell command, outbound, dangerous, read-only, Tier 2 and outside paths, the exact grants and
- * the allowed list; for a file change, Tier 2. Crew's settings Tier 2 globs are added to the gate's list, as CREW_TIER2_GLOBS.
+ * the allowed list; for a file change, Tier 2. Crew's Tier 2 globs (the job's risk map and the settings, #159) are added to the gate's list, as CREW_TIER2_GLOBS.
  */
 
 import type { CommandAsk, NotGrantable } from "../types.ts";
@@ -41,7 +41,7 @@ export interface GateInput {
 	allowedCommands?: string[];
 	/** A person's one-time grants (ADR 0014), as CREW_GRANTED_COMMANDS: only the exact command, trimmed. */
 	grantedCommands?: string[];
-	/** Crew's settings Tier 2 globs, as CREW_TIER2_GLOBS: added to the gate's list. */
+	/** Crew's Tier 2 globs (the job's risk map and the settings, #159), as CREW_TIER2_GLOBS: added to the gate's list. */
 	tier2Globs?: string[];
 	/** The tool call's whole input, checked for crew's state, and `<CREW_HOME>`. */
 	input?: unknown;

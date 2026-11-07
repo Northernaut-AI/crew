@@ -32,7 +32,7 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  *   inside the step: only the crew pushes, after a human approves.
  * - CREW_ALLOWED_COMMANDS (JSON) lists the product's own commands and the test command, which the gate
  *   then allows without a human or Jev (CI, and local jobs since #69). CREW_GRANTED_COMMANDS (JSON) holds a person's
- *   one-time grants, which the gate allows only as typed (#101), and CREW_TIER2_GLOBS (JSON) the settings' Tier 2 globs (#145).
+ *   one-time grants, which the gate allows only as typed (#101), and CREW_TIER2_GLOBS (JSON) every Tier 2 glob crew's checks use: the job's risk map and the settings (#145, #159).
  * - Every argument is checked against SAFE_ARG before it reaches cmd.exe on Windows.
  */
 /**

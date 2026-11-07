@@ -22,3 +22,18 @@ test("two quick Fix checks taps on one PR start one fix job (#90)", async () => 
 	assert.match(String((results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason), /already has a fix job/);
 	assert.equal(store.list().length, 1);
 });
+
+test("with no permission gate, every fix job is refused, a conflict fix too, as the panel refuses it (#94)", async () => {
+	const home = mkdtempSync(join(tmpdir(), "crew-fix-plain-"));
+	const store = new Store(home);
+	const saved = process.env.CREW_PI_NO_EXTENSIONS;
+	process.env.CREW_PI_NO_EXTENSIONS = "1";
+	let started = false;
+	try {
+		await assert.rejects(startFixJob(store, home, "/w", 7, "feature/x", async () => ((started = true), {} as Job)), /needs the permission gate; this run has none/);
+	} finally {
+		saved === undefined ? delete process.env.CREW_PI_NO_EXTENSIONS : (process.env.CREW_PI_NO_EXTENSIONS = saved);
+	}
+	assert.equal(started, false);
+	assert.equal(store.list().length, 0);
+});
