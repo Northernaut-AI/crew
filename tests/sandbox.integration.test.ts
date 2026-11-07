@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ensureSandbox, hostUser, removeSandbox, sandboxRunArgs } from "../src/sandbox.ts";
+import { ensureSandbox, hostUser, removeSandbox, sandboxRoot, sandboxRunArgs } from "../src/sandbox.ts";
 import { skipOrFail } from "./e2e/pi-env.ts";
 
 const docker = (args: string[], timeout = 30_000) => spawnSync("docker", args, { encoding: "utf8", timeout, windowsHide: true });
+/** For a failure message: who the container runs as and what it sees of its mounts (#60 is not verified on macOS). */
+const seenIn = (name: string) => docker(["exec", name, "sh", "-c", "id; ls -lnd /work /work/.git /repo.git 2>&1"]).stdout;
 
 /** Real Docker: a container started with crew's own arguments sees only its folder, at /work, with no network. */
 test("sandbox container: writes reach the job folder, no network, nothing else of the host", { timeout: 15 * 60_000 }, async (t) => {
@@ -24,12 +26,13 @@ test("sandbox container: writes reach the job folder, no network, nothing else o
 		rmSync(dir, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
 	});
-	const run = docker(sandboxRunArgs(name, dir, { image: "node:24-bookworm-slim", network: "none" }, undefined, hostUser()), 10 * 60_000);
+	// The folder crew mounts, as ensureSandbox does: on macOS tmpdir() is under /var, a link to /private/var (#60, as #31).
+	const run = docker(sandboxRunArgs(name, sandboxRoot(dir), { image: "node:24-bookworm-slim", network: "none" }, undefined, hostUser()), 10 * 60_000);
 	assert.equal(run.status, 0, run.stderr);
 	const exec = (cmd: string[]) => docker(["exec", "-w", "/work", name, ...cmd], 60_000);
 
 	const write = exec(["sh", "-c", "echo ok > /work/ok.txt"]);
-	assert.equal(write.status, 0, write.stderr);
+	assert.equal(write.status, 0, `${write.stderr}${seenIn(name)}`);
 	assert.ok(existsSync(join(dir, "ok.txt")));
 	assert.equal(readFileSync(join(dir, "ok.txt"), "utf8").trim(), "ok");
 
@@ -50,7 +53,7 @@ const git = (cwd: string, ...args: string[]) => {
 test("sandbox container: .git is read-only for a checkout and for a worktree (crew board); git still works", { timeout: 15 * 60_000 }, async (t) => {
 	const info = docker(["info"]);
 	if (info.status !== 0) return skipOrFail(t, `Docker is not available (docker info: ${info.error?.message ?? `exit ${info.status}`})`);
-	const base = mkdtempSync(join(tmpdir(), "crew sbxgit-"));
+	const base = realpathSync(mkdtempSync(join(tmpdir(), "crew sbxgit-"))); // as above: the real path, so host git and the mounts name the same folders
 	const repo = join(base, "repo");
 	const wt = join(base, "wt dir");
 	git(base, "init", "-q", "-b", "main", repo);
@@ -69,7 +72,7 @@ test("sandbox container: .git is read-only for a checkout and for a worktree (cr
 		const name = await ensureSandbox({ id, repo: folder }, cfg);
 		const exec = (cmd: string) => docker(["exec", "-w", "/work", name, "sh", "-c", cmd], 60_000);
 		const status = exec("git status --porcelain && git rev-parse --abbrev-ref HEAD");
-		assert.equal(status.status, 0, `${folder}: ${status.stderr}`);
+		assert.equal(status.status, 0, `${folder}: ${status.stderr}${seenIn(name)}`);
 		assert.match(status.stdout, folder === wt ? /crew\/it/ : /main/);
 		const hook = exec(`echo x > ${gitPath}/hooks/pre-commit`);
 		assert.notEqual(hook.status, 0, `${folder}: a hook could be written in the container`);

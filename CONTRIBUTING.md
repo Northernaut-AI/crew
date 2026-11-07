@@ -2,6 +2,10 @@
 
 Same process as northernaut-pi: branch, tests first (`npm test`), push, PR, review by a different model, squash-merge. Tier 2 files in `risk-map.yml` need a human approval.
 
+## Before a PR
+
+The two tests in `tests/sandbox.integration.test.ts` need Docker. They pass on Linux. On macOS they are not verified since the #60 fix: if one fails there, its message shows the container's user and its mounts; add that to #60.
+
 ## How we decide
 
 The tier of the paths a PR touches sets who must approve it. The tiers are in `risk-map.yml`.
