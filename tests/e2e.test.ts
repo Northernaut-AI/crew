@@ -63,6 +63,21 @@ describe("crew against real Pi", () => {
 		assert.ok(!existsSync(join(dir, "web")), "the settings glob stopped the write");
 	});
 
+	test("a granted one-word command runs, the same with one more word is refused, and one word or a last option is grantable (#158)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { dir, agentDir } = setup(t, { worker: [{ tool: "bash", args: { command: "make" } }, { tool: "bash", args: { command: "make other" } }, { tool: "bash", args: { command: "make -B" } }, { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		writeFileSync(join(dir, "Makefile"), "made.txt:\n\ttouch made.txt\nother:\n\ttouch other.txt\n");
+		const result = await new PiEngine(pi).runStep(step(dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: ["make"] }));
+		assert.ok(existsSync(join(dir, "made.txt")), "the granted one-word command ran");
+		assert.ok(!existsSync(join(dir, "other.txt")), "the same command with one more word did not");
+		assert.deepEqual(result.asks, [{ command: "make other", reason: "Unchecked command (Jev unavailable)" }, { command: "make -B", reason: "Unchecked command (Jev unavailable)" }], "both grantable now, the one that ends with an option too");
+		assert.equal(result.ungrantable, undefined);
+	});
+
 	test("the real gate enforces a Tier 2 glob that only the main checkout's risk-map.yml has, not the job worktree's (#159)", async (t) => {
 		const pi = piCommand();
 		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");

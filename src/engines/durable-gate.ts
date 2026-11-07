@@ -126,17 +126,15 @@ const HIDDEN = /[^\P{Cc}\n\t\r]|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u;
  * is kept as the gate compares it (trimmed only), so a multi-line command matches its grant. `why` says it cannot be granted:
  * - "too long": over MAX_ASK_CHARS (`tooLong`: the caller measured the trimmed command before it kept a part); a cut command is not
  *   what the step ran, so only the cut is kept, to show;
- * - "hidden character": one the person cannot see (HIDDEN);
- * - "one word", "ends with an option": made for the gate's old rule, when a grant went in CREW_ALLOWED_COMMANDS and so also allowed
- *   more plain words (after one word the whole argument list, after an option its value, which can be code: `python3 -c`). Grants
- *   are exact now (CREW_GRANTED_COMMANDS, northernaut-pi ab2a368), and these two stay refused: a person runs them by hand.
+ * - "hidden character": one the person cannot see (HIDDEN).
+ * One word alone (`make`) and a command that ends with an option (`npm test --ci`) are grantable since #158: grants match exactly
+ * (CREW_GRANTED_COMMANDS, northernaut-pi ab2a368), so no plain words can follow them.
  */
 export function jevAsk(command: string, reason: string, tooLong = false): CommandAsk | undefined {
 	const title = GRANTABLE.exec(reason)?.[1];
 	const raw = command.trim();
 	if (!title || !raw) return undefined;
-	const words = raw.split(/\s+/);
-	const why: NotGrantable | undefined = tooLong || raw.length > MAX_ASK_CHARS ? "too long" : HIDDEN.test(raw) ? "hidden character" : words.length < 2 ? "one word" : words.at(-1)!.startsWith("-") ? "ends with an option" : undefined;
+	const why: NotGrantable | undefined = tooLong || raw.length > MAX_ASK_CHARS ? "too long" : HIDDEN.test(raw) ? "hidden character" : undefined;
 	return why ? { command: raw.slice(0, MAX_ASK_CHARS), reason: title, why } : { command: raw, reason: title };
 }
 
