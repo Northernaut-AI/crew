@@ -8,7 +8,7 @@ import { spendReport } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
 import { mergeTier2, riskMapGlobs, tier2Builtins } from "../ci-checks.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
-import { type CrewSettings, globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, replacesTier2Defaults, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
+import { type CrewSettings, globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
@@ -17,18 +17,11 @@ import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
 
-/** What the Risk map section shows for a scope: the built-in lists, the globs that apply with their sources, and whether a setting replaces the built-in list. */
+/** What the Risk map section shows for a scope: the built-in lists, and the globs that apply with their sources. */
 function riskMap(settings: CrewSettings, repo: string | undefined) {
 	const global = settings.tier2Paths ?? [];
-	if (!repo) return { ...tier2Builtins(), sources: mergeTier2(undefined, [], global), lowers: global.length > 0 };
-	return { ...tier2Builtins(), sources: mergeTier2(riskMapGlobs(repo), settingsTier2(settings, repo).folder, global), lowers: replacesTier2Defaults(settings, repo) };
-}
-
-/** A save of Tier 2 globs that leaves the built-in list unused for its scope says so: crew's checks then ask less than the permission gate does. */
-function tier2Warning(settings: CrewSettings, update: Record<string, unknown>): string | undefined {
-	if (!Array.isArray(update.tier2Paths) || !update.tier2Paths.length) return undefined;
-	if (typeof update.repo === "string") return replacesTier2Defaults(settings, resolve(update.repo)) ? `These paths replace the built-in Tier 2 list for ${resolve(update.repo)}, which has no risk-map.yml. Crew's own checks use them; the permission gate still uses its own list.` : undefined;
-	return "These paths replace the built-in Tier 2 list in every folder that has no risk-map.yml. Crew's own checks use them; the permission gate still uses its own list.";
+	if (!repo) return { ...tier2Builtins(), sources: mergeTier2(undefined, [], global) };
+	return { ...tier2Builtins(), sources: mergeTier2(riskMapGlobs(repo), settingsTier2(settings, repo).folder, global) };
 }
 
 export interface PanelOptions {
@@ -234,8 +227,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				try {
 					const settings = updateSettings(readSettings(home), body);
 					saveSettings(home, settings);
-					const warning = tier2Warning(settings, body);
-					return sendJson(res, 200, { settings, ...(warning ? { warning } : {}) });
+					return sendJson(res, 200, { settings });
 				} catch (e) {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}

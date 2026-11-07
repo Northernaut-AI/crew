@@ -102,8 +102,8 @@ export async function saveRiskMapForm() {
 			error.textContent = problem;
 			return false;
 		}
-		const { warning } = await api("/api/settings", { tier2Paths: paths, ...(state.riskScope ? { repo: state.riskScope } : {}) });
-		notify(warning ? `Paths saved. ${warning}` : "Paths saved.");
+		await api("/api/settings", { tier2Paths: paths, ...(state.riskScope ? { repo: state.riskScope } : {}) });
+		notify("Paths saved.");
 		return true;
 	} catch (e) {
 		if (e.auth) throw e;

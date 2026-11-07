@@ -751,7 +751,7 @@ test("Settings explains each Tier 2 choice: what the job does and what the Board
 });
 
 describe("panel Risk map section", () => {
-	const map = { defaults: ["risk-map.yml", ".env*", "package.json"], always: ["risk-map.yml", ".pi/**"], lowers: false, sources: [{ glob: "risk-map.yml", source: "always" }, { glob: "src/<x>/**", source: "global" }, { glob: "**/auth/**", source: "defaults" }] };
+	const map = { defaults: ["risk-map.yml", ".env*", "package.json"], always: ["risk-map.yml", ".pi/**"], sources: [{ glob: "risk-map.yml", source: "always" }, { glob: "src/<x>/**", source: "global" }, { glob: "**/auth/**", source: "defaults" }] };
 	const section = (settings: object = {}, m: object = map, scope = "", folders: string[] = []) => riskMapSection(settings, m, scope, folders);
 
 	test("each glob shows its source, a reason when crew has one, and a glob cannot break the markup", () => {
@@ -798,10 +798,11 @@ describe("panel Risk map section", () => {
 		const html = section();
 		assert.match(html, /<\/ul>\s*<p class="muted" id="rm-note">[^<]*<\/p>\s*<p class="note warn" id="rm-gate"><b>Crew's checks use these paths; the permission gate does not\.<\/b> The gate reads only the repo's risk-map\.yml/);
 		assert.doesNotMatch(html, /<details/, "nothing here is folded away");
-		assert.match(html, /<h3>The built-in list<\/h3>\s*<p class="muted">In use here/);
+		assert.match(html, /<h3>The built-in list<\/h3>\s*<p class="muted">In use in every folder with no risk-map\.yml\./);
+		assert.match(section({}, map, "/r", ["/r"]), /<p class="muted">In use here: this folder has no risk-map\.yml\./);
 		assert.match(html, /<ul class="risk-list" aria-label="The built-in list"><li><code>risk-map\.yml<\/code> <span class="chip">Always<\/span> <span class="muted">crew&#39;s own rules/);
 		assert.match(html, /<code>\.env\*<\/code> <span class="muted">secrets<\/span>/);
-		assert.match(section({}, { ...map, sources: map.sources.filter((s) => s.source !== "defaults") }), /Not in use here\. Crew uses it only in a folder with no risk-map\.yml/);
+		assert.match(section({}, { ...map, sources: map.sources.filter((s) => s.source !== "defaults") }), /Not in use here: the folder's risk-map\.yml takes its place\./);
 	});
 
 	test("one row per path, each with its own label, problem line and Remove button; an Add path box with examples (#149)", () => {
@@ -830,14 +831,15 @@ describe("panel Risk map section", () => {
 		const one = section({}, map, "/r", ["/r"]);
 		assert.match(one, /id="rm-scope-folder" name="rm-scope-kind" value="folder" checked> This folder/);
 		assert.match(one, /<div class="row scope-row" ><select id="rm-scope"/);
-		assert.match(all, /The lists add up: a folder uses its repo's risk-map\.yml, the paths for all folders and its own paths together\. In a folder with no risk-map\.yml, the paths you set replace the built-in list\./);
+		assert.match(all, /The lists add up: a folder uses its repo's risk-map\.yml \(or the built-in list, when it has none\), the paths for all folders and its own paths together\. Your paths never remove a path\./);
+		assert.doesNotMatch(all, /replace the built-in list/, "#153: they only add");
 		assert.match(one, /<h3>Your paths for this folder<\/h3>/);
 		assert.match(all, /<h3>Your paths for all folders<\/h3>/);
 	});
 
-	test("the warning shows only when the paths replace the built-in list", () => {
-		assert.match(section(), /id="rm-warn" hidden/);
-		assert.doesNotMatch(section({}, { ...map, lowers: true }), /id="rm-warn" hidden/);
+	test("no warning about replacing the built-in list: the paths only add (#153)", () => {
+		assert.doesNotMatch(section(), /rm-warn/);
+		assert.doesNotMatch(ui("settings.js"), /warning/, "a save answers with no warning");
 	});
 
 	test("each path is checked on input by the server's rule, and a refused row stops the save (#149)", () => {

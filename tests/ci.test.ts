@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import {
 	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciPlan, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact, reproTestEdits,
-	planScenarios, resolveTestCommand, safeMarkdown, scenarioProblems, scrubbedEnv, shellTestRunner, splitPrSummary, TEST_FILE, tier2Builtins, tier2Globs, tier2Hits, tier2Lowered, tier2Sources, yamlValue,
+	planScenarios, resolveTestCommand, safeMarkdown, scenarioProblems, scrubbedEnv, shellTestRunner, splitPrSummary, TEST_FILE, tier2Builtins, tier2Globs, tier2Hits, tier2Sources, yamlValue,
 } from "../src/ci.ts";
 import { gitIn } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
@@ -312,15 +312,17 @@ describe("Tier 2 globs from the settings", () => {
 		assert.equal(src(b, home)["g/**"], "global");
 	});
 
-	test("the defaults apply only with no repo file and no setting", () => {
-		const home = settingsHome({ tier2Paths: ["g/**"] });
+	test("with no repo file the defaults apply, and a settings list adds to them, as in the gate (#153)", () => {
 		const none = repo();
 		assert.equal(src(none, settingsHome())["**/auth/**"], "defaults");
 		assert.equal(src(none, settingsHome())["risk-map.yml"], "always");
-		assert.equal(src(none, settingsHome({ tier2Paths: [] }))["**/auth/**"], "defaults", "an empty list is no setting");
-		assert.equal(src(none, home)["**/auth/**"], undefined, "a list replaces the defaults");
-		assert.deepEqual(tier2Globs(none, home), ["risk-map.yml", ".pi/**", "**/product-pack.yml", "g/**"]);
-		assert.equal(src(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } }))["package.json"], undefined, "a folder list replaces them too");
+		// The #153 example: tier2Paths ["web/**"], no risk-map.yml. package.json and .env still stop crew's checks, as the gate refuses them.
+		const home = settingsHome({ tier2Paths: ["web/**"] });
+		assert.equal(src(none, home)["**/auth/**"], "defaults", "a list never replaces the defaults");
+		assert.equal(src(none, home)["web/**"], "global");
+		assert.deepEqual(tier2Hits(["package.json", ".env", "web/a.ts", "src/app.ts"], tier2Globs(none, home)), ["package.json", ".env", "web/a.ts"]);
+		assert.equal(src(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } }))["package.json"], "defaults", "nor does a folder list");
+		assert.deepEqual(new Set(tier2Globs(none, home)), new Set(gateRules.tier2Globs(none, ["web/**"])), "the gate's list, given the same globs");
 	});
 
 	test("a repo file with an empty tier2 gets no defaults, with or without settings", () => {
@@ -340,17 +342,6 @@ describe("Tier 2 globs from the settings", () => {
 		const home = settingsHome();
 		writeFileSync(join(home, "settings.json"), "{ nope");
 		assert.throws(() => tier2Globs(repo(), home), /settings\.json/);
-	});
-
-	test("tier2Lowered: true only with no repo file and a non-empty settings list", () => {
-		const withFile = repo({ "risk-map.yml": RISK });
-		const none = repo();
-		assert.equal(tier2Lowered(none, settingsHome()), false);
-		assert.equal(tier2Lowered(none, settingsHome({ tier2Paths: [] })), false);
-		assert.equal(tier2Lowered(none, settingsHome({ tier2Paths: ["g/**"] })), true);
-		assert.equal(tier2Lowered(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } })), true);
-		assert.equal(tier2Lowered(none, settingsHome({ repos: { [withFile]: { tier2Paths: ["f/**"] } } })), false, "another folder's list does not apply");
-		assert.equal(tier2Lowered(withFile, settingsHome({ tier2Paths: ["g/**"] })), false, "a repo file keeps its own list");
 	});
 
 	test("the built-in lists are readable for the panel", () => {
