@@ -796,7 +796,7 @@ describe("panel Risk map section", () => {
 
 	test("the gate note is a visible note next to the list, and the built-in list is open with its reasons (#145, #149)", () => {
 		const html = section();
-		assert.match(html, /<\/ul>\s*<p class="muted" id="rm-note">[^<]*<\/p>\s*<p class="note" id="rm-gate"><b>The permission gate uses your paths too\.<\/b> Crew stops at the plan and before a push, and crew gives your paths to the gate for each step, so a worker step cannot change such a file\. This needs northernaut-pi ab2a368 or later: an older gate uses only the repo's risk-map\.yml\.<\/p>/);
+		assert.match(html, /<\/ul>\s*<p class="muted" id="rm-note">[^<]*<\/p>\s*<p class="note" id="rm-gate"><b>The permission gate uses your paths too\.<\/b> Crew stops at the plan and before a push, and crew gives your paths to the gate for each step, so the gate refuses a worker step's edit of such a file\. This needs northernaut-pi ab2a368 or later: an older gate uses only the repo's risk-map\.yml\.<\/p>/);
 		assert.doesNotMatch(html, /the permission gate does not/, "#145: the gate reads them now");
 		assert.doesNotMatch(html, /<details/, "nothing here is folded away");
 		assert.match(html, /<h3>The built-in list<\/h3>\s*<p class="muted">In use in every folder with no risk-map\.yml\./);

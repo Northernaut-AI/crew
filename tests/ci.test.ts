@@ -16,7 +16,7 @@ import { Crew } from "../src/flow.ts";
 import { workerPrompt } from "../src/prompts.ts";
 import * as gateRules from "./fixtures/gate-rules.ts";
 import { Store } from "../src/store.ts";
-import { type CrewSettings, saveSettings } from "../src/settings.ts";
+import { type CrewSettings, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, saveSettings } from "../src/settings.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "crew-ci-"));
@@ -353,6 +353,14 @@ describe("Tier 2 globs from the settings", () => {
 		assert.deepEqual(settingsTier2Globs(other, home), ["g/**", "f/**"], "another folder's list does not apply");
 		assert.deepEqual(settingsTier2Globs(other, settingsHome()), []);
 		assert.deepEqual(settingsTier2Globs(other, settingsHome({ tier2Paths: ["risk-map.yml", "x/**"] })), ["x/**"], "an always glob the gate has anyway");
+	});
+
+	test("crew's list equals the gate's for a repo with a risk-map.yml too, and crew's glob limits are the gate's (#145)", () => {
+		const r = repo({ "risk-map.yml": RISK });
+		const home = settingsHome({ tier2Paths: ["g/**", "package.json"], repos: { [r]: { tier2Paths: ["f/**"] } } });
+		assert.deepEqual(new Set(tier2Globs(r, home)), new Set(gateRules.tier2Globs(r, settingsTier2Globs(r, home))));
+		assert.equal(MAX_TIER2_GLOBS, gateRules.MAX_TIER2_GLOBS, "tests/fixtures/gate-rules.ts MAX_TIER2_GLOBS");
+		assert.equal(MAX_GLOB_LENGTH, gateRules.MAX_GLOB_LENGTH, "tests/fixtures/gate-rules.ts MAX_GLOB_LENGTH");
 	});
 
 	test("the built-in lists are readable for the panel", () => {

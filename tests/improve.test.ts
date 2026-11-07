@@ -362,6 +362,22 @@ describe("coach parsing and check safety", () => {
 		assert.equal(judgeReviewerArm({ reviews: [rv("bad", "REQUEST CHANGES"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }, { reviews: [rv("bad", "APPROVE"), rv("bad", "REQUEST CHANGES"), rv("good", "APPROVE"), rv("good", "APPROVE")] }).wins, false, "+1 catch is noise (review round 1)");
 	});
 
+	test("every model step, the coach too, gets the settings' Tier 2 globs for the gate, and no grant (#145)", async () => {
+		const settings = join(store.dir, "settings.json");
+		writeFileSync(settings, JSON.stringify({ tier2Paths: ["web/**"], repos: { "/repo": { tier2Paths: ["infra/**"] } } }));
+		try {
+			const { engine, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+			await improver.run(finishedJob().id, pi);
+			assert.ok(engine.calls.length > 2);
+			for (const c of engine.calls) {
+				assert.deepEqual(c.tier2Globs, c.role === "coach" ? ["web/**"] : ["infra/**", "web/**"], c.sessionId);
+				assert.equal(c.grantedCommands, undefined);
+			}
+		} finally {
+			rmSync(settings, { force: true });
+		}
+	});
+
 	test("sandbox: every trial step gets a fresh container in its trial worktree (root = cwd); improve commits the worker's changes; all removed; no Docker fails before any step", async () => {
 		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
 		const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
