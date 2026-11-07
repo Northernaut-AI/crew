@@ -888,12 +888,13 @@ describe("panel Risk map section", () => {
 		assert.match(edit, /api\("\/api\/settings", \{ tier2Exclude: nextExclude\(own, globs, add\), \.\.\.\(state\.riskScope \? \{ repo: state\.riskScope \} : \{\}\) \}\)/, "the scope as for the paths");
 		assert.match(ui("settings.js"), /state\.riskExcluded = riskMap\.excluded;/);
 		// One save at a time, from the list the last save answered (#143 review).
-		assert.match(edit, /if \(saving\) return;\r?\n\tsaving = true;/);
+		assert.match(edit, /if \(saving\) return notify\(SAVING\);[^\n]*\r?\n\tsaving = true;/, "a click that comes while a save runs shows a notice (#167)");
+		assert.match(edit, /const SAVING = "A save is still running; try again in a moment";/);
 		assert.match(edit, /buttons\.forEach\(\(b\) => b\.setAttribute\("aria-disabled", "true"\)\)/);
 		assert.match(edit, /const answer = await api\("\/api\/settings", [^\n]*\);\r?\n\t\tstate\.riskExcluded = answer\.excluded;/);
 		assert.match(edit, /notify\([^\n]*\+ dropNote\(answer\.dropped\)\);/, "a put back says what else it took out (#167)");
 		assert.match(edit, /finally \{\r?\n\t\tsaving = false;\r?\n\t\tbuttons\.forEach\(\(b\) => b\.removeAttribute\("aria-disabled"\)\);/);
-		assert.match(edit, /else if \(t\?\.getAttribute\("aria-disabled"\) === "true"\) return;/);
+		assert.match(edit, /else if \(t\?\.getAttribute\("aria-disabled"\) === "true"\) return notify\(SAVING\);/, "a disabled button says why too (#167)");
 	});
 
 	test("a put back that dropped a folder's orphan half says so (#167)", () => {

@@ -10,6 +10,7 @@
 - Follow-ups to the Tier 2 exclude panel (#167):
   - A save in the panel no longer shows as an error when `risk-map.yml` cannot be read (for example when the path is a folder). The answer to `POST /api/settings` builds `excluded` from the saved settings alone, and does not read the map.
   - **Put back** for all folders is no longer refused when a hand-edited folder list holds half a pair (global has both `package.json` entries, a folder only `package.json`). A save that only puts protection back (it removes entries from a `tier2Exclude` list and adds none) skips the half-pair check for the other scopes, and takes the orphan half out of each folder list in the same save. The answer to `POST /api/settings` has `dropped` (`{ folder, entries }` for each), and the panel's notice names them. A save that adds an entry keeps the full check.
+  - A click on **Remove** or **Put back** while a save is still running shows the notice "A save is still running; try again in a moment", also on buttons a repaint drew during the save. Before, it did nothing. The service worker cache is `crew-panel-v19`.
 - Small follow-ups from the review of #62 to #73 (#82):
   - `crew run --ci --model planner=...` with `CREW_MODELS` that gives the worker and the reviewer one vendor no longer fails: the vendor rule runs only when the job names the worker or the reviewer.
   - A global models save in the panel that breaks a folder's override, or that folder's `.crew.json`, is refused and names the folder, as the docs said.

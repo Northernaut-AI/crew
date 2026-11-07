@@ -86,7 +86,7 @@ export async function riskPathsToSave() {
  * the paths are: it never sends, and never clears, the rows above. `state.riskExcluded`: what the screen showed (GET /api/settings).
  */
 async function saveExclude(globs, add) {
-	if (saving) return;
+	if (saving) return notify(SAVING); // a repaint during the save drew fresh buttons with no aria-disabled: say why nothing happened (#167)
 	saving = true;
 	// One save at a time: a second tap would send a list made before the first one saved. aria-disabled keeps the focus on the button.
 	const buttons = [...document.querySelectorAll("[data-rm-exclude], [data-rm-putback]")];
@@ -106,6 +106,7 @@ async function saveExclude(globs, add) {
 	window.dispatchEvent(new Event("crew:render"));
 }
 let saving = false;
+const SAVING = "A save is still running; try again in a moment";
 
 /** One wait per row, so typing in the next row does not cancel this one's check. */
 const typing = new WeakMap();
@@ -128,7 +129,7 @@ document.addEventListener("click", (ev) => {
 	const t = ev.target.closest("button");
 	if (t?.dataset.rmRemove !== undefined) removePath(t);
 	else if (t && "rmAdd" in t.dataset) addPath();
-	else if (t?.getAttribute("aria-disabled") === "true") return; // a Remove or Put back is saving
+	else if (t?.getAttribute("aria-disabled") === "true") return notify(SAVING); // a Remove or Put back is saving
 	else if (t?.dataset.rmExclude) sheet(excludeSheet(JSON.parse(t.dataset.rmExclude), state.riskScope ?? ""));
 	else if (t?.dataset.rmExcludeConfirm) {
 		closeSheet();
