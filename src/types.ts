@@ -4,7 +4,8 @@ import type { FileChange } from "./list-stops.ts";
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
 
-export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach";
+/** `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists. */
+export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager";
 
 export type JobStatus =
 	| "planning"
@@ -136,6 +137,8 @@ export interface Job {
 	listRun?: string;
 	/** A person started this board job for one issue they picked, and turned its skips on for this job only (#123, ADR 0008): its plan and push skip only with this. */
 	handPickedSkips?: boolean;
+	/** A New job with triage on (#114) waits at needs_human for a person: its triager could not decide, or a gh call failed. Approve: crew creates and assigns the issue, then starts. */
+	triage?: "asks";
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
 	assignedByCrew?: boolean;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
@@ -227,6 +230,16 @@ export interface Finding {
 	duplicate?: boolean;
 	/** Why the last attempt failed. */
 	error?: string;
+}
+
+/** An issue or PR as crew's duplicate checks read it. `body` is other people's text. */
+export interface IssueRef {
+	kind: "issue" | "pr";
+	number: number;
+	title: string;
+	url: string;
+	state: string;
+	body: string;
 }
 
 /** Runs the target repo's test command; crew's own pass/fail signal, never the model's. */
@@ -335,8 +348,12 @@ export interface Actions {
 	createPr(repo: string, branch: string, title: string, body: string, base?: string, draft?: boolean): Promise<string>;
 	/** URL of an issue, open or closed, with exactly this title. */
 	findIssue(repo: string, title: string): Promise<string | undefined>;
-	/** Opens an issue with one label; returns its URL. */
-	createIssue(repo: string, title: string, body: string, label: string): Promise<string>;
+	/** Opens an issue in origin's repo, with one label or none; returns its URL. */
+	createIssue(repo: string, title: string, body: string, label?: string): Promise<string>;
+	/** Origin's issues or PRs, newest first, for crew's own duplicate checks (#114, #118): `gh issue list` / `gh pr list`, with `search` as GitHub's search text. */
+	searchIssues?(repo: string, o: { kind: "issue" | "pr"; state: "open" | "all"; limit: number; search?: string }): Promise<IssueRef[]>;
+	/** Assigns issue `n` of origin's repo to the logged-in user (GhBoard.assign); false when they were assigned already. */
+	assignIssue?(repo: string, n: number): Promise<boolean>;
 	/** Local jobs (#131): fetches `base` (else origin's default branch) into origin/<base>; its name and commit. A failed fetch throws. */
 	fetchBase?(repo: string, base?: string): Promise<{ base: string; sha: string }>;
 	/** The files that conflict when `sha` merges into HEAD, from `git merge-tree` (no file is touched); empty: it merges cleanly. */

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { noFsmonitorEnv } from "./actions.ts";
+import { noFsmonitorEnv } from "./run.ts";
 import { refuseNewJob } from "./budget.ts";
 import type { Crew } from "./flow.ts";
 import { withJobLock } from "./job-lock.ts";

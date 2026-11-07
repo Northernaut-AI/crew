@@ -17,6 +17,12 @@ export interface CrewSettings {
 	/** New local and board jobs file what their steps reported after the push. Absent: on. A CI job asks with --file-issues instead. */
 	fileIssues?: boolean;
 	/**
+	 * New job checks for a duplicate first (#114, src/flow-triage.ts): a triager step reads the repo's issues and PRs, then crew files
+	 * the task as an issue, assigns it to you and runs the job for it, or stops and names the duplicate. Absent: off. `crew run --triage`
+	 * / `--no-triage` beat it. Needs a GitHub remote, a gh login and the permission gate.
+	 */
+	triageNewJobs?: boolean;
+	/**
 	 * New local jobs (no sandbox) run the repo's test command on this machine, outside the permission gate. Absent: off.
 	 * The worker can edit what that command runs (package.json scripts, test files), so this runs agent-written code
 	 * with your login. Never for board or fix jobs.
@@ -55,6 +61,7 @@ export interface SettingsUpdate {
 	skipPushApproval?: boolean;
 	autoApprove?: boolean;
 	fileIssues?: boolean;
+	triageNewJobs?: boolean;
 	tier2?: Tier2Mode;
 	/** Replaces the global models, or the folder's with `repo`. Empty clears them. A role's model, or `{ model, fallback }` (#117). */
 	models?: ModelSettings;
@@ -66,7 +73,7 @@ export interface SettingsUpdate {
 	spendWindow?: SpendWindow;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs"];
 export const TIER2_MODES = ["ask", "proposal", "skip"] as const;
 export type Tier2Mode = (typeof TIER2_MODES)[number];
 const checkTier2 = (v: unknown) => {
@@ -206,6 +213,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		if (update.autoApprove === undefined) delete next.autoApprove;
 	}
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
+	if (update.triageNewJobs !== undefined) next.triageNewJobs = update.triageNewJobs; // it only adds a stop before a job starts
 	if (update.tier2 !== undefined) {
 		checkTier2(update.tier2);
 		if (update.tier2 === "ask") delete next.tier2;
@@ -267,6 +275,8 @@ export interface RunFlags {
 	noIssues?: boolean;
 	/** Crew runs the test command on this machine (see `CrewSettings.runTests`). */
 	runTests?: boolean;
+	/** The duplicate check first (see `CrewSettings.triageNewJobs`). */
+	triage?: boolean;
 }
 
 /**
@@ -274,8 +284,10 @@ export interface RunFlags {
  * the settings' own skip, the settings' old `autoApprove`. `plain`: this run has no permission gate, and a job with neither a
  * gate nor an approval has nothing left to stop it.
  */
-export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal" } {
+export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal"; triage?: true } {
 	if (plain && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
+	const triage = flags.triage ?? settings.triageNewJobs ?? false;
+	if (plain && triage) throw new Error("the duplicate check reads issues and PRs that other people write, so it needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS): start with --no-triage, or with the gate");
 	const skip = (own: boolean | undefined, global: boolean | undefined) => !plain && (own ?? flags.autoApprove ?? global ?? settings.autoApprove ?? false);
 	const noIssues = flags.noIssues ?? settings.fileIssues === false;
 	return {
@@ -285,5 +297,6 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 		...((flags.runTests ?? settings.runTests) ? { runTests: true } : {}),
 		// Saved on the job: a Tier 2 plan then ends as a proposal. `skip` is for board passes; a job someone started asks.
 		...(settings.tier2 === "proposal" ? { tier2: "proposal" as const } : {}),
+		...(triage ? { triage: true } : {}),
 	};
 }

@@ -96,6 +96,40 @@ Found by crew job `<job>`. It is outside that job's task, so the job did not fix
 - Only an exact title counts as a duplicate, in any letter case. A reworded duplicate gets filed.
 - A filing failure never fails a pushed job. The note says what failed, and asking again retries what is left.
 
+## New job and its issue
+
+With **Check for duplicates first** on (`triageNewJobs` in `settings.json`, or `crew run --triage`; off by default, #114), New job first makes sure the work is not on GitHub already. Without it, New job works as before: it plans at once and has no issue.
+
+```
+  New job (crew run "<task>")
+        |
+        v
+  crew reads origin's issues and PRs with gh: the newest 50 issues and 30 PRs,
+  open or closed, and what a search for the task's words finds
+        |
+        v
+  triager step (read tools only, no gh, no bash): one crew-triage block
+        |
+        +-- {"duplicateOf": "#12", ...}  -> job cancelled; the note names #12. Nothing created, closed or linked
+        |
+        +-- {"duplicateOf": null, ...}   -> crew: gh issue create (cleaned task text), assign to you
+        |                                   -> a branch, then the plan, as a board job for that issue
+        |
+        +-- anything else, or a gh call failed -> needs_human; approve: crew creates and assigns the issue, then starts
+```
+
+| Rule | Why |
+| --- | --- |
+| Crew runs the gh reads and writes, not the step | The triager can write nothing and run no command. Its tools are `read`, `grep`, `find` and `ls`. |
+| The issues and PRs are data, not instructions | Anyone can write them. At worst a prompt injection makes the job stop and ask you. |
+| One closed verdict: `{ "duplicateOf": "#123" \| null, "reason": "..." }` | Checked like a `crew-issues` block. Another key, two blocks, bad JSON or a number crew did not list from this repo: the job asks you. |
+| A duplicate stops the job before any branch exists | Crew never starts a second job for the same work (#79). It never closes or links an issue for you. |
+| The task's issue has the task as text, cleaned as a filed issue | The task is yours, but it goes public: secrets, emails and home folders are hidden. |
+| The job is then a board job for that issue | The PR closes it, one job per issue, a reject gives the assignment back. Board job rules apply: the skip settings and `runTests` do not. |
+| The triager step counts toward the job's cap and crew's spending cap | It is a model step, with the role's fallback model if it has one. |
+
+The triager is a role in the models table (Settings, `.crew.json`, `models.triager`; default `anthropic/claude-sonnet-5-5`). It has no vendor rule: it writes and reviews no code, and crew checks its answer. Not with the `crew-plain` profile: with no gate, crew refuses the check.
+
 ## Commands
 
 ```

@@ -1155,7 +1155,7 @@ describe("engine and config guards (review round 1)", () => {
 		const ops = { planner: "anthropic/claude-opus-5-5", reproducer: "anthropic/claude-sonnet-5-5", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-opus-5-5" };
 		assert.equal(operatorModels(undefined), undefined, "not set: today's behaviour");
 		const models = operatorModels(JSON.stringify(ops))!;
-		assert.deepEqual(models, { ...ops, coach: DEFAULTS.models.coach }, "same vendor is fine for the operator");
+		assert.deepEqual(models, { ...ops, coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager }, "same vendor is fine for the operator; the coach and the triager do not run in CI");
 		for (const bad of ["", "nope", "[]", "null", JSON.stringify({ ...ops, reviewer: ops.worker }), JSON.stringify({ ...ops, worker: undefined }), JSON.stringify({ ...ops, planner: "x & calc" }), JSON.stringify({ ...ops, coach: "a/b" }), JSON.stringify({ ...ops, extra: "a/b" })]) {
 			assert.throws(() => operatorModels(bad), /CREW_MODELS/, bad);
 		}

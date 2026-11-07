@@ -134,6 +134,13 @@ export async function fileFindings(actions: Pick<Actions, "findIssue" | "createI
 	return `${NOT_FILED} ${left.length} issue(s)${failed ? `, first error: ${failed.error}` : ""}. Retry: crew issues ${job.id} --file`;
 }
 
+/** Files what the job's steps reported, once each, and puts what is still not filed in the job's note. */
+export async function fileAll(actions: Pick<Actions, "findIssue" | "createIssue">, job: Job, save: () => void): Promise<void> {
+	if (job.findings) job.findings = uniqueFindings(job.findings);
+	job.note = withFilingNote(job.note, await fileFindings(actions, job, save));
+	save();
+}
+
 /** The stop reason, then what is still not filed. An older filing note goes: this one replaces it. */
 export function withFilingNote(note: string | undefined, filing: string | undefined): string | undefined {
 	const reason = note?.split(NOT_FILED)[0].replace(/; $/, "");

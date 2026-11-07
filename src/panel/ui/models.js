@@ -14,6 +14,7 @@ export const ROLE_INFO = {
 	reviewer: { does: "Checks the work and gives the verdict.", suggest: [["Suggested", "radius/gpt-6.1-sol:high"], ["No Radius balance", "zai/glm-5.3:high"]] },
 	reproducer: { does: "CI only. Writes a test that shows the bug.", suggest: [["Suggested", "anthropic/claude-sonnet-5-5:medium"]] },
 	coach: { does: "crew improve only. Suggests skill edits.", suggest: [["Suggested", "anthropic/claude-opus-5-5:high"]] },
+	triager: { does: "Checks New job for a duplicate issue or PR.", suggest: [["Suggested", "anthropic/claude-sonnet-5-5:low"]] },
 };
 
 export function splitModel(model) {

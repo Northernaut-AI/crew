@@ -73,6 +73,7 @@ Each step has one role. A role has a model and a fixed list of tools.
 | `worker` | `anthropic/claude-sonnet-5-5` | read, grep, find, ls, bash, edit, write, Arc | Each round |
 | `reviewer` | `openai/gpt-6-sol` | read, grep, find, ls, bash, Arc | Each round, after the worker |
 | `coach` | `anthropic/claude-opus-5-5` | read, grep, find, ls | `crew improve` only |
+| `triager` | `anthropic/claude-sonnet-5-5` | read, grep, find, ls | New job with the duplicate check on, before any branch (#114) |
 
 "Arc" is the five read-only tools of the Arc UI library (MCP). A role with no Arc tools runs with `--no-mcp`. Crew refuses every other MCP tool.
 

@@ -167,6 +167,7 @@ Helpers of the dispatcher.
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
+| `commitStep` | Crew commits what a step left on the host, with no repo hooks (CI: `runHooks`). Moved from `src/flow.ts`. |
 
 ## src/flow-asks.ts
 
@@ -185,6 +186,24 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | `grantedTo` | The grant of one step: its job's `grants`, for that role and round only. Never in CI. |
 | `endGrant` | When a step finished: the grant is cleared (the step it was for keeps it in `granted`), and a worker or reviewer step clears the person's `--result` text. |
 | `warnUnchecked` | #69, at each step start: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev), and clears it otherwise. |
+
+## src/flow-triage.ts
+
+New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --triage`. It runs before any branch exists.
+
+| Name | Purpose |
+| --- | --- |
+| `triageCandidates` | Origin's newest issues (50) and PRs (30), open or closed, and those GitHub's search finds for the longest words of the task's first line, once each. Crew reads them with gh itself (`searchIssues`): the step gets no gh. A failed call throws. |
+| `parseTriage`, `TriageVerdict` | The triager's answer, checked as `parseFindings` checks issue blocks: exactly one `crew-triage` block, exactly `{ "duplicateOf", "reason" }`, and `duplicateOf` null or `#<n>` of an issue or PR crew listed from this repo. Anything else is a `problem`. The reason is cleaned (`cleanModelText`). |
+| `triageStop`, `asks` | A duplicate: `cancelled`, with a note that names it; crew closes and links nothing. No usable answer: `needs_human` with `triage: "asks"`, so approve files the issue and starts. |
+| `taskIssue`, `fileTaskIssue` | The task's issue (first line as title, the task as body, both cleaned), created in origin's repo with no label, then assigned to you (`assignIssue`, `GhBoard.assign`). Each once: a retry does what is left. A failed call returns the `needs_human` stop that names it. |
+| `runTriage`, `TriageRun` | The whole check, with the dispatcher's step (the job's cap, crew's spending cap and the fallback model rules apply) and stop. Any failure asks a person. |
+
+## src/flow-repro.ts
+
+| Name | Purpose |
+| --- | --- |
+| `afterReproducer` | CI: after the reproducer's step, crew commits its test, which must be a new commit with nothing loose, and runs the tests, which must fail. Why the job stops, or nothing. Moved from `src/flow.ts` for its file limit. |
 
 ## src/flow-new-job.ts
 
@@ -399,6 +418,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. |
+| `triagerPrompt` | The triager's text (#114): the task, and every issue and PR crew listed (number, kind, state, title, the start of the body) as data, and the one `crew-triage` block it answers with. |
 | `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |
@@ -463,11 +483,12 @@ The base branch (#131), for `src/actions.ts`.
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
+| `IssueRef` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118). |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
 | `StepRequest`, `StepResult`, `Engine` | The engine interface. |
-| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). |
+| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists origin's issues or PRs (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you (#114). `createIssue` takes no label or one. |
 
 ## src/board.ts
 
@@ -586,6 +607,7 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | `pendingFindings` | The findings that are not filed. |
 | `issueBody` | The text of a filed issue. |
 | `fileFindings` | Files what is left, at most 10. Returns a note if some are left. |
+| `fileAll` | Files what the steps reported, once each, and puts what is left in the job's note. Moved from `src/flow.ts`. |
 | `withFilingNote` | The stop reason, then what is still not filed. |
 | `uniqueFindings` | The first report of each problem, by title or by file and line. |
 | `issuesLine` | One line for the job summary. |

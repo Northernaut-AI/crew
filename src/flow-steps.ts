@@ -53,6 +53,12 @@ export function filesOnStop(job: Job): boolean {
 	return job.steps.some((s) => s.role === "worker");
 }
 
+/** Agents may not be able to commit (a sandbox has `.git` read-only; the gate can block git commit), so crew commits what a step left on the host, with no repo hooks (true if it committed). Moved from src/flow.ts for its file limit. */
+export async function commitStep(actions: Actions, job: Job, message: string): Promise<boolean> {
+	if (!actions.commitAll) throw new Error("these actions cannot commit");
+	return actions.commitAll(job.repo, message, job.ci?.runHooks);
+}
+
 /** What a person changed by hand while the job waited, committed before crew goes on. Uncommitted edits would be reviewed but never pushed. A sandbox job's tree stays as it is: a person checks it, then commits (see nestedGitDirs). */
 export async function commitHandEdits(actions: Actions, job: Job): Promise<void> {
 	const before = await actions.head(job.repo);
@@ -346,7 +352,7 @@ export const allowedFor = (job: Job): string[] | undefined => job.ci?.allowedCom
 export function recordStep(job: Job, step: Step, result: StepResult): void {
 	step.status = "done";
 	step.output = result.text;
-	addFindings(job, result.text);
+	if (step.role !== "triager") addFindings(job, result.text); // the triager read anyone's issue text: only its verdict is used (#114)
 	step.cost += result.cost;
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];

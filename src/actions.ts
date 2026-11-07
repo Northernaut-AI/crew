@@ -5,10 +5,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
 import { assertGitVersion, diffChanges, fetchOrigin, mergeHead } from "./git-base.ts";
+import { GhBoard } from "./board.ts";
 import { reviewGh } from "./review-gh.ts";
 import { noHooks, run, type RunError, scrubbedEnv, withBodyFile } from "./run.ts";
 import { PrBaseMismatch } from "./types.ts";
-import type { Actions, Job } from "./types.ts";
+import type { Actions, IssueRef, Job } from "./types.ts";
 
 /** The process runner lives in src/run.ts; these stay importable from here. */
 export { noFsmonitorEnv, run, scrubbedEnv, withBodyFile } from "./run.ts";
@@ -358,7 +359,7 @@ export class GitActions implements Actions {
 	async releaseIssue(job: Job): Promise<void> {
 		const number = job.issue ?? Number(/#(\d+)$/.exec(job.ci?.issue ?? "")?.[1]);
 		if (!number) return;
-		const other = job.ci?.issue ? ["-R", job.ci.issue.replace(/#\d+$/, "")] : [];
+		const other = job.ci?.issue ? ["-R", job.ci.issue.replace(/#\d+$/, "")] : job.issueRepo ? ["-R", job.issueRepo] : []; // the repo the issue is in (#114: origin's)
 		await run("gh", ["issue", "edit", String(number), ...other, "--remove-assignee", "@me"], job.baseRepo ?? job.repo);
 	}
 
@@ -371,8 +372,18 @@ export class GitActions implements Actions {
 		return found.find((i) => same(i.title) === same(title))?.url;
 	}
 
-	async createIssue(repo: string, title: string, body: string, label: string): Promise<string> {
+	async createIssue(repo: string, title: string, body: string, label?: string): Promise<string> {
 		const slug = await originRepo(repo);
-		return withBodyFile(body, (bodyFile) => run("gh", ["issue", "create", `--title=${title}`, "--label", label, "--body-file", bodyFile, "--repo", slug], repo));
+		return withBodyFile(body, (bodyFile) => run("gh", ["issue", "create", `--title=${title}`, ...(label ? ["--label", label] : []), "--body-file", bodyFile, "--repo", slug], repo));
+	}
+
+	/** `search` is passed as one value (`--search=`), so model or task text never becomes an option. */
+	async searchIssues(repo: string, o: { kind: "issue" | "pr"; state: "open" | "all"; limit: number; search?: string }): Promise<IssueRef[]> {
+		const found = JSON.parse(await run("gh", [o.kind, "list", "--state", o.state, "--limit", String(o.limit), ...(o.search ? [`--search=${o.search}`] : []), "--json", "number,title,url,state,body", "--repo", await originRepo(repo)], repo)) as Omit<IssueRef, "kind">[];
+		return found.map((i) => ({ kind: o.kind, number: i.number, title: i.title, url: i.url, state: i.state, body: i.body ?? "" }));
+	}
+
+	async assignIssue(repo: string, n: number): Promise<boolean> {
+		return new GhBoard().assign(repo, n, await originRepo(repo));
 	}
 }

@@ -5,7 +5,7 @@ import { riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
 import { $, api, notify, state } from "/core.js";
 
-const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach"];
+const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"];
 
 /** The `tier2` setting: value, label, what the job does, what happens to a Board issue (#136, ADR 0010). Fixed text, no input in it. */
 const TIER2_OPTIONS = [
@@ -53,6 +53,10 @@ export async function settingsScreen() {
 				<p class="when-off" id="s-issues-off">Crew lists what its steps found on the job page. You file them.</p>
 				<p class="when-on" id="s-issues-on">When a job stops, once its plan passed, crew files what its steps found, with your login.</p></div>
 				<input type="checkbox" role="switch" id="s-issues" class="switch" aria-describedby="s-issues-off s-issues-on" ${settings.fileIssues === false ? "" : "checked"}></div>
+			<div class="setting"><div class="grow"><label for="s-triage">Check for duplicates first</label>
+				<p class="when-off" id="s-triage-off">New job starts planning at once. It has no GitHub issue.</p>
+				<p class="when-on" id="s-triage-on">Before New job starts, a triager reads the repo's open and closed issues and pull requests. If one already covers the task, the job stops and names it. If none does, crew opens an issue for the task, assigns it to you, and the job works on it. If the triager is not sure, the job asks you. Needs a GitHub remote and a gh login.</p></div>
+				<input type="checkbox" role="switch" id="s-triage" class="switch" aria-describedby="s-triage-off s-triage-on" ${settings.triageNewJobs ? "checked" : ""}></div>
 		</div>
 		<h3>Tier 2</h3>
 		<div class="group">
@@ -124,7 +128,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {

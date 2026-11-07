@@ -58,6 +58,8 @@ export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 	worker: ["read", "grep", "find", "ls", "bash", "edit", "write", ...ARC_TOOLS],
 	reviewer: ["read", "grep", "find", "ls", "bash", ...ARC_TOOLS],
 	coach: ["read", "grep", "find", "ls"],
+	// Reads only: crew runs the gh reads itself and puts the issues and PRs in the prompt (#114), so it never needs bash or gh.
+	triager: ["read", "grep", "find", "ls"],
 };
 
 export const DEFAULTS: CrewConfig = {
@@ -69,6 +71,8 @@ export const DEFAULTS: CrewConfig = {
 		reviewer: "openai/gpt-6-sol",
 		// Learns from finished jobs (crew improve). Read-only.
 		coach: "anthropic/claude-opus-5-5",
+		// New job's duplicate check (#114). No vendor rule: it writes no code and reviews none; crew checks its answer.
+		triager: "anthropic/claude-sonnet-5-5",
 	},
 	tools: {
 		planner: [...ALLOWED_TOOLS.planner],
@@ -77,6 +81,7 @@ export const DEFAULTS: CrewConfig = {
 		// bash so it can rerun tests; the permission gate blocks anything destructive or outbound.
 		reviewer: [...ALLOWED_TOOLS.reviewer],
 		coach: [...ALLOWED_TOOLS.coach],
+		triager: [...ALLOWED_TOOLS.triager],
 	},
 	maxReviewRounds: 3,
 	costCapUsd: 5,
@@ -242,7 +247,7 @@ export function operatorModels(raw: string | undefined): Record<Role, string> | 
 	const unknown = Object.keys(m).filter((k) => !CI_ROLES.includes(k as Role));
 	if (bad.length || unknown.length) throw new Error(`CREW_MODELS needs a valid model name for each of ${CI_ROLES.join(", ")} and nothing else (bad: ${[...bad, ...unknown].join(", ")})`);
 	if (m.reviewer === m.worker) throw new Error("CREW_MODELS: reviewer must use a different model from worker");
-	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach };
+	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager };
 }
 
 /** "github-copilot/claude-sonnet-5.5" -> "claude"; "anthropic/x" -> "anthropic". */
