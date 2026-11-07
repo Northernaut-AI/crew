@@ -206,7 +206,7 @@ Accept proposal (#137): `crew approve` of a board job that ended as `proposal`.
 
 ## src/proposals-left.ts
 
-`<CREW_HOME>/proposals.json` (#137): `<folder>#<issue>` for each board issue whose newest job ended as a proposal. It outlives the job file. Written as `push-urls.json` is. The gate does not protect it yet: a step could remove or add entries, or break the file.
+`<CREW_HOME>/proposals.json` (#137): `<folder>#<issue>` for each board issue whose newest job ended as a proposal. It outlives the job file. Written as `push-urls.json` is. The gate keeps steps out of it, as out of the rest of the crew home (northernaut-pi ab2a368).
 
 | Name | Purpose |
 | --- | --- |

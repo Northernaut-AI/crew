@@ -2,9 +2,8 @@
  * `<CREW_HOME>/proposals.json` (#137): the board issues whose newest job ended as a proposal, accepted, rejected or not decided.
  * A board pass leaves them to people, so it never plans the same Tier 2 change in a loop. Kept outside the job files, so deleting
  * the job keeps the record. Starting the issue by hand (Start job, `crew board --issue <n>`, a list run) clears it.
- * Written as push-urls.json is: a tmp file of its own, then a rename, mode 0600. The permission gate does not protect it yet, as
- * `lists/` and `git-pins/`: a step could remove entries (a board pass plans those issues again), add entries (Auto-pick leaves those
- * issues), or break the file (a board pass stops with its name). That costs plans or picks, not safety: a start by hand still works.
+ * Written as push-urls.json is: a tmp file of its own, then a rename, mode 0600. The permission gate keeps crew steps out of it, as
+ * out of the rest of the crew home (northernaut-pi ab2a368). A broken file stops a board pass with its name; a start by hand still works.
  */
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";

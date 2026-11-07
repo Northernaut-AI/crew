@@ -42,7 +42,7 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 
 ### When a plan touches Tier 2
 
-Tier 2 paths are the risky files of a repo: the `tier2:` list of its [risk-map.yml](#risk-mapyml), crew's built-in list when it has none, and the [paths in the settings](#tier-2-paths-in-the-settings). Crew stops for a person before a plan or a push that touches one. A crew step cannot change the paths the permission gate reads (the repo's `risk-map.yml`, or the gate's built-in list): the gate asks a person about each such change, and a step has no one to ask. The gate does not read the paths in the settings (#145). The `tier2` setting decides what a job does when its **plan** names one. The panel's Settings tab shows the same three choices.
+Tier 2 paths are the risky files of a repo: the `tier2:` list of its [risk-map.yml](#risk-mapyml), crew's built-in list when it has none, and the [paths in the settings](#tier-2-paths-in-the-settings). Crew stops for a person before a plan or a push that touches one. A crew step cannot change a Tier 2 path: the gate asks a person about each such change, and a step has no one to ask. The gate reads the repo's `risk-map.yml` (or its built-in list), and crew gives it the paths in the settings too (`CREW_TIER2_GLOBS`, #145; northernaut-pi ab2a368 or later). The `tier2` setting decides what a job does when its **plan** names one. The panel's Settings tab shows the same three choices.
 
 | Panel label | Value | What the job does | What happens on the Board |
 | --- | --- | --- | --- |
@@ -65,13 +65,13 @@ Crew's own checks read one merged list for a folder. They are the plan check, th
 | 3 | `repos.<folder>.tier2Paths` | You, for one folder |
 | 4 | `tier2Paths` | You, for all folders |
 
-The [built-in list](#risk-mapyml) applies only when the repo has no `risk-map.yml` and both lists in the settings are empty. A repo file with an empty `tier2:` gets no built-in list.
+The [built-in list](#risk-mapyml) applies whenever the repo has no `risk-map.yml`, after the always paths. The lists in the settings only add to it (#153). A repo file with an empty `tier2:` gets no built-in list.
 
-> **Warning.** With no `risk-map.yml`, a list in the settings replaces the built-in list. A path that you left out then stops nothing in crew's checks. The panel says so when you save. `crew run` with no permission gate (`CREW_PI_NO_EXTENSIONS`) refuses to start when it would use such a list. Crew checks this when the job starts.
+A folder's list and the global list together hold at most 100 globs, counted once each. Crew refuses a settings file with more, because the gate uses only the first 100.
 
-> **The permission gate does not read these paths.** The gate, in northernaut-pi, reads the repo's `risk-map.yml` alone. A glob that you add in the settings makes crew stop at plan approval, before a push and before a list run merges. It does not stop a worker step from changing the file. A broken `settings.json` stops the job with an error that names the file: crew does not fall back to the built-in list.
+> **The permission gate reads these paths too (#145).** For every step, crew passes the folder's paths and the global paths to the gate as `CREW_TIER2_GLOBS`. The gate adds them to its own list (the repo's `risk-map.yml`, or its built-in list) and never removes one. So a glob that you add stops a worker step from changing the file, and crew stops at plan approval, before a push and before a list run merges. This needs northernaut-pi ab2a368 or later: an older gate ignores `CREW_TIER2_GLOBS`, and then only crew's own checks use your paths. A broken `settings.json` stops the job with an error that names the file: crew does not fall back to the built-in list.
 
-An exclude list is not available yet: a path that crew passes but the gate refuses would make the worker fail in every round. See `docs/adr/0013-tier2-paths-in-settings.md`.
+An exclude list is not available: the gate never removes a glob, so a path that crew passes would still be refused in every round (#143). See `docs/adr/0013-tier2-paths-in-settings.md`.
 
 ### Which model a step uses
 
@@ -223,7 +223,7 @@ Crew does not load `.env` files. Set the variables in your shell. See `.env.exam
 | `CREW_HOME` | `~/.crew` | The folder for jobs, worktrees, trials, improve runs and panel files. |
 | `CREW_PI` | `pi` (`pi.cmd` on Windows) | The command for each step. **It has the permission gate only if Pi loads the northernaut-pi package.** The panel keeps your value for the `crew` profile, and uses `pi` for `crew-plain`. `CREW_ENGINE=durable` does not read it. |
 | `CREW_PI_NO_EXTENSIONS` | not set | `1` adds `--no-extensions` to each step, so Pi loads no package and no gate. The panel sets it for `crew-plain`, and clears it for `crew`. A step on a repo with a `sandbox` is refused with it, because bash would run on the host. |
-| `CREW_PI_REPO` | `~/dev/northernaut-pi` | Your northernaut-pi checkout. The panel's System tab reads skills and branches from it, the durable engine reads the gate rules from it (it needs 37cf2a1 or later, with `touchesCrewState`), and `crew improve` edits its skills unless you pass `--pi`. |
+| `CREW_PI_REPO` | `~/dev/northernaut-pi` | Your northernaut-pi checkout. The panel's System tab reads skills and branches from it, the durable engine reads the gate rules from it (it needs ab2a368 or later, with `crewStateHit`, `outsidePathsInCommand` and `parseTier2Globs`, and does not start a step without them), and `crew improve` edits its skills unless you pass `--pi`. |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi's folder. The panel reads `auth.json`, `mcp.json` and `sessions` from it, for names only. |
 | `CREW_ENGINE` | `pi` | The engine for steps. `durable` is the experimental `DurableEngine`, for local jobs only. Crew refuses `durable` with `--ci`, and any other value. |
 | `CREW_MODELS` | not set | CI only. JSON with all four CI roles. See [Operator settings](ci-mode.md#operator-settings). |
@@ -248,7 +248,9 @@ Do not set these by hand.
 | Variable | Meaning |
 | --- | --- |
 | `CREW_ROLE` | The role of the step. The permission gate blocks outbound commands when it is set. |
-| `CREW_ALLOWED_COMMANDS` | JSON list of the product's commands (`product-pack.yml` `commands`) and the job's test command, which the gate allows without Jev. CI jobs, and local jobs in a sandbox with no network (`network: none`) or with `runTests` on (#69). Never board or fix jobs without a sandbox. A one-time grant from `crew approve` on a parked job is added for that one step, for any job that is not CI (#101). Crew removes any value inherited from its own environment. |
+| `CREW_ALLOWED_COMMANDS` | JSON list of the product's commands (`product-pack.yml` `commands`) and the job's test command, which the gate allows without Jev. CI jobs, and local jobs in a sandbox with no network (`network: none`) or with `runTests` on (#69). Never board or fix jobs without a sandbox. The gate also allows an entry followed by plain words. Crew removes any value inherited from its own environment. |
+| `CREW_GRANTED_COMMANDS` | JSON list of the one-time grants from `crew approve` on a parked job (#101), for that one step, for any job that is not CI. The gate allows only the exact command, trimmed: no extra words. Needs northernaut-pi ab2a368 or later; an older gate ignores it: the granted command is refused again, and that step goes on without it (it does not park the job again). Crew removes any value inherited from its own environment. |
+| `CREW_TIER2_GLOBS` | JSON list of the [Tier 2 paths in the settings](#tier-2-paths-in-the-settings) for the job's folder, then the global ones (#145). The gate adds them to its own Tier 2 list. Not set when there are none. Needs northernaut-pi ab2a368 or later. Crew removes any value inherited from its own environment. |
 | `CREW_SANDBOX`, `CREW_SANDBOX_ROOT` | Sandbox jobs only. The container, and the host folder that it mounts. |
 | `GIT_CONFIG_COUNT` | Crew adds `core.fsmonitor=false` to it when it runs `gh`, and keeps any entries that are already set. |
 
@@ -299,9 +301,9 @@ tier2:
   - ".github/**"
 ```
 
-Crew itself reads only `tier2:`. These paths are always Tier 2: `risk-map.yml`, `.pi/**` and `**/product-pack.yml`. They are the permission gate's own list (#144). So crew's checks catch every path that the gate refuses when the repo has a `risk-map.yml`, or when no Tier 2 list is set in the settings. The exception: in a repo with no `risk-map.yml`, a list in the settings replaces the built-in list (see the warning above), and the gate still refuses the built-in paths that crew then lets through. You can add more paths in the [settings](#tier-2-paths-in-the-settings).
+Crew itself reads only `tier2:`. These paths are always Tier 2: `risk-map.yml`, `.pi/**` and `**/product-pack.yml`. They are the permission gate's own list (#144). So crew's checks catch every path that the gate refuses. You can add more paths in the [settings](#tier-2-paths-in-the-settings); they add to the list, also in a repo with no `risk-map.yml`.
 
-With no file, and no path set in the settings, crew uses these defaults: `risk-map.yml`, `.env*`, `**/.env*`, `.pi/**`, `.github/**`, `package.json`, `**/package.json`, `migrations/**`, `supabase/migrations/**`, `**/auth/**`, `**/payments/**`, `**/billing/**`, `**/product-pack.yml`. They are the gate's defaults. A test compares both lists with the gate's copy in `tests/fixtures/gate-rules.ts`.
+With no file, crew uses these defaults, and the paths in the settings come on top: `risk-map.yml`, `.env*`, `**/.env*`, `.pi/**`, `.github/**`, `package.json`, `**/package.json`, `migrations/**`, `supabase/migrations/**`, `**/auth/**`, `**/payments/**`, `**/billing/**`, `**/product-pack.yml`. They are the gate's defaults. A test compares both lists with the gate's copy in `tests/fixtures/gate-rules.ts`.
 
 Glob rules: `*` matches inside one folder, `**` matches across folders, `?` matches one character. Letter case does not matter.
 
