@@ -44,6 +44,23 @@ export function orphanHalves(global: readonly string[], list: readonly string[])
 	return TIER2_PAIRS.filter((p) => p.some((g) => all.includes(g)) && !p.every((g) => all.includes(g))).flat().filter((g) => list.includes(g));
 }
 
+/** `repos` with the half a pair that `global` no longer completes taken out of each folder's `tier2Exclude`; an entry left with nothing goes (#167). */
+export function dropOrphans<T extends { tier2Exclude?: string[] }>(repos: Record<string, T>, global: readonly string[]): Record<string, T> {
+	const kept: Record<string, T> = {};
+	for (const [folder, entry] of Object.entries(repos)) {
+		const list = entry.tier2Exclude ?? [];
+		const orphans = orphanHalves(global, list);
+		const own = { ...entry };
+		if (orphans.length) {
+			const left = list.filter((g) => !orphans.includes(g));
+			if (left.length) own.tier2Exclude = left;
+			else delete own.tier2Exclude;
+		}
+		if (!orphans.length || Object.keys(own).length) kept[folder] = own;
+	}
+	return kept;
+}
+
 /** A `tier2Exclude` list, checked. `exact`: the file's own list must be trimmed and listed once (a save trims and drops repeats instead). */
 export function cleanExclude(v: unknown, where: string, exact: boolean): string[] {
 	if (!Array.isArray(v)) throw new Error(`${where} must be a list of built-in Tier 2 entries`);

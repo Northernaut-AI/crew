@@ -6,9 +6,8 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spendReport } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
-import { mergeTier2, riskMapGlobs, tier2Builtins } from "../ci-checks.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
-import { type CrewSettings, globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveAnswer, saveSettings, settingsTier2, updateSettings } from "../settings.ts";
+import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveSettings, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
@@ -16,21 +15,9 @@ import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts"
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
+import { riskMap, saveAnswer } from "./risk-map.ts";
 
-/**
- * What the Risk map section shows for a scope: the built-in lists, the globs that apply with their sources, the built-in entries
- * the settings leave out (#143): `excluded.global` for all folders, `excluded.folder` this folder's own, and `own`, the folder's entry
- * as the server matches it (`repoEntry`, #82): the page never looks a folder up in `repos` itself, where a key in another letter case
- * on Windows would show no paths, and a save would then replace them.
- */
-export function riskMap(settings: CrewSettings, repo: string | undefined, platform: NodeJS.Platform = process.platform) {
-	const global = settings.tier2Paths ?? [];
-	const globalExclude = settings.tier2Exclude ?? [];
-	if (!repo) return { ...tier2Builtins(), sources: mergeTier2(undefined, [], global, globalExclude), excluded: { global: globalExclude, folder: [] }, own: {} };
-	const { folder, exclude } = settingsTier2(settings, repo, platform);
-	const own = repoEntry(settings, repo, platform) ?? {};
-	return { ...tier2Builtins(), sources: mergeTier2(riskMapGlobs(repo), folder, global, exclude), excluded: { global: globalExclude, folder: own.tier2Exclude ?? [] }, own };
-}
+export { riskMap };
 
 export interface PanelOptions {
 	home: string;

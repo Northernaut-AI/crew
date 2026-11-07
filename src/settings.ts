@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, DEFAULTS, type CrewConfig, layerModels, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings, validateConfig } from "./config.ts";
-import { cleanExclude, orphanHalves, pairProblem } from "./tier2-lists.ts";
+import { cleanExclude, dropOrphans, pairProblem } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
 
 /**
@@ -251,23 +251,6 @@ export function saveSettings(home: string, settings: CrewSettings): void {
 	renameSync(tmp, file);
 }
 
-/** `repos` with the half a pair that `global` no longer completes taken out of each folder's `tier2Exclude`; an entry left empty goes. */
-function dropOrphans(repos: Record<string, RepoSettings>, global: readonly string[]): Record<string, RepoSettings> {
-	const kept: Record<string, RepoSettings> = {};
-	for (const [folder, entry] of Object.entries(repos)) {
-		const list = entry.tier2Exclude ?? [];
-		const orphans = orphanHalves(global, list);
-		const own: RepoSettings = { ...entry };
-		if (orphans.length) {
-			const left = list.filter((g) => !orphans.includes(g));
-			if (left.length) own.tier2Exclude = left;
-			else delete own.tier2Exclude;
-		}
-		if (!orphans.length || Object.keys(own).length) kept[folder] = own;
-	}
-	return kept;
-}
-
 /** The settings after a save from the panel, refused if no job could run with them. */
 export function updateSettings(current: CrewSettings, update: SettingsUpdate): CrewSettings {
 	// runTests is set by hand in the file only: a panel token (which a step can read) must not turn on code runs outside the gate.
@@ -356,21 +339,6 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		}
 	}
 	return checkSettings(next);
-}
-
-/**
- * What POST /api/settings answers besides the settings: `excluded`, the scope's built-in entries left out now, so the next Remove or
- * Put back starts from them (#143), and `dropped`, the orphan halves a put back for all folders took out of folder lists (#167).
- * Built from the settings alone, never from risk-map.yml: a map that cannot be read must not turn a saved change into an error (#167).
- */
-export function saveAnswer(before: CrewSettings, after: CrewSettings, repo: unknown, platform: NodeJS.Platform = process.platform): { excluded: { global: string[]; folder: string[] }; dropped: { folder: string; entries: string[] }[] } {
-	const folder = typeof repo === "string" ? (repoEntry(after, resolve(repo), platform)?.tier2Exclude ?? []) : [];
-	// Only a save for all folders drops a folder's entries; a folder's own save changes its own list as asked.
-	const dropped = typeof repo === "string" ? [] : Object.entries(before.repos ?? {}).flatMap(([path, e]) => {
-		const entries = (e.tier2Exclude ?? []).filter((g) => !(repoEntry(after, path, platform)?.tier2Exclude ?? []).includes(g));
-		return entries.length ? [{ folder: path, entries }] : [];
-	});
-	return { excluded: { global: after.tier2Exclude ?? [], folder }, dropped };
 }
 
 /**
