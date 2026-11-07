@@ -184,6 +184,7 @@ Sanitizing removes HTML comments and `<details>` tags, puts closing keywords and
 | `CREW_ALLOWED_COMMANDS` | set | not set by crew |
 | `CREW_GRANTED_COMMANDS` | never in CI (a local job's one-time grant only) | not set by crew |
 | `CREW_TIER2_GLOBS` | set when the settings have Tier 2 paths for the folder | not set by crew |
+| `CREW_TIER2_EXCLUDE` | set when the settings leave built-in entries out and the repo had no `risk-map.yml` at the job's start (#143) | not set by crew |
 
 > This is defence in depth, not a security boundary. A `--ci` step also gets no GitHub login of yours: `gh` gets an empty config folder (not logged in), and git an empty credential helper list, no prompts, no ssh agent and no ssh keys (#47). An interactive local job keeps your logins. See [Security](security.md).
 
