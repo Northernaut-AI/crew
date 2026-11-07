@@ -221,7 +221,7 @@ export function parseModelArgs(args: string[]): RoleModels | undefined {
 	args.forEach((arg, i) => {
 		if (arg !== "--model") return;
 		const [, role, model] = /^([^=]*)=(.*)$/.exec(args[i + 1] ?? "") ?? [];
-		if (!CI_ROLES.includes(role as Role) || !validModelName(model ?? "")) throw new Error(`--model needs <role>=<model>, with a role of ${CI_ROLES.join(", ")} and a model of letters, digits and . _ - / : (got ${args[i + 1] ?? "nothing"})`);
+		if (!JOB_ROLES.includes(role as Role) || !validModelName(model ?? "")) throw new Error(`--model needs <role>=<model>, with a role of ${JOB_ROLES.join(", ")} and a model of letters, digits and . _ - / : (got ${args[i + 1] ?? "nothing"})`);
 		out[role as Role] = model;
 	});
 	return Object.keys(out).length ? out : undefined;
@@ -229,6 +229,8 @@ export function parseModelArgs(args: string[]): RoleModels | undefined {
 
 /** Roles a CI job runs; CREW_MODELS must name exactly these (the coach only runs in `crew improve`). */
 export const CI_ROLES: Role[] = ["planner", "reproducer", "worker", "reviewer"];
+/** Roles one job's `--model` can name: a CI job's, and the triager of a New job's duplicate check (#114). */
+export const JOB_ROLES: Role[] = [...CI_ROLES, "triager"];
 
 /**
  * CI only: CREW_MODELS, JSON `{planner, reproducer, worker, reviewer}` set by whoever runs crew (never the repo).

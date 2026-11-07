@@ -7,6 +7,16 @@ import type { Actions, Finding, Job } from "./types.ts";
  * approved the push (or asked with `crew issues <job> --file`). Everything here is model text: checked, then cleaned.
  */
 
+/** An issue or PR as crew's duplicate checks read it. `body` is other people's text. */
+export interface IssueRef {
+	kind: "issue" | "pr";
+	number: number;
+	title: string;
+	url: string;
+	state: string;
+	body: string;
+}
+
 /** To a closing fence, or to the end of the text when a cut-off step never wrote one. */
 const BLOCK = /^[ \t]*```crew-issues[ \t]*\r?\n([\s\S]*?)(?:^[ \t]*```[ \t]*(?:\r?\n|$)|(?![\s\S]))/gm;
 const WHERE = /^[^\s:,`]+:\d+(?:-\d+)?(?:\s*,\s*[^\s:,`]+:\d+(?:-\d+)?)*$/;
@@ -120,19 +130,20 @@ async function samePlaceIssue(actions: Pick<Actions, "searchIssues">, repo: stri
 	const refs = f.where.split(",").map((w) => w.trim()).filter(Boolean);
 	if (!actions.searchIssues || !refs.length) return undefined;
 	const found = await actions.searchIssues(repo, { kind: "issue", state: "open", limit: 20, search: `"${refs[0].replace(/["\\]/g, " ")}" in:body` });
-	return found.find((i) => refs.every((r) => i.body.includes(r)))?.url;
+	const named = (body: string, ref: string) => new RegExp(`(?<![\\w./-])${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`).test(body); // src/a.ts:1 is not src/a.ts:12
+	return found.find((i) => refs.every((r) => named(i.body, r)))?.url;
 }
 
 /**
- * Files `which` (what is left by default), up to MAX_PER_PASS. Searches first, for the same title (open or closed) and for an
- * open issue at the same place; a crash between filing and saving is then safe too. One failure never stops the rest. Returns a
- * note when some of `which` is still not filed.
+ * Files `which` (what is left by default), up to MAX_PER_PASS. Searches first for the same title, open or closed, and with
+ * `samePlace` (automatic idea filing, #118) for an open issue at the same place for an idea; a crash between filing and saving is
+ * then safe too. One failure never stops the rest. Returns a note when some of `which` is still not filed.
  */
-export async function fileFindings(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void, which = pendingFindings(job)): Promise<string | undefined> {
+export async function fileFindings(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void, which = pendingFindings(job), samePlace = false): Promise<string | undefined> {
 	const repo = job.baseRepo ?? job.repo;
 	for (const f of which.filter((x) => !x.issueUrl).slice(0, MAX_PER_PASS)) {
 		try {
-			const existing = (await actions.findIssue(repo, f.title)) ?? (await samePlaceIssue(actions, repo, f));
+			const existing = (await actions.findIssue(repo, f.title)) ?? (samePlace && f.kind === "enhancement" ? await samePlaceIssue(actions, repo, f) : undefined);
 			if (existing) f.duplicate = true;
 			f.issueUrl = existing ?? (await actions.createIssue(repo, f.title, issueBody(f, job.id), f.kind));
 			delete f.error;
@@ -156,7 +167,7 @@ export async function fileAll(actions: Pick<Actions, "findIssue" | "createIssue"
 	if (job.findings) job.findings = uniqueFindings(job.findings);
 	const pending = pendingFindings(job);
 	const which = auto && job.fileEnhancements ? [...pending.filter((f) => f.kind === "bug"), ...ideasWithinCap(job)] : pending;
-	job.note = withFilingNote(job.note, await fileFindings(actions, job, save, which));
+	job.note = withFilingNote(job.note, await fileFindings(actions, job, save, which, auto && !!job.fileEnhancements));
 	save();
 }
 
@@ -172,10 +183,10 @@ function ideasWithinCap(job: Job): Finding[] {
  * never a job that files nothing (`noIssues`). A filed idea keeps its URL on the job, so the stop's filing skips it and a reject
  * keeps it. A failure stays on the finding and in the note. Always saves the job.
  */
-export async function fileEnhancementsNow(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void): Promise<void> {
-	const on = job.fileEnhancements && !job.noIssues && (!job.ci || job.ci.fileIssues);
+export async function fileEnhancementsNow(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void, cancelled = false): Promise<void> {
+	const on = job.fileEnhancements && !job.noIssues && (!job.ci || job.ci.fileIssues) && !cancelled; // a reject while the step ran: nothing more goes out
 	const ideas = on ? ideasWithinCap(job) : [];
-	if (ideas.length) job.note = withFilingNote(job.note, await fileFindings(actions, job, save, ideas));
+	if (ideas.length) job.note = withFilingNote(job.note, await fileFindings(actions, job, save, ideas, true));
 	save();
 }
 

@@ -1,8 +1,13 @@
 import type { CiState, Handoff } from "./ci-types.ts";
 import type { FileChange } from "./list-stops.ts";
+import type { StartSetup } from "./flow-new-job.ts";
+import type { IssueRef } from "./issues.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
+/** In src/issues.ts and src/flow-new-job.ts for the file limit. */
+export type { IssueRef } from "./issues.ts";
+export type { StartSetup } from "./flow-new-job.ts";
 
 /** `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists. */
 export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager";
@@ -125,6 +130,10 @@ export interface Job {
 	allowedCommands?: string[];
 	/** Started with no permission gate (crew-plain): kept on the job, so its profile outlives its pruned run records (#45). */
 	plain?: boolean;
+	/** A conflict fix (#94): the PR's base branch, which crew merges into the PR's branch before the plan. Saved at once, so a job cut off before its merge started still starts it on resume. */
+	mergeBase?: string;
+	/** A New job with triage (#114): its start options, until the triage lets the setup run (a person may approve it in another process). */
+	startOptions?: StartSetup;
 	/** The number of the PR a fix job fixes: its push checks that this PR is still open. */
 	fixPr?: number;
 	/** A review fix (`crew fix-pr --reviews`, #132): the review threads it answers. Crew replies on each after the push. */
@@ -139,6 +148,8 @@ export interface Job {
 	handPickedSkips?: boolean;
 	/** A New job with triage on (#114) waits at needs_human for a person: its triager could not decide, or a gh call failed. Approve: crew creates and assigns the issue, then starts. */
 	triage?: "asks";
+	/** Crew opened `issue` for this New job's task (#114): a reject says it stays open. */
+	issueOpened?: true;
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
 	assignedByCrew?: boolean;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
@@ -196,7 +207,7 @@ export interface Job {
 	 * MAX_SYNC_MERGES times already, so the job stopped at needs_human. `round` is set once a person approved. `started`: crew
 	 * started the merge for the resolve round and it is not finished: a reject aborts only that one.
 	 */
-	syncMerge?: { base: string; sha: string; round?: number; files?: string[]; held?: boolean; started?: boolean };
+	syncMerge?: { base: string; sha: string; round?: number; files?: string[]; held?: boolean; started?: boolean; /** A conflict fix (#94): the merge commit, for the reviewer's `git show --remerge-diff`. */ commit?: string };
 	/** Merges of the base branch crew made in this job: past MAX_SYNC_MERGES, a person decides on each more (#131). */
 	syncMerges?: number;
 	/**
@@ -232,16 +243,6 @@ export interface Finding {
 	duplicate?: boolean;
 	/** Why the last attempt failed. */
 	error?: string;
-}
-
-/** An issue or PR as crew's duplicate checks read it. `body` is other people's text. */
-export interface IssueRef {
-	kind: "issue" | "pr";
-	number: number;
-	title: string;
-	url: string;
-	state: string;
-	body: string;
 }
 
 /** Runs the target repo's test command; crew's own pass/fail signal, never the model's. */
@@ -350,12 +351,14 @@ export interface Actions {
 	createPr(repo: string, branch: string, title: string, body: string, base?: string, draft?: boolean): Promise<string>;
 	/** URL of an issue, open or closed, with exactly this title. */
 	findIssue(repo: string, title: string): Promise<string | undefined>;
-	/** Opens an issue in origin's repo, with one label or none; returns its URL. */
-	createIssue(repo: string, title: string, body: string, label?: string): Promise<string>;
-	/** Origin's issues or PRs, newest first, for crew's own duplicate checks (#114, #118): `gh issue list` / `gh pr list`, with `search` as GitHub's search text. */
-	searchIssues?(repo: string, o: { kind: "issue" | "pr"; state: "open" | "all"; limit: number; search?: string }): Promise<IssueRef[]>;
-	/** Assigns issue `n` of origin's repo to the logged-in user (GhBoard.assign); false when they were assigned already. */
-	assignIssue?(repo: string, n: number): Promise<boolean>;
+	/** Opens an issue with one label or none, in origin's repo, or in `slug` (`host/owner/name`); returns its URL. */
+	createIssue(repo: string, title: string, body: string, label?: string, slug?: string): Promise<string>;
+	/** Issues or PRs of origin's repo, or of `slug`, newest first, for crew's own duplicate checks (#114, #118): `gh issue list` / `gh pr list`, with `search` as GitHub's search text. */
+	searchIssues?(repo: string, o: { kind: "issue" | "pr"; state: "open" | "all"; limit: number; search?: string; slug?: string }): Promise<IssueRef[]>;
+	/** Assigns issue `n` of origin's repo, or of `slug`, to the logged-in user (GhBoard.assign); false when they were assigned already. */
+	assignIssue?(repo: string, n: number, slug?: string): Promise<boolean>;
+	/** `host/owner/name` of the repo `gh pr create` opens a PR in from this checkout: gh's default repo, which in a fork clone can be upstream (#114). */
+	prRepo?(repo: string): Promise<string>;
 	/** Local jobs (#131): fetches `base` (else origin's default branch) into origin/<base>; its name and commit. A failed fetch throws. */
 	fetchBase?(repo: string, base?: string): Promise<{ base: string; sha: string }>;
 	/** The files that conflict when `sha` merges into HEAD, from `git merge-tree` (no file is touched); empty: it merges cleanly. */
@@ -366,6 +369,8 @@ export interface Actions {
 	mergeBase?(repo: string, a: string, b: string): Promise<string>;
 	/** Aborts crew's own merge of `sha` if it is in progress (a rejected job); true if it did. */
 	abortMerge?(repo: string, sha: string): Promise<boolean>;
+	/** The first merge commit in `sha..head` that descends from `sha`: the merge of `sha` (#94). */
+	firstMerge?(repo: string, sha: string, head: string): Promise<string | undefined>;
 	/** The commit a merge in the tree waits to conclude (MERGE_HEAD), if any. */
 	mergeInProgress?(repo: string): Promise<string | undefined>;
 	/** Paths with unmerged entries in the index: a merge whose conflicts are not resolved yet. */

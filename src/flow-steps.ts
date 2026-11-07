@@ -169,12 +169,15 @@ const maySkip = (job: Job) => (!job.pushTo && (job.issue === undefined || !!job.
 export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 
+/** `owner/name#n` when the issue's repo is known (`host/owner/name`), so the PR closes it also from another repo (a fork clone, #114). */
+const closesRef = (n: number, repo?: string) => `${repo ? `${repo.split("/").slice(-2).join("/")}` : ""}#${n}`;
+
 export function prBody(job: Job): string {
 	if (job.ci) return ciPrBody(job, job.ci);
 	return [
 		`Crew job \`${job.id}\`: ${job.task}`,
 		"",
-		...(job.issue !== undefined ? [`Closes #${job.issue}`, ""] : []),
+		...(job.issue !== undefined ? [`Closes ${closesRef(job.issue, job.issueRepo)}`, ""] : []),
 		`Review rounds: ${reviewCount(job)}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
 		...(skipsPlan(job) && skipsPush(job)
 			? ["Plan and push approved automatically: no person looked at this before the PR."]
@@ -249,6 +252,10 @@ export function ciPrBody(job: Job, ci: CiState): string {
  * themselves since (#78). The job stays cancelled if this fails: the note says so, and the flag stays for a retry.
  */
 export async function releaseIssue(actions: Actions, job: Job, save: () => void): Promise<void> {
+	if (job.issueOpened && job.status === "cancelled") {
+		job.note = `${job.note ?? ""}; issue #${job.issue}${job.issueRepo ? ` in ${job.issueRepo}` : ""}, which crew opened for this task, stays open: close it on GitHub if nobody needs it`;
+		save();
+	}
 	if (!job.assignedByCrew || !actions.releaseIssue) return;
 	await actions.releaseIssue(job).then(() => {
 		delete job.assignedByCrew;

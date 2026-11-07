@@ -4,7 +4,7 @@ import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from "./budget.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, warnUnchecked, workerStop } from "./flow-asks.ts";
-import { newJob, type StartOptions } from "./flow-new-job.ts";
+import { addWorktreeMap, newJob, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
@@ -94,6 +94,7 @@ export class Crew {
 		if (opts.worktree) {
 			try {
 				job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined);
+				addWorktreeMap(job, dirname(this.store.dir)); // the worktree's own risk-map.yml too (#159); over the gate's limits: cancelled
 			} catch (err) {
 				return this.stop(job, "cancelled", `worktree setup failed: ${err instanceof Error ? err.message : err}`); // cancelled, not failed: a resume must never fall back to your checkout
 			}
@@ -106,8 +107,7 @@ export class Crew {
 				throw err;
 			}
 		}
-		const merge = await startSync(this.actions, job, opts.mergeBase, dirname(this.store.dir)); // a conflict fix starts its merge here (#94): if it cannot, cancelled
-		if (merge) return this.stop(job, "cancelled", merge);
+		await startSync(this.actions, job); // a conflict fix's merge starts in the loop, before its plan (#94)
 		if (job.ci) {
 			if (this.actions.base) job.prBase = this.actions.base; // saved: a later approve or resume has no other way to know the PR's base
 			job.ci.baseSha = (await this.actions.head(job.repo)).sha;
@@ -119,7 +119,7 @@ export class Crew {
 	/** A person approved a triage stop (#114): crew files and assigns the issue, then sets the job up as `start` would have. */
 	private async triaged(job: Job): Promise<Job> {
 		const held = await fileTaskIssue(this.actions, job, () => this.store.save(job));
-		return held ? this.stop(job, held.status, held.note) : this.setUp(Object.assign(job, { status: "planning", note: undefined }), job.repo, job.prBase ? { base: job.prBase } : {});
+		return held ? this.stop(job, held.status, held.note) : this.setUp(Object.assign(job, { status: "planning", note: undefined }), job.baseRepo ?? job.repo, job.startOptions ?? {});
 	}
 
 	/** New job's duplicate check (#114, src/flow-triage.ts): the stopped job, or undefined once crew filed and assigned the issue. */
@@ -236,6 +236,8 @@ export class Crew {
 						if (!job.steps.some((s) => s.role !== "triager")) {
 							const { branch } = await this.actions.head(job.repo);
 							if (branch !== job.branch) return this.stop(job, "cancelled", `branch setup never finished (on ${branch || "a detached HEAD"}); refusing to plan here`);
+							const merge = job.mergeBase && !job.syncMerge ? await startSync(this.actions, job, job.mergeBase, dirname(this.store.dir)) : undefined; // a conflict fix starts its merge (#94), also after a crash: never planned without it
+							if (merge) return this.stop(job, "cancelled", merge);
 						}
 						await this.step(job, "planner", cfg, plannerPrompt(job));
 						const local = job.ci ? undefined : localPlanStop(job, lastOutput(job, "planner") ?? "", dirname(this.store.dir));
@@ -375,7 +377,7 @@ export class Crew {
 		step.status = "running";
 		this.store.save(job);
 		await runWithFallback(this.engine, this.store, job, step, cfg, prompt, resume); // once more on the role's fallback when its model cannot serve (#117)
-		await fileEnhancementsNow(this.actions, job, () => this.store.save(job)); // the step ended cleanly: its ideas go out now, with `fileEnhancements` (#118)
+		await fileEnhancementsNow(this.actions, job, () => this.store.save(job), cancelRequested(this.store.dir, job.id)); // the step ended cleanly: its ideas go out now, with `fileEnhancements` (#118)
 		return step;
 	}
 

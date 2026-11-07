@@ -6,7 +6,7 @@ import { SAFE_BRANCH } from "../actions.ts";
 import { ISSUE_REF } from "../ci.ts";
 import { capHandedOver } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
-import { CI_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
+import { JOB_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
 import { asksArgs, MAX_RESULT_CHARS } from "../flow-asks.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
 import { boardIssueCommand, listBusyKey, listCommand, listRecord, listRunEnded } from "./list-command.ts";
@@ -113,7 +113,7 @@ function modelArgs(v: unknown): string[] {
 	if (v === undefined) return [];
 	if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("models must be an object of role: model");
 	return Object.entries(v).flatMap(([role, model]) => {
-		if (!(CI_ROLES as string[]).includes(role)) throw new Error(`models: a job has no role named ${role}`);
+		if (!(JOB_ROLES as string[]).includes(role)) throw new Error(`models: a job has no role named ${role}`);
 		if (typeof model !== "string" || !validModelName(model)) throw new Error(`models: invalid model name for ${role}`);
 		return ["--model", `${role}=${model}`];
 	});

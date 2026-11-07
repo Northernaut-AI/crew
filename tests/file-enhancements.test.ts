@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
+import { newJob } from "../src/flow-new-job.ts";
 import { fileEnhancementsNow, issuesLine, MAX_ENHANCEMENTS_PER_JOB } from "../src/issues.ts";
 import { checkSettings, resolveRunOptions, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
@@ -33,7 +34,7 @@ class FilingActions extends TinyActions {
 		return `https://github.com/o/r/issues/${100 + this.filed.length}`;
 	}
 	async searchIssues(_repo: string, o: { kind: string; state: string; search?: string }) {
-		return o.kind === "issue" && o.state === "open" ? this.open.filter((i) => o.search?.includes(i.body.split("`")[1] ?? "\0")) : [];
+		return o.kind === "issue" && o.state === "open" ? this.open : []; // GitHub's search is loose: crew checks the place itself
 	}
 }
 
@@ -132,3 +133,50 @@ describe("the fileEnhancements setting (#118)", () => {
 		assert.deepEqual(updateSettings({}, { fileEnhancements: true }), { fileEnhancements: true });
 	});
 });
+
+describe("review fixes for ideas filed right away (#118)", () => {
+	const job = (o: Partial<Job> = {}) => ({ id: "j1", task: "t", repo: "/r", branch: "b", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", fileEnhancements: true, ...o }) as Job;
+	const open = (where: string): IssueRef => ({ kind: "issue", number: 8, title: "Other words", url: "https://github.com/o/r/issues/8", state: "OPEN", body: `## Where\n\n- \`${where}\`\n` });
+
+	test("the same-place check is for automatic idea filing only: a bug at the stop files as before", async () => {
+		const c = crewWith({ planner: [block([{ kind: "bug", title: "A bug at the same place", where: "src/x.ts:9" }])], worker: ["done"], reviewer: ["Verdict: APPROVE"] });
+		c.actions.open = [open("src/x.ts:9")];
+		const j = await c.crew.approve((await c.crew.start("t", "/repo", { fileEnhancements: true })).id);
+		assert.equal(j.status, "awaiting_push_approval");
+		assert.deepEqual(c.actions.filed, [{ title: "A bug at the same place", label: "bug" }]);
+	});
+
+	test("file:line matches on a boundary: src/a.ts:1 is not src/a.ts:12", async () => {
+		const actions = new FilingActions();
+		actions.open = [open("src/a.ts:12")];
+		await fileEnhancementsNow(actions, job({ findings: [{ kind: "enhancement", title: "Idea at line one", where: "src/a.ts:1", impact: "x", fix: "y" }] }), () => {});
+		assert.deepEqual(actions.filed.map((f) => f.title), ["Idea at line one"]);
+		const same = new FilingActions();
+		same.open = [open("src/a.ts:1")];
+		const j = job({ findings: [{ kind: "enhancement", title: "Idea at line one", where: "src/a.ts:1", impact: "x", fix: "y" }] });
+		await fileEnhancementsNow(same, j, () => {});
+		assert.deepEqual(same.filed, []);
+		assert.equal(j.findings![0].issueUrl, "https://github.com/o/r/issues/8");
+	});
+
+	test("a reject while the step ran files nothing more", async () => {
+		const actions = new FilingActions();
+		let saved = 0;
+		await fileEnhancementsNow(actions, job({ findings: [{ kind: "enhancement", title: "Idea number 1", where: "a.ts:1", impact: "x", fix: "y" }] }), () => saved++, true);
+		assert.deepEqual(actions.filed, []);
+		assert.equal(saved, 1, "the job is still saved");
+	});
+
+	test("refused with no permission gate, as the duplicate check is", () => {
+		assert.throws(() => resolveRunOptions({ fileEnhancements: true }, {}, true), /Turn off File ideas right away in the panel's Settings/);
+		assert.throws(() => resolveRunOptions({}, { fileEnhancements: true }, true), /needs the permission gate/);
+		assert.equal(resolveRunOptions({ fileEnhancements: true }, { noIssues: true }, true).fileEnhancements, undefined, "a job that files nothing needs no gate for it");
+	});
+
+	test("never saved on a CI job", () => {
+		const dir = mkdtempSync(join(tmpdir(), "crew-ideas-ci-"));
+		assert.equal(newJob("t", dir, DEFAULTS, { fileEnhancements: true, ci: {} }, dir).fileEnhancements, undefined);
+		assert.equal(newJob("t", dir, DEFAULTS, { fileEnhancements: true }, dir).fileEnhancements, true);
+	});
+});
+

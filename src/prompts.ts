@@ -174,6 +174,7 @@ export function reviewerPrompt(job: Job, plan = ""): string {
 		"Your report MUST contain exactly one line starting with 'Verdict:' followed by APPROVE, REQUEST CHANGES or NEEDS HUMAN.",
 		...REVIEW_RULES,
 		...mergedNote(job),
+		...conflictFixNote(job),
 		...laterReviewNote(job),
 		ISSUES_NOTE,
 		...(job.ci ? [CI_NOTE, ...CI_REVIEW] : []),
@@ -224,6 +225,19 @@ function mergedNote(job: Job): string[] {
 	const m = job.syncMerge;
 	if (m?.round === undefined || job.syncedSha !== m.sha || job.steps.some((s) => s.role === "reviewer" && s.status === "done" && s.round >= m.round!)) return [];
 	return [`Since the last review, ${m.sha.slice(0, 7)} (the latest origin/${m.base}) was merged into this branch${m.files ? `; ${m.files.slice(0, 10).join(", ")} had conflicts, resolved in the merge commit` : ""}. Code that came from ${m.base} is not part of this change and cannot block it: check that this change still works with it${m.files ? ", and that the resolution keeps what both sides meant" : ""}. A diff from an older commit to ${job.branch} also shows what came from ${m.base}.`];
+}
+
+/**
+ * A conflict fix (#94): the job's change is the merge and its resolutions, not the PR. The diff from the merged base hides a
+ * resolution that keeps only the base's side, so the reviewer reads the resolution itself (`git show --remerge-diff`, git 2.36+).
+ */
+function conflictFixNote(job: Job): string[] {
+	const m = job.syncMerge;
+	if (!job.mergeBase || !m) return [];
+	return [
+		`This job merged ${m.base} into the PR's branch${m.files ? ` and resolved the conflicts in ${m.files.slice(0, 10).join(", ")}` : ""}. Only the merge and its conflict resolutions are this job's change. The PR author's other code is not, and cannot block it.`,
+		`Read the resolution itself: git show --remerge-diff ${m.commit ?? "<the merge commit on this branch>"} shows what the merge commit changed against git's own merge of both sides. The diff above hides a resolution that keeps only ${m.base}'s side. A resolution that drops what either side meant is a [must] item.`,
+	];
 }
 
 /** CI: the reviewer also checks the plan was followed and writes the PR summary a person reads first. */

@@ -621,7 +621,7 @@ describe("panel board cards", () => {
 
 	test("Settings says next to its skip switches that Board jobs still ask, and where the one-job switch is (#123)", () => {
 		const settings = ui("settings.js");
-		assert.match(settings, /<p class="note" id="s-skip-board">[^<]*Board jobs, Auto-pick, Fix checks and Fix review still ask[^<]*Start job sheet[^<]*<\/p>/);
+		assert.match(settings, /<p class="note" id="s-skip-board">[^<]*Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask[^<]*Check for duplicates first[^<]*asks as well[^<]*Start job sheet[^<]*<\/p>/);
 		assert.match(settings, /aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board"/);
 		assert.match(settings, /aria-describedby="s-skip-push-off s-skip-push-on s-skip-board"/);
 	});

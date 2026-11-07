@@ -77,7 +77,7 @@ function fixReviewSheet(p) {
 
 function fixConflictsSheet(p) {
 	sheet(`<h2 id="sheet-title">Fix the conflicts of #${p.number}?</h2><p>${esc(p.title)}</p>
-		<p>Crew starts a job on <span class="mono">${esc(p.head)}</span>. It merges <b>${esc(p.base)}</b> into it, and a worker resolves the conflicts, keeping what both sides meant. It never drops a change to make it merge. The reviewer reads the resolution. It always asks you to approve the plan and the push. A push adds a merge commit to this PR, and its checks run again.</p>
+		<p>Crew starts a job on <span class="mono">${esc(p.head)}</span>. It merges <b>${esc(p.base)}</b> into it, and a worker resolves the conflicts. Crew tells the worker to keep what both sides meant, and stops for you when a file keeps only one side. The reviewer reads the resolution. It always asks you to approve the plan and the push. A push adds a merge commit to this PR, and its checks run again.</p>
 		<p class="meta">${esc(p.blockers.join("; "))}</p>
 		${p.author ? `<p class="warn">This PR is by <b>${esc(p.author)}</b>: the push adds commits to their branch.</p>` : ""}
 		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-do-fix-conflicts="${p.number}" data-sha="${esc(p.sha)}">Start job</button></div>`);

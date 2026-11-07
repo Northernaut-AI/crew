@@ -10,6 +10,7 @@ import { fixConflictsTask, readConflictFix } from "../src/fix-conflicts.ts";
 import { Crew } from "../src/flow.ts";
 import { buildCommand } from "../src/panel/runner.ts";
 import { conflicted, type GhExec } from "../src/pr.ts";
+import { withPushUrlNote } from "../src/flow-stops.ts";
 import { reviewerPrompt, workerPrompt } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import type { StepRequest } from "../src/types.ts";
@@ -78,6 +79,8 @@ describe("the panel's Fix conflicts (#94)", () => {
 		assert.match(board, /\$\{conflicts \? `<button class="btn small" data-fix-conflicts="\$\{p\.number\}">Fix conflicts<\/button>` : ""\}/);
 		assert.match(board, /data-do-fix-conflicts="\$\{p\.number\}" data-sha="\$\{esc\(p\.sha\)\}"/);
 		assert.match(app, /\.\.\.\(d\.doFixConflicts && \{ conflicts: true \}\)/);
+		assert.match(board, /Crew tells the worker to keep what both sides meant, and stops for you when a file keeps only one side\./);
+		assert.doesNotMatch(board, /never drops a change/i, "crew cannot promise that; it checks and asks");
 		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /crew-panel-v17/, "the cache name moved with the UI");
 	});
 
@@ -127,13 +130,17 @@ class PrActions extends GitActions {
 
 const PLAN = "Plan: resolve a.txt\n| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Resolve | a.txt | unit | 1 |\n";
 
-async function conflictJob(base = "main", resolved = "pr and main\n", abort = false) {
+async function conflictJob(base = "main", resolved = "pr and main\n", abort = false, extra: Record<string, string> = {}) {
 	const r = repos();
 	const saved = process.env.CREW_HOME;
 	process.env.CREW_HOME = join(r.root, "home");
 	const engine = new ScriptEngine({
 		planner: [PLAN],
-		worker: [(req: StepRequest) => (abort && git(req.cwd, "merge", "--abort"), writeFileSync(join(req.cwd, "a.txt"), resolved), { text: "resolved a.txt; tests pass", cost: 0.1 })],
+		worker: [(req: StepRequest) => {
+			if (abort) git(req.cwd, "merge", "--abort");
+			for (const [f, text] of Object.entries({ "a.txt": resolved, ...extra })) writeFileSync(join(req.cwd, f), text);
+			return { text: "resolved a.txt; tests pass", cost: 0.1 };
+		}],
 		reviewer: ["Verdict: APPROVE"],
 	});
 	const store = new Store(join(r.root, "home"));
@@ -180,6 +187,10 @@ describe("a conflict fix job against real git (#94)", () => {
 			assert.equal(readFileSync(join(c.job.repo, "a.txt"), "utf8"), "pr and main\n");
 			const reviewer = c.engine.calls.find((r) => r.role === "reviewer")!;
 			assert.match(reviewer.prompt, new RegExp(`Review git diff ${c.base}\\.\\.\\.${job.branch} in`), "the merged base, not the PR's old head");
+			assert.equal(job.syncMerge?.commit, merge, "crew found the merge commit");
+			assert.match(reviewer.prompt, new RegExp(`git show --remerge-diff ${merge} shows what the merge commit changed`), "the resolution itself: a side the diff from the base hides");
+			assert.match(reviewer.prompt, /resolved the conflicts in a\.txt\. Only the merge and its conflict resolutions are this job's change\. The PR author's other code is not, and cannot block it\./);
+			assert.match(git(c.job.repo, "show", "--remerge-diff", merge), /pr and main/, "this git shows the resolution");
 			assert.deepEqual(git(c.job.repo, "diff", "--name-only", `${c.base}...${job.branch}`).split("\n"), ["a.txt", "p.txt"], "the PR's change and the resolution, not b.txt from main");
 			job = await c.crew.approve(job.id);
 			assert.equal(job.status, "done", job.note);
@@ -216,6 +227,72 @@ describe("a conflict fix job against real git (#94)", () => {
 		}
 	});
 
+	test("a resolution that keeps only one side of a conflicted file stops for a person, naming the file and the side", async () => {
+		for (const [resolved, side] of [["main\n", "as on main"], ["pr\n", "as on feature/x"]] as const) {
+			const c = await conflictJob("main", resolved);
+			try {
+				const job = await c.crew.approve(c.job.id);
+				assert.equal(job.status, "needs_human", resolved);
+				assert.match(job.note ?? "", new RegExp(`the resolution keeps only one side of a\\.txt \\(${side.replace("/", "\\/")}\\): that can be right, but it may drop the other side's change\\. Check it \\(git show --remerge-diff [0-9a-f]{12}\\)`));
+				assert.equal(c.engine.calls.some((r) => r.role === "reviewer"), false);
+				assert.equal(git(c.origin, "rev-parse", "feature/x"), c.head, "nothing pushed");
+				const next = await c.crew.approve(job.id);
+				assert.equal(next.status, "awaiting_push_approval", "a person decided: on to the review");
+			} finally {
+				c.restore();
+			}
+		}
+	});
+
+	test("diff3 and lone ======= markers in a conflicted file stop the round, also with CRLF; a heading underline elsewhere does not", async () => {
+		for (const resolved of ["pr\r\n=======\r\nmain\r\n", "pr\n||||||| base\none\nmain\n"]) {
+			const c = await conflictJob("main", resolved);
+			try {
+				const job = await c.crew.approve(c.job.id);
+				assert.equal(job.status, "needs_human", JSON.stringify(resolved));
+				assert.match(job.note ?? "", /still has conflict markers in a\.txt/);
+			} finally {
+				c.restore();
+			}
+		}
+		const c = await conflictJob("main", "pr and main\n", false, { "NOTES.md": "Title\n=======\n" });
+		try {
+			assert.equal((await c.crew.approve(c.job.id)).status, "awaiting_push_approval", "not a conflicted file: a Markdown heading");
+		} finally {
+			c.restore();
+		}
+	});
+
+	test("a PR branch that already has its base: nothing to merge, the job is cancelled and says so", async () => {
+		const c = await conflictJob("feature/x");
+		try {
+			assert.equal(c.job.status, "cancelled");
+			assert.match(c.job.note ?? "", /feature\/x already has origin\/feature\/x \([0-9a-f]{7}\): there is nothing to merge/);
+		} finally {
+			c.restore();
+		}
+	});
+
+	test("a job cut off before its merge started starts it on resume: a conflict job is never planned without it", async () => {
+		const r = repos();
+		const saved = process.env.CREW_HOME;
+		process.env.CREW_HOME = join(r.root, "home");
+		try {
+			const store = new Store(join(r.root, "home"));
+			const dir = await new PrActions().prepareWorktree(r.clone, "crew/j202611070000merg", { from: "feature/x", sha: r.head });
+			const now = new Date().toISOString();
+			store.save({ id: "j202611070000merg", task: "t", repo: dir, baseRepo: r.clone, branch: "crew/j202611070000merg", pushTo: "feature/x", mergeBase: "main", fixPr: 7, status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: now, updatedAt: now });
+			const engine = new ScriptEngine({ planner: [PLAN] });
+			const job = await new Crew(store, engine, new PrActions(), () => DEFAULTS, undefined, new FakeDocker()).resume("j202611070000merg");
+			assert.equal(job.status, "awaiting_plan_approval", job.note);
+			assert.equal(git(dir, "rev-parse", "MERGE_HEAD"), r.base, "the merge waits in the tree");
+			assert.deepEqual(job.syncMerge?.files, ["a.txt"]);
+			assert.equal(engine.calls.length, 1);
+		} finally {
+			saved === undefined ? delete process.env.CREW_HOME : (process.env.CREW_HOME = saved);
+		}
+	});
+
 	test("a conflict in a Tier 2 file keeps the Tier 2 path: the plan stop says a person resolves it", async () => {
 		const r = repos();
 		git(r.origin, "checkout", "-q", "feature/x");
@@ -230,11 +307,16 @@ describe("a conflict fix job against real git (#94)", () => {
 		const saved = process.env.CREW_HOME;
 		process.env.CREW_HOME = join(r.root, "home");
 		try {
-			const crew = new Crew(new Store(join(r.root, "home")), new ScriptEngine({ planner: [PLAN] }), new PrActions(), () => DEFAULTS, undefined, new FakeDocker());
+			const engine = new ScriptEngine({ planner: [PLAN] });
+			const crew = new Crew(new Store(join(r.root, "home")), engine, new PrActions(), () => DEFAULTS, undefined, new FakeDocker());
 			const job = await crew.start("t", r.clone, { worktree: true, fixBranch: "feature/x", fixSha: head, fixPr: 7, mergeBase: "main" });
 			assert.equal(job.status, "awaiting_plan_approval");
 			assert.deepEqual(job.syncMerge?.files, ["a.txt", "risk-map.yml"]);
 			assert.match(job.note ?? "", /the conflict includes Tier 2 files \(a\.txt, risk-map\.yml\), which a crew step cannot change: approve only if a person resolves them/);
+			assert.match(readFileSync(join(job.repo, "risk-map.yml"), "utf8"), /^<<<<<<< /m, "the gate's own copy is mid-conflict");
+			const globs = engine.calls[0].tier2Globs ?? [];
+			assert.ok(globs.includes("a.txt") && globs.includes("secret/**"), `the saved globs still reach the gate, the main checkout's and the worktree's: ${globs}`);
+			assert.match(withPushUrlNote(job, "reviewer: APPROVE") ?? "", /reviewer: APPROVE; the conflict includes Tier 2 files/, "said again at the push approval");
 		} finally {
 			saved === undefined ? delete process.env.CREW_HOME : (process.env.CREW_HOME = saved);
 		}

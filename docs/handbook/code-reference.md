@@ -196,8 +196,8 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | `triageCandidates` | Origin's newest issues (50) and PRs (30), open or closed, and those GitHub's search finds for the longest words of the task's first line, once each. Crew reads them with gh itself (`searchIssues`): the step gets no gh. A failed call throws. |
 | `parseTriage`, `TriageVerdict` | The triager's answer, checked as `parseFindings` checks issue blocks: exactly one `crew-triage` block, exactly `{ "duplicateOf", "reason" }`, and `duplicateOf` null or `#<n>` of an issue or PR crew listed from this repo. Anything else is a `problem`. The reason is cleaned (`cleanModelText`). |
 | `triageStop`, `asks` | A duplicate: `cancelled`, with a note that names it; crew closes and links nothing. No usable answer: `needs_human` with `triage: "asks"`, so approve files the issue and starts. |
-| `taskIssue`, `fileTaskIssue` | The task's issue (first line as title, the task as body, both cleaned), created in origin's repo with no label, then assigned to you (`assignIssue`, `GhBoard.assign`). Each once: a retry does what is left. A failed call returns the `needs_human` stop that names it. |
-| `runTriage`, `TriageRun` | The whole check, with the dispatcher's step (the job's cap, crew's spending cap and the fallback model rules apply) and stop. Any failure asks a person. |
+| `taskIssue`, `fileTaskIssue` | The task's issue (first line as title, the task as body, both cleaned), created with no label in the repo the PR will go to (`issueRepo`, from `prRepo`: gh's default repo, as `gh pr create`), then assigned to you there (`assignIssue`, `GhBoard.assign`). Each once: a retry does what is left. A failed call returns the `needs_human` stop that names it. |
+| `runTriage`, `TriageRun` | The whole check, with the dispatcher's step (the job's cap, crew's spending cap and the fallback model rules apply) and stop. It resolves `issueRepo` first. A reject during the step returns before any issue or branch. Any failure asks a person. |
 
 ## src/flow-repro.ts
 
@@ -209,6 +209,7 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 
 | Name | Purpose |
 | --- | --- |
+| `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); past the gate's limits it throws, and the job is cancelled. |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 
 ## src/flow-proposal.ts
@@ -243,11 +244,11 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 | `MAX_SYNC_MERGES` | After this many merges in one job, a person decides on each more. |
 | `unfinishedMerge` | Before `crew approve` commits your work: a merge with unresolved conflicts keeps the job waiting. |
 | `abortSyncMerge` | `crew reject` aborts the merge crew started for a resolve round; a merge you started stays, and the note says so. |
-| `startSync` | At the start: saves the commit the branch starts from as `syncedSha`. A conflict fix (`mergeBase`, #94): fetches the base, starts the merge (conflicts left in the files, or a merge commit when it merges cleanly), saves it as worker round 1's resolve round and the merged base as `syncedSha`, and names Tier 2 files in the conflict in `reviewNote`. Returns why the job cannot start; the job is then cancelled. |
+| `startSync` | At the start: saves the commit the branch starts from as `syncedSha`. A conflict fix (`job.mergeBase`, #94, started from the loop's first planning step, also after a crash): fetches the base, starts the merge (conflicts left in the files, or a merge commit when it merges cleanly), saves it as worker round 1's resolve round and the merged base as `syncedSha`, and names Tier 2 files in the conflict in `reviewNote`. Returns why the job cannot start; the job is then cancelled. |
 | `syncBase` | A sync point: fetches the base; merges it when it moved, or stops the job at `needs_human` on a conflict. |
 | `beforeWorker` | Top of a worker round: starts the merge for the round that resolves a conflict, else a sync point after the first round. |
 | `mergeRoundMessage` | The commit message that concludes a merge. |
-| `workerRoundStop` | After a worker round: why it stops (no commits, an unfinished merge, conflict markers left), or nothing. |
+| `workerRoundStop` | After a worker round: why it stops (no commits, an unfinished merge, conflict markers left: also a diff3 base marker, seven `\|`, and a lone `=======` in a conflicted file), or nothing. A conflict fix (#94) also saves its merge commit for the reviewer, and stops when a conflicted file ends up exactly as one side had it. |
 | `afterSyncStop` | `crew approve` of a conflict stop: a worker round resolves it, or the review of a merge you made by hand. |
 
 ## src/store.ts
@@ -470,6 +471,7 @@ The base branch (#131), for `src/actions.ts`.
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
+| `JOB_ROLES` | The roles one job's `--model` can name: the CI roles and the triager (#114). |
 | `operatorModels` | Parses `CREW_MODELS`. |
 | `piRepoDir` | The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. The CLI, the panel and the durable engine all use it. |
 | `vendor` | Finds the vendor of a model. |
@@ -483,12 +485,12 @@ The base branch (#131), for `src/actions.ts`.
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
-| `IssueRef` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118). |
+| `IssueRef`, `StartSetup` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118), in `src/issues.ts`; a triaged job's start options, in `src/flow-new-job.ts`. Re-exported here. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
 | `StepRequest`, `StepResult`, `Engine` | The engine interface. |
-| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists origin's issues or PRs (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you (#114). `createIssue` takes no label or one. |
+| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists the issues or PRs of origin or a given repo (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you, `prRepo` gives the repo `gh pr create` targets (#114). `createIssue` takes no label or one, and a repo. `firstMerge` finds the merge of a commit (#94). |
 
 ## src/board.ts
 

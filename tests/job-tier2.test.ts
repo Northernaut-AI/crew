@@ -8,7 +8,7 @@ import { GitActions } from "../src/actions.ts";
 import { gateTier2Globs, jobTier2Globs } from "../src/ci-checks.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
-import { newJob } from "../src/flow-new-job.ts";
+import { addWorktreeMap, newJob } from "../src/flow-new-job.ts";
 import { stepRequest } from "../src/flow-steps.ts";
 import { Store } from "../src/store.ts";
 import { ScriptEngine } from "./fake-crew.ts";
@@ -112,5 +112,21 @@ describe("a job's Tier 2 globs (#159)", () => {
 		const crew = new Crew(new Store(h), engine, new TinyActions(), () => DEFAULTS, undefined, new FakeDocker());
 		await crew.start("t", folder());
 		assert.ok(engine.calls[0].tier2Globs?.includes("web/**"), `got ${engine.calls[0].tier2Globs}`);
+	});
+
+	test("a worktree's own risk-map.yml adds to the main checkout's; a side with no file adds the built-in list; the limits still refuse", () => {
+		const h = home();
+		const job = newJob("t", folder('tier2:\n  - "main/**"\n'), DEFAULTS, { worktree: true }, h);
+		addWorktreeMap(Object.assign(job, { repo: folder('tier2:\n  - "origin/**"\n  - "main/**"\n') }), h);
+		assert.deepEqual(job.riskMap, { globs: ["main/**", "origin/**"] });
+		assert.ok(jobTier2Globs(job, h).includes("origin/**"), "crew's checks use it");
+		const none = newJob("t", folder(), DEFAULTS, { worktree: true }, h);
+		addWorktreeMap(Object.assign(none, { repo: folder('tier2:\n  - "origin/**"\n') }), h);
+		assert.ok(none.riskMap?.globs?.includes("**/auth/**") && none.riskMap.globs.includes("origin/**"), "no main map: the built-in list, with origin's");
+		const neither = newJob("t", folder(), DEFAULTS, { worktree: true }, h);
+		addWorktreeMap(Object.assign(neither, { repo: folder() }), h);
+		assert.deepEqual(neither.riskMap, {});
+		const big = newJob("t", folder(`tier2:\n${Array.from({ length: 60 }, (_, i) => `  - "m${i}/**"`).join("\n")}\n`), DEFAULTS, { worktree: true }, h);
+		assert.throws(() => addWorktreeMap(Object.assign(big, { repo: folder(`tier2:\n${Array.from({ length: 60 }, (_, i) => `  - "o${i}/**"`).join("\n")}\n`) }), h), /123 Tier 2 globs together/);
 	});
 });

@@ -115,7 +115,8 @@ export function pinPushUrl(jobsDir: string, repo: string, url: string): void {
 /** The push approval note says when origin's push URL changed since crew last pushed from this folder: a person's push pins it (#80). */
 export function withPushUrlNote(job: Job, note?: string): string | undefined {
 	const url = job.pushUrlWas ? `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): check it before you approve` : undefined;
-	return [note, url, replyPreview(job)].filter(Boolean).join("; ") || undefined;
+	const tier2 = job.mergeBase && note !== job.reviewNote ? job.reviewNote : undefined; // a conflict fix's Tier 2 files, said again at the push (#94)
+	return [note, tier2, url, replyPreview(job)].filter(Boolean).join("; ") || undefined;
 }
 
 /** A done job's note: a review fix names the threads GitHub refused its reply on (#132). */

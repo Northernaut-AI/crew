@@ -46,7 +46,7 @@ export async function settingsScreen() {
 				<p class="when-on warn" id="s-skip-push-on">Crew pushes and opens a PR when the review says APPROVE. It never merges.</p></div>
 				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" ${skips.push ? "checked" : ""}></div>
 		</div>
-		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks and Fix review still ask for both approvals, because other people write issues and pull requests. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
+		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask for both approvals, because other people write issues and pull requests. A New job that Check for duplicates first turned into an issue is a Board job too, so it asks as well. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
 		<h3>Issues</h3>
 		<div class="group">
 			<div class="setting"><div class="grow"><label for="s-issues">File issues automatically</label>
@@ -59,7 +59,7 @@ export async function settingsScreen() {
 				<input type="checkbox" role="switch" id="s-ideas" class="switch" aria-describedby="s-ideas-off s-ideas-on" ${settings.fileEnhancements ? "checked" : ""}></div>
 			<div class="setting"><div class="grow"><label for="s-triage">Check for duplicates first</label>
 				<p class="when-off" id="s-triage-off">New job starts planning at once. It has no GitHub issue.</p>
-				<p class="when-on" id="s-triage-on">Before New job starts, a triager reads the repo's open and closed issues and pull requests. If one already covers the task, the job stops and names it. If none does, crew opens an issue for the task, assigns it to you, and the job works on it. If the triager is not sure, the job asks you. Needs a GitHub remote and a gh login.</p></div>
+				<p class="when-on" id="s-triage-on">Before New job starts, a triager reads the repo's open and closed issues and pull requests. If one already covers the task, the job stops and names it. If none does, crew opens an issue for the task, assigns it to you, and the job works on it. The new issue is public on GitHub, with your task's text and your login. If the triager is not sure, the job asks you. Needs a GitHub remote and a gh login.</p></div>
 				<input type="checkbox" role="switch" id="s-triage" class="switch" aria-describedby="s-triage-off s-triage-on" ${settings.triageNewJobs ? "checked" : ""}></div>
 		</div>
 		<h3>Tier 2</h3>

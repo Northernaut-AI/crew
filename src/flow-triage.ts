@@ -16,19 +16,20 @@ import type { Actions, IssueRef, Job, Step } from "./types.ts";
 const RECENT_ISSUES = 50;
 const RECENT_PRS = 30;
 const SEARCHED = 20;
-const BLOCK = /^[ \t]*```crew-triage[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*$/gm;
+const BLOCK = /^[ \t]*```crew-triage[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/gm;
 
 /** Up to 5 words of the task's first line, for GitHub's search: its terms all must match, so few and long ones. */
 const searchWords = (task: string) => [...new Set(task.split(/\r?\n/)[0].toLowerCase().match(/[a-z0-9][a-z0-9_-]{3,}/g) ?? [])].sort((a, b) => b.length - a.length).slice(0, 5).join(" ");
 
 /** The newest issues and PRs, open or closed, and those GitHub finds for the task's words, once each. A failed gh call throws. */
-export async function triageCandidates(actions: Pick<Actions, "searchIssues">, repo: string, task: string): Promise<IssueRef[]> {
+export async function triageCandidates(actions: Pick<Actions, "searchIssues">, repo: string, task: string, slug?: string): Promise<IssueRef[]> {
 	if (!actions.searchIssues) throw new Error("these actions cannot list issues");
 	const words = searchWords(task);
+	const where = slug ? { slug } : {};
 	const lists = await Promise.all([
-		actions.searchIssues(repo, { kind: "issue", state: "all", limit: RECENT_ISSUES }),
-		actions.searchIssues(repo, { kind: "pr", state: "all", limit: RECENT_PRS }),
-		...(words ? (["issue", "pr"] as const).map((kind) => actions.searchIssues!(repo, { kind, state: "all", limit: SEARCHED, search: words })) : []),
+		actions.searchIssues(repo, { kind: "issue", state: "all", limit: RECENT_ISSUES, ...where }),
+		actions.searchIssues(repo, { kind: "pr", state: "all", limit: RECENT_PRS, ...where }),
+		...(words ? (["issue", "pr"] as const).map((kind) => actions.searchIssues!(repo, { kind, state: "all", limit: SEARCHED, search: words, ...where })) : []),
 	]);
 	const seen = new Map<number, IssueRef>();
 	for (const i of lists.flat()) if (!seen.has(i.number)) seen.set(i.number, i);
@@ -50,7 +51,7 @@ export function parseTriage(text: string, found: IssueRef[]): TriageVerdict {
 	if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).sort().join() !== "duplicateOf,reason") return { problem: 'the verdict must be exactly {"duplicateOf", "reason"}' };
 	const { duplicateOf, reason } = v as Record<string, unknown>;
 	if (typeof reason !== "string" || !reason.trim()) return { problem: "the verdict has no reason" };
-	const why = cleanModelText(reason.replace(/\s+/g, " ").trim(), 300);
+	const why = cleanModelText(reason.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim(), 300); // one line, no control characters, as flow-fallback's `cleaned`
 	if (duplicateOf === null) return { reason: why };
 	const n = typeof duplicateOf === "string" ? /^#(\d+)$/.exec(duplicateOf)?.[1] : undefined;
 	const duplicate = n ? found.find((i) => i.number === Number(n)) : undefined;
@@ -87,14 +88,15 @@ export async function fileTaskIssue(actions: Actions, job: Job, save: () => void
 	try {
 		if (job.issue === undefined) {
 			const { title, body } = taskIssue(job);
-			const url = await actions.createIssue(job.repo, title, body);
+			const url = await actions.createIssue(job.repo, title, body, undefined, job.issueRepo);
 			const n = Number(/\/issues\/(\d+)\s*$/.exec(url.trim())?.[1]);
 			if (!n) throw new Error(`gh gave no issue URL (${url.trim().slice(0, 80)})`);
 			job.issue = n;
+			job.issueOpened = true;
 			save();
 		}
 		if (!actions.assignIssue) throw new Error("these actions cannot assign an issue");
-		if (await actions.assignIssue(job.repo, job.issue)) job.assignedByCrew = true;
+		if (await actions.assignIssue(job.repo, job.issue, job.issueRepo)) job.assignedByCrew = true;
 		delete job.triage;
 		save();
 		return undefined;
@@ -117,10 +119,14 @@ export interface TriageRun {
 /** The whole check: the stopped job, or undefined once the issue is filed and assigned. Any failure asks a person: no branch exists yet. */
 export async function runTriage(r: TriageRun): Promise<Job | undefined> {
 	try {
-		const found = await triageCandidates(r.actions, r.job.repo, r.job.task);
+		if (!r.actions.prRepo) throw new Error("these actions cannot tell which repo gh opens the PR in");
+		r.job.issueRepo ??= await r.actions.prRepo(r.job.repo); // the repo the PR goes to: the issue, its duplicates and `Closes` are there (#114)
+		r.save();
+		const found = await triageCandidates(r.actions, r.job.repo, r.job.task, r.job.issueRepo);
 		const step = await r.step(triagerPrompt(r.job, found));
+		if (r.cancelled()) return r.job; // rejected while the triager ran: no issue, no branch; the reject sets the status
 		const held = triageStop(r.job, parseTriage(step.output ?? "", found)) ?? (await fileTaskIssue(r.actions, r.job, r.save));
-		return held ? r.stop(held.status, held.note) : undefined;
+		return held ? r.stop(held.status, held.note) : r.cancelled() ? r.job : undefined;
 	} catch (e) {
 		return r.cancelled() ? r.job : r.stop("needs_human", asks(r.job, `the duplicate check failed (${e instanceof Error ? e.message : e})`).note);
 	}

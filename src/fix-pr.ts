@@ -4,6 +4,7 @@
  */
 import { redact } from "./ci-pr-body.ts";
 import { withClaim } from "./board.ts";
+import { extensionArgs } from "./engine.ts";
 import { type Check, ciState, type GhExec, type GitHubRepo, originRepo, PR_FIELDS, type PrView } from "./pr.ts";
 import type { Store } from "./store.ts";
 import type { Job, ReviewComment } from "./types.ts";
@@ -84,6 +85,7 @@ export async function readFixablePr(repo: string, n: number, exec: GhExec, cwd: 
  * returned promise ends with planning.
  */
 export async function startFixJob(store: Store, home: string, repo: string, pr: number, branch: string, start: () => Promise<Job>): Promise<Job> {
+	if (extensionArgs().length) throw new Error("a fix job reads text that other people or code write (a check log, a review, a PR's conflicting files), so it needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
 	const { job } = await withClaim(home, async () => {
 		if (store.list().some((j) => (j.baseRepo ?? j.repo) === repo && j.pushTo === branch && j.status !== "done" && j.status !== "cancelled")) throw new Error(`PR #${pr} already has a fix job; finish or reject it first`);
 		return { job: start() };

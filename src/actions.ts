@@ -224,6 +224,7 @@ export class GitActions implements Actions {
 
 	/** `git merge-tree` writes no file. A merge driver in the config is a command, so the config is checked first. */
 	async mergeConflicts(repo: string, sha: string): Promise<string[]> {
+		await assertGitVersion(repo); // also a fix job's merge (#94), whose worktree skipped the check
 		await assertConfig(gitIn, repo);
 		return run("git", ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "HEAD", sha], repo).then(
 			() => [],
@@ -251,6 +252,10 @@ export class GitActions implements Actions {
 		await assertConfig(gitIn, repo);
 		await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--abort"], repo);
 		return true;
+	}
+
+	async firstMerge(repo: string, sha: string, head: string): Promise<string | undefined> {
+		return (await run("git", ["rev-list", "--merges", "--ancestry-path", "--reverse", `${sha}..${head}`], repo)).split("\n").find(Boolean); // two shas crew read, never a name
 	}
 
 	/** The commit a merge in the tree waits to conclude, if any. */
@@ -359,7 +364,7 @@ export class GitActions implements Actions {
 	async releaseIssue(job: Job): Promise<void> {
 		const number = job.issue ?? Number(/#(\d+)$/.exec(job.ci?.issue ?? "")?.[1]);
 		if (!number) return;
-		const other = job.ci?.issue ? ["-R", job.ci.issue.replace(/#\d+$/, "")] : job.issueRepo ? ["-R", job.issueRepo] : []; // the repo the issue is in (#114: origin's)
+		const other = job.ci?.issue ? ["-R", job.ci.issue.replace(/#\d+$/, "")] : job.issueRepo ? ["-R", job.issueRepo] : []; // the repo the issue is in (#114: the PR's)
 		await run("gh", ["issue", "edit", String(number), ...other, "--remove-assignee", "@me"], job.baseRepo ?? job.repo);
 	}
 
@@ -372,18 +377,24 @@ export class GitActions implements Actions {
 		return found.find((i) => same(i.title) === same(title))?.url;
 	}
 
-	async createIssue(repo: string, title: string, body: string, label?: string): Promise<string> {
-		const slug = await originRepo(repo);
-		return withBodyFile(body, (bodyFile) => run("gh", ["issue", "create", `--title=${title}`, ...(label ? ["--label", label] : []), "--body-file", bodyFile, "--repo", slug], repo));
+	async createIssue(repo: string, title: string, body: string, label?: string, slug?: string): Promise<string> {
+		const target = slug ?? (await originRepo(repo));
+		return withBodyFile(body, (bodyFile) => run("gh", ["issue", "create", `--title=${title}`, ...(label ? ["--label", label] : []), "--body-file", bodyFile, "--repo", target], repo));
 	}
 
-	/** `search` is passed as one value (`--search=`), so model or task text never becomes an option. */
-	async searchIssues(repo: string, o: { kind: "issue" | "pr"; state: "open" | "all"; limit: number; search?: string }): Promise<IssueRef[]> {
-		const found = JSON.parse(await run("gh", [o.kind, "list", "--state", o.state, "--limit", String(o.limit), ...(o.search ? [`--search=${o.search}`] : []), "--json", "number,title,url,state,body", "--repo", await originRepo(repo)], repo)) as Omit<IssueRef, "kind">[];
+	/** gh resolves the repo of `gh repo view` as it resolves the base of `gh pr create` (its default repo), so the issue and the PR land in one repo. */
+	async prRepo(repo: string): Promise<string> {
+		const url = (await run("gh", ["repo", "view", "--json", "url", "--jq", ".url"], repo)).trim();
+		if (!/^https:\/\/[\w.-]+\/[\w.-]+\/[\w.-]+$/.test(url)) throw new Error(`gh repo view gave no repository URL (${url.slice(0, 80)})`);
+		return url.slice("https://".length);
+	}
+
+	async searchIssues(repo: string, o: { kind: "issue" | "pr"; state: "open" | "all"; limit: number; search?: string; slug?: string }): Promise<IssueRef[]> {
+		const found = JSON.parse(await run("gh", [o.kind, "list", "--state", o.state, "--limit", String(o.limit), ...(o.search ? [`--search=${o.search}`] : []), "--json", "number,title,url,state,body", "--repo", o.slug ?? (await originRepo(repo))], repo)) as Omit<IssueRef, "kind">[]; // `--search=`: task text never becomes an option
 		return found.map((i) => ({ kind: o.kind, number: i.number, title: i.title, url: i.url, state: i.state, body: i.body ?? "" }));
 	}
 
-	async assignIssue(repo: string, n: number): Promise<boolean> {
-		return new GhBoard().assign(repo, n, await originRepo(repo));
+	async assignIssue(repo: string, n: number, slug?: string): Promise<boolean> {
+		return new GhBoard().assign(repo, n, slug ?? (await originRepo(repo)));
 	}
 }

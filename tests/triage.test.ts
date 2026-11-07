@@ -6,6 +6,12 @@ import { describe, test } from "node:test";
 import { ALLOWED_TOOLS, DEFAULTS, loadConfig } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
 import { parseTriage, taskIssue, triageCandidates } from "../src/flow-triage.ts";
+import { prBody } from "../src/flow-steps.ts";
+import { GitActions } from "../src/actions.ts";
+import { parseModelArgs } from "../src/config.ts";
+import { buildCommand } from "../src/panel/runner.ts";
+import { chmodSync, readFileSync } from "node:fs";
+import { delimiter } from "node:path";
 import { checkSettings, resolveRunOptions, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
 import type { IssueRef, Job, StepRequest } from "../src/types.ts";
@@ -26,17 +32,26 @@ class GitHubActions extends TinyActions {
 	released: number[] = [];
 	failCreate?: string;
 	failAssign?: string;
-	async searchIssues(_repo: string, o: { kind: "issue" | "pr"; state: string; limit: number; search?: string }) {
+	/** The repo `gh pr create` targets; in a fork clone, upstream, while origin is the fork. */
+	prSlug = "github.com/o/r";
+	slugs: (string | undefined)[] = [];
+	async prRepo() {
+		return this.prSlug;
+	}
+	async searchIssues(_repo: string, o: { kind: "issue" | "pr"; state: string; limit: number; search?: string; slug?: string }) {
 		this.searches.push({ kind: o.kind, ...(o.search ? { search: o.search } : {}) });
+		this.slugs.push(o.slug);
 		return this.found.filter((i) => i.kind === o.kind);
 	}
-	override async createIssue(_repo?: string, title?: string, body?: string, label?: string) {
+	override async createIssue(_repo?: string, title?: string, body?: string, label?: string, slug?: string) {
 		if (this.failCreate) throw new Error(this.failCreate);
+		this.slugs.push(slug);
 		this.created.push({ title: title!, body: body!, ...(label ? { label } : {}) });
 		return "https://github.com/o/r/issues/41\n";
 	}
-	async assignIssue(_repo: string, n: number) {
+	async assignIssue(_repo: string, n: number, slug?: string) {
 		if (this.failAssign) throw new Error(this.failAssign);
+		this.slugs.push(slug);
 		this.assigned.push(n);
 		return true;
 	}
@@ -234,3 +249,81 @@ describe("the triageNewJobs setting (#114)", () => {
 		assert.equal(DEFAULTS.models.triager, "anthropic/claude-sonnet-5-5");
 	});
 });
+
+describe("review fixes for the duplicate check (#114)", () => {
+	test("a reject while the triager runs: no issue, no branch, nothing assigned", async () => {
+		let c: ReturnType<typeof crewWith> | undefined;
+		// As `crew reject` from another process does while the step runs (src/job-lock.ts requestStop): the cancel file.
+		c = crewWith({ triager: [() => (writeFileSync(join(c!.store.dir, `${c!.store.list()[0].id}.cancel`), "now"), { text: verdict({ duplicateOf: null, reason: "new" }), cost: 0.1 })], planner: ["PLAN"] });
+		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
+		assert.deepEqual(c.actions.created, []);
+		assert.deepEqual(c.actions.assigned, []);
+		assert.equal(c.actions.branch, "", "the checkout is untouched");
+		assert.deepEqual(c.engine.calls.map((r) => r.role), ["triager"]);
+		assert.equal(job.issue, undefined);
+	});
+
+	test("a fork clone: the issue, its duplicates and Closes are in the repo the PR goes to, not origin", async () => {
+		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: ["PLAN"] });
+		c.actions.prSlug = "github.com/upstream/r";
+		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
+		assert.equal(job.issueRepo, "github.com/upstream/r");
+		assert.deepEqual([...new Set(c.actions.slugs)], ["github.com/upstream/r"], "every search, the create and the assign");
+		assert.match(prBody(job), /^Closes upstream\/r#41$/m);
+		assert.match(prBody({ ...job, issueRepo: undefined }), /^Closes #41$/m, "no repo known: as before");
+	});
+
+	test("GitActions: the PR's repo from gh repo view, and the issue created, assigned and released there", { skip: process.platform === "win32" }, async () => {
+		const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
+		const log = join(bin, "calls");
+		writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> ${log}\ncase "$1 $2" in "repo view") echo https://github.com/upstream/r ;; "issue create") echo https://github.com/upstream/r/issues/41 ;; "api user") echo me ;; "issue view") echo '{"assignees":[]}' ;; esac\n`);
+		chmodSync(join(bin, "gh"), 0o755);
+		const saved = process.env.PATH;
+		process.env.PATH = `${bin}${delimiter}${saved}`;
+		try {
+			const a = new GitActions();
+			const dir = mkdtempSync(join(tmpdir(), "crew-gh-repo-"));
+			assert.equal(await a.prRepo(dir), "github.com/upstream/r");
+			await a.createIssue(dir, "t", "b", undefined, "github.com/upstream/r");
+			assert.equal(await a.assignIssue(dir, 41, "github.com/upstream/r"), true);
+			await a.releaseIssue({ issue: 41, issueRepo: "github.com/upstream/r", repo: dir } as Job);
+			const calls = readFileSync(log, "utf8");
+			assert.match(calls, /^issue create --title=t --body-file \S+ --repo github\.com\/upstream\/r$/m);
+			assert.match(calls, /^issue edit 41 -R github\.com\/upstream\/r --add-assignee @me$/m);
+			assert.match(calls, /^issue edit 41 -R github\.com\/upstream\/r --remove-assignee @me$/m);
+		} finally {
+			process.env.PATH = saved;
+		}
+	});
+
+	test("approve after a doubt keeps every start option, a worktree too", async () => {
+		const c = crewWith({ triager: ["not sure"], planner: ["PLAN"] });
+		let job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true, worktree: true, base: "develop" });
+		assert.deepEqual(job.startOptions, { worktree: true, base: "develop" });
+		job = await c.crew.approve(job.id);
+		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.match(job.repo, /^\/worktrees\//, "set up in a worktree, as started");
+	});
+
+	test("the verdict block may end in CRLF, and the reason loses control characters", () => {
+		const v = parseTriage("```crew-triage\r\n{\"duplicateOf\": null, \"reason\": \"new\\u0007 work\\r\\nhere\"}\r\n```\r\n", [ref(12)]);
+		assert.deepEqual(v, { reason: "new work here" });
+	});
+
+	test("with no gate the error says how to turn the check off in the panel", () => {
+		assert.throws(() => resolveRunOptions({ triageNewJobs: true }, {}, true), /Turn off Check for duplicates first in the panel's Settings/);
+	});
+
+	test("a reject after crew opened the issue says it stays open, and names it", async () => {
+		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: ["PLAN"] });
+		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
+		const rejected = await c.crew.reject(job.id);
+		assert.match(rejected.note ?? "", /issue #41 in github\.com\/o\/r, which crew opened for this task, stays open: close it on GitHub if nobody needs it/);
+	});
+
+	test("--model triager=... for one job, from the CLI and the panel", () => {
+		assert.deepEqual(parseModelArgs(["--model", "triager=anthropic/claude-haiku-5"]), { triager: "anthropic/claude-haiku-5" });
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "t", repo: "/repo", models: { triager: "a/b" } }).args.slice(-2), ["--model", "triager=a/b"]);
+	});
+});
+
