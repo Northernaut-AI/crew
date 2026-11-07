@@ -48,9 +48,9 @@ describe("crew against real Pi", () => {
 	test("the real permission gate allows a granted command only as typed, and enforces a settings Tier 2 glob (northernaut-pi ab2a368)", async (t) => {
 		const pi = piCommand();
 		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
-		// The gate comes from your northernaut-pi checkout (CREW_PI_REPO), as the durable engine's rules do. CI has none.
+		// The gate comes from your northernaut-pi checkout (CREW_PI_REPO), as the durable engine's rules do. CI checks one out (#157).
 		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
-		if (!existsSync(gate)) return t.skip(`no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
 		const { dir, agentDir } = setup(t, { worker: [{ tool: "bash", args: { command: "touch a.txt" } }, { tool: "bash", args: { command: "touch a.txt b.txt" } }, { tool: "write", args: { path: "web/x.txt", content: "x" } }, { text: "done" }] });
 		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
 		const result = await new PiEngine(pi).runStep(step(dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash", "write"], grantedCommands: ["touch a.txt"], tier2Globs: ["web/**"] }));

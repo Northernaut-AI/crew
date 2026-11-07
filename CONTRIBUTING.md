@@ -8,6 +8,8 @@ Run `npm test` and `npm run typecheck`. Both must pass; CI runs both. The typech
 
 The two tests in `tests/sandbox.integration.test.ts` need Docker. They pass on Linux. #60 has two fixes, and neither is verified on macOS yet: the first test had a test bug (it mounted the temp path through the `/var` link), and in the worktree case crew now resolves the shared git folder as it resolves the job folder. #60 stays open until a Mac run passes. If a test fails there, its message shows the container's user and its mounts; add that to #60.
 
+The real-gate test in `tests/e2e.test.ts` loads northernaut-pi's permission gate from `CREW_PI_REPO` (default `~/dev/northernaut-pi`). CI checks out northernaut-pi at a pinned commit with the read-only `NORTHERNAUT_PI_TOKEN` secret, and with `CREW_E2E_REQUIRED=1` the test fails, not skips, when the gate is missing (#157). When the gate changes, move the pin in `.github/workflows/ci.yml` by hand, and refresh `tests/fixtures/gate-rules.ts` from the same commit. A PR from a fork gets no secret, so its CI cannot check out the gate.
+
 ## How we decide
 
 The tier of the paths a PR touches sets who must approve it. The tiers are in `risk-map.yml`.
