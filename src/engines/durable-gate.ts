@@ -29,6 +29,9 @@ export interface GateRules {
 /** The functions and the class DurableEngine checks for before it trusts a gate-rules file (and FS_BUDGET, a number). */
 export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "outsidePathsInCommand", "crewStateHit", "parseTier2Globs", "RealPaths"] as const;
 
+/** What a loaded gate-rules module lacks of the ab2a368 contract (#22), by name; empty when it has all. DurableEngine and the panel's health check use it. */
+export const missingGateRules = (rules: Record<string, unknown>): string[] => [...GATE_RULE_NAMES.filter((n) => typeof rules[n] !== "function"), ...(typeof rules.FS_BUDGET === "number" ? [] : ["FS_BUDGET"])];
+
 export interface GateInput {
 	tool: string;
 	command?: string;

@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { defaultPiDir, gatePackageInstalled, hasJevKey, providerNames } from "../engine.ts";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { piRepoDir } from "../config.ts";
+import { defaultPiDir, gatePackageInstalled, gatePackageSources, hasJevKey, providerNames } from "../engine.ts";
+import { missingGateRules } from "../engines/durable-gate.ts";
 import type { GhExec } from "../pr.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
@@ -22,6 +25,8 @@ export interface HealthOptions {
 	piDir?: string;
 	exec?: Exec;
 	env?: Record<string, string | undefined>;
+	/** The northernaut-pi checkout, where the gate's rules are looked for last. Default `piRepoDir()`. */
+	piRepo?: string;
 }
 
 export { defaultPiDir, providerNames };
@@ -59,6 +64,43 @@ export function mcpServerNames(piDir: string): string[] | undefined {
 	return servers && typeof servers === "object" ? Object.keys(servers) : [];
 }
 
+const RULES = ["extensions", "lib", "gate-rules.ts"];
+
+/**
+ * The installed gate's rules file, or undefined: a northernaut-pi package in Pi's settings that is a local path (a relative one from
+ * Pi's agent folder) or a git one where Pi installs it (`<piDir>/git/<host>/<owner>/<repo>`: Pi's package-manager getGitInstallPath,
+ * user scope), then the northernaut-pi checkout. An npm or other source is not looked into.
+ */
+export function gateRulesFile(piDir: string, piRepo: string): string | undefined {
+	const dirs = gatePackageSources(piDir).flatMap((s) => {
+		const git = /^(?:git:|https:\/\/)([\w-]+(?:\.[\w-]+)+)\/([\w.-]+)\/(northernaut-pi)(?:\.git)?(?:@[^/\\]*)?\/?$/.exec(s);
+		if (git) return [join(piDir, "git", git[1], git[2], git[3])];
+		return /^(npm:|git:|git@|~|[a-z][\w+.-]*:\/\/)/i.test(s) ? [] : [resolve(piDir, s)];
+	});
+	return [...dirs, piRepo].map((d) => join(d, ...RULES)).find((f) => existsSync(f));
+}
+
+/** Whether the installed gate has the contract crew needs (northernaut-pi ab2a368, #22), by the check DurableEngine makes. Health only: no step is refused. */
+async function gateCheck(piDir: string, piRepo: string): Promise<Check> {
+	const name = "Permission gate";
+	const found = "northernaut-pi package in Pi's settings";
+	const file = gateRulesFile(piDir, piRepo);
+	if (!file) return { id: "gate", name, status: "ok", detail: `${found}; needs northernaut-pi ab2a368 or later; crew could not check the version` };
+	let missing: string[];
+	try {
+		// The modified time in the URL: a gate updated while the panel runs is read again, not taken from the import cache.
+		missing = missingGateRules(await import(`${pathToFileURL(file).href}?mtime=${statSync(file).mtimeMs}`));
+	} catch (e) {
+		return { id: "gate", name, status: "warn", detail: `${found}; could not read ${file}`, hint: `${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
+	}
+	if (!missing.length) return { id: "gate", name, status: "ok", detail: `${found}; ab2a368 or later (${file})` };
+	return {
+		id: "gate", name, status: "warn",
+		detail: `${found}, but the gate (${file}) is older than northernaut-pi ab2a368: update it`,
+		hint: "With an older gate a crew step can read crew's own state by a relative path (the panel token too), a one-time grant is ignored (the command is refused again), and the Tier 2 paths in the settings stop only crew's own checks, not a worker step. Update the package (`pi update`) or your northernaut-pi checkout.",
+	};
+}
+
 export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	const exec = o.exec ?? realExec;
 	const env = o.env ?? process.env;
@@ -70,7 +112,7 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 		out.push(r.code === 0 ? { id, name, status: "ok", detail: firstLine(r.out) || "found" } : { id, name, status: "fail", detail: "not found or failed", hint });
 	};
 	await tool("pi", "Pi", ...piVersionArgs(env.CREW_PI ?? piCommand("pi")), "Install Pi and check that `pi --version` works in a terminal. If you set CREW_PI, check that command.");
-	if (gatePackageInstalled(piDir)) out.push({ id: "gate", name: "Permission gate", status: "ok", detail: "northernaut-pi package in Pi's settings" });
+	if (gatePackageInstalled(piDir)) out.push(await gateCheck(piDir, o.piRepo ?? piRepoDir()));
 	else if (env.CREW_PI) out.push({ id: "gate", name: "Permission gate", status: "warn", detail: "no package in Pi's settings; CREW_PI is set", hint: "Crew cannot see if your CREW_PI command loads the gate. Check it in a terminal." });
 	else out.push({ id: "gate", name: "Permission gate", status: "fail", detail: "no northernaut-pi package in Pi's settings", hint: "Install the northernaut-pi package in Pi. Without it, the crew profile has no permission gate." });
 

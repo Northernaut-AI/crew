@@ -268,7 +268,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `providerNames`, `hasJevKey` | The provider names in Pi's `auth.json` (names only), and whether Jev has a key: `TYPESAFE_API_KEY`, or a Typesafe or Jev login. The panel's health check and the #69 warning use it. |
-| `defaultPiDir`, `gatePackageInstalled` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), and whether its `settings.json` lists the northernaut-pi package. |
+| `defaultPiDir`, `gatePackageInstalled`, `gatePackageSources` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), whether its `settings.json` lists the northernaut-pi package, and those package sources. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
@@ -293,6 +293,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | --- | --- |
 | `GateRules`, `GateInput` | Types: the rules of the permission gate (northernaut-pi ab2a368 or later), and one tool call, with its grants and the settings' Tier 2 globs. |
 | `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` needs before it starts a step. |
+| `missingGateRules` | What a loaded gate-rules module lacks of the ab2a368 contract (`GATE_RULE_NAMES` and `FS_BUDGET`). `DurableEngine` and the panel's health check use it. |
 | `gateDecision` | Runs the rules on one tool call, in the Pi gate's order for a crew role: crew's state by resolved path (`crewStateHit`) for every tool; then outbound, dangerous, read-only, outside and Tier 2 paths (`outsidePathsInCommand`, with the added globs), an exact grant and the allowed list. Returns the reason if the gate blocks it. An error in the rules blocks the call. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
 | `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
@@ -773,7 +774,8 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
 | `providerNames`, `mcpServerNames` | Names only, never values. `providerNames` comes from `src/engine.ts`. |
-| `checkHealth` | Runs all [System checks](panel.md#system-tab). |
+| `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
+| `gateRulesFile` | The installed gate's `extensions/lib/gate-rules.ts`: a local northernaut-pi package path, Pi's git install folder (`<piDir>/git/<host>/<owner>/northernaut-pi`), then the northernaut-pi checkout. |
 | `HealthCache` | Keeps the results for 30 seconds. |
 | `firstLine`, `readJson` | Helpers. |
 

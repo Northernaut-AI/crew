@@ -132,7 +132,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const exec = o.exec ?? realExec;
 	const browseRoot = o.browseRoot ?? homedir();
 	const runner = new PanelRunner(home, { cli: o.cli, allowPlain, piRepo });
-	const health = new HealthCache({ home, piDir, exec });
+	const health = new HealthCache({ home, piDir, exec, piRepo });
 
 	// GitHub's answer per folder, for BOARD_CACHE_MS: every open page polls, and a run that ends may have changed it.
 	const boardCache = new Map<string, { at: number; data: BoardData }>();

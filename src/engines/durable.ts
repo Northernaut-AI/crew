@@ -14,7 +14,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
-import { GATE_RULE_NAMES, gateDecision, type GateRules, Refusals } from "./durable-gate.ts";
+import { gateDecision, type GateRules, missingGateRules, Refusals } from "./durable-gate.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
@@ -163,7 +163,7 @@ async function loadGateRules(piRepo: string): Promise<GateRules> {
 	const rules = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
 	// Fails closed: without the crew-state rule by resolved path, the exact grants and the added Tier 2 globs, a step could read the
 	// panel token through `../..`, run a granted command with more words, or change a file a settings glob protects (#145).
-	const missing = [...GATE_RULE_NAMES.filter((n) => typeof rules[n] !== "function"), ...(typeof rules.FS_BUDGET === "number" ? [] : ["FS_BUDGET"])];
+	const missing = missingGateRules(rules);
 	if (missing.length) throw new Error(`gate rules ${file} have no ${missing.join(", ")}: update your northernaut-pi checkout (ab2a368 or later) before you run the durable engine`);
 	return rules as unknown as GateRules;
 }

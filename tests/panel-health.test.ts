@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { boardLockFile } from "../src/board.ts";
-import { checkHealth, type Exec, HealthCache } from "../src/panel/health.ts";
+import { checkHealth, type Exec, gateRulesFile, HealthCache } from "../src/panel/health.ts";
 
 function fixture() {
 	const home = mkdtempSync(join(tmpdir(), "panel-health-"));
@@ -26,7 +26,7 @@ describe("panel health", () => {
 			"northernaut-pi --version": { code: 0, out: "1.2.3" },
 			"gh auth status": { code: 0, out: "Logged in to github.com" },
 		});
-		const r = await checkHealth({ home, piDir, exec, env: { CREW_PI: "northernaut-pi", TYPESAFE_API_KEY: "SECRET-JEV", HOME: "/h" } });
+		const r = await checkHealth({ home, piDir, exec, env: { CREW_PI: "northernaut-pi", TYPESAFE_API_KEY: "SECRET-JEV", HOME: "/h" }, piRepo: join(home, "no-pi") });
 		assert.equal(byId(r, "pi").status, "ok");
 		assert.match(byId(r, "pi").detail, /1\.2\.3/);
 		assert.equal(byId(r, "gate").status, "ok");
@@ -39,6 +39,61 @@ describe("panel health", () => {
 		assert.match(byId(r, "env").detail, /CREW_PI/);
 		assert.doesNotMatch(byId(r, "env").detail, /northernaut-pi/);
 		assert.doesNotMatch(JSON.stringify(r), /SECRET/);
+	});
+
+	describe("the gate's version (northernaut-pi ab2a368, #22)", () => {
+		const CURRENT = join(import.meta.dirname, "fixtures", "gate-rules.ts");
+		/** A gate at `dir`: the ab2a368 snapshot, or 37cf2a1's names (a text check of crew's state only). */
+		const gateAt = (dir: string, old = false) => {
+			mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
+			const file = join(dir, "extensions", "lib", "gate-rules.ts");
+			if (old) writeFileSync(file, ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "touchesCrewState"].map((f) => `export const ${f} = () => false;`).join("\n"));
+			else copyFileSync(CURRENT, file);
+			return file;
+		};
+		const gate = async (packages: unknown[], piRepo: string) => {
+			const { home, piDir } = fixture();
+			writeFileSync(join(piDir, "settings.json"), JSON.stringify({ packages }));
+			return { check: byId(await checkHealth({ home, piDir, exec: fakeExec({}), env: {}, piRepo }), "gate"), piDir, home };
+		};
+
+		test("found and current: ok", async () => {
+			const dir = join(fixture().home, "mine", "northernaut-pi");
+			gateAt(dir);
+			const { check } = await gate([{ source: dir }], "/nowhere");
+			assert.equal(check.status, "ok");
+			assert.match(check.detail, /ab2a368 or later/);
+		});
+
+		test("found and older than ab2a368: warn, with what it means and how to update", async () => {
+			const { home, piDir } = fixture();
+			writeFileSync(join(piDir, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
+			const file = gateAt(join(piDir, "git", "github.com", "Northernaut-AI", "northernaut-pi"), true);
+			assert.equal(gateRulesFile(piDir, "/nowhere"), file, "where Pi installs a git package");
+			const check = byId(await checkHealth({ home, piDir, exec: fakeExec({}), env: {}, piRepo: "/nowhere" }), "gate");
+			assert.equal(check.status, "warn");
+			assert.match(check.detail, /older than northernaut-pi ab2a368: update it/);
+			assert.match(check.hint ?? "", /read crew's own state by a relative path.*grant is ignored.*Tier 2 paths in the settings stop only crew's own checks/);
+			copyFileSync(CURRENT, file);
+			utimesSync(file, new Date(), new Date(Date.now() + 60_000));
+			assert.equal(byId(await checkHealth({ home, piDir, exec: fakeExec({}), env: {}, piRepo: "/nowhere" }), "gate").status, "ok", "an updated gate is read again, not taken from the import cache");
+		});
+
+		test("not found: the status stays, and the detail says crew could not check the version", async () => {
+			const { check } = await gate(["npm:northernaut-pi@1.2.3"], "/nowhere");
+			assert.equal(check.status, "ok");
+			assert.match(check.detail, /needs northernaut-pi ab2a368 or later; crew could not check the version/);
+		});
+
+		test("an npm source falls back to the northernaut-pi checkout; a local source comes first", async () => {
+			const repo = join(fixture().home, "checkout");
+			gateAt(repo, true);
+			assert.equal((await gate(["npm:northernaut-pi"], repo)).check.status, "warn");
+			const local = join(fixture().home, "local", "northernaut-pi");
+			gateAt(local);
+			assert.equal((await gate([local], repo)).check.status, "ok");
+			assert.equal(gateRulesFile(fixture().piDir, "/nowhere"), undefined);
+		});
 	});
 
 	test("missing things are reported with a fix hint", async () => {

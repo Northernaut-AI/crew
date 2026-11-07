@@ -51,16 +51,20 @@ export function withCost(e: unknown, cost: number): StepError {
 /** Pi's agent folder: its settings.json lists the packages Pi loads. */
 export const defaultPiDir = (env: NodeJS.ProcessEnv = process.env) => env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 
-/** Is the northernaut-pi package, which brings the permission gate, in Pi's settings? Pi lists a package as a string or as `{ source }`. */
-export function gatePackageInstalled(piDir: string): boolean {
+/** The northernaut-pi package sources, which bring the permission gate, in Pi's settings. Pi lists a package as a string or as `{ source }`. */
+export function gatePackageSources(piDir: string): string[] {
 	let packages: unknown;
 	try {
 		packages = JSON.parse(readFileSync(join(piDir, "settings.json"), "utf8"))?.packages;
 	} catch {
-		return false;
+		return [];
 	}
-	return Array.isArray(packages) && packages.some((p) => /(?:^|[/\\:])northernaut-pi(?:\.git)?(?:@[^/\\]*)?[/\\]?$/.test(String(typeof p === "string" ? p : (p as { source?: unknown })?.source)));
+	const sources = Array.isArray(packages) ? packages.map((p) => String(typeof p === "string" ? p : (p as { source?: unknown })?.source)) : [];
+	return sources.filter((s) => /(?:^|[/\\:])northernaut-pi(?:\.git)?(?:@[^/\\]*)?[/\\]?$/.test(s));
 }
+
+/** Is the northernaut-pi package in Pi's settings? */
+export const gatePackageInstalled = (piDir: string): boolean => gatePackageSources(piDir).length > 0;
 
 /** Provider names in Pi's auth.json. Names only: the values are never kept. */
 export function providerNames(piDir: string): string[] | undefined {
