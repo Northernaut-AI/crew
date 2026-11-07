@@ -18,7 +18,6 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | `branch setup never finished (on ...); refusing to plan here` | An older job stopped before its first step. | Start a new job. |
 | `worktree setup failed: ...` | `worktreeCopy` or `worktreeSetup` failed. | Fix `.crew.json`. A later board pass tries again. |
 | `worktree setup never finished; refusing to run in your checkout` | A crash during setup. | Run `crew board` again. |
-| `.crew.json: reviewer must use a different model vendor from worker` | Same vendor for both roles. | Change one model. See [vendors](configuration.md#how-crew-finds-the-vendor). |
 | `.crew.json: <role> may not have ...` | A tool outside the allowed list. | Remove the tool. |
 | `Unsafe CREW_PI path: ...` | `CREW_PI` has a character from `" % ! ^ & \| < >`. | Change the path. |
 
@@ -103,7 +102,6 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | `--auto-approve is for local jobs` | Remove the flag. A CI job asks for a person only with `--confirm-pr`. |
 | `--auto-approve needs the permission gate` | Run with the gate on, or remove the flag. |
 | `--model needs <role>=<model>` | Write it as `worker=anthropic/claude-sonnet-5-5:high`. The roles are `planner`, `reproducer`, `worker` and `reviewer`. |
-| `.crew.json or crew settings: reviewer must use a different model vendor` | Choose another vendor for the worker or the reviewer, in the **Settings** tab or in `.crew.json`. |
 | `<...>/settings.json: ...` | Fix the file, or delete it to go back to the defaults. |
 | `--no-issues is for local jobs` | Remove the flag. A CI job files issues only with `--file-issues`. |
 | `every check passed; approve to push and open the draft PR` | The job waits at `--confirm-pr`. Run `crew approve <job>`. |

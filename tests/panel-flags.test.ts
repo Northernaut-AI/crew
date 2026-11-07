@@ -233,7 +233,7 @@ describe("new job notice", () => {
 		assert.match(js, /d\.useModel/, "the button fills the row");
 	});
 
-	test("the suggested models are valid, pass the vendor rule together, and cover every role Settings offers", () => {
+	test("the suggested models are valid, cover every role Settings offers, and Settings does not enforce different vendors (#170)", () => {
 		const info: Record<string, { suggest: string[][] }> = ROLE_INFO;
 		const models = Object.fromEntries(Object.entries(info).map(([role, i]) => [role, i.suggest[0][1]]));
 		assert.deepEqual(models, { planner: "anthropic/claude-opus-5-5:high", worker: "anthropic/claude-sonnet-5-5:medium", reviewer: "radius/gpt-6.1-sol:high", reproducer: "anthropic/claude-sonnet-5-5:medium", coach: "anthropic/claude-opus-5-5:high", triager: "anthropic/claude-sonnet-5-5:low" });
@@ -242,6 +242,7 @@ describe("new job notice", () => {
 		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
 		assert.deepEqual(JSON.parse(/const ROLES = (\[.*?\]);/.exec(js)![1]).sort(), Object.keys(info).sort());
 		assert.match(js, /modelRows\("s", ROLES, values, inheritedModels\(defaults, settings, scope\), ROLE_INFO, true\)/, "Settings has the fallback fields (#117)");
+		assert.doesNotMatch(js, /different vendor/i);
 	});
 
 	test("the Settings flags are named switches, and show only the words for their state", () => {

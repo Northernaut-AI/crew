@@ -720,7 +720,7 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		const capped = ci();
 		assert.equal(await ciMain(["--ci", "x", "--repo", capped.dir, "--cost-cap", "0.15"], () => capped.crew), 3, "--cost-cap reaches the job");
 		const badModels = join(tmp, "models.json");
-		assert.equal(await ciMain(["--ci", "x", "--result", badModels], () => { throw new Error("CREW_MODELS: reviewer must use a different model from worker"); }), 1);
+		assert.equal(await ciMain(["--ci", "x", "--result", badModels], () => { throw new Error("CREW_MODELS must be a JSON object {role: model}"); }), 1);
 		assert.match(JSON.parse(readFileSync(badModels, "utf8")).reason, /CREW_MODELS/, "a crew that cannot be made is a failed result");
 	});
 

@@ -61,10 +61,10 @@ describe("panel server", () => {
 		assert.deepEqual(first.settings, {});
 		assert.deepEqual(first.modelChoices, ["zai/glm-5.3", "anthropic/claude-opus-5-5"]);
 		assert.equal(first.defaults.planner, "anthropic/claude-opus-5-5");
-		const saved = await post(base, { autoApprove: true, models: { planner: "zai/glm-5.3:high" } }, auth);
+		const saved = await post(base, { autoApprove: true, models: { planner: "zai/glm-5.3:high", worker: "anthropic/claude-opus-5-5", reviewer: "anthropic/claude-opus-5-5" } }, auth);
 		assert.equal(saved.status, 200);
-		assert.deepEqual((await settingsOf(saved)).settings, { autoApprove: true, models: { planner: "zai/glm-5.3:high" } });
-		assert.deepEqual(readSettings(home), { autoApprove: true, models: { planner: "zai/glm-5.3:high" } });
+		assert.deepEqual((await settingsOf(saved)).settings, { autoApprove: true, models: { planner: "zai/glm-5.3:high", worker: "anthropic/claude-opus-5-5", reviewer: "anthropic/claude-opus-5-5" } });
+		assert.deepEqual(readSettings(home), { autoApprove: true, models: { planner: "zai/glm-5.3:high", worker: "anthropic/claude-opus-5-5", reviewer: "anthropic/claude-opus-5-5" } });
 	});
 
 	test("settings: no token, another site, or a bad value changes nothing", async () => {
@@ -72,7 +72,7 @@ describe("panel server", () => {
 		assert.equal((await fetch(`${base}/api/settings`)).status, 401);
 		assert.equal((await post(base, { autoApprove: true }, {})).status, 401);
 		assert.equal((await post(base, { autoApprove: true }, { ...auth, origin: "https://evil.example" })).status, 403);
-		for (const bad of [{ autoApprove: "yes" }, { nope: 1 }, { models: { worker: "--x" } }, { repo: "relative", models: {} }, { models: { reviewer: "anthropic/claude-opus-5-5" } }]) {
+		for (const bad of [{ autoApprove: "yes" }, { nope: 1 }, { models: { worker: "--x" } }, { repo: "relative", models: {} }, { models: { worker: { model: "a/b", fallback: "a/b" } } }]) {
 			const r = await post(base, bad, auth);
 			assert.equal(r.status, 400, JSON.stringify(bad));
 			assert.ok((await settingsOf(r)).error);

@@ -134,7 +134,7 @@ With **Check for duplicates first** on (`triageNewJobs` in `settings.json`, or `
 | The job is then a board job for that issue | The PR closes it, one job per issue, a reject gives the assignment back. Board job rules apply: the skip settings and `runTests` do not. |
 | The triager step counts toward the job's cap and crew's spending cap | It is a model step, with the role's fallback model if it has one. |
 
-The triager is a role in the models table (Settings, `.crew.json`, `models.triager`; default `anthropic/claude-sonnet-5-5`). It has no vendor rule: it writes and reviews no code, and crew checks its answer. Not with the `crew-plain` profile: with no gate, crew refuses the check.
+The triager is a role in the models table (Settings, `.crew.json`, `models.triager`; default `anthropic/claude-sonnet-5-5`). It writes and reviews no code, and crew checks its answer. Not with the `crew-plain` profile: with no gate, crew refuses the check.
 
 ## Commands
 

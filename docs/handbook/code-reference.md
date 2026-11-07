@@ -137,7 +137,7 @@ A fallback model per role (#117): when a step's model cannot serve it, the step 
 | --- | --- |
 | `FALLBACK_PATTERNS` | The one list of "this model cannot serve me" errors, in order: quota, credit or billing, rate limit, model not found, auth. Matched against Pi's `errorMessage` when Pi's `stopReason` is `error`. A test per pattern. |
 | `fallbackReason` | Which kind an error is, or undefined (then crew does not fall back): a gate block, a failed test, bad output, a cancel or a timeout never is. |
-| `runWithFallback` | Checks the step's model against the vendor rule (not CI): a worker against the reviewer now and its fallback, a reviewer against the worker now and every model that wrote code in the job, failed fallbacks too; then runs the step (`runCounted`), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not when the fallback would break the vendor rule, nor over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with that fallback and the error in `fallbackFailed`. |
+| `runWithFallback` | Runs the step (`runCounted`), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with that fallback and the error in `fallbackFailed`. |
 | `fallbackNotes` | One line per step that used its fallback, and one per fallback that failed, for `crew status`. |
 
 ## src/flow-steps.ts
@@ -480,17 +480,16 @@ The base branch (#131), for `src/actions.ts`.
 | `MAX_SPEND_CAP_USD` | The highest spending cap for all jobs: 5000. |
 | `TEST_TIMEOUT_MS` | 30 minutes: how long crew's own test run may take, on the host or in a sandbox container. |
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
-| `validateConfig` | Checks settings. The vendor rule covers each fallback pair a job can reach (#117). |
+| `validateConfig` | Checks settings, tools, model names, fallbacks and limits. |
 | `repoConfig` | Reads `.crew.json`, with no checks. |
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
-| `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. The vendor rule runs only when the job names the worker or the reviewer, so CREW_MODELS of one vendor works with `--model planner=...` (#82). |
+| `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
 | `JOB_ROLES` | The roles one job's `--model` can name: the CI roles and the triager (#114). |
 | `operatorModels` | Parses `CREW_MODELS`. |
 | `piRepoDir` | The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. The CLI, the panel and the durable engine all use it. |
-| `vendor` | Finds the vendor of a model. |
 
 ## src/types.ts
 

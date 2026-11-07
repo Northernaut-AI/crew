@@ -1,13 +1,13 @@
 import { dirname } from "node:path";
 import { budgetStop } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
-import { type CrewConfig, vendor } from "./config.ts";
+import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
 import { runCounted, stepRequest } from "./flow-steps.ts";
 import { cancelRequested } from "./job-lock.ts";
 import { RESUME_PROMPT } from "./prompts.ts";
 import type { Store } from "./store.ts";
-import type { Engine, Job, Role, Step } from "./types.ts";
+import type { Engine, Job, Step } from "./types.ts";
 
 /**
  * A fallback model per role (#117). When a step's model cannot serve it, crew runs that step once more, at once, on the role's
@@ -38,20 +38,6 @@ export function fallbackReason(e: unknown): string | undefined {
 const cleaned = (text: string) => redact(text).replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim().slice(0, 200);
 const errorText = (e: unknown) => cleaned((e as StepError)?.modelError ?? (e instanceof Error ? e.message : String(e)));
 
-/** Every model that may have written this job's code: each worker step's model, the one it fell back from, and each fallback that failed. */
-const codeWriters = (job: Job): string[] => job.steps.filter((s) => s.role === "worker").flatMap((s) => [s.model, ...(s.fallbackFrom ? [s.fallbackFrom.model] : []), ...(s.fallbackFailed ?? []).map((f) => f.model)]);
-
-/**
- * Why `model` may not run as `role` in this job, or undefined: the reviewer and the worker must be from different vendors. A worker is
- * checked against the reviewer that will read its code now (model and fallback). A reviewer is checked against the worker now and
- * every model that wrote code in this job: the settings can change while a job runs, and an old round's code is still in the diff.
- */
-function vendorClash(job: Job, role: Role, model: string, cfg: CrewConfig): string | undefined {
-	const others = role === "worker" ? [cfg.models.reviewer, cfg.fallbacks?.reviewer] : role === "reviewer" ? [cfg.models.worker, ...codeWriters(job)] : [];
-	const same = others.find((m): m is string => !!m && vendor(m) === vendor(model));
-	return same ? `it is the same vendor as the ${role === "worker" ? "reviewer's" : "code written by"} ${same}` : undefined;
-}
-
 /**
  * The fallback failed too: one clear error that names both, and the step goes back to its own model and session, so a resume starts
  * from the model you chose (and may fall back again, in a new session). What happened stays in `fallbackFailed`.
@@ -70,14 +56,11 @@ function fallbackFailed(step: Step, e: unknown, save: () => void): Error {
 /**
  * Runs a step (`runCounted`: the cost of every attempt counts), and once more on the role's fallback when its model cannot serve it.
  * The step then records the model it used (`model`), and what it fell back from and why (`fallbackFrom`), and runs in a new session
- * with the whole prompt. A resume after a crash goes on with the fallback. Crew does not fall back when the fallback would break the
- * vendor rule, or when the job is over its cap or crew's spending cap: the step fails with the reason. Every step is checked against the
- * vendor rule first, also on its own model: the settings can change between steps (not CI, whose operator models have their own rule).
+ * with the whole prompt. A resume after a crash goes on with the fallback. Crew does not fall back when the job is over its cap or
+ * crew's spending cap: the step fails with the reason.
  */
 export async function runWithFallback(engine: Engine, store: Store, job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean): Promise<void> {
 	const save = () => store.save(job);
-	const clash = job.ci ? undefined : vendorClash(job, step.role, step.model, cfg);
-	if (clash) throw new Error(`${step.role}: ${step.model} may not run: ${clash}`);
 	try {
 		return await runCounted(engine, store.dir, job, step, stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume, dirname(store.dir)), save);
 	} catch (e) {
@@ -86,8 +69,6 @@ export async function runWithFallback(engine: Engine, store: Store, job: Job, st
 		const fallback = cfg.fallbacks?.[step.role];
 		if (!why || !fallback || cancelRequested(store.dir, job.id)) throw e;
 		const cannot = `${step.role}: ${step.model} cannot run (${why}: ${errorText(e)})`;
-		const clash = vendorClash(job, step.role, fallback, cfg);
-		if (clash) throw new Error(`${cannot}, and its fallback ${fallback} may not run: ${clash}`);
 		const over = budgetStop(job, store);
 		if (over) throw new Error(`${cannot}, and crew does not run its fallback ${fallback}: ${over}`);
 		step.fallbackFrom = { model: step.model, reason: `${why}: ${errorText(e)}` };

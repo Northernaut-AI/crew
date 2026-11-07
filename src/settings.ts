@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, win32 } from "node:path";
-import { ALLOWED_TOOLS, checkModelSetting, DEFAULTS, type CrewConfig, layerModels, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings, validateConfig } from "./config.ts";
+import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
 import { cleanExclude, dropOrphans, pairProblem } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
 
@@ -305,21 +305,11 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		const repos = Object.keys(entry).length ? { ...others, [repo]: entry } : others;
 		if (Object.keys(repos).length) next.repos = repos;
 		else delete next.repos;
-		if (models && Object.keys(models).length) loadConfig(repo, undefined, { global: next.models, folder: models });
 	} else {
 		if (update.models !== undefined) {
 			const models = checkModels(update.models, "models");
 			if (Object.keys(models).length) next.models = models;
 			else delete next.models;
-			validateConfig({ ...DEFAULTS, ...layerModels(DEFAULTS.models, [models], "crew settings") }, false, "crew settings");
-			// Every folder with an override, with its .crew.json: a global save that breaks one would fail each later step there (#82).
-			for (const [folder, own] of Object.entries(next.repos ?? {})) {
-				try {
-					loadConfig(folder, undefined, { global: next.models, folder: own.models });
-				} catch (e) {
-					throw new Error(`with these models for all folders, ${folder} cannot run a job: ${e instanceof Error ? e.message : e}`);
-				}
-			}
 		}
 		if (update.tier2Paths !== undefined) {
 			const globs = cleanGlobs(update.tier2Paths, "tier2Paths");

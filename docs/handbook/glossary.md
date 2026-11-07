@@ -34,7 +34,7 @@
 | **Proposal** | A CI outcome for Tier 2 work: a written plan, no code pushed. |
 | **Replay** | In `crew improve`: testing a winner on other finished jobs. |
 | **Reproducer** | The CI role that adds failing tests. |
-| **Reviewer** | The role that reads the change and gives a verdict. Its vendor differs from the worker's. |
+| **Reviewer** | The role that reads the change and gives a verdict. |
 | **Round** | One worker run and one review. |
 | **Scenario** | A CI test case that a person repeats in staging. |
 | **Session** | A saved Pi conversation. Each step has one. |
@@ -45,6 +45,5 @@
 | **Token** | The panel's access key, in `~/.crew/panel/token`. |
 | **Trial** | One `crew improve` run in its own worktree. |
 | **Verdict** | `APPROVE`, `REQUEST CHANGES` or `NEEDS HUMAN`. |
-| **Vendor** | The maker of a model. See [vendors](configuration.md#how-crew-finds-the-vendor). |
 | **Worker** | The role that changes the code. |
 | **Worktree** | A second Git checkout of the same repo. Each board job has one. |

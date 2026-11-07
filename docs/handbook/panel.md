@@ -333,7 +333,7 @@ The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two swit
 | **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |
 | A row for each role | What the role does, a model and a reasoning level, and under them an optional **Fallback model** and **Fallback reasoning** for when the model cannot run (#117). A fallback needs a model in the same row. See [Fallback models](configuration.md#fallback-models). The list of models comes from `pi --list-models`, and you can type another name. A blank row inherits what it shows. **Use** fills the row with a suggestion. You still tap **Save changes**. The suggestions are a judgement from the role's job and its price, not measured results. |
 
-A folder with no filled rows has no override. A save that breaks the vendor rule is refused, with the reason. The tab sets the coach too, which runs in `crew improve`.
+A folder with no filled rows has no override. A save with an invalid model name, or a fallback equal to its own model, is refused with the reason. The tab sets the coach too, which runs in `crew improve`.
 
 ### Files that need a person
 

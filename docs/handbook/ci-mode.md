@@ -201,7 +201,6 @@ CREW_MODELS='{"planner":"...","reproducer":"...","worker":"...","reviewer":"..."
 - All four roles are required, and no other key is allowed.
 - Names use letters, digits and `. _ - / :` only.
 - The repo's `.crew.json` `models` are then ignored.
-- The reviewer must use a different **model** from the worker. The vendor rule does not apply here.
 - The repo can lower `maxReviewRounds` but cannot raise it above 3.
 - A bad value fails the job with result `failed`, before any step.
 
