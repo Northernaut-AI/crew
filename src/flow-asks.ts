@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterSyncStop, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
+import { afterSyncStop, conflictFixMerge, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
 import { hasJevKey } from "./engine.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
@@ -120,6 +120,7 @@ export async function fromHuman(actions: Actions, job: Job, save: () => void, re
 		await commitHandEdits(actions, job);
 		to = parked === "worker" ? "working" : "reviewing";
 	} else to = await afterHuman(actions, job); // nothing granted: go on as from any needs_human, never the same step again for nothing
+	if (await conflictFixMerge(actions, job, save)) return undefined; // the reviewer gets the real merge sha, never a placeholder (#164)
 	job.round += 1;
 	job.verdict = job.reviewedSha = undefined;
 	delete job.testFixes;

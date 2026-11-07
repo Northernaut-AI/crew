@@ -250,6 +250,7 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 | `mergeRoundMessage` | The commit message that concludes a merge. |
 | `workerRoundStop` | After a worker round: why it stops (no commits, an unfinished merge, conflict markers left: also a diff3 base marker, seven `\|`, and a lone `=======` in a conflicted file), or nothing. A conflict fix (#94) also saves its merge commit for the reviewer, and stops when a conflicted file ends up exactly as one side had it. |
 | `afterSyncStop` | `crew approve` of a conflict stop: a worker round resolves it, or the review of a merge you made by hand. |
+| `conflictFixMerge` | `crew approve` of a conflict fix (#164), after crew commits your hand edits: finds its merge commit again (`firstMerge`) and saves it for the reviewer's `git show --remerge-diff`, also after a round that stopped and you resolved by hand. With no merge commit (aborted, or not committed), the job stays at `needs_human` with a note. |
 
 ## src/store.ts
 

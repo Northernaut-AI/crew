@@ -215,6 +215,48 @@ describe("a conflict fix job against real git (#94)", () => {
 		}
 	});
 
+	test("a person fixes the markers by hand and approves: the reviewer gets the real merge sha, not a placeholder (#164)", async () => {
+		const c = await conflictJob("main", "<<<<<<< HEAD\npr\n=======\nmain\n>>>>>>> main\n");
+		try {
+			let job = await c.crew.approve(c.job.id);
+			assert.match(job.note ?? "", /still has conflict markers in a\.txt/);
+			const merge = git(c.job.repo, "rev-parse", "HEAD");
+			assert.equal(job.syncMerge?.commit, undefined, "the marker stop found no merge commit yet");
+			writeFileSync(join(c.job.repo, "a.txt"), "pr and main\n"); // the person's fix, left for crew to commit
+			job = await c.crew.approve(job.id);
+			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.syncMerge?.commit, merge, "crew's merge commit, found again as firstMerge does");
+			const reviewer = c.engine.calls.find((r) => r.role === "reviewer")!;
+			assert.match(reviewer.prompt, new RegExp(`git show --remerge-diff ${merge} shows what the merge commit changed`));
+			assert.doesNotMatch(reviewer.prompt, /<the merge commit on this branch>/);
+		} finally {
+			c.restore();
+		}
+	});
+
+	test("an aborted merge waits at needs_human with a note, never reviewed as a conflict fix; merged by hand, the reviewer gets that merge (#164)", async () => {
+		const c = await conflictJob("main", "pr only\n", true);
+		try {
+			let job = await c.crew.approve(c.job.id);
+			assert.match(job.note ?? "", /the worker round did not finish the merge of origin\/main/);
+			job = await c.crew.approve(job.id);
+			assert.equal(job.status, "needs_human");
+			assert.equal(job.note, `${job.branch} has no merge commit of origin/main (${c.base.slice(0, 7)}): the merge was aborted or not committed, so there is no conflict fix to review. Merge origin/main into ${job.branch} yourself, resolve, commit, then approve; or reject`);
+			assert.equal(c.engine.calls.some((r) => r.role === "reviewer"), false, "no review of a non-merge");
+			assert.equal(job.syncMerge?.commit, undefined);
+			assert.throws(() => git(c.job.repo, "merge", "-q", c.base), "the person's merge has the conflict");
+			writeFileSync(join(c.job.repo, "a.txt"), "pr and main\n");
+			git(c.job.repo, "commit", "-qam", "merge main by hand");
+			const merge = git(c.job.repo, "rev-parse", "HEAD");
+			job = await c.crew.approve(job.id);
+			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.syncMerge?.commit, merge);
+			assert.match(c.engine.calls.find((r) => r.role === "reviewer")!.prompt, new RegExp(`git show --remerge-diff ${merge} `));
+		} finally {
+			c.restore();
+		}
+	});
+
 	test("a worker round that drops the merge (a plain commit, no second parent) stops for a person", async () => {
 		const c = await conflictJob("main", "pr only\n", true);
 		try {
