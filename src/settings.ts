@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, DEFAULTS, type CrewConfig, layerModels, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings, validateConfig } from "./config.ts";
 import type { Role } from "./types.ts";
 
@@ -46,8 +46,8 @@ export interface CrewSettings {
 	 * They stop crew's own checks (plan, push, list run, CI), and the permission gate gets them as CREW_TIER2_GLOBS (#145).
 	 */
 	tier2Paths?: string[];
-	/** Per folder (the job's main checkout), over `.crew.json`. */
-	repos?: Record<string, { models?: ModelSettings; tier2Paths?: string[] }>;
+	/** Per folder (the job's main checkout), over `.crew.json`. Keys are matched by `folderKey`. */
+	repos?: Record<string, RepoSettings>;
 	/**
 	 * One limit on what all jobs together spend in `spendWindow` (#112, src/budget.ts). Reached: no new job or step starts. Only here,
 	 * never in `.crew.json`, which a worker can write. Absent: no such limit.
@@ -55,6 +55,12 @@ export interface CrewSettings {
 	spendCapUsd?: number;
 	/** The window of `spendCapUsd`: a UTC calendar day, a UTC calendar month, or all time. Absent: month. Only with a cap. */
 	spendWindow?: SpendWindow;
+}
+
+/** One folder's settings under `repos`. */
+export interface RepoSettings {
+	models?: ModelSettings;
+	tier2Paths?: string[];
 }
 
 export const SPEND_WINDOWS = ["day", "month", "total"] as const;
@@ -128,6 +134,22 @@ function checkGlobs(v: unknown, where: string): void {
 
 export const settingsFile = (home: string) => join(home, "settings.json");
 
+/**
+ * A folder as `repos` keys compare it (#82): resolved, with no trailing separator, `/` and `\` the same on Windows, and there in
+ * any letter case. `folderKey` of a key and of a job's folder are equal when the override is for that folder.
+ */
+export const folderKey = (folder: string, platform: NodeJS.Platform = process.platform): string => (platform === "win32" ? win32.resolve(folder).toLowerCase() : posix.resolve(folder));
+
+/** The `repos` key for `folder`, as written in the file, or undefined. Every lookup of a folder's override goes through it. */
+export const repoKey = (settings: CrewSettings, folder: string, platform: NodeJS.Platform = process.platform): string | undefined =>
+	Object.keys(settings.repos ?? {}).find((k) => folderKey(k, platform) === folderKey(folder, platform));
+
+/** The override for `folder`, or undefined. */
+export const repoEntry = (settings: CrewSettings, folder: string, platform: NodeJS.Platform = process.platform): RepoSettings | undefined => {
+	const key = repoKey(settings, folder, platform);
+	return key === undefined ? undefined : settings.repos?.[key];
+};
+
 const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 export const isLocalPath = (p: string) => isAbsolute(p) && !/^[\\/]{2}/.test(p) && !p.split(/[\\/]/).includes("..");
 
@@ -147,8 +169,11 @@ function checkSpend(v: Record<string, unknown>): void {
 	if (v.spendWindow !== undefined && v.spendCapUsd === undefined) throw new Error("spendWindow needs spendCapUsd");
 }
 
-/** The file's whole shape. Anything else is refused: a setting that is ignored would look like it worked. */
-export function checkSettings(v: unknown): CrewSettings {
+/**
+ * The file's whole shape. Anything else is refused: a setting that is ignored would look like it worked. The `repos` keys come back
+ * resolved, with no trailing separator (#82); two keys for one folder (`folderKey`) are refused, since only one could apply.
+ */
+export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
 	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "models", "repos", "spendCapUsd", "spendWindow"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
@@ -158,6 +183,7 @@ export function checkSettings(v: unknown): CrewSettings {
 	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
 	if (v.repos !== undefined) {
 		if (!isPlainObject(v.repos)) throw new Error("repos must be an object of folder: settings");
+		const seen = new Map<string, string>();
 		for (const [repo, entry] of Object.entries(v.repos)) {
 			if (!isLocalPath(repo)) throw new Error(`repos: ${repo} must be an absolute local path without ..`);
 			if (!isPlainObject(entry)) throw new Error(`repos: ${repo} must be an object`);
@@ -167,15 +193,19 @@ export function checkSettings(v: unknown): CrewSettings {
 			// The gate uses only the first MAX_TIER2_GLOBS of CREW_TIER2_GLOBS (#145): a folder's list and the global one together stay within it.
 			const both = new Set([...((entry.tier2Paths as string[] | undefined) ?? []), ...((v.tier2Paths as string[] | undefined) ?? [])]);
 			if (both.size > MAX_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_TIER2_GLOBS} globs (${both.size})`);
+			const twin = seen.get(folderKey(repo, platform));
+			if (twin !== undefined) throw new Error(`repos: ${twin} and ${repo} are the same folder: keep one`);
+			seen.set(folderKey(repo, platform), repo);
 		}
+		const pathOf = platform === "win32" ? win32 : posix;
+		return { ...v, repos: Object.fromEntries(Object.entries(v.repos).map(([k, e]) => [pathOf.resolve(k), e])) } as CrewSettings;
 	}
 	return v as CrewSettings;
 }
 
-/** The two Tier 2 lists in the settings that apply to this folder: its own, and the global one. A folder key matches with or without a trailing slash. */
+/** The two Tier 2 lists in the settings that apply to this folder: its own, and the global one. A folder key matches by `folderKey`. */
 export function settingsTier2(settings: CrewSettings, repo: string): { folder: string[]; global: string[] } {
-	const key = Object.keys(settings.repos ?? {}).find((k) => resolve(k) === resolve(repo));
-	return { folder: (key ? settings.repos?.[key]?.tier2Paths : undefined) ?? [], global: settings.tier2Paths ?? [] };
+	return { folder: repoEntry(settings, repo)?.tier2Paths ?? [], global: settings.tier2Paths ?? [] };
 }
 
 /** No file: no settings. A broken file stops the command: falling back to defaults could silently change who approves. */
@@ -230,9 +260,9 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
 		if (update.models === undefined && update.tier2Paths === undefined) throw new Error("repo needs models or tier2Paths");
 		const repo = resolve(update.repo);
-		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models.
-		const { [repo]: old, ...others } = next.repos ?? {};
-		const entry: NonNullable<CrewSettings["repos"]>[string] = { ...old };
+		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models. A key written another way (#82) is that entry.
+		const { [repoKey(next, repo) ?? repo]: old, ...others } = next.repos ?? {};
+		const entry: RepoSettings = { ...old };
 		const models = update.models === undefined ? undefined : checkModels(update.models, "models");
 		if (models) {
 			if (Object.keys(models).length) entry.models = models;
@@ -253,6 +283,14 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 			if (Object.keys(models).length) next.models = models;
 			else delete next.models;
 			validateConfig({ ...DEFAULTS, ...layerModels(DEFAULTS.models, [models], "crew settings") }, false, "crew settings");
+			// Every folder with an override, with its .crew.json: a global save that breaks one would fail each later step there (#82).
+			for (const [folder, own] of Object.entries(next.repos ?? {})) {
+				try {
+					loadConfig(folder, undefined, { global: next.models, folder: own.models });
+				} catch (e) {
+					throw new Error(`with these models for all folders, ${folder} cannot run a job: ${e instanceof Error ? e.message : e}`);
+				}
+			}
 		}
 		if (update.tier2Paths !== undefined) {
 			const globs = cleanGlobs(update.tier2Paths, "tier2Paths");
@@ -270,7 +308,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 export function settingsConfigFor(home: string, operator?: Record<Role, string>): (repo: string, base?: string) => CrewConfig {
 	return (repo, base = repo) => {
 		const s = readSettings(home);
-		return loadConfig(repo, operator, { global: s.models, folder: s.repos?.[base]?.models });
+		return loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models });
 	};
 }
 

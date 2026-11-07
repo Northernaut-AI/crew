@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, validateConfig, withJobModels } from "../src/config.ts";
-import { checkSettings, globProblem, readSettings, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
+import { checkSettings, folderKey, globProblem, readSettings, repoEntry, repoKey, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
 
 const root = mkdtempSync(join(tmpdir(), "crew-settings-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -170,6 +170,35 @@ describe("saving from the panel", () => {
 		assert.throws(() => updateSettings({}, { repos: {} } as never), /unknown field: repos/);
 		assert.throws(() => updateSettings({}, { autoApprove: "yes" } as never), /autoApprove/);
 		assert.throws(() => updateSettings({}, { repo: "relative", models: {} }), /repo/);
+	});
+
+	test("a global models save that breaks a folder's override, or a folder's .crew.json, is refused and names the folder (#82)", () => {
+		const repo = dir();
+		const s = updateSettings({}, { repo, models: { reviewer: "zai/glm-5.2" } });
+		assert.throws(() => updateSettings(s, { models: { worker: "zai/glm-5.3" } }), new RegExp(`with these models for all folders, ${repo.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")} cannot run a job: .*reviewer must use a different model vendor`));
+		const crewJson = dir();
+		writeFileSync(join(crewJson, ".crew.json"), JSON.stringify({ models: { reviewer: "zai/glm-5.2" } }));
+		const t = updateSettings({}, { repo: crewJson, tier2Paths: ["x/**"] });
+		assert.throws(() => updateSettings(t, { models: { worker: "zai/glm-5.3" } }), /cannot run a job/, "a folder with only paths still has its .crew.json");
+		assert.equal(updateSettings(s, { models: { worker: "google/gemini-3" } }).models?.worker, "google/gemini-3");
+	});
+
+	test("folder keys: one helper matches them, with a trailing slash, and on Windows with / and any letter case (#82)", () => {
+		const repo = dir();
+		const s = checkSettings({ repos: { [`${repo}/`]: { tier2Paths: ["a/**"] } } });
+		assert.deepEqual(Object.keys(s.repos!), [repo], "saved resolved, with no trailing slash");
+		assert.equal(repoKey({ repos: { [`${repo}//`]: {} } }, repo), `${repo}//`, "a hand-edited key still matches as written");
+		assert.throws(() => checkSettings({ repos: { [repo]: {}, [`${repo}/`]: {} } }), /are the same folder/);
+		assert.equal(folderKey("C:/Users/Me/App/", "win32"), folderKey("c:\\users\\me\\app", "win32"));
+		assert.equal(repoKey({ repos: { "C:/Work/App/": { models: { planner: "a/b" } } } }, "c:\\work\\app", "win32"), "C:/Work/App/");
+		assert.equal(repoEntry({ repos: { "C:/Work/App/": { models: { planner: "a/b" } } } }, "C:\\Work\\App", "win32")?.models?.planner, "a/b");
+		assert.equal(repoKey({ repos: { "C:/Work/App": {} } }, "C:\\Work\\Apps", "win32"), undefined);
+		assert.notEqual(folderKey("/Work/App", "linux"), folderKey("/work/app", "linux"), "letter case counts off Windows");
+		const home = dir();
+		saveSettings(home, { repos: { [`${repo}/`]: { models: { planner: "zai/glm-5.2" } } } });
+		assert.equal(settingsConfigFor(home)(repo).models.planner, "zai/glm-5.2", "a step reads the override");
+		const merged = updateSettings(readSettings(home), { repo: `${repo}/`, tier2Paths: ["b/**"] });
+		assert.deepEqual(merged.repos, { [repo]: { models: { planner: "zai/glm-5.2" }, tier2Paths: ["b/**"] } }, "a save for the folder merges into its entry");
 	});
 
 	test("the file is unchanged when a save is refused", () => {
