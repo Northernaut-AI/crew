@@ -15,7 +15,7 @@
 
 | Guard | What it does | Where |
 | --- | --- | --- |
-| Permission gate | Blocks Tier 2 paths (also the paths in crew's settings, `CREW_TIER2_GLOBS`), paths outside the project, destructive commands. With `CREW_ROLE` set, it blocks outbound commands and any read or write of crew's own state. Needs northernaut-pi ab2a368 or later (see **The gate and crew's state** below). | northernaut-pi |
+| Permission gate | Blocks Tier 2 paths (also every glob crew's checks use: the job's risk map and the settings, `CREW_TIER2_GLOBS`), paths outside the project, destructive commands. With `CREW_ROLE` set, it blocks outbound commands and any read or write of crew's own state. Needs northernaut-pi ab2a368 or later (see **The gate and crew's state** below). | northernaut-pi |
 | Tool allowlist | A role gets only its listed tools. `.crew.json` can only narrow them. | `src/config.ts`, `src/engine.ts` |
 | Prompt on stdin | No prompt text goes through a shell. | `src/engine.ts` |
 | Safe arguments | Each argument to Pi must match `SAFE_ARG`. | `src/engine.ts` |

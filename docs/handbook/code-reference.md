@@ -624,7 +624,9 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `TEST_FILE` | The pattern for test files. |
 | `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
 | `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, built-in (with no `risk-map.yml`), `risk-map.yml`, folder or global. The settings only add (#153). They need the crew home, to read the settings. |
-| `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each), for the gate's `CREW_TIER2_GLOBS` (#145). |
+| `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each) (#145). |
+| `jobTier2Sources`, `jobTier2Globs` | A job's Tier 2 globs (#159): the `risk-map.yml` it read from the main checkout at its start (`job.riskMap`), for the whole job, then the settings, read fresh. A job saved before reads the main checkout's file now. Crew's plan, push and list run checks use these. |
+| `gateTier2Globs` | The gate's `CREW_TIER2_GLOBS` for a job's step (#159): every glob crew's own checks use (a CI job: its saved list and the settings). Throws when the list has more than 100 globs or one over 200 characters, the gate's limits; `newJob` calls it, so such a job does not start. |
 | `riskMapGlobs`, `tier2Builtins` | The globs in a repo's `risk-map.yml`, the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144). |
 | `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
 | `planFiles` | The paths in a plan row's Files cell, each with whether the planner marked it `(deleted)` (#139). The marker never hides a path from the Tier 2 check. |

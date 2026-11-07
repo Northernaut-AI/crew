@@ -144,6 +144,8 @@ export interface Job {
 	pushUrl?: string;
 	/** The push URL crew last pushed to from this folder, when `pushUrl` differs from it: an unattended push stops (#80). */
 	pushUrlWas?: string;
+	/** Local jobs (#159): risk-map.yml's Tier 2 globs, read once from the main checkout at the start (`{}`: no file, the built-in list). Crew's checks and the gate use it for the whole job. */
+	riskMap?: { globs?: string[] };
 	/** Local jobs: the test command, read once from the main checkout before any step. A worker can edit the job's own copy. */
 	testCommand?: string;
 	/** A person opted in (`runTests` or `crew run --run-tests`): crew runs `testCommand` on the host. Jobs saved without it never do (#76). */

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readSettings, settingsTier2 } from "./settings.ts";
-import type { Scenario } from "./types.ts";
+import { MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, settingsTier2 } from "./settings.ts";
+import type { Job, Scenario } from "./types.ts";
 
 /** An added line that would stop a test from running or failing (`.skip`, `.only`, `.todo`, `xit`, `fit`...). */
 const WEAKENS_TESTS = /\.(only|skip|skipIf|todo|failing|fails)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(/;
@@ -137,6 +137,34 @@ export function mergeTier2(file: string[] | undefined, folder: string[], global:
 }
 
 export const tier2Globs = (repo: string, home: string): string[] => tier2Sources(repo, home).map((s) => s.glob);
+
+/**
+ * A job's Tier 2 globs, with their sources (#159). The repo map is the one crew read from the main checkout at the job's start
+ * (`job.riskMap`), for the whole job: a worker cannot change that file, and an edit a person makes there later does not move the
+ * rules under a running job. A job saved before has none, and reads the main checkout's file now, as before. The settings are
+ * read fresh: they only add.
+ */
+export function jobTier2Sources(job: Pick<Job, "repo" | "baseRepo" | "riskMap">, home: string): Tier2Source[] {
+	const repo = job.baseRepo ?? job.repo;
+	const { folder, global } = settingsTier2(readSettings(home), repo);
+	return mergeTier2(job.riskMap ? job.riskMap.globs : riskMapGlobs(repo), folder, global);
+}
+
+export const jobTier2Globs = (job: Pick<Job, "repo" | "baseRepo" | "riskMap">, home: string): string[] => jobTier2Sources(job, home).map((s) => s.glob);
+
+/**
+ * CREW_TIER2_GLOBS for a job's step (#145, #159): every glob crew's own checks use, so the gate never checks less than crew. The
+ * gate reads risk-map.yml in the job's worktree, which can differ from the main checkout's; it only adds these. A CI job: the
+ * globs it saved at its start, and the settings now. The gate drops a glob over MAX_GLOB_LENGTH characters and everything past
+ * MAX_TIER2_GLOBS without a word, so crew refuses such a list instead (fail closed).
+ */
+export function gateTier2Globs(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci">, home: string): string[] {
+	const globs = job.ci ? [...new Set([...job.ci.tier2Globs, ...settingsTier2Globs(job.baseRepo ?? job.repo, home)])] : jobTier2Globs(job, home);
+	const long = globs.find((g) => g.length > MAX_GLOB_LENGTH);
+	if (long) throw new Error(`a Tier 2 glob is over ${MAX_GLOB_LENGTH} characters (${JSON.stringify(long.slice(0, 40))}...), so the permission gate would drop it: shorten it in risk-map.yml or the settings`);
+	if (globs.length > MAX_TIER2_GLOBS) throw new Error(`risk-map.yml and the settings have ${globs.length} Tier 2 globs together, and the permission gate takes at most ${MAX_TIER2_GLOBS}: it would drop the rest. Remove some from risk-map.yml or the settings (tier2Paths)`);
+	return globs;
+}
 
 export function globToRegex(glob: string): RegExp {
 	let re = "";

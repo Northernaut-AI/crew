@@ -1,5 +1,5 @@
 import { MAX_ASKS } from "./engines/durable-gate.ts";
-import { reproTestEdits, scenarioProblems, settingsTier2Globs, TEST_FILE, tier2Hits } from "./ci-checks.ts";
+import { gateTier2Globs, reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
@@ -318,12 +318,12 @@ export async function handOff(actions: Actions, job: Job, ci: CiState, dir: stri
 /**
  * The engine request for a step: CI allowlist and sandbox come only from the job. A person's one-time grant (#101) goes to the gate
  * on its own (CREW_GRANTED_COMMANDS), which allows only that exact command: they saw it, so the #69 limit on the list does not apply.
- * The settings' Tier 2 globs for the job's folder go to the gate too (#145), read fresh as crew's own checks read them.
+ * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh. `home`: the crew home.
  */
 export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string): StepRequest {
 	const allowed = allowedFor(job) ?? [];
 	const granted = grantedTo(job, step);
-	const tier2 = settingsTier2Globs(job.baseRepo ?? job.repo, home);
+	const tier2 = gateTier2Globs(job, home);
 	return {
 		role: step.role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[step.role],
 		prompt, cwd: job.repo, resume,

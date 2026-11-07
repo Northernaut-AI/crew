@@ -5,7 +5,7 @@
  * the diff before each push (`listPushStop`, from `unattendedPushStop`) and on the PR's files and local diff before each merge (src/list-run.ts).
  * For a list job the #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to this table.
  */
-import { planFiles, type Tier2Origin, type Tier2Source, tier2Hits, tier2Sources } from "./ci-checks.ts";
+import { jobTier2Sources, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
 import type { Actions, Job } from "./types.ts";
 
 /** One file of a change: what happened to it, the lines it lost, and whether it is a gitlink (a repo inside the repo). */
@@ -117,7 +117,7 @@ export function planChanges(plan: string): FileChange[] {
 }
 
 /** The table on a list job's plan: the paths it names. */
-export const listPlanStop = (job: Job, plan: string, home: string): string | undefined => (job.listRun ? listStopNote(planChanges(plan), tier2Sources(job.baseRepo ?? job.repo, home)) : undefined);
+export const listPlanStop = (job: Job, plan: string, home: string): string | undefined => (job.listRun ? listStopNote(planChanges(plan), jobTier2Sources(job, home)) : undefined);
 
 /** The table on a list job's diff before an unattended push, from where the worker started (`base`). A diff crew cannot read stops it. */
 export async function listPushStop(actions: Actions, job: Job, base: string | undefined, head: string, home: string): Promise<string | undefined> {
@@ -129,7 +129,7 @@ export async function listPushStop(actions: Actions, job: Job, base: string | un
 	} catch (e) {
 		return `list run stop: crew could not list the change (${e instanceof Error ? e.message : e}): a person decides`;
 	}
-	return listStopNote(files, tier2Sources(job.baseRepo ?? job.repo, home));
+	return listStopNote(files, jobTier2Sources(job, home));
 }
 
 /** The job checks before crew merges the PR of a list job: the verdict, the cost, and that the PR's head is the commit crew reviewed and pushed. */

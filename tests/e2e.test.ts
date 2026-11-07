@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -9,6 +9,8 @@ import { DEFAULTS, piRepoDir, validateConfig } from "../src/config.ts";
 import { GitActions } from "../src/actions.ts";
 import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
+import { newJob } from "../src/flow-new-job.ts";
+import { stepRequest } from "../src/flow-steps.ts";
 import { fallbackReason } from "../src/flow-fallback.ts";
 import { Store } from "../src/store.ts";
 import type { StepRequest } from "../src/types.ts";
@@ -59,6 +61,27 @@ describe("crew against real Pi", () => {
 		assert.deepEqual(result.asks, [{ command: "touch a.txt b.txt", reason: "Unchecked command (Jev unavailable)" }]);
 		assert.deepEqual(result.tier2Blocked, ["web/x.txt"]);
 		assert.ok(!existsSync(join(dir, "web")), "the settings glob stopped the write");
+	});
+
+	test("the real gate enforces a Tier 2 glob that only the main checkout's risk-map.yml has, not the job worktree's (#159)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { dir, agentDir } = setup(t, { worker: [{ tool: "write", args: { path: "secret/x.txt", content: "x" } }, { tool: "write", args: { path: "free/y.txt", content: "y" } }, { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		const main = join(dir, "main");
+		mkdirSync(main);
+		writeFileSync(join(main, "risk-map.yml"), 'tier2:\n  - "web/**"\n  - "secret/**"\n'); // the person's uncommitted edit
+		writeFileSync(join(dir, "risk-map.yml"), 'tier2:\n  - "web/**"\n'); // the worktree (the step's folder) has the committed map
+		const home = join(dir, "home");
+		mkdirSync(home);
+		const job = { ...newJob("t", main, DEFAULTS, { worktree: true }, home), repo: dir };
+		const req = stepRequest(job, { role: "worker", round: 1, sessionId: "j1-worker-r1", model: "fauxa/m1", status: "running", startedAt: "", cost: 0 }, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["write"] } }, "go", false, home);
+		const result = await new PiEngine(pi).runStep(req);
+		assert.deepEqual(result.tier2Blocked, ["secret/x.txt"]);
+		assert.ok(!existsSync(join(dir, "secret")), "the main checkout's glob stopped the write");
+		assert.ok(existsSync(join(dir, "free", "y.txt")), "a path no map names is written");
 	});
 
 	test("tool calls are counted", async (t) => {

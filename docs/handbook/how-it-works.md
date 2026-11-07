@@ -282,7 +282,7 @@ Only a human `crew approve` from `awaiting_push_approval` starts a push.
     stdin:  the prompt (no prompt text goes through a shell)
     env:    CREW_ROLE=<role>, CREW_ALLOWED_COMMANDS (the repo's own commands),
             CREW_GRANTED_COMMANDS (a person's one-time grant, exact only),
-            CREW_TIER2_GLOBS (the Tier 2 paths in the settings)
+            CREW_TIER2_GLOBS (the job's Tier 2 globs: risk map and settings)
     |
     v
   PiJsonCollector reads the event stream, line by line
