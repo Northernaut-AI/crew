@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { describe, test } from "node:test";
 import { gateTier2Globs, jobTier2Exclude, jobTier2Globs, mergeTier2, riskMapGlobs, settingsTier2Exclude, tier2Builtins, tier2Globs } from "../src/ci-checks.ts";
 import { DEFAULTS } from "../src/config.ts";
@@ -14,6 +12,7 @@ import { stepRequest } from "../src/flow-steps.ts";
 import { checkSettings, readSettings, settingsTier2, updateSettings } from "../src/settings.ts";
 import { ALWAYS_TIER2, builtinTier2, DEFAULT_TIER2, excludeProblem } from "../src/tier2-lists.ts";
 import * as gateRules from "./fixtures/gate-rules.ts";
+import * as oldGateRules from "./fixtures/gate-rules-ab2a368.ts";
 
 /** #143: `tier2Exclude` leaves built-in Tier 2 entries out, in crew's checks and in the gate (CREW_TIER2_EXCLUDE, northernaut-pi ADR 0004). */
 
@@ -159,11 +158,8 @@ describe("the durable engine's gate applies the excludes through the gate's own 
 		assert.match(sed("package.json", [...PKG, "x".repeat(201)]) ? "blocked" : "allowed", /allowed/, "the gate's own parse: a bad entry is dropped");
 	});
 
-	test("rules from before CREW_TIER2_EXCLUDE (ab2a368) get the plain list: the excludes do nothing, crew's globs still apply", async () => {
-		const dir = fresh("oldgate");
-		const old = join(dir, "gate-rules.ts");
-		writeFileSync(old, execFileSync("git", ["show", "cf2ae02:tests/fixtures/gate-rules.ts"], { cwd: import.meta.dirname, encoding: "utf8" }));
-		const oldRules = (await import(pathToFileURL(old).href)) as unknown as GateRules;
+	test("rules from before CREW_TIER2_EXCLUDE (ab2a368) get the plain list: the excludes do nothing, crew's globs still apply", () => {
+		const oldRules = oldGateRules as unknown as GateRules;
 		assert.ok(!takesTier2Exclude(oldRules));
 		assert.match(write("package.json", PKG, oldRules)?.reason ?? "", /^Tier 2 file/);
 		const d = gateDecision({ tool: "write", path: "web/a.ts", cwd, role: "worker", tier2Globs: ["web/**"], tier2Exclude: PKG, input: {} }, oldRules);
