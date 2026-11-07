@@ -460,6 +460,7 @@ The base branch (#131), for `src/actions.ts`.
 | `DEFAULT_TIER2`, `ALWAYS_TIER2` | Crew's built-in Tier 2 list and the gate's own rules, equal to the gate's (a test compares them with `tests/fixtures/gate-rules.ts`). |
 | `builtinTier2` | The built-in list less the entries an exclude names exactly, never less than `ALWAYS_TIER2` (#143). |
 | `excludeProblem`, `cleanExclude` | Why an entry cannot be in `tier2Exclude` (not an exact built-in entry, or one of the gate's own rules), and the checked list. |
+| `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |
 
 ## src/config.ts
 
@@ -892,7 +893,7 @@ Markdown as safe HTML. It has no DOM access, so the tests load it from disk.
 
 | Name | Purpose |
 | --- | --- |
-| `agentMarkdown`, `AGENT_MD_MAX` | Text from an agent or an issue as safe HTML: only https links, and no ids. Renders at most the first 50 000 characters, with a note, and a link's href is at most 2000 characters, so a long output cannot freeze the page (#82). |
+| `agentMarkdown`, `AGENT_MD_MAX` | Text from an agent or an issue as safe HTML: only https links, and no ids. Formats at most the first 50 000 characters and shows the rest as escaped plain text, with a note, and a link's href is at most 2000 characters, so a long output cannot freeze the page and nothing is hidden (#82). |
 | `taskParts` | A job's task as a title (the first line, with no Markdown marks) and a body. |
 | `headingId` | The anchor of a heading. It gives the same anchor as GitHub. |
 | `markdownToHtml` | Turns a chapter into safe HTML. It supports only the Markdown that the handbook uses. |

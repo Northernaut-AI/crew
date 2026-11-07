@@ -202,8 +202,13 @@ describe("text from agents and issues", () => {
 		const started = Date.now();
 		const html = agentMarkdown("[a](b".repeat(40_000));
 		assert.ok(Date.now() - started < 1000, `${Date.now() - started} ms`);
-		assert.match(html, /<p class="muted">Truncated: the panel shows the first 50,000 of 200,000 characters\.<\/p>$/);
-		assert.ok(html.length < 51_000, "only the first 50 000 characters are rendered");
+		assert.match(html, /<p class="muted">Formatting stops after the first 50,000 of 200,000 characters; the rest is shown as plain text\.<\/p>\n<pre class="plain-rest">(\[a\]\(b){30000}<\/pre>$/, "nothing is dropped");
+		assert.equal((html.match(/\[a\]\(b/g) ?? []).length, 40_000, "every character is on the page");
+		const tail = agentMarkdown(`${"x".repeat(AGENT_MD_MAX)}<img src=x onerror=a>**b**`);
+		assert.match(tail, /<pre class="plain-rest">&lt;img src=x onerror=a&gt;\*\*b\*\*<\/pre>$/, "the rest is escaped, not formatted");
+		const slow = Date.now();
+		agentMarkdown("[a](b".repeat(400_000));
+		assert.ok(Date.now() - slow < 1500, `2 000 000 characters: ${Date.now() - slow} ms, the rest takes one pass`);
 		assert.equal(AGENT_MD_MAX, 50_000);
 		assert.doesNotMatch(agentMarkdown("x".repeat(AGENT_MD_MAX)), /Truncated/);
 		const href = (n: number) => `https://x.dev/${"p".repeat(n - 14)}`;

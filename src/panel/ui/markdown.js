@@ -101,8 +101,9 @@ export function agentMarkdown(md) {
 		heading: (n, _text, html) => `<h${Math.min(n + 3, 6)}>${html}</h${Math.min(n + 3, 6)}>`,
 		lineBreak: "\n",
 	});
-	// A step's output has no limit: a long one would freeze the page (#82). The whole text stays in the job file.
-	return text.length > AGENT_MD_MAX ? `${html}\n<p class="muted">Truncated: the panel shows the first ${AGENT_MD_MAX.toLocaleString("en")} of ${text.length.toLocaleString("en")} characters.</p>` : html;
+	// A step's output has no limit, and formatting a long one could freeze the page (#82). The rest is still shown, as escaped text,
+	// which takes one pass: a person who approves a plan or starts from an issue reads all of it.
+	return text.length > AGENT_MD_MAX ? `${html}\n<p class="muted">Formatting stops after the first ${AGENT_MD_MAX.toLocaleString("en")} of ${text.length.toLocaleString("en")} characters; the rest is shown as plain text.</p>\n<pre class="plain-rest">${esc(text.slice(AGENT_MD_MAX))}</pre>` : html;
 }
 
 /** The most of one agent text the panel renders. */
