@@ -97,8 +97,24 @@ const READ_TOOLS = new Set(["Read", "Glob", "Grep"]);
  * from parts a segment test cannot see (`{..,src}/*`, `{src,..}/*`). A file name with `..` in it is refused too; that fails closed.
  */
 const DOTDOT = /\.\./;
-/** A brace group with an alternative that leaves the folder: `{/etc,src}`, `{~/.ssh,x}`, `{C:\\x,y}`. */
-const BRACE_OUT = /\{(?:[^}]*,)?\s*(?:[\\/~]|[A-Za-z]:)/;
+/**
+ * Whether a glob's brace groups are past what crew can check: allowed only when not nested, closed, and every alternative is non-empty,
+ * has no `/` or `\`, and does not start with `.`, `~` or a drive (`src/*.{ts,js}` and `{src,tests}/**` pass). Anything else in braces
+ * could build a `..` or a path outside the project from parts (`.{.,}/*`, `{.,a}{.,b}/*`, `{/etc,src}/*`), so it is refused.
+ */
+function badBraces(glob: string): boolean {
+	let open = -1;
+	for (let i = 0; i < glob.length; i++) {
+		if (glob[i] === "{") {
+			if (open >= 0) return true;
+			open = i;
+		} else if (glob[i] === "}" && open >= 0) {
+			if (glob.slice(open + 1, i).split(",").some((a) => !a || /[\\/]/.test(a) || /^([.~]|[A-Za-z]:)/.test(a))) return true;
+			open = -1;
+		}
+	}
+	return open >= 0;
+}
 const GLOB_CHARS = /[*?[{]/;
 
 /** Agents a step must never start (#172): one would run with crew's Claude Code login and none of this gate. */
@@ -191,12 +207,12 @@ function readPaths(tool: string, input: Record<string, unknown>, ctx: ClaudeGate
 	const at = tool === "Read" ? input.file_path : (input.path ?? ctx.root);
 	if (typeof at !== "string" || !at) return `${tool} call with no path`;
 	if (tool !== "Glob") {
-		if (tool === "Grep" && typeof input.glob === "string" && (DOTDOT.test(input.glob) || BRACE_OUT.test(input.glob))) return `a Grep glob with .. or a brace group that leaves the folder cannot be checked: ${input.glob}`;
+		if (tool === "Grep" && typeof input.glob === "string" && (DOTDOT.test(input.glob) || badBraces(input.glob))) return `a Grep glob with .. or a brace group crew cannot check is refused: ${input.glob}`;
 		return [at];
 	}
 	const pattern = input.pattern;
 	if (typeof pattern !== "string" || !pattern) return "Glob call with no pattern";
-	if (DOTDOT.test(pattern) || BRACE_OUT.test(pattern)) return `a Glob pattern with .. or a brace group that leaves the folder cannot be checked: ${pattern}`;
+	if (DOTDOT.test(pattern) || badBraces(pattern)) return `a Glob pattern with .. or a brace group crew cannot check is refused: ${pattern}`;
 	if (pattern.startsWith("~")) return `a Glob pattern from ~ cannot be checked: ${pattern}`;
 	if (!isAbsolute(pattern)) return [at];
 	// An absolute pattern is its own folder: the part before its first wildcard.

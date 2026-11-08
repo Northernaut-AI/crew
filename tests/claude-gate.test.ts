@@ -97,16 +97,19 @@ describe("claudeDecision: the tool map (#172)", () => {
 		assert.match(decide("Glob", { pattern: "../../panel/*" }) ?? "", /Glob pattern with \.\. or a brace group/);
 		assert.match(decide("Glob", { pattern: `${home}/panel/*` }) ?? "", /may read only inside the project/);
 		assert.match(decide("Glob", { pattern: "~/.ssh/*" }) ?? "", /Glob pattern from ~ cannot be checked/);
-		assert.match(decide("Grep", { pattern: "x", glob: "../*" }) ?? "", /Grep glob with \.\. or a brace group that leaves the folder cannot be checked/);
+		assert.match(decide("Grep", { pattern: "x", glob: "../*" }) ?? "", /Grep glob with \.\. or a brace group crew cannot check is refused/);
 		for (const pattern of ["{..,src}/*", "{src,..}/*", "src/{x,../..}/*", "a..b/*"]) {
 			assert.match(decide("Glob", { pattern }) ?? "", /Glob pattern with \.\. or a brace group/, pattern);
 			assert.match(decide("Grep", { pattern: "x", glob: pattern }) ?? "", /Grep glob with \.\. or a brace group/, pattern);
 		}
-		for (const pattern of ["{/etc,src}/*", "{src,~/.ssh}/*", "src/{x,/etc/passwd}", "{a,C:\\Users}/x"]) {
-			assert.match(decide("Glob", { pattern }) ?? "", /brace group that leaves the folder cannot be checked/, pattern);
-			assert.match(decide("Grep", { pattern: "x", glob: pattern }) ?? "", /brace group that leaves the folder cannot be checked/, pattern);
+		for (const pattern of ["{/etc,src}/*", "{src,~/.ssh}/*", "src/{x,/etc/passwd}", "{a,C:\\Users}/x", ".{.,}/*", "{.,}./*", "{.,a}{.,b}/*", "src/.{.,}/.{.,}/panel/*", "{a,{b,c}}/*", "{a,}/*", "{a,b/*", "{~,x}/.ssh/*"]) {
+			assert.match(decide("Glob", { pattern }) ?? "", /brace group crew cannot check is refused/, pattern);
+			assert.match(decide("Grep", { pattern: "x", glob: pattern }) ?? "", /brace group crew cannot check is refused/, pattern);
 		}
-		assert.equal(decide("Glob", { pattern: "src/**/*.{ts,js}" }), undefined, "an ordinary brace group");
+		for (const pattern of ["src/**/*.{ts,js}", "{src,tests}/**", "src/*.{ts,js}"]) {
+			assert.equal(decide("Glob", { pattern }), undefined, `${pattern}: an ordinary brace group`);
+			assert.equal(decide("Grep", { pattern: "x", glob: pattern }), undefined, pattern);
+		}
 		assert.match(decide("Read", {}) ?? "", /Read call with no path/);
 		assert.match(decide("Read", { file_path: join(root, "README.md"), note: `${home}/panel/token` }) ?? "", /may not read or change crew's own state/, "crew state named anywhere in the input");
 	});
