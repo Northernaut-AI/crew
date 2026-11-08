@@ -190,6 +190,18 @@ describe("the no-commit answer (#221, ruling 2)", () => {
 		assert.equal(passing.status, "reviewing", "with the tests passing, the review");
 	});
 
+	test("a fix job: the PR author's commits since the merged base are not its work, so no review for a no-commit 'done'", async () => {
+		const m = makeJob({ rounds: [{ edit: true }] });
+		const job = await m.run();
+		const worker = { ...job.steps.find((s) => s.role === "worker")!, round: 2, headBefore: "c1", output: "Task: done" };
+		const fix = { ...job, status: "working", round: 2, pushTo: "someone/fix", syncedSha: "base", steps: [worker], answers: [] } as unknown as Job;
+		assert.equal(await workerAgain(m.a as unknown as Actions, m.home, fix, worker, "no commits", "c1", false, () => {}), true);
+		assert.equal(fix.status, "working", "the one retry");
+		const local = { ...fix, pushTo: undefined, status: "working", answers: [], autoTried: [] } as unknown as Job;
+		assert.equal(await workerAgain(m.a as unknown as Actions, m.home, local, worker, "no commits", "c1", false, () => {}), true);
+		assert.equal(local.status, "reviewing", "a local job's merged base counts: its own work since it");
+	});
+
 	test("the worker's word: the last Task line, also in markdown", () => {
 		assert.equal(workerSaysDone("x\n**Task: done**"), true);
 		assert.equal(workerSaysDone("Task: done\n\nTask: not done."), false);

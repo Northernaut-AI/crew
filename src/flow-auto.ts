@@ -120,11 +120,12 @@ export function workerSaysDone(output: string | undefined): boolean | undefined 
 }
 
 /** Where the job's work starts: the merged base (#131), else where its first worker started, as the review and the push read it. */
-const workBase = (job: Job): string | undefined => job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+const firstWorker = (job: Job): string | undefined => job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+const workBase = (job: Job): string | undefined => job.syncedSha ?? firstWorker(job);
 
-/** The job branch has changes since `workBase`. */
+/** The job branch has changes since `workBase`; a fix job's since its first worker, so the PR author's commits are not its work. */
 async function hasWork(actions: Actions, job: Job, head: string): Promise<boolean> {
-	const base = workBase(job);
+	const base = job.pushTo ? firstWorker(job) : workBase(job);
 	return !!base && (await actions.changedFiles(job.repo, base, head).catch(() => [])).length > 0; // a diff crew cannot read: no work, a person decides
 }
 
