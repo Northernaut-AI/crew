@@ -351,6 +351,11 @@ describe("layer 2: the judge (#208)", () => {
 		];
 		for (const c of code) assert.ok(commandStop(c, []), c);
 		assert.equal(commandStop("node --test tests/a.test.ts", []), undefined, "no quote: as before");
+		// Fix round 2: a quoted literal is plain unless an inline-code option comes with it, or crew cannot tell.
+		for (const c of ['node --test "tests/a b.test.ts"', 'python3 -m pytest "tests/a b.py"', 'ruby -w "my script.rb"', 'perl -w "my script.pl"', 'deno test "tests/one two.ts"', 'bun test "tests/one two.ts"'])
+			assert.equal(commandStop(c, []), undefined, c);
+		for (const c of ['node --eval="x"', 'node -pe "x"', 'node --print "x"', 'node -r "./x"', 'node --require=./x "a"', 'node --import "x"', 'node --loader "x" a.js', 'python -c "x"', 'python3 -Bc "x"', 'python -m x -c "y"', 'ruby -ne "x"', 'ruby -E "x"', 'perl -E "x"', 'perl -p "x"', 'perl -n "x"', 'php -r "x"', 'awk "BEGIN{x}"', 'sed "s/a/b/" f', 'tclsh "x"', 'node --test "a\" -e \"x"'])
+			assert.ok(commandStop(c, []), c);
 		assert.equal(commandStop('git commit -m "use node for it"', []), undefined, "an interpreter's name in a quoted message is no command word");
 	});
 });

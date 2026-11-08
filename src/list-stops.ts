@@ -192,8 +192,28 @@ export function listMergeJobStop(job: Job, head: string): string | undefined {
  * before a subcommand (`npm -D i x`, `yarn --cwd x add y`, `git -C x -c ...`) still hits.
  */
 const SHELL_WORDS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "pwsh", "powershell", "cmd", "eval", "exec", "xargs", "env", "sudo", "nohup", "time", "timeout", "nice"]);
-/** Programs that run the text of an argument as code (#221 fix round 1): a quoted argument to one is never plain text. */
+/** Programs that run the text of an argument as code (#221): with a quote in the command, one needs a look at its options (`inlineCode`). */
 const INTERPRETERS = new Set(["node", "nodejs", "deno", "bun", "python", "py", "pypy", "ruby", "irb", "perl", "php", "lua", "luajit", "osascript", "rscript", "r", "tclsh", "wish", "awk", "gawk", "mawk", "nawk", "sed", "julia", "elixir", "erl", "escript", "groovy", "jshell", "swift", "kotlin", "scala"]);
+/** The options that take inline code (fix round 2), for every interpreter whose options crew reads. */
+const INLINE = ["-e", "--eval", "-p", "--print", "-c", "-r", "--require", "--import", "--loader"];
+/** More per interpreter; one not here (awk, sed, tclsh, ...) takes code with no option, so crew cannot tell: never plain with a quote. */
+const INLINE_MORE: Record<string, string[]> = {
+	node: [], nodejs: [], deno: [], bun: [], python: [], py: [], pypy: [], ruby: ["-E", "-n"], perl: ["-E", "-n"], php: ["-R", "-B", "-E", "-F"],
+	lua: ["-l"], luajit: ["-l", "-b"], osascript: [], rscript: [], r: [], julia: [], elixir: [], erl: ["-eval", "-s", "-run"], groovy: [],
+};
+
+/** Whether the words after interpreter `name` hold an inline-code option: a long one by its name (`--eval=x`), a short cluster by each letter (`-pe`). */
+function inlineCode(name: string, args: string[]): boolean {
+	const more = INLINE_MORE[name];
+	if (!more) return true; // crew cannot tell
+	const set = new Set([...INLINE, ...more]);
+	return args.some((w) => {
+		if (!w.startsWith("-")) return false;
+		const opt = w.split("=")[0];
+		if (set.has(opt) || set.has(w)) return true;
+		return !opt.startsWith("--") && [...opt.slice(1)].some((ch) => set.has(`-${ch}`));
+	});
+}
 /** A word as a program name: lower case, no folder, no `.exe`, `.cmd`, `.bat` or `.com`; `version` also drops a version (`python3.12`). */
 const programName = (word: string, version = false): string => {
 	const name = word.toLowerCase().split(/[\\/]/).at(-1)!.replace(/\.(exe|cmd|bat|com)$/, "");
@@ -263,9 +283,13 @@ export function notPlain(command: string): string | undefined {
 	const wrapper = parts.flat().find((w) => SHELL_WORDS.has(programName(w)));
 	if (wrapper) return `it runs another shell or a wrapper (${wrapper})`;
 	if (parts.some((p) => p[0].includes("/"))) return "its command word is a path";
-	// The command word after any assignments (`X=1 node`): with a quote in the command, an interpreter's argument is code.
-	const program = parts.map((p) => p.find((w) => !/^[A-Za-z_]\w*=/.test(w))).find((w) => w !== undefined && INTERPRETERS.has(programName(w, true)));
-	if (program && command.includes('"')) return `a quoted argument to ${program} is code, not plain text`;
+	// With a quote in the command, an interpreter (the command word after any assignments, `X=1 node`) with an inline-code option runs it.
+	if (!command.includes('"')) return undefined;
+	for (const p of parts) {
+		const at = p.findIndex((w) => !/^[A-Za-z_]\w*=/.test(w));
+		const name = at < 0 ? "" : programName(p[at], true);
+		if (INTERPRETERS.has(name) && inlineCode(name, p.slice(at + 1))) return `${p[at]} with a quoted argument runs it as code (an inline-code option, or crew cannot tell)`;
+	}
 	return undefined;
 }
 
