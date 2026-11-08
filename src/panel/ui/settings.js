@@ -1,7 +1,7 @@
 import { spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName } from "/render.js";
-import { autoMergeSection, settingsSkips, stopListNote } from "/merge.js";
+import { autoMergeSection, settingsSkips, skipsNote, stopListNote } from "/merge.js";
 import { riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
 import { layersSection, precedentsSection, summaryUpdate } from "/layers.js";
@@ -34,7 +34,7 @@ export async function settingsScreen() {
 	const riskScope = state.riskScope ?? "";
 	const scope = state.settingsScope ?? "";
 	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
-	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
+	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
@@ -51,7 +51,7 @@ export async function settingsScreen() {
 			<dl class="options" id="s-engine-options">${ENGINE_OPTIONS.map(([, t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join("")}</dl>
 		</div>
 		<h3 id="s-skip-title">Run without approval</h3>
-		<p class="muted">Pick the approvals crew skips. Each one is its own switch. ${gateProven ? "Both are on until you turn them off: crew has proof of the permission gate." : "Both are off unless you turn them on: crew has no proof of the permission gate (the northernaut-pi package in Pi's settings, its permission gate not filtered out)."}</p>
+		<p class="muted">Pick the approvals crew skips. Each one is its own switch. ${esc(skipsNote(gateProven, proofEngine))}</p>
 		<div class="group" role="group" aria-labelledby="s-skip-title">
 			<div class="setting"><div class="grow"><label for="s-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="s-skip-plan-off">Crew stops for you after the plan, before any work.</p>
@@ -64,7 +64,7 @@ export async function settingsScreen() {
 		</div>
 		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask for both approvals, because other people write issues and pull requests. A New job that Check for duplicates first turned into an issue is a Board job too, so it asks as well. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
 		${stopListNote()}
-		${autoMergeSection(settings, scope, modelsEntry)}
+		${autoMergeSection(settings, scope, modelsEntry, proofEngine)}
 		${layersSection(settings, scope, modelsEntry)}
 		<h3>Issues</h3>
 		<div class="group">

@@ -5,7 +5,7 @@ import { configModels, jobGateProven } from "../gate-proof.ts";
 import { safeGitArgs } from "../improve/env.ts";
 import { readSettings, settingsConfigFor } from "../settings.ts";
 import { outcomeMetrics } from "../metrics.ts";
-import type { Job } from "../types.ts";
+import type { EngineKind, Job } from "../types.ts";
 import type { Check, Exec } from "./health.ts";
 
 /** Read-only view of Pi and northernaut-pi. Nothing here changes a file or a branch. */
@@ -72,9 +72,20 @@ export async function systemData(o: { checks: Promise<Check[]>; piDir: string; p
  */
 export function defaultGateProven(home: string, repo?: string): boolean {
 	try {
-		const kind = engineKind(process.env, readSettings(home).engine);
-		return jobGateProven({ engine: kind }, configModels(settingsConfigFor(home)(repo ?? home)), process.env, repo);
+		return jobGateProven({ engine: defaultEngine(home) }, configModels(settingsConfigFor(home)(repo ?? home)), process.env, repo);
 	} catch {
 		return false;
+	}
+}
+
+/** The engine new jobs start on, as `crew run` picks it with no `--engine` (CREW_ENGINE, else `settings.engine`); an unknown CREW_ENGINE throws. */
+export const defaultEngine = (home: string): EngineKind => engineKind(process.env, readSettings(home).engine);
+
+/** `/api/settings` `proofEngine`: which proof the panel names; with an engine no job could start on, Pi's. */
+export function proofEngine(home: string): EngineKind {
+	try {
+		return defaultEngine(home);
+	} catch {
+		return "pi";
 	}
 }

@@ -141,6 +141,12 @@ describe("the panel's default skips follow the same proof (GET /api/settings gat
 			assert.equal(proven({ engine: "claude", models: allClaude }), true);
 			process.env.CREW_ENGINE = "pi";
 			assert.equal(proven({ engine: "claude", models: allClaude }), false, "CREW_ENGINE beats settings.engine, as for crew run");
+			const { proofEngine } = await import("../src/panel/pi.ts");
+			assert.equal(proofEngine(home), "pi", "the panel names Pi's proof under CREW_ENGINE=pi");
+			delete process.env.CREW_ENGINE;
+			assert.equal(proofEngine(home), "claude", "else settings.engine: the panel names crew's live hook check");
+			process.env.CREW_ENGINE = "nope";
+			assert.equal(proofEngine(home), "pi", "an engine no job could start on: Pi's");
 		} finally {
 			for (const [k, v] of [["PI_CODING_AGENT_DIR", saved.pi], ["CREW_ENGINE", saved.engine]] as const) {
 				if (v === undefined) delete process.env[k];

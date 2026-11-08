@@ -1247,6 +1247,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `parseModelList` | `pi --list-models` as `provider/model` names. |
 | `systemData` | `/api/system`: the checks, the sessions, the skills, the branches and the outcome metrics of the last 30 days (#177). |
 | `defaultGateProven` | `/api/settings` `gateProven`: the skips' default as `crew run` decides it, on the engine new jobs start on (CREW_ENGINE, else `settings.engine`) with the models they run on (`jobGateProven`). |
+| `defaultEngine`, `proofEngine` | The engine new jobs start on (CREW_ENGINE, else `settings.engine`); `proofEngine` is `/api/settings` `proofEngine`, Pi's for an engine no job could start on, so the panel names the right proof. |
 
 ## src/panel/ui/render.js
 
@@ -1382,6 +1383,7 @@ Fewer approvals on the page (#188, #116, #189). No DOM access: the tests import 
 | Name | Purpose |
 | --- | --- |
 | `settingsSkips` | The skips as Settings and New job show them: on unless set off. |
+| `gateProofText`, `skipsNote` | The proof of the gate crew looks for on an engine, in plain words (Claude Code: crew's own hook and its live check; Pi and durable: the gate package in Pi's settings), and the line under the skips that names it when there is no proof. Merge my PRs names the same proof. |
 | `STOP_LIST`, `stopListNote` | The stop list in plain words, under the skips. |
 | `autoMergeSection` | The **Merge my PRs** switch of the scope on screen (`autoMerge`); `autoMergeChange` in `settings.js` sends it only when it changed. |
 | `autoMergeHtml` | The job page's **Auto merge**: the phase, the result, and the revert PR's link (https only). |

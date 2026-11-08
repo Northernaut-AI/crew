@@ -10,7 +10,7 @@ import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 import { autoSelect, cardStale, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
-import { autoMergeHtml, autoMergeSection, settingsSkips, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
+import { autoMergeHtml, autoMergeSection, gateProofText, settingsSkips, skipsNote, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
 import { localStops } from "../src/list-stops.ts";
 
 /** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
@@ -1087,9 +1087,31 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.match(ui("app.js"), /\.\.\.changedSwitch\("nj-skip-plan", "skipPlanApproval"\)/, "New job sends a skip only when changed: the CLI applies its own proof");
 		assert.match(ui("screens.js"), /id="nj-skip-plan" aria-describedby="nj-skip-plan-help" data-initial=/);
 		assert.match(ui("core.js"), /export const changedSwitch = \(id, key\) => \(\$\(`#\$\{id\}`\)\.checked === \(\$\(`#\$\{id\}`\)\.dataset\.initial === "1"\) \? \{\} :/);
-		assert.match(ui("settings.js"), /\$\{gateProven \? "Both are on until you turn them off: crew has proof of the permission gate\." : "Both are off unless you turn them on: crew has no proof of the permission gate/, "the text follows the proof");
+		assert.match(ui("settings.js"), /\$\{esc\(skipsNote\(gateProven, proofEngine\)\)\}/, "the text follows the proof, on the engine new jobs start on");
+		assert.equal(skipsNote(true, "claude"), "Both are on until you turn them off: crew has proof of the permission gate.");
 		assert.match(autoMergeSection({}), /proof of the permission gate: plain pi with the northernaut-pi package/, "the panel names the gate proof");
 		assert.match(ui("settings.js"), /return \{ skips: settingsSkips\(settings, gateProven\)/, "New job starts from the same defaults");
+	});
+
+	test("no proof on Pi: the panel names the gate package in Pi's settings (combined branch, ADR 0024)", () => {
+		for (const engine of ["pi", "durable", undefined]) {
+			const note = skipsNote(false, engine);
+			assert.match(note, /^Both are off unless you turn them on: crew has no proof of the permission gate \(plain pi with the northernaut-pi package in Pi's settings, its permission gate not filtered out/, String(engine));
+			assert.doesNotMatch(note, /hook|Claude Code/, String(engine));
+		}
+		assert.match(autoMergeSection({}, "", {}, "pi"), /proof of the permission gate: plain pi with the northernaut-pi package in Pi&#39;s settings/);
+	});
+
+	test("no proof on Claude Code: the panel names crew's live hook check, and the Pi package only for the models that run on Pi", () => {
+		const note = skipsNote(false, "claude");
+		assert.match(note, /crew has no proof of the permission gate \(on Claude Code, crew's own hook, checked live on every step: it answered each tool call before the call ran, and its log has every call\./);
+		assert.match(note, /A model that is not anthropic\/\* runs on Pi, which needs the northernaut-pi package in Pi's settings\)\.$/);
+		assert.doesNotMatch(note, /plain pi with/);
+		const merge = autoMergeSection({}, "", {}, "claude");
+		assert.match(merge, /proof of the permission gate: on Claude Code, crew&#39;s own hook, checked live on every step/);
+		assert.doesNotMatch(merge, /plain pi with/);
+		assert.notEqual(gateProofText("claude"), gateProofText("pi"));
+		assert.match(ui("settings.js"), /\$\{autoMergeSection\(settings, scope, modelsEntry, proofEngine\)\}/, "Settings passes the engine new jobs start on");
 	});
 
 	test("the stop list in plain words: one line for each row crew checks", () => {
