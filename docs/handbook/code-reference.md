@@ -421,7 +421,7 @@ Imports nothing, so the Claude Code step's gate snapshot holds it next to `durab
 
 | Name | Purpose |
 | --- | --- |
-| `isSecret`, `withoutSecrets` | A secret a step's commands never get (#205, #206): a name with `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL` or `PRIVATE` in any letter case (`AWS_BEARER_TOKEN_BEDROCK` and `GOOGLE_APPLICATION_CREDENTIALS` among them), or a value with a URL that holds a password (`postgres://user:pass@host`). `withoutSecrets` keeps the names a step needs anyway (`ANTHROPIC_API_KEY` for Claude Code's login). Both engines use it. |
+| `isSecret`, `withoutSecrets` | A secret a step's commands never get (#205, #206): a name with `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL` or `PRIVATE` in any letter case (`AWS_BEARER_TOKEN_BEDROCK` and `GOOGLE_APPLICATION_CREDENTIALS` among them), or a value with a URL that holds a password (`postgres://user:pass@host`), but never `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` or `NO_PROXY` (any case): Claude Code and git need them to connect. `withoutSecrets` keeps the names a step needs anyway (`ANTHROPIC_API_KEY` for Claude Code's login). Both engines use it. |
 | `stepBroker` | The step's broker when Jev has a key, or why the step has none (no key, or a channel crew could not open). |
 
 ## src/sandbox.ts
