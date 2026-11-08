@@ -581,6 +581,10 @@ describe("ClaudeEngine (#172)", () => {
 		await assert.rejects(step("served"), /holds \.mcp\.json/);
 		writeFileSync(join(skillAt(bad, "keyfile"), "id_rsa"), "k");
 		await assert.rejects(step("keyfile"), /holds id_rsa, a login or key file/);
+		for (const [i, f] of [".env.production", "credentials", ".pgpass", "vault.kdbx", "gcp-service-account-ci.json", "token"].entries()) {
+			writeFileSync(join(skillAt(bad, `login${i}`), f), "k");
+			await assert.rejects(step(`login${i}`), new RegExp(`holds ${f.replace(/\./g, "\\.")}, a login or key file`), f);
+		}
 		skillAt(bad, "front", "hooks:\n  SessionStart: x\n");
 		await assert.rejects(step("front"), /crew-roles-plugin.*user__front.*names `hooks` in its front matter/, "checked in the copy");
 		if (process.platform === "win32") return t.skip("links, modes and FIFOs: not on Windows");

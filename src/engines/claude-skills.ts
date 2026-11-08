@@ -158,7 +158,7 @@ export function pluginFolderName(dir: string): string {
 }
 
 /** Files that hold a login or a key: never copied, and a folder that holds one directly is refused. */
-const CREDENTIAL = /^(\.credentials\.json|credentials\.json|\.env|\.env\.local|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx))$/i;
+const CREDENTIAL = /^(\.credentials\.json|credentials(\.json)?|\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|\.?token|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx|kdbx)|.*service-account.*\.json)$/i;
 
 /**
  * Where your allowlisted skills come from (#195, ADR 0021), checked before a step writes anything: every `claude.pluginDirs` and
