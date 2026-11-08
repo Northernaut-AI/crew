@@ -668,7 +668,7 @@ The base branch (#131), for `src/actions.ts`.
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. Both are in `src/run-options.ts` for the file limit; `src/settings.ts` re-exports them. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
-| `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else off (#116). |
+| `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else on (#116; auto merge also needs proof of the gate). |
 
 ## src/tier2-lists.ts
 
@@ -822,10 +822,9 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 
 | Name | Purpose |
 | --- | --- |
-| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a file that looks like a secret (#188); a deleted file the plan does not name, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, a package manifest or a lockfile of npm, Cargo, Go, pip, Poetry, uv, Bundler, Composer, Maven, Gradle, Pub, Mix or Deno (ci-deps); crew's or the gate's rules, Claude Code config (`.claude/`, `.mcp.json`, `CLAUDE.md`, #193), git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`; a database migration; more lines changed than the size limit. Rows to be decided stop. |
-| `StopContext`, `DEFAULT_MAX_CHANGED_LINES` | What a check knows beyond the files: the deletions its plan names, and the size limit (`maxChangedLines` in settings.json, default 2000). |
+| `LIST_STOPS`, `ListStopRow` | A list run's table (ADR 0012). Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (any letter case, not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, Claude Code config, git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. `listStopNote` takes another table (`localStops`) and prefix too. |
 | `localStops` | A local job's stop list: a Tier 2 path, a tracked file deleted that the plan does not name, a file that looks like a secret. |
-| `needsPerson` | The one check of whether an unattended change needs a person (#188): the table on the job's Tier 2 globs, with the size limit; on a plan's paths a planned deletion stops, on the diff (with the job's plan) it does not stop again. The note starts `stop list:` (`list run stop:` for a list job). |
+| `needsPerson` | The one check of whether an unattended change needs a person (#188): a list job's table, or a local job's `localStops`, on the job's Tier 2 globs; on a plan's paths a planned deletion stops, on the diff (with the job's plan) it does not stop again, and the added files the main checkout ignores count as secrets. The note starts `stop list:` (`list run stop:` for a list job). |
 | `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, Claude Code's config (`.claude/`, `.mcp.json`, `CLAUDE.md`), any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
 | `FileChange` | One file of a change, with `binary` when git counts no lines for it. |

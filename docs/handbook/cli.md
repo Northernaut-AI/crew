@@ -55,7 +55,7 @@ crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issue
                [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]
 ```
 
-Starts a job. The command returns when the job stops for a person or ends. With [Auto merge](configuration.md#auto-merge) on, it then waits for the PR's checks, merges and watches the base (up to an hour), and prints `auto merge:` with the result.
+Starts a job. The command returns when the job stops for a person or ends. With [Auto merge](configuration.md#auto-merge) on (the default), a `crew run` in a terminal then waits for the PR's checks, merges and watches the base (up to an hour), and prints `auto merge:` with the result; one the panel started ends at done, and the panel waits.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |

@@ -1,4 +1,4 @@
-# 0024. Fewer approvals, an exact stop list, opt-in auto merge and a revert net
+# 0024. Fewer approvals, an exact stop list, auto merge and a revert net
 
 Date: 2026-11-08
 Status: Proposed
@@ -7,59 +7,72 @@ Deciders: Furkan, oecer
 ## Context
 The owner wants crew to approve plans, push and merge its own PRs, and to call a person only when one is really needed, for example for a `.env` change or a deletion (#188, #116, #189). Before this change:
 
-- `skipPlanApproval` and `skipPushApproval` were off by default (ADR 0008). An unattended push stopped only on file names (`PUSH_GUARD_GLOBS` and Tier 2, #77). A list run (ADR 0012) had a fuller stop table, `LIST_STOPS`, that read the real diff (deletions, removed lines, binary files, gitlinks).
-- Crew never merged a PR outside a list run. ADR 0006 rejected automatic merge "for this stage" and named what it needs: a per-repo switch, trusted issue authors and a hard stop on Tier 2.
+- `skipPlanApproval` and `skipPushApproval` were off by default (ADR 0008). An unattended push stopped only on file names (`PUSH_GUARD_GLOBS` and Tier 2, #77). A list run (ADR 0012) had its own stop table, `LIST_STOPS`.
+- Crew never merged a PR outside a list run. ADR 0006 rejected automatic merge "for this stage".
 - Nothing watched the base branch after a merge.
 
-The limits: the permission gate stays as it is (ADR 0023); every GitHub call goes through `gh` from a neutral folder (ADR 0006); there is no new token; a crew step must never cause a merge or a revert; nothing that removes an approval may come from `.crew.json`, which a worker can write.
+The limits: the permission gate stays as it is (ADR 0023; Jev's threshold stays 0.7); every GitHub call goes through `gh` from a neutral folder (ADR 0006); there is no new token; a crew step must never cause a merge or a revert; nothing that removes an approval may come from `.crew.json`, which a worker can write.
 
 ## Decision
-**1. One stop list for every unattended change (#188).** `needsPerson(job, files, home, stage)` in `src/list-stops.ts` decides, from the rows of `LIST_STOPS`. A list run, the push check of every local job and the plan check of a job that skips its plan all use it. The rows:
+
+### Defaults
+
+| Setting | Default |
+| --- | --- |
+| `skipPlanApproval`, `skipPushApproval` | On for a local job when crew has proof of the gate for this run (`gateProven`); off otherwise (unknown is off) |
+| `autoMerge` | On, global and per folder; it needs the same proof of the gate |
+| Jev threshold (northernaut-pi) | 0.7, unchanged |
+
+**Proof of the gate** (`gateProven` in `src/engine.ts`): not crew-plain, plain `pi` (a command of your own in `CREW_PI` is one crew cannot look into), and the northernaut-pi package in Pi's settings. The panel gets the same answer from `/api/settings` for its defaults. A board job never takes the default skips, a fix job never skips, a CI job never reads them.
+
+### 1. The stop list (#188)
+`needsPerson(job, files, home, plan?)` in `src/list-stops.ts` decides for a local job, from `localStops`. A change needs a person only when it has:
 
 | Row | Stops on |
 | --- | --- |
-| `env` | a `.env*` file, not `.env.example` |
-| `secrets` | a file that looks like a secret: keys and certificates (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.ppk`, `id_rsa` and its kin), `credentials*`, `secrets*`, `.netrc`, `.pgpass`, `.htpasswd`, `*.tfvars`, `*.tfstate`, a service account JSON |
-| `deleted` | a deleted file the plan does not name as `(deleted)`, a changed binary file, more than `MAX_REMOVED_LINES` (300) lines removed |
-| `tier2` | a Tier 2 path of the job |
-| `ci-deps` | CI config, package manifests and lockfiles of npm, yarn, pnpm, bun, Cargo, Go, pip, Poetry, uv, Pipenv, Bundler, Composer, Maven, Gradle, Pub, Mix, Deno |
-| `migrations` | a file under a `migrations` or `migrate` folder, `alembic/versions`, `prisma/migrations` |
-| `rules` | crew's and the gate's rules, Claude Code config, git hooks, package manager config |
-| `git` | a gitlink or `.gitmodules` |
-| `size` | more than `maxChangedLines` (settings.json, default 2000) lines added and removed together |
+| `tier2` | a Tier 2 path as the gate sees it: the repo's `risk-map.yml` list, or crew's built-in list (`.env*`, `.github/**`, `package.json`, `.npmrc`, `migrations/**`, auth, payments, ...) with crew's always-Tier-2 entries, and the settings' paths |
+| `deleted` | a tracked file deleted that the plan does not name as `(deleted)`; a deletion the plan names stops at the plan |
+| `secrets` | a file that looks like a secret: `.env*` in any letter case (not `.env.example`), keys, certificates (`pem`, `key`, `crt`, `cer`, `der`), keystores (`p12`, `pfx`, `jks`, `keystore`), vault and credential files (`kdbx`, `gpg`, `asc`, `age`, `credentials*`, `secrets*`, `.netrc`, ...), Terraform state, and any added file the main checkout's ignore rules ignore (a force-added local config) |
 
-A plan names its deletions, so at the plan check a planned deletion stops (a person reads the plan), and at the push it does not stop again. The push check reads the diff (`git diff --numstat --raw`); a diff crew cannot read stops. The note names each row and its files and ends with "a person decides", so the stop is a call at once (#182).
+Nothing else: a lockfile, CI config, a migration or a big change off the Tier 2 list does not call a person. A repo adds paths through its `risk-map.yml`. Crew checks the list on the paths a skipped plan names, and on the real diff before every unattended push; a diff crew cannot read stops. The note starts `stop list:` and ends with "a person decides", so the stop is a call at once (#182). A list run keeps its own table as it was (ADR 0012), with the `.env` match now case-insensitive. A job that skips still stops for: no gate, a changed push URL, a review crew rewrote to APPROVE, the cost cap, NEEDS HUMAN, and a Tier 2 plan.
 
-`skipPlanApproval` and `skipPushApproval` are now on by default for a local job with a permission gate. With no gate they stay off. A board job, a fix job and a CI job keep their behaviour: a board job skips only with its own Start job switches or a list run, a fix job never, a CI job never reads them. A job that skips still stops for: no gate, a changed push URL, a review that crew rewrote to APPROVE, the cost cap, NEEDS HUMAN, a Tier 2 plan, and every row above.
+### 2. Auto merge (#116)
+For a local job's PR that needed no person: the gate was proven, no person approved anything in the job (`job.personApproved`), and the push went out with no approval. Never for a board or issue job, a fix job, a list run's job (it merges its own) or a CI job. Such a PR opens ready for review, not as a draft.
 
-**2. Opt-in auto merge (#116).** `autoMerge` in `settings.json` (global, and a folder's own value under `repos`, which wins; default off; never `.crew.json`; the panel can set it). With it on, after crew pushed a PR that needed no person, crew waits for the PR's checks and merges it with `gh pr merge --squash --match-head-commit <sha>` (never `--admin`, never `--auto`). "Needed no person": a local job (not a CI job, a fix job, a list run's job, or a board job; a New job whose issue crew opened for the person's own task counts as local), with a permission gate, whose push went out with no approval, and in which no person approved anything (`job.personApproved`). Crew merges only when all of these hold:
+**What crew waits for**, at most 30 minutes (`AUTO_MERGE_WAIT_MS`), with a backoff from 15 seconds doubling to 5 minutes:
+- the base has required checks (branch protection or a ruleset, `gh pr checks --required`): every one passed;
+- no required checks: every check reported on the head finished green (at least one succeeded);
+- no checks at all (none after 2 minutes, `NO_CI_GRACE_MS`): crew's own test round passed on that commit (`runTests`); the job and the summary then say "no CI: the revert net cannot watch it". With no such round, the PR stays open.
 
-- the PR is open, its head is the commit crew pushed, and it goes into the base crew opened it into;
-- the base has required checks (branch protection or a ruleset: `gh pr checks --required`), and every required check passed; with none, crew does not merge and says why;
-- no check on the head failed or still runs;
-- no review asks for changes (GitHub's review decision and the latest review of each person with write access) and no review thread is unresolved;
-- GitHub says it can merge (`mergeBlockers`: no conflict, not behind, not blocked, not a draft), the login may merge, and the repo allows squash;
-- no revert of crew's in this folder waits for a person (rule 3).
+**Re-validated from GitHub right before every merge** (the wait and a catch-up): the PR is open and not a draft; its head is the commit crew pushed; its base is the one crew opened it into; it can merge; no reviewer's latest review asks for changes (whatever their access); no review thread is open; it has no `crew:hold` label (a person adds it to stop a merge); the job is still done on disk, has no stop request, and `autoMerge` is still on. A closed or merged PR, or added commits, end the phase for good. Anything else is recorded on the job and looked at again until the deadline. Red or pending at the deadline: the PR stays open and the summary says why, with no person call. Past the deadline nothing is merged, also on a catch-up days later.
 
-Crew looks with a backoff (15 seconds, doubling to 5 minutes) for at most 30 minutes (`AUTO_MERGE_WAIT_MS`). When a condition fails, or the time runs out, crew leaves the PR open. Each result (merged, or left open and why) is on the job (`job.autoMerge`) and is a call in the summary (#182).
+The merge is `gh pr merge --squash --match-head-commit <sha>` (never `--admin` or `--auto`). After any gh error crew reads the PR: if GitHub merged it, the merge counts. Every read and the merge name the PR's repo from its URL, so a fork clone works.
 
-**3. The revert net (#189).** After crew merged, it reads the merge commit and its parent on the base, and the check runs that passed on the parent. It then watches the check runs on the merge commit with the same backoff for at most 30 minutes. When a check that passed on the parent fails on the merge commit, crew reverts: in a new worktree from `origin/<base>` it runs `git revert --no-edit <merge commit>` as crew (no repo hooks) on a new branch `crew/revert-<job>`, pushes that branch, and opens a PR that names the failing checks. It then marks the job `reverted` in `decisions.jsonl` (`markReverted`: its precedents are not used again, and no later outcome replaces it), and sets the job to `needs_human` with a note that names both PRs: a call at once. Approve on that job is refused; Reject dismisses it. While such a job waits, crew merges nothing else in that folder. Crew never force-pushes, reverts only the commit it merged, and never merges the revert. A base that was already red on those checks, a check that is red on someone else's later commit, or a merge commit with no checks is no reason to revert.
+### 3. The revert net (#189)
+After crew's merge, it waits until the checks on the merge commit's parent are done, keeps those that passed, and watches the check runs on the merge commit for at most 30 minutes. A check that passed before and is red now gets one re-run (an Actions job by its job id, else GitHub's rerequest). Red on the re-run, or red on a second read when GitHub refused it, means a revert: crew makes the revert commit with git plumbing in a relay repo whose object store is the checkout's (`git merge-tree --merge-base` from git 2.40; a three-way `read-tree` on 2.38 and 2.39), so no checkout, hook or repo config runs; pushes it to a new branch `crew/revert-<job>`; opens a PR that names the failing checks; marks the job reverted in `decisions.jsonl` (sticky: a later reject does not free its precedents); and sets the job to `needs_human`, a call at once. Approve is refused; reject clears it. Until then crew merges nothing else in that folder. It never force-pushes, never pushes to the base, never reverts a commit it did not merge, and never merges a revert. A check already red before, or a later commit by someone else, is no reason.
 
-**Where it runs.** In crew's own process after the job's last step: the `crew run`, `crew resume` or panel run that pushed the PR goes on to wait, merge and watch, under the job's lock. If that process ends (a restart), the next person-only crew command (`run`, `approve`, `reject`, `resume`, `board`, `panel`, and the others in `PERSON_ONLY`) looks once at each job that still waits and acts on what it sees. After the 30 minutes it looks one last time. A step never can: `CREW_ROLE` refuses those commands, and the gate blocks them.
+### Who runs it
+Only crew's own process, after the job's last step, never a step (`CREW_ROLE` refuses person-only commands and the gate blocks them):
+- a `crew run` or `crew resume` in a terminal waits itself; each look takes the job's lock only for itself, on the job as it is on disk, and the wait sleeps without the lock, so `crew reject` and the panel's Reject stop it;
+- a run the panel starts (`CREW_PANEL_RUN=1`) ends at done, and the panel's timer (`watchAutoMerges`, every 15 seconds) does the looks, so the wait never blocks a new job in the folder;
+- one waiter per job: each look moves the phase's `next` time, and nobody looks before it;
+- after a restart, the next person-only command looks once, after the command itself, never for `reject`, `delete` or a list cancel. `reject` and cancel close the phase.
 
 ## Options considered
 - Do nothing: a person approves every plan, push and merge.
-- Two lists (the #77 names and the list run table): each job type would stop on different files. Not chosen: one table.
-- Merge with every check green and no required checks: a repo with no branch protection has nothing that a person configured to say what must pass. Not chosen: no required checks, no merge.
+- A long stop list (lockfiles, manifests, CI, migrations, a size limit): many person calls for changes a repo's `risk-map.yml` can name itself. Not chosen, by the owner: Tier 2, deletions and secrets.
+- Merge only behind required checks: a repo with none would never auto merge. Not chosen: every check, or crew's own test round.
 - GitHub's auto-merge (`--auto`): GitHub would merge later on its own, after crew stopped looking. Not chosen.
-- A long-running watcher service: crew has none, and the panel may not run. Not chosen: the job's own process, then the next person-only command.
+- A long-running watcher service: crew has none. Not chosen: the job's own process, the panel's timer, then the next person-only command.
 - Revert by force-push or a direct push to the base: never. A revert PR is reviewed and merged by a person.
-- An exact stop list, skips on by default, opt-in merge behind required checks, a revert PR (chosen).
 
 ## Consequences
-- Most local jobs open their PR with no person. A person is called for the stop list, the cap, the gate, NEEDS HUMAN, and every failure. A wrong plan or change that the reviewer approves and that hits no row reaches a PR, and with `autoMerge` the base, with the person's login. The required checks and the revert net are the nets; the revert net only sees what CI checks.
-- `crew run` and a panel run of a job with `autoMerge` can run up to an hour after the push (30 minutes of checks, 30 of watching).
-- `gh pr checks --required` and the review thread query use GitHub's GraphQL API; a gh error there means no merge.
-- A merge commit whose checks still run after 30 minutes is not watched further.
-- This supersedes "Automatic merge now: rejected for this stage" in ADR 0006 and "It never merges" in ADR 0008, for local jobs with `autoMerge` on. ADR 0012's list runs keep their own merge.
+- Most local jobs open and merge their PR with no person. A person is called for the stop list, the cap, the gate, NEEDS HUMAN, a revert and every failure. A wrong change that the reviewer approves, that touches no Tier 2 path, deletion or secret, and that passes CI reaches the base with the person's login. The checks and the revert net are the nets; the revert net sees only what CI checks, and nothing with no CI.
+- A terminal `crew run` can run up to an hour after the push.
+- `gh pr checks --required`, `gh pr view` and the review thread query use GitHub's GraphQL API; a gh error means no merge at that look.
+- In a fork clone the revert needs the merge commit in origin; when it is not there, crew says so and the person reverts.
+- This supersedes "Automatic merge now: rejected for this stage" in ADR 0006 and "It never merges" in ADR 0008.
 - `src/auto-merge.ts`, `src/merge-gh.ts` and `src/revert-net.ts` join Tier 2.
+
+## Update (2026-11-08, review round 1)
+The owner's rulings and the review changed the first proposal: the stop list is Tier 2, deletions and secrets only (no size limit, `maxChangedLines` is gone, no lockfile, manifest, CI or migration rows); `autoMerge` is on by default; the skips and auto merge need proof of the gate; a PR with no required checks merges on all checks green, and one with no CI on crew's own test round; the PR is re-validated before every merge, with `crew:hold`; a reject, delete or cancel always wins (the catch-up runs after the command, the wait holds no lock while it sleeps); a merge gh reports as failed is read from GitHub; the panel waits for merges itself; a red check gets one re-run before a revert; the revert works on git 2.38.

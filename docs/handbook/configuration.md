@@ -27,10 +27,9 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `skipPlanApproval` | `true` with the gate | New local jobs pass the plan with no person, unless it is on [the stop list](#the-stop-list) (#188). `false`: a person reads every plan. With no permission gate it is off. See [Run without approval](#run-without-approval). |
-| `skipPushApproval` | `true` with the gate | New local jobs push and open a PR on an approving review with no person, unless the change is on [the stop list](#the-stop-list). `false`: a person approves every push. With no permission gate it is off. See [Run without approval](#run-without-approval). |
-| `maxChangedLines` | `2000` | The stop list's size limit: an unattended change with more lines added and removed together stops for a person (#188). A whole number from 1 to 100000. Global only. Set it by hand in the file: the panel cannot change it, because raising it lowers a guard. Never read from `.crew.json`. |
-| `autoMerge` | `false` | Crew merges a PR it opened with no person, behind the base's required checks, and opens a revert PR when its merge turns the base red (#116, #189, ADR 0024). See [Auto merge](#auto-merge). Never read from `.crew.json`. The panel can change it (**Merge my PRs**). |
+| `skipPlanApproval` | `true` with a proven gate | New local jobs pass the plan with no person, unless it is on [the stop list](#the-stop-list) (#188). On only when crew has proof of the gate for the run: not crew-plain, plain `pi`, and the northernaut-pi package in Pi's settings (`gateProven`); unknown is off. `false`: a person reads every plan. See [Run without approval](#run-without-approval). |
+| `skipPushApproval` | `true` with a proven gate | New local jobs push and open a PR on an approving review with no person, unless the change is on [the stop list](#the-stop-list). Same proof as above. `false`: a person approves every push. See [Run without approval](#run-without-approval). |
+| `autoMerge` | `true` | Crew merges a PR it opened with no person once its checks are green, and opens a revert PR when its merge turns the base red (#116, #189, ADR 0024). It needs the same proof of the gate. `false` turns it off. See [Auto merge](#auto-merge). Never read from `.crew.json`. The panel can change it (**Merge my PRs**). |
 | `repos.<folder>.autoMerge` | the global value | `autoMerge` for one folder. It beats the global value. The panel sets it when **Applies to** names the folder. |
 | `autoApprove` | none | Both skips at once. An old settings file has it (`false` turns both off). The panel replaces it with the two skips when you save. |
 | `fileIssues` | `true` | New local and board jobs file what their steps reported when they stop, once a worker step ran. Not when you reject the job; a board or fix job files only after its push. CI jobs ignore it: they need `--file-issues`. |
@@ -141,7 +140,7 @@ The panel's Settings tab has a fallback model and reasoning under each role. See
 
 ### Run without approval
 
-> **Warning.** Both skips are on by default for a local job with the permission gate (#188, ADR 0024). With the plan skip on, no person reads the plan. With the push skip on, no person reads the code before crew pushes and opens a PR, even if a person read the plan. With both on, nobody reads either. The checks are the reviewer's verdict, which is model text, the permission gate, [the stop list](#the-stop-list) and the stops in the table below. Check that the System tab shows the gate. Turn a skip off in Settings, or with `--no-skip-plan-approval` / `--no-skip-push-approval` for one job.
+> **Warning.** Both skips, and [Auto merge](#auto-merge), are on by default for a local job when crew has proof of the permission gate (#188, ADR 0024). With the plan skip on, no person reads the plan. With the push skip on, no person reads the code before crew pushes and opens a PR, even if a person read the plan. With both on, nobody reads either. The checks are the reviewer's verdict, which is model text, the permission gate, [the stop list](#the-stop-list) and the stops in the table below. Check that the System tab shows the gate. Turn a skip off in Settings, or with `--no-skip-plan-approval` / `--no-skip-push-approval` for one job.
 
 Each approval has its own switch. Crew asks for two approvals, and you can skip either one:
 
@@ -170,37 +169,34 @@ Crew never reads this setting from `.crew.json`, because a worker can write that
 
 ### The stop list
 
-One list decides whether an unattended change needs a person (`needsPerson`, `LIST_STOPS` in `src/list-stops.ts`, #188). Crew checks it on the paths a plan names when the job skips its plan, and on the real diff (`git diff --raw --numstat` from where the worker started) before every unattended push. A list run checks the same list, and before it merges on the PR's files too. Each row stops:
+A local job's unattended change needs a person only for what this list names (`needsPerson`, `localStops` in `src/list-stops.ts`, #188, the owner's ruling). Crew checks it on the paths a plan names when the job skips its plan, and on the real diff (from where the worker started) before every unattended push. A diff crew cannot read stops.
 
 | Row | Stops on |
 | --- | --- |
-| `env` | a `.env*` file changed or added, not `.env.example` |
-| `secrets` | a file that looks like a secret: `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.ppk`, `id_rsa` and its kin, `credentials*`, `secrets*`, `.netrc`, `.pgpass`, `.htpasswd`, `*.tfvars`, `*.tfstate`, a service account JSON |
-| `deleted` | a deleted file the plan does not name as `(deleted)` (one it names stops at the plan instead), a changed binary file, more than 300 lines removed |
-| `tier2` | a [Tier 2 path](#when-a-plan-touches-tier-2) of the job |
-| `ci-deps` | CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), any `package.json` and JS lockfile, and the manifests and lockfiles of Cargo, Go, pip (`requirements*.txt`, `pyproject.toml`, `setup.py`, Pipfile), Poetry, uv, Bundler, Composer, Maven, Gradle, Pub, Mix, Deno and NuGet (`packages.lock.json`) |
-| `rules` | `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, Claude Code's config (`.claude/`, `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md`), package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), `.gitmodules`, a git hook folder |
-| `git` | a nested git repository (a gitlink) or `.gitmodules` |
-| `migrations` | a file under a `migrations`, `migration` or `migrate` folder, or `alembic/versions` |
-| `size` | more than `maxChangedLines` (2000) lines added and removed together |
+| `tier2` | a [Tier 2 path](#when-a-plan-touches-tier-2) as the gate sees it: the repo's `risk-map.yml` list, or crew's built-in list (with `.env*`, `.github/**`, `package.json`, `.npmrc`, `migrations/**`, auth, payments and billing) with crew's always-Tier-2 entries, and your [paths in the settings](#tier-2-paths-in-the-settings) |
+| `deleted` | a tracked file deleted that the plan does not name as `(deleted)`. A deletion the plan names stops at the plan instead, so a person sees it there. |
+| `secrets` | a file that looks like a secret: `.env*` in any letter case (not `.env.example`), keys (`*.key`, `id_rsa` and its kin, `*.ppk`), certificates (`*.pem`, `*.crt`, `*.cer`, `*.der`), keystores (`*.p12`, `*.pfx`, `*.jks`, `*.keystore`), vault and credential files (`*.kdbx`, `*.gpg`, `*.pgp`, `*.asc`, `*.age`, `*.vault`, `credentials*`, `secrets*`, `.netrc`, `.pgpass`, `.htpasswd`, a service account JSON), Terraform state and variables, and any added file the main checkout's ignore rules ignore (a force-added local config) |
 
-Nothing on the list can be loosened from `.crew.json`. A list run's note starts `list run stop:`, another job's `stop list:`. CI jobs and fix jobs keep their own checks.
+Nothing else calls you: a lockfile, CI config, a migration, a big change or a binary file off the Tier 2 list goes through. Add a path to your repo's `risk-map.yml` (or **Files that need a person** in Settings) to make crew stop for it. Nothing on the list can be loosened from `.crew.json`. A list run keeps its own [stop table](board.md#list-runs) (`LIST_STOPS`, ADR 0012), whose note starts `list run stop:`; a local job's starts `stop list:`. CI jobs and fix jobs keep their own checks.
 
 ### Auto merge
 
-`autoMerge` (off by default; a folder's own value first). Read when the job's PR is pushed, never from `.crew.json`. See `docs/adr/0024-fewer-approvals-auto-merge-revert-net.md`.
+`autoMerge` (on by default; a folder's own value first; never `.crew.json`). See `docs/adr/0024-fewer-approvals-auto-merge-revert-net.md`.
 
 | When | What crew does |
 | --- | --- |
-| A local job pushed its PR with no person | Crew waits for the PR's checks: it looks after 15 seconds, then doubles the wait up to 5 minutes, for at most 30 minutes. Never for a CI job, a fix job, a list run's job (it merges its own), a board job, a job in which a person approved anything, or one with no gate: the job page says why. |
-| Every required check passed | Crew merges with `gh pr merge --squash --match-head-commit <the commit it pushed>` when also no other check failed or runs, no review asks for changes, no review thread is open, the PR still goes into its base, and GitHub can merge it (no conflict, not behind, not blocked). A draft is marked ready first. Never `--admin` or `--auto`. |
-| The base requires no checks | Crew does not merge, and the job page says so: set required checks (branch protection or a ruleset) on GitHub. |
-| A condition fails, or 30 minutes pass | The PR stays open for you, and the [summary](#settingsjson) says why. |
-| After crew's merge | Crew reads the merge commit and its parent, and the check runs that passed on the parent. It watches the merge commit's check runs for at most 30 minutes. |
-| A check that passed before fails on the merge commit | The revert net (#189): crew opens a revert PR from `crew/revert-<job>` that names the failing checks, marks the job reverted in `decisions.jsonl` (its precedents are not used again), and stops the job at `needs_human` at once. Approve is refused; reject it once you merged or closed the revert PR. Until then crew merges nothing else in that folder. Crew never merges a revert. |
+| A local job pushed its PR with no person | The PR opens ready for review, not as a draft. Crew waits for its checks: it looks after 15 seconds, then doubles the wait up to 5 minutes, for at most 30 minutes. Never for a CI job, a fix job, a list run's job (it merges its own), a board or issue job, a job in which a person approved anything, or one with no proof of the gate: the job page says why. |
+| What it waits for | The base's required checks (branch protection or a ruleset), all passed. With none required: every check on the PR's head, finished green. With no checks at all (none after 2 minutes): crew's own test round (`runTests`) passed on that commit; the job and the summary then say "no CI: the revert net cannot watch it". With no such round the PR stays open. |
+| Right before every merge | Crew reads the PR again on GitHub: open, not a draft, its head is the commit crew pushed, it goes into the branch crew opened it into, it can merge, no reviewer asks for changes, no review thread is open, and it has no `crew:hold` label. The job must still be done on disk, with no stop request, and `autoMerge` still on. |
+| To stop one merge | Add the label `crew:hold` to the PR on GitHub, or reject the job. |
+| All of it holds | `gh pr merge --squash --match-head-commit <the commit it pushed>`, never `--admin` or `--auto`. If gh fails but GitHub merged, it counts as merged. |
+| Someone closed or merged the PR, or added commits | The merge phase ends for good. |
+| Anything else does not hold | Crew records why on the job and looks again. Red or still running after 30 minutes: the PR stays open and the [summary](#settingsjson) says why; no stop for you. Past the 30 minutes crew never merges, also not on a later look. |
+| After crew's merge | Crew waits until the checks on the commit before the merge are done, keeps those that passed, and watches the merge commit's check runs for at most 30 minutes. |
+| A check that passed before fails on the merge commit | Crew asks for one re-run first. Red again (or red on a second look when GitHub refused the re-run): the revert net (#189). Crew opens a revert PR from `crew/revert-<job>` that names the failing checks, marks the job reverted in `decisions.jsonl` (its precedents are not used again), and stops the job at `needs_human` at once. Approve is refused; reject it once you merged or closed the revert PR. Until then crew merges nothing else in that folder. Crew never merges a revert. |
 | The check was red before, or someone else's later commit broke it | Nothing: crew looks only at its own merge commit. |
 
-Crew does this in its own process after the job's last step: the `crew run`, `crew resume` or panel run that pushed the PR waits, merges and watches (up to an hour). If that process ends, the next person-only crew command (`run`, `approve`, `reject`, `resume`, `board`, `panel` and the others a step cannot run) looks once at each job that still waits. A step can never start a merge or a revert.
+Only crew's own process does this, after the job's last step. A `crew run` or `crew resume` in a terminal waits itself (up to an hour), holding the job's lock only for each look, so `crew reject` and the panel's Reject stop it at any time. A run the panel starts ends when the job is done, and the panel's own timer does the looks (`CREW_PANEL_RUN`), so the wait never blocks a new job. After a restart, the next person-only crew command looks once, after the command itself, and never for `reject`, `delete` or a list cancel. A step can never start a merge or a revert.
 
 ## .crew.json
 

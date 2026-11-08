@@ -116,17 +116,18 @@ Anyone with the panel token can merge a PR that can merge, and a step can read t
 
 ## What crew merges and reverts on its own
 
-With `autoMerge` on (**Merge my PRs**, off by default), crew merges the PR of a local job that needed no person, behind the base's required checks, and opens a revert PR when its own merge turns a check red that passed before (#116, #189, ADR 0024). The panel token can turn it on, as it can turn on the push skip.
+With `autoMerge` on (**Merge my PRs**, on by default), crew merges the PR of a local job that needed no person once its checks are green, and opens a revert PR when its own merge turns a check red that passed before (#116, #189, ADR 0024). The panel token can turn it off or on, as it can the push skip.
 
 | Guard | What it does | Where |
 | --- | --- | --- |
-| Who | Only a local job's PR, with the gate on, that no person approved anything in and that crew pushed with no approval. Never a CI, fix, list run or board job. | `src/auto-merge.ts` `beginAutoMerge` |
-| Required checks | A base with none is never merged into. Every required check passed, no other check failed or runs. | `src/merge-gh.ts`, `src/auto-merge.ts` |
-| Reviews | No change request (GitHub's decision and each writer's latest review), no unresolved thread. | `src/list-pr.ts`, `src/merge-gh.ts` |
-| Exact head | `gh pr merge --squash --match-head-commit <pushed commit>`; a head someone pushed to is never merged. | `src/pr.ts` `mergePr` |
-| Time | Each phase (checks, then the base's checks on the merge) lasts at most 30 minutes. | `AUTO_MERGE_WAIT_MS` |
-| Revert | Only crew's own squash merge commit, on a new branch, as a PR a person merges. No force push, no push to the base. Made in a relay repo: no checkout, hook or repo config runs. | `src/revert-net.ts` |
+| Who | Only a local job's PR, with proof of the gate, that no person approved anything in and that crew pushed with no approval. Never a CI, fix, list run, board or issue job. | `src/auto-merge.ts` `beginAutoMerge`, `gateProven` |
+| Checks | The base's required checks; with none, every check on the head; with no checks, crew's own passing test round (then the revert net cannot watch). | `src/merge-gh.ts`, `src/auto-merge.ts` |
+| Before every merge | Read from GitHub again: open, not a draft, crew's head, same base, mergeable, no change request from any reviewer, no unresolved thread, no `crew:hold` label; the job still done on disk, no stop request, `autoMerge` still on. | `src/auto-merge.ts` `notYet` |
+| Exact head | `gh pr merge --squash --match-head-commit <pushed commit>`; added commits end the merge for good. | `src/pr.ts` `mergePr` |
+| Time | Each phase (checks, then the base's checks on the merge) lasts at most 30 minutes; past it nothing is merged. | `AUTO_MERGE_WAIT_MS` |
+| A person stops it | Reject, delete or cancel always wins: each look takes the job lock and reads the job from disk, the wait holds no lock while it sleeps, and the catch-up after a restart runs after the person's command, never for those. | `src/auto-merge.ts`, `src/cli.ts` |
+| Revert | Only crew's own squash merge commit, after one re-run of the red check, on a new branch, as a PR a person merges. No force push, no push to the base. Made in a relay repo: no checkout, hook or repo config runs. | `src/revert-net.ts` |
 | After a revert | The job is reverted in `decisions.jsonl` (its precedents are dropped) and at `needs_human`; crew merges nothing else in that folder until you reject it. | `src/decisions.ts`, `src/auto-merge.ts` |
-| Who runs it | Crew's own process after the last step, or the next person-only command. A step cannot: `CREW_ROLE` refuses those commands and the gate blocks them. | `src/cli.ts` |
+| Who runs it | Crew's own process after the last step, the panel's timer, or the next person-only command. A step cannot: `CREW_ROLE` refuses those commands and the gate blocks them. | `src/cli.ts`, `src/panel/server.ts` |
 
 Reading the Board runs nothing from the repo. Crew reads only its origin URL, and runs `gh` from another folder. The folder picker lists folder names inside your home, and never file names. It does not follow a link that leaves your home. Issue, PR and agent text is untrusted. The page shows it as Markdown with all of it escaped, gives it no ids, and uses only `https` links from it.
