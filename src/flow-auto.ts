@@ -134,11 +134,11 @@ export const denyId = (command: string): string => createHash("sha256").update(`
 const UNCHECKED = ["Unchecked command", "Unchecked command (Jev unavailable)"];
 
 /**
- * Deny and continue (#221, layer 2): a worker round parked only on commands the gate refused as unchecked (not Tier 2, outbound,
- * dangerous, crew state, an environment reader, a crew command for a person, nor a Jev rating: UNCHECKED), the worker does not say the task is
- * not done, the round has a commit (or the worker says done and the branch has the job's work), and the stop list needs no person on
- * the diff. Crew then denies those commands for this job, as a person's reject does (later steps are told not to run them; no precedent),
- * once per command, and the review is next. Only where the judge may run (ADR 0023's table). True: the job goes on.
+ * Deny and continue (#221, layer 2): a worker round parked only on commands the gate refused as unchecked (UNCHECKED: not Tier 2,
+ * outbound, dangerous, crew state or a Jev rating; nor an environment reader or a crew command for a person), the worker does not say
+ * the task is not done, the round has a commit (or the worker says done and the branch has the job's work), and the stop list needs no
+ * person on the diff. Crew then denies those commands for this job, as a person's reject does (later steps are told not to run them; no
+ * precedent), once per command, and the review is next. Only where the judge may run (ADR 0023's table). True: the job goes on.
  */
 export async function denyAndGo(actions: Actions, home: string, job: Job, step: Step, head: string, advanced: boolean, save: () => void): Promise<boolean> {
 	const pending = job.pendingCommands ?? [];
