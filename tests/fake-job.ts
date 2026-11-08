@@ -85,10 +85,10 @@ export function makeJob(o: { rounds: Round[]; replies?: Record<string, Reply[]>;
 
 /**
  * A northernaut-pi checkout for CREW_PI_REPO whose gate rules are tests/fixtures/gate-rules.ts (3edf66f): with no rules that load, the
- * judge and the precedents allow nothing (#217). `extraReader`: one more command the gate's `readsEnvironment` knows.
+ * judge and the precedents allow nothing (#217). `extraReader`: one more command the gate's `readsEnvironment` knows. `dir`: where
+ * (Pi's install folder of the package, for a fake Pi home).
  */
-export function fakePiRepo(extraReader?: string): string {
-	const dir = mkdtempSync(join(tmpdir(), "crew-pi-"));
+export function fakePiRepo(extraReader?: string, dir = mkdtempSync(join(tmpdir(), "crew-pi-"))): string {
 	mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
 	const fixture = JSON.stringify(resolve(import.meta.dirname, "fixtures", "gate-rules.ts"));
 	const extra = extraReader === undefined ? "" : `import { readsEnvironment as base } from ${fixture};\nexport function readsEnvironment(c: string): boolean { return c === ${JSON.stringify(extraReader)} || base(c); }\n`;

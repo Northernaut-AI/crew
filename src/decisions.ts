@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
-import { piRepoDir } from "./config.ts";
 import { grantableAsk, type JevRules, loadGateRules, readsEnvironFiles } from "./engines/durable-gate.ts";
+import { gateRulesRepo } from "./gate-proof.ts";
 import { readsEnv } from "./engines/env-readers.ts";
 import type { Job } from "./types.ts";
 
@@ -199,8 +199,8 @@ export function readsEnvAny(command: string, rules: JevRules | undefined, cwd: s
 	}
 }
 
-/** `readsEnvAny` with the gate rules of the northernaut-pi checkout the engines load (CREW_PI_REPO), in the job's folder `cwd`. */
-export async function envReaderFor(cwd: string, piRepo = piRepoDir()): Promise<EnvReader> {
+/** `readsEnvAny` with the gate rules Pi runs (`gateRulesRepo`: CREW_PI_REPO, else Pi's installed gate package), in the job's folder `cwd`. */
+export async function envReaderFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
 	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
 	return (command) => readsEnvAny(command, rules, cwd);
 }

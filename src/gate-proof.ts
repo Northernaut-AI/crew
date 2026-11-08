@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultPiCommand, defaultPiDir, extensionArgs } from "./engine.ts";
-import type { CrewConfig } from "./config.ts";
+import { type CrewConfig, piRepoDir } from "./config.ts";
 import type { Job } from "./types.ts";
 
 /** The gate's own extension files in the package. */
@@ -244,6 +244,25 @@ function topLevelKeeps(s: Settings | undefined, base: string, gates: Set<string>
 	}
 }
 
+/** The gate's own package entries in a settings list (`gitRepoOf`, `isGate`), with their repos. */
+const gateEntries = (list: (Entry & { source: string })[]) => list.flatMap((entry) => {
+	const r = gitRepoOf(entry.source);
+	return r && r !== "other" && isGate(r) ? [{ entry, repo: r }] : [];
+});
+
+/**
+ * The northernaut-pi checkout whose gate rules crew's layers read (#221 fix round 2), so they are the rules Pi runs: CREW_PI_REPO when
+ * set; else the gate package Pi installed from its settings (where `gateProven` looks), when it has `extensions/lib/gate-rules.ts`; else
+ * `~/dev/northernaut-pi`.
+ */
+export function gateRulesRepo(env: NodeJS.ProcessEnv = process.env): string {
+	if (env.CREW_PI_REPO) return piRepoDir();
+	const piDir = resolve(defaultPiDir(env));
+	const personal = read(join(piDir, "settings.json"));
+	const mine = personal && personal !== "broken" ? (packageEntries(personal) ?? []) : [];
+	return gateEntries(mine).map(({ repo }) => rootOf(piDir, repo)).find((root) => existsSync(join(root, "extensions", "lib", "gate-rules.ts"))) ?? piRepoDir();
+}
+
 /** The proof for a run whose steps run in `repo` (the job's tree), or for no repo at all (the panel's defaults). */
 export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string): boolean {
 	if (extensionArgs(env).length || !/^pi(\.cmd|\.exe)?$/i.test((env.CREW_PI ?? defaultPiCommand()).split(/[\\/]/).pop() ?? "")) return false;
@@ -254,18 +273,14 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string):
 	const mine = packageEntries(personal);
 	const theirs = packageEntries(project);
 	if (!mine || !theirs || [...mine, ...theirs].some((e) => gitRepoOf(e.source) === undefined && mentionsGate(e.source))) return false;
-	const realOf = (list: (Entry & { source: string })[]) => list.flatMap((entry) => {
-		const r = gitRepoOf(entry.source);
-		return r && r !== "other" && isGate(r) ? [{ entry, repo: r }] : [];
-	});
-	const gates = realOf(mine);
+	const gates = gateEntries(mine);
 	const roots = gates.map(({ repo: r }) => rootOf(piDir, r));
 	const files = roots.flatMap((root) => GATE_FILES.map((f) => join(root, f)));
 	// The gate's own entries in Pi's settings, with its files where Pi loads them (fix round 4), each keeping it: by its filter, or (autoload: false) by naming it on.
 	if (!gates.length || !files.every((f) => existsSync(f))) return false;
 	if (!gates.every(({ entry }, i) => (entry.autoload === false ? deltaState(entry.extensions, roots[i]) === true : filterKeepsGate(entry.extensions, roots[i])))) return false;
 	// The repo's: only an `autoload: false` change of a personal entry (the same name), and one that does not turn the gate off.
-	const changes = realOf(theirs).every(({ entry, repo: r }) => {
+	const changes = gateEntries(theirs).every(({ entry, repo: r }) => {
 		const base = gates.find((m) => m.repo.host === r.host && m.repo.path === r.path);
 		const state = base && entry.autoload === false ? deltaState(entry.extensions, rootOf(piDir, r)) : "unknown";
 		return state !== false && state !== "unknown";
