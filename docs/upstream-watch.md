@@ -22,6 +22,8 @@ weeks. `.github/workflows/upstream-watch.yml` checks every morning whether a new
    the faux provider, codemode, `beforeTool`, `Harness.open`, `getAuth`, ...; the word lists are in
    `scripts/upstream-watch.mjs`).
 6. **Open one issue.**
+   - The pin step or the northernaut-pi checkout failed (no token, no full-SHA pin in `ci.yml`): the issue stays open and
+     names that as the cause; crew's test result is not read, since its real-gate tests had no gate.
    - crew's install or tests fail: the issue stays open. Our pins stay; nothing breaks until we choose to move.
    - northernaut-pi's tests fail, or did not run (no token, a failed checkout): the issue stays open.
    - Both pass and entries touch our code: the issue stays open, listing them, so we decide what to adopt.

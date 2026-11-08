@@ -108,6 +108,19 @@ test("upstream watch: northernaut-pi's tests on the new versions are in the issu
 	assert.doesNotMatch(notRun.body, /not run here \(private repo/);
 });
 
+test("upstream watch: a failed pin or northernaut-pi checkout is the cause the issue names, not crew's tests (#174)", () => {
+	const u = [{ name: "@earendil-works/pi-coding-agent", ours: "1.4.0", latest: "1.6.0" }];
+	const r = report(u, "nogate", { "@earendil-works/pi-coding-agent": "## [1.6.0] - 2026-11-20\n### Fixed\n- Fixed a typo\n" }, undefined);
+	assert.equal(r.open, true);
+	assert.match(r.body, /^\*\*The pinned northernaut-pi could not be checked out\*\*/);
+	assert.doesNotMatch(r.body, /crew's install or tests fail/);
+	const yaml = read(".github/workflows/upstream-watch.yml");
+	assert.match(yaml, /^\s+id: gate\s*$/m, "the checkout step has an id");
+	assert.match(yaml, /PIN: \$\{\{ steps\.pin\.outcome \}\}/);
+	assert.match(yaml, /GATE: \$\{\{ steps\.gate\.outcome \}\}/);
+	assert.match(yaml, /if \[ "\$PIN" != success \] \|\| \[ "\$GATE" != success \]; then result=nogate; fi/);
+});
+
 test("upstream watch: testCounts reads node --test's summary, also with CRLF; none without one", () => {
 	const out = "TAP version 13\nok 1 - a\n# tests 3\n# suites 1\n# pass 2\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 12.5\n";
 	assert.deepEqual(testCounts(out), { tests: 3, pass: 2, fail: 1, cancelled: 0, skipped: 0, todo: 0 });

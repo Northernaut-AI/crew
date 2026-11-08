@@ -49,6 +49,7 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
       # Only at the pinned commit: with no ref, checkout would take northernaut-pi's default branch. Not checked out: the issue says the gate's tests did not run.
       - name: Check out the permission gate (northernaut-pi, private, read-only token)
+        id: gate
         if: steps.check.outputs.new == 'true' && steps.pin.outputs.ref != ''
         continue-on-error: true
         uses: actions/checkout@v7
@@ -83,6 +84,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ steps.tests.outcome }}
+          PIN: ${{ steps.pin.outcome }}
+          GATE: ${{ steps.gate.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           cl="$RUNNER_TEMP/changelogs"
@@ -92,6 +95,8 @@ jobs:
           done
           result=fail
           [ "$OUTCOME" = success ] && result=pass
+          # No gate to test with: say that, not that crew's tests fail on the new versions.
+          if [ "$PIN" != success ] || [ "$GATE" != success ]; then result=nogate; fi
           node scripts/upstream-watch.mjs report "$RUNNER_TEMP/check.json" "$result" "$cl" "$RUNNER_TEMP/npi-tests.txt" > "$RUNNER_TEMP/report.json"
           node -e '
             const r = require(process.argv[1]);

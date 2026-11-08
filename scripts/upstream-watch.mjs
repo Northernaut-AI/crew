@@ -2,7 +2,7 @@
 //   node scripts/upstream-watch.mjs check                 -> JSON: our pins, npm's latest, which are newer
 //   node scripts/upstream-watch.mjs title <check.json>     -> the issue title for those versions
 //   node scripts/upstream-watch.mjs pin                    -> the northernaut-pi commit CI checks out
-//   node scripts/upstream-watch.mjs report <check.json> <pass|fail> [<changelog dir>] [<northernaut-pi test output>]
+//   node scripts/upstream-watch.mjs report <check.json> <pass|fail|nogate> [<changelog dir>] [<northernaut-pi test output>]
 //                                                         -> JSON: issue title, body, and whether to leave it open
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -112,7 +112,11 @@ export function relevant(entries, watch) {
  */
 export const issueTitle = (updates) => `Upstream: ${updates.map((u) => `${u.name.replace("@earendil-works/", "")} ${u.latest}`).join(", ")}`;
 
-/** `gate`: the counts of northernaut-pi's own tests on the new versions (`testCounts`); undefined when they did not run. */
+/**
+ * `tests`: crew's tests on the new versions, or `nogate` when the pin step or the northernaut-pi checkout failed, so crew's real-gate tests
+ * had no gate and their result says nothing about the new versions. `gate`: the counts of northernaut-pi's own tests (`testCounts`);
+ * undefined when they did not run.
+ */
 export function report(updates, tests, changelogs, gate) {
 	const title = issueTitle(updates);
 	const lines = [];
@@ -133,7 +137,9 @@ export function report(updates, tests, changelogs, gate) {
 	}
 	const pass = tests === "pass";
 	const gateOk = gatePassed(gate);
-	const verdict = !pass
+	const verdict = tests === "nogate"
+		? "**The pinned northernaut-pi could not be checked out** (the pin step or the checkout failed: no `NORTHERNAUT_PI_TOKEN`, or no full-SHA pin in `.github/workflows/ci.yml`), so the real-gate tests could not run and crew's result says nothing about the new versions. Fix that and run the watch again."
+		: !pass
 		? "**crew's install or tests fail on the new versions.** Our pins stay where they are; nothing breaks until we choose to move. The failing tests are in the workflow run."
 		: found
 			? "**crew's tests pass on the new versions**, and the entries below touch our code. Decide which we want; adopting means bumping the pins in crew, northernaut-pi and fix-runner (list below), testing on the PC and pushing."
@@ -171,7 +177,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			console.log(gatePin(readFileSync(root(".github/workflows/ci.yml"), "utf8")));
 		} else if (cmd === "title" && a) {
 			console.log(issueTitle(JSON.parse(readFileSync(a, "utf8")).updates));
-		} else if (cmd === "report" && a && (b === "pass" || b === "fail")) {
+		} else if (cmd === "report" && a && (b === "pass" || b === "fail" || b === "nogate")) {
 			const { updates } = JSON.parse(readFileSync(a, "utf8"));
 			const gateOut = process.argv[6];
 			// No output file: the gate's tests did not run, and the report says so.
@@ -184,7 +190,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			}
 			console.log(JSON.stringify(report(updates, b, changelogs, gate)));
 		} else {
-			console.error("usage: node scripts/upstream-watch.mjs check | pin | title <check.json> | report <check.json> <pass|fail> [<changelog dir>] [<northernaut-pi test output>]");
+			console.error("usage: node scripts/upstream-watch.mjs check | pin | title <check.json> | report <check.json> <pass|fail|nogate> [<changelog dir>] [<northernaut-pi test output>]");
 			process.exit(2);
 		}
 	} catch (e) {
