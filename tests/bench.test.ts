@@ -59,7 +59,7 @@ class BenchEngine implements Engine {
 
 const SANDBOXED = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
 
-function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}, cfg: CrewConfig = DEFAULTS) {
+function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}, cfg: CrewConfig = DEFAULTS, engineFor?: (job: Job) => Promise<Engine>) {
 	const r = repo();
 	const home = tmp();
 	const store = new Store(home);
@@ -77,7 +77,7 @@ function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}
 	const commitAll = env.commitAll.bind(env);
 	env.commitAll = async (p: string, m: string) => (commits.push(m), commitAll(p, m));
 	const docker = new FakeDocker();
-	const bench = new Bench(store, engine, env, () => cfg, async (cwd) => (tests.push(cwd), { exitCode: 0 }), docker, "fake");
+	const bench = new Bench(store, engineFor ?? (async () => engine), env, () => cfg, async (cwd) => (tests.push(cwd), { exitCode: 0 }), docker, "fake");
 	const clean = () => {
 		assert.deepEqual(readdirSync(join(home, "trials")).filter((f) => !f.startsWith(".")), [], "no worktree left");
 		assert.equal(gitIn(r.dir, "branch", "--list", "bench/*"), "", "no branch left");
@@ -107,6 +107,34 @@ describe("crew bench (#178, ADR 0025)", () => {
 		assert.equal(saved.jobs.length, 1);
 		assert.equal(JSON.stringify(s.store.load(s.job.id)), JSON.stringify(s.job), "the job file is not touched");
 		assert.match(formatBench(run), /now:    APPROVE, tests passed, 1 round, touches 2, \$0\.60 \[plan 1, push 1\]\n    before: APPROVE, tests failed, 1 round, touches 1, \$1\.50/);
+	});
+
+	test("each job on the engine it saved (#195), today's for a job saved before #194", async () => {
+		const claude = new BenchEngine({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const seen: (string | undefined)[] = [];
+		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { engine: "claude" }, DEFAULTS, async (job) => (seen.push(job.engine), job.engine === "claude" ? claude : s.engine));
+		const run = await s.bench.run([s.store.load(s.job.id), { ...s.store.load(s.job.id), id: "j202611080000ab13", engine: undefined }], 5);
+		assert.equal(run.status, "done", run.note);
+		assert.deepEqual(seen, ["claude", undefined]);
+		assert.deepEqual([claude.calls.map((c) => c.role), s.engine.calls.map((c) => c.role)], [["planner", "worker", "reviewer"], ["planner", "worker", "reviewer"]]);
+		assert.deepEqual(run.jobs.map((j) => j.engine), ["claude", "fake"]);
+		assert.match(formatBench(run), /j202611080000ab12  claude  ok/);
+		s.clean();
+	});
+
+	test("a job that skipped its approvals counts a touch only where crew's stop list calls a person (#188); bench never pushes or merges", async () => {
+		const skips: Partial<Job> = { skipPlanApproval: true, skipPushApproval: true, events: [] };
+		const quiet = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, skips);
+		const calm = await quiet.bench.run([quiet.job], 5);
+		assert.deepEqual(calm.jobs[0].touches, {}, "a plain change: no person");
+		quiet.clean();
+		const secret = setUp({ planner: ["PLAN"], worker: [(req) => (writeFileSync(join(req.cwd, ".env"), "TOKEN=x"), { text: "did it", cost: 0.1 })], reviewer: ["Verdict: APPROVE"] }, skips);
+		const [refs, file] = [secret.refs(), JSON.stringify(secret.store.load(secret.job.id))];
+		const run = await secret.bench.run([secret.job], 5);
+		assert.equal(run.jobs[0].status, "ok", run.jobs[0].error);
+		assert.deepEqual(run.jobs[0].touches, { tier2: 1 }, "a .env file (Tier 2, and it looks like a secret) stops an unattended push, with the cause Crew.stop would record");
+		assert.deepEqual([secret.refs(), JSON.stringify(secret.store.load(secret.job.id))], [refs, file], "nothing pushed; no autoMerge on the job");
+		secret.clean();
 	});
 
 	test("a step that fails ends that job as an error and still removes its worktree and branch", async () => {

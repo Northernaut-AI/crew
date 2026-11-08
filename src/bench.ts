@@ -9,7 +9,8 @@ import { isFinished, RealRepoTouched } from "./improve/index.ts";
 import { BudgetExceeded, STEP_RESERVE_USD, TrialRunner, type TrialSpend } from "./improve/trial.ts";
 import type { TrialEnv } from "./improve/types.ts";
 import { withoutFindings } from "./issues.ts";
-import type { TouchCause } from "./job-events.ts";
+import { stopCause, type TouchCause } from "./job-events.ts";
+import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { jobMetrics } from "./metrics.ts";
 import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { assertDocker, assertSandboxEngine, nestedGitDirs, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
@@ -19,11 +20,12 @@ import { GitActions } from "./actions.ts";
 import type { Actions, Engine, Job, Role, StepResult, TestRunner } from "./types.ts";
 
 /**
- * `crew bench` (#178, ADR 0025): past finished jobs again, with today's skills, prompts, models and engine, to measure a change before it
+ * `crew bench` (#178, ADR 0025): past finished jobs again, with today's skills, prompts and models, each on the engine it saved (#195), to measure a change before it
  * ships. Each job runs in a scratch worktree at its start commit (crew improve's trial worktrees, in `<CREW_HOME>/trials`): planner,
  * worker, crew's commit, the job's tests when it ran them, reviewer, up to `maxReviewRounds`. Under crew improve's cap rules
  * (src/improve/trial.ts). It never pushes or opens a PR (it has no git or GitHub actions but the trial's), never writes a job file or
- * `decisions.jsonl`, stops when the person's checkout changed, and removes its worktrees and branches, also after a failure.
+ * `decisions.jsonl`, stops when the person's checkout changed, and removes its worktrees and branches, also after a failure. A job that
+ * skipped an approval counts a touch where crew's stop list (src/list-stops.ts, #188) would still call a person; it never auto merges.
  */
 
 export const BENCH_LAST = 5;
@@ -57,6 +59,8 @@ export interface BenchJob {
 	task: string;
 	base: string;
 	models: Partial<Record<Role, string>>;
+	/** The engine it ran on: the job's own (#195), else today's for a job saved before #194. */
+	engine: string;
 	/** `stopped`: the replay stopped where a job would wait for a person (`stop`); `error`: a step or git failed. */
 	status: "ok" | "stopped" | "error";
 	stop?: TouchCause;
@@ -158,23 +162,24 @@ export class Bench {
 	private readonly env: BenchEnv;
 	private readonly configFor: (repo: string, base?: string) => CrewConfig;
 	private readonly runTests: TestRunner;
-	private readonly trials: TrialRunner;
+	/** The current job's trial steps; a run's end removes what its last step left. */
+	private trials?: TrialRunner;
 	private readonly engineName: string;
 	private readonly dir: string;
 
 	private readonly docker: DockerCli;
-	private readonly engine: Engine;
-	private readonly tidy: Pick<Actions, "statusEntries" | "discardNew">;
+	private readonly engineFor: (job: Job) => Promise<Engine>;
+	private readonly tidy: Pick<Actions, "statusEntries" | "discardNew" | "diffChanges" | "ignoredPaths" | "hooksGlob">;
 
-	constructor(store: Store, engine: Engine, env: BenchEnv, configFor: (repo: string, base?: string) => CrewConfig, runTests: TestRunner, docker: DockerCli, engineName = "pi", tidy: Pick<Actions, "statusEntries" | "discardNew"> = new GitActions()) {
+	/** `engineFor`: each job's own engine (`jobEngine`); `engineName`: the engine of a job that saved none. */
+	constructor(store: Store, engineFor: (job: Job) => Promise<Engine>, env: BenchEnv, configFor: (repo: string, base?: string) => CrewConfig, runTests: TestRunner, docker: DockerCli, engineName = "pi", tidy: Pick<Actions, "statusEntries" | "discardNew" | "diffChanges" | "ignoredPaths" | "hooksGlob"> = new GitActions()) {
 		this.store = store;
 		this.docker = docker;
 		this.tidy = tidy;
 		this.env = env;
 		this.configFor = configFor;
 		this.runTests = runTests;
-		this.trials = new TrialRunner(engine, docker, () => spendingLeftUsd(store));
-		this.engine = engine;
+		this.engineFor = engineFor;
 		this.engineName = engineName;
 		this.dir = join(store.dir, "..", "bench");
 	}
@@ -185,10 +190,9 @@ export class Bench {
 		this.save(run);
 		await this.sweep(run);
 		try {
-			if (jobs.some((j) => this.configFor(jobRepo(j), jobRepo(j)).sandbox)) {
-				assertSandboxEngine(this.engine); // before any step, as improve: else each step fails and counts its estimate
-				await assertDocker(this.docker);
-			}
+			const boxed = jobs.filter((j) => this.configFor(jobRepo(j), jobRepo(j)).sandbox);
+			for (const j of boxed) assertSandboxEngine(await this.engineFor(j)); // before any step, as improve: else each step fails and counts its estimate
+			if (boxed.length) await assertDocker(this.docker);
 			for (const job of jobs) {
 				if (run.costTotal + STEP_RESERVE_USD > run.costCap) throw new BudgetExceeded(run);
 				await this.replay(run, job);
@@ -199,7 +203,7 @@ export class Bench {
 			run.status = e instanceof BudgetExceeded ? "over_budget" : "failed";
 			run.note = e instanceof Error ? e.message : String(e);
 		} finally {
-			await this.trials.removeContainers().catch((e) => (run.note = `${run.note ? `${run.note}; ` : ""}${e instanceof Error ? e.message : e}`));
+			await this.trials?.removeContainers().catch((e) => (run.note = `${run.note ? `${run.note}; ` : ""}${e instanceof Error ? e.message : e}`));
 			run.costTotal = spent(run);
 			const known = run.jobs.filter((j) => j.original.touches !== undefined);
 			run.totals = { bench: benchTotals(run.jobs.map((j) => j.bench), known.map((j) => j.bench)), original: benchTotals(run.jobs.map((j) => j.original), known.map((j) => j.original)) };
@@ -213,7 +217,7 @@ export class Bench {
 		const repo = jobRepo(job);
 		const base = startCommit(job)!;
 		const cfg = this.configFor(repo, repo);
-		const r: BenchJob = { jobId: job.id, task: job.task.split("\n")[0].slice(0, 120), base, models: { planner: cfg.models.planner, worker: cfg.models.worker, reviewer: cfg.models.reviewer }, status: "ok", touches: {}, bench: { rounds: 0, cost: 0 }, original: originalSide(job) };
+		const r: BenchJob = { jobId: job.id, task: job.task.split("\n")[0].slice(0, 120), base, models: { planner: cfg.models.planner, worker: cfg.models.worker, reviewer: cfg.models.reviewer }, engine: job.engine ?? this.engineName, status: "ok", touches: {}, bench: { rounds: 0, cost: 0 }, original: originalSide(job) };
 		run.jobs.push(r);
 		const name = `${run.id}-${job.id}`;
 		const branch = `bench/${name}`;
@@ -232,13 +236,14 @@ export class Bench {
 			if (where === "none") r.testsNote = "tests not run: no sandbox";
 			const tests = where === "host" || where === "sandbox";
 			const t = replayJob(job, cwd, branch, base, run.costCap, cfg, tests);
+			const trials = (this.trials = new TrialRunner(await this.engineFor(job), this.docker, () => spendingLeftUsd(this.store)));
 			const box: Job = { ...t, id: name }; // the tests' own container, `crew-<trial>`, removed after each run
 			const runner = testRunnerFor(box, this.runTests, this.docker);
 			const home = dirname(this.store.dir);
 			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job).granted]; // what a job of this repo gets today
 			const tier2 = settingsTier2Globs(repo, home);
 			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
-				const res = await this.trials.step(run, () => spent(run), {
+				const res = await trials.step(run, () => spent(run), {
 					role, sessionId: `${name}-${role}-r${t.round}`, model: cfg.models[role], tools: cfg.tools[role], prompt, cwd, resume: false,
 					...(job.allowedCommands ? { allowedCommands: job.allowedCommands } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}),
 				}, cfg.sandbox);
@@ -250,7 +255,8 @@ export class Bench {
 			};
 			const stop = (c: TouchCause) => ((r.status = "stopped"), (r.stop = c), touch(c));
 			const thePlan = (await step("planner", plannerPrompt(t))).text;
-			if (!skipsPlan(job)) touch("plan");
+			const planStop = skipsPlan(job) ? listPlanStop(t, thePlan, home, true) : undefined; // the stop list on a plan no person reads (#188)
+			if (!skipsPlan(job) || planStop) touch(planStop ? stopCause({ status: "awaiting_plan_approval", note: planStop }) : "plan");
 			let feedback: string | undefined;
 			let [fixes, reviews] = [0, 0];
 			while (true) {
@@ -282,7 +288,8 @@ export class Bench {
 				const verdict = reviewVerdict(report);
 				if (verdict) r.bench.verdict = verdict;
 				if (verdict === "APPROVE") {
-					if (!skipsPush(job)) touch("push");
+					const pushStop = skipsPush(job) ? await stopListPush(this.tidy, t, base, head, home, thePlan) : undefined; // its diff, as before an unattended push
+					if (!skipsPush(job) || pushStop) touch(pushStop ? stopCause({ status: "awaiting_push_approval", note: pushStop }) : "push");
 					return;
 				}
 				if (verdict === "NEEDS HUMAN") return void stop("tier2");
@@ -347,7 +354,7 @@ export function formatBench(run: BenchRun): string {
 	return [
 		`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}  engine ${run.engine}${run.note ? `  (${run.note})` : ""}`,
 		...run.jobs.flatMap((j) => [
-			`  ${j.jobId}  ${j.status}${j.stop ? ` (${j.stop})` : ""}${j.error ? `: ${j.error}` : ""}${j.testsNote ? `; ${j.testsNote}` : ""}  ${j.task}`,
+			`  ${j.jobId}  ${j.engine ?? run.engine}  ${j.status}${j.stop ? ` (${j.stop})` : ""}${j.error ? `: ${j.error}` : ""}${j.testsNote ? `; ${j.testsNote}` : ""}  ${j.task}`,
 			`    now:    ${side(j.bench)}${Object.keys(j.touches).length ? ` [${Object.entries(j.touches).map(([c, n]) => `${c} ${n}`).join(", ")}]` : ""}`,
 			`    before: ${side(j.original)}`,
 			...(j.cleanup ? [`    cleanup failed: ${j.cleanup}`] : []),

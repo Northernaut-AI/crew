@@ -162,7 +162,7 @@ export function planChanges(plan: string): FileChange[] {
 export const listPlanStop = (job: Job, plan: string, home: string, skipped = !!job.listRun): string | undefined => (skipped ? needsPerson(job, planChanges(plan), home) : undefined);
 
 /** The table on a job's diff before an unattended push, from where the worker started (`base`). A diff crew cannot read stops it. */
-export async function stopListPush(actions: Actions, job: Job, base: string | undefined, head: string, home: string, plan: string): Promise<string | undefined> {
+export async function stopListPush(actions: Pick<Actions, "diffChanges" | "ignoredPaths" | "hooksGlob">, job: Job, base: string | undefined, head: string, home: string, plan: string): Promise<string | undefined> {
 	let files: FileChange[];
 	let ignored: string[] = [];
 	let hooks: string[] = [];

@@ -4,7 +4,7 @@ import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
 import { jobRepo } from "./decisions.ts";
 import { refuseNewJob, reservedUsd, spendLine, spendReport } from "./budget.ts";
 import { optionValue, parseCostCap, shellTestRunner } from "./ci.ts";
-import { createEngine, engineKind } from "./engines/select.ts";
+import { engineKind, jobEngine } from "./engines/select.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD } from "./improve/trial.ts";
 import { formatMetrics, outcomeMetrics } from "./metrics.ts";
@@ -69,4 +69,4 @@ export async function benchMain(args: string[], store: Store, io: { out: (line: 
 }
 
 /** The bench `crew bench --yes` runs: CREW_ENGINE's engine, improve's trial worktrees, the settings' config, the host test runner, Docker. */
-export const realBench = async (store: Store, home: string): Promise<Bench> => new Bench(store, await createEngine({ ci: false }), new GitTrialEnv(), settingsConfigFor(home), shellTestRunner, dockerCli, engineKind());
+export const realBench = async (store: Store, home: string): Promise<Bench> => new Bench(store, jobEngine(home), new GitTrialEnv(), settingsConfigFor(home), shellTestRunner, dockerCli, engineKind());
