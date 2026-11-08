@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -147,7 +147,7 @@ describe("proof of the gate (#188 fix round 1)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/*.ts"] }]) }), true);
 		const top = installedPi({ packages: [npi] });
 		writeFileSync(join(top, "settings.json"), JSON.stringify({ packages: [npi], extensions: [`-${join(top, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts")}`] })); // the whole path, as Pi installs it
-		assert.equal(gateProven({ PI_CODING_AGENT_DIR: top }), false, "a top-level entry that takes the gate out");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: top }), true, "Pi never applies a top-level entry to a package's files (fix round 4)");
 		const gate = piHome([npi]);
 		const repo = (project: string | undefined) => {
 			const r = join(tmp, `prj${n++}`);
@@ -207,16 +207,31 @@ describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 		assert.equal(proven({ packages: ["git:github.com/evil/northernaut-pi", NPI, "npm:other"] }), true, "a decoy next to the real one changes nothing");
 	});
 
-	test("top-level extensions globs, in Pi's settings and the repo's, must keep the gate's files", () => {
-		assert.equal(proven({ packages: [NPI] }, { extensions: ["!**/permission-*"] }), false, "G2: from the repo");
-		assert.equal(proven({ packages: [NPI], extensions: ["!**/permission-*"] }), false);
-		assert.equal(proven({ packages: [NPI], extensions: ["!git/**"] }), false, "a path from Pi's folder");
-		assert.equal(proven({ packages: [NPI], extensions: ["-git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"] }), false);
-		assert.equal(proven({ packages: [NPI], extensions: ["~/mine/*.ts"] }), false, "a selection that leaves the gate out");
-		assert.equal(proven({ packages: [NPI], extensions: ["!{a,b}.ts"] }), false, "a glob crew cannot read");
-		assert.equal(proven({ packages: [NPI], extensions: ["./mine/tool.ts", "!**/old-*.ts", "-builtin:mcp"] }), true, "paths and globs that miss the gate");
+	// Each case below was checked against Pi 1.4.0's own resolver (DefaultPackageManager.resolve), fix round 4.
+	test("top-level extensions never filter a package's files, as in Pi: a person's own globs keep the proof", () => {
+		assert.equal(proven({ packages: [NPI] }, { extensions: ["!**/permission-*"] }), true, "G2: Pi still loads the package's gate");
+		assert.equal(proven({ packages: [NPI], extensions: ["!**"] }), true);
+		assert.equal(proven({ packages: [NPI], extensions: ["~/mine/*.ts"] }), true, "a selection of the person's own extensions");
+		assert.equal(proven({ packages: [NPI], extensions: ["-git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"] }), true, "the same path the package added first keeps its state");
 		assert.equal(proven({ packages: [NPI], extensions: "x" }), false, "a shape crew does not know");
 	});
+
+	test("another path to a gate file that top-level extensions or the auto folder load, and turn off, outranks the package: no proof", () => {
+		const pi = installedPi({ packages: [NPI] });
+		const gateFile = join(pi, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts");
+		symlinkSync(gateFile, join(pi, "g.ts"));
+		writeFileSync(join(pi, "settings.json"), JSON.stringify({ packages: [NPI], extensions: [join(pi, "g.ts"), "!g.ts"] }));
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree(undefined)), false, "a listed symlink, excluded");
+		writeFileSync(join(pi, "settings.json"), JSON.stringify({ packages: [NPI], extensions: [join(pi, "g.ts")] }));
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree(undefined)), true, "listed and on");
+		const repo = tree({ extensions: ["!extensions/y.ts"] });
+		mkdirSync(join(repo, ".pi", "extensions"));
+		symlinkSync(gateFile, join(repo, ".pi", "extensions", "y.ts"));
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: installedPi({ packages: [NPI] }) }, repo), true, "another Pi folder's gate is not this file");
+		writeFileSync(join(pi, "settings.json"), JSON.stringify({ packages: [NPI] }));
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, repo), false, "the repo's auto folder, a symlink to the gate, excluded");
+	});
+
 
 	test("the gate's files must exist where Pi loads them (fix round 4, review F4 m6)", () => {
 		const pi = installedPi({ packages: [NPI] });

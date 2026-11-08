@@ -6,14 +6,16 @@
  * Not crew-plain; plain `pi` (a command of your own in CREW_PI is one crew cannot look into); the gate's own package source in Pi's
  * settings (`gitRepoOf`: Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes; a decoy that only ends in northernaut-pi is
  * another package); and every filter that applies keeps the gate's extension files (fix round 3): each entry of the real source, its
- * `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), the top-level `extensions` globs of Pi's settings and
- * of the repo's `.pi/settings.json` (in the folder where the steps run). The gate's files must exist where Pi loads them. A real entry in the repo's settings that is not an
+ * `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), and the top-level `extensions` of Pi's settings and of
+ * the `.pi/settings.json` where the steps run, for the files they load (fix round 4: as in Pi, never a package's). The gate's files must
+ * exist where Pi loads them. A real entry in the repo's settings that is not an
  * `autoload: false` change of a personal one loads the gate from inside the job's tree, which the repo controls: no proof. A glob past
  * what crew can read (`piGlob`) is no proof either.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defaultPiCommand, defaultPiDir, extensionArgs } from "./engine.ts";
 
 /** The gate's own extension files in the package. */
@@ -175,12 +177,69 @@ function gateEntries(s: Settings): { entry: Entry; repo: GitRepo }[] | undefined
 	return found;
 }
 
-/** Whether top-level `extensions` (Pi's settings or the repo's) keep every gate file: no shape crew does not know, and every glob keeps it. */
-function topLevelKeeps(s: Settings | undefined, base: string, files: string[]): boolean {
-	if (s?.extensions === undefined) return true;
-	if (!strings(s.extensions)) return false;
-	const globs = s.extensions.filter((p) => /^[!+-]/.test(p) || /[*?]/.test(p)); // Pi's `isPattern`: the rest are paths it loads
-	return files.every((f) => survives(f, globs, base) === true);
+const canon = (path: string) => {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+};
+/** Pi's `resolvePath`: trimmed, `~` and `file://` read, then from `base`. */
+const piPath = (input: string, base: string) => {
+	const t = input.trim();
+	return resolve(base, /^file:\/\//.test(t) ? fileURLToPath(t) : t === "~" ? homedir() : t.startsWith("~/") ? join(homedir(), t.slice(2)) : t);
+};
+/** Pi's `isPattern` for top-level entries: the rest are paths it loads. */
+const isPattern = (p: string) => /^[!+-]/.test(p) || /[*?]/.test(p);
+
+/** Pi's `resolveExtensionEntries`: a folder's manifest entries that exist, else its index.ts or index.js. */
+function extensionEntries(dir: string): string[] | undefined {
+	const listed = readPiManifestExtensions(join(dir, "package.json")).map((e) => resolve(dir, e)).filter((e) => existsSync(e));
+	if (listed.length) return listed;
+	const index = ["index.ts", "index.js"].map((f) => join(dir, f)).find((f) => existsSync(f));
+	return index ? [index] : undefined;
+}
+function readPiManifestExtensions(file: string): string[] {
+	try {
+		const ext = (JSON.parse(readFileSync(file, "utf8")) as { pi?: { extensions?: unknown } }).pi?.extensions;
+		return strings(ext) ? ext : [];
+	} catch {
+		return [];
+	}
+}
+
+/** The extension files Pi takes from a top-level path (Pi's `collectFilesFromPaths` with `collectAutoExtensionEntries`). Throws when it cannot read a folder. */
+function filesAt(path: string): string[] {
+	if (!existsSync(path)) return [];
+	if (statSync(path).isFile()) return [path];
+	const own = extensionEntries(path);
+	if (own) return own;
+	return readdirSync(path).flatMap((name) => {
+		if (name.startsWith(".") || name === "node_modules") return [];
+		const full = join(path, name);
+		const st = statSync(full, { throwIfNoEntry: false });
+		if (st?.isFile()) return /\.(ts|js)$/.test(name) ? [full] : [];
+		return st?.isDirectory() ? (extensionEntries(full) ?? []) : [];
+	}); // shortcut: Pi also skips what a .gitignore there names; crew checks those files too, which can only refuse a proof
+}
+
+/**
+ * Whether top-level `extensions` keep every file Pi would load from them that is a gate file (`gates`: real paths). Pi applies the globs
+ * only to the paths listed there and, `!`, `+` and `-` only, to the auto-discovered `extensions` folder, never to a package's files
+ * (fix round 4). Such a file outranks the package's copy, so it must stay on.
+ */
+function topLevelKeeps(s: Settings | undefined, base: string, gates: Set<string>, packageFiles: string[]): boolean {
+	const list = s?.extensions ?? [];
+	if (!strings(list)) return false;
+	try {
+		// The package's own path was added first and keeps its state (Pi's `addResource`); another path to the same file outranks it.
+		const isGateFile = (f: string) => gates.has(canon(f)) && !packageFiles.includes(f);
+		const listed = list.filter((p) => !isPattern(p)).flatMap((p) => filesAt(piPath(p, base))).filter(isGateFile);
+		const found = filesAt(join(base, "extensions")).filter(isGateFile);
+		return listed.every((f) => survives(f, list.filter(isPattern), base) === true) && found.every((f) => survives(f, list.filter((p) => /^[!+-]/.test(p)), base) === true);
+	} catch {
+		return false; // a folder crew cannot read
+	}
 }
 
 /** The proof for a run whose steps run in `repo` (the job's tree), or for no repo at all (the panel's defaults). */
@@ -203,5 +262,6 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string):
 	});
 	const files = mine.flatMap(({ repo: r }) => GATE_FILES.map((f) => join(rootOf(piDir, r), f)));
 	if (!files.every((f) => existsSync(f))) return false; // configured but not installed (offline, a failed clone): Pi loads nothing (fix round 4)
-	return changes && topLevelKeeps(personal, piDir, files) && topLevelKeeps(project, join(repo ?? "", ".pi"), files);
+	const gateFiles = new Set(files.map(canon));
+	return changes && topLevelKeeps(personal, piDir, gateFiles, files) && (repo === undefined || topLevelKeeps(project, join(repo, ".pi"), gateFiles, files));
 }
