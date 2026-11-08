@@ -198,16 +198,61 @@ const SYNTAX = /['"\\$`(){}<>*?[!#~]/;
 const partsOf = (command: string): string[][] => command.split(/&&|\|\||;|\||&/).map((p) => p.trim().split(/\s+/).filter(Boolean));
 
 /**
- * Why a command is not of a plain shape, or undefined: printable ASCII only; no quote, backslash, `$`, backtick, bracket, brace, redirect,
- * glob, `!`, `#` or `~`; no shell, `eval`, `exec`, `xargs`, `env`, `sudo`, `nohup`, `time`, `timeout` or `nice` as any word; and the command
- * word of each part names no path. Anything else parks.
+ * A command as the shell reads it (#221): its parts, each as its words with the double quotes taken off, or why crew cannot read it.
+ * Outside quotes no SYNTAX character but `"`; inside, literal text only: no `$`, no backtick, and no backslash but `\"` and `\\`.
+ */
+function shellParts(command: string): string[][] | string {
+	const parts: string[][] = [[]];
+	let word: string | undefined;
+	let quoted = false;
+	const end = () => {
+		if (word !== undefined) parts.at(-1)!.push(word);
+		word = undefined;
+	};
+	for (let i = 0; i < command.length; i++) {
+		const c = command[i];
+		if (quoted) {
+			if (c === '"') quoted = false;
+			else if (c === "\\" && (command[i + 1] === '"' || command[i + 1] === "\\")) word += command[++i];
+			else if (c === "$" || c === "`" || c === "\\") return `it has shell syntax crew does not read (${c} in quotes)`;
+			else word += c;
+		} else if (c === '"') [quoted, word] = [true, word ?? ""];
+		else if (c === " ") end();
+		else if ("&|;".includes(c)) {
+			end();
+			if (command[i + 1] === c && c !== ";") i++; // `&&`, `||`
+			parts.push([]);
+		} else if (SYNTAX.test(c)) return `it has shell syntax crew does not read (${c})`;
+		else word = (word ?? "") + c;
+	}
+	if (quoted) return "it has a quote that is not closed";
+	end();
+	return parts;
+}
+
+/**
+ * The parts of a command in both readings: the shell's (`shellParts`), and the words with every quote and backslash taken out, split on
+ * the separators anywhere. A word must pass in both, so a quote that another shell reads otherwise (PowerShell keeps `\` literal) hides
+ * no word. Or why the command is not of a plain shape.
+ */
+function readings(command: string): string[][] | string {
+	if (/[^\x20-\x7e]/.test(command)) return "it has a character outside printable ASCII (a newline, a tab, another script)";
+	const shell = shellParts(command);
+	if (typeof shell === "string") return shell;
+	if (shell.some((p) => !p.length)) return "it has an empty part";
+	return [...shell, ...partsOf(bare(command)).filter((p) => p.length)];
+}
+const bare = (command: string) => command.replace(/["\\]/g, "");
+
+/**
+ * Why a command is not of a plain shape, or undefined: printable ASCII only; no single quote, backslash, `$`, backtick, bracket, brace,
+ * redirect, glob, `!`, `#` or `~` outside double quotes, and a double-quoted argument of literal text only (`shellParts`, #221); no shell,
+ * `eval`, `exec`, `xargs`, `env`, `sudo`, `nohup`, `time`, `timeout` or `nice` as any word; and the command word of each part names no path.
+ * Anything else parks.
  */
 export function notPlain(command: string): string | undefined {
-	if (/[^\x20-\x7e]/.test(command)) return "it has a character outside printable ASCII (a newline, a tab, another script)";
-	const syntax = SYNTAX.exec(command)?.[0];
-	if (syntax) return `it has shell syntax crew does not read (${syntax})`;
-	const parts = partsOf(command);
-	if (parts.some((p) => !p.length)) return "it has an empty part";
+	const parts = readings(command);
+	if (typeof parts === "string") return parts;
 	const wrapper = parts.flat().find((w) => SHELL_WORDS.has(w));
 	if (wrapper) return `it runs another shell or a wrapper (${wrapper})`;
 	if (parts.some((p) => p[0].includes("/"))) return "its command word is a path";
@@ -260,12 +305,12 @@ function partStop(words: string[]): string | undefined {
 export function commandStop(command: string, tier2: Tier2Glob[]): string | undefined {
 	const shape = notPlain(command);
 	if (shape) return shape;
-	for (const words of partsOf(command)) {
+	for (const words of readings(command) as string[][]) {
 		const stop = partStop(words);
 		if (stop) return stop;
 	}
-	if (MIGRATES.test(command)) return "it can run a migration";
-	const words = command.split(/[\s;&|=,]+/).filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
+	if (MIGRATES.test(bare(command))) return "it can run a migration";
+	const words = bare(command).split(/[\s;&|=,]+/).filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
 	const note = listStopNote(words.map((path) => ({ path, status: "modified" as const, removed: 0 })), tier2);
 	return note ? `it names a file on the stop list (${note.replace(/^list run stop: /, "").replace(/: a person decides$/, "")})` : undefined;
 }

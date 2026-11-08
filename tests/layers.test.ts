@@ -325,6 +325,19 @@ describe("layer 2: the judge (#208)", () => {
 		assert.equal(notPlain("npm run build"), undefined);
 		assert.match(notPlain("npm\u00e9") ?? "", /printable ASCII/);
 	});
+
+	test("#221: a double-quoted argument of literal text is plain; `$`, a backtick or another escape in it parks", () => {
+		for (const c of ['cd "/c/Users/F K/crew-smoke" && git status --short && tail -c 20 README.md | od -c | tail -3', 'echo "--- diff:" && git diff', 'git commit -m "add a line; done"', 'echo "a \\"b\\" c\\\\d"', 'echo "a" "b"', 'echo ""'])
+			assert.equal(commandStop(c, []), undefined, c);
+		for (const [c, why] of [['echo "$HOME"', /\$ in quotes/], ['echo "`id`"', /` in quotes/], ['echo "a\\nb"', /\\ in quotes/], ['echo "a', /not closed/], ["echo 'a'", /shell syntax/], ['echo "a" > b', /read \(>\)/]] as const)
+			assert.match(commandStop(c, []) ?? "", why, c);
+		// The words inside quotes are still read: a quoted stop word, path or wrapper parks as an unquoted one does.
+		for (const [c, why] of [['"rm" x', /delete/], ['r"m" x', /delete/], ['cat ".env"', /stop list/], ['"/bin/ls"', /path/], ['"bash" x', /wrapper/], ['"prisma" migrate dev', /migration/], ['git "push"', /git state/]] as const)
+			assert.match(commandStop(c, []) ?? "", why, c);
+		// A shell that keeps `\` literal (PowerShell) would end the quote at `\"`: the words of that reading must pass too.
+		assert.match(commandStop('echo "a\\" ; bash x ; \\""', []) ?? "", /wrapper \(bash\)/);
+		assert.match(commandStop('echo "a; ./x.sh"', []) ?? "", /command word is a path/);
+	});
 });
 
 describe("automatic first answers before a person (#179)", () => {
