@@ -243,7 +243,8 @@ p.warn { color: var(--attn); }
 .toast .btn { flex: none; color: var(--text); }
 
 .theme-seg { flex: none; }
-.theme-seg .seg-btn { display: inline-flex; align-items: center; padding: 0 0.5rem; color: var(--muted); }
+/* 44 px on every pointer: a mouse user misses a small target too. */
+.theme-seg .seg-btn { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); padding: 0 0.5rem; color: var(--muted); }
 .theme-seg .seg-btn:focus-visible { outline-offset: -3px; }
 .theme-seg .seg-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); }
 .theme-seg svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }

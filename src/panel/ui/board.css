@@ -87,7 +87,7 @@ button.bcard-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-or
 }
 @media (hover: hover) {
 	.fold-main:hover, .fold-open:hover, .crumb:hover { background: var(--surface-2); }
-	.repo-switch, .theme-seg .seg-btn { min-height: 2.25rem; }
+	.repo-switch { min-height: 2.25rem; }
 	.theme-seg .seg-btn:hover { color: var(--text); }
 	.repo-switch:hover { border-color: var(--muted); }
 	.btn.small.icon { min-width: 2.25rem; }

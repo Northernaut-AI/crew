@@ -302,6 +302,8 @@ describe("panel UI files", () => {
 		const fixed = [...css.matchAll(/(?<=[\s;{])(?:min-)?width:\s*(\d+)px/g)].map((m) => Number(m[1]));
 		assert.ok(fixed.every((w) => w <= 320), `fixed widths: ${fixed}`);
 		assert.doesNotMatch(css, /width:\s*\d+vw/);
+		assert.match(css, /\n\.theme-seg \.seg-btn \{[^}]*min-width: var\(--tap\)/, "the theme buttons are 44 px wide");
+		assert.doesNotMatch(css, /theme-seg \.seg-btn[^{]*\{[^}]*min-height: 2\.25rem/, "and 44 px high, also with a mouse");
 	});
 
 	test("app.js: branch picker has a label, the chosen branch is sent, run output goes through linkify", () => {
