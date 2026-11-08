@@ -124,6 +124,8 @@ test("upstream watch: gatePin is the northernaut-pi commit CI checks out (#173, 
 	assert.equal(gatePin(step("a909fbb0f24df6e4ee9c997abce4e40892c20e49").replaceAll("\n", "\r\n")), "a909fbb0f24df6e4ee9c997abce4e40892c20e49", "CRLF, a line between");
 	assert.throws(() => gatePin(step("a909fbb")), /full-SHA ref/, "a short SHA is not a pin");
 	assert.throws(() => gatePin(step("main")), /full-SHA ref/);
+	const noRef = "      - uses: actions/checkout@v7\n        with:\n          repository: Northernaut-AI/northernaut-pi\n          path: northernaut-pi\n      - uses: actions/checkout@v7\n        with:\n          repository: Northernaut-AI/other\n          ref: a909fbb0f24df6e4ee9c997abce4e40892c20e49\n";
+	assert.throws(() => gatePin(noRef), /no northernaut-pi checkout/, "the next step's ref is not the gate's");
 	assert.throws(() => gatePin("      - uses: actions/checkout@v7\n        with:\n          repository: Northernaut-AI/other\n          ref: a909fbb0f24df6e4ee9c997abce4e40892c20e49\n"), /no northernaut-pi checkout/);
 });
 

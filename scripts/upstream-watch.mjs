@@ -43,9 +43,12 @@ export function ourPins(ciYaml, packageJson) {
 	return pins;
 }
 
-/** The northernaut-pi commit CI checks out for the real-gate test (#173); the watch runs that gate's own tests at it (#174). */
+/**
+ * The northernaut-pi commit CI checks out for the real-gate test (#173); the watch and the release check out the same one (#174). Only a
+ * `ref:` of that same step counts: the search stops at the next `- ` step line, so a step with no ref fails instead of taking another's.
+ */
 export function gatePin(ciYaml) {
-	const ref = ciYaml.match(/repository:\s*Northernaut-AI\/northernaut-pi\s*\r?\n(?:[ \t]+\S.*\r?\n)*?[ \t]+ref:\s*([0-9a-f]{40})\s*$/m)?.[1];
+	const ref = ciYaml.match(/repository:\s*Northernaut-AI\/northernaut-pi\s*\r?\n(?:[ \t]+(?!-\s)\S.*\r?\n)*?[ \t]+ref:\s*([0-9a-f]{40})\s*$/m)?.[1];
 	if (!ref) throw new Error("no northernaut-pi checkout with a full-SHA ref in .github/workflows/ci.yml");
 	return ref;
 }
