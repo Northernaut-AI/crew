@@ -24,7 +24,7 @@ after(() => rmSync(s.dir, { recursive: true, force: true }));
 /** Crew's environment for the tests: none of this machine's Claude Code or Anthropic settings. */
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|CREW_)/.test(k)));
 /** The ssh agent, askpass and credential helpers a step never gets (#209). */
-const LOGIN_ACCESS = { SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/a", GIT_ASKPASS: "/b", GIT_SSH_COMMAND: "ssh -i k", GCM_CREDENTIAL_STORE: "cache", VSCODE_GIT_ASKPASS_MAIN: "/c", VSCODE_GIT_IPC_HANDLE: "/d" };
+const LOGIN_ACCESS = { SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/a", GIT_ASKPASS: "/b", GIT_SSH_COMMAND: "ssh -i k", GCM_CREDENTIAL_STORE: "cache", VSCODE_GIT_ASKPASS_MAIN: "/c", VSCODE_GIT_IPC_HANDLE: "/d", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: "Authorization: F-1", GIT_CONFIG_PARAMETERS: "'credential.helper=!x'", VSCODE_IPC_HOOK_CLI: "/run/vscode-ipc.sock" };
 const fakeEnv = (over: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ ...cleanEnv, FAKE_CLAUDE_OUT: s.out, FAKE_CLAUDE_STREAM: STEP_STREAM, ...over });
 /** No Jev unless a test gives one (#205): no test runs this machine's Pi for a key. */
 const NO_JEV = "none in this test";

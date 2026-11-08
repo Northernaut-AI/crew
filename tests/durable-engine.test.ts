@@ -169,8 +169,8 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 	});
 
 	test("#209: a step's commands get no ssh agent, askpass or credential helper, and local git (status, diff, log) still works", async (t) => {
-		// GIT_CONFIG_COUNT and its pairs too: a step that kept the count but lost GIT_CONFIG_KEY_0 (KEY: a secret's name) had no working git.
-		const access = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: "Authorization: F-header-1", SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/a", GIT_ASKPASS: "/b", GIT_SSH_COMMAND: "ssh -i k", GCM_CREDENTIAL_STORE: "cache", VSCODE_GIT_ASKPASS_MAIN: "/c", VSCODE_GIT_IPC_HANDLE: "/d" };
+		// git's config from the environment too (it can carry an http.extraheader credential), as a whole: a count with no key breaks every git call.
+		const access = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: "Authorization: F-header-1", GIT_CONFIG_PARAMETERS: "'core.pager=evil'", VSCODE_IPC_HOOK_CLI: "/run/vscode-ipc.sock", SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/a", GIT_ASKPASS: "/b", GIT_SSH_COMMAND: "ssh -i k", GCM_CREDENTIAL_STORE: "cache", VSCODE_GIT_ASKPASS_MAIN: "/c", VSCODE_GIT_IPC_HANDLE: "/d" };
 		for (const [k, v] of Object.entries(access)) {
 			const was = process.env[k];
 			process.env[k] = v;

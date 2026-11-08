@@ -183,7 +183,7 @@ test("PiJsonCollector names the Tier 2 paths the gate refused, for a file change
 });
 
 /** The ssh agent, askpass and credential helpers of #209, as a shell, VS Code and Git Credential Manager set them. */
-const LOGIN_ACCESS_ENV = { SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/usr/bin/ssh-askpass", SSH_ASKPASS_REQUIRE: "force", GIT_ASKPASS: "/x/askpass.sh", GIT_SSH_COMMAND: "ssh -i ~/.ssh/id_work", GCM_CREDENTIAL_STORE: "secretservice", GCM_INTERACTIVE: "auto", VSCODE_GIT_ASKPASS_NODE: "/code/node", VSCODE_GIT_ASKPASS_MAIN: "/code/askpass-main.js", VSCODE_GIT_ASKPASS_EXTRA_ARGS: "", VSCODE_GIT_IPC_HANDLE: "/run/vscode-git.sock" };
+const LOGIN_ACCESS_ENV = { SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/usr/bin/ssh-askpass", SSH_ASKPASS_REQUIRE: "force", GIT_ASKPASS: "/x/askpass.sh", GIT_SSH_COMMAND: "ssh -i ~/.ssh/id_work", GCM_CREDENTIAL_STORE: "secretservice", GCM_INTERACTIVE: "auto", VSCODE_GIT_ASKPASS_NODE: "/code/node", VSCODE_GIT_ASKPASS_MAIN: "/code/askpass-main.js", VSCODE_GIT_ASKPASS_EXTRA_ARGS: "", VSCODE_GIT_IPC_HANDLE: "/run/vscode-git.sock", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: "Authorization: F-1", GIT_CONFIG_PARAMETERS: "'credential.helper=!x'", VSCODE_IPC_HOOK_CLI: "/run/vscode-ipc.sock" };
 
 test("#209: a Pi step gets no ssh agent, askpass or credential helper, in any letter case on Windows; the rest stays", { skip: process.platform === "win32" ? "the fake Pi is a shell script" : false }, async () => {
 	const dir = mkdtempSync(join(tmpdir(), "crew-access-"));

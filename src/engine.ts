@@ -197,8 +197,8 @@ function noGitHubLogin(rest: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	return {
 		...rest,
 		GH_CONFIG_DIR: (emptyGhConfig ??= emptyDir()),
-		// One variable with a non-empty value: Windows and some shells drop an empty one, and GIT_CONFIG_COUNT with a missing value breaks every git call.
-		GIT_CONFIG_PARAMETERS: [rest.GIT_CONFIG_PARAMETERS, "'credential.helper='"].filter(Boolean).join(" "),
+		// One variable with a non-empty value: Windows and some shells drop an empty one. Crew's own: the step's own GIT_CONFIG_* are gone (#209).
+		GIT_CONFIG_PARAMETERS: "'credential.helper='",
 		GIT_TERMINAL_PROMPT: "0",
 		GCM_INTERACTIVE: "never",
 		GIT_SSH_COMMAND: "ssh -F none -o IdentitiesOnly=yes -o IdentityFile=none -o IdentityAgent=none -o BatchMode=yes",
