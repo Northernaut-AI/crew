@@ -30,6 +30,8 @@ tier2:
   - "src/list-stops.ts"
   - "src/ci-checks.ts"
   - "src/run-options.ts"
+  - "src/bench.ts"
+  - "src/improve/trial.ts"
   - "src/decisions.ts"
   - "src/flow-auto.ts"
   - "src/flow-judge.ts"
