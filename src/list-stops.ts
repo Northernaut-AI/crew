@@ -315,12 +315,14 @@ function partStop(words: string[]): string | undefined {
 export function commandStop(command: string, tier2: Tier2Glob[]): string | undefined {
 	const shape = notPlain(command);
 	if (shape) return shape;
-	for (const words of readings(command) as string[][]) {
+	const parts = readings(command) as string[][];
+	for (const words of parts) {
 		const stop = partStop(words);
 		if (stop) return stop;
 	}
 	if (MIGRATES.test(bare(command))) return "it can run a migration";
-	const words = bare(command).split(/[\s;&|=,]+/).filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
+	// The words split further, and also whole as the shell reads them: a quoted path with a space is one path.
+	const words = [...bare(command).split(/[\s;&|=,]+/), ...parts.flat()].filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
 	const note = listStopNote(words.map((path) => ({ path, status: "modified" as const, removed: 0 })), tier2);
 	return note ? `it names a file on the stop list (${note.replace(/^list run stop: /, "").replace(/: a person decides$/, "")})` : undefined;
 }

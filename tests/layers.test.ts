@@ -339,6 +339,7 @@ describe("layer 2: the judge (#208)", () => {
 		// A shell that keeps `\` literal (PowerShell) would end the quote at `\"`: the words of that reading must pass too.
 		assert.match(commandStop('echo "a\\" ; bash x ; \\""', []) ?? "", /wrapper \(bash\)/);
 		assert.match(commandStop('echo "a; ./x.sh"', []) ?? "", /command word is a path/);
+		assert.match(commandStop('cat "docs/my file.md"', ["docs/my file.md"]) ?? "", /stop list/, "a quoted path with a space is one path for the stop list");
 	});
 
 	test("#221 fix round 1: a quoted argument to an interpreter or a shell is code, never plain", () => {
