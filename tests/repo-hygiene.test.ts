@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { riskMapGlobs } from "../src/ci-checks.ts";
 import { DEFAULTS } from "../src/config.ts";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -30,6 +32,15 @@ describe("repo hygiene", () => {
 		const rules = read(".github/CODEOWNERS").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
 		assert.ok(rules.some((l) => l.startsWith("*")), "a rule for every file");
 		for (const rule of rules) assert.ok(rule.split(/\s+/).slice(1).includes("@furkanemirsefa"), `got: ${rule}`);
+	});
+
+	test("risk-map.yml's tier2 list is the Tier 2 list in CONTRIBUTING.md (#191)", () => {
+		const contributing = /^- Tier 2 \(([^)]*)\)/m.exec(read("CONTRIBUTING.md"))?.[1];
+		assert.ok(contributing, "CONTRIBUTING.md has a `- Tier 2 (...)` line");
+		const listed = [...contributing.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+		const map = riskMapGlobs(fileURLToPath(new URL("..", import.meta.url)));
+		assert.ok(map?.length, "risk-map.yml has tier2 entries");
+		assert.deepEqual([...map].sort(), [...listed].sort());
 	});
 
 	test("no source file over 400 lines", () => {
