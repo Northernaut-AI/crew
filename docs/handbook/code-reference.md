@@ -1005,7 +1005,7 @@ One trial step under a run's own cap, shared by `crew improve` and `crew bench` 
 | `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` | Limits. See [crew improve](improve.md#limits). |
 | `TrialSpend` | What a run spent and may spend. |
 | `BudgetExceeded` | The next step would go over the cap. |
-| `TrialRunner` | Methods: `step` (the reserve first, the time limit, a fresh sandbox container, the estimate for a failed step), `removeContainers`. |
+| `TrialRunner` | Methods: `step` (the reserve first, the time limit, what is left of the cap as the step's budget for Claude Code, a fresh sandbox container, the estimate for a failed step), `removeContainers`. |
 
 ## src/improve/coach.ts
 
@@ -1444,6 +1444,7 @@ npm run typecheck
 | `tests/e2e.test.ts` | Real Pi runs |
 | `tests/stats.test.ts` | `crew stats` |
 | `tests/metrics.test.ts` | Person touches by cause, unknown for old jobs, the window and folder filters, `crew stats --json`, the Outcomes card (#177) |
+| `tests/trial.test.ts` | The trial step on the Claude Code engine fake: the rest of the cap as `--max-budget-usd` |
 | `tests/bench.test.ts` | `crew bench` with a fake engine: the start commit, cleanup on failure, the cap, no push, the touches, `--yes` (#178) |
 | `tests/release-notes.test.ts` | The release notes |
 | `tests/upstream-watch.test.ts` | The upstream watch |

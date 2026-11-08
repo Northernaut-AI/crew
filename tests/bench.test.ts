@@ -147,6 +147,9 @@ describe("crew bench (#178, ADR 0025)", () => {
 		assert.ok(run.costTotal <= run.costCap);
 		assert.equal(run.jobs.length, 1);
 		assert.match(run.jobs[0].error ?? "", /would exceed the cap/, "a job the cap cut off is not shown as a whole replay");
+		const none = setUp({ planner: ["PLAN"] });
+		const stopped = await none.bench.run([none.job], 0.2);
+		assert.deepEqual([stopped.status, none.engine.calls.length, stopped.jobs.length], ["over_budget", 0, 0], "nothing left: stopped before the run");
 		s.clean();
 	});
 
