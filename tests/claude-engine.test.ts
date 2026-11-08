@@ -212,6 +212,22 @@ describe("ClaudeEngine (#172)", () => {
 		rmSync(inside, { recursive: true, force: true });
 		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-hooks"), "hooks:\n  PreToolUse: []\n") })), /the skill fixer .* sets `hooks` in its front matter/);
 		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-tools"), "allowed-tools: Bash(*)\n") })), /sets `allowed-tools` in its front matter/);
+		const raw = (dir: string, text: string) => {
+			mkdirSync(join(dir, "fixer"), { recursive: true });
+			writeFileSync(join(dir, "fixer", "SKILL.md"), text);
+			return dir;
+		};
+		const forms: [string, string, RegExp][] = [
+			["quoted key", '---\nname: fixer\n"hooks":\n  PreToolUse: []\n---\n', /sets `hooks`/],
+			["single-quoted key", "---\nname: fixer\n'allowed-tools': Bash\n---\n", /sets `allowed-tools`/],
+			["a BOM", "\uFEFF---\nhooks: {}\n---\n", /sets `hooks`/],
+			["spaces after the fence", "--- \nallowed_tools: Bash\n---  \n", /sets `allowed_tools`/],
+			["CRLF", "---\r\nname: fixer\r\nhooks: {}\r\n---\r\n", /sets `hooks`/],
+			["blank lines first", "\n\n---\nhooks: {}\n---\n", /sets `hooks`/],
+			["indented key", "---\n  hooks: {}\n---\n", /sets `hooks`/],
+			["never closed", "---\nname: fixer\ndescription: d\n", /opens its front matter with --- and never closes it/],
+		];
+		for (const [i, [what, text, why]] of forms.entries()) await assert.rejects(engine().runStep(req({ skillsDir: raw(join(s.dir, `s-form-${i}`), text) })), why, what);
 		const fine = await engine().runStep(req({ skillsDir: skills(join(s.dir, "s-fine"), "") }));
 		assert.equal(fine.toolCalls, 4, "an ordinary skills folder outside the project runs");
 	});

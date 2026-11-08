@@ -143,10 +143,24 @@ const isUnder = (child: string, parent: string) => {
 function checkSkills(source: string, names: string[], cwd: string): void {
 	if (existsSync(source) && isUnder(realpathSync.native(source), realpathSync.native(cwd))) throw new Error(`the skills folder ${source} is inside the step's project ${cwd}: a step there could change the skills crew loads; refusing the step`);
 	for (const n of names) {
-		const head = readFileSync(join(source, n, "SKILL.md"), "utf8").match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
-		const key = /^(hooks|allowed[-_]?tools)\s*:/im.exec(head)?.[1];
-		if (key) throw new Error(`the skill ${n} (${join(source, n, "SKILL.md")}) sets \`${key}\` in its front matter, which Claude Code would apply with no crew gate; refusing the step`);
+		const file = join(source, n, "SKILL.md");
+		const key = /^\s*["']?(hooks|allowed[-_]?tools)["']?\s*:/im.exec(frontMatter(file))?.[1];
+		if (key) throw new Error(`the skill ${n} (${file}) sets \`${key}\` in its front matter, which Claude Code would apply with no crew gate; refusing the step`);
 	}
+}
+
+/**
+ * A SKILL.md's front matter, read loosely so no form slips past `checkSkills`: a BOM, blank lines before it, CRLF and spaces after a
+ * `---` are all taken. A front matter that opens and never closes throws: crew cannot tell where it ends.
+ */
+function frontMatter(file: string): string {
+	const lines = readFileSync(file, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/);
+	const fence = (l: string) => /^---[ \t]*$/.test(l);
+	const start = lines.findIndex((l) => l.trim() !== "");
+	if (start < 0 || !fence(lines[start])) return "";
+	const end = lines.findIndex((l, i) => i > start && fence(l));
+	if (end < 0) throw new Error(`the skill ${file} opens its front matter with --- and never closes it; refusing the step`);
+	return lines.slice(start + 1, end).join("\n");
 }
 
 /** A skill's `description:` from its front matter. */
