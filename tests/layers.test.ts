@@ -18,7 +18,7 @@ import { baseAgain } from "../src/flow-auto.ts";
 import { checkJudged, dropCheckpoints, JUDGE_MAX_JEV, JUDGE_TIMEOUT_MS, judgeAnswer, judgeModel, judgePrompt, judgeRefusal, MAX_JUDGE_CALLS } from "../src/flow-judge.ts";
 import { Crew } from "../src/flow.ts";
 import { branchTips, checkoutBranch, dropRefs, restoreCheckpoint, saveCheckpoint } from "../src/git-checkpoint.ts";
-import { commandStop } from "../src/list-stops.ts";
+import { commandStop, notPlain } from "../src/list-stops.ts";
 import { higherLevel, stepModel } from "../src/review-model.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, CommandAsk, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -314,10 +314,15 @@ describe("layer 2: the judge (#208)", () => {
 		for (const c of ["npm test", "npm run build", "node --test tests/a.test.ts", "tsc --noEmit", "go test ./..."]) assert.equal(commandStop(c, []), undefined, c);
 		assert.ok(commandStop("node scripts/x.js src/auth/a.ts", ["**/auth/**"]), "a Tier 2 path of the job");
 		// Review round 1: lockfile changers, network code runners, git writes outside the tree.
-		for (const c of ["yarn", "yarn install", "pnpm install", "npm ci", "cargo build", "cargo update", "cargo generate-lockfile", "go mod tidy", "go get x", "bundle", "bundle install", "pip install x", "poetry lock", "poetry install", "uv lock", "uv sync", "npm test && yarn"]) assert.match(commandStop(c, []) ?? "", /dependencies or a lockfile/, c);
-		for (const c of ["npx tsc", "pnpm dlx x", "npm exec x", "yarn dlx x", "bunx x", "uvx x", "pipx run x"]) assert.match(commandStop(c, []) ?? "", /from the network/, c);
-		for (const c of ["git branch -f main x", "git branch -D x", "git branch -m a b", "git branch -M a b", "git branch -c a b", "git branch -C a b", "git update-ref refs/heads/x y", "git symbolic-ref HEAD refs/heads/x", "git tag v1", "git stash", "git config user.name x", "git worktree add ../x", "git gc", "git prune", "git reflog expire --all", "git push", "git remote add x y", "git -c core.hooksPath=x commit", "git -C . stash"]) assert.match(commandStop(c, []) ?? "", /git state outside/, c);
-		for (const c of ["yarn test", "yarn build", "pnpm test", "cargo test", "cargo clippy", "go vet ./...", "git status", "git diff", "git log", "git branch", "git branch --list", "git add .", "git commit -m x", "bundle exec rspec", "pytest"]) assert.equal(commandStop(c, []), undefined, c);
+		for (const c of ["yarn", "yarn install", "pnpm install", "npm ci", "cargo build", "cargo update", "cargo generate-lockfile", "go mod tidy", "go get x", "bundle", "bundle install", "pip install x", "poetry lock", "poetry install", "uv lock", "uv sync", "npm test && yarn", "yarn --frozen-lockfile", "bundle --quiet"]) assert.match(commandStop(c, []) ?? "", /dependencies or a lockfile/, c); // a bare yarn or bundle with options skipped
+		for (const c of ["npx tsc", "pnpm dlx x", "yarn dlx x", "bunx x", "uvx x", "pipx run x"]) assert.match(commandStop(c, []) ?? "", /network/, c);
+		for (const c of ["git branch -f main x", "git branch -D x", "git branch -m a b", "git branch -M a b", "git branch -c a b", "git branch -C a b", "git update-ref refs/heads/x y", "git symbolic-ref HEAD refs/heads/x", "git tag v1", "git stash", "git config user.name x", "git worktree add ../x", "git gc", "git prune", "git reflog expire --all", "git push", "git remote add x y", "git -C . stash"]) assert.match(commandStop(c, []) ?? "", /git state outside/, c);
+		assert.match(commandStop("git -c core.hooksPath=x commit", []) ?? "", /git config on the command line/);
+		// Review round 2: the judge grants only a plain shape, and the stop words hit on every word with options skipped. Each of these parks.
+		for (const c of ["sh -c 'rm -rf build'", 'bash -c "git push"', "echo `rm -rf x`", "/usr/bin/npx foo", "\\rm x", "npm -D i x", "npm --prefix a install", "yarn --cwd x add y", "npm x foo", "bun x foo", "cargo b", "npm i", "git -C x -c core.pager=sh log", "git --config-env=core.pager=X log", "git branch -d x", "git branch --delete x", "git checkout -B main", "git switch -C main", "npm exec x", "bundle exec rspec", "env npm test", "sudo npm test", "xargs rm", "nohup npm test", "timeout 5 npm test", "time npm test", "nice npm test", "eval x", "zsh x.sh", "npm test $X", "npm test > out", "rm *", "cat ~/.ssh/id", "npm test # x", "ls !(x)", "npm test\nrm x", "npm\ttest", "npm test && ./x.sh", "npm test & rm x", "npx\u00a0x", "echo {a,b}", "ls [ab]", "a ; ; b"]) assert.ok(commandStop(c, []), c);
+		for (const c of ["yarn test", "yarn build", "pnpm test", "cargo test", "cargo clippy", "go vet ./...", "git status", "git diff", "git log", "git branch", "git branch --list", "git add .", "git commit -m x", "git checkout -b feature", "git switch main", "pytest", "npm run lint && npm test", "npm test -- --watch=false tests/a.test.ts"]) assert.equal(commandStop(c, []), undefined, c);
+		assert.equal(notPlain("npm run build"), undefined);
+		assert.match(notPlain("npm\u00e9") ?? "", /printable ASCII/);
 	});
 });
 
@@ -739,4 +744,41 @@ test("#181: a later review on another model clears the PR body's same-model line
 	const job = { steps: [{ role: "worker", model: "a/w" }], sameModelReview: true } as unknown as Job;
 	stepModel(job, "reviewer", { ...DEFAULTS, models: { ...DEFAULTS.models, reviewer: "b/r" } });
 	assert.equal(job.sameModelReview, undefined);
+});
+
+describe("review round 2", () => {
+	test("layers turned off: a resumed step passes no precedent to the gate", async () => {
+		const { usePrecedents } = await import("../src/flow-auto.ts");
+		const home = mkdtempSync(join(tmpdir(), "crew-off2-"));
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false }));
+		const job = { id: "j", repo: "/r", steps: [], precedents: { granted: ["npm test"], rejected: [] } } as unknown as Job;
+		const step = { role: "worker", precedents: ["npm test"] } as never as Job["steps"][number];
+		usePrecedents(job, step, home);
+		assert.equal(step.precedents, undefined);
+		assert.equal(job.precedents, undefined);
+	});
+
+	test("checkpoint refs go when a job fails or ends as a proposal or a hand-off too, never while it waits", async () => {
+		for (const status of ["done", "cancelled", "failed", "proposal", "ready", "needs_human", "awaiting_push_approval"] as const) {
+			const dropped: string[][] = [];
+			const job = { status, repo: "/r", checkpoints: [{ ref: "refs/crew/checkpoints/j/1" }] } as unknown as Job;
+			await dropCheckpoints({ dropRefs: async (_r: string, refs: string[]) => void dropped.push(refs) } as unknown as Actions, job, () => {});
+			assert.equal(dropped.length, ["needs_human", "awaiting_push_approval"].includes(status) ? 0 : 1, status);
+		}
+	});
+
+	test("a restore removes a file the checkpoint deleted, also with a space and a newline in its name (-z)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "crew-z-"));
+		const git = (...a: string[]) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
+		git("init", "-q", "-b", "job");
+		const odd = "a b\nc.txt";
+		writeFileSync(join(repo, odd), "x\n");
+		git("add", "-A");
+		git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+		const head = git("rev-parse", "HEAD");
+		execFileSync("rm", [join(repo, odd)]);
+		const sha = await saveCheckpoint(repo, "refs/crew/checkpoints/j1/1", "c");
+		await restoreCheckpoint(repo, sha, head, true, "job");
+		assert.equal(existsSync(join(repo, odd)), false);
+	});
 });
