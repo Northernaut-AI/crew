@@ -423,6 +423,15 @@ describe("ClaudeEngine (#172)", () => {
 		skills(shell, "");
 		writeFileSync(join(shell, "fixer", "SKILL.md"), "---\nname: fixer\ndescription: d\n---\nStatus: !`git status`\n");
 		await assert.rejects(engine().runStep(req({ skillsDir: shell })), /holds an inline shell command/);
+		// Only what 2.1.319 would run (#195): a ```! block, or !`cmd` at a line's start or after a space; prose and examples pass.
+		for (const [i, body, runs] of [["block", "```!\ngit status\n```\n", true], ["start", "!`ls`\n", true], ["prose", "Say it loud!`no`\n", false], ["code", "Write `!` then a command in backticks, as in a`!`b`\n", false], ["spaced", "A doc example: `` !`cmd` `` (2.1.319 runs this one)\n", true], ["bang", "Done! Then run tests.\n", false]] as const) {
+			const dir = join(s.dir, `s-shell-${i}`);
+			skills(dir, "");
+			writeFileSync(join(dir, "fixer", "SKILL.md"), `---\nname: fixer\ndescription: d\n---\n${body}`);
+			const run = engine().runStep(req({ skillsDir: dir }));
+			if (runs) await assert.rejects(run, /holds an inline shell command/, i);
+			else assert.equal((await run).toolCalls, 4, i);
+		}
 		const raw = (dir: string, text: string) => {
 			mkdirSync(join(dir, "fixer"), { recursive: true });
 			writeFileSync(join(dir, "fixer", "SKILL.md"), text);

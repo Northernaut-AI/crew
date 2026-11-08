@@ -96,8 +96,11 @@ function keyCrewRefuses(block: string): string | undefined {
 	return undefined;
 }
 
-/** A skill's inline shell (`` !`cmd` `` or a ```` ```! ```` block): Claude Code runs it as the skill loads, with no tool call for the gate. */
-const SKILL_SHELL = /!`|```!/;
+/**
+ * A skill's inline shell, by Claude Code 2.1.319's own two rules: a ```` ```! ```` block, or `` !`cmd` `` at a line's start or after a
+ * space. It runs as the skill loads, with no tool call for the gate; `disableSkillShellExecution` stops it too. A `!` in other text is fine.
+ */
+const SKILL_SHELL = [/```!\s*\n?[\s\S]*?\n?```/, /(?<=^|\s)!`[^`]+`/m];
 
 /**
  * Refuses a SKILL.md whose front matter names `hooks` (they run as the skill loads), a key not in FRONT_MATTER_KEYS, `allowed-tools`
@@ -105,7 +108,7 @@ const SKILL_SHELL = /!`|```!/;
  */
 function checkSkillFile(file: string, name: string, tools: readonly string[]): void {
 	const text = readFileSync(file, "utf8").replace(/^﻿/, "");
-	if (SKILL_SHELL.test(text)) throw new Error(`the skill ${name} (${file}) holds an inline shell command (!\`...\`), which Claude Code would run with no crew gate; refusing the step`);
+	if (SKILL_SHELL.some((re) => re.test(text))) throw new Error(`the skill ${name} (${file}) holds an inline shell command (!\`...\`), which Claude Code would run with no crew gate; refusing the step`);
 	const block = frontMatter(text, file);
 	if (block === undefined) return;
 	const why = unreadYaml(block);
