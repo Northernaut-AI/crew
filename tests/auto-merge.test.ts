@@ -17,6 +17,7 @@ import { autoMergeFor, checkSettings, updateSettings } from "../src/settings.ts"
 import { Store } from "../src/store.ts";
 import { revertTree } from "../src/revert-net.ts";
 import { gitTooOld } from "../src/git-base.ts";
+import { jobMetrics, totals, totalsLines } from "../src/metrics.ts";
 import type { Actions, Job } from "../src/types.ts";
 import { readFileSync } from "node:fs";
 
@@ -478,6 +479,37 @@ describe("the revert net (#189)", { skip: process.platform === "win32" }, () => 
 		assert.equal(listPrecedents(s.home)[0].outcome, "reverted", "a later reject does not free it");
 		const crew = new Crew(s.store, {} as never, {} as Actions);
 		await assert.rejects(crew.approve(s.job.id), /waits on the revert of its merge/);
+	});
+
+	test("metrics (#177) count crew's merge with no person touch, and the revert's answer as a revert touch", async () => {
+		const merged = setup({ job: { events: [] } });
+		const done = await driveAutoMerge(merged.d, merged.job.id);
+		assert.deepEqual([jobMetrics(done).mergedByCrew, jobMetrics(done).touchTotal, done.events], [true, 0, []], "an automatic merge is no person touch");
+		const noCi = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] }, ci: { workflows: 0, suites: 0, baseRuns: 0, baseStatuses: 0 } }, job: { tested: { sha: HEAD, exitCode: 0 }, events: [] } });
+		assert.equal(jobMetrics(await driveAutoMerge(noCi.d, noCi.job.id)).mergedByCrew, true, "a no-CI merge has no watch phase, and still counts");
+		const g = gitRepo();
+		const s = setup({ repo: g.repo, gh: redAfter(g.parent, g.merge), job: { events: [] } });
+		const real = s.d.exec;
+		s.d.exec = async (cmd, args, o) => (cmd === "gh" && args.includes("state,mergeCommit") ? (await real(cmd, args, o), { code: 0, out: `${g.merge}\n` }) : real(cmd, args, o));
+		const reverted = await driveAutoMerge(s.d, s.job.id);
+		assert.deepEqual(reverted.events?.map((e) => [e.kind, e.cause]), [["stop", "revert"]], "the call at once is a stop for a person");
+		assert.equal(jobMetrics(reverted).touchTotal, 0);
+		const crew = new Crew(s.store, {} as never, { abortMerge: async () => {} } as unknown as Actions);
+		const answered = await crew.reject(s.job.id);
+		assert.deepEqual(jobMetrics(answered).touches, { revert: 1 });
+		assert.deepEqual([jobMetrics(answered).mergedByCrew, jobMetrics(answered).reverted], [true, true]);
+	});
+
+	test("metrics (#177) count a PR auto merge left open, and the ones it left open because they change CI", async () => {
+		const s = setup({ gh: { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 0 }] } });
+		const ci = jobMetrics(await driveAutoMerge(s.d, s.job.id));
+		assert.deepEqual([ci.leftOpen, ci.ciRefused, ci.mergedByCrew], [true, true, undefined]);
+		const t = setup({ job: { personApproved: true } });
+		const person = jobMetrics(await driveAutoMerge(t.d, t.job.id));
+		assert.deepEqual([person.leftOpen, person.ciRefused], [true, undefined]);
+		const sums = totals([ci, person]);
+		assert.deepEqual([sums.leftOpen, sums.ciRefused, sums.mergedByCrew], [2, 1, 0]);
+		assert.match(totalsLines(sums).join("\n"), /0 merged by crew, 2 left open by auto merge \(1 change CI\)/);
 	});
 
 	test("while the revert waits, crew merges nothing else in that folder", async () => {

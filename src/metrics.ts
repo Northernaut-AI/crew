@@ -34,6 +34,9 @@ export interface JobMetrics {
 	pushed: boolean;
 	/** Crew merged its PR (#116); absent: not known (crew does not ask GitHub). */
 	mergedByCrew?: true;
+	/** Crew's auto merge ended with the PR open (a person merges it, or not); `ciRefused`: because it changes CI (#116, ADR 0024). */
+	leftOpen?: true;
+	ciRefused?: true;
 	reverted?: true;
 	cost: number;
 }
@@ -59,6 +62,8 @@ export interface MetricsTotals {
 	judge: Tally;
 	prsPushed: number;
 	mergedByCrew: number;
+	leftOpen: number;
+	ciRefused: number;
 	reverted: number;
 	cost: number;
 	/** cost / mergedByCrew. */
@@ -73,9 +78,6 @@ export interface Metrics {
 	byFolder: Record<string, MetricsTotals>;
 	jobs: JobMetrics[];
 }
-
-/** The fields #116 and #189 add (src/auto-merge.ts on its branch), read only when a job has them. */
-type MergeFacts = { autoMerge?: { merged?: { sha?: string }; revert?: object } };
 
 /** Jobs marked reverted in `decisions.jsonl` (#189's revert net, or a person). A broken line is skipped. */
 export function revertedJobs(home: string): Set<string> {
@@ -106,7 +108,8 @@ const tally = (xs: ("worked" | "failed" | undefined)[]): Tally => ({ worked: xs.
 
 /** One job's metrics. */
 export function jobMetrics(job: Job, reverted: Set<string> = new Set()): JobMetrics {
-	const merge = (job as Job & MergeFacts).autoMerge;
+	const merge = job.autoMerge;
+	const leftOpen = merge?.phase === "end" && !merge.merged; // ended in its checks phase: no merge, for the reason in `result`
 	const events = job.events;
 	let touches: Partial<Record<TouchCause, number>> | undefined;
 	if (events) {
@@ -125,7 +128,8 @@ export function jobMetrics(job: Job, reverted: Set<string> = new Set()): JobMetr
 		auto: tally((job.answers ?? []).filter((a) => a.kind === "auto").map((a) => a.result)),
 		judge: tally((job.checkpoints ?? []).map((c) => (c.restored ? "failed" : c.checked ? "worked" : undefined))),
 		pushed: !!(job.prUrl || job.pushedSha),
-		...(merge?.merged?.sha ? { mergedByCrew: true as const } : {}),
+		...(merge?.merged ? { mergedByCrew: true as const } : {}),
+		...(leftOpen ? { leftOpen: true as const, ...(/^crew left PR #\d+ open: it changes CI \(/.test(merge.result ?? "") ? { ciRefused: true as const } : {}) } : {}),
 		...(merge?.revert || reverted.has(job.id) ? { reverted: true as const } : {}),
 		cost: job.costTotal,
 	};
@@ -137,7 +141,7 @@ const ratio = (n: number, d: number) => (d ? Math.round((n / d) * 100) / 100 : u
 
 /** The totals of `jobs`. */
 export function totals(jobs: JobMetrics[]): MetricsTotals {
-	const t: MetricsTotals = { jobs: jobs.length, known: 0, touches: Object.fromEntries(TOUCH_CAUSES.map((c) => [c, 0])) as Record<TouchCause, number>, touchTotal: 0, doneKnown: 0, zeroTouchJobs: 0, parkedJobs: 0, rounds: 0, roundsHitJobs: 0, auto: zeroTally(), judge: zeroTally(), prsPushed: 0, mergedByCrew: 0, reverted: 0, cost: 0 };
+	const t: MetricsTotals = { jobs: jobs.length, known: 0, touches: Object.fromEntries(TOUCH_CAUSES.map((c) => [c, 0])) as Record<TouchCause, number>, touchTotal: 0, doneKnown: 0, zeroTouchJobs: 0, parkedJobs: 0, rounds: 0, roundsHitJobs: 0, auto: zeroTally(), judge: zeroTally(), prsPushed: 0, mergedByCrew: 0, leftOpen: 0, ciRefused: 0, reverted: 0, cost: 0 };
 	for (const j of jobs) {
 		if (j.touches) {
 			t.known++;
@@ -153,6 +157,8 @@ export function totals(jobs: JobMetrics[]): MetricsTotals {
 		addTally(t.judge, j.judge);
 		if (j.pushed) t.prsPushed++;
 		if (j.mergedByCrew) t.mergedByCrew++;
+		if (j.leftOpen) t.leftOpen++;
+		if (j.ciRefused) t.ciRefused++;
 		if (j.reverted) t.reverted++;
 		t.cost += j.cost;
 	}
@@ -184,7 +190,7 @@ export function totalsLines(t: MetricsTotals): string[] {
 		`person touches: ${t.known ? `${t.touchTotal} (${causes || "none"}), ${t.touchesPerJob} per job, ${t.zeroTouchJobs} of ${t.doneKnown} done jobs with none` : "unknown"}`,
 		`park rate: ${pct(t.parkRate)}; rounds: ${t.rounds} (${t.roundsPerJob ?? 0} per job), ${t.known ? `${t.roundsHitJobs} stopped at the round limit` : "round limit stops unknown"}`,
 		`automatic answers: ${tallyText(t.auto)}; judge grants: ${tallyText(t.judge)}`,
-		`PRs: ${t.prsPushed} pushed, ${t.mergedByCrew} merged by crew, ${t.reverted} reverted (a merge by a person is not known); cost $${t.cost.toFixed(2)}${t.costPerMergedPr !== undefined ? `, $${t.costPerMergedPr.toFixed(2)} per merged PR` : ""}`,
+		`PRs: ${t.prsPushed} pushed, ${t.mergedByCrew} merged by crew, ${t.leftOpen} left open by auto merge (${t.ciRefused} change CI), ${t.reverted} reverted (a merge by a person is not known); cost $${t.cost.toFixed(2)}${t.costPerMergedPr !== undefined ? `, $${t.costPerMergedPr.toFixed(2)} per merged PR` : ""}`,
 	];
 }
 

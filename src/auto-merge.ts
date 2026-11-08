@@ -12,6 +12,7 @@
  * commands and the gate blocks them. Every GitHub call goes through gh from crew's home, as src/list-run.ts does.
  */
 import { recordCall } from "./calls.ts";
+import { stopEvent } from "./job-events.ts";
 import { jobRepo, markReverted, PERSON_ONLY } from "./decisions.ts";
 import { jobGateProven, stepModels } from "./gate-proof.ts";
 import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
@@ -220,6 +221,7 @@ async function revertNow(d: MergeDeps, job: Job, s: AutoMergeState, failing: str
 	s.result = `after crew merged PR #${s.pr}, checks that passed on ${s.base} before failed on its merge commit ${short(sha)}: ${few(failing)}. ${opened}. Then reject this job: until then crew merges nothing else in this folder`;
 	s.phase = "end";
 	Object.assign(job, { status: "needs_human", note: s.result });
+	stopEvent(job); // a stop for a person, not through Crew.stop: the metrics count the person's answer as a revert touch (#177)
 }
 
 /**
@@ -293,6 +295,7 @@ async function look(d: MergeDeps, job: Job): Promise<"wait" | "end"> {
 	} catch (e) {
 		look = { wait: `a GitHub read failed (${e instanceof Error ? e.message.slice(0, 200) : e})` }; // looked at again; never merged on it
 	}
+	if (look === "merged") s.merged ??= {}; // crew merged: the metrics count it before the watch names the merge commit (#177)
 	if (look === "merged" && s.noCi) {
 		const result = `${merged}; no CI: the revert net cannot watch it (crew's own test round passed on this commit)`;
 		recordCall(d.home, job, "merge", result);

@@ -42,6 +42,7 @@ describe("person touches by cause (#177, ADR 0025)", () => {
 		["cap", { status: "over_budget" }],
 		["failed", { status: "failed" }],
 		["triage", { triage: "asks" }],
+		["revert", { autoMerge: { phase: "end", since: "", polls: 0, pr: 7, merged: { sha: "c".repeat(40) }, revert: { failing: ["ci"] } }, note: "after crew merged PR #7, checks failed on its merge commit: merge or close it" }],
 		["other", { note: "uncommitted changes after the review: a.ts" }],
 	];
 	for (const [cause, o] of cases) {

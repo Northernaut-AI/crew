@@ -6,7 +6,7 @@
 import { esc, folderName } from "./render.js";
 
 /** The words for each cause of a person touch (src/job-events.ts). */
-export const CAUSE_LABELS = { plan: "Plan approval", push: "Push approval", park: "Refused commands", tier2: "Tier 2", tests: "Tests still failed", verdict: "No verdict", rounds: "Round limit", conflict: "Base branch", commit: "No commit", branch: "Left the branch", cap: "Cost cap", failed: "Failed", triage: "Triage", other: "Other stop" };
+export const CAUSE_LABELS = { plan: "Plan approval", push: "Push approval", park: "Refused commands", tier2: "Tier 2", tests: "Tests still failed", verdict: "No verdict", rounds: "Round limit", conflict: "Base branch", commit: "No commit", branch: "Left the branch", cap: "Cost cap", failed: "Failed", triage: "Triage", revert: "Revert of crew's merge", other: "Other stop" };
 
 const pct = (r) => (r === undefined || r === null ? "unknown" : `${Math.round(Number(r) * 100)}%`);
 const money = (n) => `$${Number(n ?? 0).toFixed(2)}`;
@@ -26,7 +26,7 @@ export function outcomeRows(t) {
 		["Stopped at the round limit", known ? String(t.roundsHitJobs) : "unknown"],
 		["Automatic answers", tally(t.auto)],
 		["Judge grants", tally(t.judge)],
-		["PRs", `${t.prsPushed} pushed, ${t.mergedByCrew} merged by crew, ${t.reverted} reverted`],
+		["PRs", `${t.prsPushed} pushed, ${t.mergedByCrew} merged by crew, ${t.leftOpen ?? 0} left open by auto merge (${t.ciRefused ?? 0} change CI), ${t.reverted} reverted`],
 		["Cost", `${money(t.cost)}${t.costPerMergedPr !== undefined && t.costPerMergedPr !== null ? `, ${money(t.costPerMergedPr)} per merged PR` : ""}`],
 	];
 }

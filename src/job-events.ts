@@ -6,8 +6,8 @@ import type { Job } from "./types.ts";
  * `events`: its person touches are unknown, never zero. In the job file, crew's state, which the gate keeps steps out of.
  */
 
-export type TouchCause = "plan" | "push" | "park" | "tier2" | "tests" | "verdict" | "rounds" | "conflict" | "commit" | "branch" | "cap" | "failed" | "triage" | "other";
-export const TOUCH_CAUSES: TouchCause[] = ["plan", "push", "park", "tier2", "tests", "verdict", "rounds", "conflict", "commit", "branch", "cap", "failed", "triage", "other"];
+export type TouchCause = "plan" | "push" | "park" | "tier2" | "tests" | "verdict" | "rounds" | "conflict" | "commit" | "branch" | "cap" | "failed" | "triage" | "revert" | "other";
+export const TOUCH_CAUSES: TouchCause[] = ["plan", "push", "park", "tier2", "tests", "verdict", "rounds", "conflict", "commit", "branch", "cap", "failed", "triage", "revert", "other"];
 
 export interface JobEvent {
 	time: string;
@@ -22,7 +22,7 @@ const WAITS: Job["status"][] = ["awaiting_plan_approval", "awaiting_push_approva
 const MAX_EVENTS = 200;
 
 /** Why `job` waits now, from its status and the fields and note its stop set. */
-export function stopCause(job: Pick<Job, "status" | "note" | "verdict" | "pendingCommands" | "syncMerge" | "triage">): TouchCause {
+export function stopCause(job: Pick<Job, "status" | "note" | "verdict" | "pendingCommands" | "syncMerge" | "triage" | "autoMerge">): TouchCause {
 	const note = job.note ?? "";
 	switch (job.status) {
 		case "awaiting_plan_approval":
@@ -37,6 +37,7 @@ export function stopCause(job: Pick<Job, "status" | "note" | "verdict" | "pendin
 			return "failed";
 		case "needs_human":
 			if (job.triage === "asks") return "triage";
+			if (job.autoMerge?.revert) return "revert"; // crew's own merge turned the base red (#189): the person reads the revert PR
 			if (job.pendingCommands?.length) return "park";
 			if (job.syncMerge && (job.syncMerge.files || job.syncMerge.held) && job.syncMerge.round === undefined) return "conflict";
 			if (/still fails after \d+ fix rounds/.test(note)) return "tests";
