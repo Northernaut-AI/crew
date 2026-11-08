@@ -126,3 +126,23 @@ test("upstream watch: gatePin is the northernaut-pi commit CI checks out (#173, 
 	assert.throws(() => gatePin(step("main")), /full-SHA ref/);
 	assert.throws(() => gatePin("      - uses: actions/checkout@v7\n        with:\n          repository: Northernaut-AI/other\n          ref: a909fbb0f24df6e4ee9c997abce4e40892c20e49\n"), /no northernaut-pi checkout/);
 });
+
+test("every workflow that runs the real-gate tests checks out northernaut-pi at CI's one pin, read-only, and gives it to npm test (#157, #174, release)", () => {
+	const gateStep = (yaml: string) => /^([ \t]+)repository: Northernaut-AI\/northernaut-pi\r?\n((?:\1\S.*\r?\n)*)/m.exec(yaml);
+	const ci = read(".github/workflows/ci.yml");
+	assert.match(gateStep(ci)?.[2] ?? "", /^\s+ref: [0-9a-f]{40}\s*$/m, "ci.yml holds the pin, a full SHA");
+	for (const file of [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/upstream-watch.yml"]) {
+		const yaml = read(file);
+		const step = gateStep(yaml)?.[2];
+		assert.ok(step, `${file} checks out northernaut-pi`);
+		assert.match(step, /^\s+token: \$\{\{ secrets\.NORTHERNAUT_PI_TOKEN \}\}\s*$/m, `${file}: the read-only token`);
+		assert.match(step, /^\s+persist-credentials: false\s*$/m, `${file}: no credentials left in the checkout`);
+		assert.match(step, /^\s+path: northernaut-pi\s*$/m, file);
+		if (file !== ".github/workflows/ci.yml") {
+			assert.match(step, /^\s+ref: \$\{\{ steps\.pin\.outputs\.ref \}\}\s*$/m, `${file}: the ref comes from ci.yml's pin, not a second copy`);
+			const pin = yaml.slice(yaml.search(/^\s+id: pin\s*$/m)).split(/\r?\n\s+- (?:name|uses):/)[0];
+			assert.match(pin, /\$\(node scripts\/upstream-watch\.mjs pin\)/, `${file}: the pin step reads it with upstream-watch.mjs pin`);
+		}
+		assert.match(yaml, /CREW_PI_REPO(?:: |=")\$\{\{ github\.workspace \}\}\/northernaut-pi|CREW_PI_REPO="\$GITHUB_WORKSPACE\/northernaut-pi"/, `${file}: npm test gets the checkout as CREW_PI_REPO`);
+	}
+});
