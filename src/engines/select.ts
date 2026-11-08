@@ -33,5 +33,15 @@ export async function createEngine(opts: { ci: boolean; dropEnv?: string[]; job?
 	return new RouterEngine(new ClaudeEngine({ ...(opts.home ? { home: opts.home } : {}) }), pi());
 }
 
-/** Each local job's own engine, made for it at each use from what it saved (#195): a long board or list run never runs a job on another engine. */
-export const jobEngine = (home: string) => (job: Pick<Job, "id" | "engine">): Promise<Engine> => createEngine({ ci: false, job, home });
+/**
+ * Each job's own engine for a Crew that runs many jobs (`crew board`, list runs, #195): made from what the job saved, with `--ci`'s
+ * rules and the variables `dropEnvFor` drops (`partsFor`, as `crewFor` does), once per job for this Crew, never one for the process.
+ */
+export function jobEngine(home: string, dropEnvFor: (job: Pick<Job, "ci">) => string[]): (job: Pick<Job, "id" | "engine" | "ci">) => Promise<Engine> {
+	const made = new Map<string, Promise<Engine>>();
+	return (job) => {
+		const engine = made.get(job.id) ?? createEngine({ ci: !!job.ci, dropEnv: dropEnvFor(job), job, home });
+		made.set(job.id, engine);
+		return engine;
+	};
+}

@@ -10,7 +10,8 @@ import { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import { ScriptEngine, TinyActions } from "./fake-crew.ts";
-import { parseCiArgs } from "../src/ci.ts";
+import { CI_DROP_ENV, parseCiArgs } from "../src/ci.ts";
+import { partsFor } from "../src/cli.ts";
 import { newJob } from "../src/flow-new-job.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { assertSandboxEngine } from "../src/sandbox.ts";
@@ -120,9 +121,16 @@ describe("createEngine", () => {
 		assert.deepEqual(engines.claude.calls.map((c) => c.role), ["planner"], "and none of its steps ran on the new one");
 		assert.ok(made.every((m) => m === "old:pi" || m === "new:claude"), made.join(", "));
 		// The CLI's engine for such a Crew: from what the job saved, at each use.
-		assert.ok((await jobEngine(home)({ id: "a", engine: "pi" })) instanceof PiEngine, "settings say claude; the job says pi");
-		assert.equal((await jobEngine(home)({ id: "b", engine: "claude" })).constructor.name, "RouterEngine");
-		assert.ok((await jobEngine(home)({ id: "c" })) instanceof PiEngine, "a job with no saved engine: CREW_ENGINE (unset), not settings.json");
+		const engineOf = jobEngine(home, (job) => partsFor(job).dropEnv);
+		assert.ok((await engineOf({ id: "a", engine: "pi" })) instanceof PiEngine, "settings say claude; the job says pi");
+		assert.equal((await engineOf({ id: "b", engine: "claude" })).constructor.name, "RouterEngine");
+		assert.ok((await engineOf({ id: "c" })) instanceof PiEngine, "a job with no saved engine: CREW_ENGINE (unset), not settings.json");
+		assert.equal(engineOf({ id: "a", engine: "pi" }), engineOf({ id: "a", engine: "pi" }), "one engine per job for this Crew");
+		// A CI job: --ci's rules and CI_DROP_ENV, as crewFor gives it (the field is private: read here only to see what the step gets).
+		const ci = await engineOf({ id: "d", engine: "pi", ci: { tests: {}, tier2Globs: [] } });
+		assert.deepEqual((ci as unknown as { dropEnv: string[] }).dropEnv, CI_DROP_ENV);
+		assert.deepEqual(((await engineOf({ id: "e", engine: "pi" })) as unknown as { dropEnv: string[] }).dropEnv, [], "a local job drops nothing more");
+		await assert.rejects(engineOf({ id: "f", engine: "claude", ci: { tests: {}, tier2Globs: [] } }), /not allowed with --ci/);
 	});
 
 	test("#195: checkSettings, checkClaudeSettings and resolveRunOptions for engine and claude.pluginDirs / claude.skillDirs", () => {

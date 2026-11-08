@@ -215,7 +215,7 @@ async function main(argv: string[]) {
 	const store = new Store();
 	const home = dirname(store.dir);
 	// Each job's engine is built when its step runs (#195), so `crew status` and friends never need CREW_ENGINE to be valid.
-	const getCrew = async () => new Crew(store, jobEngine(home), new GitActions(), settingsConfigFor(home));
+	const getCrew = async () => new Crew(store, jobEngine(home, (job) => partsFor(job).dropEnv), new GitActions(), settingsConfigFor(home));
 	const crewFor = async (id: string) => {
 		const job = store.load(id);
 		const { actions, dropEnv } = partsFor(job);
