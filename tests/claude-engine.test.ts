@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, type SpawnOptions, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { remainingUsd } from "../src/budget.ts";
-import { ClaudeEngine, claudeArgs, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine } from "../src/engines/claude.ts";
+import { checkSkills, ClaudeEngine, claudeArgs, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
 import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
 import { gateMark, markedId } from "../src/engines/claude-gate.ts";
 import { FALLBACK_PATTERNS, fallbackReason } from "../src/flow-fallback.ts";
@@ -219,26 +220,55 @@ describe("ClaudeEngine (#172)", () => {
 		const inside = skills(join(s.project, ".skills"), "");
 		await assert.rejects(engine().runStep(req({ skillsDir: inside })), /the skills folder .* is inside the step's project/);
 		rmSync(inside, { recursive: true, force: true });
-		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-hooks"), "hooks:\n  PreToolUse: []\n") })), /the skill fixer .* sets `hooks` in its front matter/);
-		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-tools"), "allowed-tools: Bash(*)\n") })), /sets `allowed-tools` in its front matter/);
+		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-hooks"), "hooks:\n  PreToolUse: x\n") })), /the skill fixer .* names `hooks` in its front matter/);
+		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-tools"), "allowed-tools: Bash(*)\n") })), /names `allowed-tools` in its front matter/);
 		const raw = (dir: string, text: string) => {
 			mkdirSync(join(dir, "fixer"), { recursive: true });
 			writeFileSync(join(dir, "fixer", "SKILL.md"), text);
 			return dir;
 		};
+		const KEY = /names `(hooks|allowed[-_]?tools)` in its front matter/i;
+		const SYNTAX = /uses YAML syntax crew does not read/;
+		const FENCE = /crew cannot tell where the front matter .* ends/;
 		const forms: [string, string, RegExp][] = [
-			["quoted key", '---\nname: fixer\n"hooks":\n  PreToolUse: []\n---\n', /sets `hooks`/],
-			["single-quoted key", "---\nname: fixer\n'allowed-tools': Bash\n---\n", /sets `allowed-tools`/],
-			["a BOM", "\uFEFF---\nhooks: {}\n---\n", /sets `hooks`/],
-			["spaces after the fence", "--- \nallowed_tools: Bash\n---  \n", /sets `allowed_tools`/],
-			["CRLF", "---\r\nname: fixer\r\nhooks: {}\r\n---\r\n", /sets `hooks`/],
-			["blank lines first", "\n\n---\nhooks: {}\n---\n", /sets `hooks`/],
-			["indented key", "---\n  hooks: {}\n---\n", /sets `hooks`/],
+			["quoted key", '---\nname: fixer\n"hooks":\n  PreToolUse: x\n---\n', KEY],
+			["single-quoted key", "---\nname: fixer\n'allowed-tools': Bash\n---\n", KEY],
+			["a BOM", "\uFEFF---\nhooks: x\n---\n", KEY],
+			["spaces after the fence", "--- \nallowed_tools: Bash\n---  \n", KEY],
+			["CRLF", "---\r\nname: fixer\r\nhooks: x\r\n---\r\n", KEY],
+			["indented key", "---\n  hooks: x\n---\n", KEY],
+			["a key word anywhere", "---\ndescription: runs Hooks for you\n---\n", KEY],
+			["allowedtools", "---\nallowedTools: Bash\n---\n", KEY],
 			["never closed", "---\nname: fixer\ndescription: d\n", /opens its front matter with --- and never closes it/],
+			["a no-break space after the fence", "---\u00a0\nname: x\n---\n", FENCE],
+			["CR CR LF after the fence", "---\r\r\nname: x\n---\n", FENCE],
+			["a --- inside a line ends Claude Code's block", "---\ndescription: a---b\n---\n", FENCE],
+			["a flow mapping", "---\nmeta: {hooks: x}\n---\n", SYNTAX],
+			["a flow sequence", "---\nlist: [a, b]\n---\n", SYNTAX],
+			["an explicit key", "---\n? hooks\n: x\n---\n", SYNTAX],
+			["a tag", "---\n!!str hooks: x\n---\n", SYNTAX],
+			["an escape", '---\n"ho\\x6fks": x\n---\n', SYNTAX],
+			["a merge key", "---\n<<: base\n---\n", SYNTAX],
+			["an anchor", "---\nbase: &b x\n---\n", SYNTAX],
+			["a document marker", "---\nname: x\n...\n---\n", SYNTAX],
 		];
 		for (const [i, [what, text, why]] of forms.entries()) await assert.rejects(engine().runStep(req({ skillsDir: raw(join(s.dir, `s-form-${i}`), text) })), why, what);
 		const fine = await engine().runStep(req({ skillsDir: skills(join(s.dir, "s-fine"), "") }));
 		assert.equal(fine.toolCalls, 4, "an ordinary skills folder outside the project runs");
+		assert.doesNotThrow(() => checkSkills(raw(join(s.dir, "s-none"), "# fixer\nno front matter at all\n"), ["fixer"], s.project), "no front matter: nothing to check");
+		assert.doesNotThrow(() => checkSkills(raw(join(s.dir, "s-blank"), "\n\n---\nhooks: x\n---\n"), ["fixer"], s.project), "blank lines first: neither Claude Code nor crew sees a front matter");
+		assert.equal(unreadYaml('name: x\ndescription: Scores 1-5 on 12 points, with "how good is this repo" (that is the fixer).'), undefined, "a plain front matter");
+	});
+
+	test("every skill the engine copies from northernaut-pi passes the skill checks", (t) => {
+		const dir = join(process.env.CREW_PI_REPO ?? join(homedir(), "dev", "northernaut-pi"), "skills");
+		if (!existsSync(dir)) {
+			if (process.env.CREW_E2E_REQUIRED === "1") assert.fail(`no northernaut-pi skills at ${dir}`);
+			return t.skip("no northernaut-pi checkout (set CREW_PI_REPO)");
+		}
+		const names = readdirSync(dir).filter((n) => n !== "release" && existsSync(join(dir, n, "SKILL.md")));
+		assert.ok(names.length >= 5, names.join(", "));
+		assert.doesNotThrow(() => checkSkills(dir, names, s.project));
 	});
 
 	test("a step with no budget, or none left, does not start; nor one with a sandbox", async () => {

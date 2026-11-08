@@ -137,30 +137,58 @@ const isUnder = (child: string, parent: string) => {
 
 /**
  * Refuses skills that could run code past the gate (#172): a source folder inside the step's project (the worker could write the skills
- * its next step loads), and a SKILL.md whose front matter has `hooks` (they run as the skill loads) or `allowed-tools` (tools with no
- * permission check).
+ * its next step loads), and a SKILL.md whose front matter names `hooks` (they run as the skill loads) or `allowed-tools` (tools with no
+ * permission check), or that crew cannot read for sure (`frontMatter`, `unreadYaml`).
  */
-function checkSkills(source: string, names: string[], cwd: string): void {
+export function checkSkills(source: string, names: string[], cwd: string): void {
 	if (existsSync(source) && isUnder(realpathSync.native(source), realpathSync.native(cwd))) throw new Error(`the skills folder ${source} is inside the step's project ${cwd}: a step there could change the skills crew loads; refusing the step`);
 	for (const n of names) {
 		const file = join(source, n, "SKILL.md");
-		const key = /^\s*["']?(hooks|allowed[-_]?tools)["']?\s*:/im.exec(frontMatter(file))?.[1];
-		if (key) throw new Error(`the skill ${n} (${file}) sets \`${key}\` in its front matter, which Claude Code would apply with no crew gate; refusing the step`);
+		const block = frontMatter(file);
+		if (block === undefined) continue;
+		const why = unreadYaml(block);
+		if (why) throw new Error(`the skill ${n} (${file}) uses YAML syntax crew does not read in its front matter (${why}); refusing the step`);
+		const key = /hooks|allowed[-_]?tools/i.exec(block.replace(/["']/g, ""))?.[0];
+		if (key) throw new Error(`the skill ${n} (${file}) names \`${key}\` in its front matter, which Claude Code would apply with no crew gate; refusing the step`);
 	}
 }
 
+/** Claude Code 2.1.319's own rule for a SKILL.md's front matter, after it strips a BOM: it does not normalise CRLF. */
+const CLAUDE_FRONT_MATTER = /^---\s*\n([\s\S]*?)---/;
+
 /**
- * A SKILL.md's front matter, read loosely so no form slips past `checkSkills`: a BOM, blank lines before it, CRLF and spaces after a
- * `---` are all taken. A front matter that opens and never closes throws: crew cannot tell where it ends.
+ * A SKILL.md's front matter as Claude Code finds it, or undefined when it finds none. Crew reads it a second way too, line by line (a
+ * `---` line, with spaces or tabs after it, then the next one); when the two do not find the same block, crew cannot know what Claude
+ * Code applies, so it throws. It throws also for a front matter that opens and never closes.
  */
-function frontMatter(file: string): string {
-	const lines = readFileSync(file, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/);
+function frontMatter(file: string): string | undefined {
+	const text = readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+	const theirs = CLAUDE_FRONT_MATTER.exec(text)?.[1];
+	const lines = text.split(/\r?\n/);
 	const fence = (l: string) => /^---[ \t]*$/.test(l);
-	const start = lines.findIndex((l) => l.trim() !== "");
-	if (start < 0 || !fence(lines[start])) return "";
-	const end = lines.findIndex((l, i) => i > start && fence(l));
-	if (end < 0) throw new Error(`the skill ${file} opens its front matter with --- and never closes it; refusing the step`);
-	return lines.slice(start + 1, end).join("\n");
+	const end = fence(lines[0]) ? lines.findIndex((l, i) => i > 0 && fence(l)) : -1;
+	if (fence(lines[0]) && end < 0) throw new Error(`the skill ${file} opens its front matter with --- and never closes it; refusing the step`);
+	const ours = end > 0 ? lines.slice(1, end).join("\n") : undefined;
+	if (theirs?.replace(/\r/g, "").replace(/\n$/, "") !== ours) throw new Error(`crew cannot tell where the front matter of the skill ${file} ends (it reads it otherwise than Claude Code does); refusing the step`);
+	return theirs;
+}
+
+/**
+ * The YAML syntax in a front matter that crew does not read line by line, or undefined: an escape (`\`), a flow mapping or sequence
+ * (`{` or `[` starting a key or a value), an explicit key (`? `), a tag (`!`), an anchor or alias (`&x`, `*x`), a merge key (`<<`), or a
+ * document marker. Any of these could build a `hooks` key the text check does not see.
+ */
+export function unreadYaml(block: string): string | undefined {
+	const rules: [string, RegExp][] = [
+		["an escape", /\\/],
+		["a flow mapping or sequence", /(^[ \t]*|:[ \t]+|^[ \t]*-[ \t]+)[[{]/m],
+		["an explicit key", /^[ \t]*\?([ \t]|$)/m],
+		["a tag", /(^|[\s:,[{-])!/m],
+		["an anchor or alias", /(^|[\s:,[{-])[&*]\S/m],
+		["a merge key", /<</],
+		["a document marker", /^(---|\.\.\.)/m],
+	];
+	return rules.find(([, re]) => re.test(block))?.[0];
 }
 
 /** A skill's `description:` from its front matter. */
