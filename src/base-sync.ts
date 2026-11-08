@@ -1,5 +1,6 @@
 import { jobTier2Globs, tier2Hits } from "./ci-checks.ts";
 import { noCommitsNote } from "./flow-stops.ts";
+import { stopEvent } from "./job-events.ts";
 import { fewFiles, testsLocally } from "./flow-steps.ts";
 import type { Actions, Job, Step } from "./types.ts";
 
@@ -37,6 +38,7 @@ function hold(job: Job, note: string, save: () => void): true {
 	job.status = "needs_human";
 	job.note = note;
 	delete job.resumeFrom;
+	stopEvent(job); // a hold waits for a person as a stop does: its own cause for the answer (#177)
 	save();
 	return true;
 }

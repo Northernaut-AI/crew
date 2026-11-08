@@ -45,6 +45,7 @@ export function stopCause(job: Pick<Job, "status" | "note" | "verdict" | "pendin
 			if (/made no new commits/.test(note)) return "commit";
 			if (/left branch|checked out for review, found/.test(note)) return "branch";
 			if (/Tier 2/.test(note)) return "tier2";
+			if (/origin\/|\bmerge\b|base branch/i.test(note)) return "conflict"; // the base-branch holds (src/base-sync.ts)
 			return "other";
 		default:
 			return "other";
@@ -73,6 +74,8 @@ export function stopEvent(job: Job, now = new Date()): void {
 export function personEvent(job: Job, act: NonNullable<JobEvent["act"]>, now = new Date()): Job {
 	if (!WAITS.includes(job.status)) return job;
 	if (act === "resume" && !(job.resumeFrom && (job.status === "failed" || job.costTotal <= job.costCap))) return job;
-	push(job, { time: now.toISOString(), kind: "person", cause: job.events?.findLast((e) => e.kind === "stop")?.cause ?? stopCause(job), act });
+	// The last stop, while no person answered it yet: a deny leaves the park's stop open, so the approve after it is a park too.
+	const last = job.events?.findLast((e) => e.kind === "stop" || (e.kind === "person" && e.act !== "reject"));
+	push(job, { time: now.toISOString(), kind: "person", cause: last?.kind === "stop" ? last.cause : stopCause(job), act });
 	return job;
 }

@@ -10,6 +10,7 @@ import { DEFAULTS } from "../src/config.ts";
 import { gitTooOld } from "../src/git-base.ts";
 import { Crew } from "../src/flow.ts";
 import { pinConfig } from "../src/git-guard.ts";
+import { jobMetrics } from "../src/metrics.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest } from "../src/types.ts";
 
@@ -356,5 +357,6 @@ describe("a real job keeps up with main (#131)", () => {
 		assert.equal(git("show", "HEAD:a.txt"), "one\ntwo\nTHREE (job and main)");
 		assert.equal(job.syncedSha, moved);
 		assert.match(calls.filter((c) => c.role === "reviewer").at(-1)!.prompt, /a\.txt had conflicts, resolved in the merge commit/);
+		assert.deepEqual(jobMetrics(job).touches, { plan: 1, conflict: 1 }, "the hold records its own stop: the approve after it is a conflict touch (#177)");
 	});
 });
