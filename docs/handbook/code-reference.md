@@ -848,7 +848,7 @@ Opt-in auto merge (#116) and the revert net (#189), ADR 0024. Only crew's own pr
 | `AUTO_MERGE_WAIT_MS`, `pollMs` | Each phase waits at most 30 minutes; the looks are 15 seconds apart, doubling to 5 minutes. |
 | `MergeDeps` | The store, crew's home, gh and git (run from crew's home), the revert's push and PR, and a clock and sleep for tests. |
 | `mergesItself` | Crew will merge this job's PR itself: a local job of the person's own that needed no person, with `autoMerge` on. Its PR opens ready, not as a draft. |
-| `NO_CI_GRACE_MS`, `HOLD_LABEL` | How long a PR with no check waits for one before crew takes it that the repo has no CI (2 minutes); the label `crew:hold` that stops a merge. |
+| `HOLD_LABEL` | The label `crew:hold` that stops a merge. |
 | `beginAutoMerge` | Starts the checks phase of a done local job when `autoMerge` is on for its folder. Never a CI, fix, list or board job; a job a person approved anything in, or one with no gate, gets the reason instead. |
 | `lookOnce` | One look at a job's phase, saved: the checks phase merges (`mergePr`, squash, `--match-head-commit`) or leaves the PR open with the reason; the watch phase compares the merge commit's check runs with its parent's and reverts on a new red. Past the phase's time, it ends. |
 | `driveAutoMerge` | `crew run` and `crew resume`: waits, merges and watches with the backoff, holding the job's lock only for each look. A panel run (`CREW_PANEL_RUN=1`) only starts the phase. |
@@ -867,6 +867,7 @@ What auto merge and the revert net read on GitHub, through gh from crew's home. 
 | `changeRequested` | Whether any reviewer's latest review asks for changes, whatever their access. |
 | `unresolvedThreads` | How many review threads are not resolved. |
 | `mergeCommit`, `parents` | The commit GitHub made for the merge, and a commit's parents. |
+| `noCiNow` | Whether the repo has no CI at all, read fresh with REST only: no active workflow, no check suite on the head, no check run or status on the base's last 5 commits. A failed read throws (unknown: wait). |
 | `rerun` | One re-run of a red check before a revert: an Actions job by its job id, any other check run by GitHub's rerequest. |
 | `CheckRun`, `checkRuns`, `red`, `green` | The check runs on a commit, the newest of each name; a run that finished red (failure, timed out, startup failure; not cancelled) or green (success). |
 

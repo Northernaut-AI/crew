@@ -74,6 +74,26 @@ export async function rerun(origin: GitHubRepo, run: CheckRun, exec: GhExec, cwd
 	await ghFor(origin, exec, cwd).gh(["api", "-X", "POST", `repos/${origin.owner}/${origin.name}/${job ? `actions/jobs/${job}/rerun` : `check-runs/${run.id}/rerequest`}`, "--hostname", origin.host]);
 }
 
+/**
+ * Whether the repo has no CI at all (fix round 2), read fresh with REST only: no active workflow, no check run and no status on the base
+ * branch's last 5 commits, and no check suite on the PR's head. A failed read throws: unknown, so crew waits and never merges on it.
+ */
+export async function noCiNow(origin: GitHubRepo, base: string, head: string, exec: GhExec, cwd: string): Promise<boolean> {
+	const { api } = ghFor(origin, exec, cwd);
+	const count = async (path: string, jq: string) => Number((await api(path, jq, false)).trim());
+	const some = (n: number) => {
+		if (!Number.isInteger(n)) throw new Error("GitHub gave no count");
+		return n > 0;
+	};
+	if (some(await count("actions/workflows?per_page=100", '[.workflows[] | select(.state == "active")] | length'))) return false;
+	if (some(await count(`commits/${head}/check-suites?per_page=1`, ".total_count"))) return false;
+	const commits = (await api(`commits?sha=${encodeURIComponent(base)}&per_page=5`, ".[].sha", false)).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+	for (const sha of commits) {
+		if (some(await count(`commits/${sha}/check-runs?per_page=1`, ".total_count")) || some(await count(`commits/${sha}/status`, ".total_count"))) return false;
+	}
+	return true;
+}
+
 /** A run that finished red. A cancelled run is not red: a newer push or a person cancels runs. */
 export const red = (r: CheckRun): boolean => r.status === "completed" && ["failure", "timed_out", "startup_failure"].includes(r.conclusion ?? "");
 export const green = (r: CheckRun): boolean => r.status === "completed" && r.conclusion === "success";

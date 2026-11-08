@@ -36,6 +36,8 @@ interface Gh {
 	reviews: { id: number; state: string; user: string }[];
 	/** GitHub takes a re-run request (else it refuses it); the re-runs asked for. */
 	rerunOk?: boolean;
+	/** What the no-CI reads find (REST): active workflows, check suites on the head, check runs and statuses on the base's commits; `fail`: a read fails. */
+	ci: { workflows: number; suites: number; baseRuns: number; baseStatuses: number; fail?: boolean };
 	/** The PR's files, as GitHub lists them. */
 	files: { filename: string; status: string; deletions: number }[];
 	reruns: string[];
@@ -50,7 +52,7 @@ interface Gh {
 function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 	const gh: Gh = {
 		pr: { state: "OPEN", head: HEAD, base: "main", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", rollup: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] },
-		required: [{ name: "ci", bucket: "pass" }], reviews: [], reruns: [], files: [{ filename: "src/a.ts", status: "modified", deletions: 0 }], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
+		required: [{ name: "ci", bucket: "pass" }], reviews: [], reruns: [], ci: { workflows: 1, suites: 1, baseRuns: 1, baseStatuses: 0 }, files: [{ filename: "src/a.ts", status: "modified", deletions: 0 }], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
 	};
 	const ok = (out: string) => ({ code: 0, out });
 	const exec: GhExec = async (cmd, args) => {
@@ -75,6 +77,13 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		if (a === "api" && b === "-X") return gh.rerunOk ? (gh.reruns.push(args[3]), ok("")) : { code: 1, out: "HTTP 403: cannot re-run" };
 		if (a === "api" && /pulls\/7\/files/.test(b)) return ok(gh.files.map((x) => JSON.stringify(x)).join("\n"));
 		if (a === "api" && /pulls\/7\/reviews$/.test(b)) return ok(gh.reviews.map((r) => JSON.stringify(r)).join("\n"));
+		if (a === "api" && /actions\/workflows|check-suites|commits\?sha=|\/status$|check-runs\?per_page=1$/.test(b)) {
+			if (gh.ci.fail) return { code: 1, out: "HTTP 502" };
+			if (/actions\/workflows/.test(b)) return ok(`${gh.ci.workflows}\n`);
+			if (/check-suites/.test(b)) return ok(`${gh.ci.suites}\n`);
+			if (/commits\?sha=/.test(b)) return ok(`${PARENT}\n${"9".repeat(40)}\n`);
+			return ok(`${/\/status$/.test(b) ? gh.ci.baseStatuses : gh.ci.baseRuns}\n`);
+		}
 		if (a === "api" && /commits\/[0-9a-f]+\/check-runs/.test(b)) return ok((gh.runs[/commits\/([0-9a-f]+)\//.exec(b)![1]] ?? []).map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /commits\/[0-9a-f]+$/.test(b)) return ok(gh.parents.join("\n"));
 		throw new Error(`fake gh: ${args.join(" ")}`);
@@ -196,24 +205,47 @@ describe("auto merge (#116)", () => {
 		assert.equal(job.autoMerge?.merged?.sha, MERGE);
 	});
 
-	test("no checks at all: it merges once crew's own test round passed on that commit, and says the revert net cannot watch", async () => {
-		const s = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] } }, job: { tested: { sha: HEAD, exitCode: 0 } } });
+	const NO_CI = { workflows: 0, suites: 0, baseRuns: 0, baseStatuses: 0 };
+	test("no CI at all: it merges once crew's own test round passed on that commit, and says the revert net cannot watch", async () => {
+		const s = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] }, ci: NO_CI }, job: { tested: { sha: HEAD, exitCode: 0 } } });
 		const job = await driveAutoMerge(s.d, s.job.id);
 		assert.equal(s.merges().length, 1);
 		assert.equal(job.autoMerge?.phase, "end");
 		assert.match(job.autoMerge?.result ?? "", /no CI: the revert net cannot watch it/);
 		assert.match(s.calls(), /no CI: the revert net cannot watch it/);
-		assert.ok(s.clock.t - Date.parse("2026-11-08T10:00:00Z") >= 2 * 60_000, "it gave the checks two minutes to show up first");
 	});
 
 	for (const [what, tested] of [["no test round", undefined], ["a failed test round", { sha: HEAD, exitCode: 1 }], ["a test round on another commit", { sha: "e".repeat(40), exitCode: 0 }]] as const) {
-		test(`no checks at all and ${what}: the PR stays open`, async () => {
-			const s = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] } }, job: tested ? { tested } : {} });
+		test(`no CI at all and ${what}: the PR stays open`, async () => {
+			const s = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] }, ci: NO_CI }, job: tested ? { tested } : {} });
 			const job = await driveAutoMerge(s.d, s.job.id);
 			assert.equal(s.merges().length, 0);
-			assert.match(job.autoMerge?.result ?? "", /left PR #7 open: the repo reports no checks, and crew ran no passing test round on this commit/);
+			assert.match(job.autoMerge?.result ?? "", /left PR #7 open: the repo has no CI, and crew ran no passing test round on this commit/);
 		});
 	}
+
+	const ciThere: [string, Partial<Gh["ci"]>][] = [["an active workflow", { workflows: 1 }], ["a check suite on the head", { suites: 1 }], ["a check run on the base", { baseRuns: 1 }], ["a status on the base", { baseStatuses: 1 }], ["a read that fails (unknown)", { fail: true }]];
+	for (const [what, ci] of ciThere) {
+		test(`no check on the PR yet but ${what}: it waits for checks, never merges on its own test round`, async () => {
+			const s = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] }, ci: { ...NO_CI, ...ci } }, job: { tested: { sha: HEAD, exitCode: 0 } } });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(s.merges().length, 0);
+			assert.match(job.autoMerge?.result ?? "", /left PR #7 open: 30 minutes passed \(last look: no check is reported on the PR yet\)/);
+		});
+	}
+
+	test("no CI is decided at each look, never kept: CI that shows up later is waited for and watched", async () => {
+		const s = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [], mergeable: "UNKNOWN" }, ci: NO_CI }, job: { tested: { sha: HEAD, exitCode: 0 } } });
+		s.d.sleep = async (ms) => {
+			s.clock.t += ms;
+			Object.assign(s.gh, { required: [{ name: "ci", bucket: "pass" }], ci: { workflows: 1, suites: 1, baseRuns: 1, baseStatuses: 0 } });
+			Object.assign(s.gh.pr, { mergeable: "MERGEABLE", rollup: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] });
+		};
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 1);
+		assert.equal(job.autoMerge?.noCi, undefined);
+		assert.match(job.autoMerge?.result ?? "", /main stayed green/, "the revert net watched it");
+	});
 
 	test("past the deadline nothing is merged, also by a catch-up days later", async () => {
 		const s = setup();

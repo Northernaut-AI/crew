@@ -18,7 +18,7 @@ import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
 import { defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { CI_GLOBS } from "./list-stops.ts";
 import { tier2Hits } from "./ci-checks.ts";
-import { changeRequested, checkRuns, green, mergeCommit, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
+import { changeRequested, checkRuns, green, mergeCommit, noCiNow, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
 import { FULL_SHA, type GhExec, type GitHubRepo, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
 import { autoMergeFor, folderKey, readSettings } from "./settings.ts";
@@ -81,18 +81,17 @@ export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
 	return !why;
 }
 
-/** How long a PR with no check at all waits for one to show up before crew takes it that the repo has no CI. */
-export const NO_CI_GRACE_MS = 2 * 60_000;
 /** The label a person puts on a PR to stop crew from merging it. */
 export const HOLD_LABEL = "crew:hold";
 
 type PrNow = Awaited<ReturnType<typeof readListPr>>;
 
 /**
- * The checks the merge waits for: the base's required checks when it has any, else every check on the head, else (no check at all) crew's
- * own passing test round on this commit (`noCi`: the revert net then cannot watch). A reason to wait, `{ leave }`, or undefined: green.
+ * The checks the merge waits for: the base's required checks when it has any, else every check on the head, else, only when the repo has no
+ * CI at all (`noCiNow`, decided fresh at this look), crew's own passing test round on this commit ("noCi": the revert net then cannot watch).
+ * A reason to wait, `{ leave }`, "noCi", or undefined: green.
  */
-async function checksReason(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, origin: GitHubRepo, t: number): Promise<string | { leave: string } | undefined> {
+async function checksReason(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, origin: GitHubRepo): Promise<string | { leave: string } | "noCi" | undefined> {
 	const required = await requiredChecks(origin, s.pr, d.exec, d.cwd);
 	if (required !== "none" && required.length) {
 		const failed = required.filter((c) => c.bucket === "fail" || c.bucket === "cancel").map((c) => c.name);
@@ -103,34 +102,33 @@ async function checksReason(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow
 	if (pr.ci.state === "failing") return `checks failed: ${few(pr.ci.checks.filter((c) => c.state === "failed").map((c) => c.name))}`;
 	if (pr.ci.state === "running") return "checks still run";
 	if (pr.ci.checks.length) return pr.succeeded.length ? undefined : "every check was skipped: nothing tested this code";
-	if (t - Date.parse(s.since) < NO_CI_GRACE_MS) return "no check is reported on the PR yet";
-	if (!(job.tested?.sha === job.pushedSha && job.tested?.exitCode === 0)) return { leave: "the repo reports no checks, and crew ran no passing test round on this commit (runTests)" };
-	s.noCi = true;
-	return undefined;
+	if (!(await noCiNow(origin, s.base!, pr.head, d.exec, d.cwd).catch(() => false))) return "no check is reported on the PR yet"; // CI there, or unknown: wait
+	if (!(job.tested?.sha === job.pushedSha && job.tested?.exitCode === 0)) return { leave: "the repo has no CI, and crew ran no passing test round on this commit (runTests)" };
+	return "noCi";
 }
 
 /**
  * Why crew does not merge now, re-validated from GitHub: a reason to wait (it may change), `{ leave }` for good, or undefined. Checked at
  * every look, the catch-up after a restart included (owner's ruling, fix round 1).
  */
-async function notYet(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, origin: GitHubRepo, t: number): Promise<string | { leave: string } | undefined> {
+async function notYet(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, origin: GitHubRepo): Promise<string | { leave: string } | { noCi: true } | undefined> {
 	const held = revertWaiting(d, job);
 	if (held) return `a revert crew opened in this folder (job ${held.id}) waits for you: crew merges nothing here until you clear it`;
 	if (pr.base !== s.base) return `the PR goes into ${pr.base}, not ${s.base} where crew opened it`;
 	if (pr.isDraft) return "the PR is a draft";
 	if (pr.labels.includes(HOLD_LABEL)) return `a person put the ${HOLD_LABEL} label on it`;
-	const checks = await checksReason(d, job, s, pr, origin, t);
-	if (checks) return checks;
+	const checks = await checksReason(d, job, s, pr, origin);
+	if (checks && checks !== "noCi") return checks;
 	if (pr.reviewDecision === "CHANGES_REQUESTED" || (await changeRequested(origin, s.pr, d.exec, d.cwd))) return "a reviewer asks for changes";
 	const open = await unresolvedThreads(origin, s.pr, d.exec, d.cwd);
 	if (open) return `${open} review thread${open === 1 ? " is" : "s are"} not resolved`;
 	if (pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY") return `the PR conflicts with ${pr.base}`;
 	if (pr.mergeable === "UNKNOWN" || pr.mergeStateStatus === "UNKNOWN") return "GitHub is still checking whether the PR can merge";
-	return undefined;
+	return checks === "noCi" ? { noCi: true } : undefined;
 }
 
 /** One look of the checks phase: wait with the reason, leave the PR open for good, or merge it. */
-async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState, t: number): Promise<Look> {
+async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Look> {
 	if (!mergeOn(d, job)) return { leave: "Merge my PRs (autoMerge) is off now for this folder" }; // read again at each look
 	const origin = prRepo(job);
 	const pr = await readListPr(origin, s.pr, d.exec, d.cwd);
@@ -140,9 +138,10 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState, t: number): 
 	const ci = tier2Hits((await prFiles(origin, s.pr, d.exec, d.cwd)).map((f) => f.path), CI_GLOBS); // GitHub's list: what would merge
 	if (ci.length) return { leave: `it changes CI (${few(ci)}), so its own checks cannot be trusted: a person merges it` };
 	s.base ??= job.prBase ?? (await defaultBranch(origin, d.exec, d.cwd)); // where crew opened it
-	const why = await notYet(d, job, s, pr, origin, t);
+	const why = await notYet(d, job, s, pr, origin);
 	if (typeof why === "string") return { wait: why };
-	if (why) return why;
+	if (why && "leave" in why) return why;
+	const noCi = !!why; // decided at this look, kept only with the merge
 	const stop = stopNow(d, job.id) ?? (cancelRequested(d.store.dir, job.id) ? "a person asked to stop it" : !mergeOn(d, job) ? "Merge my PRs (autoMerge) is off now for this folder" : undefined); // from disk, right before the merge
 	if (stop) return { leave: stop };
 	try {
@@ -153,6 +152,7 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState, t: number): 
 		if (!sha) return { wait: e instanceof Error ? e.message : String(e) };
 		s.merged = { sha };
 	}
+	if (noCi) s.noCi = true;
 	return "merged";
 }
 
@@ -270,7 +270,7 @@ async function look(d: MergeDeps, job: Job): Promise<"wait" | "end"> {
 	}
 	let look: Look;
 	try {
-		look = s.phase === "checks" ? await mergeLook(d, job, s, t) : await watchLook(d, job, s);
+		look = s.phase === "checks" ? await mergeLook(d, job, s) : await watchLook(d, job, s);
 	} catch (e) {
 		look = { wait: `a GitHub read failed (${e instanceof Error ? e.message.slice(0, 200) : e})` }; // looked at again; never merged on it
 	}
