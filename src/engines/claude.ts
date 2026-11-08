@@ -150,6 +150,9 @@ export function claudeEnv(req: StepRequest, base: NodeJS.ProcessEnv, hook: Recor
 	return { ...withoutSecrets(Object.fromEntries(Object.entries(env).filter(([k]) => !dropped(k))), (k) => name(k) === "ANTHROPIC_API_KEY"), ...STEP_ENV, ...hook };
 }
 
+/** What a step cut off before its result says: the words of LIVE_CHECK_FAILED (src/gate-proof.ts), so the job keeps no proof of the gate. */
+export const UNCHECKED = "crew could not finish the live check of its tool calls, so crew refuses its result";
+
 export class ClaudeEngine implements Engine {
 	readonly sandbox = false;
 	private readonly command: string;
@@ -190,6 +193,12 @@ export class ClaudeEngine implements Engine {
 		if (req.budgetUsd === undefined) throw new Error("crew gave this step no budget, and a Claude Code step needs one (--max-budget-usd)");
 		const dir = join(this.home, "claude-steps", req.sessionId);
 		const marker = join(dir, "session");
+		// An attempt that crew itself never saw end (crew was killed or crashed while Claude Code ran) had no live check of its tool calls.
+		const open = join(dir, "attempt-open");
+		if (existsSync(open)) {
+			rmSync(open, { force: true });
+			throw new Error(`the last attempt of this ${req.role} step ended with crew itself (crew was stopped or crashed) before Claude Code gave its result: ${UNCHECKED}. Resume the job again to run the step`);
+		}
 		// A resume whose cut-off attempt never got to Claude Code's init event (no login, a refused variable, a crash) has no session: it starts again, with the whole prompt.
 		const resume = req.resume && existsSync(marker);
 		const prompt = req.resume && !resume ? req.startPrompt : req.prompt;
@@ -212,8 +221,10 @@ export class ClaudeEngine implements Engine {
 		});
 		try {
 			await this.prepare(req, dir, source, names, extra);
+			writeFileSync(open, ""); // removed below whenever crew sees the attempt end, also on an error
 			return await this.attempt(req, prompt, resume, argsFor, env, { log, marker, login });
 		} finally {
+			rmSync(open, { force: true });
 			rmSync(plugin, { recursive: true, force: true }); // the skill copies live only while their step runs (#195)
 		}
 	}
@@ -294,6 +305,8 @@ export class ClaudeEngine implements Engine {
 			const spent = () => (collector.sessionStarted ? budget : 0);
 			const unknown = () => (collector.sessionStarted ? `its spend is unknown, so crew counts the step's whole budget ($${budget.toFixed(2)})` : "it ended before Claude Code started its session, so it spent nothing");
 			const fail = (e: unknown) => reject(withCost(e, spent()));
+			// Cut off before its result (a timeout, a kill, Claude Code's own crash): the coverage and input checks never ran, so fail closed.
+			const cutOff = (why: string) => (collector.sessionStarted ? `${why}; ${UNCHECKED}` : why);
 			// A tool ran that the hook did not answer (a settings file Claude Code ignored, managed settings that drop hooks): stop at once.
 			collector.onStop = (why) => {
 				killTree(child.pid);
@@ -301,14 +314,15 @@ export class ClaudeEngine implements Engine {
 			};
 			req.signal?.addEventListener("abort", () => {
 				killTree(child.pid);
-				fail(req.signal!.reason);
+				const reason: unknown = req.signal!.reason;
+				fail(collector.sessionStarted ? new Error(cutOff(reason instanceof Error ? reason.message : String(reason))) : reason);
 			}, { once: true });
 			let err = "";
 			let marked = existsSync(files.marker);
 			const limit = req.timeoutMs ?? this.timeoutMs;
 			const timer = setTimeout(() => {
 				killTree(child.pid);
-				fail(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min; ${unknown()}`));
+				fail(new Error(cutOff(`${req.role} step timed out after ${Math.round(limit / 60_000)} min; ${unknown()}`)));
 			}, limit);
 			child.stdout.on("data", (d) => {
 				collector.push(String(d));
@@ -329,7 +343,7 @@ export class ClaudeEngine implements Engine {
 			child.on("close", (code) => {
 				clearTimeout(timer);
 				try {
-					if (!collector.finished) return fail(Object.assign(new Error(`claude exited ${code} with no result (${err.slice(-500).trim() || collector.tail || "no output"}); ${unknown()}`), /session id \S+ is already in use/i.test(err) ? { sessionInUse: true } : {}));
+					if (!collector.finished) return fail(Object.assign(new Error(cutOff(`claude exited ${code} with no result (${err.slice(-500).trim() || collector.tail || "no output"}); ${unknown()}`)), /session id \S+ is already in use/i.test(err) ? { sessionInUse: true } : {}));
 					resolve(collector.result(parseGateLog(readFileSync(files.log, "utf8")), files.login));
 				} catch (e) {
 					reject(e); // a run that ended with a result: its cost is on the error

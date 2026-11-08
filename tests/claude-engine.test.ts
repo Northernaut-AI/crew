@@ -252,6 +252,26 @@ describe("ClaudeEngine (#172)", () => {
 		await assert.rejects(new ClaudeEngine({ command: join(s.dir, "no-such-claude"), home: s.home, piRepo: s.piRepo, env: fakeEnv(), jev: async () => ({ unavailable: NO_JEV }) }).runStep(req()), (e: Error & { cost?: number }) => /ENOENT/.test(e.message) && e.cost === undefined, "claude did not start: nothing spent");
 	});
 
+	test("fix-INT1: a step cut off after its session started (a timeout, a kill, Claude Code's or crew's own crash) is a failed live check", async () => {
+		const { LIVE_CHECK_FAILED } = await import("../src/gate-proof.ts");
+		const live = (e: Error) => LIVE_CHECK_FAILED.test(e.message);
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_HANG: "1" }), { timeoutMs: 1500 }).runStep(req()), (e: Error) => /timed out/.test(e.message) && live(e));
+		writeFileSync(join(s.dir, "init-only.jsonl"), `${readFileSync(STEP_STREAM, "utf8").split("\n")[0]}\n`);
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: join(s.dir, "init-only.jsonl") })).runStep(req()), (e: Error) => /no result/.test(e.message) && live(e), "Claude Code exited with no result");
+		const kill = new AbortController();
+		const killed = engine(fakeEnv({ FAKE_CLAUDE_HANG: "1" })).runStep(req({ signal: kill.signal }));
+		setTimeout(() => kill.abort(new Error("killed")), 1200);
+		await assert.rejects(killed, (e: Error) => /killed/.test(e.message) && live(e));
+		writeFileSync(join(s.dir, "none.jsonl"), "");
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: join(s.dir, "none.jsonl"), FAKE_CLAUDE_EXIT: "1" })).runStep(req()), (e: Error) => !live(e), "no session: nothing ran, the proof stands");
+		const crashed = req();
+		mkdirSync(join(s.home, "claude-steps", crashed.sessionId), { recursive: true });
+		writeFileSync(join(s.home, "claude-steps", crashed.sessionId, "attempt-open"), ""); // crew died while this attempt ran
+		await assert.rejects(engine().runStep(crashed), (e: Error) => /ended with crew itself/.test(e.message) && live(e));
+		assert.equal((await engine().runStep(crashed)).text.length > 0, true, "the next resume runs the step");
+		assert.equal(existsSync(join(s.home, "claude-steps", crashed.sessionId, "attempt-open")), false, "crew saw that attempt end");
+	});
+
 	test("the env: CREW_* job variables from the job only, crew's Claude Code folder, every CLAUDE_* of crew's own dropped", async () => {
 		const shell = fakeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "x", CLAUDE_CONFIG_DIR: "/mine", CLAUDECODE: "1", CLAUDE_ADDITIONAL_DIRECTORIES: "/etc", CREW_CLAUDE_ROOT: "/evil", CREW_JEV_CHANNEL: "/evil.sock", CREW_JEV_TOKEN: "mine", TYPESAFE_API_KEY: "ts-key", CREW_ALLOWED_COMMANDS: '["rm -rf /"]', CREW_HOME: "/elsewhere", KEEP_ME: "yes", ANTHROPIC_MODEL: "claude-x", ANTHROPIC_CUSTOM_HEADERS: "X: y", ANTHROPIC_API_KEY: "key", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe", ...LOGIN_ACCESS });
 		await engine(shell).runStep(req({ grantedCommands: ["npm test"], tier2Globs: [".claude/**"] }));
