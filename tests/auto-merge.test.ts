@@ -11,6 +11,7 @@ import { listPrecedents, precedentsFor, recordDecisions, recordOutcome } from ".
 import { Crew } from "../src/flow.ts";
 import { type RequiredCheck, requiredChecks } from "../src/merge-gh.ts";
 import { localRefs } from "../src/ci-refs.ts";
+import { defaultBranch } from "../src/list-pr.ts";
 import { type GhExec, jsonValue, oneLine } from "../src/pr.ts";
 import { autoMergeFor, checkSettings, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
@@ -891,6 +892,10 @@ describe("gh as it answers on the owner's PC (gh 2.102.0, fix round 3)", () => {
 		assert.deepEqual(await requiredChecks(origin, 7, answering(1, `no checks reported on the 'crew/x' branch\n${GH_NOTICE}`), "/"), []);
 		await assert.rejects(requiredChecks(origin, 7, answering(1, `HTTP 502: Bad Gateway\n${GH_NOTICE}`), "/"), /gh pr checks failed: HTTP 502/);
 		await assert.rejects(requiredChecks(origin, 7, answering(0, GH_NOTICE), "/"), /gh pr checks failed/, "no array, no known message");
+	});
+	test("the default branch is one branch name, never a gh notice in its place (fix round 4)", async () => {
+		assert.equal(await defaultBranch(origin, answering(0, `main\n${GH_NOTICE}`), "/"), "main");
+		await assert.rejects(defaultBranch(origin, answering(0, GH_NOTICE), "/"), /no single default branch/);
 	});
 	test("gh's JSON is read past a notice, also when it is indented; a count must be the one count line", () => {
 		assert.deepEqual(jsonValue(`${JSON.stringify({ a: [1, 2] }, null, 2)}\n${GH_NOTICE}`), { a: [1, 2] });

@@ -50,7 +50,7 @@ export async function readListPr(origin: GitHubRepo, n: number, exec: GhExec, cw
 /** The repo's default branch: where a PR crew opened with no chosen base goes. */
 export async function defaultBranch(origin: GitHubRepo, exec: GhExec, cwd: string): Promise<string> {
 	const out = await ghFor(origin, exec, cwd).gh(["repo", "view", origin.slug, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"]);
-	return (out.split(/\r?\n/).find((l) => l.trim()) ?? "").trim(); // stdout comes first, before any gh notice
+	return oneLine(out, /^(?!-)(?!.*\.\.)[\w./-]+$/, "default branch"); // a branch name (actions.ts SAFE_BRANCH), never a gh notice
 }
 
 /**
