@@ -1,7 +1,15 @@
 /* ---- the Jobs inbox, the stage bar and the decision box. Loaded after app.css. ---- */
 
 /* Groups: Needs you and Running stay open; the rest fold. */
-.group-sec > .group-title, .group-sec > summary > .group-title { margin: 0 0 0.5rem; }
+.group-sec > .group-title, .group-sec > .group-head, .group-sec > summary > .group-title { margin: 0 0 0.5rem; }
+.group-head { display: flex; align-items: center; gap: 0.5rem; }
+.group-head > .group-title { flex: 1; min-width: 0; margin: 0; }
+.group-head > .filter-toggle { margin-left: auto; }
+.filter-toggle .count { margin-left: 0.35rem; background: var(--active-bg); color: var(--active); }
+/* A phone: the filters wait behind the Filter button, so the first card is above the fold. */
+.filter-body:not(.open) { display: none; }
+.filter-body > * + * { margin-top: 0.75rem; }
+.filter-body:not(.open) + .fab + .jobs-list { margin-top: 0; }
 .jobs-list > .group-sec + * { margin-top: 1.25rem; }
 .group-sec > .card + .card { margin-top: 0.5rem; }
 .group-sec > summary { display: flex; align-items: center; gap: 0.5rem; min-height: var(--tap); list-style: none; cursor: pointer; }
@@ -63,7 +71,10 @@
 /* Two panes from a small tablet up: the inbox at the left, the job at the right. */
 @media (min-width: 768px) {
 	#view:has(.split) { max-width: none; }
-	.split .fab { position: static; flex: 1 1 100%; min-height: var(--tap); border-radius: 12px; box-shadow: none; }
+	.filter-body:not(.open) { display: block; }
+	.filter-toggle, .jobs-list > .group-head:has(> .filter-toggle:only-child) { display: none; }
+	.filter-body:not(.open) + .fab + .jobs-list { margin-top: 0.75rem; }
+	.split .fab { position: static; width: 100%; min-height: var(--tap); border-radius: 12px; box-shadow: none; }
 	.split .jobs-list { padding-bottom: 0; }
 }
 /* The decision box stays beside the plan or the review while you read it. */

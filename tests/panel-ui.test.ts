@@ -205,6 +205,19 @@ describe("panel UI helpers", () => {
 		assert.deepEqual(["approve", "resume", "reject", "watch", "none"].map((next) => isWaiting({ next })), [true, true, true, false, false]);
 	});
 
+	test("a phone shows Needs you first: the filters wait behind one Filter button with a count; from 768 px they always show", () => {
+		const jobs = ui("jobs.js");
+		assert.match(jobs, /const active = \[status, q, folder && !byFolder\]\.filter\(Boolean\)\.length;/);
+		assert.match(jobs, /id="filter-toggle" aria-expanded="\$\{!!state\.filtersOpen\}" aria-controls="filter-body">Filter\$\{active \? ` <span class="count">\$\{active\}<span class="sr"> active<\/span><\/span>` : ""\}/);
+		assert.match(jobs, /headRow\(g, i \? "" : toggle\)/, "the button sits in the first heading only");
+		assert.match(jobs, /groupHtml\(g, i \? "" : toggle\)/);
+		assert.match(jobs, /<div id="filter-body" class="filter-body\$\{state\.filtersOpen \? " open" : ""\}">[^]*id="f-q"[^]*id="f-status"[^]*viewBtn\("status", "By status"\)[^]*<\/div>\n\t\t<\/div>\n\t\t<button class="fab"/, "search, status, grouping and folders are behind it; New job is not");
+		assert.ok(jobs.indexOf('id="filter-body"') < jobs.indexOf("data-results>"), "the filters stay outside the parts a refresh replaces, so typing keeps the focus");
+		const css = allCss();
+		assert.match(css, /\n\.filter-body:not\(\.open\) \{ display: none; \}/);
+		assert.match(css, /@media \(min-width: 768px\) \{[^}]*\}\n\t\.filter-body:not\(\.open\) \{ display: block; \}\n\t\.filter-toggle,/);
+	});
+
 	test("a wide screen with no job chosen opens the first that needs you, and keeps it while it exists", () => {
 		const jobs = [{ id: "run", next: "watch" }, { id: "held", next: "approve" }, { id: "a", next: "approve" }, { id: "b", next: "resume" }];
 		assert.equal(autoSelect(jobs, ["held"]), "a", "the first of Needs you: a held push approval is not in it");

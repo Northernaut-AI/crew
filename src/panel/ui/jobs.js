@@ -37,10 +37,13 @@ const jobCard = (j) => (isWaiting(j) ? needsCard(j) : jobRow(j));
 
 const groupHead = (g) => `<h2 class="group-title" id="g-${g.key}">${esc(g.title)} <span class="count">${g.jobs.length}<span class="sr"> ${g.jobs.length === 1 ? "job" : "jobs"}</span></span>${g.path ? ` <span class="mono meta" title="${esc(g.path)}">${esc(g.path)}</span>` : ""}</h2>`;
 
+/** The first heading carries the phone's Filter button, so Needs you is the first thing under the header. */
+const headRow = (g, extra) => (extra ? `<div class="group-head">${groupHead(g)}${extra}</div>` : groupHead(g));
+
 /** A folded group keeps your choice across the refresh that rebuilds the page (the toggle handler saves it under data-step). */
-function groupHtml(g) {
+function groupHtml(g, extra) {
 	const cards = g.jobs.map(jobCard).join("");
-	if (!g.collapsed) return `<section class="group-sec" aria-labelledby="g-${g.key}">${groupHead(g)}${cards || `<p class="none">Nothing needs you.</p>`}</section>`;
+	if (!g.collapsed) return `<section class="group-sec" aria-labelledby="g-${g.key}">${headRow(g, extra)}${cards || `<p class="none">Nothing needs you.</p>`}</section>`;
 	const key = `group:${g.key}`;
 	return `<details class="group-sec" data-step="${key}" ${state.openSteps[key] ? "open" : ""}><summary>${groupHead(g)}</summary>${cards}</details>`;
 }
@@ -58,13 +61,19 @@ export async function jobList() {
 	const viewBtn = (id, label) => `<button class="seg-btn" data-jobs-view="${id}" aria-pressed="${state.jobsView === id}">${label}</button>`;
 	const pill = (path, label) => `<button class="pill" data-folder="${esc(path)}" aria-pressed="${folder === path}" ${path ? `title="${esc(path)}"` : ""}>${esc(label)}</button>`;
 	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : `<p class="empty">No jobs yet. Start one with New job.</p>`;
+	const active = [status, q, folder && !byFolder].filter(Boolean).length;
+	// A phone shows the filters only after a tap on this button (the CSS hides it from 768 px, where the filters always show).
+	const toggle = `<button type="button" class="btn small filter-toggle" id="filter-toggle" aria-expanded="${!!state.filtersOpen}" aria-controls="filter-body">Filter${active ? ` <span class="count">${active}<span class="sr"> active</span></span>` : ""}</button>`;
 	// The summary row comes right after what needs you: it is what crew did without you.
-	const body = byFolder ? groups.map((g) => `${groupHead(g)}${g.jobs.map(jobCard).join("")}`).join("") : groups.map((g) => `${groupHtml(g)}${g.key === "needs" ? digest : ""}`).join("");
+	const body = byFolder ? groups.map((g, i) => `${headRow(g, i ? "" : toggle)}${g.jobs.map(jobCard).join("")}`).join("") : groups.map((g, i) => `${groupHtml(g, i ? "" : toggle)}${g.key === "needs" ? digest : ""}`).join("");
 	return `<div class="stack">
-		<div class="row toolbar"><input class="field grow" id="f-q" type="search" placeholder="Search" value="${esc(q)}" aria-label="Search jobs"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select><button class="fab" data-new-job>+ New job</button></div>
-		<div class="row"><div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>
-		${!byFolder && folders.length > 1 ? `<div class="pills" role="group" aria-label="Folder">${pill("", "All folders")}${folders.map((p) => pill(p, folderName(p))).join("")}</div>` : ""}</div>
-		<div class="stack jobs-list" data-results>${shown.length ? body : none}</div>
+		<div id="filter-body" class="filter-body${state.filtersOpen ? " open" : ""}">
+			<div class="row toolbar"><input class="field grow" id="f-q" type="search" placeholder="Search" value="${esc(q)}" aria-label="Search jobs"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select></div>
+			<div class="row"><div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>
+			${!byFolder && folders.length > 1 ? `<div class="pills" role="group" aria-label="Folder">${pill("", "All folders")}${folders.map((p) => pill(p, folderName(p))).join("")}</div>` : ""}</div>
+		</div>
+		<button class="fab" data-new-job>+ New job</button>
+		<div class="stack jobs-list" data-results>${shown.length ? body : `<div class="group-head">${toggle}</div>${none}`}</div>
 	</div>`;
 }
 
@@ -72,4 +81,9 @@ document.addEventListener("click", (ev) => {
 	const t = ev.target.closest?.("button");
 	// A link inside the page: a #hash would change the screen, so the button moves the view and the focus.
 	if (t?.dataset.jump) document.getElementById(t.dataset.jump)?.focus();
+	if (t?.id === "filter-toggle") {
+		state.filtersOpen = !state.filtersOpen;
+		t.setAttribute("aria-expanded", String(state.filtersOpen));
+		document.getElementById("filter-body")?.classList.toggle("open", state.filtersOpen);
+	}
 });

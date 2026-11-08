@@ -1212,7 +1212,7 @@ The Jobs page as an inbox, the stage bar and the navigation. No DOM access: the 
 
 | Name | Purpose |
 | --- | --- |
-| `jobList` | The inbox: the search, status, group and folder filters, then the groups of `inboxGroups`, with the summary row after **Needs you**. A waiting job is a card with its reason, stage bar and action; the others are compact rows. The title is the link and covers the card. |
+| `jobList` | The inbox: the search, status, group and folder filters (on a phone behind the **Filter** button in the first heading, with a count), then the groups of `inboxGroups`, with the summary row after **Needs you**. A waiting job is a card with its reason, stage bar and action; the others are compact rows. The title is the link and covers the card. |
 
 ## src/panel/ui/budget.js
 
