@@ -31,6 +31,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+          package-manager-cache: false
       - name: Any newer Pi or Claude Code release?
         id: check
         env:
@@ -72,6 +73,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+          package-manager-cache: false
       - name: The northernaut-pi commit CI pins
         id: pin
         continue-on-error: true
@@ -139,6 +141,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+          package-manager-cache: false
       - name: Open the issue
         env:
           GH_TOKEN: ${{ github.token }}

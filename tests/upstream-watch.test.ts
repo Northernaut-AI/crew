@@ -223,5 +223,52 @@ test("no checkout keeps GITHUB_TOKEN in .git/config, and the upstream code runs 
 	assert.doesNotMatch(jobs.test, /gh issue|issues: write/);
 	assert.match(jobs.report, /^    needs: \[check, test\]$/m);
 	assert.match(jobs.report, /^    if: always\(\) && needs\.check\.outputs\.new == 'true'$/m, "a test job that failed still gets its issue");
-	assert.doesNotMatch(watch, /\$\{\{ needs\.[\w.]+ \}\}"?\s*(?:>|\|)|run: .*\$\{\{ needs\./, "the test job's outputs reach a shell only through env");
+	const release = jobsOf(read(".github/workflows/release.yml"));
+	assert.deepEqual(Object.keys(release), ["test", "release"]);
+	assert.deepEqual(perms(release.test), ["contents: read"], "the release's tests (and the Pi they install) cannot write");
+	assert.match(release.test, /npm test/);
+	assert.deepEqual(perms(release.release), ["contents: write"]);
+	assert.match(release.release, /^    needs: test$/m);
+	assert.match(release.release, /gh release create/);
+	assert.doesNotMatch(release.release, /npm (ci|test|install|run)|node --test|pi-coding-agent|repository: Northernaut-AI/, "the job that can write installs nothing and runs no test");
+});
+
+/** The text of every `run:` of a workflow: a one-line value, or a `|` / `>` block (the lines indented deeper than its key). */
+function runBlocks(yaml: string): string[] {
+	const lines = yaml.split(/\r?\n/);
+	const out: string[] = [];
+	lines.forEach((line, i) => {
+		const m = /^(\s*)(?:- )?run:\s*(.*)$/.exec(line);
+		if (!m) return;
+		if (!/^[|>][+-]?\s*$/.test(m[2])) return void out.push(m[2]);
+		const keyIndent = m[1].length + (line.trimStart().startsWith("- ") ? 2 : 0);
+		const body: string[] = [];
+		for (let j = i + 1; j < lines.length && (!lines[j].trim() || lines[j].search(/\S/) > keyIndent); j++) body.push(lines[j]);
+		out.push(body.join("\n"));
+	});
+	return out;
+}
+
+const WORKFLOWS = [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/upstream-watch.yml"];
+
+test("no `run:` block puts a job's or a step's output into the script's text: they reach a shell only through env (#198)", () => {
+	assert.deepEqual(runBlocks("    steps:\n      - run: echo ${{ needs.a.outputs.b }}\n      - name: x\n        run: |\n          a\n          echo ${{ steps.s.outputs.o }}\n\n          b\n        env:\n          X: ${{ needs.a.outputs.b }}\n"), ["echo ${{ needs.a.outputs.b }}", "          a\n          echo ${{ steps.s.outputs.o }}\n\n          b"], "the helper reads one-line and block runs, and stops at the next key");
+	for (const file of WORKFLOWS) {
+		const runs = runBlocks(read(file));
+		assert.ok(runs.length, file);
+		for (const r of runs) {
+			assert.doesNotMatch(r, /\$\{\{\s*needs\./, `${file}: ${r.slice(0, 80)}`);
+			assert.doesNotMatch(r, /\$\{\{\s*steps\.[\w-]+\.outputs/, `${file}: ${r.slice(0, 80)}`);
+		}
+	}
+});
+
+test("no workflow caches, shares artifacts or runs on pull_request_target; setup-node caches nothing (#198)", () => {
+	for (const file of WORKFLOWS) {
+		const yaml = read(file);
+		assert.doesNotMatch(yaml, /actions\/cache@|upload-artifact|download-artifact|pull_request_target/, file);
+		const setups = yaml.split(/\r?\n(?=\s+- )/).filter((st) => /uses: actions\/setup-node@/.test(st));
+		assert.ok(setups.length, file);
+		for (const st of setups) assert.match(st, /^\s+package-manager-cache: false\s*$/m, `${file}: setup-node with no cache`);
+	}
 });
