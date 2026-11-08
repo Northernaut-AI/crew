@@ -6,11 +6,11 @@ Run `crew` with no command to see the short help.
 
 | Command | What it does |
 | --- | --- |
-| [`crew run`](#crew-run) | Starts a job. It plans, then waits for approval. |
+| [`crew run`](#crew-run) | Starts a job. With the permission gate it skips both approvals by default and stops on the stop list. |
 | [`crew run --ci`](#crew-run---ci) | Runs a job to its end with no human. |
 | [`crew publish`](#crew-publish) | Pushes a verified CI hand-off and opens its draft PR. |
 | [`crew status`](#crew-status) | Lists jobs, or shows one. |
-| [`crew stats`](#crew-stats) | Shows step time and cost for each role, from all jobs. |
+| [`crew stats`](#crew-stats) | Shows step time and cost for each role, and how often crew needed a person. |
 | [`crew approve`](#crew-approve) | Approves the plan, the push, or a human fix. |
 | [`crew reject`](#crew-reject) | Cancels a job, or denies a parked job's commands. |
 | [`crew precedents`](#crew-precedents) | Lists your earlier grants and rejects per repo, and removes one. |
@@ -19,6 +19,7 @@ Run `crew` with no command to see the short help.
 | [`crew log`](#crew-log) | Shows the outputs of steps. |
 | [`crew issues`](#crew-issues) | Lists the bugs and ideas that a job's steps reported, and can file them. |
 | [`crew improve`](#crew-improve) | Tests skill edits from a finished job. |
+| [`crew bench`](#crew-bench) | Runs finished jobs again with today's skills, prompts, models and engine, and compares. |
 | [`crew board`](#crew-board) | Starts jobs for ready GitHub issues, one issue you chose, or a list of issues you chose (a list run). |
 | [`crew merge`](#crew-merge) | Merges a PR at the commit you looked at. |
 | [`crew pr-ready`](#crew-pr-ready) | Takes a PR out of draft. |
@@ -49,27 +50,29 @@ j202611021906ab12  awaiting_plan_approval  round 1  $0.42/5  /path/to/repo
 ## crew run
 
 ```
-crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--run-tests | --no-run-tests]
+crew run "<task>" [--repo <path>] [--base <branch>] [--engine <pi|claude>] [--cost-cap <usd>]
+               [--no-issues | --file-issues] [--run-tests | --no-run-tests]
                [--auto-approve | --no-auto-approve]
                [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval]
                [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]
 ```
 
-Starts a job. The command returns when the plan is ready.
+Starts a job. The command returns when the job stops for a person or ends. With [Auto merge](configuration.md#auto-merge) on (the default), a `crew run` in a terminal then waits for the PR's checks, merges and watches the base (up to an hour), and prints `auto merge:` with the result; one the panel started ends at done, and the panel waits.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--repo <path>` | current folder | The repository to work in. |
 | `--base <branch>` | origin's default branch | The branch the job starts from. The reviewer reviews against it, and the PR goes into it unless `crew approve --base` names another. Not with `--ci`, which starts from its checkout. |
+| `--engine <pi\|claude>` | `CREW_ENGINE`, else `settings.json` `engine`, else `pi` | The agent engine for this job (#195): `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest). Saved on the job (`engine`), so every later step keeps it (`crew approve`, `crew resume`, a board or list run). Refused with `--ci` and with no permission gate (`claude`). |
 | `--cost-cap <usd>` | `.crew.json`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
 | `--no-issues` | settings, else off | The push files no issues. `crew issues <job> --file` still can. |
 | `--file-issues` | settings, else on | The job files what the steps reported when it stops, except when you reject it. Beats a global off. |
-| `--auto-approve` | settings, else off | Both skips: no person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |
+| `--auto-approve` | settings, else on with the gate (#188) | Both skips: no person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |
 | `--no-auto-approve` | | Beats a global on, for this job. |
-| `--skip-plan-approval` | settings, else off | No person approves the plan. Beats `--auto-approve`. Refused with no permission gate. |
-| `--no-skip-plan-approval` | | Beats a global on, for this job. |
-| `--skip-push-approval` | settings, else off | No person approves an approving review: crew pushes and opens a PR. Beats `--auto-approve`. Refused with no permission gate. |
-| `--no-skip-push-approval` | | Beats a global on, for this job. |
+| `--skip-plan-approval` | settings, else on with the gate | No person approves the plan. Beats `--auto-approve`. Refused with no permission gate. |
+| `--no-skip-plan-approval` | | Beats a global on and the default, for this job: a person reads the plan. |
+| `--skip-push-approval` | settings, else on with the gate | No person approves an approving review: crew pushes and opens a PR. Beats `--auto-approve`. Refused with no permission gate. |
+| `--no-skip-push-approval` | | Beats a global on and the default, for this job: a person approves the push. |
 | `--run-tests` | settings, else off | Crew runs the repo's test command on this machine before the first worker step and on each new commit, outside the permission gate. The worker can change what that command runs, so this runs agent-written code with your login. A sandbox job runs them in its container, never on the host. See [Security](security.md). |
 | `--no-run-tests` | | Beats a global on, for this job. |
 | `--triage` | settings (`triageNewJobs`), else off | Check for a duplicate first (#114): before any branch exists, a triager reads the repo's issues and PRs. A match stops the job (`cancelled`) and names it. With none, crew opens an issue for the task, assigns it to you and runs the job for it. Not sure, or a failed gh call: the job waits at `needs_human`; `crew approve` opens the issue and starts. See [New job and its issue](issues.md#new-job-and-its-issue). Refused with no permission gate. |
@@ -146,10 +149,22 @@ With a job id, shows that job. With no id, shows all jobs, oldest first.
 ## crew stats
 
 ```
-crew stats [--json]
+crew stats [--days <n>] [--folder <path>] [--json]
 ```
 
-Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. Crew counts steps that still run, but leaves them out of the times. The last line is the spending cap for all jobs, its window and the spend in it (`spend` in the JSON). See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs). With `--json`, the output is JSON.
+Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. Crew counts steps that still run, but leaves them out of the times. Then the spending cap for all jobs, its window and the spend in it (`spend` in the JSON). See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs).
+
+Then the outcomes (#177, `outcomes` in the JSON) of the jobs created in the last `--days` (default 30, at most 3650), for all folders and for each folder (a worktree job counts in its main checkout). `--folder` shows one folder.
+
+| Line | What it counts |
+| --- | --- |
+| person touches | Your approve, reject or resume of a job that waited for you, by cause: `plan`, `push`, `park`, `tier2`, `tests`, `verdict`, `rounds`, `conflict`, `commit`, `branch`, `cap`, `failed`, `triage`, `revert` (the revert of crew's own merge, #189), `other`. Then the touches per job, and the done jobs with none. |
+| park rate | The jobs that stopped on refused commands at least once. |
+| rounds | Worker rounds, and the jobs that stopped at `maxReviewRounds`. |
+| automatic answers, judge grants | What crew answered without you (ADR 0023) and whether it worked. A judge's grant failed when crew put the tree back to its checkpoint. |
+| PRs | Pushed, merged by crew (#116), left open by auto merge (with how many of those change CI), and reverted (#189). Crew does not ask GitHub: a merge by a person is not known. Cost per merged PR. |
+
+A job saved before crew recorded its stops (`events`, ADR 0025) has unknown touches: crew counts it as unknown, never as 0, and each line says how many jobs it knows. With `--json`, the output is JSON. No network.
 
 ## crew approve
 
@@ -280,6 +295,33 @@ Tests skill edits from a finished job. Winners go on a local branch. Nothing is 
 
 Full guide: [crew improve](improve.md).
 
+## crew bench
+
+```
+crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]
+```
+
+Runs finished jobs again with today's skills, prompts, models and engine, to measure a change (a skill, a prompt, a model, a Pi upgrade, `CREW_ENGINE`) before it ships (#178, ADR 0025). Without `--yes` it prints the jobs, the estimate (what they cost when they ran) and the cap, and spends nothing. A crew step cannot start it (see [Security](security.md)).
+
+Each job runs in a scratch worktree at its start commit, in `<CREW_HOME>/trials`: the planner, the worker, crew's commit, the job's tests, and the reviewer, up to `maxReviewRounds`. The steps get the job's allowed list and repo commands and your precedents for its repo, as a job does today. Crew prints, for each job, now and before: the verdict, the tests, the worker rounds, the person touches it would need and the cost, then the totals. The judge and crew's automatic first answers are not replayed, so every park and every stop counts: the touches are an upper bound. The totals compare touches only over the jobs whose own touches are known. A fix job (`fix-pr`) is not replayed.
+
+- **Tests run as the job flow runs them.** Only for a job a person let run them (`runTests`, a local job that is not a board or fix job): in a sandbox container when today's `.crew.json` has a sandbox, else **on this machine, outside the permission gate**, with your login and network. Today's worker can change what the command runs (package.json scripts, test files). `crew bench` prints a WARNING with those jobs before it asks for `--yes`. A job that ran in a sandbox and has none today gets no tests: "tests not run: no sandbox".
+- crew bench itself never pushes, never opens a PR, and never writes the job's file or `decisions.jsonl`. A test command on this machine runs with your login, so it could; the steps cannot (the gate).
+- After every step it checks that your checkout is as it was; if not, the whole run stops.
+- It removes each worktree and its `bench/` branch, also when a step fails. A run that was killed (Ctrl-C) cannot: the next `crew bench` removes the trials that such a run recorded in its file (each trial is recorded before its worktree exists), and marks that run failed. A branch goes only while its tip is the commit the run recorded; a branch with any other commit stays, and the note says so. Crew never removes a branch only because its name starts with `bench/`: your own `bench/...` branches are safe. A job whose folder is gone is that job's error; the others run.
+- The cap is crew improve's (see [crew improve](improve.md#limits)): a step starts only with `STEP_RESERVE_USD` left, a failed step counts `FAILED_STEP_ESTIMATE_USD`. It does not start while the spending cap for all jobs is reached, and its spend is not counted in it.
+- The run is saved in `<CREW_HOME>/bench/<id>.json`, so you can compare two runs. Steps cannot write there.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--jobs <id,...>` | none | These jobs, in this order. Each must be done (or waiting at the push) with an APPROVE, local, with a plan and a start commit. |
+| `--last <n>` | 5 | The newest `n` such jobs (1 to 50). Not with `--jobs`. |
+| `--cost-cap <usd>` | $5 (`IMPROVE_CAP_USD`) | The cap of this run, at most `MAX_COST_CAP_USD`. |
+| `--yes` | off | Spend: run the jobs. |
+| `--json` | off | The run record as JSON. |
+
+Exit 1 when the run did not finish (`over_budget` or `failed`).
+
 ## crew merge
 
 ```
@@ -382,7 +424,7 @@ Full guide: [Control panel](panel.md).
 | `--task-file <file>` | `run --ci` |
 | `--handoff <dir>` | `run --ci`, `publish` |
 | `--result <file>` | `run --ci`, `publish` |
-| `--cost-cap <usd>` | `run`, `run --ci`, `resume` |
+| `--cost-cap <usd>` | `run`, `run --ci`, `resume`, `bench` |
 | `--confirm-pr` | `run --ci` |
 | `--run-hooks` | `run --ci` |
 | `--no-issues` | `run` |
@@ -393,7 +435,9 @@ Full guide: [Control panel](panel.md).
 | `--run-tests`, `--no-run-tests` | `run` |
 | `--model <role>=<model>` | `run`, `run --ci` |
 | `--file` | `issues` |
-| `--json` | `stats` |
+| `--json` | `stats`, `bench` |
+| `--days <n>`, `--folder <path>` | `stats` |
+| `--jobs <id,...>`, `--last <n>`, `--yes` | `bench` |
 | `--base <branch>` | `approve` |
 | `--base <commit>` | `improve` |
 | `--pi <path>` | `improve` |

@@ -83,11 +83,11 @@ describe("handbook", () => {
 		assert.match(budget, /Default cap \| \$5/);
 		assert.match(read("src/config.ts"), /MAX_COST_CAP_USD = 50/);
 		assert.match(budget, /\$50 \(`MAX_COST_CAP_USD`\)/);
-		assert.match(read("src/improve/index.ts"), /IMPROVE_CAP_USD = 5;/);
+		assert.match(read("src/improve/trial.ts"), /IMPROVE_CAP_USD = 5;/);
 		assert.match(budget, /`IMPROVE_CAP_USD` \| \$5/);
-		assert.match(read("src/improve/index.ts"), /STEP_RESERVE_USD = 0\.25;/);
+		assert.match(read("src/improve/trial.ts"), /STEP_RESERVE_USD = 0\.25;/);
 		assert.match(budget, /`STEP_RESERVE_USD` \| \$0\.25/);
-		assert.match(read("src/improve/index.ts"), /FAILED_STEP_ESTIMATE_USD = 0\.1;/);
+		assert.match(read("src/improve/trial.ts"), /FAILED_STEP_ESTIMATE_USD = 0\.1;/);
 		assert.match(budget, /`FAILED_STEP_ESTIMATE_USD` \| \$0\.10/);
 	});
 

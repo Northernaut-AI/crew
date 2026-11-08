@@ -15,7 +15,7 @@ import { checkSettings, updateSettings } from "../src/settings.ts";
 import type { Job, Step, StepRequest, StepResult } from "../src/types.ts";
 import { canChangeCap, capCopy, MAX_SPEND_CAP_USD as UI_MAX, spendNow, spendUpdate } from "../src/panel/ui/budget.js";
 import { confirmCopy, nextHint } from "../src/panel/ui/render.js";
-import { tinyCrew } from "./fake-crew.ts";
+import { personEnv, tinyCrew } from "./fake-crew.ts";
 
 const run = promisify(execFile);
 const step = (cost: number, endedAt?: string, startedAt = "2026-11-01T00:00:00Z"): Step => ({ role: "worker", round: 1, sessionId: "s", model: "m", status: endedAt ? "done" : "failed", startedAt, ...(endedAt ? { endedAt } : {}), cost });
@@ -155,8 +155,7 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 	const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 	/** `crew resume <job> --cost-cap <usd>` as a person runs it, in another process, while this one runs the job. */
 	const personSetsCap = async (home: string, id: string, usd: number, env: NodeJS.ProcessEnv = {}) => {
-		const { CREW_ROLE: _role, ...base } = process.env;
-		return run(process.execPath, [cli, "resume", id, "--cost-cap", String(usd)], { env: { ...base, CREW_HOME: home, ...env } });
+		return run(process.execPath, [cli, "resume", id, "--cost-cap", String(usd)], { env: { ...personEnv(), CREW_HOME: home, ...env } });
 	};
 
 	test("raised mid-run: the running job takes it at its next check and goes past the old cap, with no second runner", async () => {
@@ -369,7 +368,7 @@ describe("review fixes: the caps (#112, #113)", () => {
 		const m = tinyCrew({}, { settings: { spendCapUsd: 1 } });
 		m.store.save(spent(1));
 		const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
-		const { CREW_ROLE: _role, ...env } = process.env;
+		const env = personEnv();
 		await assert.rejects(run(process.execPath, [cli, "improve", "j202611060000spnt"], { env: { ...env, CREW_HOME: m.home } }), (e: Error & { stderr?: string }) => /no new job: crew's spending cap for all jobs is reached/.test(e.stderr ?? ""));
 	});
 });

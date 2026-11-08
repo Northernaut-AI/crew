@@ -6,6 +6,7 @@ import { shownCommand } from "./engines/durable-gate.ts";
 import { recordDecisions } from "./decisions.ts";
 import { personAnswered } from "./flow-auto.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
+import { personEvent } from "./job-events.ts";
 import { withJobLock } from "./job-lock.ts";
 import type { Store } from "./store.ts";
 import type { Actions, Job, PendingCommand, Step } from "./types.ts";
@@ -163,6 +164,7 @@ export const rejectParked = (store: Store, id: string, reason?: string, seen?: s
 		const commands = job.pendingCommands!.map((p) => p.command);
 		const n = commands.length;
 		recordDecisions(dirname(store.dir), job, commands, "rejected", "person"); // refused without asking in later jobs of this repo (#180)
+		personEvent(job, "reject"); // a person touch (#177)
 		job.deniedCommands = [...new Set([...(job.deniedCommands ?? []), ...commands])];
 		if (reason) job.denyReasons = [...new Set([...(job.denyReasons ?? []), reason])];
 		delete job.pendingCommands;

@@ -1,0 +1,324 @@
+/**
+ * Proof that a run's steps get the northernaut-pi permission gate (#188, ADR 0024), before an approval is skipped by default or a PR is
+ * merged. The gate only hooks tool calls and answers no question of its own, so crew has no handshake that needs no model; this reads
+ * what Pi will load instead, with Pi's own rules (dist/core/package-manager.js of Pi 1.4.0), and fails closed on anything it cannot read.
+ *
+ * Not crew-plain; plain `pi` (a command of your own in CREW_PI is one crew cannot look into); the gate's own package source in Pi's
+ * settings (`gitRepoOf`: Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes; a decoy that only ends in northernaut-pi is
+ * another package); and every filter that applies keeps the gate's extension files (fix round 3): each entry of the real source, its
+ * `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), every local path entry that is the gate's folder (fix
+ * round 4), and the top-level `extensions` of Pi's settings and of the `.pi/settings.json` where the steps run, for the files they load.
+ * The gate's files must exist where Pi loads them. A real entry in the repo's settings that is not an `autoload: false` change of a
+ * personal one loads the gate from inside the job's tree, which the repo controls: no proof. A glob past what crew can read (`piGlob`) is
+ * no proof either.
+ */
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { defaultPiCommand, defaultPiDir, extensionArgs } from "./engine.ts";
+import type { CrewConfig } from "./config.ts";
+import type { Job } from "./types.ts";
+
+/** The gate's own extension files in the package. */
+const GATE_FILES = ["extensions/permission-gate.ts"];
+
+type Settings = { packages?: unknown; extensions?: unknown };
+type Entry = { source?: unknown; extensions?: unknown; autoload?: unknown };
+/** A git package as Pi names it: its host, and `owner/repo` as written. */
+type GitRepo = { host: string; path: string };
+/** true, false, or undefined: crew cannot tell. */
+type Maybe = boolean | undefined;
+
+/** A settings file: undefined when there is none, "broken" when it cannot be read as an object. */
+function read(file: string): Settings | "broken" | undefined {
+	if (!existsSync(file)) return undefined;
+	try {
+		const v = JSON.parse(readFileSync(file, "utf8")) as unknown;
+		return v && typeof v === "object" && !Array.isArray(v) ? (v as Settings) : "broken";
+	} catch {
+		return "broken";
+	}
+}
+
+const REF = String.raw`(?:\.git)?\/?(?:[@#].*)?$`;
+const URL_FORM = new RegExp(String.raw`^(?:https?|ssh|git):\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/([^/]+)\/([^/@#]+?)${REF}`, "i");
+const SCP_FORM = new RegExp(String.raw`^(?:[\w.-]+@([^:/]+)|([^:/@]+\.[^:/@]+)):\/?([^/]+)\/([^/@#]+?)${REF}`);
+const HOST_FORM = new RegExp(String.raw`^([^/:@]+\.[^/:@]+)\/([^/]+)\/([^/@#]+?)${REF}`);
+const SHORT_FORM = /^(?:(github|gitlab|bitbucket):)?([^/:@.]+)\/([^/@#]+?)(?:\.git)?(?:[@#].*)?$/; // hosted-git-info's shorthands; none is GitHub
+const SHORT_HOST: Record<string, string> = { github: "github.com", gitlab: "gitlab.com", bitbucket: "bitbucket.org" };
+
+/**
+ * A package source as Pi reads it: a git repo, "other" (npm, or a local path: Pi takes a source with no `git:` and no URL scheme as a
+ * path), or undefined for a git spelling crew does not read.
+ */
+export function gitRepoOf(source: string): GitRepo | "other" | undefined {
+	const s = source.trim();
+	if (s.startsWith("npm:")) return "other";
+	const prefixed = s.startsWith("git:") && !s.startsWith("git://");
+	if (!prefixed && !/^(https?|ssh|git):\/\//i.test(s)) return "other";
+	const url = (prefixed ? s.slice(4) : s).trim().replace(/^git\+/, "");
+	const host = (h: string) => h.toLowerCase().replace(/^www\./, "");
+	const m = URL_FORM.exec(url) ?? (prefixed ? HOST_FORM.exec(url) : null);
+	if (m) return { host: host(m[1]), path: `${m[2]}/${m[3]}` };
+	const scp = prefixed ? SCP_FORM.exec(url) : null;
+	if (scp) return { host: host(scp[1] ?? scp[2]), path: `${scp[3]}/${scp[4]}` };
+	const short = prefixed ? SHORT_FORM.exec(url) : null;
+	return short ? { host: SHORT_HOST[short[1] ?? "github"], path: `${short[2]}/${short[3]}` } : undefined;
+}
+
+/** The gate's own repo: host and owner in any case, as GitHub reads them. */
+const isGate = (r: GitRepo) => r.host === "github.com" && r.path.split("/")[0].toLowerCase() === "northernaut-ai" && r.path.split("/")[1] === "northernaut-pi";
+const mentionsGate = (source: string) => {
+	try {
+		return /northernaut-pi/i.test(decodeURIComponent(source));
+	} catch {
+		return true; // a source crew cannot decode could be it
+	}
+};
+
+/**
+ * One glob of Pi's (minimatch with its defaults: case-sensitive, a `*`, `?` or `**` never matches a name that starts with a dot) against
+ * one path, for the syntax crew reads: `*`, `**`, `?`, plain text and a leading `../`. Undefined: other syntax (classes, braces, extglobs,
+ * a backslash, a leading `!` or `#`, `//`, or a `..` that minimatch would fold away).
+ */
+export function piGlob(pattern: string, path: string): Maybe {
+	const pat = pattern.split("/");
+	if (/[[\]{}()\\]/.test(pattern) || /^[!#]/.test(pattern) || pattern.includes("//") || pat.some((p, i) => p === ".." && pat.slice(0, i).some((q) => q !== ".."))) return undefined;
+	const segs = path.split("/");
+	const one = (p: string, s: string) => {
+		if (s === "." || s === "..") return p === s;
+		if ((/^[*?]/.test(p) && s.startsWith(".")) || (s === "" && /^\*+$/.test(p))) return false;
+		return new RegExp(`^${p.replace(/[.+^$|]/g, "\\$&").replace(/\*+/g, "[^/]*").replace(/\?/g, "[^/]")}$`).test(s);
+	};
+	const walk = (i: number, j: number): boolean => {
+		if (i === pat.length) return j === segs.length;
+		if (pat[i] !== "**") return j < segs.length && one(pat[i], segs[j]) && walk(i + 1, j + 1);
+		const last = i === pat.length - 1; // a last `**` takes at least one name
+		for (let k = j; k <= segs.length; k++) {
+			if ((!last || k > j) && walk(i + 1, k)) return true;
+			if (k < segs.length && segs[k].startsWith(".")) return false;
+		}
+		return false;
+	};
+	return walk(0, 0);
+}
+
+const posix = (p: string) => p.split(sep).join("/");
+/** Pi's `normalizePath` of a pattern: `~` is the home folder. A `file:` URL is past what crew reads. */
+const expand = (p: string): string | undefined => (p.startsWith("file:") ? undefined : p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
+
+/** Pi's `matchesAnyPattern` for one file: the glob against its path from `base`, its name, and its whole path. */
+function matchesGlob(file: string, pattern: string, base: string): Maybe {
+	const p = expand(pattern);
+	if (p === undefined) return undefined;
+	const found = [posix(relative(base, file)), basename(file), posix(file)].map((s) => piGlob(posix(p), s));
+	return found.includes(true) ? true : found.includes(undefined) ? undefined : false;
+}
+
+/** Pi's `matchesAnyExactPattern`: the path (without a leading `./`) is the file's path from `base`, or its whole path. */
+function matchesExact(file: string, pattern: string, base: string): Maybe {
+	const p = expand(pattern.replace(/^\.[/\\]/, ""));
+	return p === undefined ? undefined : posix(p) === posix(relative(base, file)) || posix(p) === posix(file);
+}
+
+const any = (xs: Maybe[]): Maybe => (xs.includes(true) ? true : xs.includes(undefined) ? undefined : false);
+
+/** Whether `file` survives Pi's `applyPatterns`: plain globs select (none: all), then `!glob` drops, `+path` adds back, `-path` drops. */
+function survives(file: string, patterns: string[], base: string): Maybe {
+	const of = (mark: string) => patterns.filter((p) => p.startsWith(mark)).map((p) => p.slice(1));
+	const includes = patterns.filter((p) => !/^[!+-]/.test(p));
+	let on: Maybe = includes.length ? any(includes.map((p) => matchesGlob(file, p, base))) : true;
+	const excluded = any(of("!").map((p) => matchesGlob(file, p, base)));
+	if (excluded !== false) on = excluded ? false : on && undefined;
+	const added = any(of("+").map((p) => matchesExact(file, p, base)));
+	if (added !== false) on = added ? true : on || undefined;
+	const removed = any(of("-").map((p) => matchesExact(file, p, base)));
+	if (removed !== false) on = removed ? false : on && undefined;
+	return on;
+}
+
+const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((p) => typeof p === "string");
+const rootOf = (piDir: string, r: GitRepo) => resolve(piDir, "git", r.host, ...r.path.split("/"));
+
+/** Whether a package entry's `extensions` filter keeps the gate in the package at `root` (Pi's `applyPackageFilter`): absent all, `[]` none. */
+export function filterKeepsGate(filter: unknown, root = resolve("/pi/git/github.com/Northernaut-AI/northernaut-pi")): boolean {
+	if (filter === undefined) return true;
+	return strings(filter) && filter.length > 0 && GATE_FILES.every((f) => survives(join(root, f), filter, root) === true);
+}
+
+/** An `autoload: false` entry (Pi's `applyAutoloadDisabledPatterns`): each glob or path that names the file turns it on or off, the last one counts. */
+function deltaState(filter: unknown, root: string): Maybe | "unknown" {
+	const patterns = filter ?? [];
+	if (!strings(patterns)) return "unknown";
+	const states = GATE_FILES.map((f) => {
+		let state: Maybe | "unknown";
+		for (const p of patterns) {
+			const target = p.slice(/^[!+-]/.test(p) ? 1 : 0);
+			const hit = /^[+-]/.test(p) ? matchesExact(join(root, f), target, root) : matchesGlob(join(root, f), target, root);
+			if (hit === undefined) return "unknown";
+			if (hit) state = !/^[!-]/.test(p);
+		}
+		return state;
+	});
+	return states.includes("unknown") ? "unknown" : states.includes(false) ? false : states.every((s) => s === true) ? true : undefined;
+}
+
+/** A scope's package entries, or undefined when crew cannot read the list (a shape it does not know, an entry with no source). */
+function packageEntries(s: Settings | undefined): (Entry & { source: string })[] | undefined {
+	if (s?.packages === undefined) return [];
+	if (!Array.isArray(s.packages)) return undefined;
+	const list = s.packages.map((p): Entry => (typeof p === "string" ? { source: p } : p && typeof p === "object" && !Array.isArray(p) ? (p as Entry) : {}));
+	return list.every((e) => typeof e.source === "string") ? (list as (Entry & { source: string })[]) : undefined;
+}
+
+const canon = (path: string) => {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+};
+/** Pi's `resolvePath`: trimmed, `~` and `file://` read, then from `base`. */
+const piPath = (input: string, base: string) => {
+	const t = input.trim();
+	return resolve(base, /^file:\/\//.test(t) ? fileURLToPath(t) : t === "~" ? homedir() : t.startsWith("~/") ? join(homedir(), t.slice(2)) : t);
+};
+const packageName = (dir: string): unknown => {
+	try {
+		return (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: unknown }).name;
+	} catch {
+		return undefined; // no package.json, or one Pi cannot read either: not the gate's
+	}
+};
+/** Pi's `isPattern` for top-level entries: the rest are paths it loads. */
+const isPattern = (p: string) => /^[!+-]/.test(p) || /[*?]/.test(p);
+
+/** Pi's `resolveExtensionEntries`: a folder's manifest entries that exist, else its index.ts or index.js. */
+function extensionEntries(dir: string): string[] | undefined {
+	const listed = readPiManifestExtensions(join(dir, "package.json")).map((e) => resolve(dir, e)).filter((e) => existsSync(e));
+	if (listed.length) return listed;
+	const index = ["index.ts", "index.js"].map((f) => join(dir, f)).find((f) => existsSync(f));
+	return index ? [index] : undefined;
+}
+function readPiManifestExtensions(file: string): string[] {
+	try {
+		const ext = (JSON.parse(readFileSync(file, "utf8")) as { pi?: { extensions?: unknown } }).pi?.extensions;
+		return strings(ext) ? ext : [];
+	} catch {
+		return [];
+	}
+}
+
+/** The extension files Pi takes from a top-level path (Pi's `collectFilesFromPaths` with `collectAutoExtensionEntries`). Throws when it cannot read a folder. */
+function filesAt(path: string): string[] {
+	if (!existsSync(path)) return [];
+	if (statSync(path).isFile()) return [path];
+	const own = extensionEntries(path);
+	if (own) return own;
+	return readdirSync(path).flatMap((name) => {
+		if (name.startsWith(".") || name === "node_modules") return [];
+		const full = join(path, name);
+		const st = statSync(full, { throwIfNoEntry: false });
+		if (st?.isFile()) return /\.(ts|js)$/.test(name) ? [full] : [];
+		return st?.isDirectory() ? (extensionEntries(full) ?? []) : [];
+	}); // shortcut: Pi also skips what a .gitignore there names; crew checks those files too, which can only refuse a proof
+}
+
+/**
+ * Whether top-level `extensions` keep every file Pi would load from them that is a gate file (`gates`: real paths). Pi applies the globs
+ * only to the paths listed there and, `!`, `+` and `-` only, to the auto-discovered `extensions` folder, never to a package's files
+ * (fix round 4). Such a file outranks the package's copy, so it must stay on.
+ */
+function topLevelKeeps(s: Settings | undefined, base: string, gates: Set<string>, packageFiles: string[]): boolean {
+	const list = s?.extensions ?? [];
+	if (!strings(list)) return false;
+	try {
+		// The package's own path was added first and keeps its state (Pi's `addResource`); another path to the same file outranks it.
+		const isGateFile = (f: string) => gates.has(canon(f)) && !packageFiles.includes(f);
+		const listed = list.filter((p) => !isPattern(p)).flatMap((p) => filesAt(piPath(p, base))).filter(isGateFile);
+		const found = filesAt(join(base, "extensions")).filter(isGateFile);
+		return listed.every((f) => survives(f, list.filter(isPattern), base) === true) && found.every((f) => survives(f, list.filter((p) => /^[!+-]/.test(p)), base) === true);
+	} catch {
+		return false; // a folder crew cannot read
+	}
+}
+
+/** The proof for a run whose steps run in `repo` (the job's tree), or for no repo at all (the panel's defaults). */
+export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string): boolean {
+	if (extensionArgs(env).length || !/^pi(\.cmd|\.exe)?$/i.test((env.CREW_PI ?? defaultPiCommand()).split(/[\\/]/).pop() ?? "")) return false;
+	const piDir = resolve(defaultPiDir(env));
+	const personal = read(join(piDir, "settings.json"));
+	const project = repo === undefined ? undefined : read(join(repo, ".pi", "settings.json"));
+	if (!personal || personal === "broken" || project === "broken") return false;
+	const mine = packageEntries(personal);
+	const theirs = packageEntries(project);
+	if (!mine || !theirs || [...mine, ...theirs].some((e) => gitRepoOf(e.source) === undefined && mentionsGate(e.source))) return false;
+	const realOf = (list: (Entry & { source: string })[]) => list.flatMap((entry) => {
+		const r = gitRepoOf(entry.source);
+		return r && r !== "other" && isGate(r) ? [{ entry, repo: r }] : [];
+	});
+	const gates = realOf(mine);
+	const roots = gates.map(({ repo: r }) => rootOf(piDir, r));
+	const files = roots.flatMap((root) => GATE_FILES.map((f) => join(root, f)));
+	// The gate's own entries in Pi's settings, with its files where Pi loads them (fix round 4), each keeping it: by its filter, or (autoload: false) by naming it on.
+	if (!gates.length || !files.every((f) => existsSync(f))) return false;
+	if (!gates.every(({ entry }, i) => (entry.autoload === false ? deltaState(entry.extensions, roots[i]) === true : filterKeepsGate(entry.extensions, roots[i])))) return false;
+	// The repo's: only an `autoload: false` change of a personal entry (the same name), and one that does not turn the gate off.
+	const changes = realOf(theirs).every(({ entry, repo: r }) => {
+		const base = gates.find((m) => m.repo.host === r.host && m.repo.path === r.path);
+		const state = base && entry.autoload === false ? deltaState(entry.extensions, rootOf(piDir, r)) : "unknown";
+		return state !== false && state !== "unknown";
+	});
+	if (!changes) return false;
+	// A local path entry of the gate (its install folder, or a folder whose package.json names it, fix round 4) must keep it too: Pi
+	// resolves the repo's packages first, and the first entry that adds a file decides. A local path crew cannot resolve is no proof.
+	const gateRoots = new Set(roots.map(canon));
+	const projectBase = join(repo ?? "", ".pi");
+	for (const [list, base] of [[mine, piDir], [theirs, projectBase]] as const) {
+		for (const entry of list.filter((e) => gitRepoOf(e.source) === "other" && !e.source.trim().startsWith("npm:"))) {
+			const path = piPath(entry.source, base);
+			let st: ReturnType<typeof statSync>;
+			try {
+				st = statSync(path);
+			} catch {
+				return false; // missing, or crew cannot read it
+			}
+			if (!st.isDirectory() || !(gateRoots.has(canon(path)) || packageName(path) === "northernaut-pi")) continue;
+			const state = entry.autoload === false ? deltaState(entry.extensions, path) : filterKeepsGate(entry.extensions, path);
+			if (state === false || state === "unknown") return false;
+		}
+	}
+	const gateFiles = new Set(files.map(canon));
+	return topLevelKeeps(personal, piDir, gateFiles, files) && (repo === undefined || topLevelKeeps(project, projectBase, gateFiles, files));
+}
+
+/** The models RouterEngine runs on Claude Code (src/engines/claude.ts `holdsBudget`); every other model of a `claude` job runs on Pi. */
+export const runsOnClaudeCode = (model: string): boolean => model.startsWith("anthropic/");
+
+/**
+ * The refusals of a Claude Code step's live checks on its stream (src/engines/claude-json.ts): a tool the hook did not answer or log, a
+ * call changed after the gate, a plugin, skill or hook that is not crew's, a line too long to read. Code may have run outside the gate.
+ */
+export const LIVE_CHECK_FAILED = /crew stopped the step|crew refuses (its|the step's) result|stream was larger than 5 MB/;
+
+/** Every model a job's roles may run on: their own and their fallbacks (the judge's is one of these, src/flow-judge.ts). */
+export const configModels = (cfg: Pick<CrewConfig, "models" | "fallbacks">): string[] => [...Object.values(cfg.models), ...Object.values(cfg.fallbacks ?? {})].filter((m): m is string => !!m);
+
+/** Every model a job's steps ran on, their fallbacks' included. */
+export const stepModels = (job: Pick<Job, "steps">): string[] => job.steps.flatMap((s) => [s.model, ...(s.fallbackFrom ? [s.fallbackFrom.model] : []), ...(s.fallbackFailed ?? []).map((f) => f.model)]);
+
+/**
+ * The proof of the gate for a job on its engine (ADR 0024, combined branch). Pi and the durable engine: Pi's gate package (`gateProven`).
+ * Claude Code: crew's own PreToolUse hook is the gate, and each Claude Code step runs phase 1's live check (crew's hook answered every
+ * call before it ran, and every call is in the gate log), or the step fails. So the proof holds unless a step of the job failed that
+ * check (`gateUnseen`, kept through a resume; on any engine). A job with no saved engine is a Claude Code job under CREW_ENGINE=claude. `models`: what the job runs on (its config) or ran on (`stepModels`); a model that is not
+ * `anthropic/*` runs on Pi there, which needs `gateProven` too.
+ */
+export function jobGateProven(job: Pick<Job, "engine" | "gateUnseen">, models: readonly string[], env: NodeJS.ProcessEnv = process.env, repo?: string): boolean {
+	if (job.gateUnseen) return false; // on any engine: a Claude Code step of it failed its live check
+	// A job saved before #194 has no engine and runs on CREW_ENGINE (`createEngine`), so with CREW_ENGINE=claude it is a Claude Code job.
+	const engine = job.engine ?? (env.CREW_ENGINE === "claude" ? "claude" : "pi");
+	if (engine !== "claude") return gateProven(env, repo);
+	return models.every(runsOnClaudeCode) || gateProven(env, repo);
+}

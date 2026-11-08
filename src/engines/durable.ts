@@ -101,7 +101,7 @@ export class DurableEngine implements Engine {
 						const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
 						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, grantedCommands: req.grantedCommands, tier2Globs: req.tier2Globs, tier2Exclude: req.tier2Exclude, input: call.arguments, crewHome: this.home }, rules);
 						// The Pi gate's last rule, after every other (#205): Jev rates a command the rules leave unchecked.
-						const reason = "classify" in jev && needsJev(decision?.reason, command ?? "", rules) ? jevDecision(await askJev(jev.classify, command ?? ""), command ?? "") : decision?.reason;
+						const reason = "classify" in jev && needsJev(decision?.reason, command ?? "", rules, req.cwd) ? jevDecision(await askJev(jev.classify, command ?? ""), command ?? "") : decision?.reason;
 						if (!reason) return undefined;
 						refusals.add(call.name, reason, command?.trim());
 						return { block: reason };

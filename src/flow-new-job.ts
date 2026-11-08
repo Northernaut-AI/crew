@@ -4,9 +4,10 @@ import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./
 import type { CrewConfig, RoleModels } from "./config.ts";
 import { repoCommandsAt } from "./repo-scripts.ts";
 import { engineKind } from "./engines/select.ts";
+import { jobGateProven } from "./gate-proof.ts";
 import { readSettings } from "./settings.ts";
 import { newJobId } from "./store.ts";
-import type { Actions, Job, ReviewComment } from "./types.ts";
+import type { Actions, EngineKind, Job, ReviewComment } from "./types.ts";
 
 /** The start options a New job's setup needs after its triage (#114): `Crew.start`'s, without the ones newJob already saved. */
 export interface StartSetup {
@@ -17,22 +18,24 @@ export interface StartSetup {
 }
 
 /** `crew run` and the board's options for a new job; see `Crew.start`. */
-export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
+export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; engine?: EngineKind; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
 
 /**
  * A new job's file, before any setup. The test command, the allowed list, the budget and the Tier 2 globs (the repo's risk map and
  * the settings in `home`, ADR 0013) are read from the main checkout now, before any step: the worker can write the job's copy later. Moved here from src/flow.ts for its file limit.
  * A local job saves its risk-map.yml globs (#159). Throws, before any job file exists, when the permission gate could not take
- * every Tier 2 glob crew checks (`gateTier2Globs`).
+ * every Tier 2 glob crew checks (`gateTier2Globs`), or when its engine is Claude Code and `.crew.json` sets a sandbox (#195).
  */
 export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartOptions, home: string): Job {
 	const id = newJobId();
 	const now = new Date().toISOString();
 	const testCommand = resolveTestCommand(repo);
 	const globs = opts.ci ? undefined : riskMapGlobs(repo);
+	const engine = opts.engine ?? engineKind(process.env, opts.ci ? undefined : readSettings(home).engine); // #194, #195: its approve and resume run on it
+	if (engine === "claude" && cfg.sandbox && !opts.ci) throw new Error("the Claude Code engine does not support the sandbox; remove `sandbox` from .crew.json, or start this job on another engine");
 	const job: Job = {
 		id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
-		steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
+		steps: [], events: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
 		...(opts.issue !== undefined ? { issue: opts.issue, ...(opts.issueRepo ? { issueRepo: opts.issueRepo } : {}) } : {}),
 		...(opts.assignedByCrew ? { assignedByCrew: true } : {}),
 		...(opts.fixBranch ? { pushTo: opts.fixBranch, ...(opts.mergeBase ? { mergeBase: opts.mergeBase } : {}), ...(opts.fixPr ? { fixPr: opts.fixPr } : {}), ...(opts.reviewComments ? { reviewComments: opts.reviewComments, ...(opts.reviewNote ? { reviewNote: opts.reviewNote } : {}) } : {}) } : {}),
@@ -41,7 +44,9 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
 		...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
 		...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
-		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}), engine: engineKind(), // #194: its approve and resume run on it
+		...(opts.skipsByProof?.length && !opts.ci ? { skipsByProof: opts.skipsByProof } : {}),
+		...(engine === "claude" && !opts.ci ? { startModels: { models: { ...cfg.models }, ...(cfg.fallbacks && Object.keys(cfg.fallbacks).length ? { fallbacks: { ...cfg.fallbacks } } : {}) } } : {}), // fix-INT1
+		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}), engine,
 		// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 		...(opts.worktree ? { baseRepo: repo } : {}),
 		...(opts.triage ? { startOptions: { ...(opts.worktree ? { worktree: true } : {}), ...(opts.fixBranch ? { fixBranch: opts.fixBranch } : {}), ...(opts.fixSha ? { fixSha: opts.fixSha } : {}), ...(opts.base ? { base: opts.base } : {}) } } : {}),
@@ -64,11 +69,50 @@ export async function saveRepoCommands(job: Job, sha: string, home: string): Pro
 }
 
 /**
+ * The job's own branch in `repo`, or its worktree (`opts.worktree`, crew board), moved from `Crew.setUp` (src/flow.ts) for its file limit.
+ * A worktree that cannot be made: the note to cancel the job with (no worktree or branch is left). A branch that cannot be made: `cancel`
+ * runs, then the error goes on, so the job is never left in planning, where a resume would plan on whatever is checked out.
+ */
+export async function prepareTree(actions: Actions, job: Job, repo: string, opts: StartOptions, home: string, save: () => void, cancel: (note: string) => void): Promise<string | undefined> {
+	if (opts.worktree) {
+		try {
+			// The worktree's own risk-map.yml too (#159), checked before the add (#163); over the gate's limits: cancelled, no worktree or branch left.
+			job.repo = await actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined, (globs, afterSetup) => addWorktreeMap(job, home, globs, afterSetup));
+		} catch (err) {
+			return `worktree setup failed: ${err instanceof Error ? err.message : err}`;
+		}
+		save();
+		return undefined;
+	}
+	try {
+		await actions.prepareBranch(repo, job.branch, opts.base);
+	} catch (err) {
+		cancel(`branch setup failed: ${err instanceof Error ? err.message : err}`);
+		throw err;
+	}
+	return undefined;
+}
+
+/**
+ * Drops the skips that only the proof of the gate turned on (`skipsByProof`): the proof failed in the job's tree (`afterBranch`), or a
+ * Claude Code step failed its live check (`gateUnseen`, src/flow-fallback.ts). A skip the person chose stays. True when it dropped one.
+ */
+export function dropProofSkips(job: Job): boolean {
+	if (!job.skipsByProof?.length) return false;
+	if (job.skipsByProof.includes("plan")) delete job.skipPlanApproval;
+	if (job.skipsByProof.includes("push")) delete job.skipPushApproval;
+	delete job.skipsByProof;
+	return true;
+}
+
+/**
  * The setup once the job's branch or worktree exists, moved from `Crew.setUp` (src/flow.ts) for its file limit: the start commit's
  * scripts (#176), a conflict fix's merge, which starts in the loop before its plan (#94), and a CI job's PR base and base commit. The
- * note of a CI job that cannot run (no test command), else undefined.
+ * note of a CI job that cannot run (no test command), else undefined. `models`: what the job runs on, for its engine's proof of the gate.
  */
-export async function afterBranch(actions: Actions, job: Job, home: string): Promise<string | undefined> {
+export async function afterBranch(actions: Actions, job: Job, home: string, models: readonly string[]): Promise<string | undefined> {
+	// The default skips came from the proof for the folder crew started in; the steps run in this tree, whose .pi/settings.json may differ.
+	if (job.skipsByProof?.length && !jobGateProven(job, models, process.env, job.repo)) dropProofSkips(job);
 	await saveRepoCommands(job, (await actions.head(job.repo)).sha, home);
 	await startSync(actions, job);
 	if (!job.ci) return undefined;

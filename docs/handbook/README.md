@@ -18,6 +18,7 @@ Read this handbook here, in `docs/handbook/`, or in the panel at `/docs`.
 | Start jobs from GitHub issues | [GitHub board](board.md) |
 | Run crew with no human, on a CI machine | [CI mode](ci-mode.md) |
 | Improve the shared skills from a finished job | [crew improve](improve.md) |
+| See how often crew needed you, or measure a change on past jobs | [crew stats](cli.md#crew-stats), [crew bench](cli.md#crew-bench) |
 | Understand the GitHub issues that a job files | [Issues a job finds](issues.md) |
 | Use the web panel | [Control panel](panel.md) |
 | Call the panel from a script | [Panel HTTP API](panel-api.md) |
@@ -69,11 +70,11 @@ Read this handbook here, in `docs/handbook/`, or in the panel at `/docs`.
                                 done
 ```
 
-A person merges the PR on GitHub. Crew never merges.
+With [Auto merge](configuration.md#auto-merge) on (the default), crew merges a PR that needed no person once its checks are green, and opens a revert PR when its merge turns the base red. Otherwise a person merges the PR on GitHub.
 
 ## The rules that never change
 
-- Crew pushes only after a human approves, except in [CI mode](ci-mode.md), which opens a draft PR only. `--confirm-pr` adds the approval back to CI mode.
+- Crew pushes only after a human approves, except in [CI mode](ci-mode.md), which opens a draft PR only (`--confirm-pr` adds the approval back), and a local job with proof of the permission gate, which skips its approvals by default and stops for a person on [the stop list](configuration.md#the-stop-list) (#188): a Tier 2 file, a deletion the plan does not name, a secret.
 - Crew pushes only the exact commit that the reviewer looked at.
 - A job stops when its cost goes over its [cost cap](budget.md). A push is never stopped by the cap.
 - Crew steps are **not sandboxed**. Run crew only on code that you trust. See [Security](security.md).

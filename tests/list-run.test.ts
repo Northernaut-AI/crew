@@ -674,6 +674,7 @@ describe("list run: the stop table (#96)", () => {
 		assert.equal(listStopNote([f("src/a.ts"), f(".env.example"), f("docs/x.md", { removed: MAX_REMOVED_LINES })], []), undefined);
 		assert.match(listStopNote([f(".env")], [])!, /\.env file/);
 		assert.match(listStopNote([f("web/.env.production")], [])!, /\.env file/);
+		assert.match(listStopNote([f("web/.ENV.local")], [])!, /\.env file/, "any letter case: Windows and macOS read it as .env");
 		assert.match(listStopNote([f("src/x.ts", { status: "deleted" })], [])!, /file deleted.*src\/x\.ts/);
 		assert.match(listStopNote([f("a", { removed: 200 }), f("b", { removed: 101 })], [])!, /301 lines removed/);
 		assert.match(listStopNote([f("src/flow.ts")], ["src/flow.ts"])!, /a Tier 2 path \(risk-map\.yml or settings\) \(src\/flow\.ts\)/, "a glob with no known source names both places (#148)");

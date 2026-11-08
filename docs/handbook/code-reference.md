@@ -33,7 +33,12 @@ src/
   engines/          select.ts, durable.ts, durable-gate.ts, claude*.ts, jev.ts, jev-broker.ts
   sandbox.ts        Docker sandbox for local jobs
   git-guard.ts      filter-driver pins for crew's own git commands
-  stats.ts          crew stats
+  stats.ts          crew stats: step time and cost per role
+  stats-cli.ts      crew stats and crew bench: their arguments and output
+  step-guard.ts     no person-only command inside a crew step
+  metrics.ts        the outcome metrics: person touches by cause, rounds, park rate, PRs (#177)
+  job-events.ts     each stop for a person and each person's answer, on the job (#177)
+  bench.ts          crew bench: past jobs again in scratch worktrees (#178)
   budget.ts         the spending cap for all jobs
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
@@ -54,11 +59,15 @@ src/
   list-run.ts       list runs (#96): the driver, the PR loop
   list-state.ts     list runs: the saved state
   list-pr.ts        list runs: what crew reads about the PR
-  list-stops.ts     list runs: the stop table
+  list-stops.ts     the stop list of every unattended change (#188), and a list run's table
+  gate-proof.ts     proof that the permission gate loads (#188)
+  auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
+  merge-gh.ts       what auto merge and the revert net read on GitHub
+  revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
   improve/          crew improve
-  panel/            control panel: server.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, inbox.js, jobs.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
+  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -92,7 +101,7 @@ scripts/setup.sh    hooks and tests
 | `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag or an unknown flag is an error. |
 | `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
 | `deleteJob` | `crew delete`: under the job's lock, removes the job's worktree, then the job file. |
-| `refusedInStep` | Refuses the commands that act for a person (`run`, `approve`, `reject`, `resume`, `delete`, `publish`, `merge`, `pr-ready`, `board`, `fix-pr`, `improve`, `panel`, `issues --file`) when `CREW_ROLE` is set, so a step cannot run them. |
+| `refusedInStep` | In `src/step-guard.ts`, re-exported here. |
 | `ciConfig`, `crewFor` | Build the config and the `Crew` for a job. |
 | `panelArgs` | Parses `crew panel` flags. |
 | `approveArgs`, `rejectArgs` | Parse `crew approve` and `crew reject` flags. `approveArgs` reads them in one pass, left to right, so a flag's value is never read as a flag. A missing `--base`, `--asks` or `--result` value, a bad hash, or a result over 1000 characters is an error. `rejectArgs` reads `--asks` only right after the job, and `--` ends the flags; the other words are the reason, and a bare `--asks` among them before any `--` is an error. |
@@ -100,7 +109,7 @@ scripts/setup.sh    hooks and tests
 | `boardIssueArg` | Reads `--issue <n>` for `crew board` (in `src/board-cli.ts`, exported here too). |
 | `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
 | `positional` | Returns the arguments that are not flags or flag values. |
-| `need` | Throws if the job id is missing. It, `approveArgs` and `rejectArgs` live in `src/cli-args.ts`, and `src/cli.ts` exports them too. |
+| `need` | Throws if the job id is missing. It, `approveArgs`, `rejectArgs`, `prArgs` and `positional` live in `src/cli-args.ts`, and `src/cli.ts` exports them too. |
 | `exitCodeFor` | 1 when one of the jobs ended `failed`, so `run`, `approve` and `resume` exit 1. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
 
@@ -116,11 +125,11 @@ Where a job stops, and the note it leaves.
 | `doneNote` | A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, and in a sentence of its own what it refused for touching crew's own state. |
-| `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files, and for a list run's job the stop table (`listPushStop`) in place of the file check. Moved here from `src/flow-steps.ts` for its file limit. |
+| `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a changed push URL, a verdict crew rewrote, over the cap; then the stop list on the diff (`stopListPush`, #188). Moved here from `src/flow-steps.ts` for its file limit. |
 
 ## src/flow.ts
 
-Class `Crew`: the dispatcher. Its constructor takes a store, an engine, actions, a config reader, a test runner and a Docker client.
+Class `Crew`: the dispatcher. Its constructor takes a store, an engine (or a function that makes each job's own engine from the job, `jobEngine`, #195), actions, a config reader, a test runner and a Docker client.
 
 | Method | Purpose |
 | --- | --- |
@@ -149,6 +158,7 @@ A fallback model per role (#117): when a step's model cannot serve it, the step 
 | `FALLBACK_PATTERNS` | The one list of "this model cannot serve me" errors, in order: quota, credit or billing, rate limit, model not found, auth. Matched against Pi's `errorMessage` when Pi's `stopReason` is `error`. A test per pattern. |
 | `fallbackReason` | Which kind an error is, or undefined (then crew does not fall back): a gate block, a failed test, bad output, a cancel or a timeout never is. |
 | `runWithFallback` | Runs the step (`runCounted`; for an engine that `holdsBudget`, with its budget reserved by `reserveBudget` while it runs and released after its cost is saved, #200), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with that fallback and the error in `fallbackFailed`. |
+| `PROOF_SKIPS_DROPPED` | The note a failed live check adds when it drops the proof-only skips: a person now approves the job's plan and push. |
 | `fallbackNotes` | One line per step that used its fallback, and one per fallback that failed, for `crew status`. |
 
 ## src/flow-steps.ts
@@ -199,6 +209,17 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | `endGrant` | When a step finished: the grant is cleared (the step it was for keeps it in `granted`), and a worker or reviewer step clears the person's `--result` text. |
 | `warnUnchecked` | #69, at each step start: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev), and clears it otherwise. |
 
+## src/step-guard.ts
+
+A crew step may not run a command that acts for a person (#78, ADR 0025). Tier 2: it decides permissions. Crew cannot fully tell a step from a person, so it looks for every sign it can.
+
+| Name | Purpose |
+| --- | --- |
+| `STEP_VARS` | The variables crew sets on every step (`stepEnv` uses the same list). Any of them, even empty, marks a step. |
+| `StepProbe`, `realProbe` | What the check reads about its process: a step above it. Tests inject their own. |
+| `stepAncestor` | Linux: walks `/proc` up to init, for a process whose start environment has `CREW_ROLE`. Unknown on macOS and Windows. |
+| `refusedInStep` | Refuses `PERSON_ONLY` and `issues --file` when a step variable is set, even empty; and `crew bench` and `crew precedents --remove` also when a step is above (Linux). |
+
 ## src/decisions.ts
 
 Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decisions.jsonl`, one JSON line each, only appended.
@@ -208,6 +229,7 @@ Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decis
 | `Decision`, `DecidedBy`, `Outcome`, `DecisionRow`, `Precedent` | A line: the repo (the job's main checkout), the exact command, `granted` or `rejected`, by `person`, `judge` or `precedent`, the job and the time; a job's `outcome` (`merged`, `rejected`, `reverted`) is a line of its own. A precedent is the person's latest answer on a command in a repo, with its job's outcome. |
 | `decisionsFile` | The file's path. |
 | `PERSON_ONLY` | The crew commands that act for a person (`approve`, `merge`, `run`, ...): a step gets none (`refusedInStep`), and no decision keeps one. Moved here from `src/cli.ts`. |
+| `personOnly` | A crew command that acts for a person at a command position (after `;`, `&&`, `\|`, assignments and wrappers such as `env -u X`, `xargs -I {}`, `time -o f`, `npx`, `npm exec`, `node <path>/cli.ts`, `sh -c`, `env -S`): never kept, never the judge's to grant. Text that only mentions one (`git commit -m "crew run fixes"`) is not one. |
 | `keepable` | A command crew may keep: the grant rules (trimmed, at most 2000 characters, no hidden character), no person-only crew command, and nothing `redact` would change (a secret). |
 | `jobRepo` | The folder a job's decisions are kept under: its main checkout. |
 | `precedentRepo` | One key per repo: git's top level, its real path, lower case on Windows and macOS; a line written before is keyed the same way when read. |
@@ -318,7 +340,9 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); the worktree side's globs are passed in, and undefined means no file there, so the built-in list. Past the gate's limits it throws, naming the PR branch's or the base branch's map (or its worktree setup), and the job is cancelled; any other error passes through as it is. `prepareWorktree` calls it before `git worktree add` with the map of the commit it will check out, so a refused map leaves no worktree and no branch, and again on the new tree, where a refusal removes both (#163). |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 | `saveRepoCommands` | #176: the repo's script commands of the job's start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
-| `afterBranch` | The end of `Crew.setUp`, once the branch or worktree exists, moved out of `src/flow.ts` for its file limit: `saveRepoCommands` from the start commit, a conflict fix's `startSync` (#94), and a CI job's PR base and `baseSha`. Returns the note of a CI job with no test command. |
+| `prepareTree` | The job's branch, or its worktree (`worktree`), moved out of `Crew.setUp` for its file limit. A worktree that cannot be made returns the note the job is cancelled with; a branch that cannot be made cancels the job, then throws. |
+| `dropProofSkips` | Drops the skips that only the proof of the gate turned on (`skipsByProof`): in `afterBranch` when the proof fails in the job's tree, and in `runWithFallback` when a Claude Code step fails its live check (`gateUnseen`). A skip the person chose stays. |
+| `afterBranch` | The end of `Crew.setUp`, once the branch or worktree exists, moved out of `src/flow.ts` for its file limit: the default skips that only the proof of the gate turned on are dropped when the proof on the job's engine (`jobGateProven`, with the models it runs on) fails in the job's tree, `saveRepoCommands` from the start commit, a conflict fix's `startSync` (#94), and a CI job's PR base and `baseSha`. Returns the note of a CI job with no test command. |
 
 ## src/flow-proposal.ts
 
@@ -409,24 +433,38 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 
 | Name | Purpose |
 | --- | --- |
-| `createEngine` | Picks the engine: for a job, the one it saved (`job.engine`, #194; one this crew does not know is refused), else `CREW_ENGINE`. Refuses `durable` and `claude` with `--ci`, and `claude` with crew-plain (`CREW_PI_NO_EXTENSIONS=1`) and for `crew improve`. `claude` is a `RouterEngine` over `ClaudeEngine` and `PiEngine`. |
-| `engineKind`, `EngineKind` | The engine `CREW_ENGINE` names for a new job (unset: `pi`), which `newJob` saves as `engine`; any unknown value throws. |
+| `createEngine` | Picks the engine: for a job, the one it saved (`job.engine`, #194; one this crew does not know is refused; a job saved before #194 follows `CREW_ENGINE`, never `settings.json`), else `opts.engine` (`--engine`), else `CREW_ENGINE`, else `settings.json` `engine` (#195, when not `--ci` or `improve`). Refuses `durable` and `claude` with `--ci`, and `claude` with crew-plain (`CREW_PI_NO_EXTENSIONS=1`) and for `crew improve`. `claude` is a `RouterEngine` over `ClaudeEngine` and `PiEngine`. |
+| `jobEngine` | The engine function the CLI gives a `Crew` that runs many jobs (#195): each job's own engine, made by `createEngine` from its saved `engine`, with `ci` from the job and the variables `dropEnvFor` drops (`partsFor`, as `crewFor`), once per job for that Crew. |
+| `engineKind`, `EngineKind` | The engine `CREW_ENGINE` names for a new job (unset: the `fallback` argument, else `pi`), which `newJob` saves as `engine`; any unknown value throws. |
+
+## src/engines/claude-skills.ts
+
+Skill and plugin folder checks for `ClaudeEngine` (#172, #195), moved out of `src/engines/claude.ts` for its file limit and re-exported there.
+
+| Name | Purpose |
+| --- | --- |
+| `skillNames`, `describeSkill` | The skill folders in northernaut-pi's `skills/` (each with a `SKILL.md`, without `release`), and the one-line description from a `SKILL.md`'s front matter. |
+| `checkSkills`, `unreadYaml` | The skill checks before a step: no skills folder inside the project (on the source, before anything is written), and, on the copy in the step's plugin (after the copy, before the spawn), for each file named `SKILL.md` in any letter case, the front matter found by Claude Code 2.1.319's own rule (a BOM stripped, `^---\s*\n([\s\S]*?)---`), which crew's line-by-line reading must find the same, or the step is refused (an unclosed one too). In the block, YAML syntax crew does not read line by line refuses the step (`unreadYaml`: an escape, a flow mapping or sequence, an explicit key, a tag, an anchor or alias, a merge key, a document marker), and so does the word `hooks` or `allowed-tools` (`allowed_tools`, `allowedtools`) anywhere, quotes removed. |
+| `pluginFolderName` | A plugin folder's name (#195): `.claude-plugin/plugin.json` `name`, else the folder's basename. Throws when the manifest cannot be read or the name is not `^[A-Za-z0-9_-]+$`. |
+| `allowedSkills`, `AllowedSkill` | Where each `claude.skills` entry comes from (#195), checked before a step writes anything: every `claude.pluginDirs` and `claude.skillDirs` folder must be a safe absolute local path that exists, not inside or around the step's project (when given) or `<CREW_HOME>`, not `~/.claude` (`userHome`) nor holding it, with no login or key file in it. `<plugin>:<skill>` is `skills/<skill>` of the plugin of that name (not `crew-roles` or `user`, no two alike); `user:<skill>` is in exactly one of `skillDirs` and `~/.claude/skills`. Each gets its copy's folder name, `<plugin>__<skill>`. |
+| `copyAllowedSkills`, `copySkill`, `SKILL_COPY_LIMITS`, `FRONT_MATTER_KEYS` | Copies each allowed skill into crew's plugin (`copySkill`: each folder checked again, real path and inode, after its listing and after each file opens), sets the copy's front-matter `name` to its folder name, and checks the copy: regular files and folders only, each file read through a handle opened without following links, the same file `lstat` saw, one hard link, not executable (not checked on Windows); no `hooks`, `bin`, `.claude-plugin`, `plugin.json`, `hooks.json`, `.mcp.json`, `.lsp.json`, `node_modules` or login file; at most 200 entries and 1 MB. Then each `SKILL.md` of the copy through the skill check, whose front matter may hold only `FRONT_MATTER_KEYS`. Refuses a copy name another skill has. Returns the names `crew-roles:<copy>` and their `system.md` lines. |
 
 ## src/engines/claude.ts
 
-The Claude Code engine (#172, ADR 0021), opt-in with `CREW_ENGINE=claude`, local jobs only.
+The Claude Code engine (#172, #195, ADR 0021), opt-in with `engine: "claude"`, `--engine claude` or `CREW_ENGINE=claude`, local jobs only.
 
 | Name | Purpose |
 | --- | --- |
 | `defaultClaudeCommand` | The Claude Code command when `CREW_CLAUDE` is not set: `claude`; on Windows the first `claude.exe` (native installer) or `claude.cmd` (npm's shim) on `PATH`, since spawn does not try `PATHEXT`; neither found: `claude.exe`. |
-| `ClaudeEngine` | Runs one `anthropic/*` step as a `claude -p` process (`CREW_CLAUDE`, else `defaultClaudeCommand`; a `.cmd` through `cmd.exe /d /s /c`), the prompt on stdin. Refuses a sandbox step, a step with no budget or none left, skills that could run code past the gate (a skills folder inside the step's project, a `SKILL.md` whose front matter has `hooks` or `allowed-tools`), a step with no login where it can see one (`hasClaudeLogin`; `ANTHROPIC_API_KEY` counts). At each attempt it writes the step's folder, `<CREW_HOME>/claude-steps/<session>/`, fresh: the gate's snapshot in `gate/` (the hook, `claude-gate.ts`, `durable-gate.ts`, `env-readers.ts` and northernaut-pi's `gate-rules.ts`, checked with `loadGateRules`, and a `package.json` that makes them modules), `settings.json`, `mcp.json` (no servers), the skills plugin `crew-roles-plugin/` (northernaut-pi's `skills/` without `release`, or the step's `skillsDir`), `system.md` and an empty `gate-log.jsonl`. The `session` marker is written when the stream's `init` event arrives. A resume with no marker (the cut-off attempt never reached `init`) starts again with `--session-id` and the step's whole prompt (`startPrompt`); if Claude Code says that session is already in use, it runs once more as `--resume`. A timeout, a reject or a stop of the collector kills the process tree (`killTree`). A step with no result has an unknown spend: it counts its whole budget (`budgetUsd`, the cap Claude Code was held to), so repeated resumes cannot spend more than is left. One that ended before the stream's `init` event (an exit, an abort, the in-use refusal), or a `claude` that does not start, reached no model and counts nothing. `configDir` is `<CREW_HOME>/claude`. Before the spawn it starts the step's Jev broker (`stepBroker`, #205) and gives the hook `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`; it stops the broker after the step. With no Jev it adds `withJevNote`'s line. `jev`: tests give a fake. |
+| `UNCHECKED` | What a Claude Code step cut off after its session started says (a timeout, a kill, Claude Code exiting with no result, or an attempt crew never saw end, marked by `attempt-open` in the step's folder: refused as `crashedAttempt`, and `runWithFallback` runs the step again at once, with a call in the summary): the words of `LIVE_CHECK_FAILED`, so the job keeps no proof of the gate (fix-INT1). |
+| `ClaudeEngine` | Runs one `anthropic/*` step as a `claude -p` process (`CREW_CLAUDE`, else `defaultClaudeCommand`; a `.cmd` through `cmd.exe /d /s /c`), the prompt on stdin. Refuses a sandbox step, a step with no budget or none left, skills that could run code past the gate, your allowlisted skills' folders that `allowedSkills` refuses, a step with no login where it can see one (`hasClaudeLogin`; `ANTHROPIC_API_KEY` counts). At each attempt it writes the step's folder, `<CREW_HOME>/claude-steps/<session>/`, fresh: the gate's snapshot in `gate/` (the hook, `claude-gate.ts`, `durable-gate.ts`, `env-readers.ts` and northernaut-pi's `gate-rules.ts`, checked with `loadGateRules`, and a `package.json` that makes them modules), `settings.json`, `mcp.json` (no servers), the skills plugin `crew-roles-plugin/` (northernaut-pi's `skills/` without `release`, or the step's `skillsDir`, and the copies of your allowlisted skills, `copyAllowedSkills`; the folder is deleted when the step ends), `system.md` and an empty `gate-log.jsonl`. The `session` marker is written when the stream's `init` event arrives. A resume with no marker (the cut-off attempt never reached `init`) starts again with `--session-id` and the step's whole prompt (`startPrompt`); if Claude Code says that session is already in use, it runs once more as `--resume`. A timeout, a reject or a stop of the collector kills the process tree (`killTree`). A step with no result has an unknown spend: it counts its whole budget (`budgetUsd`, the cap Claude Code was held to), so repeated resumes cannot spend more than is left. One that ended before the stream's `init` event (an exit, an abort, the in-use refusal), or a `claude` that does not start, reached no model and counts nothing. `configDir` is `<CREW_HOME>/claude`. Before the spawn it starts the step's Jev broker (`stepBroker`, #205) and gives the hook `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`; it stops the broker after the step. With no Jev it adds `withJevNote`'s line. `jev`: tests give a fake. |
 | `RouterEngine` | `CREW_ENGINE=claude`: `anthropic/*` steps to `ClaudeEngine`, every other model to `PiEngine`. `holdsBudget` is true for `anthropic/*` (#200). No sandbox (`sandbox` false). Both engines ask Jev (#205). |
-| `claudeArgs` | The arguments: `-p --verbose --output-format stream-json --include-hook-events`, `--model` and `--effort`, `--restricted --permission-mode dontAsk --permission-prompts none --no-chrome --strict-mcp-config --mcp-config`, `--tools`, `--settings`, `--plugin-dir`, `--append-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--max-budget-usd` (rounded down to the cent; under $0.01 or no number refuses), and `--session-id` or `--resume`. Path values pass `SAFE_PATH`, the rest `SAFE_ARG`. |
+| `claudeArgs` | The arguments: `-p --verbose --output-format stream-json --include-hook-events`, `--model` and `--effort`, `--restricted --permission-mode dontAsk --permission-prompts none --no-chrome --strict-mcp-config --mcp-config`, `--tools`, `--settings`, `--plugin-dir` (crew's plugin only; no `--add-dir`, #195), `--append-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--max-budget-usd` (rounded down to the cent; under $0.01 or no number refuses), and `--session-id` or `--resume`. Path values pass `SAFE_PATH`, the rest `SAFE_ARG`. |
 | `claudeModel`, `claudeTools`, `CLAUDE_TOOLS` | `anthropic/<model>[:<level>]` as `--model` and `--effort` (`:off` and `:minimal` are refused), and crew's tools as Claude Code's (`read` is `Read,Glob,Grep`; `grep` `Grep`; `find` and `ls` `Glob`; `bash`, `edit`, `write`), plus `Skill`. Arc's MCP tools are left out; any other name is refused. |
 | `claudeSessionId` | A stable UUID for crew's session id: SHA-1 based, laid out as version 5. |
 | `claudeSettings` | The settings file: the PreToolUse hook on every tool (matcher `""`, exec form with Node and the snapshot's hook, `timeout` 30, `onFailure: "block"`), `disableBundledSkills`, `disableSkillShellExecution` (a skill's inline shell would run with no tool call), and Claude Code's built-in plugins a step does not need turned off. |
 | `claudeEnv` | The step's environment: `stepEnv`, less every `CLAUDE_*` (but `CLAUDE_CODE_GIT_BASH_PATH`), `ANTHROPIC_*` (but `ANTHROPIC_API_KEY`), `CLAUDECODE` and `CREW_CLAUDE_*` of crew's own, and every secret but `ANTHROPIC_API_KEY` (`withoutSecrets`, #205), plus the setup reductions and what the hook reads. Throws when `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is set. |
-| `checkSkills`, `unreadYaml` | The skill checks before a step: no skills folder inside the project (on the source, before anything is written), and, on the copy in the step's plugin (after the copy, before the spawn), for each file named `SKILL.md` in any letter case, the front matter found by Claude Code 2.1.319's own rule (a BOM stripped, `^---\s*\n([\s\S]*?)---`), which crew's line-by-line reading must find the same, or the step is refused (an unclosed one too). In the block, YAML syntax crew does not read line by line refuses the step (`unreadYaml`: an escape, a flow mapping or sequence, an explicit key, a tag, an anchor or alias, a merge key, a document marker), and so does the word `hooks` or `allowed-tools` (`allowed_tools`, `allowedtools`) anywhere, quotes removed. |
+| `checkSkills`, `unreadYaml`, `allowedSkills` | Re-exported from `src/engines/claude-skills.ts`. |
 | `claudeLoginHint`, `hasClaudeLogin` | The instruction for a login in crew's folder (`CLAUDE_CONFIG_DIR=<CREW_HOME>/claude claude`, then `/login`), and whether the folder has `.credentials.json`, by its existence only (on macOS undefined: the Keychain holds it). |
 
 ## src/engines/claude-gate.ts
@@ -439,7 +477,8 @@ Crew's gate for one Claude Code tool call. It imports only `node:` modules and `
 | `startsAgent` | Why a Bash command may start a nested agent, or undefined: it names `claude` or `pi` as a word, also behind `!`, `:`, `+`, `,`, `@` or `=` (a git alias `!claude`, `vim -c ':!claude'`, `less +!claude`), as a glob that matches one (a word is a glob only with `*`, `?` or a `[` with a `]` after it), or Claude Code's package ("names a nested agent (claude or pi)"); or it uses shell syntax crew cannot follow, named in the refusal ("uses a backtick, an extglob, a $ expansion, a brace group or a bracket expression (`[^`, `[[`, `[]`), which crew cannot check for a nested agent"). Never allowed, also not by a grant. A plainly read-only command is not refused; with the project root (`claudeDecision` passes it), also a read-only compound one (`readOnlyCommand`). |
 | `contextFromEnv`, `ClaudeGateContext` | The hook's lists from the step's environment, parsed as the Pi gate parses them (`CREW_ROLE`, `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE`, `CREW_HOME`), and `CREW_CLAUDE_ROOT`, `CREW_CLAUDE_PLUGIN` and `CREW_CLAUDE_SKILLS`. A missing value throws, so the hook denies. |
 | `gateMark`, `markedId` | The mark the hook puts at the end of its answer's reason (` (crew gate: <tool_use id>)`), and the id a hook answer's stdout carries in it: how `ClaudeJsonCollector` sees, in the stream's `hook_response` events, that the hook answered a call before it ran. |
-| `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. `jev`: Jev's rating (`logRating`), or `"unavailable"`, for a command Jev was asked about (#205). |
+| `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. `jev`: Jev's rating (`logRating`), or `"unavailable"`, for a command Jev was asked about (#205). `input`: `inputDigest` of the input the gate decided on (#195). |
+| `inputDigest` | A tool call's input as the SHA-256 of each top-level value's JSON with sorted keys (`""` for an input that is not an object), without the path keys `file_path`, `notebook_path` and `path`: 2.1.319 rewrites file paths before its hooks, and the gate decides on the resolved path. |
 | `logRating` | A rating to 3 decimals for the gate log, never rounded across `JEV_THRESHOLD` (0.2996 is 0.299). |
 | `JEV_HOOK_TIMEOUT_MS` | 12 s: how long the hook waits for the broker (a turn in its queue and Jev's 5 s), inside Claude Code's 30 s hook limit. |
 | `jevMac` | HMAC-SHA256 under the step's token of `nonce`, the command and the answer: the broker signs each answer, the hook checks it. |
@@ -455,7 +494,8 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 
 | Name | Purpose |
 | --- | --- |
-| `ClaudeJsonCollector` | Reads Claude Code's NDJSON stream line by line: `sessionStarted` (the `init` event), every `tool_use` id (a subagent's too), crew's hook answers (`hook_response` events of `PreToolUse` with the hook's mark, `--include-hook-events`), and the `result` event. While the step runs it calls `onStop` (ClaudeEngine kills the step) at the first `tool_result` whose call the hook did not answer before it, and at any other block type ending in `tool_use` (`server_tool_use`, `mcp_tool_use`). A line over 5 MB fails the step. `result` checks the gate log: a `tool_use` with no line fails the step ("the permission gate did not see N tool calls"); `error_max_budget_usd` is over budget, never a fallback; "Not logged in" is the login instruction; any other error is a `StepError` with `stopReason` "error" and `modelError`; no `result` event means the spend is unknown. The refusals come from the log's denies, through `Refusals`, never from tool result text. |
+| `ClaudeJsonCollector` | Takes crew's plugin folder and its skills (`expect`). Reads Claude Code's NDJSON stream line by line: `sessionStarted` (the `init` event), every `tool_use` id (a subagent's too), crew's hook answers (`hook_response` events of `PreToolUse` with the hook's mark, `--include-hook-events`), and the `result` event. While the step runs it calls `onStop` (ClaudeEngine kills the step) at the first `tool_result` whose call the hook did not answer before it, and at any other block type ending in `tool_use` (`server_tool_use`, `mcp_tool_use`). It also stops the step at an `init` event that lists another plugin than crew's (at its folder) and the kept built-ins, or a skill crew did not put in its plugin (2.1.319's `doctor` is expected), at any hook event but `PreToolUse`, and at a `PreToolUse` answer with no crew mark; `result` refuses a started `PreToolUse` hook crew never answered (#195). A line over 5 MB fails the step. `result` checks the gate log: a `tool_use` with no line fails the step ("the permission gate did not see N tool calls"), and so does an allowed call whose input in the stream, through `parsedInput`, is not the one the gate logged (`inputDigest`, #195); `error_max_budget_usd` is over budget, never a fallback; "Not logged in" is the login instruction; any other error is a `StepError` with `stopReason` "error" and `modelError`; no `result` event means the spend is unknown. The refusals come from the log's denies, through `Refusals`, never from tool result text. |
+| `parsedInput` | The model's input as 2.1.319 parses it before its hooks: its boolean fields (`"true"`/`"false"`) and number fields (numeric strings) for Edit, Bash, Read and Grep, and Edit's `replace_all: false` default. |
 | `parseGateLog` | The gate log's lines; one that does not parse counts for nothing. |
 
 ## src/engines/durable.ts
@@ -472,7 +512,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | `GateRules`, `GateInput` | Types: the rules of the permission gate (northernaut-pi ab2a368 or later), and one tool call, with its grants and the settings' Tier 2 globs. |
 | `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` and `ClaudeEngine` need before they start a step (`shellWords` for the Claude Code gate's nested-agent check, #172). |
 | `Tier2Extra`, `takesTier2Exclude` | Crew's changes to the gate's Tier 2 list, as the gate's `Tier2Extra` (a plain list adds; `{ add, exclude }` also leaves built-in entries out, northernaut-pi ADR 0004), and whether the loaded rules take the object (c07c3f6 or later). Older rules would read it as no added globs, so they get the plain list and the excludes do nothing (#143). |
-| `takesCompoundReads`, `readOnlyCommand` | Whether the loaded rules read a compound command (northernaut-pi bfd6f12, ADR 0007: read-only parts joined by `&&`, `\|\|`, `;` or `\|`, `cd` only to the project root), by a probe that older rules refuse, and `isReadOnly` as the Pi gate calls it: `isReadOnly(command, cwd, bash)` with them (`bash` true for the bash tool, false for PowerShell), the command alone with older rules. So Claude Code's `cd "<project>" && cat package.json` is a read, not a Tier 2 refusal. |
+| `takesResolver`, `readOnlyCommand` | Whether the loaded rules check a read through the gate's resolver (northernaut-pi 3edf66f, #43: a word that leads to an environment file through a symlink, a recursive read from `/` or `/proc`), by a probe that sees whether they used the resolver it passed; and `isReadOnly` as the Pi gate calls it, `isReadOnly(command, cwd, bash, platform, fsr)` with this call's resolver (`bash` true for the bash tool, false for PowerShell; a read-only compound command, ADR 0007). Rules with no resolver check give no read-only shortcut: the command goes on to the Tier 2, allowed and Jev checks (fails closed). So Claude Code's `cd "<project>" && cat package.json` is a read, not a Tier 2 refusal. |
 | `missingGateRules` | What a loaded gate-rules module lacks of the ab2a368 contract (`GATE_RULE_NAMES` and `FS_BUDGET`). `DurableEngine` and the panel's health check use it. |
 | `loadGateRules` | Imports a northernaut-pi `extensions/lib/gate-rules.ts` and checks it with `missingGateRules`; throws when the file is missing or lacks a rule. `DurableEngine` and `repoCommandsAt` (#176) use it. Moved here from `src/engines/durable.ts`. |
 | `gateDecision` | Runs the rules on one tool call, in the Pi gate's order for a crew role: crew's state by resolved path (`crewStateHit`) for every tool; then outbound, dangerous, read-only, outside and Tier 2 paths (`outsidePathsInCommand`, with the added globs), an exact grant and the allowed list. Returns the reason if the gate blocks it. An error in the rules blocks the call. |
@@ -480,7 +520,8 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
 | `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, or a hidden character ("one word" and "ends with an option" only in job files saved before #158). `grantableAsk` is one with no `why`. |
 | `JEV_THRESHOLD`, `JEV_MAX_CHARS` | The Pi gate's Jev threshold (0.3) and how much of a command Jev gets (4000 characters), #205. |
-| `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`, or that the loaded rules' `readsEnvironment` (northernaut-pi bfd6f12, crew's reader ported) calls a reader: either one refuses. Older rules have none, so crew's copy stays. |
+| `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`, or that the loaded rules' `readsEnvironment` (northernaut-pi bfd6f12, crew's reader ported) calls a reader: either one refuses. Older rules without the gate's step 6 send nothing to Jev (fails closed). Also refused before Jev: what the gate's step 6 finds in the step's folder (`readsEnvironFiles`). |
+| `readsEnvironFiles`, `JevRules` | The Pi gate's step 6 with the file system in view (northernaut-pi 3edf66f): a word that leads to an environment file through a link (a dangling link and a `..` after a link too, `environFileLink`), or a recursive read from `/`, `/proc` or below (`recursiveEnvironReader`), in the step's folder with one resolver. Rules without these functions, or a check that throws: refused before Jev (fails closed). `JevRules`: the rules `needsJev` reads. |
 | `jevProbability` | Jev's answer as a number from 0 to 1, else undefined (NaN too): no answer. |
 | `jevDecision` | The Pi gate's answer from Jev's rating: below `JEV_THRESHOLD` none; at or above `Jev: possibly destructive (N%)`; with no rating `Unchecked command (Jev unavailable)`. |
 | `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |
@@ -558,6 +599,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `spentSince` | What the jobs' steps spent since a moment: a step counts at its end, or at its start with no end. A date that does not parse counts. |
 | `SpendReport`, `spendReport` | The cap, its window, the window's start and the spend in it, for `crew stats` and the panel. `spentUsd` is real spend only; with `reservedUsd` (#200) the report also has the open reservations apart (`crew stats`, the panel), and the line says "(and $X reserved by Claude Code steps that run now)", as `spendNow` in the panel does. |
 | `spendLine` | The `crew stats` line. |
+| `spendingLeftUsd` | What the spending cap for all jobs has left, less the running steps' reservations (Infinity with no cap): the most a trial step of `crew improve` or `crew bench` gets. |
 | `capReached` | The stop note when the spend is at the cap or above it, else undefined. |
 | `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, `crew run --ci` (before it assigns the issue), a board pass, a one-issue or list start, and `crew improve` call it first. |
 | `storeCapReached` | The cap's note for a store's home, or undefined. It reads the job files itself and skips one that cannot be read, with a count on stderr, so one bad file never stops every job. A list run checks it before a fix job. |
@@ -578,6 +620,56 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `RoleStats`, `Stats` | Types. |
 | `jobStats` | Step time and cost for each role, from all jobs. |
 | `formatStats` | The table that `crew stats` prints. |
+
+## src/stats-cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `statsMain` | `crew stats [--days N] [--folder X] [--json]`: the step table, the spending cap and the outcome metrics; `--json` has them under `outcomes`. |
+| `benchMain` | `crew bench`: picks the jobs, prints the estimate and the cap, and runs only with `--yes` (and not while crew's spending cap is reached). Returns the exit code: 1 when the run did not finish. |
+| `realBench` | The bench `--yes` runs: CREW_ENGINE's engine, `GitTrialEnv`, the settings' config, the host test runner. |
+
+## src/job-events.ts
+
+The one fact the metrics need that a job file did not keep (#177, ADR 0025). A job saved before has no `events`: its touches are unknown.
+
+| Name | Purpose |
+| --- | --- |
+| `TouchCause`, `TOUCH_CAUSES`, `JobEvent` | The causes of a person touch, and one entry: a stop (`kind: "stop"`) or a person's answer (`kind: "person"`, `act`: approve, reject or resume). |
+| `stopCause` | Why a job waits now, from its status, `pendingCommands`, `syncMerge`, `verdict`, `triage` and note. |
+| `stopEvent` | `Crew.stop`: a status that waits for a person is a stop. At most 200 entries a job: the oldest stops go first, never a touch. |
+| `personEvent` | Approve, reject, and the resume of a `failed` or `over_budget` job that runs again: a person touch, with the cause of the stop it answers (the last stop no approve answered yet: a park keeps its cause through a deny), else `stopCause`. A reject of a running job is none. Every base-branch hold (`hold` in `src/base-sync.ts`) records its stop too. |
+
+## src/metrics.ts
+
+Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only; no network.
+
+| Name | Purpose |
+| --- | --- |
+| `DEFAULT_METRICS_DAYS`, `MAX_METRICS_DAYS` | The window: 30 days by default, at most 3650. |
+| `Tally`, `JobMetrics`, `MetricsTotals`, `Metrics` | Types. A field that is absent is unknown, never 0. |
+| `revertedJobs` | Jobs with a `reverted` outcome in `decisions.jsonl`. A broken line is skipped. |
+| `jobMetrics` | One job: touches by cause, park, round limit, rounds, automatic answers and judge grants (worked, failed, open), pushed, merged by crew, left open by auto merge (and of those, the PRs that change CI), and reverted (`job.autoMerge`, #116, #189), cost. |
+| `totals` | The totals of some jobs, with touches per known job, park rate, rounds per job and cost per merged PR. |
+| `outcomeMetrics` | The jobs created in the last `days`, of all folders or one (its main checkout, by its real path and `folderKey`), with a total per folder. |
+| `totalsLines`, `formatMetrics` | What `crew stats` prints. |
+
+## src/bench.ts
+
+`crew bench` (#178, ADR 0025). Tier 2: it spends money.
+
+| Name | Purpose |
+| --- | --- |
+| `BENCH_LAST` | How many finished jobs it replays when you name none: 5. |
+| `BenchEnv` | The trial work it needs: `TrialEnv`'s, and `removeWorktree`. |
+| `BenchTrial` | A job's trial as its run records it before the worktree exists: repo, name, branch and the tip the run last saw. Only these are ever removed. |
+| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. |
+| `startCommit` | The commit a job started from (its first worker step's `headBefore`). |
+| `pickBenchJobs` | The jobs you named, each a finished local job (not a fix job) with a plan and a start commit, or the newest of them. |
+| `benchTotals` | The totals of one side; the touches only over the jobs known on both sides. |
+| `testsWhere` | Where a replay runs the job's tests, as the job flow would: `sandbox`, `host`, `none` (it ran in a sandbox, today's config has none), or no tests. |
+| `Bench` | The run. Methods: `run`, `replay`, `sweep` (before a run: the trials that a run whose process is gone recorded in its file, never a branch found by name), `removeTrial`, `load`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
+| `formatBench` | What `crew bench` prints: each job now and before, and the totals. |
 
 ## src/git-guard.ts
 
@@ -609,6 +701,8 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
+| `hooksGlob` | The folder the checkout's `core.hooksPath` names inside the repo, as a glob, also when it is an absolute or `~/` path into the repo; a change there stops an unattended push. |
+| `ignoredPaths` | Which paths the checkout's ignore rules ignore (`git check-ignore --no-index`): a force-added git-ignored file stops an unattended push (#188). A name git quotes stops it too. |
 | `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws. |
 | `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
 | `mergeHead` | The commit a merge in progress waits to conclude. |
@@ -661,8 +755,11 @@ The base branch (#131), for `src/actions.ts`.
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
 | `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
+| `proofOnlySkips` | The skips of a new job that only the proof of the gate turned on. The job saves them (`skipsByProof`) and drops them after its branch or worktree exists when the proof fails in that tree. |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. Both are in `src/run-options.ts` for the file limit; `src/settings.ts` re-exports them. |
+| `SETTINGS_ENGINES`, `SettingsEngine`, `ClaudeSettings`, `checkEngine`, `checkClaudeSettings` | The agent engines in `settings.json` (`pi`, `claude`), your skills allowlist `claude.skills` (`<plugin>:<skill>` or `user:<skill>`, `SKILL_PART`; a bare name is refused) with `claude.pluginDirs` and `claude.skillDirs` (none that is or holds `~/.claude`) (#195), and their checks. In `src/run-options.ts`, re-exported here. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
+| `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else on (#116; auto merge also needs proof of the gate). |
 
 ## src/tier2-lists.ts
 
@@ -696,6 +793,7 @@ The base branch (#131), for `src/actions.ts`.
 | `repoConfig` | Reads `.crew.json`, with no checks. |
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
 | `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
+| `jobConfig` | A job's config for its steps: `withJobModels`, then a Claude Code job's models and fallbacks as saved at its start (`startModels`), so a worker's edit of `.crew.json` cannot move a step to Pi or change the proof (fix-INT1). |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `sameModel` | The same model, whatever its reasoning level (fallbacks, #181, the judge). |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
@@ -712,6 +810,7 @@ The base branch (#131), for `src/actions.ts`.
 | `Role`, `JobStatus`, `StepStatus` | Word lists. |
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
 | `AutoCause`, `Answer`, `JudgeCall`, `Checkpoint` | The data of the layers before a person, in `src/layers-types.ts`: a cause with an automatic answer, a line of what crew answered without a person, the judge's call on a step, and a checkpoint (#208, #179). |
+| `AutoMergeState` | A job's auto merge and revert net (#116, #189), in `src/layers-types.ts`: the phase (`checks`, `watch`, `end`), when it began, the looks so far, the PR and its base, the merge commit with its parent and the checks that passed there, the revert PR, and the result. |
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason, Jev's rating (`jev`) and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
 | `IssueRef`, `StartSetup` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118), in `src/issues.ts`; a triaged job's start options, in `src/flow-new-job.ts`. Re-exported here. |
@@ -802,31 +901,96 @@ What a list run reads about its PR, through gh from a folder that is not the rep
 
 | Name | Purpose |
 | --- | --- |
-| `ListPrState`, `readListPr` | The PR now: open, merged or closed, its head and base, draft, GitHub's merge state and review decision, the checks on its head commit, and the names of those that succeeded (not skipped or neutral). |
+| `ListPrState`, `readListPr` | The PR now: open, merged or closed, its head and base, draft, GitHub's merge state and review decision, the checks on its head commit, and the names of those that succeeded (not skipped or neutral), its labels and its file count. |
 | `defaultBranch` | The repo's default branch: where a PR with no chosen base goes. |
 | `changesRequested` | The reviews that ask for changes, from people with write access (`REVIEWER_PERMISSIONS`): whether one still asks, and the newest one crew has not started a fix for. |
 | `behindBy` | How many commits of the base the PR's head lacks. |
-| `prFiles` | The PR's files as GitHub will merge them, for the stop table. A rename counts as a deleted old path. |
-| `ghFor` | The gh of one repo. |
+| `prFiles` | The PR's files as GitHub will merge them, for the stop table. A rename counts as a deleted old path. GitHub lists at most 3000: with the PR's own count, a shorter list throws. |
+| `ghFor` | The gh of one repo. `src/merge-gh.ts` uses it too. |
 
 ## src/list-stops.ts
 
-The stop table of a list run (#96, ADR 0012), in one place for @oecer's decisions.
+The stop list of every unattended change (#188, ADR 0024) and a list run's table (#96, ADR 0012), in one place for @oecer's decisions.
 
 | Name | Purpose |
 | --- | --- |
-| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, Claude Code config (`.claude/`, `.mcp.json`, `CLAUDE.md`, #193), git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. |
+| `LIST_STOPS`, `ListStopRow` | A list run's table (ADR 0012). Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (any letter case, not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, Claude Code config, git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. `listStopNote` takes another table (`localStops`) and prefix too. |
+| `CI_GLOBS` | CI config (`.github` and the CI folders as paths of their own, `.github/workflows/**`, `.github/actions/**`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, Woodpecker, Jenkinsfile, Semaphore, AppVeyor, Cloud Build, CodeBuild, Tekton): auto merge never merges a PR that changes it. |
+| `localStops` | A local job's stop list: a Tier 2 path; crew always stops (files that change how crew or your tools run: the rules row's globs, `.crew.json`, git hooks and the `core.hooksPath` folder, package manager config, `TOOL_RUN_GLOBS`, gitlinks and `.gitmodules`); a tracked file deleted that the plan does not name; a file that looks like a secret. |
+| `needsPerson` | The one check of whether an unattended change needs a person (#188): a list job's table, or a local job's `localStops`, on the job's Tier 2 globs; on a plan's paths a planned deletion stops, on the diff (with the job's plan) it does not stop again, and the added files the main checkout ignores count as secrets. The note starts `stop list:` (`list run stop:` for a list job). |
+| `TOOL_RUN_GLOBS` | Also always a stop in a local job: agent context files Pi loads into every step (`AGENTS.md`, `AGENTS.override.md`, in any folder), hook managers (`lefthook.yml`, `lefthook.yaml`, `.lefthook.yml`, `.lefthook.yaml`, `lefthook-local.yml`, `lefthook-local.yaml`, `.lefthook-local.yml`, `.pre-commit-config.yaml`, `.overcommit.yml`, `.huskyrc*`, `.lintstagedrc*`, `lint-staged.config.*`, `simple-git-hooks*`, `.simple-git-hooks*`), Pi's `.agents` folders (`.agents/**` in any folder: skills Pi loads), editor and dev-environment runners (`.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/settings.json`, `.devcontainer/**`, `.devcontainer.json`, `.tool-versions`, `.envrc`, and every mise config path: `mise.toml`, `.mise.toml`, `mise.*.toml`, `.mise.*.toml`, `mise/**`, `.mise/**`, `.config/mise.toml`, `.config/mise/**`). Not in a list run's table. |
 | `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, Claude Code's config (`.claude/`, `.mcp.json`, `CLAUDE.md`), any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
 | `FileChange` | One file of a change, with `binary` when git counts no lines for it. |
 | `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |
 | `listStopNote` | The note for a change: each row that stops and matches, with its files. The tier2 row names where its matching globs come from (`ruleFor`, #148): `risk-map.yml`, settings, crew's always-Tier-2 list or crew's built-in list; a bare glob, whose source crew does not know, reads "risk-map.yml or settings". |
 | `Tier2Glob` | A Tier 2 glob with its source (`Tier2Source`), or a bare glob. |
-| `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
-| `listPushStop` | The table on the diff before an unattended push. A diff crew cannot read stops it. |
+| `planChanges`, `listPlanStop` | The paths a plan names, and the table on them, for a list job or a job that skips its plan. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
+| `stopListPush` | The table on the diff before every unattended push (was `listPushStop`, list jobs only). A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
 | `notPlain` | Why a command is not of the plain shape the judge may grant (review round 2): printable ASCII, no shell syntax, no shell or wrapper word, no path as a command word. |
 | `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first, then the stop words on every word of each part, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
+
+## src/gate-proof.ts
+
+Proof that a run's steps get the northernaut-pi gate (#188, ADR 0024). The gate answers no question of its own, so crew reads what Pi will load and fails closed.
+
+| Name | Purpose |
+| --- | --- |
+| `gateProven` | Not crew-plain, plain `pi`, the gate's files installed where Pi loads them (fix round 4), the gate's own package source in Pi's settings (Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes, host and owner in any case; a source that only ends in `northernaut-pi` is another package), and every filter that applies keeps the gate's file `extensions/permission-gate.ts`, with Pi's own rules and globs: every entry of that source (not only the first) and its `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), every local path entry that is the gate's install folder or a folder whose `package.json` names `northernaut-pi` (a local path crew cannot resolve is no proof), the top-level `extensions` of Pi's settings and of the `.pi/settings.json` in the folder where the steps run, for the files they load (as in Pi, never a package's files: a person's own globs keep the proof; another path to the gate's file that they load and turn off outranks the package and is no proof). A real entry in that `.pi/settings.json` is proof only as an `autoload: false` change of a personal one that does not turn the gate off: any other loads the gate from inside the job's tree. A glob crew cannot read (braces, classes, extglobs), or a spelling of the source crew cannot read, is no proof. Unknown is no proof. The skips' default and auto merge (with the job's own tree) need it. |
+| `jobGateProven` | The proof on the job's engine (ADR 0024, combined branch): Pi and durable, `gateProven`; Claude Code, crew's own hook, proven by phase 1's live check on each Claude Code step, unless a step failed it (`gateUnseen`); a model that is not `anthropic/*` (`runsOnClaudeCode`) runs on Pi and needs `gateProven` too. `crew run`, `afterBranch`, auto merge and the panel's default skips (`defaultGateProven`) use it. |
+| `runsOnClaudeCode`, `LIVE_CHECK_FAILED`, `configModels`, `stepModels` | RouterEngine's rule for the models it runs on Claude Code; the refusals of the live hook check (src/engines/claude-json.ts), which set `gateUnseen` in `runWithFallback`; the models of a job's config (fallbacks included) and of its steps (their fallbacks included). |
+| `filterKeepsGate` | Pi's `applyPatterns` for the gate's file in a package entry: absent all, `[]` none, plain globs select, then every `!glob` drops, `+path` adds back, `-path` drops, whatever their order (what `pi config` writes). |
+| `gitRepoOf` | A package source as Pi reads it: a git repo (host, `owner/repo`), `other` (npm, or a local path), or undefined for a git spelling crew does not read. |
+| `piGlob` | One glob as Pi's minimatch reads it (case-sensitive; `*`, `?` and `**` never match a name that starts with a dot; a last `**` takes at least one name), for `*`, `**`, `?` and plain text; undefined for other syntax. |
+
+## src/auto-merge.ts
+
+Opt-in auto merge (#116) and the revert net (#189), ADR 0024. Only crew's own process, after the job's last step.
+
+| Name | Purpose |
+| --- | --- |
+| `AUTO_MERGE_WAIT_MS`, `pollMs` | Each phase waits at most 30 minutes; the looks are 15 seconds apart, doubling to 5 minutes. |
+| `MergeDeps` | The store, crew's home, gh and git (run from crew's home), the revert's push and PR, and a clock and sleep for tests. |
+| `mergesItself` | Crew will merge this job's PR itself: a local job of the person's own that needed no person, with `autoMerge` on. Its PR opens ready, not as a draft. |
+| `HOLD_LABEL` | The label `crew:hold` that stops a merge. |
+| `beginAutoMerge` | Starts the checks phase of a done local job when `autoMerge` is on for its folder. Never a CI, fix, list or board job; a job a person approved anything in, or one with no gate, gets the reason instead. |
+| `lookOnce` | One look at a job's phase, saved: the checks phase merges (`mergePr`, squash, `--match-head-commit`) or leaves the PR open with the reason; the watch phase compares the merge commit's check runs with its parent's and reverts on a new red. Past the phase's time, it ends. |
+| `driveAutoMerge` | `crew run` and `crew resume`: waits, merges and watches with the backoff, holding the job's lock only for each look. A panel run (`CREW_PANEL_RUN=1`) only starts the phase. |
+| `catchUpAutoMerges`, `catchesUp` | After a person's command (never before it, never after `reject`, `delete` or a list cancel, never in CI): one look at each open phase that no process holds and whose next look is due. |
+| `watchAutoMerges` | The panel's waiter: a timer that runs the same looks every 15 seconds, one pass at a time. |
+| `mergeDeps` | The real gh, git and push, run from crew's home. |
+| `closeOnStop` | A rejected or cancelled job's open phase ends: crew leaves its PR as it is. |
+
+## src/merge-gh.ts
+
+What auto merge and the revert net read on GitHub, through gh from crew's home. A gh failure throws: crew looks again later.
+
+| Name | Purpose |
+| --- | --- |
+| `RequiredCheck`, `requiredChecks` | The PR's required checks (`gh pr checks --required`), or `none` when the base requires none. The JSON array counts whatever gh's exit code (1: a check failed, 8: pending). With no array, only gh's two known messages are answers; other output is an error. |
+| `changeRequested` | Whether any reviewer's latest review asks for changes, whatever their access. |
+| `unresolvedThreads` | How many review threads are not resolved. |
+| `mergeCommit`, `parents` | The commit GitHub made for the merge, and a commit's parents. |
+| `onBranch` | Whether a commit is on a branch (REST compare): the gh-error path accepts a merge commit only when its one parent is on the PR's base. |
+| `noCiNow` | Whether the repo has no CI at all, read fresh with REST only: no active workflow (every page), no check suite on the head, no check run or status on the base's last 5 commits. Unknown throws (wait): a failed read or page, no count in the output, a workflow list that does not add up to GitHub's total, or no base commit. |
+| `rerun` | One re-run of a red check before a revert: an Actions job by its job id, any other check run by GitHub's rerequest. |
+| `CheckRun`, `checkRuns`, `red`, `green` | The check runs on a commit, the newest of each name; a run that finished red (failure, timed out, startup failure; not cancelled) or green (success). |
+
+## src/ci-refs.ts
+
+CI config outside the known CI paths: the files that the CI config at a PR's head names as local. Auto merge refuses a PR that changes them.
+
+| Name | Purpose |
+| --- | --- |
+| `localRefs` | The globs one CI file names as local, read wide on purpose: GitHub's `uses: ./dir` (the folder; `./` alone is the action at the repo's top: its `action.yml`) and an `action.yml`'s own `main`, `pre`, `post` and `image` files, GitLab's `include` (`local:` and any .yml path that is not a URL), Azure's `template:` (from the repo's top and from the file's folder; not `x.yml@repo`), a Jenkinsfile's `load`. |
+| `ciGlobsAt`, `MAX_CI_FILES`, `MAX_CI_LINES`, `MAX_CI_REFS` | `CI_GLOBS` plus every file the CI config at a commit names as local, and what those name in turn, read from GitHub's tree and blobs. Throws (unknown: no merge) when the tree is cut short, a file cannot be read, or a cap is passed: 200 CI files, 20000 lines, 500 local paths. It hands the event loop back every 2000 path tests. Auto merge keeps the answer per head commit (`ciGlobs` in its state). |
+
+| Name | Purpose |
+| --- | --- |
+| `openRevert` | The revert of crew's merge commit on origin's base: `git merge-tree --merge-base` and `git commit-tree` as crew in a relay repo whose object store is the checkout's (no checkout, no hooks, no repo config), pushed to `revertBranch`, with a PR. Throws when git cannot revert it cleanly. |
+| `revertTree` | The tree with crew's merge taken out: `git merge-tree --merge-base` from git 2.40, else a three-way `read-tree` in a scratch index and `write-tree` (git 2.38 and 2.39). |
+| `revertBranch`, `revertBody` | `crew/revert-<job>`, and the PR body: what crew merged, which checks went red, and that a person merges it. |
 
 ## src/issues.ts
 
@@ -922,13 +1086,24 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 
 | Name | Purpose |
 | --- | --- |
-| `Improver` | The run. Methods: `run`, `armRun`, `workSample`, `reviewSample`, `replay`, `step`, `guard`, `verify`, `budgetNote`, `save`, `finish`, `commitMessage`. |
-| `IMPROVE_CAP_USD`, `SAMPLES`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` | Limits. See [crew improve](improve.md#limits). |
-| `BudgetExceeded`, `RealRepoTouched` | Errors that stop a run. |
+| `Improver` | The run. Methods: `run`, `armRun`, `workSample`, `reviewSample`, `replay`, `step` (through `TrialRunner`), `guard`, `verify`, `budgetNote`, `save`, `finish`, `commitMessage`. |
+| `SAMPLES` | Runs per arm. `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` and `BudgetExceeded` are in `src/improve/trial.ts`, re-exported here. See [crew improve](improve.md#limits). |
+| `RealRepoTouched` | The error that stops a run when a trial changed the real repo. |
 | `isFinished` | True for jobs that improve can learn from. |
 | `knownBad`, `knownGood` | The commits for reviewer tests. |
 | `totalCost` | All money that the run spent. |
 | `judgePrompt`, `listSkillFiles` | Helpers. |
+
+## src/improve/trial.ts
+
+One trial step under a run's own cap, shared by `crew improve` and `crew bench` (#178). Tier 2: it spends money.
+
+| Name | Purpose |
+| --- | --- |
+| `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` | Limits. See [crew improve](improve.md#limits). |
+| `TrialSpend` | What a run spent and may spend. |
+| `BudgetExceeded` | The next step would go over the cap. |
+| `TrialRunner` | Methods: `step` (the reserve first, the time limit, what is left of the cap, and at most what the spending cap for all jobs has left (`spendingLeftUsd`), as the step's budget for Claude Code; below the reserve there it throws `BudgetExceeded` too, a fresh sandbox container, the estimate for a failed step), `removeContainers`. |
 
 ## src/improve/coach.ts
 
@@ -962,7 +1137,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | --- | --- |
 | `applyEdit` | Applies one edit. Refuses symlinks. |
 | `safeGitArgs` | Turns off Git helpers and hooks. |
-| `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `headOf`, `branchOf`, `skillsCopy`, `runCheck`, `commitEdits`. |
+| `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `removeWorktree` (crew bench: only a `bench/<run>-<job>` trial under the trials folder, and its branch only at the tip the run recorded), `headOf`, `branchOf`, `skillsCopy`, `runCheck`, `commitEdits`. |
 | `run`, `git`, `resolveCommand` | Helpers. |
 
 ## src/improve/types.ts
@@ -987,7 +1162,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | --- | --- |
 | `PanelOptions`, `PanelHandle` | Types. |
 | `startPanel` | Starts the server. Sets up the watchers and the event stream. |
-| `loadToken` | Reads the token, or makes one. |
+| `loadToken` | Reads the token, or makes one. In `src/panel/token.ts` for the file limit; `src/panel/server.ts` exports it too. |
 | `handle` | Checks access, then routes. |
 | `serveStatic`, `sendFile` | Page files and handbook chapters. |
 | `sameToken`, `sendJson`, `readBody` | Helpers. |
@@ -1062,6 +1237,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `mcpServerNames` | Names only, never values. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
 | `gateRulesFile` | The installed gate's `extensions/lib/gate-rules.ts`: a local northernaut-pi package path, Pi's git install folder (`<piDir>/git/<host>/<owner>/northernaut-pi`), then the northernaut-pi checkout. |
+| `claudePluginsCheck` | The System tab's `claude-plugins` row (#195): `allowedSkills` (with no project) and `copyAllowedSkills` into a folder deleted after, with every crew tool; `ok` with your skills' names, or `fail` with the reason every step would refuse. |
 | `HealthCache` | Keeps the results for 30 seconds. |
 | `firstLine`, `readJson` | Helpers. |
 
@@ -1074,6 +1250,10 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `listSkills` | The skills in the northernaut-pi checkout. |
 | `piBranches` | The current branch and the `improve/*` branches. |
 | `parseModelList` | `pi --list-models` as `provider/model` names. |
+| `systemData` | `/api/system`: the checks, the sessions, the skills, the branches and the outcome metrics of the last 30 days (#177). |
+| `defaultGateProven` | `/api/settings` `gateProven`: the skips' default as `crew run` decides it, on the engine new jobs start on (CREW_ENGINE, else `settings.engine`) with the models they run on (`jobGateProven`). |
+| `engineGateProven`, `gateProofs` | The same proof for a new job on one engine, and `/api/settings` `gateProofs`: the proof on each engine, so the panel shows the skips for the engine you select (fix round 1). |
+| `defaultEngine`, `proofEngine` | The engine new jobs start on (CREW_ENGINE, else `settings.engine`); `proofEngine` is `/api/settings` `proofEngine`, Pi's for an engine no job could start on, so the panel names the right proof. |
 
 ## src/panel/ui/render.js
 
@@ -1148,6 +1328,7 @@ What the other page files share.
 
 | Name | Purpose |
 | --- | --- |
+| `changedSwitch` | A switch's value to save only when the person changed it (`data-initial`), so a default never becomes an explicit value: the skips in Settings and New job. |
 | `$`, `view`, `state`, `token` | The page's elements, its state and the token. |
 | `api` | Calls the API with the token. |
 | `banner`, `showBanner` | The top warning. |
@@ -1200,6 +1381,19 @@ The layers before a person on the page (#208, #180, #182). No DOM access: the te
 | `answersHtml` | The job page's **Answered without you**: the answers and the judge's checkpoints. |
 | `grantScope` | The park sheet's choice: **This repo from now on** (the default) or **Only this job** (`once`). |
 | `summaryHtml` | The Jobs page: one row that folds out (**crew answered N things for you since HH:MM UTC · Show**) to the newest summary that is due, with links, and when the next is. The waiting count (`showWaiting` in `core.js`) leaves out held push approvals. |
+
+## src/panel/ui/merge.js
+
+Fewer approvals on the page (#188, #116, #189). No DOM access: the tests import it. Every result goes through `esc`.
+
+| Name | Purpose |
+| --- | --- |
+| `settingsSkips` | The skips as Settings and New job show them: on unless set off. |
+| `gateProofText`, `skipsNote` | The proof of the gate crew looks for on an engine, in plain words (Claude Code: crew's own hook and its live check; Pi and durable: the gate package in Pi's settings), and the line under the skips that names it when there is no proof. Merge my PRs names the same proof. |
+| `engineProof`, `skipsToSend` | The proof for the engine a sheet has selected (`""`: the default one); the skips a sheet sends: the ones you changed, and with an engine other than the default both as shown, so `crew run` decides what the sheet showed. |
+| `STOP_LIST`, `stopListNote` | The stop list in plain words, under the skips. |
+| `autoMergeSection` | The **Merge my PRs** switch of the scope on screen (`autoMerge`); `autoMergeChange` in `settings.js` sends it only when it changed. |
+| `autoMergeHtml` | The job page's **Auto merge**: the phase, the result, and the revert PR's link (https only). |
 
 ## src/panel/ui/inbox.js
 
@@ -1273,7 +1467,9 @@ The rows of that section: **Add path** (the button or Enter), **Remove**, the **
 | Name | Purpose |
 | --- | --- |
 | `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab, its Save button, and **Save paths** of Files that need a person. |
-| `jobDefaults` | What the New job boxes start from. |
+| `jobDefaults` | What the New job boxes start from (`engine` too, #195). |
+| `engineSwitched`, `skipFlags` | The engine select of New job or Settings changed: the skip switches (`checked` and `data-initial`), their note and Merge my PRs' proof text follow that engine's proof. `skipFlags`: what the sheet sends for the skips (`skipsToSend`). |
+| `ENGINE_OPTIONS` | The **Agent engine** choices (`pi`, `claude`) for Settings and New job (#195). |
 | `JOB_ROLES`, `modelChoicesList`, `readModelRows` | The model rows, shared with New job. |
 
 ## src/panel/ui/screens.js
@@ -1297,6 +1493,16 @@ The panel page: drawing, the address, events and live updates.
 | `showRoute`, `go` | The address names the screen. |
 | `followRun` | Polls a run and shows its output. |
 | `live` | Live updates, from the event stream. |
+
+## src/panel/ui/metrics.js
+
+The System page's **Outcomes** card (#177). No DOM access: the tests import it. Every value goes through `esc`.
+
+| Name | Purpose |
+| --- | --- |
+| `CAUSE_LABELS` | The words for each cause of a person touch. |
+| `outcomeRows` | The rows of one total; unknown stays unknown. |
+| `outcomesHtml` | The card: a table for all folders, and a `<details>` per folder. |
 
 ## src/panel/ui/docs.js
 
@@ -1355,6 +1561,10 @@ npm run typecheck
 | `tests/claude-gate.test.ts`, `tests/claude-engine.test.ts`, `tests/fake-claude.ts` | The Claude Code engine (#172): the tool map and the hook as a process, the fence on its imports; the argv, settings, snapshot, sessions, errors, coverage check, kill, env and router, against a fake `claude` that replays `tests/fixtures/claude-2.1.319-step.jsonl` (hand-made from the shapes of the phase 0 runs) and runs the hook; and the flag contract with an installed `claude --help` (required in CI, which installs the pinned Claude Code, #202). |
 | `tests/e2e.test.ts` | Real Pi runs |
 | `tests/stats.test.ts` | `crew stats` |
+| `tests/metrics.test.ts` | Person touches by cause, unknown for old jobs, the window and folder filters, `crew stats --json`, the Outcomes card (#177) |
+| `tests/combined.test.ts` | The interactions of the combined branch (ADR 0024's last update): the proof of the gate on each engine, the live check's refusals, the panel's default skips, person-only commands in Pi and Claude Code steps, the service worker's shell |
+| `tests/trial.test.ts` | The trial step on the Claude Code engine fake: the rest of the cap as `--max-budget-usd` |
+| `tests/bench.test.ts` | `crew bench` with a fake engine: the start commit, cleanup on failure, the cap, no push, the touches, `--yes` (#178) |
 | `tests/release-notes.test.ts` | The release notes |
 | `tests/upstream-watch.test.ts` | The upstream watch |
 | `tests/repo-hygiene.test.ts` | README, CODEOWNERS (every rule names @furkanemirsefa), and no source file over 400 lines |
@@ -1382,7 +1592,9 @@ Pull request rules for the Board and for `crew merge`. Every `gh` call names the
 | `mergeBlockers` | Why a PR cannot merge now. Every check must pass, not only required ones. A state crew does not know blocks. |
 | `conflicted` | GitHub says the PR conflicts with its base (`CONFLICTING`, `DIRTY`) or is behind it (`BEHIND`), not while it is still checking (`UNKNOWN`): **Fix conflicts** can help (#94). |
 | `mergeArgs` | The `gh pr merge` arguments: never `--admin` or `--auto`, always `--match-head-commit`. |
-| `mergePr` | Checks everything again, then merges exactly the commit you saw. |
+| `lines`, `linesLike`, `jsonValue`, `json`, `oneLine` | gh's output, read past a notice that gh prints on stderr (the exec joins it after stdout): only the lines that are JSON or have the shape asked for. `oneLine` throws unless exactly one line has the shape, so a count or a state is never a guess. |
+| `mergePr` | Checks everything again, then merges exactly the commit you saw. It takes a checkout (its origin) or the PR's repo. |
+| `prOfUrl` | The repo and number of a PR from its URL: where crew opened it, also from a fork clone. |
 | `readyPr` | Takes a PR out of draft. |
 
 ## `src/fix-pr.ts`

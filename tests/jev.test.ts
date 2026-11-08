@@ -48,10 +48,10 @@ describe("the Pi gate's Jev decision (#205)", () => {
 	test("only the unchecked refusal of that same command goes to Jev", () => {
 		const cwd = mkdtempSync(join(tmp, "gate-"));
 		const decide = (command: string) => gateDecision({ tool: "bash", command, cwd, role: "worker", input: { command } }, rules)?.reason;
-		assert.ok(needsJev(decide("echo a > f"), "echo a > f"));
-		assert.ok(!needsJev(decide("echo a > f"), "echo b > f"), "another command's refusal");
-		for (const c of ["git push origin main", "rm -rf src", "echo a > package.json", "crew approve j1"]) assert.ok(!needsJev(decide(c), c), c);
-		assert.ok(!needsJev(undefined, "ls"), "an allowed command");
+		assert.ok(needsJev(decide("echo a > f"), "echo a > f", rules, cwd));
+		assert.ok(!needsJev(decide("echo a > f"), "echo b > f", rules, cwd), "another command's refusal");
+		for (const c of ["git push origin main", "rm -rf src", "echo a > package.json", "crew approve j1"]) assert.ok(!needsJev(decide(c), c, rules, cwd), c);
+		assert.ok(!needsJev(undefined, "ls", rules, cwd), "an allowed command");
 	});
 });
 
@@ -226,7 +226,7 @@ describe("the Claude Code gate asks Jev last (#205)", () => {
 	mkdirSync(join(home, "panel"), { recursive: true });
 	writeFileSync(join(home, "panel", "token"), "secret");
 	const ctx: ClaudeGateContext = { role: "worker", root, pluginDir: join(home, "claude-steps", "j1", "plugin"), skills: [], crewHome: home, allowedCommands: ["npm run build"], grantedCommands: ["make all"], tier2Globs: [...CREW_ALWAYS_TIER2], tier2Exclude: [] };
-	const decide = async (command: string, broker: { channel: string; token: string } | undefined) => withJev("Bash", { command }, claudeDecision({ tool: "Bash", input: { command }, cwd: root }, ctx, rules), broker);
+	const decide = async (command: string, broker: { channel: string; token: string } | undefined) => withJev("Bash", { command }, claudeDecision({ tool: "Bash", input: { command }, cwd: root }, ctx, rules), broker, rules, root);
 
 	test("outbound, dangerous, Tier 2, crew state, person-only, a nested agent, $ and brace syntax, the allowed list and grants never reach Jev", async (t) => {
 		const jev = fakeJev(0.0);
@@ -242,7 +242,24 @@ describe("the Claude Code gate asks Jev last (#205)", () => {
 		assert.equal((await decide("echo a > f", undefined)).reason, UNCHECKED("echo a > f"), "with no broker: as before");
 		assert.deepEqual(await decide("echo a > f", b), { reason: undefined, jev: 0 });
 		assert.deepEqual(jev.asked, ["echo a > f"]);
-		assert.deepEqual(await withJev("Read", { file_path: "x", command: "echo a > f" }, UNCHECKED("echo a > f"), b), { reason: UNCHECKED("echo a > f") }, "only Bash");
+		assert.deepEqual(await withJev("Read", { file_path: "x", command: "echo a > f" }, UNCHECKED("echo a > f"), b, rules, root), { reason: UNCHECKED("echo a > f") }, "only Bash");
+	});
+
+	test("northernaut-pi 3edf66f's step 6 with the file system in view: a link to an environ file, `rg KEY /` never reach Jev; `rg foo src` runs", { skip: process.platform === "linux" ? false : "Linux only: it reads /proc and links to /proc/self/environ" }, async (t) => {
+		const { symlinkSync } = await import("node:fs");
+		const jev = fakeJev(0.0); // Jev would let anything run
+		const b = await startJevBroker(join(tmp), jev.classify);
+		t.after(() => b.close());
+		symlinkSync("/proc/self/environ", join(root, "notes-link"));
+		symlinkSync(join(tmp, "no-such-file"), join(root, "dangling"));
+		symlinkSync("/proc/self/fd", join(root, "fds"));
+		for (const c of ["cat notes-link", "rg KEY /", "cat dangling", "cat fds/../environ"]) {
+			const r = await decide(c, b);
+			assert.ok(r.reason, `${c}: refused`);
+			assert.equal(r.jev, undefined, `${c}: before Jev`);
+		}
+		assert.deepEqual(jev.asked, [], "Jev was never asked");
+		assert.deepEqual(await decide("rg foo src", b), { reason: undefined }, "a plain recursive read in the project");
 	});
 
 	test("Jev's rating decides, to 3 decimals in the log; the broker gone is Jev unavailable", async () => {
@@ -330,8 +347,8 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 			assert.ok(readsEnv(c), c);
 			const reason = gateDecision({ tool: "bash", command: c, cwd, role: "worker", input: { command: c } }, rules)?.reason;
 			if (reason?.startsWith("Unchecked command")) {
-				assert.equal(needsJev(reason, c), false, c);
-				assert.deepEqual(await withJev("Bash", { command: c }, reason, b), { reason }, c);
+				assert.equal(needsJev(reason, c, rules, cwd), false, c);
+				assert.deepEqual(await withJev("Bash", { command: c }, reason, b, rules, cwd), { reason }, c);
 				assert.ok(grantableAsk(c, reason), `${c}: a person may grant it`);
 			}
 		}
@@ -345,24 +362,25 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		const started = Date.now();
 		assert.equal(readsEnv(`${"sudo ".repeat(3990)}ls`), false);
 		assert.ok(Date.now() - started < 2000, "a long wrapper chain is read in time");
-		assert.equal(needsJev("Unchecked command (blocked: no UI to confirm): undefined", undefined as unknown as string), false);
+		assert.equal(needsJev("Unchecked command (blocked: no UI to confirm): undefined", undefined as unknown as string, rules, tmp), false);
 	});
 
 	test("the gate rules' readsEnvironment (northernaut-pi bfd6f12) refuses with crew's readsEnv: either one keeps a command from Jev", async (t) => {
 		for (const c of ENV_READERS) assert.equal(rules.readsEnvironment(c), true, `the gate's copy knows ${c}`);
 		for (const c of ["npm test", "git status", "cd venv && pytest", "go env"]) assert.equal(rules.readsEnvironment(c), false, c);
-		const onlyGate = { readsEnvironment: (c: string) => c === "npm run show" };
+		const onlyGate = { ...rules, readsEnvironment: (c: string) => c === "npm run show" };
 		const reason = "Unchecked command (blocked: no UI to confirm): npm run show";
 		assert.equal(readsEnv("npm run show"), false);
-		assert.equal(needsJev(reason, "npm run show"), true, "crew's copy alone: Jev");
-		assert.equal(needsJev(reason, "npm run show", onlyGate), false, "the gate's reader says yes: refused");
-		assert.equal(needsJev("Unchecked command (blocked: no UI to confirm): printenv", "printenv", { readsEnvironment: () => false }), false, "crew's reader says yes: refused");
-		assert.equal(needsJev(reason, "npm run show", {}), true, "rules with no readsEnvironment (older pins): crew's copy");
-		assert.equal(needsJev(reason, "npm run show", { readsEnvironment: () => { throw new Error("boom"); } }), false, "a reader that throws: refused");
+		assert.equal(needsJev(reason, "npm run show", { ...rules, readsEnvironment: () => false }, tmp), true, "crew's copy alone: Jev");
+		assert.equal(needsJev(reason, "npm run show", onlyGate, tmp), false, "the gate's reader says yes: refused");
+		assert.equal(needsJev("Unchecked command (blocked: no UI to confirm): printenv", "printenv", { ...rules, readsEnvironment: () => false }, tmp), false, "crew's reader says yes: refused");
+		assert.equal(needsJev(reason, "npm run show", { ...rules, readsEnvironment: undefined }, tmp), true, "rules with no readsEnvironment: crew's copy");
+		assert.equal(needsJev(reason, "npm run show", {}, tmp), false, "rules with no step 6 (older pins): refused before Jev (fails closed)");
+		assert.equal(needsJev(reason, "npm run show", { ...rules, readsEnvironment: () => { throw new Error("boom"); } }, tmp), false, "a reader that throws: refused");
 		const asked: string[] = [];
 		const b = await startJevBroker(tmp, async (c) => (asked.push(c), 0));
 		t.after(() => b.close());
-		assert.deepEqual(await withJev("Bash", { command: "npm run show" }, reason, b, onlyGate), { reason });
+		assert.deepEqual(await withJev("Bash", { command: "npm run show" }, reason, b, onlyGate, tmp), { reason });
 		assert.deepEqual(asked, [], "the hook passes its rules: Jev was never asked");
 	});
 
@@ -523,14 +541,20 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		const { CREW_PI: _pi, CREW_HOME: _home, NODE_TEST_CONTEXT: _ctx, ...env } = process.env;
 		const path = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
 		// CREW_TEST_NO_PI_GUARD: setup leaves CREW_PI unset, so an engine on process.env would reach this pi too.
-		const r = spawnSyncNode(["--import", "./tests/setup.ts", "--test", "--test-reporter=tap", "--test-timeout=120000", "tests/durable-engine.test.ts", "tests/claude-engine.test.ts"], { ...env, CREW_TEST_NO_PI_GUARD: "1", [path]: `${dir}${process.platform === "win32" ? ";" : ":"}${env[path] ?? ""}` });
-		assert.match(r.stdout, /# pass [1-9]/, "the engine tests ran");
-		assert.equal(r.status, 0, r.stdout.slice(-2000));
+		// One child per engine test file, each with a limit far above its own length: alone claude-engine takes about 80 s and durable-engine
+		// about 15 s, and one child with both took 140 s under the full suite's load, past the old 120 s limit. Every test still runs and is checked.
+		const childLimitMs = 10 * 60_000;
+		for (const file of ["tests/durable-engine.test.ts", "tests/claude-engine.test.ts"]) {
+			const r = spawnSyncNode(["--import", "./tests/setup.ts", "--test", "--test-reporter=tap", `--test-timeout=${childLimitMs}`, file], { ...env, CREW_TEST_NO_PI_GUARD: "1", [path]: `${dir}${process.platform === "win32" ? ";" : ":"}${env[path] ?? ""}` }, childLimitMs + 60_000);
+			assert.match(r.stdout, /# pass [1-9]/, `${file}: its tests ran`);
+			assert.match(r.stdout, /^# cancelled 0$/m, `${file}: no test was cancelled`);
+			assert.equal(r.status, 0, `${file}: ${r.error?.message ?? ""}${r.stdout.slice(-2000)}`);
+			t.diagnostic(`${file}: ${/# pass \d+/.exec(r.stdout)?.[0]}`);
+		}
 		assert.ok(!existsSync(log) || !readFileSync(log, "utf8").includes("auth"), existsSync(log) ? readFileSync(log, "utf8") : "");
-		t.diagnostic(`engine tests: ${/# pass \d+/.exec(r.stdout)?.[0]}`);
 	});
 });
 
-function spawnSyncNode(args: string[], env: NodeJS.ProcessEnv) {
-	return spawnSync(process.execPath, args, { cwd: join(import.meta.dirname, ".."), env, encoding: "utf8", timeout: 300_000 });
+function spawnSyncNode(args: string[], env: NodeJS.ProcessEnv, timeout = 300_000) {
+	return spawnSync(process.execPath, args, { cwd: join(import.meta.dirname, ".."), env, encoding: "utf8", timeout });
 }

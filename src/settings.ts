@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, posix, resolve, win32 } from "node:path";
+import { join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
+import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
 import { cleanExclude, CREW_ALWAYS_TIER2, DEFAULT_TIER2, dropOrphans, pairProblem } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
 
@@ -75,6 +76,12 @@ export interface CrewSettings {
 	autoAnswer?: boolean;
 	/** Calls that can wait go into one summary every this many minutes (#182, src/calls.ts), 1 to MAX_SUMMARY_MINUTES. Absent: 60. 0: no summary, each call at once. */
 	summaryMinutes?: number;
+	/** Crew merges a PR it pushed with no person, once its checks are green (#116, ADR 0024, src/auto-merge.ts). Absent: on, with proof of the gate. A folder's own value wins. Never `.crew.json`. */
+	autoMerge?: boolean;
+	/** Which coding engine new local and board jobs start on (#195, ADR 0021): `pi` (absent) or `claude`. `crew run --engine` and `CREW_ENGINE` beat it. */
+	engine?: SettingsEngine;
+	/** Your own Claude Code plugins and skills for `claude` steps (#195, ADR 0021). Set by hand in `settings.json`; never from `.crew.json` or the panel. */
+	claude?: ClaudeSettings;
 }
 
 /** One folder's settings under `repos`. */
@@ -85,6 +92,8 @@ export interface RepoSettings {
 	tier2Exclude?: string[];
 	/** This folder's `autoAnswer`, over the global one. */
 	autoAnswer?: boolean;
+	/** This folder's `autoMerge`, over the global one. */
+	autoMerge?: boolean;
 }
 
 export const SPEND_WINDOWS = ["day", "month", "total"] as const;
@@ -112,9 +121,12 @@ export interface SettingsUpdate {
 	spendWindow?: SpendWindow;
 	autoAnswer?: boolean;
 	summaryMinutes?: number;
+	/** The global value, or the folder's with `repo` (#116). */
+	autoMerge?: boolean;
+	engine?: SettingsEngine;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
@@ -171,12 +183,7 @@ function checkGlobs(v: unknown, where: string): void {
 }
 
 export const settingsFile = (home: string) => join(home, "settings.json");
-
-/**
- * A folder as `repos` keys compare it (#82): resolved, with no trailing separator, `/` and `\` the same on Windows, and there in
- * any letter case. `folderKey` of a key and of a job's folder are equal when the override is for that folder.
- */
-export const folderKey = (folder: string, platform: NodeJS.Platform = process.platform): string => (platform === "win32" ? win32.resolve(folder).toLowerCase() : posix.resolve(folder));
+export { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine };
 
 /** The `repos` key for `folder`, as written in the file, or undefined. Every lookup of a folder's override goes through it. */
 export const repoKey = (settings: CrewSettings, folder: string, platform: NodeJS.Platform = process.platform): string | undefined =>
@@ -189,7 +196,6 @@ export const repoEntry = (settings: CrewSettings, folder: string, platform: Node
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-export const isLocalPath = (p: string) => isAbsolute(p) && !/^[\\/]{2}/.test(p) && !p.split(/[\\/]/).includes("..");
 
 function checkModels(v: unknown, where: string): ModelSettings {
 	if (!isPlainObject(v)) throw new Error(`${where} must be an object of role: model`);
@@ -213,25 +219,28 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	checkTier2(v.tier2);
+	checkEngine(v.engine);
 	checkSpend(v);
 	checkSummary(v.summaryMinutes);
+	const claude = v.claude === undefined ? undefined : checkClaudeSettings(v.claude, platform);
 	if (v.models !== undefined) checkModels(v.models, "models");
 	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
 	if (v.tier2Exclude !== undefined) cleanExclude(v.tier2Exclude, "tier2Exclude", true);
 	const globalExclude = (v.tier2Exclude as string[] | undefined) ?? [];
 	const half = pairProblem(globalExclude);
 	if (half) throw new Error(`tier2Exclude: ${half}`);
+	const base = claude !== undefined ? { ...v, claude } : v;
 	if (v.repos !== undefined) {
 		if (!isPlainObject(v.repos)) throw new Error("repos must be an object of folder: settings");
 		const seen = new Map<string, string>();
 		for (const [repo, entry] of Object.entries(v.repos)) {
 			if (!isLocalPath(repo)) throw new Error(`repos: ${repo} must be an absolute local path without ..`);
 			if (!isPlainObject(entry)) throw new Error(`repos: ${repo} must be an object`);
-			for (const key of Object.keys(entry)) if (!["models", "tier2Paths", "tier2Exclude", "autoAnswer"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
-			if (entry.autoAnswer !== undefined && typeof entry.autoAnswer !== "boolean") throw new Error(`repos: ${repo}: autoAnswer must be true or false`);
+			for (const key of Object.keys(entry)) if (!["models", "tier2Paths", "tier2Exclude", "autoAnswer", "autoMerge"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
+			for (const key of ["autoAnswer", "autoMerge"]) if (entry[key] !== undefined && typeof entry[key] !== "boolean") throw new Error(`repos: ${repo}: ${key} must be true or false`);
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
 			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
 			if (entry.tier2Exclude !== undefined) cleanExclude(entry.tier2Exclude, `repos: ${repo}: tier2Exclude`, true);
@@ -246,9 +255,9 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 			seen.set(folderKey(repo, platform), repo);
 		}
 		const pathOf = platform === "win32" ? win32 : posix;
-		return { ...v, repos: Object.fromEntries(Object.entries(v.repos).map(([k, e]) => [pathOf.resolve(k), e])) } as CrewSettings;
+		return { ...base, repos: Object.fromEntries(Object.entries(v.repos).map(([k, e]) => [pathOf.resolve(k), e])) } as CrewSettings;
 	}
-	return v as CrewSettings;
+	return base as CrewSettings;
 }
 
 /**
@@ -262,6 +271,9 @@ export function settingsTier2(settings: CrewSettings, repo: string, platform: No
 
 /** `autoAnswer` for a job's main checkout: the folder's own value, else the global one, else on (#208). */
 export const autoAnswerFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoAnswer ?? settings.autoAnswer ?? true;
+
+/** `autoMerge` for a job's main checkout: the folder's own value, else the global one, else on (#116, owner's ruling; it still needs proof of the gate). */
+export const autoMergeFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoMerge ?? settings.autoMerge ?? true;
 
 /** No file: no settings. A broken file stops the command: falling back to defaults could silently change who approves. */
 export function readSettings(home: string): CrewSettings {
@@ -289,9 +301,15 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes"].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine"].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
+	if (update.engine !== undefined) {
+		if (update.repo !== undefined) throw new Error("engine is for all folders, not one: choose All folders under Applies to to change it"); // fix-INT1
+		checkEngine(update.engine);
+		if (update.engine === "pi") delete next.engine;
+		else next.engine = update.engine;
+	}
 	if (update.spendCapUsd === null) {
 		delete next.spendCapUsd;
 		delete next.spendWindow;
@@ -316,12 +334,13 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	}
 	if (update.repo !== undefined) {
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
-		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined) throw new Error("repo needs models, tier2Paths, tier2Exclude or autoAnswer");
+		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined && update.autoMerge === undefined) throw new Error("repo needs models, tier2Paths, tier2Exclude, autoAnswer or autoMerge");
 		const repo = resolve(update.repo);
 		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models. A key written another way (#82) is that entry.
 		const { [repoKey(next, repo) ?? repo]: old, ...others } = next.repos ?? {};
 		const entry: RepoSettings = { ...old };
 		if (update.autoAnswer !== undefined) entry.autoAnswer = update.autoAnswer; // the folder's own value (#208)
+		if (update.autoMerge !== undefined) entry.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
 		const models = update.models === undefined ? undefined : checkModels(update.models, "models");
 		if (models) {
 			if (Object.keys(models).length) entry.models = models;
@@ -342,6 +361,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		else delete next.repos;
 	} else {
 		if (update.autoAnswer !== undefined) next.autoAnswer = update.autoAnswer; // the layers before a person (#208): the panel can already grant
+		if (update.autoMerge !== undefined) next.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
 		if (update.models !== undefined) {
 			const models = checkModels(update.models, "models");
 			if (Object.keys(models).length) next.models = models;
@@ -377,6 +397,3 @@ export function settingsConfigFor(home: string, operator?: Record<Role, string>)
 		return loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models });
 	};
 }
-
-/** The approvals and filing of a new local job: in src/run-options.ts for this file's limit. */
-export { resolveRunOptions, type RunFlags } from "./run-options.ts";

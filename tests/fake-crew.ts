@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULTS, type CrewConfig } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
+import { STEP_VARS } from "../src/step-guard.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
@@ -93,3 +94,6 @@ export function tinyCrew(replies: Record<string, Reply[]>, o: { settings?: objec
 	const store = new Store(home);
 	return { home, store, engine, actions, crew: new Crew(store, engine, actions, () => o.cfg ?? DEFAULTS, undefined, new FakeDocker()) };
 }
+
+/** This process's environment as a person's shell has it: none of the variables that mark a crew step (src/step-guard.ts). */
+export const personEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([k]) => !STEP_VARS.includes(k)));

@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { riskMapAt, riskMapGlobs } from "./ci-checks.ts";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
-import { assertGitVersion, diffChanges, fetchOrigin, mergeHead, usesLfs } from "./git-base.ts";
+import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, mergeHead, usesLfs } from "./git-base.ts";
 import { branchTips, checkoutBranch, diffSummary, dropRefs, restoreCheckpoint, saveCheckpoint } from "./git-checkpoint.ts";
 import { GhBoard } from "./board.ts";
 import { reviewGh } from "./review-gh.ts";
@@ -280,6 +280,8 @@ export class GitActions implements Actions {
 	}
 
 	diffChanges = diffChanges;
+	ignoredPaths = ignoredPaths;
+	hooksGlob = hooksGlob;
 
 	async diff(repo: string, from: string, to: string, paths: string[]): Promise<string> {
 		if (!paths.length) return "";

@@ -2,9 +2,9 @@ import { dirname } from "node:path";
 import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, workerRoundStop } from "./base-sync.ts";
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from "./budget.ts";
-import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
+import { jobConfig, loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from "./flow-asks.ts";
-import { addWorktreeMap, afterBranch, newJob, type StartOptions } from "./flow-new-job.ts";
+import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
@@ -13,6 +13,8 @@ import { roleStep } from "./flow-role-step.ts";
 import { baseAgain, filedCall, onJobBranch, reviewAgain, stopped, tryAuto, workerAgain } from "./flow-auto.ts";
 import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { afterReproducer } from "./flow-repro.ts";
+import { configModels } from "./gate-proof.ts";
+import { personEvent, stopEvent } from "./job-events.ts";
 import { fileAll, pendingFindings, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
@@ -63,13 +65,14 @@ const MAX_TEST_FIXES = 2;
  */
 export class Crew {
 	readonly store: Store; // public: `crew run --ci` checks crew's spending cap with it before it assigns the issue (#112)
-	private readonly engine: Engine;
+	/** An engine for every job, or each job's own (`createEngine` from its saved `engine`, #194, #195): never one per process. */
+	private readonly engine: Engine | ((job: Job) => Promise<Engine>);
 	private readonly actions: Actions;
 	private readonly configFor: (repo: string, base?: string) => CrewConfig;
 	private readonly runTests: TestRunner;
 	private readonly docker: DockerCli;
 
-	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string, base?: string) => CrewConfig = (repo) => loadConfig(repo), runTests: TestRunner = shellTestRunner, docker: DockerCli = dockerCli) {
+	constructor(store: Store, engine: Engine | ((job: Job) => Promise<Engine>), actions: Actions, configFor: (repo: string, base?: string) => CrewConfig = (repo) => loadConfig(repo), runTests: TestRunner = shellTestRunner, docker: DockerCli = dockerCli) {
 		this.store = store;
 		this.engine = engine;
 		this.actions = actions;
@@ -94,35 +97,22 @@ export class Crew {
 	/** The branch or worktree, then the loop. Also once a person approved a triage stop (#114), from what the job saved. */
 	private async setUp(job: Job, repo: string, opts: StartOptions): Promise<Job> {
 		if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) { job.pushUrlWas = pushUrlChange(this.store.dir, repo, job.pushUrl); this.store.save(job); } // before any step; CI pushes with its checkout's credentials (#80)
-		if (opts.worktree) {
-			try {
-				// The worktree's own risk-map.yml too (#159), checked before the add (#163); over the gate's limits: cancelled, no worktree or branch left.
-				job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined, (globs, afterSetup) => addWorktreeMap(job, dirname(this.store.dir), globs, afterSetup));
-			} catch (err) {
-				return this.stop(job, "cancelled", `worktree setup failed: ${err instanceof Error ? err.message : err}`); // cancelled, not failed: a resume must never fall back to your checkout
-			}
-			this.store.save(job);
-		} else {
-			try {
-				await this.actions.prepareBranch(repo, job.branch, opts.base);
-			} catch (err) {
-				this.stop(job, "cancelled", `branch setup failed: ${err instanceof Error ? err.message : err}`); // not left in planning, where a resume would plan on whatever is checked out
-				throw err;
-			}
-		}
-		const ciStop = await afterBranch(this.actions, job, dirname(this.store.dir)); // the start commit's scripts (#176), a conflict fix's merge (#94), CI's base
+		const cancel = await prepareTree(this.actions, job, repo, opts, dirname(this.store.dir), () => this.store.save(job), (note) => this.stop(job, "cancelled", note));
+		if (cancel) return this.stop(job, "cancelled", cancel); // cancelled, not failed: a resume must never fall back to your checkout
+		const ciStop = await afterBranch(this.actions, job, dirname(this.store.dir), configModels(jobConfig(this.configFor(job.repo, job.baseRepo ?? job.repo), job))); // the start commit's scripts (#176), a conflict fix's merge (#94), CI's base
 		return ciStop ? this.stop(job, "needs_human", ciStop) : this.advance(job);
 	}
 
 	/** A person approved a triage stop (#114): crew files and assigns the issue, then sets the job up as `start` would have. */
 	private async triaged(job: Job): Promise<Job> {
+		personEvent(job, "approve");
 		const held = await fileTaskIssue(this.actions, job, () => this.store.save(job));
 		return held ? this.stop(job, held.status, held.note) : this.setUp(Object.assign(job, { status: "planning", note: undefined }), job.baseRepo ?? job.repo, job.startOptions ?? {});
 	}
 
 	/** New job's duplicate check (#114, src/flow-triage.ts): the stopped job, or undefined once crew filed and assigned the issue. */
 	private triage(job: Job): Promise<Job | undefined> {
-		const cfg = withJobModels(this.configFor(job.repo, job.repo), job.models);
+		const cfg = jobConfig(this.configFor(job.repo, job.repo), job);
 		return runTriage({ actions: this.actions, job, save: () => this.store.save(job), step: (prompt) => this.step(job, "triager", cfg, prompt), stop: (status, note) => this.stop(job, status, note), cancelled: () => cancelRequested(this.store.dir, job.id) });
 	}
 
@@ -135,6 +125,8 @@ export class Crew {
 	async approve(id: string, base?: string, asks?: string, result?: string, post = false, once = false): Promise<Job> {
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
+			if (job.autoMerge?.revert) throw new Error(`Job ${id} waits on the revert of its merge: merge or close that PR on GitHub, then reject this job (#189)`);
+			job.personApproved = true; // crew never merges this job's PR on its own (#116)
 			if (job.status === "needs_human" && job.triage === "asks") return this.triaged(job); // a person says it is new work
 			if (job.status === "proposal" || post) return acceptProposal(this.actions, job, () => this.store.save(job), { flags: [base, asks, result].some((v) => v !== undefined), post }, dirname(this.store.dir)); // #137
 			const next: Partial<Record<Job["status"], Job["status"]>> = {
@@ -145,6 +137,7 @@ export class Crew {
 			let to = next[job.status];
 			if (!to) throw new Error(`Job ${id} is ${job.status}; nothing to approve`);
 			checkAsks(job, asks);
+			personEvent(job, "approve"); // a person touch (#177)
 			if (result !== undefined && job.status !== "needs_human") throw new Error(`Job ${id} is ${job.status}; --result is for going on from needs_human`);
 			if (base !== undefined) job.prBase = await checkedPrBase(job, base, this.actions);
 			if (job.status === "needs_human") {
@@ -168,7 +161,7 @@ export class Crew {
 		if (denied) return denied;
 		if (!(await requestStop(this.store.dir, id))) throw new Error(`Job ${id}: another crew process still runs it; it was asked to stop at its next check. Reject again in a minute.`);
 		return withJobLock(this.store.dir, id, async () => {
-			const job = await this.settle(this.stop(this.store.load(id), "cancelled", note ?? "rejected by human"));
+			const job = await this.settle(this.stop(personEvent(this.store.load(id), "reject"), "cancelled", note ?? "rejected by human"));
 			await abortSyncMerge(this.actions, job, () => this.store.save(job)); // the checkout is not left mid-merge
 			await releaseIssue(this.actions, job, () => this.store.save(job));
 			return job;
@@ -177,10 +170,12 @@ export class Crew {
 
 	/** Files what the steps reported, at any status but a running one: another process would be saving this job too. */
 	async fileIssues(id: string): Promise<Job> {
-		const job = this.store.load(id);
-		if (isRunning(job)) throw new Error(`Job ${id} is ${job.status}; file its issues when it stops`);
-		await fileAll(this.actions, job, () => this.store.save(job));
-		return job;
+		return withJobLock(this.store.dir, id, async () => { // under the lock: an auto merge look saves this job too (#116)
+			const job = this.store.load(id);
+			if (isRunning(job)) throw new Error(`Job ${id} is ${job.status}; file its issues when it stops`);
+			await fileAll(this.actions, job, () => this.store.save(job));
+			return job;
+		});
 	}
 
 	/**
@@ -193,6 +188,7 @@ export class Crew {
 			const job = this.store.load(id);
 			if (takeCostCap(job, this.store.dir, true)) this.store.save(job); // a cap sent to a run that ended first (#113)
 			if (costCap !== undefined) setCostCap(job, costCap, this.store);
+			personEvent(job, "resume"); // a failed or over_budget job that runs again (#177)
 			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && job.costTotal <= job.costCap))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
 			return this.advance(isRunning(job) ? { ...job, note: undefined } : job); // the old stop reason is not true while it runs (#74)
 		});
@@ -220,13 +216,15 @@ export class Crew {
 	}
 
 	private async loop(job: Job): Promise<Job> {
+		if (job.autoMerge?.revert) return job; // its PR is merged and reverted: nothing runs again (#189)
 		if (job.baseRepo !== undefined && job.repo === job.baseRepo) {
 			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
 		}
-		const cfg = withJobModels(this.configFor(job.repo, job.baseRepo ?? job.repo), job.models);
+		const cfg = jobConfig(this.configFor(job.repo, job.baseRepo ?? job.repo), job);
 		const [home, save] = [dirname(this.store.dir), () => this.store.save(job)];
-		const ctx = (): LayerCtx => ({ actions: this.actions, engine: this.engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }); // the judge (#208)
+		const ctx = (engine: Engine): LayerCtx => ({ actions: this.actions, engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }); // the judge (#208)
 		try {
+			const engine = await this.engineOf(job);
 			while (true) {
 				if (cancelRequested(this.store.dir, job.id)) return job; // rejected from another process: it sets the status
 				const over = budgetStop(job, this.store); // this job's cap, then crew's spending cap (#112); never at pushing, which spends nothing
@@ -279,11 +277,11 @@ export class Crew {
 						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`);
 						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : (mergeRoundMessage(job) ?? (job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`)); // one commit: its message becomes the squash title (#90)
 						if (await commitStep(this.actions, job, message)) head = await this.actions.head(job.repo);
-						const undone = (await checkJudged(ctx(), job, step)) ?? tier2BlockNote(step); // a judge's grant broke the tests: tree restored (#208)
+						const undone = (await checkJudged(ctx(engine), job, step)) ?? tier2BlockNote(step); // a judge's grant broke the tests: tree restored (#208)
 						if (undone) return this.stop(job, "needs_human", undone);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						const held = workerStop(job, step, await workerRoundStop(this.actions, job, step, head.sha, advanced), head.sha, advanced);
-						if (held && ((await judgeGrant(ctx(), job, step)) || workerAgain(home, job, held, advanced, !!mergeRoundMessage(job), save))) break; // before a person (#208, #179)
+						if (held && ((await judgeGrant(ctx(engine), job, step)) || workerAgain(home, job, held, advanced, !!mergeRoundMessage(job), save))) break; // before a person (#208, #179)
 						if (held) return this.stop(job, "needs_human", held);
 						step.headAfter = head.sha;
 						job.status = "reviewing";
@@ -314,8 +312,8 @@ export class Crew {
 						const verdict = reviewVerdict(report);
 						job.verdict = verdict;
 						job.note = verdict === parseVerdict(report) ? undefined : "the reviewer asked for changes but listed no [must] item: crew counts this as APPROVE";
-						const parked = (await checkJudged(ctx(), job, step)) ?? parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
-						if (parked && (await judgeGrant(ctx(), job, step))) break; // or the judge (#208)
+						const parked = (await checkJudged(ctx(engine), job, step)) ?? parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
+						if (parked && (await judgeGrant(ctx(engine), job, step))) break; // or the judge (#208)
 						if (parked) return this.stop(job, "needs_human", parked);
 						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, ciProposal(job, []), "reviewer: needs human (Tier 2)");
 						if (job.ci && verdict === "APPROVE") {
@@ -368,8 +366,12 @@ export class Crew {
 	}
 
 	/** Runs one role step, or continues it if the logbook shows it was cut off (src/flow-role-step.ts). */
-	private step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
-		return roleStep({ engine: this.engine, store: this.store, actions: this.actions, docker: this.docker }, job, role, cfg, prompt);
+	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
+		return roleStep({ engine: await this.engineOf(job), store: this.store, actions: this.actions, docker: this.docker }, job, role, cfg, prompt);
+	}
+
+	private engineOf(job: Job): Promise<Engine> {
+		return typeof this.engine === "function" ? this.engine(job) : Promise.resolve(this.engine);
 	}
 
 	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */
@@ -380,6 +382,7 @@ export class Crew {
 		job.note = [note, left].filter(Boolean).join("; ") || undefined;
 		if (status !== "failed" && status !== "over_budget") delete job.resumeFrom;
 		tidyAsks(job);
+		stopEvent(job); // for the outcome metrics (#177)
 		stopped(dirname(this.store.dir), job); // the outcome of its decisions, a call for the summary (#208, #182)
 		this.store.save(job);
 		return job;

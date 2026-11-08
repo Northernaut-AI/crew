@@ -1,10 +1,11 @@
 import { spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
-import { esc, folderName, skipsOf } from "/render.js";
+import { esc, folderName } from "/render.js";
+import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
 import { riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
 import { layersSection, precedentsSection, summaryUpdate } from "/layers.js";
-import { $, api, notify, state } from "/core.js";
+import { $, api, changedSwitch, notify, state } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"];
 
@@ -13,6 +14,11 @@ const TIER2_OPTIONS = [
 	["ask", "Ask me (default)", "The job stops after the plan and names the Tier 2 files, even when Skip plan approval is on. Approve only if a person will make those changes; otherwise reject.", "Auto-pick still picks risk:tier2 issues, one at a time, alone."],
 	["proposal", "Proposal only", "The job ends with the plan as a proposal. No code is written and nothing is pushed: a person makes the change.", "Accept proposal posts the plan on the issue. Auto-pick does not pick that issue again on its own; start it by hand with Start job."],
 	["skip", "Skip on Auto-pick", "A job stops after the plan, as with Ask me.", "Auto-pick leaves risk:tier2 issues alone. Start job on one still works and asks as usual."],
+];
+/** The `engine` setting (#195, ADR 0021): value, label, what runs on it. */
+export const ENGINE_OPTIONS = [
+	["pi", "northernaut-pi (Pi, default)", "Every step runs on Pi, with the permission gate of the northernaut-pi package."],
+	["claude", "Claude Code", "Steps whose model is anthropic/* run on Claude Code (claude -p), with crew's permission gate as a PreToolUse hook and your login in crew's config folder. Other models still run on Pi. No sandbox."],
 ];
 export const JOB_ROLES = ["planner", "worker", "reviewer", "reproducer"];
 
@@ -28,28 +34,38 @@ export async function settingsScreen() {
 	const riskScope = state.riskScope ?? "";
 	const scope = state.settingsScope ?? "";
 	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
-	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
+	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
 	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : []), ...(state.riskLastFolder ? [state.riskLastFolder] : [])])];
 	const values = scopeValues(settings, scope, modelsEntry);
-	const skips = skipsOf(settings);
+	const skips = settingsSkips(settings, gateProven);
+	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
 	return `<div class="settings">
 		<h2>How jobs run</h2>
+		<h3>Agent engine</h3>
+		<div class="group">
+			<div class="setting col"><div class="grow"><label for="s-engine">Agent engine</label>
+				<p class="muted" id="s-engine-help">Which coding engine new local and board jobs start on. A job keeps the engine it started with. New job can choose for one job.${scope ? " It is for all folders: choose All folders under Applies to, below, to change it." : ""}</p></div>
+				<select id="s-engine" class="field" aria-describedby="s-engine-help s-engine-options" data-initial="${esc(settings.engine ?? "pi")}"${scope ? " disabled" : ""}>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+			<dl class="options" id="s-engine-options">${ENGINE_OPTIONS.map(([, t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join("")}</dl>
+		</div>
 		<h3 id="s-skip-title">Run without approval</h3>
-		<p class="muted">Pick the approvals crew skips. Each one is its own switch.</p>
+		<p class="muted">Pick the approvals crew skips. Each one is its own switch. <span id="s-skips-note">${esc(skipsNote(gateProven, proofEngine))}</span></p>
 		<div class="group" role="group" aria-labelledby="s-skip-title">
 			<div class="setting"><div class="grow"><label for="s-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="s-skip-plan-off">Crew stops for you after the plan, before any work.</p>
 				<p class="when-on warn" id="s-skip-plan-on">Work starts as soon as the plan is written. No person reads it first.</p></div>
-				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board" ${skips.plan ? "checked" : ""}></div>
+				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board" data-initial="${skips.plan ? "1" : "0"}" ${skips.plan ? "checked" : ""}></div>
 			<div class="setting"><div class="grow"><label for="s-skip-push">Skip push approval</label>
 				<p class="when-off" id="s-skip-push-off">Crew stops for you after the review, before the push.</p>
-				<p class="when-on warn" id="s-skip-push-on">Crew pushes and opens a PR when the review says APPROVE. It never merges.</p></div>
-				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" ${skips.push ? "checked" : ""}></div>
+				<p class="when-on warn" id="s-skip-push-on">Crew pushes and opens a PR when the review says APPROVE. It merges only with Merge my PRs on, below.</p></div>
+				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" data-initial="${skips.push ? "1" : "0"}" ${skips.push ? "checked" : ""}></div>
 		</div>
 		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask for both approvals, because other people write issues and pull requests. A New job that Check for duplicates first turned into an issue is a Board job too, so it asks as well. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
+		${stopListNote()}
+		${autoMergeSection(settings, scope, modelsEntry, proofEngine)}
 		${layersSection(settings, scope, modelsEntry)}
 		<h3>Issues</h3>
 		<div class="group">
@@ -145,7 +161,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...summary, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {
@@ -157,12 +173,34 @@ export async function saveSettingsForm() {
 
 /** New job's boxes start from the settings. A failure reaches the caller: the form never guesses an approval. */
 export async function jobDefaults() {
-	const { settings, modelChoices } = await api("/api/settings");
-	return { skips: skipsOf(settings), fileIssues: settings.fileIssues !== false, modelChoices };
+	const { settings, modelChoices, gateProven, proofEngine, gateProofs } = await api("/api/settings");
+	return { skips: settingsSkips(settings, gateProven), fileIssues: settings.fileIssues !== false, engine: settings.engine ?? "pi", modelChoices, api: { settings, gateProven, proofEngine, gateProofs } };
 }
+
+/** The engine select of New job (`nj`) or Settings (`s`) changed: the skips, their note and Merge my PRs follow that engine's proof (fix round 1). */
+export function engineSwitched(pre) {
+	const shown = pre === "nj" ? state.jobDefaults.api : state.settingsApi;
+	const { engine, proven } = engineProof(shown, $(`#${pre}-engine`).value);
+	const skips = settingsSkips(shown.settings, proven);
+	for (const k of ["plan", "push"]) {
+		const box = $(`#${pre}-skip-${k}`);
+		box.checked = skips[k];
+		box.dataset.initial = skips[k] ? "1" : "0";
+	}
+	if ($(`#${pre}-skips-note`)) $(`#${pre}-skips-note`).textContent = skipsNote(proven, engine);
+	if ($(`#${pre}-merge-proof`)) $(`#${pre}-merge-proof`).textContent = gateProofText(engine);
+}
+
+/** The skips New job (`nj`) or Settings (`s`) sends (`skipsToSend`). */
+export const skipFlags = (pre, shown) => skipsToSend($(`#${pre}-engine`)?.value, shown.proofEngine, { plan: $(`#${pre}-skip-plan`).checked, push: $(`#${pre}-skip-push`).checked }, { ...changedSwitch(`${pre}-skip-plan`, "skipPlanApproval"), ...changedSwitch(`${pre}-skip-push`, "skipPushApproval") });
 
 /** The switch of the scope on screen, only when it changed: a folder's own value is written only when you set it. */
 const autoAnswerChange = () => ($("#s-auto").checked === ($("#s-auto").dataset.initial === "1") ? {} : { autoAnswer: $("#s-auto").checked });
+
+/** The Merge my PRs switch, only when it changed (#116): as autoAnswerChange. */
+/** The engine only when the person changed it, as the skips and Merge my PRs: a save of other settings never writes it (ADR 0024). */
+const engineChange = () => (state.settingsScope || $("#s-engine").value === $("#s-engine").dataset.initial ? {} : { engine: $("#s-engine").value }); // never from a folder's scope (fix-INT1)
+const autoMergeChange = () => ($("#s-merge").checked === ($("#s-merge").dataset.initial === "1") ? {} : { autoMerge: $("#s-merge").checked });
 
 /** Remove on a precedent: crew asks again next time. */
 export async function removePrecedent(d) {

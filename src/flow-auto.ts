@@ -6,6 +6,7 @@ import { jobRepo, precedentsFor, recordOutcome } from "./decisions.ts";
 import { extensionArgs } from "./engine.ts";
 import { PUSH_GUARD_GLOBS } from "./list-stops.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
+import { closeOnStop } from "./auto-merge.ts";
 import type { Actions, AutoCause, Job, Step } from "./types.ts";
 
 /**
@@ -139,6 +140,7 @@ export async function onJobBranch(actions: Actions, home: string, job: Job, head
 
 /** A job stopped: its decisions get the job's outcome (done: merged, cancelled: rejected), and a stop that can wait is a call for the summary (#182). */
 export function stopped(home: string, job: Job): void {
+	closeOnStop(job); // a rejected or cancelled job's PR is never merged (#116)
 	if (job.status === "done" || job.status === "cancelled") recordOutcome(home, job.id, job.status === "done" ? "merged" : "rejected");
 	const kind = waitingCall(job);
 	if (kind) recordCall(home, job, kind, stopCallText(job));

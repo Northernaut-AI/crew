@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { localPlanStop, unattendedPushStop } from "../src/flow-stops.ts";
 import { gateTier2Globs, tier2Hits, tier2Sources } from "../src/ci-checks.ts";
-import { listPlanStop, listPushStop, listStopNote, PUSH_GUARD_GLOBS } from "../src/list-stops.ts";
+import { listPlanStop, listStopNote, PUSH_GUARD_GLOBS, stopListPush } from "../src/list-stops.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 import type { Actions, Job } from "../src/types.ts";
@@ -56,7 +56,7 @@ describe("a local job's plan and push read Tier 2 globs from the settings", () =
 		assert.equal(await unattendedPushStop(actions, j, "b", false, homeWith(undefined)), undefined);
 		assert.equal(await unattendedPushStop(actions, j, "b", false, homeWith({ repos: { [folder()]: { tier2Paths: ["web/**"] } } })), undefined, "another folder's glob");
 		for (const settings of [{ tier2Paths: ["web/**"] }, { repos: { [repo]: { tier2Paths: ["web/**"] } } }]) {
-			assert.match((await unattendedPushStop(actions, j, "b", false, homeWith(settings))) ?? "", /protected files \(web\/x\.ts\)/);
+			assert.match((await unattendedPushStop(actions, j, "b", false, homeWith(settings))) ?? "", /^stop list: a Tier 2 path from settings \(web\/x\.ts\): a person decides$/);
 		}
 	});
 });
@@ -70,12 +70,12 @@ describe("a list run's plan and push read Tier 2 globs from the settings", () =>
 		for (const settings of [{ tier2Paths: ["web/**"] }, { repos: { [repo]: { tier2Paths: ["web/**"] } } }]) assert.match(listPlanStop(j, PLAN, homeWith(settings)) ?? "", /list run stop: a Tier 2 path from settings \(web\/x\.ts\)/);
 	});
 
-	test("listPushStop", async () => {
+	test("stopListPush", async () => {
 		const repo = folder();
 		const j = job(repo, { listRun: "l202611060000abcd" });
-		assert.equal(await listPushStop(actions, j, "a", "b", homeWith(undefined)), undefined);
-		assert.equal(await listPushStop(actions, j, "a", "b", homeWith({ repos: { [folder()]: { tier2Paths: ["web/**"] } } })), undefined, "another folder's glob");
-		for (const settings of [{ tier2Paths: ["web/**"] }, { repos: { [repo]: { tier2Paths: ["web/**"] } } }]) assert.match((await listPushStop(actions, j, "a", "b", homeWith(settings))) ?? "", /a Tier 2 path from settings \(web\/x\.ts\)/);
+		assert.equal(await stopListPush(actions, j, "a", "b", homeWith(undefined), ""), undefined);
+		assert.equal(await stopListPush(actions, j, "a", "b", homeWith({ repos: { [folder()]: { tier2Paths: ["web/**"] } } }), ""), undefined, "another folder's glob");
+		for (const settings of [{ tier2Paths: ["web/**"] }, { repos: { [repo]: { tier2Paths: ["web/**"] } } }]) assert.match((await stopListPush(actions, j, "a", "b", homeWith(settings), "")) ?? "", /a Tier 2 path from settings \(web\/x\.ts\)/);
 	});
 });
 

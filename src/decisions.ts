@@ -47,12 +47,43 @@ const MAX_PRECEDENT_CHARS = 32_000;
  * agent steered by issue text cannot merge a PR or approve its own job (#78). Not a boundary on its own: a step can unset the
  * variable, so the permission gate blocks these commands too. Here, so the CLI and the grant rules share one list.
  */
-export const PERSON_ONLY = new Set(["run", "approve", "reject", "resume", "delete", "publish", "merge", "pr-ready", "board", "fix-pr", "improve", "panel", "precedents"]);
+export const PERSON_ONLY = new Set(["run", "approve", "reject", "resume", "delete", "publish", "merge", "pr-ready", "board", "fix-pr", "improve", "bench", "panel", "precedents"]);
 
-/** A crew command that acts for a person (`crew approve`, `node src/cli.ts merge`): never kept, whatever was granted. */
-function personOnly(command: string): boolean {
-	const words = command.split(/[\s;&|()]+/).filter(Boolean);
-	return words.some((w, i) => /(^|[\\/])(crew(\.cmd|\.ps1)?|cli\.ts)$/.test(w) && PERSON_ONLY.has(words[i + 1] ?? ""));
+/** Words that run the command after them, and their options that take a value (`env -u X`, `xargs -I {}`, `time -o f`, `npx -p pkg`). */
+const WRAPPERS = new Set(["env", "npx", "bunx", "pnpx", "time", "nohup", "command", "exec", "nice", "timeout", "sudo", "xargs", "setsid", "node", "deno", "bun", "tsx"]);
+const VALUE_OPTIONS = new Set(["-u", "--unset", "-C", "--chdir", "-I", "-L", "-n", "-o", "-p", "--package", "-r", "--require", "--import", "-s", "-k", "--signal", "-P"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+const word = (w: string) => w.replace(/["'`]/g, "").replace(/^\\/, ""); // quotes, and a leading backslash
+
+/**
+ * A crew command that acts for a person, at a command position, however the command spells it (`crew approve`, `X= crew bench`,
+ * `env -u X crew bench`, `xargs -I {} crew bench`, `time -o f crew bench`, `npx crew bench`, `npm exec crew bench`, `node <path>/cli.ts
+ * merge`, `sh -c 'crew bench'`, `env -S 'crew bench'`, `'crew' bench`, `crew -- bench`): never kept, and never the judge's to grant. Text
+ * that only mentions one (`git commit -m "crew run fixes"`) is not one.
+ */
+export function personOnly(command: string): boolean {
+	return command.split(/&&|\|\||[;|&\n()]/).some((part) => {
+		const words = part.trim().split(/\s+/).map(word).filter(Boolean);
+		let i = 0;
+		while (i < words.length) {
+			const w = words[i];
+			const base = w.split(/[\\/]/).at(-1)!.toLowerCase();
+			if (/^[A-Za-z_]\w*=/.test(w)) i++; // an assignment before the command (`CREW_ROLE= crew`)
+			else if (SHELLS.has(base) && words[i + 1] === "-c") return personOnly(words.slice(i + 2).join(" "));
+			else if ((base === "npm" || base === "pnpm" || base === "yarn") && (words[i + 1] === "exec" || words[i + 1] === "x" || words[i + 1] === "dlx")) i += 2;
+			else if (WRAPPERS.has(base)) {
+				i++;
+				while (i < words.length && (words[i].startsWith("-") || /^\d+[smhd]?$/.test(words[i]) || /^[A-Za-z_]\w*=/.test(words[i]))) {
+					if (words[i] === "-S" || words[i] === "--split-string") return personOnly(words.slice(i + 1).join(" "));
+					i += VALUE_OPTIONS.has(words[i]) ? 2 : 1;
+				}
+			} else if (/^(crew(\.cmd|\.ps1)?|cli\.ts)$/.test(base)) {
+				const next = words.slice(i + 1).find((x) => !x.startsWith("-")); // options before the command (`crew -- bench`)
+				return next !== undefined && PERSON_ONLY.has(next);
+			} else return false;
+		}
+		return false;
+	});
 }
 
 /**
@@ -137,7 +168,9 @@ export function listPrecedents(home: string, repo?: string): Precedent[] {
 	const rows = new Map<string, DecisionRow>();
 	const key = (r: { repo: string; command: string }) => JSON.stringify([precedentRepo(r.repo), r.command]);
 	for (const l of readLines(home)) {
-		if ("outcome" in l) outcomes.set(l.job, l.outcome);
+		if ("outcome" in l) {
+			if (outcomes.get(l.job) !== "reverted") outcomes.set(l.job, l.outcome); // a reverted job stays reverted (#189): a later reject does not free its precedents
+		}
 		else if ("removed" in l) rows.delete(key(l));
 		else if (l.by === "person" && (l.decision === "granted" || l.decision === "rejected") && typeof l.command === "string" && typeof l.repo === "string") {
 			rows.delete(key(l)); // a newer answer moves to the end: the newest are kept when the list is cut

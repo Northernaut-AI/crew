@@ -39,6 +39,16 @@ describe("panel health", () => {
 		assert.doesNotMatch(JSON.stringify(r), /SECRET/);
 	});
 
+	test("a step variable in the panel's own environment, even empty, is a warning: crew would refuse every action for you (review B2)", async () => {
+		const { home, piDir } = fixture();
+		const exec = fakeExec({});
+		const blank = byId(await checkHealth({ home, piDir, exec, env: { CREW_ROLE: "", CREW_PI: "pi" }, piRepo: join(home, "no-pi") }), "env");
+		assert.equal(blank.status, "warn");
+		assert.match(blank.detail, /CREW_ROLE set: crew takes this panel for a crew step/);
+		assert.match(blank.hint ?? "", /unset CREW_ROLE/);
+		assert.equal(byId(await checkHealth({ home, piDir, exec, env: { CREW_PI: "pi" }, piRepo: join(home, "no-pi") }), "env").status, "ok");
+	});
+
 	describe("the gate's version (northernaut-pi ab2a368, #22)", () => {
 		const CURRENT = join(import.meta.dirname, "fixtures", "gate-rules.ts");
 		/** A gate at `dir`: the ab2a368 snapshot, or 37cf2a1's names (a text check of crew's state only). */
@@ -191,6 +201,30 @@ describe("panel health: the Claude Code engine (#172)", () => {
 		const chosen = await checkHealth({ home, piDir, exec: fakeExec({}), env: { CREW_ENGINE: "claude" }, piRepo: join(home, "nowhere") });
 		assert.equal(byId(chosen, "claude").status, "fail", "chosen but not installed");
 		assert.equal(byId(chosen, "claude-gate").status, "fail", "no gate rules to copy");
+		assert.deepEqual([byId(chosen, "claude-plugins").status, byId(chosen, "claude-plugins").detail], ["ok", "crew-roles"]);
+		// #195: your allowlisted skills, checked as a step checks them (the folders, then a copy), with a fixture ~/.claude.
+		const outside = mkdtempSync(join(tmpdir(), "crew-health-skills-"));
+		const p1 = join(outside, "ext-plugin");
+		mkdirSync(join(p1, ".claude-plugin"), { recursive: true });
+		writeFileSync(join(p1, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "team-skills" }));
+		mkdirSync(join(p1, "skills", "helper"), { recursive: true });
+		writeFileSync(join(p1, "skills", "helper", "SKILL.md"), "---\nname: helper\ndescription: d\n---\n");
+		const userHome = join(outside, "user-home");
+		mkdirSync(join(userHome, ".claude"), { recursive: true });
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ engine: "claude", claude: { pluginDirs: [p1], skills: ["team-skills:helper"] } }));
+		const fromSettings = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
+		assert.deepEqual([byId(fromSettings, "claude-plugins").status, byId(fromSettings, "claude-plugins").detail], ["ok", "crew-roles; yours: team-skills:helper"]);
+		writeFileSync(join(p1, "skills", "helper", "SKILL.md"), "---\nname: helper\nhooks:\n  SessionStart: x\n---\n");
+		const hooked = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
+		assert.equal(byId(hooked, "claude-plugins").status, "fail", "a skill every step would refuse: the System tab says so");
+		assert.match(byId(hooked, "claude-plugins").detail, /names `hooks` in its front matter/);
+		writeFileSync(join(p1, "skills", "helper", "SKILL.md"), "---\nname: helper\nmcpServers:\n  x:\n    command: x\n---\n");
+		const served = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
+		assert.equal(byId(served, "claude-plugins").status, "fail");
+		assert.match(byId(served, "claude-plugins").detail, /names `mcpServers` in its front matter, which crew does not load/, "the key is named on the System tab");
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ engine: "claude", claude: { pluginDirs: [join(outside, "missing-plugin")], skills: ["x:y"] } }));
+		const missingPlugin = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
+		assert.equal(byId(missingPlugin, "claude-plugins").status, "fail");
 	});
 
 	test("#205: whether Claude Code steps get Jev: TYPESAFE_API_KEY, else Pi's login by `pi auth check`, never a key", async () => {

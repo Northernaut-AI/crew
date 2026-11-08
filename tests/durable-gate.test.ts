@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { gateDecision, type GateRules, takesCompoundReads, tier2Refused } from "../src/engines/durable-gate.ts";
+import { gateDecision, type GateRules, takesResolver, tier2Refused } from "../src/engines/durable-gate.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 import * as rulesAb2a368 from "./fixtures/gate-rules-ab2a368.ts";
 
@@ -106,7 +106,7 @@ describe("gateDecision (permission-gate rules minus Jev)", () => {
 	});
 
 	test("a read-only compound command is read-only for bash, with `cd` only to the project root; PowerShell and older rules keep one command (northernaut-pi bfd6f12, ADR 0007)", () => {
-		assert.ok(takesCompoundReads(rules));
+		assert.ok(takesResolver(rules));
 		assert.equal(bash(`cd "${cwd.replaceAll("\\", "/")}" && ls && cat package.json`), undefined, "Claude Code's cd prefix (forward slashes, as it writes them on Windows): no Tier 2 refusal for a read");
 		assert.notEqual(bash(`cd "${cwd.replaceAll("/", "\\")}" && ls && cat package.json`), undefined, "backslashes in double quotes: never read-only (fails closed)");
 		assert.equal(bash("git status; git diff --stat 2>/dev/null"), undefined);
@@ -115,10 +115,10 @@ describe("gateDecision (permission-gate rules minus Jev)", () => {
 		assert.match(blocked(bash("cd . && cat ../x")), /outside the project/, "the outside check still runs first");
 		const ps = gateDecision({ tool: "powershell", command: "cd . && ls", cwd, role: "worker", input: {} }, rules);
 		assert.match(blocked(ps), /^Unchecked command/, "PowerShell reads operators its own way: one plain command only");
-		assert.equal(takesCompoundReads(rulesAb2a368 as unknown as GateRules), false);
+		assert.equal(takesResolver(rulesAb2a368 as unknown as GateRules), false);
 		const old = gateDecision({ tool: "bash", command: "cd . && ls && cat package.json", cwd, role: "worker", input: {} }, rulesAb2a368 as unknown as GateRules);
 		assert.match(blocked(old), /^Command touches Tier 2 or unchecked path\(s\): package\.json/, "older rules: the one-argument call, as before");
-		assert.equal(takesCompoundReads({ isReadOnly: () => { throw new Error("boom"); } }), false, "fails closed");
+		assert.equal(takesResolver({ ...rules, isReadOnly: () => { throw new Error("boom"); } } as unknown as GateRules), false, "fails closed");
 	});
 
 	test("an error in the rules blocks the call, never allows it", () => {

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Role } from "./types.ts";
+import type { Job, Role } from "./types.ts";
 
 /**
  * Defaults for every project. A project tweaks them with an optional `.crew.json`
@@ -203,6 +203,15 @@ export function withJobModels(cfg: CrewConfig, models: RoleModels | undefined): 
 	if (!models) return cfg;
 	const fallbacks = Object.fromEntries(Object.entries(cfg.fallbacks ?? {}).filter(([role]) => !(role in models)));
 	return validateConfig({ ...cfg, models: { ...cfg.models, ...models }, fallbacks }, "job models");
+}
+
+/**
+ * A job's config for its steps: `withJobModels`, then a Claude Code job's models as saved at its start (`startModels`, fix-INT1), so a
+ * worker's edit of `.crew.json` in the job's tree cannot move a step from Claude Code to Pi, or change the proof the job was started with.
+ */
+export function jobConfig(cfg: CrewConfig, job: Pick<Job, "models" | "startModels">): CrewConfig {
+	const own = withJobModels(cfg, job.models);
+	return job.startModels ? validateConfig({ ...own, models: { ...own.models, ...job.startModels.models }, fallbacks: job.startModels.fallbacks ?? {} }, "the job's models at its start") : own;
 }
 
 /** A model name crew passes to Pi. Never a flag: Pi reads the value as an argument. */

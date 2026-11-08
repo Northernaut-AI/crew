@@ -1,7 +1,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { engineKind } from "../engines/select.ts";
+import { configModels, jobGateProven } from "../gate-proof.ts";
 import { safeGitArgs } from "../improve/env.ts";
-import type { Exec } from "./health.ts";
+import { readSettings, settingsConfigFor } from "../settings.ts";
+import { outcomeMetrics } from "../metrics.ts";
+import type { EngineKind, Job } from "../types.ts";
+import type { Check, Exec } from "./health.ts";
 
 /** Read-only view of Pi and northernaut-pi. Nothing here changes a file or a branch. */
 
@@ -54,4 +59,45 @@ export async function piBranches(piRepo: string, exec: Exec): Promise<{ current?
 		current: cur.code === 0 ? cur.out.trim() || undefined : undefined,
 		improve: imp.code === 0 ? imp.out.split(/\r?\n/).map((l) => l.replace(/^[*+\s]+/, "").trim()).filter(Boolean) : [],
 	};
+}
+
+/** `/api/system`: the connections, northernaut-pi's branches, skills and Pi sessions, and the outcome metrics of the last 30 days (#177). */
+export async function systemData(o: { checks: Promise<Check[]>; piDir: string; piRepo: string; exec: Exec; home: string; jobs: Job[] }) {
+	return { checks: await o.checks, sessions: listPiSessions(o.piDir), skills: listSkills(o.piRepo), branches: await piBranches(o.piRepo, o.exec), metrics: outcomeMetrics(o.jobs, o.home) };
+}
+
+/**
+ * The skips' default as `crew run` decides it (#188, ADR 0024): the proof of the gate on the engine a new job starts on (CREW_ENGINE, else
+ * `settings.engine` in `home`), with the models it runs on there. Settings no job could start with prove nothing.
+ */
+export function defaultGateProven(home: string, repo?: string): boolean {
+	try {
+		return engineGateProven(home, defaultEngine(home), repo);
+	} catch {
+		return false;
+	}
+}
+
+/** The same proof for a new job on `engine`, whatever the default is: what New job and Settings show when you pick that engine (fix round 1). */
+export function engineGateProven(home: string, engine: EngineKind, repo?: string): boolean {
+	try {
+		return jobGateProven({ engine }, configModels(settingsConfigFor(home)(repo ?? home)), process.env, repo);
+	} catch {
+		return false;
+	}
+}
+
+/** `/api/settings` `gateProofs`: the proof on each engine, so the panel shows the skips for the engine selected, not only the default. */
+export const gateProofs = (home: string, repo?: string): Record<EngineKind, boolean> => ({ pi: engineGateProven(home, "pi", repo), durable: engineGateProven(home, "durable", repo), claude: engineGateProven(home, "claude", repo) });
+
+/** The engine new jobs start on, as `crew run` picks it with no `--engine` (CREW_ENGINE, else `settings.engine`); an unknown CREW_ENGINE throws. */
+export const defaultEngine = (home: string): EngineKind => engineKind(process.env, readSettings(home).engine);
+
+/** `/api/settings` `proofEngine`: which proof the panel names; with an engine no job could start on, Pi's. */
+export function proofEngine(home: string): EngineKind {
+	try {
+		return defaultEngine(home);
+	} catch {
+		return "pi";
+	}
 }

@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { FileChange } from "./list-stops.ts";
 import { noHooks, run } from "./run.ts";
 
@@ -20,9 +21,9 @@ export async function fetchOrigin(repo: string, branch: string): Promise<{ base:
 }
 
 /** `git merge-tree --write-tree`, which the base sync needs (#131), came with git 2.38. */
-export const gitTooOld = (version: string): boolean => {
+export const gitTooOld = (version: string, minor = 38): boolean => {
 	const m = /(\d+)\.(\d+)/.exec(version);
-	return !m || Number(m[1]) < 2 || (Number(m[1]) === 2 && Number(m[2]) < 38);
+	return !m || Number(m[1]) < 2 || (Number(m[1]) === 2 && Number(m[2]) < minor);
 };
 let gitChecked = false;
 /** At the start of a local job, not at its first sync point. */
@@ -48,6 +49,39 @@ export async function mergeHead(repo: string): Promise<string | undefined> {
 }
 
 const STATUS: Record<string, FileChange["status"]> = { A: "added", D: "deleted" };
+
+const real = (path: string) => {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path); // a hooks folder that does not exist yet
+	}
+};
+
+/**
+ * The folder the checkout's `core.hooksPath` names inside the repo, as a glob (`.husky/_/**`), or none (unset, or outside the repo). An
+ * absolute path (also `~/`, which git expands) counts when it is inside the repo's top folder (fix round 3).
+ */
+export async function hooksGlob(repo: string): Promise<string[]> {
+	const set = (await run("git", ["config", "--get", "core.hooksPath"], repo).catch((e: Error & { exitCode?: number | null }) => (e.exitCode === 1 ? "" : Promise.reject(e)))).trim(); // 1: unset
+	const dir = set.startsWith("~/") ? join(homedir(), set.slice(2)) : set;
+	const inside = isAbsolute(dir) ? relative(real((await run("git", ["rev-parse", "--show-toplevel"], repo)).trim()), real(dir)) : dir;
+	const rel = inside.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+	return rel && !rel.startsWith("/") && !/^[A-Za-z]:/.test(rel) && !rel.startsWith("~") && !rel.split("/").includes("..") ? [`${rel}/**`] : [];
+}
+
+/** Which of `paths` the checkout's ignore rules ignore (#188): a git-ignored file a step force-added. `--no-index`: tracked files too. */
+export async function ignoredPaths(repo: string, paths: string[]): Promise<string[]> {
+	if (!paths.length) return [];
+	return run("git", ["check-ignore", "--no-index", "--", ...paths], repo).then(
+		(out) => {
+			const found = out.split(/\r?\n/).filter(Boolean);
+			if (found.some((p) => !paths.includes(p))) throw new Error("git check-ignore quoted a path crew cannot match"); // fail closed: the push stops
+			return found;
+		},
+		(e: Error & { exitCode?: number | null }) => (e.exitCode === 1 ? [] : Promise.reject(e)), // 1: none is ignored
+	);
+}
 
 /**
  * Each file changed from `from` to `to` (#96): its status, the lines it lost (0 for a binary file) and whether it is a gitlink.

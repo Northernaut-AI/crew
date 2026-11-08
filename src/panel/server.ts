@@ -1,5 +1,5 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, watch, type FSWatcher } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
@@ -10,8 +10,9 @@ import { DEFAULTS, piRepoDir } from "../config.ts";
 import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveSettings, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
+import { watchAutoMerges } from "../auto-merge.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
-import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts";
+import { defaultGateProven, gateProofs, parseModelList, proofEngine, systemData } from "./pi.ts";
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
@@ -20,6 +21,8 @@ import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
 
 export { riskMap };
+export { loadToken } from "./token.ts";
+import { loadToken } from "./token.ts";
 
 export interface PanelOptions {
 	home: string;
@@ -46,20 +49,6 @@ export interface PanelHandle {
 	token: string;
 	url: string;
 	close(): Promise<void>;
-}
-
-/** The access token: made once (or again with `fresh`, `crew panel --new-token`), stored with mode 0600, never printed again by the server. */
-export function loadToken(home: string, fresh = false): string {
-	const file = join(home, "panel", "token");
-	if (!fresh && existsSync(file)) {
-		const t = readFileSync(file, "utf8").trim();
-		if (/^[0-9a-f]{48}$/.test(t)) return t;
-	}
-	mkdirSync(join(home, "panel"), { recursive: true });
-	const t = randomBytes(24).toString("hex");
-	writeFileSync(file, `${t}\n`, { mode: 0o600 });
-	chmodSync(file, 0o600);
-	return t;
 }
 
 const BOARD_CACHE_MS = 30_000;
@@ -159,6 +148,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const timers = new Map<string, NodeJS.Timeout>();
 	const folders: [string, string][] = [["jobs", join(home, "jobs")], ["improve", join(home, "improve")], ["runs", join(home, "panel", "runs")], ["lists", listsDir(home)]];
 	resumeLists(home, runner); // a list run whose process is gone goes on (#96)
+	const merging = watchAutoMerges(home); // the panel waits for auto merges, so a run ends at done (#116)
 	for (const [kind, dir] of folders) {
 		mkdirSync(dir, { recursive: true });
 		// The real name: on Windows, a short (8.3) name in the path makes fs.watch abort the whole process.
@@ -261,7 +251,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const models = s.get("models") || undefined; // the models' scope: its entry, matched here (#82)
 				if ([repo, models].some((r) => r !== undefined && !isLocalPath(r))) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
 				const settings = readSettings(home);
-				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home), new Date(), reservedUsd(home)), riskMap: riskMap(settings, repo && resolve(repo)), modelsEntry: (models && repoEntry(settings, models)) || {}, ...(await listModels()) });
+				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home), new Date(), reservedUsd(home)), riskMap: riskMap(settings, repo && resolve(repo)), modelsEntry: (models && repoEntry(settings, models)) || {}, gateProven: defaultGateProven(home, repo && resolve(repo)), proofEngine: proofEngine(home), gateProofs: gateProofs(home, repo && resolve(repo)), ...(await listModels()) }); // the skips' default (#188)
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");
@@ -301,13 +291,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 					return sendJson(res, 200, { ...state, jobs, github: { error: redact(e instanceof Error ? e.message : "error") } });
 				}
 			}
-			case "/api/system":
-				return sendJson(res, 200, {
-					checks: await health.get(),
-					sessions: listPiSessions(piDir),
-					skills: listSkills(piRepo),
-					branches: await piBranches(piRepo, exec),
-				});
+			case "/api/system": // and the outcome metrics (#177)
+				return sendJson(res, 200, await systemData({ checks: health.get(), piDir, piRepo, exec, home, jobs: listJobs(home) }));
 			case "/api/runs":
 				return sendJson(res, 200, runner.list());
 			case "/api/folders":
@@ -378,6 +363,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		server.close();
 		for (const w of watchers) w.close();
 		clearInterval(heartbeat);
+		clearInterval(merging);
 		throw new Error(`--host ${host} listens on every network. Name one address.`);
 	}
 	const port = typeof addr === "object" && addr ? addr.port : (o.port ?? 4317);
@@ -388,6 +374,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		close: () =>
 			new Promise<void>((ok) => {
 				clearInterval(heartbeat);
+				clearInterval(merging);
 				for (const t of timers.values()) clearTimeout(t);
 				for (const w of watchers) w.close();
 				for (const c of clients) c.end();

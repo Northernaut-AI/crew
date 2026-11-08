@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { validateCheck } from "../src/improve/checks.ts";
@@ -216,6 +216,20 @@ describe("crew improve v2", () => {
 		assert.equal(run.status, "no_winner");
 	});
 
+	test("a sandboxed worker on another branch: crew commits nothing, as that branch is the person's (review B)", async () => {
+		const { engine, env, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		engine.gateBlocksCommit = true; // the worker leaves its changes: crew would commit them
+		const orig = engine.runStep.bind(engine);
+		engine.runStep = async (req) => {
+			const r = await orig(req);
+			if (req.role === "worker") env.branches.set(req.cwd, "feature-x");
+			return r;
+		};
+		const run = await improver.run(finishedJob().id, pi);
+		assert.ok(run.arms.flatMap((a) => a.samples).every((x) => /nothing committed/.test(x.error ?? "")));
+		assert.deepEqual(env.crewCommits, []);
+	});
+
 	test("a trial that changes the real repo stops the whole run (review round 2)", async () => {
 		const { env, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
 		env.tamperAfter = 3;
@@ -362,7 +376,7 @@ describe("coach parsing and check safety", () => {
 	});
 
 	test("every model step, the coach too, gets the settings' Tier 2 globs for the gate, and no grant (#145)", async () => {
-		const settings = join(store.dir, "settings.json");
+		const settings = join(dirname(store.dir), "settings.json"); // crew's home, where settings.json is: not the jobs folder
 		writeFileSync(settings, JSON.stringify({ tier2Paths: ["web/**"], repos: { "/repo": { tier2Paths: ["infra/**"] } } }));
 		try {
 			const { engine, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");

@@ -296,7 +296,7 @@ A timeout stops the whole process tree of the step. Then the step counts as an e
 
 ## Push and PR
 
-Only a human `crew approve` from `awaiting_push_approval` starts a push.
+A human `crew approve` from `awaiting_push_approval` starts a push, or an approving review of a job that skips the push and hits nothing on [the stop list](configuration.md#the-stop-list) (a draft PR). With [Auto merge](configuration.md#auto-merge) on (the default), crew then waits for the PR's checks, reads the PR again, merges it, and watches the base for 30 minutes (the revert net): the terminal's process, or the panel's timer for a run the panel started.
 
 ```
   check: job branch is checked out
@@ -404,8 +404,10 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `findings` | The bugs and ideas that steps reported, see [Issues a job finds](issues.md). |
 | `findingProblems` | Issue blocks that crew could not use, and why. |
 | `noIssues` | `--no-issues`, or the global setting off: the push files nothing. |
-| `skipPlanApproval` | `--skip-plan-approval`, or the global setting at the start: no person approves the plan. |
-| `skipPushApproval` | `--skip-push-approval`, or the global setting at the start: no person approves an approving review. |
+| `skipPlanApproval` | `--skip-plan-approval`, or the global setting at the start (on by default with the gate, #188): no person approves the plan. |
+| `skipPushApproval` | `--skip-push-approval`, or the global setting at the start (on by default with the gate): no person approves an approving review. |
+| `personApproved` | A person approved something in this job: crew never merges its PR on its own (#116). |
+| `autoMerge` | Auto merge and the revert net (#116, #189): `phase` (`checks`, `watch`, `end`), `since`, `polls`, `next` (no look before it), `noCi`, `reruns`, `pr`, `base`, `merged` (`sha`, `parent`, the checks `green` on the parent), `revert` (`url` or `error`, the `failing` checks) and `result`, which `crew status` and the job page show. |
 | `autoApprove` | Only on a job saved before the two skips: it skipped both. |
 | `models` | `--model`: this job's models. |
 | `syncedSha` | Local jobs, not fix jobs: at the start, the commit the branch starts from (HEAD after the setup: `origin/<base>`, or your local base when it is ahead); then the newest commit of `origin/<base>` that the job branch has. See [When the base branch moves](#when-the-base-branch-moves). |

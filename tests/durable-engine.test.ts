@@ -216,6 +216,25 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.deepEqual(result.asks?.map((a) => [a.command, a.reason]), [["printenv", "Unchecked command"], ["env", "Unchecked command"]], "environment readers: the plain refusal, grantable");
 	});
 
+	test("northernaut-pi 3edf66f's step 6 with the file system in view: a link to an environ file, `rg KEY /` never reach Jev; `rg foo src` runs", { skip: process.platform === "linux" ? false : "Linux only: it reads /proc and links to /proc/self/environ" }, async () => {
+		const { symlinkSync } = await import("node:fs");
+		const asked: string[] = [];
+		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), 0) }); // Jev would let anything run
+		const cwd = fresh("repo");
+		mkdirSync(join(cwd, "src"));
+		writeFileSync(join(cwd, "src", "a.txt"), "foo");
+		symlinkSync("/proc/self/environ", join(cwd, "notes-link"));
+		symlinkSync(join(tmp, "no-such-file"), join(cwd, "dangling"));
+		symlinkSync("/proc/self/fd", join(cwd, "fds"));
+		const commands = ["cat notes-link", "rg KEY /", "cat dangling", "cat fds/../environ", "rg foo src"];
+		const models = faux({ fauxa: [...commands.map(bash), text("done")] });
+		const result = await new DurableEngine({ home: fresh("home"), models, piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+		assert.deepEqual(asked, [], "Jev was never asked");
+		const refused = [...(result.asks ?? []).map((a) => a.command), ...(result.blocked ?? []), ...(result.tier2Blocked ?? [])].join("\n");
+		for (const c of commands.slice(0, 4)) assert.ok(refused.includes(c.split(" ").pop()!), `${c}: refused`);
+		assert.ok(!refused.includes("rg foo src"), "a plain recursive read in the project runs");
+	});
+
 	test("northernaut-pi bfd6f12: `cd \"<project>\" && cat package.json` runs with no Jev; `cd sub && git status` is no read; a quoted writing option is Tier 2", async () => {
 		const asked: string[] = [];
 		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), 0.9) });

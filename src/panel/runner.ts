@@ -19,7 +19,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine"];
 
 export interface ActionRequest {
 	action: string;
@@ -51,6 +51,8 @@ export interface ActionRequest {
 	skipPushApproval?: boolean;
 	/** run: this job's models, by role. */
 	models?: Record<string, string>;
+	/** run, not with ci: this job's agent engine (#195): pi or claude. */
+	engine?: string;
 	/** run with ci: the GitHub issue (owner/repo#N) to work on, in place of a task. */
 	issue?: string;
 	/** board: start a job for this one issue; skipPlanApproval and skipPushApproval then apply to that job alone (#123). */
@@ -137,7 +139,7 @@ export function buildCommand(r: ActionRequest): Command {
 	for (const k of ["issues", "listRun", "listDo", "seen"] as const) if (r[k] !== undefined && r.action !== "list" && !(k === "seen" && r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for list${k === "seen" ? ", and for board with issueNumber" : ""}`);
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
-	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "models", "issue"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
+	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "models", "issue", "engine"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
 	for (const k of ["skipPlanApproval", "skipPushApproval"] as const) if (r[k] !== undefined && r.action !== "run" && !(r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for run, and for board with issueNumber (one issue you picked, #123)`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	const onPr = r.action === "merge" || r.action === "pr-ready" || r.action === "fix-pr";
@@ -178,8 +180,9 @@ export function buildCommand(r: ActionRequest): Command {
 			const repo = repoPath(r.repo);
 			const source = issue !== undefined ? ["--issue", issue] : [text(r.task, "task", 4000)];
 			if (r.base !== undefined && ci) throw new Error("base is for local jobs; a CI job starts from its checkout");
+			if (r.engine !== undefined && (ci || (r.engine !== "pi" && r.engine !== "claude") || (r.engine === "claude" && profile === "crew-plain"))) throw new Error(ci ? "engine is for local jobs; a CI job runs on pi" : r.engine === "claude" ? "the Claude Code engine always runs crew's permission gate, so it does not run with crew-plain" : "engine must be pi or claude");
 			const startBase = r.base === undefined ? [] : ["--base", baseBranch(r.base)]; // the branch the job starts from (#41)
-			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...startBase, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...skipArgs, ...modelArgs(r.models), ...costCapArgs(r.costCap)], undefined, undefined);
+			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...startBase, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...skipArgs, ...(r.engine ? ["--engine", r.engine] : []), ...modelArgs(r.models), ...costCapArgs(r.costCap)], undefined, undefined);
 		}
 		case "merge":
 		case "pr-ready":
@@ -308,7 +311,7 @@ export class PanelRunner {
 		try {
 			const child = spawn(process.execPath, [this.cli, ...c.args], {
 				cwd: c.cwd ?? this.home,
-				env: { ...process.env, ...c.env, CREW_HOME: this.home },
+				env: { ...process.env, ...c.env, CREW_HOME: this.home, CREW_PANEL_RUN: "1" }, // the panel waits for auto merges itself (#116)
 				stdio: ["ignore", fd, fd],
 				detached: true,
 				shell: false,

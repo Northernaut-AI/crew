@@ -22,3 +22,6 @@ The Board reads open issues and PRs through `gh`, from a folder that is not the 
 Anyone with the panel token can now merge, including on a phone with `--host`. Branch protection still applies, because crew does not override it. A merge does not go through Sphinx, because it is not a push. A PR with no checks can merge, with a warning. Keep the token private.
 
 **An agent step is a route to a merge too (#78).** A step runs `bash` as you, so it can run `crew merge`, or read the panel token and call the panel. Crew refuses `crew merge`, `crew pr-ready`, `crew approve` and the other commands that act for a person when `CREW_ROLE` is set, which every step has. A step can unset that variable, so the permission gate is the real control: it blocks these commands, and reads of `~/.crew/panel/`, for crew roles (northernaut-pi). Do not run jobs on issue text you do not trust while the panel runs.
+
+## Update (2026-11-08)
+ADR 0024 supersedes "Automatic merge now: rejected for this stage" for local jobs with `autoMerge` on: crew merges a PR that needed no person, only behind the base's required checks, and opens a revert PR when its merge turns the base red.

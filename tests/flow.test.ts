@@ -134,7 +134,8 @@ class FakeActions implements Actions {
 		if (this.pr && this.prInto && this.prInto !== (base ?? "main")) throw new PrBaseMismatch(`the open PR ${this.pr} for ${branch} goes into ${this.prInto}, not ${base ?? "main"}`, this.pr);
 		return this.pr;
 	}
-	diffChanges?: Actions["diffChanges"];
+	/** The stop list's diff (#188): `changed`, each modified with no lines counted, unless a test sets its own. */
+	diffChanges?: Actions["diffChanges"] = async (_repo, from) => ((this.changedFrom = from), this.changed.map((path) => ({ path, status: "modified" as const, removed: 0 })));
 	/** Replies posted on review threads, with the pushes made before each (#132). */
 	replies: { args: unknown[]; pushes: number }[] = [];
 	/** GitHub's answer to the next replies, in order: an error message, or undefined to post. */
@@ -264,6 +265,16 @@ describe("auto-approve", () => {
 		assert.doesNotMatch(actions.prBody, /Push approved automatically|Plan and push/);
 	});
 
+	test("a skip that only the proof of the gate turned on is proven again in the job's tree; one the person chose stays (fix round 4)", async () => {
+		// The tests run with no proof (CREW_PI is no `pi`): the job's tree gives none.
+		const byProof = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true, skipPushApproval: true, skipsByProof: ["plan"] });
+		assert.equal(byProof.job.status, "awaiting_plan_approval", "the plan's default skip is gone");
+		assert.equal(byProof.job.skipPlanApproval, undefined);
+		assert.equal(byProof.job.skipPushApproval, true, "the push skip came from the person");
+		const chosen = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
+		assert.equal(chosen.job.status, "awaiting_push_approval", "an explicit skip passes the plan");
+	});
+
 	test("skipPushApproval alone: a person reads the plan, then an approving review pushes", async () => {
 		const { crew, job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPushApproval: true });
 		assert.equal(job.status, "awaiting_plan_approval");
@@ -313,7 +324,7 @@ describe("auto-approve", () => {
 		assert.equal(job.status, "awaiting_plan_approval");
 		const after = await m.crew.approve(job.id);
 		assert.equal(after.status, "awaiting_push_approval");
-		assert.match(after.note ?? "", /protected files \(\.github\/workflows\/ci\.yml\)/);
+		assert.match(after.note ?? "", /^stop list: a Tier 2 path from crew's built-in list \(\.github\/workflows\/ci\.yml\): a person decides$/);
 		assert.equal(m.actions.pushes, 0);
 	});
 
@@ -542,10 +553,10 @@ describe("auto-approve", () => {
 			assert.equal(m.actions.pushes, 0);
 			return { job, m };
 		};
-		for (const file of [".github/workflows/ci.yml", ".gitlab-ci.yml", "risk-map.yml", "package.json", "web/package.json", ".npmrc", "web/yarn.lock", "bun.lock", ".gitmodules", ".crew.json", ".githooks/pre-push"]) {
+		for (const file of [".github/workflows/ci.yml", "risk-map.yml", "package.json", "web/package.json", ".npmrc", ".env", "certs/server.pem"]) { // Tier 2, or a secret (#188: nothing else)
 			test(`a change to ${file}`, async () => {
 				const { job, m } = await stopsAt({ autoApprove: true }, (m) => (m.actions.changed = ["src/a.ts", file]));
-				assert.match(job.note ?? "", new RegExp(`protected files \\(${file.replaceAll(".", "\\.")}`));
+				assert.match(job.note ?? "", new RegExp(`^stop list: .*\\(${file.replaceAll(".", "\\.")}\\).*: a person decides$`));
 				assert.equal((await m.crew.approve(job.id)).status, "done", "a person can still approve it");
 				assert.equal(m.actions.prDraft, false);
 			});
@@ -563,11 +574,11 @@ describe("auto-approve", () => {
 		});
 		test("crew cannot tell what changed", async () => {
 			const { job } = await stopsAt({ autoApprove: true }, (m) => {
-				m.actions.changedFiles = async () => {
+				m.actions.diffChanges = async () => {
 					throw new Error("git failed");
 				};
 			});
-			assert.match(job.note ?? "", /could not tell which files changed/);
+			assert.match(job.note ?? "", /stop list: crew could not list the change \(git failed\): a person decides/);
 		});
 		test("a resume with no permission gate, for the plan and for the push", async () => {
 			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
@@ -1659,6 +1670,7 @@ describe("a list run's job (#96)", () => {
 
 	test("a diff crew cannot list stops the push", async () => {
 		const m = make(reply());
+		m.actions.diffChanges = undefined;
 		const job = await m.crew.start("t", "/repo", list);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.match(job.note ?? "", /could not list the change/);

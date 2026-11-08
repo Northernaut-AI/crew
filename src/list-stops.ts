@@ -1,9 +1,10 @@
 /**
- * The stop table of a list run (#96, ADR 0012): what makes crew stop for a person in a run that approves its own plans,
- * pushes and merges. One table in one place, for @oecer's decisions on #96: each row's `stops` says stop (true) or continue
- * (false). A row still "to be decided" stops, which is the safe side. Crew checks the table on the paths the plan names, on
- * the diff before each push (`listPushStop`, from `unattendedPushStop`) and on the PR's files and local diff before each merge (src/list-run.ts).
- * For a list job the #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to this table.
+ * The stop tables: what makes crew stop for a person in a job that approves its own plan, push or merge. A list run's table (#96,
+ * ADR 0012), for @oecer's decisions: each row's `stops` says stop (true) or continue (false), and a row "to be decided" stops. A local
+ * job's stop list (#188, ADR 0024, the owner's ruling): a Tier 2 path, a tracked file deleted outside the plan, a file that looks like a
+ * secret; nothing else. `needsPerson` picks the table: on the paths a skipped plan names, on the diff before every unattended push
+ * (`stopListPush`, from `unattendedPushStop`), and a list run on the PR's files and local diff before each merge (src/list-run.ts).
+ * The #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to the tables.
  */
 import { jobTier2Sources, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
 import type { Actions, Job } from "./types.ts";
@@ -21,16 +22,33 @@ export interface FileChange {
 /** More lines removed than this, in all files together, stops the run. To be decided by @oecer (#96). */
 export const MAX_REMOVED_LINES = 300;
 
-const ENV = /(^|\/)\.env[^/]*$/;
-const ENV_EXAMPLE = /(^|\/)\.env\.example$/;
+const ENV = /(^|\/)\.env[^/]*$/i; // case-insensitive: Windows and macOS read .ENV as .env
+const ENV_EXAMPLE = /(^|\/)\.env\.example$/i;
 const anywhere = (names: string[]) => names.flatMap((name) => [name, `**/${name}`]);
 /** CI config, package.json and lockfiles: the ci-deps row, which @oecer decides. */
 const CI_DEPS_GLOBS = [
 	".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", "Jenkinsfile",
 	...anywhere(["package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]),
 ];
+const CI_FOLDERS = [".github/workflows", ".github/actions", ".gitlab", ".circleci", ".azure-pipelines", ".buildkite", ".woodpecker", ".semaphore", ".tekton"];
+/**
+ * CI config (fix round 2): auto merge never merges a PR that changes it, whatever the risk map says, since its own checks then cannot be
+ * trusted. A folder counts as its own path too, and `.github` itself (fix round 3): a symlink that replaces the folder changes CI.
+ */
+export const CI_GLOBS = [".github", ...CI_FOLDERS.flatMap((dir) => [dir, `${dir}/**`]), ".gitlab-ci.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".travis.yml", ".drone.yml", ".woodpecker.yml", "Jenkinsfile", "**/Jenkinsfile", "appveyor.yml", ".appveyor.yml", "cloudbuild.yaml", "cloudbuild.yml", "buildspec.yml"];
 /** Crew's and the gate's own rules, Claude Code's config (#193), git hooks, and package manager config that runs code or points elsewhere: the rules row, which always stops. */
 const RULES_GLOBS = ["risk-map.yml", ".crew.json", ".pi/**", ".claude/**", "**/.claude/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml", ...anywhere([".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "product-pack.yml", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"])];
+/**
+ * Also always a stop in a local job (fix round 3): agent context files that Pi loads into every step's prompt with no project trust, hook
+ * managers that read their config when a hook runs, and editor and dev-environment config that runs commands.
+ */
+export const TOOL_RUN_GLOBS = [
+	...anywhere(["AGENTS.md", "AGENTS.override.md"]),
+	"lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", "lefthook-local.yml", "lefthook-local.yaml", ".lefthook-local.yml", ".pre-commit-config.yaml", ".overcommit.yml", ".huskyrc*", ".lintstagedrc*", "lint-staged.config.*", "simple-git-hooks*", ".simple-git-hooks*",
+	".vscode/tasks.json", ".vscode/launch.json", ".vscode/settings.json", ".devcontainer/**", ".devcontainer.json", ".tool-versions", ".envrc",
+	// Pi's skills and agent files from .agents folders, and every config path mise reads (fix round 4)
+	".agents/**", "**/.agents/**", "mise.toml", ".mise.toml", "mise.*.toml", ".mise.*.toml", "mise/**", ".mise/**", ".config/mise.toml", ".config/mise/**",
+];
 
 /** The #77 list: always a person's call before an unattended push outside a list run, whatever risk-map.yml says. The union of the two rows below. */
 export const PUSH_GUARD_GLOBS = [...CI_DEPS_GLOBS, ...RULES_GLOBS];
@@ -82,6 +100,20 @@ export const LIST_STOPS: ListStopRow[] = [
 	{ id: "git", rule: "a nested git repository or .gitmodules", stops: true, hits: (f) => paths(f.filter((c) => c.gitlink || GIT_FILES.test(c.path))) },
 ];
 
+/** Files that look like secrets (#188): `.env*` (not `.env.example`), keys, certificates, keystores, vault and credential files, Terraform state. */
+const SECRET = /(^|\/)(\.env(?!\.example$)[^/]*|id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.pgpass|\.htpasswd|(credentials|secrets?)(\.[\w.-]+)?|[^/]*service[-_]?account[^/]*\.json)$|\.(pem|key|crt|cer|der|p12|pfx|jks|keystore|ppk|asc|gpg|pgp|kdbx|age|vault|tfvars|tfstate(\.backup)?)$/i;
+
+/** A local job's stop list (#188): `planned` is the deletions its plan names, which stopped at the plan, so a person saw them. */
+export const localStops = (planned: string[], ignored: string[] = [], hooks: string[] = []): ListStopRow[] => [
+	{ id: "tier2", rule: "a Tier 2 path (risk-map.yml or settings)", ruleFor: tier2Rule, stops: true, hits: (f, tier2) => tier2Hits(paths(f), tier2.map(globOf)) },
+	// Crew always stops (fix round 2, main's rules and git rows): files that change how crew or your tools run, with or without a risk
+	// map, and no setting or .crew.json takes them out. `hooks`: the folder the main checkout's core.hooksPath names, as a glob.
+	{ id: "crew-always", rule: "a file that changes how crew or your tools run (crew's or the gate's rules, .crew.json, Claude Code config, AGENTS.md, git hooks and hook managers, package manager config, editor and dev-environment runners, a nested git repository or .gitmodules)", stops: true, hits: (f) => [...tier2Hits(paths(f), [...RULES_GLOBS, ...TOOL_RUN_GLOBS, ...hooks]), ...paths(f.filter((c) => c.gitlink || GIT_FILES.test(c.path)))] },
+	{ id: "deleted", rule: "a tracked file deleted that the plan does not name", stops: true, hits: (f) => paths(f.filter((c) => c.status === "deleted" && !planned.includes(c.path))) },
+	// `ignored`: added files the main checkout's ignore rules ignore, force-added (a local config, a file worktreeCopy copied in).
+	{ id: "secrets", rule: "a file that looks like a secret (.env, a key, a certificate, a keystore, a vault or credentials file, a git-ignored file)", stops: true, hits: (f) => paths(f).filter((p) => SECRET.test(p) || ignored.includes(p)) },
+];
+
 /**
  * The job stops that pause a run: every status where a job waits for a person or ended without a PR. They come from the job
  * itself: a review other than APPROVE, tests that still fail, a cost over the cap, a git config change or a new nested repo
@@ -91,13 +123,23 @@ export const LIST_PAUSE_STATUSES: Job["status"][] = ["awaiting_plan_approval", "
 
 const few = (xs: string[]) => `${xs.slice(0, 5).join(", ")}${xs.length > 5 ? `, and ${xs.length - 5} more` : ""}`;
 
-/** Why the table stops this change, or undefined: one part per row that stops and matches, with its files. */
-export function listStopNote(files: FileChange[], tier2: Tier2Glob[]): string | undefined {
-	const parts = LIST_STOPS.filter((r) => r.stops).flatMap((r) => {
+/** Why the table (`rows`, a list run's by default) stops this change, or undefined: one part per row that stops and matches, with its files. */
+export function listStopNote(files: FileChange[], tier2: Tier2Glob[], rows = LIST_STOPS, prefix = "list run stop"): string | undefined {
+	const parts = rows.filter((r) => r.stops).flatMap((r) => {
 		const hits = [...new Set(r.hits(files, tier2))]; // GitHub's list and the local diff name the same files
 		return hits.length ? [`${r.ruleFor?.(files, tier2) ?? r.rule} (${few(hits)})`] : [];
 	});
-	return parts.length ? `list run stop: ${parts.join("; ")}: a person decides` : undefined;
+	return parts.length ? `${prefix}: ${parts.join("; ")}: a person decides` : undefined;
+}
+
+/**
+ * The one check of whether an unattended change needs a person (#188, ADR 0024), on the job's Tier 2 globs. A list run's job: its table,
+ * as it was. A local job: the stop list; on a plan's paths (no `plan`) a planned deletion stops, and on the real diff the deletions `plan`
+ * names (the job's plan, which stopped for them) do not stop again. A big change alone never calls the person.
+ */
+export function needsPerson(job: Job, files: FileChange[], home: string, plan = "", ignored: string[] = [], hooks: string[] = []): string | undefined {
+	if (job.listRun) return listStopNote(files, jobTier2Sources(job, home));
+	return listStopNote(files, jobTier2Sources(job, home), localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored, hooks), "stop list");
 }
 
 /**
@@ -116,20 +158,24 @@ export function planChanges(plan: string): FileChange[] {
 	return out;
 }
 
-/** The table on a list job's plan: the paths it names. */
-export const listPlanStop = (job: Job, plan: string, home: string): string | undefined => (job.listRun ? listStopNote(planChanges(plan), jobTier2Sources(job, home)) : undefined);
+/** The table on the paths a plan names, when no person reads it: a list job's, or one that skips its plan (#188). */
+export const listPlanStop = (job: Job, plan: string, home: string, skipped = !!job.listRun): string | undefined => (skipped ? needsPerson(job, planChanges(plan), home) : undefined);
 
-/** The table on a list job's diff before an unattended push, from where the worker started (`base`). A diff crew cannot read stops it. */
-export async function listPushStop(actions: Actions, job: Job, base: string | undefined, head: string, home: string): Promise<string | undefined> {
-	if (!job.listRun) return undefined;
+/** The table on a job's diff before an unattended push, from where the worker started (`base`). A diff crew cannot read stops it. */
+export async function stopListPush(actions: Pick<Actions, "diffChanges" | "ignoredPaths" | "hooksGlob">, job: Job, base: string | undefined, head: string, home: string, plan: string): Promise<string | undefined> {
 	let files: FileChange[];
+	let ignored: string[] = [];
+	let hooks: string[] = [];
 	try {
 		if (!base || !actions.diffChanges) throw new Error("these actions cannot list a diff");
 		files = await actions.diffChanges(job.repo, base, head);
+		const added = files.filter((f) => f.status === "added").map((f) => f.path);
+		if (!job.listRun && actions.ignoredPaths) ignored = await actions.ignoredPaths(job.baseRepo ?? job.repo, added); // the main checkout's rules
+		if (!job.listRun && actions.hooksGlob) hooks = await actions.hooksGlob(job.baseRepo ?? job.repo);
 	} catch (e) {
-		return `list run stop: crew could not list the change (${e instanceof Error ? e.message : e}): a person decides`;
+		return `${job.listRun ? "list run stop" : "stop list"}: crew could not list the change (${e instanceof Error ? e.message : e}): a person decides`;
 	}
-	return listStopNote(files, jobTier2Sources(job, home));
+	return needsPerson(job, files, home, plan, ignored, hooks);
 }
 
 /** The job checks before crew merges the PR of a list job: the verdict, the cost, and that the PR's head is the commit crew reviewed and pushed. */

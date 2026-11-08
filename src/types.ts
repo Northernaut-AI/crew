@@ -3,7 +3,8 @@ import type { FileChange } from "./list-stops.ts";
 import type { StartSetup } from "./flow-new-job.ts";
 import type { IssueRef } from "./issues.ts";
 import type { ReviewComment } from "./fix-review.ts";
-import type { Answer, Checkpoint, JudgeCall } from "./layers-types.ts";
+import type { Answer, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
+import type { JobEvent } from "./job-events.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
@@ -13,7 +14,7 @@ export type { StartSetup } from "./flow-new-job.ts";
 /** The engine contract, in src/engine-types.ts for the file limit. */
 export type { Engine, StepRequest, StepResult } from "./engine-types.ts";
 export type { ReviewComment } from "./fix-review.ts";
-export type { Answer, AutoCause, Checkpoint, JudgeCall } from "./layers-types.ts";
+export type { Answer, AutoCause, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
 
 /** `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists. */
 export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager";
@@ -179,8 +180,7 @@ export interface Job {
 	runTests?: boolean;
 	/** Exit code of `testCommand` before the first worker step. Not 0: the suite already failed, so it cannot block this job. */
 	testsBefore?: number;
-	/** The last run of `testCommand` on a job commit. `output` (the end, cleaned) only when it failed. */
-	/** `setupChanged`: test setup files the diff changed or deleted, so a pass does not prove much (#81). */
+	/** The last run of `testCommand` on a job commit. `output` (the end, cleaned) only when it failed. `setupChanged`: test setup files the diff changed or deleted, so a pass does not prove much (#81). */
 	tested?: { sha: string; exitCode: number; output?: string; setupChanged?: string[] };
 	/** Worker rounds in a row that went to fixing a failing test. */
 	testFixes?: number;
@@ -198,20 +198,23 @@ export interface Job {
 	skipPlanApproval?: boolean;
 	/** Same source: an approving review goes on to push and open a PR with no person. */
 	skipPushApproval?: boolean;
+	/** The skips that came from the proof of the gate alone (#188), proven again in the job's tree once it exists (fix round 4). */
+	skipsByProof?: ("plan" | "push")[];
 	/** Jobs saved before the two flags above: both approvals skipped. Never set on a new job. */
 	autoApprove?: boolean;
 	/** Crew went on to push with no person approving it (skipped push approval): the PR opens as a draft. */
 	autoPushed?: boolean;
 	/** `--model`: this job's models, over the settings and `.crew.json`. */
 	models?: Partial<Record<Role, string>>;
+	/** A Claude Code job's models and fallbacks as its config had them at the start (fix-INT1): its steps run on these, never on a later `.crew.json` in its tree. */
+	startModels?: { models: Record<Role, string>; fallbacks?: Partial<Record<Role, string>> };
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */
 	sandboxCfg?: { image: string; network: "none" | "bridge" };
 	/**
-	 * Local jobs, not fix jobs (#131): at the start, the commit the branch starts from (HEAD after setup: origin/<base>, or your
-	 * local base when it is ahead); then the newest commit of origin/<base> the branch has. A job saved before has none until its
-	 * next sync point, which uses `git merge-base HEAD origin/<base>`.
+	 * Local jobs, not fix jobs (#131): at the start, the commit the branch starts from (HEAD after setup: origin/<base>, or your local base when it is
+	 * ahead); then the newest commit of origin/<base> the branch has. A job saved before has none until its next sync point (`git merge-base HEAD origin/<base>`).
 	 */
 	syncedSha?: string;
 	/**
@@ -251,6 +254,14 @@ export interface Job {
 	judgeCalls?: number;
 	/** #181: a review ran on the model that wrote the code, as no other was set; the PR body says so. */
 	sameModelReview?: true;
+	/** A person approved something in this job (`crew approve`): crew never merges its PR on its own (#116). */
+	personApproved?: true;
+	/** A Claude Code step of this job failed its live hook check (#195): a tool may have run unchecked, so no proof of the gate (ADR 0024). */
+	gateUnseen?: true;
+	/** Auto merge and the revert net (#116, #189, src/auto-merge.ts). */
+	autoMerge?: AutoMergeState;
+	/** Each stop for a person and each person's answer (#177, src/job-events.ts). Absent: a job saved before, whose touches are unknown. */
+	events?: JobEvent[];
 }
 
 /** One bug or idea from a step's `crew-issues` block, checked and cleaned (model text). */
@@ -303,6 +314,10 @@ export interface Actions {
 	changedFiles(repo: string, from: string, to: string): Promise<string[]>;
 	/** Each file changed between two commits, with its status and the lines it lost: for a list run's stops (#96). */
 	diffChanges?(repo: string, from: string, to: string): Promise<FileChange[]>;
+	/** Which of `paths` the checkout's ignore rules ignore (#188: a force-added git-ignored file stops an unattended push). */
+	ignoredPaths?(repo: string, paths: string[]): Promise<string[]>;
+	/** The folder `core.hooksPath` names in the checkout, as a glob: a change there stops an unattended push (#188). */
+	hooksGlob?(repo: string): Promise<string[]>;
 	/** CI: `git diff -U0` between two commits, only for `paths` (empty `paths`: empty diff). */
 	diff?(repo: string, from: string, to: string, paths: string[]): Promise<string>;
 	/** Commit the remote branch points at, or undefined if it does not exist. `url`: the job's saved push URL instead of `origin`. */

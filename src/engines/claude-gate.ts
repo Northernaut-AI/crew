@@ -12,12 +12,12 @@
  * repo cannot change what checks it.
  */
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { gateDecision, type GateInput, type GateRules, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, MAX_ASK_CHARS, needsJev, readOnlyCommand } from "./durable-gate.ts";
+import { gateDecision, type GateInput, type GateRules, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, type JevRules, MAX_ASK_CHARS, needsJev, readOnlyCommand } from "./durable-gate.ts";
 
 /** What the hook reads from the step's environment (set by ClaudeEngine, never from crew's own shell). */
 export interface ClaudeGateContext {
@@ -26,7 +26,7 @@ export interface ClaudeGateContext {
 	root: string;
 	/** Crew's skills plugin for this step (CREW_CLAUDE_PLUGIN): readable, nothing else of the crew home is. */
 	pluginDir: string;
-	/** The skills the Skill tool may load (CREW_CLAUDE_SKILLS), as `crew-roles:<name>`. */
+	/** The skills the Skill tool may load (CREW_CLAUDE_SKILLS), as `crew-roles:<name>`: crew's role skills and the copies of your allowlisted ones (#195). */
 	skills: string[];
 	crewHome: string;
 	allowedCommands: string[];
@@ -67,6 +67,27 @@ export interface GateLogLine {
 	tooLong?: boolean;
 	/** Jev's rating of a command it was asked about (`logRating`), or "unavailable" for no answer (#205, the #190 park-rate data). */
 	jev?: number | "unavailable";
+	/** The input the gate decided on (`inputDigest`): the collector checks that the stream's call is the same (#195). */
+	input?: Record<string, string>;
+}
+
+/** JSON with sorted keys, so two inputs with the same content give the same text. */
+const canonical = (v: unknown): string =>
+	Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
+		: v !== null && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`
+			: (JSON.stringify(v) ?? "null");
+
+/**
+ * The path keys a digest leaves out: Claude Code 2.1.319 rewrites `file_path` and `notebook_path` (trim, `~`, resolved, normalised)
+ * before its hooks see them, and the gate decides on the resolved path that runs, whatever form the model wrote.
+ */
+const PATH_KEYS = ["file_path", "notebook_path", "path"];
+
+/** A tool call's input as the SHA-256 of each top-level value but the path keys (`""`: an input that is not an object): small enough for every log line. */
+export function inputDigest(input: unknown): Record<string, string> {
+	const hash = (v: unknown) => createHash("sha256").update(canonical(v)).digest("hex");
+	if (input === null || typeof input !== "object" || Array.isArray(input)) return { "": hash(input) };
+	return Object.fromEntries(Object.entries(input).filter(([k]) => !PATH_KEYS.includes(k)).map(([k, v]) => [k, hash(v)]));
 }
 
 /**
@@ -92,7 +113,7 @@ export function gateLogLine(id: string, tool: string, reason: string | undefined
 	return {
 		tool_use_id: id, tool, decision: reason === undefined ? "allow" : "deny", ...(reason !== undefined ? { reason } : {}),
 		...(command !== undefined ? { command: command.slice(0, MAX_ASK_CHARS + 1), tooLong: command.length > MAX_ASK_CHARS } : {}),
-		...(jev !== undefined ? { jev } : {}),
+		...(jev !== undefined ? { jev } : {}), input: inputDigest(input),
 	};
 }
 
@@ -152,11 +173,11 @@ export function askJevBroker(broker: { channel: string; token: string }, raw: st
 /**
  * The Pi gate's last rule for a Bash command `reason` refused as unchecked (`needsJev`): Jev's rating through the broker decides
  * (`jevDecision`), and `jev` is what the gate log records. Every other refusal, and every call with no broker, stays as it is. `rules`:
- * the step's gate rules, whose `readsEnvironment` `needsJev` asks too.
+ * the step's gate rules, whose environment readers `needsJev` asks too, in `cwd`, the project folder the gate checked the call in.
  */
-export async function withJev(tool: string, input: unknown, reason: string | undefined, broker: { channel: string; token: string } | undefined, rules?: Pick<GateRules, "readsEnvironment">, timeoutMs?: number): Promise<{ reason: string | undefined; jev?: number | "unavailable" }> {
+export async function withJev(tool: string, input: unknown, reason: string | undefined, broker: { channel: string; token: string } | undefined, rules: JevRules | undefined, cwd: string, timeoutMs?: number): Promise<{ reason: string | undefined; jev?: number | "unavailable" }> {
 	const command = tool === "Bash" ? (input as { command?: unknown } | undefined)?.command : undefined;
-	if (!broker || typeof command !== "string" || !needsJev(reason, command, rules)) return { reason };
+	if (!broker || typeof command !== "string" || !needsJev(reason, command, rules, cwd)) return { reason };
 	const p = await askJevBroker(broker, command, timeoutMs);
 	return { reason: jevDecision(p, command), jev: p === undefined ? "unavailable" : logRating(p) };
 }
@@ -229,7 +250,7 @@ const NAMES_AGENT = "names a nested agent (claude or pi)";
  * A plainly read-only command (`grep -rn claude src`) is not refused: it cannot start anything; with `root`, also a read-only compound
  * one (`cd "<root>" && cat pi`), as the gate reads it for the Bash tool.
  */
-export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords">, root?: string): string | undefined {
+export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords" | "RealPaths" | "FS_BUDGET">, root?: string): string | undefined {
 	const command = raw.replace(/\\\r?\n/g, "");
 	if (root === undefined ? rules.isReadOnly(command) : readOnlyCommand(rules, command, root, true)) return undefined;
 	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return NAMES_AGENT;

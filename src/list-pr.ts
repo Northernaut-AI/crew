@@ -4,7 +4,7 @@
  */
 import { REVIEWER_PERMISSIONS } from "./fix-review.ts";
 import type { FileChange } from "./list-stops.ts";
-import { type CiState, ciState, type GhExec, type GitHubRepo, type RollupEntry } from "./pr.ts";
+import { type CiState, ciState, type GhExec, type GitHubRepo, json, lines, oneLine, type RollupEntry } from "./pr.ts";
 
 interface ListPrState {
 	state: "OPEN" | "MERGED" | "CLOSED";
@@ -17,10 +17,14 @@ interface ListPrState {
 	ci: CiState;
 	/** The names of the checks on the head that succeeded: SUCCESS, not SKIPPED or NEUTRAL, which `ci` counts as passed. */
 	succeeded: string[];
+	/** The PR's labels (auto merge: `crew:hold`, #116). */
+	labels: string[];
+	/** How many files the PR changes, as GitHub counts them; undefined when gh gave no count. */
+	changedFiles?: number;
 }
 
-/** The gh of one repo: from `cwd`, first output line in the error. */
-function ghFor(origin: GitHubRepo, exec: GhExec, cwd: string) {
+/** The gh of one repo: from `cwd`, first output line in the error. Also src/merge-gh.ts's (#116). */
+export function ghFor(origin: GitHubRepo, exec: GhExec, cwd: string) {
 	const host = ["--hostname", origin.host];
 	const gh = async (args: string[]) => {
 		const r = await exec("gh", args, { cwd, timeout: 60_000 });
@@ -31,22 +35,22 @@ function ghFor(origin: GitHubRepo, exec: GhExec, cwd: string) {
 	return { gh, api };
 }
 
-const lines = <T>(out: string): T[] => out.split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l) as T);
-
 /** The PR now: open, merged or closed, its head, GitHub's merge state and the checks on its head commit. */
 export async function readListPr(origin: GitHubRepo, n: number, exec: GhExec, cwd: string): Promise<ListPrState> {
 	const { gh } = ghFor(origin, exec, cwd);
-	const pr = JSON.parse(await gh(["pr", "view", String(n), "-R", origin.slug, "--json", "state,headRefOid,baseRefName,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup"])) as {
-		state: ListPrState["state"]; headRefOid: string; baseRefName: string; isDraft: boolean; mergeable: string; mergeStateStatus: string; reviewDecision?: string | null; statusCheckRollup?: RollupEntry[] | null;
-	};
+	const out = await gh(["pr", "view", String(n), "-R", origin.slug, "--json", "state,headRefOid,baseRefName,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,labels,changedFiles"]);
+	const pr = json<{
+		state: ListPrState["state"]; headRefOid: string; baseRefName: string; isDraft: boolean; mergeable: string; mergeStateStatus: string; reviewDecision?: string | null; statusCheckRollup?: RollupEntry[] | null; labels?: { name: string }[] | null; changedFiles?: number | null;
+	}>(out, "pr view");
 	const rollup = pr.statusCheckRollup ?? [];
 	const succeeded = rollup.filter((e) => (e.__typename === "StatusContext" ? e.state : e.status === "COMPLETED" && e.conclusion) === "SUCCESS").map((e) => e.name || e.context || "check");
-	return { state: pr.state, head: pr.headRefOid, base: pr.baseRefName, isDraft: pr.isDraft, mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus, reviewDecision: pr.reviewDecision ?? "", ci: ciState(rollup), succeeded };
+	return { state: pr.state, head: pr.headRefOid, base: pr.baseRefName, isDraft: pr.isDraft, mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus, reviewDecision: pr.reviewDecision ?? "", ci: ciState(rollup), succeeded, labels: (pr.labels ?? []).map((l) => l.name), ...(Number.isInteger(pr.changedFiles) ? { changedFiles: pr.changedFiles! } : {}) };
 }
 
 /** The repo's default branch: where a PR crew opened with no chosen base goes. */
 export async function defaultBranch(origin: GitHubRepo, exec: GhExec, cwd: string): Promise<string> {
-	return (await ghFor(origin, exec, cwd).gh(["repo", "view", origin.slug, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"])).trim();
+	const out = await ghFor(origin, exec, cwd).gh(["repo", "view", origin.slug, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"]);
+	return oneLine(out, /^(?!-)(?!.*\.\.)[\w./-]+$/, "default branch"); // a branch name (actions.ts SAFE_BRANCH), never a gh notice
 }
 
 /**
@@ -73,17 +77,21 @@ export async function changesRequested(origin: GitHubRepo, n: number, exec: GhEx
 /** How many commits of `base` the PR's head lacks: 0 is up to date with it. */
 export async function behindBy(origin: GitHubRepo, base: string, head: string, exec: GhExec, cwd: string): Promise<number> {
 	const { api } = ghFor(origin, exec, cwd);
-	const n = Number((await api(`compare/${encodeURIComponent(base)}...${head}`, ".behind_by", false)).trim());
+	const n = Number(oneLine(await api(`compare/${encodeURIComponent(base)}...${head}`, ".behind_by", false), /^\d+$/, "behind_by"));
 	if (!Number.isInteger(n)) throw new Error(`gh api compare gave no behind_by for ${base}...${head.slice(0, 7)}`);
 	return n;
 }
 
 const STATUS: Record<string, FileChange["status"]> = { added: "added", removed: "deleted" };
 
-/** The PR's files as GitHub will merge them (up to GitHub's 3000), for the stop table. A renamed file counts as its old and new path. */
-export async function prFiles(origin: GitHubRepo, n: number, exec: GhExec, cwd: string): Promise<FileChange[]> {
+/**
+ * The PR's files as GitHub will merge them, for the stop table. A renamed file counts as its old and new path. GitHub lists at most
+ * 3000: with `expected` (the PR's own count), a shorter list throws, so a check on it never passes on a part (fix round 3).
+ */
+export async function prFiles(origin: GitHubRepo, n: number, exec: GhExec, cwd: string, expected?: number): Promise<FileChange[]> {
 	const { api } = ghFor(origin, exec, cwd);
 	const files = lines<{ filename: string; status: string; deletions: number; previous_filename?: string | null }>(await api(`pulls/${n}/files?per_page=100`, ".[] | {filename, status, deletions, previous_filename} | tojson"));
+	if (expected !== undefined && files.length < expected) throw new Error(`GitHub lists ${files.length} of PR #${n}'s ${expected} files: crew cannot see them all`);
 	return files.flatMap((f) => [
 		{ path: f.filename, status: STATUS[f.status] ?? "modified", removed: f.deletions },
 		...(f.previous_filename ? [{ path: f.previous_filename, status: "deleted" as const, removed: 0 }] : []),

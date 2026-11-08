@@ -10,12 +10,14 @@ import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 import { autoSelect, cardStale, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
+import { autoMergeHtml, autoMergeSection, gateProofText, settingsSkips, skipsNote, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
+import { localStops } from "../src/list-stops.ts";
 
 /** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 /** Every stylesheet of the panel, in the order the pages load them. */
 const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "docs.css"].map(ui).join("\n");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "inbox.js", "jobs.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "merge.js", "inbox.js", "jobs.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -1069,5 +1071,99 @@ describe("panel list runs (#96)", () => {
 		assert.match(code, /no person has read/, "the sheet says crew merges unread code");
 		assert.match(code, /issues, seen: seenFor\(issues\)/, "the start sends when you saw each issue");
 		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/list\.js"/);
+	});
+});
+
+describe("fewer approvals on the panel (#188, #116, #189)", () => {
+	const evil = `<img src=x onerror=alert(1)>"'&`;
+	test("Settings shows the skips on unless set off, as crew reads them", () => {
+		assert.deepEqual(settingsSkips({}, true), { plan: true, push: true });
+		assert.deepEqual(settingsSkips({}), { plan: false, push: false }, "no proof of the gate: off");
+		assert.deepEqual(settingsSkips({ skipPlanApproval: false }, true), { plan: false, push: true });
+		assert.deepEqual(settingsSkips({ autoApprove: false }, true), { plan: false, push: false }, "an old file's shorthand");
+		assert.match(ui("settings.js"), /const skips = settingsSkips\(settings, gateProven\)/);
+		assert.match(ui("settings.js"), /\.\.\.changedSwitch\(`\$\{pre\}-skip-plan`, "skipPlanApproval"\), \.\.\.changedSwitch\(`\$\{pre\}-skip-push`, "skipPushApproval"\)/, "Save writes a skip only when the person changed it (on the default engine)");
+		assert.match(ui("settings.js"), /await api\("\/api\/settings", \{ \.\.\.skipFlags\("s", state\.settingsApi\),/);
+		assert.doesNotMatch(ui("settings.js"), /skipPlanApproval: \$\("#s-skip-plan"\)\.checked/);
+		assert.match(ui("app.js"), /\.\.\.\(ci \? \{\} : skipFlags\("nj", state\.jobDefaults\.api\)\)/, "New job sends a skip only when changed, or both on another engine");
+		assert.match(ui("screens.js"), /id="nj-skip-plan" aria-describedby="nj-skip-plan-help" data-initial=/);
+		assert.match(ui("core.js"), /export const changedSwitch = \(id, key\) => \(\$\(`#\$\{id\}`\)\.checked === \(\$\(`#\$\{id\}`\)\.dataset\.initial === "1"\) \? \{\} :/);
+		assert.match(ui("settings.js"), /\$\{esc\(skipsNote\(gateProven, proofEngine\)\)\}/, "the text follows the proof, on the engine new jobs start on");
+		assert.equal(skipsNote(true, "claude"), "Both are on until you turn them off: crew has proof of the permission gate.");
+		assert.match(autoMergeSection({}), /proof of the permission gate: <span id="s-merge-proof">plain pi with the northernaut-pi package/, "the panel names the gate proof");
+		assert.match(ui("settings.js"), /return \{ skips: settingsSkips\(settings, gateProven\)/, "New job starts from the same defaults");
+	});
+
+	test("no proof on Pi: the panel names the gate package in Pi's settings (combined branch, ADR 0024)", () => {
+		for (const engine of ["pi", "durable", undefined]) {
+			const note = skipsNote(false, engine);
+			assert.match(note, /^Both are off unless you turn them on: crew has no proof of the permission gate \(plain pi with the northernaut-pi package in Pi's settings, its permission gate not filtered out/, String(engine));
+			assert.doesNotMatch(note, /hook|Claude Code/, String(engine));
+		}
+		assert.match(autoMergeSection({}, "", {}, "pi"), /proof of the permission gate: <span id="s-merge-proof">plain pi with the northernaut-pi package in Pi&#39;s settings/);
+	});
+
+	test("no proof on Claude Code: the panel names crew's live hook check, and the Pi package only for the models that run on Pi", () => {
+		const note = skipsNote(false, "claude");
+		assert.match(note, /crew has no proof of the permission gate \(on Claude Code, crew's own hook, checked live on every step: it answered each tool call before the call ran, and its log has every call\./);
+		assert.match(note, /A model that is not anthropic\/\* runs on Pi, which needs the northernaut-pi package in Pi's settings\)\.$/);
+		assert.doesNotMatch(note, /plain pi with/);
+		const merge = autoMergeSection({}, "", {}, "claude");
+		assert.match(merge, /proof of the permission gate: <span id="s-merge-proof">on Claude Code, crew&#39;s own hook, checked live on every step/);
+		assert.doesNotMatch(merge, /plain pi with/);
+		assert.notEqual(gateProofText("claude"), gateProofText("pi"));
+		assert.match(ui("settings.js"), /\$\{autoMergeSection\(settings, scope, modelsEntry, proofEngine\)\}/, "Settings passes the engine new jobs start on");
+	});
+
+	test("the stop list in plain words: one line for each row crew checks", () => {
+		assert.equal(STOP_LIST.length, localStops([]).length, "one line per row");
+		const note = stopListNote();
+		for (const words of ["Tier 2", ".env", "secret", "deleted", "risk-map.yml", "changes how crew or your tools run", ".crew.json", "git hooks", "AGENTS.md", "hook managers", ".vscode/tasks.json", ".devcontainer", ".envrc", ".agents"]) assert.ok(note.includes(words), words);
+		assert.doesNotMatch(note, /lines changed|lines removed|binary/, "a big change alone never stops a local job");
+		assert.match(ui("settings.js"), /\$\{stopListNote\(\)\}/);
+	});
+
+	test("Merge my PRs: on by default, a folder's own value first, saved only when it changed, keyboard and label", () => {
+		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on" data-initial="1" checked>/);
+		assert.match(autoMergeSection({ autoMerge: false }), /data-initial="0" >/);
+		assert.match(autoMergeSection({ autoMerge: true }), /data-initial="1" checked/);
+		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", { autoMerge: false }), /Merge my PRs in app<\/label>[\s\S]*data-initial="0" >/);
+		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", {}), /data-initial="1" checked/);
+		assert.match(autoMergeSection({}), /<label for="s-merge"/);
+		assert.match(autoMergeSection({}), /crew:hold/, "the panel says how to stop one merge");
+		assert.match(ui("settings.js"), /\.\.\.autoMergeChange\(\)/);
+		assert.match(ui("settings.js"), /\$\("#s-merge"\)\.dataset\.initial === "1"/);
+		assert.ok(!autoMergeSection({}, evil).includes("<img"), "the folder name is escaped");
+	});
+
+	test("one Save rule for the new keys of the combined branch: the skips, Merge my PRs and the engine go out only when the person changed them", () => {
+		const js = ui("settings.js");
+		const save = js.split("\n").find((l) => l.includes('await api("/api/settings", {') && l.includes("fileIssues:")) ?? "";
+		for (const part of ['...skipFlags("s", state.settingsApi)', "...autoMergeChange()", "...engineChange()"]) assert.ok(save.includes(part), part);
+		assert.ok(!/engine: \$\("#s-engine"\)\.value/.test(save), "the engine's current value is never sent as such");
+		assert.match(js, /id="s-engine"[^>]*data-initial="\$\{esc\(settings\.engine \?\? "pi"\)\}"/);
+		assert.match(js, /\$\("#s-engine"\)\.value === \$\("#s-engine"\)\.dataset\.initial \? \{\} :/);
+	});
+
+	test("the job page shows what auto merge did, escaped, with the revert PR's link", () => {
+		assert.equal(autoMergeHtml({}), "");
+		const html = autoMergeHtml({ autoMerge: { phase: "end", result: evil, revert: { url: "https://github.com/o/r/pull/8", failing: [evil] } } });
+		assert.ok(!html.includes("<img"), "escaped");
+		assert.match(html, /Reverted: needs you/);
+		assert.match(html, /<a href="https:\/\/github\.com\/o\/r\/pull\/8" rel="noopener noreferrer">Open the revert PR<\/a>/);
+		assert.doesNotMatch(autoMergeHtml({ autoMerge: { phase: "end", revert: { url: "javascript:alert(1)", failing: [] } } }), /href/, "only an https link");
+		assert.match(autoMergeHtml({ autoMerge: { phase: "checks", result: "crew waits to merge PR #7" } }), /Waiting for the checks/);
+		assert.match(ui("screens.js"), /\$\{autoMergeHtml\(j\)\}/);
+	});
+
+	test("a reverted job offers Reject, never Approve", () => {
+		assert.deepEqual(actionsFor({ status: "needs_human", autoMerge: { phase: "end", revert: { failing: ["ci"] } } }), ["reject"]);
+		assert.ok(actionsFor({ status: "needs_human" }).includes("approve"));
+	});
+
+	test("the service worker caches the new module under a new name", () => {
+		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
+		assert.match(sw, /"\/merge\.js"/);
+		assert.match(sw, /crew-panel-v30/);
 	});
 });

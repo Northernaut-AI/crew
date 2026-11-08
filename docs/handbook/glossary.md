@@ -5,6 +5,7 @@
 | **Arc** | A UI component library. Crew roles can call its five read-only MCP tools. |
 | **Arm** | In `crew improve`: one group of test runs, for one edit or for a baseline. |
 | **Baseline** | In `crew improve`: an arm with no edit, for comparison. |
+| **Bench** | `crew bench`: finished jobs run again in scratch worktrees with today's skills, prompts, models and engine, to compare. See [crew bench](cli.md#crew-bench). |
 | **Board** | The GitHub issues of a repo, and `crew board`, which starts jobs from them. |
 | **Coach** | The read-only role that proposes skill edits in `crew improve`. |
 | **Cost cap** | The USD limit of a job. See [Budget](budget.md). |
@@ -26,6 +27,7 @@
 | **Panel run** | One action that the panel started. It has a record and a log file. |
 | **Parked job** | A `needs_human` job that waits on commands the permission gate could not check. Approve allows them once; reject denies them. See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check). |
 | **Parallel-safe** | An old issue label. It has no effect now: only `risk:tier2` makes a job run alone. |
+| **Person touch** | One answer of a person to a job that waited for one: an approve, a reject, or the resume of a failed or over-budget job. `crew stats` counts them by cause (ADR 0025). |
 | **Permission gate** | The check inside northernaut-pi that can block tool calls. |
 | **Pi** | The coding agent that runs each step. |
 | **Planner** | The read-only role that writes the plan. |

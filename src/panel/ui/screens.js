@@ -1,5 +1,7 @@
 import { parkedConfirm, parkedHint, parkedOn, parkedWhy } from "/asks.js";
 import { answersHtml, grantScope, summaryHtml } from "/layers.js";
+import { autoMergeHtml } from "/merge.js";
+import { outcomesHtml } from "/metrics.js";
 import { boardScreen } from "/board.js";
 import { canChangeCap, capCopy } from "/budget.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, formatElapsed, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
@@ -8,7 +10,7 @@ import { jobList } from "/jobs.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { fallbackNotes, modelRows, ROLE_INFO } from "/models.js";
 import { $, api, chip, isSplit, notify, pref, sheet, short, skipChip, state, stuckChip, time } from "/core.js";
-import { JOB_ROLES, jobDefaults, modelChoicesList, settingsScreen } from "/settings.js";
+import { ENGINE_OPTIONS, JOB_ROLES, jobDefaults, modelChoicesList, settingsScreen } from "/settings.js";
 
 /** A CI proposal, or for a local or board job that ended as one (#100), its plan. */
 const proposalOf = (j) => j.ci?.proposal ?? (j.status === "proposal" ? j.steps?.filter((s) => s.role === "planner").at(-1)?.output : undefined);
@@ -78,6 +80,9 @@ async function newJobSheet() {
 			<input id="nj-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}"></div>
 			<div><label for="nj-base">Start from branch (optional, not for CI mode)</label>
 			<input id="nj-base" class="field" autocapitalize="off" autocorrect="off" placeholder="origin's default branch" aria-describedby="nj-base-help"><p id="nj-base-help" class="muted">The review and the PR go against this branch.</p></div>
+			<div id="nj-engine-wrap"><label for="nj-engine">Agent engine (not for CI mode)</label>
+			<select id="nj-engine" class="field" aria-describedby="nj-engine-help"><option value="" selected>Default (crew's CREW_ENGINE, else Settings: ${esc(ENGINE_OPTIONS.find(([v]) => v === (defaults.engine ?? "pi"))?.[1] ?? "northernaut-pi")})</option>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>
+			<p id="nj-engine-help" class="muted">The job keeps this engine for Approve and Resume. Default sends no engine, so the crew process decides as for crew run.</p></div>
 		</div>
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-ci" aria-describedby="nj-ci-help"><label for="nj-ci">Run in CI mode (crew run --ci)</label></div>
 		<div id="nj-ci-help" class="flag-help">
@@ -100,15 +105,15 @@ async function newJobSheet() {
 			</div></div>
 		</div>
 		<fieldset id="nj-auto-wrap" class="approvals"><legend>Run without approval</legend>
-			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-plan" aria-describedby="nj-skip-plan-help" ${defaults.skips.plan ? "checked" : ""}><label for="nj-skip-plan">Skip plan approval</label></div>
+			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-plan" aria-describedby="nj-skip-plan-help" data-initial="${defaults.skips.plan ? "1" : "0"}" ${defaults.skips.plan ? "checked" : ""}><label for="nj-skip-plan">Skip plan approval</label></div>
 			<div id="nj-skip-plan-help" class="flag-help">
 				<p class="when-off"><b>Off:</b> Crew stops for you after the plan, before any work.</p>
 				<p class="when-on"><b>On:</b> Work starts as soon as the plan is written. No person reads it first.</p>
 			</div></div>
-			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-push" aria-describedby="nj-skip-push-help" ${defaults.skips.push ? "checked" : ""}><label for="nj-skip-push">Skip push approval</label></div>
+			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-push" aria-describedby="nj-skip-push-help" data-initial="${defaults.skips.push ? "1" : "0"}" ${defaults.skips.push ? "checked" : ""}><label for="nj-skip-push">Skip push approval</label></div>
 			<div id="nj-skip-push-help" class="flag-help">
 				<p class="when-off"><b>Off:</b> Crew stops for you after the review, before the push.</p>
-				<p class="when-on"><b>On:</b> When the review says APPROVE, crew pushes and opens a PR. It never merges. Settings holds the defaults.</p>
+				<p class="when-on"><b>On:</b> When the review says APPROVE, crew pushes and opens a PR. It still stops for you on the stop list. It merges only with Merge my PRs on in Settings, which holds the defaults.</p>
 			</div></div>
 		</fieldset>
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-issues" aria-describedby="nj-issues-help" ${defaults.fileIssues ? "checked" : ""}><label for="nj-issues">File issues automatically</label></div>
@@ -135,6 +140,7 @@ function updateJobNotice() {
 	const ci = $("#nj-ci").checked;
 	$("#nj-ci-opts").hidden = !ci;
 	$("#nj-auto-wrap").hidden = ci;
+	if ($("#nj-engine-wrap")) $("#nj-engine-wrap").hidden = ci;
 	const n = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked, ...filingFlags(ci, $("#nj-issues").checked) });
 	const el = $("#nj-notice");
 	el.className = n.danger ? "bad-text" : "muted";
@@ -213,6 +219,7 @@ async function jobDetail(id) {
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${findingsHtml(j)}
 		${answersHtml(j)}
+		${autoMergeHtml(j)}
 		${proposalOf(j) ? `<h2>Proposal</h2><div class="doc md">${agentMarkdown(proposalOf(j))}</div>` : ""}
 		<h2>Steps</h2>
 		${j.steps.length ? j.steps.map((s, i) => (s === aboutStep ? shownAbove(j, s) : stepBlock(j, s, i))).reverse().join("") : `<p class="muted">No steps yet.</p>`}
@@ -280,6 +287,7 @@ async function systemScreen() {
 		${s.branches.improve.length ? `<p>Waiting for review:</p>${s.branches.improve.map((b) => `<div class="cmd"><code>${esc(b)}</code></div>`).join("")}` : `<p class="muted">No improve/* branches.</p>`}
 		<h2>Skills (${s.skills.length})</h2>
 		<div class="grid">${s.skills.map((k) => `<div class="card plain"><b>${esc(k.name)}</b><div class="meta">${esc(k.description)}</div></div>`).join("") || `<p class="muted">Not found.</p>`}</div>
+		${outcomesHtml(s.metrics)}
 		<h2>Pi sessions</h2>
 		<div class="grid">${s.sessions.slice(0, 20).map((x) => `<div class="card plain">${esc(x.name)}<div class="meta">${esc(time(x.modifiedAt))} · ${Math.round(x.bytes / 1024)} KB</div></div>`).join("") || `<p class="muted">None.</p>`}</div>
 	</div>`;
