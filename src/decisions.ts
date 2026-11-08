@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
-import { grantableAsk } from "./engines/durable-gate.ts";
+import { piRepoDir } from "./config.ts";
+import { grantableAsk, type JevRules, loadGateRules, readsEnvironFiles } from "./engines/durable-gate.ts";
 import { readsEnv } from "./engines/env-readers.ts";
 import type { Job } from "./types.ts";
 
@@ -182,23 +183,39 @@ export function listPrecedents(home: string, repo?: string): Precedent[] {
 		.map((r) => (outcomes.has(r.job) ? { ...r, outcome: outcomes.get(r.job) } : r));
 }
 
+/** Whether a command reads the environment, for a layer that may allow or deny it with no person (#217): true also when crew cannot read it. */
+export type EnvReader = (command: string) => boolean;
+
+/**
+ * Crew's `readsEnv`, the gate's `readsEnvironment` and its step 6 on disk in `cwd` (`readsEnvironFiles`), as `needsJev` asks them: a
+ * reader any one knows is one. With no rules (none could load), crew's own only, as before #217. An error: true (fails closed).
+ */
+export function readsEnvAny(command: string, rules: JevRules | undefined, cwd: string): boolean {
+	try {
+		return readsEnv(command) || (typeof rules?.readsEnvironment === "function" && rules.readsEnvironment(command)) || (rules !== undefined && readsEnvironFiles(rules, command, cwd));
+	} catch {
+		return true;
+	}
+}
+
+/** `readsEnvAny` with the gate rules of the northernaut-pi checkout the engines load (CREW_PI_REPO), in the job's folder `cwd`. */
+export async function envReaderFor(cwd: string, piRepo = piRepoDir()): Promise<EnvReader> {
+	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
+	return (command) => readsEnvAny(command, rules, cwd);
+}
+
 /**
  * What a new step of `job` may use: the commands the person granted in this repo (exact grants), and the ones they rejected (refused
- * without asking). Not from a reverted job, nor a command that is not keepable now. A granted command that reads the environment is
- * never reused unattended (ADR 0022: Jev would rate printing a secret as safe), and the granted list stays within MAX_PRECEDENTS.
+ * without asking). Not from a reverted job, nor a command that is not keepable now. A granted command that reads the environment
+ * (`readsEnvironment`, #217: also the gate's readers) is never reused unattended (ADR 0022: Jev would rate printing a secret as safe),
+ * and the granted list stays within MAX_PRECEDENTS.
  */
-export function precedentsFor(home: string, job: Pick<Job, "repo" | "baseRepo">): { granted: string[]; rejected: string[] } {
+export function precedentsFor(home: string, job: Pick<Job, "repo" | "baseRepo">, readsEnvironment: EnvReader = (c) => readsEnvAny(c, undefined, job.repo)): { granted: string[]; rejected: string[] } {
 	const usable = listPrecedents(home, jobRepo(job)).filter((p) => p.outcome !== "reverted" && keepable(p.command));
 	const granted: string[] = [];
 	let chars = 0;
 	for (const p of usable.filter((r) => r.decision === "granted").reverse()) { // newest first
-		let env = true;
-		try {
-			env = readsEnv(p.command);
-		} catch {
-			// a command crew cannot read is never reused
-		}
-		if (env || granted.length >= MAX_PRECEDENTS || chars + p.command.length > MAX_PRECEDENT_CHARS) continue;
+		if (readsEnvironment(p.command) || granted.length >= MAX_PRECEDENTS || chars + p.command.length > MAX_PRECEDENT_CHARS) continue;
 		granted.push(p.command);
 		chars += p.command.length;
 	}

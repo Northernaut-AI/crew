@@ -2,7 +2,7 @@ import { afterSyncStop } from "./base-sync.ts";
 import { recordCall, stopCallText, waitingCall } from "./calls.ts";
 export { filedCall } from "./calls.ts";
 import { jobTier2Globs, tier2Hits } from "./ci-checks.ts";
-import { jobRepo, precedentsFor, recordOutcome } from "./decisions.ts";
+import { type EnvReader, jobRepo, precedentsFor, recordOutcome } from "./decisions.ts";
 import { extensionArgs } from "./engine.ts";
 import { PUSH_GUARD_GLOBS } from "./list-stops.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
@@ -39,14 +39,14 @@ export function logAnswer(home: string, job: Job, kind: "precedent" | "judge" | 
  * At each worker or reviewer step start: the person's precedents for the job's repo, read fresh (a Remove reaches the next step). The
  * granted ones go to the gate as exact grants (stepRequest), and the step keeps the list for the record. Nothing when the layers are off.
  */
-export function usePrecedents(job: Job, step: Step, home: string): void {
+export function usePrecedents(job: Job, step: Step, home: string, readsEnvironment?: EnvReader): void {
 	if (step.role !== "worker" && step.role !== "reviewer") return;
 	if (!precedentsApply(home, job)) {
 		delete job.precedents;
 		delete step.precedents; // a resumed step too: nothing passes to the gate once the layers are off
 		return;
 	}
-	job.precedents = precedentsFor(home, job);
+	job.precedents = precedentsFor(home, job, readsEnvironment);
 	if (job.precedents.granted.length) step.precedents = job.precedents.granted;
 	else delete step.precedents;
 }
