@@ -153,7 +153,7 @@ Shows step time (p50, p95; nearest-rank) and cost for each role, over all jobs. 
 ## crew approve
 
 ```
-crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post]
+crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post] [--once]
 ```
 
 | Job status | What approve does |
@@ -161,13 +161,14 @@ crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post]
 | `awaiting_plan_approval` | Starts the worker and the reviewer. The command waits until they stop. |
 | `awaiting_push_approval` | Pushes and opens the PR. A CI job opens a draft PR. |
 | `needs_human` | Adds one round and reviews your fix again. It never pushes directly. After a base-branch conflict, a worker round resolves it, unless you merged it yourself (then the review). With a merge still unresolved in the tree, it commits nothing and the job waits. |
-| `needs_human`, parked | The note lists the commands the gate could not check. Approve adds one round and runs the same role again (worker or reviewer), with exactly these commands allowed for that one step. It first commits what you changed by hand. When none of them can be granted, approve runs no extra step: it goes on as from any `needs_human`, and a review keeps its verdict while the head is still the commit it reviewed. A commit you made during the park, or a `--result`, gets a new review. `crew status <job>` prints every pending command in full and the `asks` hash. See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check). |
+| `needs_human`, parked | The note lists the commands the gate could not check. Approve adds one round and runs the same role again (worker or reviewer), with exactly these commands allowed for that one step, and keeps them as your answer for later jobs of this repo (precedents, #180) unless you pass `--once`. It first commits what you changed by hand. When none of them can be granted, approve runs no extra step: it goes on as from any `needs_human`, and a review keeps its verdict while the head is still the commit it reviewed. A commit you made during the park, or a `--result`, gets a new review. `crew status <job>` prints every pending command in full and the `asks` hash. See [Commands the gate could not check](how-it-works.md#commands-the-gate-could-not-check). |
 | `proposal`, a board job | Accept proposal (#137). Without `--post`, it prints the comment it would post and the command that posts it, changes nothing, and exits 0. With `--post`, it posts the proposal (the plan) as a comment on the job's issue, in the repo the issue came from (upstream in a fork clone), under your gh login, then marks the job `done` and removes the assignment crew made. Model text: crew hides tokens, emails and home folders, breaks mentions and closing keywords, and drops HTML comments and link definitions, as in an issue it files; a hidden mark ends the comment, so a second approve after a crash does not post twice. The job then gives its issue back: Auto-pick does not start the issue again, but `crew board --issue <n>` (Start job) does. No other flag applies. |
 | `proposal`, a CI or local job | Error: only a board job's proposal can be posted on its issue. Copy it by hand (`crew log <job> planner`; CI: `ci.proposal` in the job file). |
 | any other | Error: `nothing to approve`. |
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
+| `--once` | off | A parked job only: allow the commands for this job alone. Without it, crew keeps them in `decisions.jsonl` and later jobs of the same repo may run them without asking (see [Before crew asks you](how-it-works.md#before-crew-asks-you)). |
 | `--post` | off | A board job's proposal only: post the comment that approve without it showed (#137). On any other job it is an error. |
 | `--asks <hash>` | none | The hash of the refused commands you saw, or `none` (the panel sends it for every `needs_human` job). Crew refuses when the job waits on other commands now, or on some when you saw none: look again. Without it, approve grants what the job waits on. |
 | `--result "text"` | none | From `needs_human` only: what you did or found (at most 1000 characters). The next worker or reviewer reads it, as data. For a parked job whose commands cannot be granted: run them yourself, then say what happened. |

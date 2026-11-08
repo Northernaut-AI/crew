@@ -127,6 +127,8 @@ The page always calls the `crew` profile gated, but only Pi knows what it loads.
 
 **By status** groups jobs into Waiting for you, Running and Finished. Each card shows its folder, and the pills filter by folder. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its card shows the checkout it came from, and the job page shows both.
 
+With `summaryMinutes` above 0 (default 60), the top of the list shows the newest **Summary** that is due: the push approvals, finished jobs, filed issues, judge's grants and automatic answers of one window, each linked to its job, and when the next summary is due (#182). The waiting count on the tab and in the page title leaves out a push approval until its summary is due. Every other stop counts at once. Crew has no other channel to tell you: no mail or chat.
+
 The list has three groups: **Waiting for you**, **Running** and **Finished**. Each group shows its newest job first. Each job shows its status, profile, repo, issue, task, id, round, cost and last change. You can filter by any status and search the task, the id and the branch.
 
 ### Status chips
@@ -146,7 +148,7 @@ The list has three groups: **Waiting for you**, **Running** and **Finished**. Ea
 
 ### Job page
 
-The job page shows the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests; for a parked job, the exact commands the gate could not check, with every character shown (a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`), the ones that cannot be granted marked with why, and what Approve and Reject do with them; and the #69 warning when every unchecked command will park the job), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
+The job page shows the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests; for a parked job, the exact commands the gate could not check, with every character shown (a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`), the ones that cannot be granted marked with why, and what Approve and Reject do with them; and the #69 warning when every unchecked command will park the job), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, **Answered without you** (your earlier answers crew used, the judge's calls, automatic answers and whether they worked, and the judge's checkpoints with their commands, #208), proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
 
 ### Buttons
 
@@ -154,7 +156,7 @@ The job page shows the task, what happened and what to do (for a failed or needs
 | --- | --- |
 | `awaiting_plan_approval` | Approve, Reject, Change cost cap |
 | `needs_human` | Approve, Reject, Change cost cap |
-| `needs_human`, parked on refused commands | Approve (the sheet says **Allow once**, lists the commands, and says what else the gate allows; it sends a hash of what it showed, so crew refuses if they changed; with only commands that cannot be granted it says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads), Reject (the sheet says **Deny**: the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
+| `needs_human`, parked on refused commands | Approve (the sheet says **Allow**, lists the commands, says what else the gate allows, and asks **This repo from now on** (the default: later jobs in this folder may run them, #180) or **Only this job**; it sends a hash of what it showed, so crew refuses if they changed; with only commands that cannot be granted it says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads), Reject (the sheet says **Deny**: the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
 | `awaiting_push_approval` | Accept and create PR, Reject, Change cost cap |
 | `failed` | Reject, Resume |
 | `over_budget`, can continue | Reject, Resume (asks for a cap) |
@@ -325,6 +327,9 @@ The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two swit
 | Control | Meaning |
 | --- | --- |
 | **Run without approval** | A title over **Skip plan approval** and **Skip push approval**, one switch each. The defaults for new local jobs. A note under them says that Board jobs, Auto-pick, Fix checks and Fix review still ask, and that the Start job sheet of one issue has its own switches for that job. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
+| **Answer before asking me** | `autoAnswer` (#208, #179), on by default. On: before it stops for you, crew uses your earlier answers in the folder, asks the judge about a command the gate could not check, and tries one fixed answer per stop. Off: it stops for you as before. A folder's own value is set in `settings.json`. See [Before crew asks you](how-it-works.md#before-crew-asks-you). |
+| **Summary every (minutes)** | `summaryMinutes` (#182): 0 to 1440, default 60. 0: no summary. |
+| **Your earlier answers** | Under **Save changes**: per folder, each command you allowed or refused for that folder, when, and from which job, with **Remove** (crew asks again next time). An answer from a reverted job says crew does not use it. |
 | **File issues automatically** | The default for new local and board jobs. |
 | **File ideas right away** | `fileEnhancements` (#118). Off: ideas wait with the bugs until the job stops. On: after each step of a New job, crew files the ideas it found at once, labelled enhancement, at most 20 a job, and skips one an open issue already has. Bugs still wait. |
 | **Check for duplicates first** | `triageNewJobs` (#114). Off: New job plans at once. On: a triager first reads the repo's issues and PRs; a match stops the job and names it, none makes crew open an issue for the task and assign it to you, and a doubt asks you. See [New job and its issue](issues.md#new-job-and-its-issue). |

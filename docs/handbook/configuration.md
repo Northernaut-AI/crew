@@ -44,6 +44,9 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `repos.<folder>.tier2Exclude` | none | The same, for one folder. Both lists apply there. |
 | `spendCapUsd` | none | One limit on what all jobs together spend in `spendWindow`, above 0 and at most 5000. Reached: no new job or step starts, and a running job stops as `over_budget` at its next check. A job's own cap cannot lift it. Global only, never per folder or in `.crew.json`. The panel can change it. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs). |
 | `spendWindow` | `month` | The window of `spendCapUsd`: `day` (a UTC calendar day), `month` (a UTC calendar month) or `total` (all time). Only with `spendCapUsd`. |
+| `autoAnswer` | `true` | Crew answers before it asks you (#208, #179, ADR 0023): your earlier answers in the folder (`decisions.jsonl`, below), the judge for a command the gate could not check, and one automatic first answer per cause. `false`: crew parks and stops for you as before. Never read from `.crew.json`. The panel can change the global value (**Answer before asking me**). See [Before crew asks you](how-it-works.md#before-crew-asks-you). |
+| `repos.<folder>.autoAnswer` | the global value | `autoAnswer` for one folder. It beats the global value. Set it by hand in the file. |
+| `summaryMinutes` | `60` | Calls that can wait (a push approval of an approving review with no Tier 2 or protected-file note, a finished job, filed issues, a judge's grant, an automatic answer that worked) go into one summary every this many minutes, a whole number from 1 to 1440 (#182). Crew has no channel beyond the panel and `crew status`: the summary is an entry on the panel's Jobs page and a section of `crew status`, and the panel's waiting count leaves out a push approval until its summary is due. Every other stop shows at once. `0`: no summary, each call at once, as before. The panel can change it. |
 
 ### When a plan touches Tier 2
 
@@ -354,6 +357,8 @@ All paths are under `CREW_HOME` (default `~/.crew`).
 ~/.crew/
   settings.json            your settings, mode 0600
   push-urls.json           per folder, the push URL crew last pushed to (#80)
+  decisions.jsonl          your earlier answers per folder, and the judge's grants (#208, #180), one JSON line each, appended, mode 0600
+  calls.jsonl              the calls that can wait, for the summary (#182), the newest 1000 kept, mode 0600
   jobs/<job>.json          the logbook, one file for each job
   worktrees/crew-<job>/    board job worktrees
   board-pass-<folder>-<hash>.lock  held during one board pass in that repo
@@ -365,5 +370,7 @@ All paths are under `CREW_HOME` (default `~/.crew`).
     runs/<run>.json        a record for each panel action
     runs/<run>.log         the output of each panel action, mode 0600
 ```
+
+`decisions.jsonl` has one JSON line for each decision: `repo` (the job's main checkout, resolved), `command` (exact, trimmed), `decision` (`granted` or `rejected`), `by` (`person`, `judge` or `precedent`), `job` and `time`. A job's end adds `{ job, outcome, time }` (`merged` when it is done, `rejected` when it is cancelled, `reverted` when it is marked so), and a **Remove** adds `{ repo, command, removed: true, time }`. Crew only appends to it; a broken line is skipped. Only your lines are precedents. Crew never writes a command with a secret in it, a person-only crew command, or one with a character you cannot see. It is crew's state: the gate keeps every step out of it.
 
 Crew does not delete `trials/`; you can delete it by hand when nothing runs. In `panel/runs/`, finished runs beyond the newest 200, or older than 30 days, are deleted when a run starts (#45).
