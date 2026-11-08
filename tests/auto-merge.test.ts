@@ -497,6 +497,12 @@ describe("a person's stop always wins over a merge (fix round 1)", () => {
 		assert.equal(job.autoMerge?.phase, "checks", "nothing merged; the reject that asked ends it");
 	});
 
+	test("crew issues --file saves under the job lock, so it never races a look", async () => {
+		const s = setup();
+		writeFileSync(join(s.store.dir, `${s.job.id}.lock`), JSON.stringify({ pid: 999_999 })); // a look in another process
+		await assert.rejects(crewOf(s).fileIssues(s.job.id), /another crew process/);
+	});
+
 	test("File issues during the wait is not overwritten by the next look", async () => {
 		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] }, onLook: (n, gh) => n === 1 && (gh.required = [{ name: "ci", bucket: "pass" }]) });
 		let filed = false;
