@@ -146,7 +146,7 @@ describe("proof of the gate (#188 fix round 1)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/jev-router.ts"] }]) }), false, "a selection without the gate");
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/*.ts"] }]) }), true);
 		const top = installedPi({ packages: [npi] });
-		writeFileSync(join(top, "settings.json"), JSON.stringify({ packages: [npi], extensions: [`-${join(top, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts")}`] })); // the whole path, as Pi installs it
+		writeFileSync(join(top, "settings.json"), JSON.stringify({ packages: [npi], extensions: [`-${join(top, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts")}`] }));
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: top }), true, "Pi never applies a top-level entry to a package's files (fix round 4)");
 		const gate = piHome([npi]);
 		const repo = (project: string | undefined) => {
@@ -232,6 +232,23 @@ describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, repo), false, "the repo's auto folder, a symlink to the gate, excluded");
 	});
 
+	test("a local path entry of the gate's folder must keep it too; a local path crew cannot resolve is no proof (fix round 4, review F4 I1)", () => {
+		const pi = installedPi({ packages: [NPI] });
+		const root = join(pi, "git/github.com/Northernaut-AI/northernaut-pi");
+		const withPersonal = (packages: unknown[]) => (writeFileSync(join(pi, "settings.json"), JSON.stringify({ packages })), pi);
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree({ packages: [{ source: root, extensions: [] }] })), false, "the repo's alias of the install folder, filtered out");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree({ packages: [{ source: root, extensions: ["!**"] }] })), false);
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree({ packages: [{ source: root }] })), true, "an alias that keeps it");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: withPersonal([{ source: "./git/github.com/Northernaut-AI/northernaut-pi", extensions: [] }, NPI]) }, tree(undefined)), false, "a relative alias in Pi's settings");
+		symlinkSync(root, join(pi, "gl"));
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: withPersonal([{ source: join(pi, "gl"), extensions: [] }, NPI]) }, tree(undefined)), false, "a symlink to the folder");
+		const checkout = join(tmp, `co${n++}`);
+		mkdirSync(checkout);
+		writeFileSync(join(checkout, "package.json"), JSON.stringify({ name: "northernaut-pi" }));
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: withPersonal([NPI, { source: checkout, extensions: [] }]) }, tree(undefined)), false, "a folder whose package.json names the gate");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: withPersonal([NPI, "/nowhere/at/all"]) }, tree(undefined)), false, "a local path crew cannot resolve");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: withPersonal([NPI, join(root, "extensions/permission-gate.ts")]) }, tree(undefined)), true, "the gate's file itself: Pi loads it on");
+	});
 
 	test("the gate's files must exist where Pi loads them (fix round 4, review F4 m6)", () => {
 		const pi = installedPi({ packages: [NPI] });
@@ -239,6 +256,7 @@ describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 		rmSync(join(pi, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"));
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }), false, "configured, but not installed (offline, or a failed clone)");
 	});
+
 	test("piGlob reads globs as minimatch does (checked against Pi's minimatch 10.2.6), and refuses syntax it does not read", () => {
 		const yes: [string, string][] = [["**/permission-*", "a/extensions/permission-gate.ts"], ["extensions/*.ts", "extensions/permission-gate.ts"], ["a/**/b", "a/b"], ["../**", "../git/x.ts"], ["/h/**/x.ts", "/h/a/x.ts"], [".pi/**", ".pi/a"]];
 		const no: [string, string][] = [["a/**", "a"], ["**", "a/.b"], ["*", ".pi"], ["**/x.ts", "/h/.pi/x.ts"], ["*", ""], [".*/**", "../x"], ["Extensions/*.ts", "extensions/a.ts"]];

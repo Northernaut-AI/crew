@@ -382,7 +382,7 @@ describe("auto merge (#116)", () => {
 		const main = mkdtempSync(join(tmpdir(), "crew-automerge-main-"));
 		const tree = mkdtempSync(join(tmpdir(), "crew-automerge-tree-"));
 		mkdirSync(join(tree, ".pi"));
-		writeFileSync(join(tree, ".pi", "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] })); // the repo's own entry of the gate: loaded from the tree
+		writeFileSync(join(tree, ".pi", "settings.json"), JSON.stringify({ packages: [{ source: join(gatePi, "git/github.com/Northernaut-AI/northernaut-pi"), extensions: [] }] })); // the gate's folder, filtered out
 		const s = setup({ job: { repo: tree, baseRepo: main } });
 		const job = await driveAutoMerge(s.d, s.job.id);
 		assert.match(job.autoMerge?.result ?? "", /no proof that the permission gate is loaded/);

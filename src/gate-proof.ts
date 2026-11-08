@@ -1,16 +1,16 @@
 /**
  * Proof that a run's steps get the northernaut-pi permission gate (#188, ADR 0024), before an approval is skipped by default or a PR is
  * merged. The gate only hooks tool calls and answers no question of its own, so crew has no handshake that needs no model; this reads
- * what Pi will load instead, with Pi's own rules (src/core/package-manager.js of Pi 1.5), and fails closed on anything it cannot read.
+ * what Pi will load instead, with Pi's own rules (dist/core/package-manager.js of Pi 1.4.0), and fails closed on anything it cannot read.
  *
  * Not crew-plain; plain `pi` (a command of your own in CREW_PI is one crew cannot look into); the gate's own package source in Pi's
  * settings (`gitRepoOf`: Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes; a decoy that only ends in northernaut-pi is
  * another package); and every filter that applies keeps the gate's extension files (fix round 3): each entry of the real source, its
- * `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), and the top-level `extensions` of Pi's settings and of
- * the `.pi/settings.json` where the steps run, for the files they load (fix round 4: as in Pi, never a package's). The gate's files must
- * exist where Pi loads them. A real entry in the repo's settings that is not an
- * `autoload: false` change of a personal one loads the gate from inside the job's tree, which the repo controls: no proof. A glob past
- * what crew can read (`piGlob`) is no proof either.
+ * `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), every local path entry that is the gate's folder (fix
+ * round 4), and the top-level `extensions` of Pi's settings and of the `.pi/settings.json` where the steps run, for the files they load.
+ * The gate's files must exist where Pi loads them. A real entry in the repo's settings that is not an `autoload: false` change of a
+ * personal one loads the gate from inside the job's tree, which the repo controls: no proof. A glob past what crew can read (`piGlob`) is
+ * no proof either.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -162,19 +162,12 @@ function deltaState(filter: unknown, root: string): Maybe | "unknown" {
 	return states.includes("unknown") ? "unknown" : states.includes(false) ? false : states.every((s) => s === true) ? true : undefined;
 }
 
-/** The entries of the gate's own source, or undefined when crew cannot read the list (a shape it does not know, a source it cannot parse that names northernaut-pi). */
-function gateEntries(s: Settings): { entry: Entry; repo: GitRepo }[] | undefined {
-	if (s.packages === undefined) return [];
+/** A scope's package entries, or undefined when crew cannot read the list (a shape it does not know, an entry with no source). */
+function packageEntries(s: Settings | undefined): (Entry & { source: string })[] | undefined {
+	if (s?.packages === undefined) return [];
 	if (!Array.isArray(s.packages)) return undefined;
-	const found: { entry: Entry; repo: GitRepo }[] = [];
-	for (const p of s.packages) {
-		const entry: Entry = typeof p === "string" ? { source: p } : p && typeof p === "object" && !Array.isArray(p) ? (p as Entry) : {};
-		if (typeof entry.source !== "string") return undefined;
-		const repo = gitRepoOf(entry.source);
-		if (repo === undefined && mentionsGate(entry.source)) return undefined;
-		if (repo && repo !== "other" && isGate(repo)) found.push({ entry, repo });
-	}
-	return found;
+	const list = s.packages.map((p): Entry => (typeof p === "string" ? { source: p } : p && typeof p === "object" && !Array.isArray(p) ? (p as Entry) : {}));
+	return list.every((e) => typeof e.source === "string") ? (list as (Entry & { source: string })[]) : undefined;
 }
 
 const canon = (path: string) => {
@@ -188,6 +181,13 @@ const canon = (path: string) => {
 const piPath = (input: string, base: string) => {
 	const t = input.trim();
 	return resolve(base, /^file:\/\//.test(t) ? fileURLToPath(t) : t === "~" ? homedir() : t.startsWith("~/") ? join(homedir(), t.slice(2)) : t);
+};
+const packageName = (dir: string): unknown => {
+	try {
+		return (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: unknown }).name;
+	} catch {
+		return undefined; // no package.json, or one Pi cannot read either: not the gate's
+	}
 };
 /** Pi's `isPattern` for top-level entries: the rest are paths it loads. */
 const isPattern = (p: string) => /^[!+-]/.test(p) || /[*?]/.test(p);
@@ -249,19 +249,44 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string):
 	const personal = read(join(piDir, "settings.json"));
 	const project = repo === undefined ? undefined : read(join(repo, ".pi", "settings.json"));
 	if (!personal || personal === "broken" || project === "broken") return false;
-	const mine = gateEntries(personal);
-	const theirs = project ? gateEntries(project) : [];
-	if (!mine?.length || !theirs) return false;
-	// Every personal entry of the gate keeps it: by its filter, or (autoload: false) by naming it on.
-	if (!mine.every(({ entry, repo: r }) => (entry.autoload === false ? deltaState(entry.extensions, rootOf(piDir, r)) === true : filterKeepsGate(entry.extensions, rootOf(piDir, r))))) return false;
+	const mine = packageEntries(personal);
+	const theirs = packageEntries(project);
+	if (!mine || !theirs || [...mine, ...theirs].some((e) => gitRepoOf(e.source) === undefined && mentionsGate(e.source))) return false;
+	const realOf = (list: (Entry & { source: string })[]) => list.flatMap((entry) => {
+		const r = gitRepoOf(entry.source);
+		return r && r !== "other" && isGate(r) ? [{ entry, repo: r }] : [];
+	});
+	const gates = realOf(mine);
+	const roots = gates.map(({ repo: r }) => rootOf(piDir, r));
+	const files = roots.flatMap((root) => GATE_FILES.map((f) => join(root, f)));
+	// The gate's own entries in Pi's settings, with its files where Pi loads them (fix round 4), each keeping it: by its filter, or (autoload: false) by naming it on.
+	if (!gates.length || !files.every((f) => existsSync(f))) return false;
+	if (!gates.every(({ entry }, i) => (entry.autoload === false ? deltaState(entry.extensions, roots[i]) === true : filterKeepsGate(entry.extensions, roots[i])))) return false;
 	// The repo's: only an `autoload: false` change of a personal entry (the same name), and one that does not turn the gate off.
-	const changes = theirs.every(({ entry, repo: r }) => {
-		const base = mine.find((m) => m.repo.host === r.host && m.repo.path === r.path);
+	const changes = realOf(theirs).every(({ entry, repo: r }) => {
+		const base = gates.find((m) => m.repo.host === r.host && m.repo.path === r.path);
 		const state = base && entry.autoload === false ? deltaState(entry.extensions, rootOf(piDir, r)) : "unknown";
 		return state !== false && state !== "unknown";
 	});
-	const files = mine.flatMap(({ repo: r }) => GATE_FILES.map((f) => join(rootOf(piDir, r), f)));
-	if (!files.every((f) => existsSync(f))) return false; // configured but not installed (offline, a failed clone): Pi loads nothing (fix round 4)
+	if (!changes) return false;
+	// A local path entry of the gate (its install folder, or a folder whose package.json names it, fix round 4) must keep it too: Pi
+	// resolves the repo's packages first, and the first entry that adds a file decides. A local path crew cannot resolve is no proof.
+	const gateRoots = new Set(roots.map(canon));
+	const projectBase = join(repo ?? "", ".pi");
+	for (const [list, base] of [[mine, piDir], [theirs, projectBase]] as const) {
+		for (const entry of list.filter((e) => gitRepoOf(e.source) === "other" && !e.source.trim().startsWith("npm:"))) {
+			const path = piPath(entry.source, base);
+			let st: ReturnType<typeof statSync>;
+			try {
+				st = statSync(path);
+			} catch {
+				return false; // missing, or crew cannot read it
+			}
+			if (!st.isDirectory() || !(gateRoots.has(canon(path)) || packageName(path) === "northernaut-pi")) continue;
+			const state = entry.autoload === false ? deltaState(entry.extensions, path) : filterKeepsGate(entry.extensions, path);
+			if (state === false || state === "unknown") return false;
+		}
+	}
 	const gateFiles = new Set(files.map(canon));
-	return changes && topLevelKeeps(personal, piDir, gateFiles, files) && (repo === undefined || topLevelKeeps(project, join(repo, ".pi"), gateFiles, files));
+	return topLevelKeeps(personal, piDir, gateFiles, files) && (repo === undefined || topLevelKeeps(project, projectBase, gateFiles, files));
 }
