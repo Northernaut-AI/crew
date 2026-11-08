@@ -51,7 +51,7 @@ describe("claudeDecision: the tool map (#172)", () => {
 	test("a Bash command that starts claude or pi is refused, also when granted; a read-only one that names them is not", () => {
 		for (const c of ["claude -p hi", "cd src && pi --print x", "/opt/claude-code/bin/claude --resume x", "npx @anthropic-ai/claude-code -p x", "npx '@anthropic-ai/claude-code' -p x", "$(which claude) -p x", "env FOO=1 pi.cmd -p", "node -e \"spawn('claude')\"", "cl''aude -p hi", 'c""laude -p hi', "c\\laude -p hi", "'claude' -p hi", "C:\\tools\\claude.exe -p hi", "sh -c 'p\\i --print'", "cd pi && npm test", "cla\\\nude -p hi", "cla\\\r\nude -p hi", "./node_modules/.bin/cl*de -p hi", "/usr/bin/p? --print", "./cl[a]ude -p hi", "C:\\bin\\claude.e*e -p", "./[!x]i -p",
 			"{c,}laude -p hi", "cl{a,}ude -p hi", "{claude,x} -p hi", "cl``aude -p hi", "cl`true`aude -p hi", "cl[^x]ude -p hi", "cl[[:alpha:]]ude -p hi", "cl@(a)ude -p hi",
-			"x=cla; y=ude; $x$y -p hi", "$'cl\\x61ude' -p hi", "${A:-claude} -p", "$(printf claude) -p", "cl+(a)ude -p", "cl[]a]ude -p", "cl[[x]]ude -p",
+			"x=cla; y=ude; $x$y -p hi", "$'cl\\x61ude' -p hi", "${A:-claude} -p", "$(printf claude) -p", "cl+(a)ude -p", "cl[]a]ude -p", "cl[[x]]ude -p", "cl[x[:alpha:]]ude -p", "cl[x[.a.]]ude -p", "cl[x[=a=]]ude -p",
 			"git -c alias.x='!claude' x", "vim -c ':!claude'", "ex -c '!claude'", "less +!claude x"]) {
 			assert.match(bash(c, { grantedCommands: [c] }) ?? "", /may not run a command that (names a nested agent \(claude or pi\)|uses .*, which crew cannot check for a nested agent): an agent would run with no crew gate/, `${c}: refused, also when granted`);
 		}

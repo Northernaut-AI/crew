@@ -171,14 +171,15 @@ export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "
  * The shell syntax in a command that can spell a program's name in ways the word checks cannot follow (#172), or undefined: crew fails
  * closed on it instead of chasing spellings. A backtick or an extglob opener (`@(` `*(` `+(` `?(` `!(`) anywhere; an expansion (`$name`,
  * `${`, `$(`, `$'...'`), which can join a name from parts; in a word, a brace group (`{c,}laude`, `cl{a,}ude`) or a bracket
- * expression the glob match does not read (`[^`, `[[`, `[]`). `[...slug]` (a Next.js route folder) is an ordinary class.
+ * expression the glob match does not read (`[^`, `[[`, `[]`, and an inner `[:class:]`, `[.sym.]` or `[=eq=]` after other members:
+ * `cl[x[:alpha:]]ude`). `[...slug]` (a Next.js route folder) is an ordinary class.
  */
 function uncheckable(command: string, words: string[]): string | undefined {
 	if (command.includes("`")) return "a backtick";
 	if (/[@*+?!]\(/.test(command)) return "an extglob";
 	if (/\$[\w{('"]/.test(command)) return "a $ expansion";
 	if (words.some((w) => /\{[^}]*\}|\{[^}]*,/.test(w))) return "a brace group";
-	if (words.some((w) => /\[[\^\[\]]/.test(w))) return "a bracket expression";
+	if (words.some((w) => /\[[\^\[\]]|\[[^\]]*\[[:=.]/.test(w))) return "a bracket expression";
 	return undefined;
 }
 
