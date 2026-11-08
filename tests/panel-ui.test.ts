@@ -393,6 +393,8 @@ describe("panel UI files", () => {
 		const html = ui("index.html");
 		assert.doesNotMatch(html, /<main[^>]*aria-live/, "every refresh would read the whole page aloud");
 		assert.match(html, /id="toast"[^>]*role="status"/);
+		assert.match(html, /<p id="live" class="sr" aria-live="polite" aria-atomic="true"><\/p>/, "a change of the waiting count is said once");
+		assert.match(ui("core.js"), /if \(live\.dataset\.n !== undefined && live\.dataset\.n !== String\(n\)\)/, "not at every refresh, and not on the first paint");
 	});
 
 	test("a failed start keeps the form and the text you typed", () => {
