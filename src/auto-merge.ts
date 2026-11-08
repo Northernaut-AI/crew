@@ -252,9 +252,14 @@ export function closeOnStop(job: Job): void {
  */
 export async function lookOnce(d: MergeDeps, id: string): Promise<"wait" | "end"> {
 	return withJobLock(d.store.dir, id, async () => {
-		if (stopNow(d, id) || cancelRequested(d.store.dir, id)) return "end";
+		if (stopNow(d, id)) return "end";
 		const job = d.store.load(id);
 		if (!job.autoMerge || job.autoMerge.phase === "end") return "end";
+		if (cancelRequested(d.store.dir, id)) { // a reject that timed out on this look: the phase ends now, saved, so a later look cannot merge
+			Object.assign(job.autoMerge, { phase: "end", result: `crew does not merge PR #${job.autoMerge.pr}: a person asked to stop the job` });
+			d.store.save(job);
+			return "end";
+		}
 		return job.autoMerge.next && now(d) < Date.parse(job.autoMerge.next) ? "wait" : look(d, job); // another waiter looked a moment ago
 	});
 }

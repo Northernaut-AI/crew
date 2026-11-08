@@ -531,12 +531,16 @@ describe("a person's stop always wins over a merge (fix round 1)", () => {
 		assert.equal(s.merges().length, 0);
 	});
 
-	test("a stop request seen right before the merge wins", async () => {
+	test("a stop request ends the phase for good, saved, even when the reject timed out and the request is gone later", async () => {
 		const s = setup();
 		writeFileSync(join(s.store.dir, `${s.job.id}.cancel`), "now");
 		const job = await driveAutoMerge(s.d, s.job.id);
 		assert.equal(s.merges().length, 0);
-		assert.equal(job.autoMerge?.phase, "checks", "nothing merged; the reject that asked ends it");
+		assert.equal(job.autoMerge?.phase, "end");
+		assert.match(job.autoMerge?.result ?? "", /a person asked to stop the job/);
+		rmSync(join(s.store.dir, `${s.job.id}.cancel`));
+		await catchUpAutoMerges(s.d);
+		assert.equal(s.merges().length, 0, "a later look after the request is cleared");
 	});
 
 	test("crew issues --file saves under the job lock, so it never races a look", async () => {
