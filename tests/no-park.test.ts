@@ -37,7 +37,9 @@ describe("deny and continue (#221, ruling 1)", () => {
 		assert.equal(d.result, "worked", "it reached its end without a person");
 		const calls = readFileSync(callsFile(m.home), "utf8").split("\n").filter((l) => l.includes("denied without you"));
 		assert.equal(calls.length, 1, "one summary entry per denied command");
-		assert.match(m.calls.find((c) => c.role === "reviewer")!.prompt, /Crew denied these exact commands once the task was done[\s\S]*tail -c 20 README.md/);
+		const reviewer = m.calls.find((c) => c.role === "reviewer")!.prompt;
+		assert.match(reviewer, /Crew denied these exact commands without a person[\s\S]*tail -c 20 README.md/);
+		assert.doesNotMatch(reviewer, /task was done/, "nothing the worker did not say: a round with a commit and no Task line gets it too");
 		const metrics = jobMetrics(job);
 		assert.equal(metrics.touchTotal, 0, "no person touch");
 		assert.equal(metrics.parked, false);
