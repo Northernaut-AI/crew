@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { piRepoDir } from "../config.ts";
 import { defaultPiDir, gatePackageInstalled, gatePackageSources, hasJevKey, providerNames } from "../engine.ts";
-import { claudeLoginHint, hasClaudeLogin } from "../engines/claude.ts";
+import { claudeLoginHint, defaultClaudeCommand, hasClaudeLogin } from "../engines/claude.ts";
 import { missingGateRules } from "../engines/durable-gate.ts";
 import type { GhExec } from "../pr.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
@@ -108,7 +108,7 @@ async function rulesCheck(id: string, name: string, found: string, file: string 
  * checkout. ClaudeEngine refuses a step with rules older than ab2a368, or with no login where it can see one.
  */
 async function claudeChecks(exec: Exec, env: Record<string, string | undefined>, home: string, piRepo: string): Promise<Check[]> {
-	const r = await exec(...piVersionArgs(env.CREW_CLAUDE ?? (process.platform === "win32" ? "claude.exe" : "claude")));
+	const r = await exec(...piVersionArgs(env.CREW_CLAUDE ?? defaultClaudeCommand(env)));
 	if (r.code !== 0 && env.CREW_ENGINE !== "claude") return [];
 	const dir = join(home, "claude");
 	const login = hasClaudeLogin(dir);

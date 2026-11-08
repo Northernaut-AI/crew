@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join, relative, win32 } from "node:path";
 import { ARC_TOOLS, piRepoDir, SAFE_ARG, SAFE_PATH, validModelName } from "../config.ts";
 import { isClosedPipe, killTree, stepEnv, withCost } from "../engine.ts";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
@@ -74,6 +74,19 @@ export function claudeTools(tools: readonly string[]): string[] {
 
 /** The path flags: their value is checked as a path (SAFE_PATH), every other argument as SAFE_ARG. */
 const PATH_FLAGS = new Set(["--mcp-config", "--settings", "--plugin-dir", "--append-system-prompt-file"]);
+
+/**
+ * The Claude Code command when CREW_CLAUDE is not set: `claude`; on Windows the first `claude.exe` (the native installer) or `claude.cmd`
+ * (npm's shim) on PATH, since spawn does not try PATHEXT. Neither found: `claude.exe`, so the step's error names it.
+ */
+export function defaultClaudeCommand(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exists: (p: string) => boolean = existsSync): string {
+	if (platform !== "win32") return "claude";
+	const path = Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
+	for (const dir of path.split(";").filter(Boolean)) {
+		for (const name of ["claude.exe", "claude.cmd"]) if (exists(win32.join(dir, name))) return win32.join(dir, name);
+	}
+	return "claude.exe";
+}
 
 /** `claude`'s arguments for one step. `dir`: the step's folder (settings, MCP config, plugin, system prompt). The prompt goes on stdin. */
 export function claudeArgs(o: { session: string; resume: boolean; model: string; tools: readonly string[]; dir: string; budgetUsd: number }): string[] {
@@ -208,9 +221,9 @@ export class ClaudeEngine implements Engine {
 	private readonly spawnClaude: typeof spawn;
 	private readonly env: NodeJS.ProcessEnv;
 
-	/** `command`: CREW_CLAUDE, else `claude` (`claude.exe` on Windows); a `.cmd` runs through cmd.exe. `env`: crew's own (tests give one). `spawnClaude`: tests only. */
+	/** `command`: CREW_CLAUDE, else `defaultClaudeCommand()`; a `.cmd` runs through cmd.exe. `env`: crew's own (tests give one). `spawnClaude`: tests only. */
 	constructor(o: { command?: string; home?: string; piRepo?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; spawnClaude?: typeof spawn } = {}) {
-		this.command = o.command ?? process.env.CREW_CLAUDE ?? (process.platform === "win32" ? "claude.exe" : "claude");
+		this.command = o.command ?? process.env.CREW_CLAUDE ?? defaultClaudeCommand();
 		if (/["%!^&|<>]/.test(this.command)) throw new Error(`Unsafe CREW_CLAUDE path: ${this.command}`);
 		this.home = o.home ?? process.env.CREW_HOME ?? join(homedir(), ".crew");
 		this.piRepo = o.piRepo ?? piRepoDir();
