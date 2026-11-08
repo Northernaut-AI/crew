@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { riskMapGlobs } from "../src/ci-checks.ts";
+import { ciAllowedCommands, resolveTestCommand } from "../src/ci-pack.ts";
 import { DEFAULTS } from "../src/config.ts";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -34,13 +35,19 @@ describe("repo hygiene", () => {
 		for (const rule of rules) assert.ok(rule.split(/\s+/).slice(1).includes("@furkanemirsefa"), `got: ${rule}`);
 	});
 
-	test("risk-map.yml's tier2 list is the Tier 2 list in CONTRIBUTING.md (#191)", () => {
-		const contributing = /^- Tier 2 \(([^)]*)\)/m.exec(read("CONTRIBUTING.md"))?.[1];
-		assert.ok(contributing, "CONTRIBUTING.md has a `- Tier 2 (...)` line");
-		const listed = [...contributing.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+	test("risk-map.yml's tier2 list is the Tier 2 list in CONTRIBUTING.md and AGENTS.md (#191, #175)", () => {
 		const map = riskMapGlobs(fileURLToPath(new URL("..", import.meta.url)));
 		assert.ok(map?.length, "risk-map.yml has tier2 entries");
-		assert.deepEqual([...map].sort(), [...listed].sort());
+		for (const doc of ["CONTRIBUTING.md", "AGENTS.md"]) {
+			const line = /^- Tier 2 \(([^)]*)\)/m.exec(read(doc))?.[1];
+			assert.ok(line, `${doc} has a \`- Tier 2 (...)\` line`);
+			assert.deepEqual([...map].sort(), [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort(), doc);
+		}
+	});
+
+	test("crew's own product-pack.yml gives its jobs npm test and npm run typecheck (#175)", () => {
+		const root = fileURLToPath(new URL("..", import.meta.url));
+		assert.deepEqual(ciAllowedCommands(root, resolveTestCommand(root)), ["npm test", "npm run typecheck"]);
 	});
 
 	test("no source file over 400 lines", () => {

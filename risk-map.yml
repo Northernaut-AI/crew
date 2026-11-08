@@ -29,3 +29,4 @@ tier2:
   - "tsconfig.json"
   - ".github/**"
   - "risk-map.yml"
+  - "product-pack.yml"
