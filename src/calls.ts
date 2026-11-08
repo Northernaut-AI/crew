@@ -11,7 +11,8 @@ import type { Job } from "./types.ts";
  * summary is due. Every other stop (Tier 2, a park, the stop list, a cap) is a call at once, as before. `summaryMinutes: 0`: no summary.
  */
 
-export type CallKind = "push" | "done" | "ideas" | "judge" | "auto";
+/** `merge`: crew merged a PR on its own, or left it open and why (#116). */
+export type CallKind = "push" | "done" | "ideas" | "judge" | "auto" | "merge";
 export interface Call {
 	time: string;
 	job: string;

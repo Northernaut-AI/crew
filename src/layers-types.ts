@@ -47,3 +47,24 @@ export interface Checkpoint {
 	dropped?: boolean;
 	time: string;
 }
+
+/**
+ * Auto merge and the revert net of one job (#116, #189, ADR 0024, src/auto-merge.ts). `checks`: crew waits for the PR's checks, then
+ * merges; `watch`: crew merged and watches the base's checks on the merge commit; `end`: nothing more. Each phase lasts at most
+ * AUTO_MERGE_WAIT_MS from `since`.
+ */
+export interface AutoMergeState {
+	phase: "checks" | "watch" | "end";
+	since: string;
+	/** Looks in this phase, for the backoff. */
+	polls: number;
+	pr: number;
+	/** The PR's base branch, from its first look. */
+	base?: string;
+	/** After crew's merge: the merge commit, its parent, and the checks that passed on the parent. */
+	merged?: { sha?: string; parent?: string; green?: string[] };
+	/** The revert PR crew opened (or why it could not), and the checks that failed on the merge commit. */
+	revert?: { url?: string; error?: string; failing: string[] };
+	/** What happened, or what crew waits for: the job page, the summary and `crew status` show it. */
+	result?: string;
+}

@@ -135,6 +135,8 @@ export class Crew {
 	async approve(id: string, base?: string, asks?: string, result?: string, post = false, once = false): Promise<Job> {
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
+			if (job.autoMerge?.revert) throw new Error(`Job ${id} waits on the revert of its merge: merge or close that PR on GitHub, then reject this job (#189)`);
+			job.personApproved = true; // crew never merges this job's PR on its own (#116)
 			if (job.status === "needs_human" && job.triage === "asks") return this.triaged(job); // a person says it is new work
 			if (job.status === "proposal" || post) return acceptProposal(this.actions, job, () => this.store.save(job), { flags: [base, asks, result].some((v) => v !== undefined), post }, dirname(this.store.dir)); // #137
 			const next: Partial<Record<Job["status"], Job["status"]>> = {
@@ -220,6 +222,7 @@ export class Crew {
 	}
 
 	private async loop(job: Job): Promise<Job> {
+		if (job.autoMerge?.revert) return job; // its PR is merged and reverted: nothing runs again (#189)
 		if (job.baseRepo !== undefined && job.repo === job.baseRepo) {
 			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
 		}

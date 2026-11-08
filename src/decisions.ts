@@ -137,7 +137,9 @@ export function listPrecedents(home: string, repo?: string): Precedent[] {
 	const rows = new Map<string, DecisionRow>();
 	const key = (r: { repo: string; command: string }) => JSON.stringify([precedentRepo(r.repo), r.command]);
 	for (const l of readLines(home)) {
-		if ("outcome" in l) outcomes.set(l.job, l.outcome);
+		if ("outcome" in l) {
+			if (outcomes.get(l.job) !== "reverted") outcomes.set(l.job, l.outcome); // a reverted job stays reverted (#189): a later reject does not free its precedents
+		}
 		else if ("removed" in l) rows.delete(key(l));
 		else if (l.by === "person" && (l.decision === "granted" || l.decision === "rejected") && typeof l.command === "string" && typeof l.repo === "string") {
 			rows.delete(key(l)); // a newer answer moves to the end: the newest are kept when the list is cut

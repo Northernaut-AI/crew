@@ -19,8 +19,8 @@ interface ListPrState {
 	succeeded: string[];
 }
 
-/** The gh of one repo: from `cwd`, first output line in the error. */
-function ghFor(origin: GitHubRepo, exec: GhExec, cwd: string) {
+/** The gh of one repo: from `cwd`, first output line in the error. Also src/merge-gh.ts's (#116). */
+export function ghFor(origin: GitHubRepo, exec: GhExec, cwd: string) {
 	const host = ["--hostname", origin.host];
 	const gh = async (args: string[]) => {
 		const r = await exec("gh", args, { cwd, timeout: 60_000 });

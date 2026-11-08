@@ -3,7 +3,7 @@ import type { FileChange } from "./list-stops.ts";
 import type { StartSetup } from "./flow-new-job.ts";
 import type { IssueRef } from "./issues.ts";
 import type { ReviewComment } from "./fix-review.ts";
-import type { Answer, Checkpoint, JudgeCall } from "./layers-types.ts";
+import type { Answer, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
@@ -13,7 +13,7 @@ export type { StartSetup } from "./flow-new-job.ts";
 /** The engine contract, in src/engine-types.ts for the file limit. */
 export type { Engine, StepRequest, StepResult } from "./engine-types.ts";
 export type { ReviewComment } from "./fix-review.ts";
-export type { Answer, AutoCause, Checkpoint, JudgeCall } from "./layers-types.ts";
+export type { Answer, AutoCause, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
 
 /** `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists. */
 export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager";
@@ -251,6 +251,10 @@ export interface Job {
 	judgeCalls?: number;
 	/** #181: a review ran on the model that wrote the code, as no other was set; the PR body says so. */
 	sameModelReview?: true;
+	/** A person approved something in this job (`crew approve`): crew never merges its PR on its own (#116). */
+	personApproved?: true;
+	/** Auto merge and the revert net (#116, #189, src/auto-merge.ts). */
+	autoMerge?: AutoMergeState;
 }
 
 /** One bug or idea from a step's `crew-issues` block, checked and cleaned (model text). */

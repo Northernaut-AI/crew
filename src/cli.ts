@@ -7,7 +7,8 @@ import { refuseNewJob, reservedUsd, spendLine, spendReport } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
-import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
+import { mergePr, readyPr } from "./pr.ts";
+import { catchUpAutoMerges, driveAutoMerge, type MergeDeps } from "./auto-merge.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
 import { keptLine, keptOnApprove, PERSON_ONLY } from "./decisions.ts";
@@ -29,8 +30,8 @@ import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
 export { boardIssueArg } from "./board-cli.ts";
-export { approveArgs, need, rejectArgs } from "./cli-args.ts";
-import { approveArgs, need, rejectArgs } from "./cli-args.ts";
+export { approveArgs, need, positional, prArgs, rejectArgs } from "./cli-args.ts";
+import { approveArgs, need, positional, prArgs, rejectArgs } from "./cli-args.ts";
 
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
@@ -100,6 +101,7 @@ function summary(job: Job): string {
 		...(job.answers ?? []).slice(-5).map((a) => `  answered without you (${a.kind}${a.result ? `, ${a.result}` : ""}): ${a.text}`),
 		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
+		...(job.autoMerge?.result ? [`  auto merge: ${job.autoMerge.result}`] : []),
 		...(issues ? [`  ${issues}`] : []),
 		...(next ? [`  next: ${next.replaceAll("<job>", job.id)}`] : []),
 	];
@@ -215,6 +217,9 @@ async function main(argv: string[]) {
 	// The engine is built on first use, so `crew status` and friends never need CREW_ENGINE to be valid.
 	let crewOnce: Crew | undefined;
 	const getCrew = async () => (crewOnce ??= new Crew(store, await createEngine({ ci: false }), new GitActions(), settingsConfigFor(home)));
+	// Auto merge and the revert net (#116, #189): gh from crew's home, after the job's last step, only in a person's command.
+	const merges = async (): Promise<MergeDeps> => ({ store, home, exec: (await import("./panel/health.ts")).realExec, cwd: home, actions: new GitActions() });
+	if (PERSON_ONLY.has(cmd ?? "") && !rest.includes("--ci")) await catchUpAutoMerges(await merges());
 	const crewFor = async (id: string) => {
 		const job = store.load(id);
 		const { actions, dropEnv } = partsFor(job);
@@ -233,8 +238,10 @@ async function main(argv: string[]) {
 			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
 			if (chosen.skipPushApproval) console.log("Push approval is skipped: an approving review opens the PR with no person.");
 			if (chosen.runTests) console.log("WARNING: crew runs the repo's test command on this machine, outside the permission gate. The worker can change what it runs (package.json scripts, test files). A sandbox job runs no tests on the host.");
-			const job = await (await getCrew()).start(task, repo, { ...opts, ...chosen });
-			console.log(summary(job));
+			const started = await (await getCrew()).start(task, repo, { ...opts, ...chosen });
+			console.log(summary(started));
+			const job = await driveAutoMerge(await merges(), started.id); // with autoMerge on: wait, merge, watch (#116, #189)
+			if (job.autoMerge?.result) console.log(`auto merge: ${job.autoMerge.result}`);
 			process.exitCode = exitCodeFor([job]);
 			return;
 		}
@@ -290,7 +297,7 @@ async function main(argv: string[]) {
 			if (!ids.length) console.log("nothing to resume");
 			const done: Job[] = [];
 			for (const id of ids) {
-				const job = await (await crewFor(id)).resume(id, costCap, capOnly);
+				const job = await (await crewFor(id)).resume(id, costCap, capOnly).then(async (j) => (capOnly ? j : driveAutoMerge(await merges(), j.id)));
 				console.log(summary(job));
 				done.push(job);
 			}
@@ -364,29 +371,6 @@ async function main(argv: string[]) {
 		default:
 			console.log(HELP);
 	}
-}
-
-/** `crew merge` and `crew pr-ready`. The repo is never the current folder here: a merge names what it merges. */
-export function prArgs(args: string[]): { repo: string; pr: number; sha?: string; method?: MergeMethod } {
-	const value = (name: string) => optionValue(args, name);
-	const repo = value("--repo");
-	const pr = Number(value("--pr"));
-	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready --repo <path> --pr <n>; crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews | --conflicts]");
-	const sha = value("--sha");
-	if (sha !== undefined && !FULL_SHA.test(sha)) throw new Error("--sha must be a full commit id (40 hex characters)");
-	const method = value("--method");
-	if (method !== undefined && !["squash", "merge", "rebase"].includes(method)) throw new Error("--method must be squash, merge or rebase");
-	return { repo: resolve(repo), pr, ...(sha ? { sha } : {}), ...(method ? { method: method as MergeMethod } : {}) };
-}
-
-/** Arguments that are not options or option values (options listed take one value). */
-export function positional(args: string[], valueOptions: string[]): string[] {
-	const out: string[] = [];
-	for (let i = 0; i < args.length; i++) {
-		if (valueOptions.includes(args[i])) i++;
-		else if (!args[i].startsWith("--")) out.push(args[i]);
-	}
-	return out;
 }
 
 
