@@ -287,7 +287,7 @@ export class ClaudeEngine implements Engine {
 		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `"${line}"`]] : [this.command, args];
 		return new Promise((resolve, reject) => {
 			const child = this.spawnClaude(cmd, cmdArgs, { cwd: req.cwd, windowsHide: true, windowsVerbatimArguments: isCmd, detached: process.platform !== "win32", env });
-			const collector = new ClaudeJsonCollector();
+			const collector = new ClaudeJsonCollector({ plugin: env.CREW_CLAUDE_PLUGIN, skills: JSON.parse(env.CREW_CLAUDE_SKILLS ?? "[]") as string[] });
 			// A cut-off step reported no result: its spend is unknown, so it counts the whole budget Claude Code was held to (ADR 0021). So N resumes
 			// cannot spend N times what is left. One that ended before the init event (no session, the in-use refusal) reached no model: $0.
 			const budget = req.budgetUsd ?? 0;

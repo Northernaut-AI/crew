@@ -14,7 +14,8 @@ import { join } from "node:path";
  * - FAKE_CLAUDE_BIG: it prints one line of this many bytes first;
  * - FAKE_CLAUDE_IN_USE: with --session-id it fails as 2.1.319 does for a session that exists ("Session ID ... is already in use");
  *   `late`: it first replays the stream (hooks too) but its result event, then fails so;
- * - FAKE_CLAUDE_EXIT: its exit code.
+ * - FAKE_CLAUDE_EXIT: its exit code;
+ * - FAKE_CLAUDE_INIT: JSON lists added to its init event (`plugins`, `skills`), which it otherwise fills as 2.1.319 does.
  * Every call's argv, env and stdin are also appended to `<FAKE_CLAUDE_OUT>.calls.jsonl`. `plugin`: the files of its `--plugin-dir` as it
  * started, by path inside it, with their text (crew deletes the folder when the step ends, #195).
  * `$CWD`, `$SESSION` and `$PLUGIN` in the stream become the step's folder, its `--session-id`/`--resume` value and its `--plugin-dir`.
@@ -58,6 +59,16 @@ let hooks = 0;
 for (const l of process.env.FAKE_CLAUDE_HANG_EARLY ? [] : lines) {
 	const ev = JSON.parse(l);
 	if (late && ev.type === "result") continue;
+	if (ev.type === "system" && ev.subtype === "init") {
+		// As 2.1.319 lists them with crew's settings: the plugin's skills and its built-in doctor, crew's plugin and two built-ins; FAKE_CLAUDE_INIT adds to it.
+		const plugin = value("--plugin-dir");
+		ev.skills = [...readdirSync(plugin + "/skills").map((n) => "crew-roles:" + n), "doctor"];
+		ev.plugins = [{ name: "crew-roles", path: plugin, source: "crew-roles@inline", version: "1.0.0" }, ...["agents-md", "privacy"].map((n) => ({ name: "cc-plugin-" + n, path: "builtin", source: "cc-plugin-" + n + "@builtin" }))];
+		const extra = JSON.parse(process.env.FAKE_CLAUDE_INIT ?? "{}");
+		for (const k of Object.keys(extra)) ev[k] = [...ev[k], ...extra[k]];
+		process.stdout.write(JSON.stringify(ev) + "\\n");
+		continue;
+	}
 	process.stdout.write(l + "\\n");
 	for (const b of ev.type === "assistant" ? ev.message.content : []) {
 		if (b.type !== "tool_use" || b.id === process.env.FAKE_CLAUDE_SKIP) continue;

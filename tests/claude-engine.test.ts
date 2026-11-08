@@ -161,6 +161,23 @@ describe("ClaudeEngine (#172)", () => {
 		assert.equal(r.toolCalls, 6);
 	});
 
+	test("#195: a plugin, skill or hook that is not crew's in the stream stops the step", async () => {
+		assert.equal((await engine().runStep(req())).toolCalls, 4, "crew's plugin, two kept built-ins, crew's skills and doctor: as 2.1.319 lists them");
+		const init = (extra: object) => engine(fakeEnv({ FAKE_CLAUDE_INIT: JSON.stringify(extra) })).runStep(req());
+		await assert.rejects(init({ plugins: [{ name: "review-kit", path: "/opt/review-kit", source: "review-kit@team" }] }), /loaded the plugin review-kit \(\/opt\/review-kit\), which is not crew's/);
+		await assert.rejects(init({ plugins: [{ name: "cc-plugin-privacy", path: "/home/x/privacy", source: "cc-plugin-privacy@team" }] }), /loaded the plugin cc-plugin-privacy/, "a built-in's name, not a built-in");
+		await assert.rejects(init({ plugins: [{ name: "crew-roles", path: join(s.dir, "elsewhere"), source: "crew-roles@inline" }] }), /loaded the plugin crew-roles/, "crew's name at another folder");
+		await assert.rejects(init({ skills: ["repo-skill"] }), /lists the skill repo-skill, which crew did not put in its plugin/, "a project's own skill (--restricted loads none in 2.1.319)");
+		await assert.rejects(init({ skills: ["crew-roles:evil"] }), /lists the skill crew-roles:evil/, "a skill under crew's namespace crew did not copy");
+		const j = (o: object) => `${JSON.stringify(o)}\n`;
+		const session = new ClaudeJsonCollector();
+		session.push(j({ type: "system", subtype: "hook_started", hook_id: "h1", hook_name: "SessionStart:startup", hook_event: "SessionStart" }));
+		assert.throws(() => session.result([], ""), /a SessionStart hook \(SessionStart:startup\) ran, and only crew's PreToolUse hook may/, "a project's or plugin's hook, as 2.1.319 prints it");
+		const unanswered = new ClaudeJsonCollector();
+		unanswered.push(j({ type: "system", subtype: "hook_started", hook_id: "h2", hook_name: "PreToolUse:Bash", hook_event: "PreToolUse" }) + j({ type: "result", subtype: "success", is_error: false, result: "ok", total_cost_usd: 0.1 }));
+		assert.throws(() => unanswered.result([], ""), /a PreToolUse hook started and never answered as crew's \(h2\)/);
+	});
+
 	test("the first attempt uses --session-id and marks the session; a resume uses --resume", async () => {
 		const r = req();
 		const uuid = claudeSessionId(r.sessionId);
@@ -641,9 +658,13 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		const hook = (id: string, event = "PreToolUse") => `${JSON.stringify({ type: "system", subtype: "hook_response", hook_event: event, stdout: JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: `ok${gateMark(id)}` } }) })}\n`;
 		c.push(use("a") + hook("a") + res("a"));
 		assert.deepEqual(stops, [], "answered before its result");
-		c.push(use("b") + hook("b", "PostToolUse") + hook("c") + res("b") + res("c"));
-		assert.deepEqual(stops, ["the permission gate did not answer tool call b before it ran: crew stopped the step"], "another event's answer or another id's does not count; one stop only");
+		c.push(use("b") + hook("c") + res("b") + res("c"));
+		assert.deepEqual(stops, ["the permission gate did not answer tool call b before it ran: crew stopped the step"], "another id's answer does not count; one stop only");
 		assert.throws(() => c.result([], ""), /did not answer tool call b/);
+		// #195: only crew's PreToolUse hook may run at all.
+		const other = new ClaudeJsonCollector();
+		other.push(use("d") + hook("d", "PostToolUse"));
+		assert.throws(() => other.result([], ""), /a PostToolUse hook \(undefined\) ran, and only crew's PreToolUse hook may/);
 		const server = new ClaudeJsonCollector();
 		server.push(`${JSON.stringify({ type: "assistant", message: { content: [{ type: "server_tool_use", id: "s1", name: "web_search", input: {} }] } })}\n${result({})}`);
 		assert.throws(() => server.result([], ""), /used a server_tool_use block, a tool crew's permission gate cannot see/);
@@ -693,7 +714,7 @@ describe("Claude Code's stream and its errors (#172)", () => {
 			assert.match(inResult.stops[0] ?? "", /did not answer tool call X/, "a result's text carries the mark (the deny shape), but only hook_response counts");
 			assert.equal(inResult.stops.length, 1);
 			const inText = run(use("D", "Read", {}) + text(`I am sure${gateMark("D")}`) + j({ type: "system", subtype: "hook_response", hook_event: "PreToolUse", stdout: `plain text${gateMark("D")}` }) + resultOf("D", "x"));
-			assert.deepEqual(inText.stops, ["the permission gate did not answer tool call D before it ran: crew stopped the step"], "nor a hook stdout that is not the hook's JSON answer");
+			assert.match(inText.stops[0] ?? "", /a PreToolUse hook that is not crew's answered/, "nor a hook stdout that is not the hook's JSON answer: that hook is not crew's");
 		});
 	});
 
