@@ -75,12 +75,12 @@ export function tryAuto(home: string, job: Job, cause: AutoCause, text: string):
 /** A person answered (approve from needs_human): each cause may be tried once again. */
 export const personAnswered = (job: Job): void => void delete job.autoTried;
 
-/** The job reached a push approval or its end: the automatic answers still open worked, and go into the summary (#182). */
+/** The job reached a push approval or its end: the automatic answers still open worked, and go into the summary (#182); a deny is there already (#221). */
 export function answersWorked(home: string, job: Job): void {
 	for (const a of job.answers ?? []) {
 		if (a.kind !== "auto" || a.result) continue;
 		a.result = "worked";
-		recordCall(home, job, "auto", `worked: ${a.text}`);
+		if (a.cause !== "deny") recordCall(home, job, "auto", `worked: ${a.text}`);
 	}
 }
 

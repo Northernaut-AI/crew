@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { callsFile } from "../src/calls.ts";
 import { denyAndGo, denyId, undoDeny, workerAgain, workerSaysDone } from "../src/flow-auto.ts";
 import { sendUndeny } from "../src/job-lock.ts";
 import { jobMetrics } from "../src/metrics.ts";
@@ -33,6 +34,8 @@ describe("deny and continue (#221, ruling 1)", () => {
 		assert.match(d.text, /^denied without you: cd "\/c\/Users\/F K\/crew-smoke" && git status/);
 		assert.match(d.text, new RegExp(`crew approve ${job.id} --asks ${denyId(CHECK)}`));
 		assert.equal(d.result, "worked", "it reached its end without a person");
+		const calls = readFileSync(callsFile(m.home), "utf8").split("\n").filter((l) => l.includes("denied without you"));
+		assert.equal(calls.length, 1, "one summary entry per denied command");
 		assert.match(m.calls.find((c) => c.role === "reviewer")!.prompt, /Crew denied these exact commands once the task was done[\s\S]*tail -c 20 README.md/);
 		const metrics = jobMetrics(job);
 		assert.equal(metrics.touchTotal, 0, "no person touch");
