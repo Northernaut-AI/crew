@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { GitActions } from "../src/actions.ts";
@@ -220,6 +221,19 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.deepEqual(result.asks, [{ command: "cd sub && git status", reason: "Jev: possibly destructive (90%)" }]);
 		assert.deepEqual(result.tier2Blocked, ["package.json"]);
 		assert.equal(readFileSync(join(cwd, "package.json"), "utf8"), '{"name":"read-me-1"}');
+	});
+
+	test("the gate rules' readsEnvironment keeps a command from Jev too, also one crew's own readsEnv does not know (northernaut-pi bfd6f12)", async () => {
+		const own = fresh("pi-reader");
+		mkdirSync(join(own, "extensions", "lib"), { recursive: true });
+		const fixture = JSON.stringify(pathToFileURL(join(import.meta.dirname, "fixtures", "gate-rules.ts")).href);
+		writeFileSync(join(own, "extensions", "lib", "gate-rules.ts"), `import { readsEnvironment as r } from ${fixture};\nexport * from ${fixture};\nexport const readsEnvironment = (c) => c === "npm run show" || r(c);\n`);
+		const asked: string[] = [];
+		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), 0) });
+		const models = faux({ fauxa: [bash("npm run show"), bash("echo hi > out.txt"), text("done")] });
+		const result = await new DurableEngine({ home: fresh("home"), models, piRepo: own, jev }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+		assert.deepEqual(asked, ["echo hi > out.txt"]);
+		assert.deepEqual(result.asks, [{ command: "npm run show", reason: "Unchecked command" }]);
 	});
 
 	test("gate rules older than northernaut-pi ab2a368, or none, stop the step before it starts: it fails closed, never allows", async () => {

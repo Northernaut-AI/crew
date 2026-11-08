@@ -38,6 +38,8 @@ export interface GateRules {
 	shellWords(command: string): string[];
 	RealPaths: new (budget: number) => unknown;
 	FS_BUDGET: number;
+	/** Whether a command reads the process environment: northernaut-pi bfd6f12 and later (ADR 0007), crew's `readsEnv` ported. `needsJev` asks both. */
+	readsEnvironment?(command: string): boolean;
 	/** The gate's list for `cwd`; only `takesTier2Exclude` calls it. */
 	tier2Globs?(cwd: string, extra: Tier2Extra): string[];
 }
@@ -173,12 +175,13 @@ export const JEV_MAX_CHARS = 4000;
 
 /**
  * The gate's refusal of a command its rules leave unchecked: the one command the Pi gate asks Jev about, after every other rule (#205).
- * A command that reads the environment (`readsEnv`) stays refused: Jev would rate it safe.
+ * A command that reads the environment stays refused: Jev would rate it safe. Crew's `readsEnv` and, when `rules` export it, the gate's
+ * `readsEnvironment` (northernaut-pi bfd6f12) both decide, so a reader either one knows never reaches Jev.
  */
-export function needsJev(reason: string | undefined, command: string): boolean {
+export function needsJev(reason: string | undefined, command: string, rules?: Pick<GateRules, "readsEnvironment">): boolean {
 	if (reason !== ask("Unchecked command", command).reason) return false;
 	try {
-		return !readsEnv(command);
+		return !readsEnv(command) && !(typeof rules?.readsEnvironment === "function" && rules.readsEnvironment(command));
 	} catch {
 		return false; // a command crew cannot read is no command for Jev: it stays refused
 	}

@@ -341,7 +341,7 @@ Crew's gate for one Claude Code tool call. It imports only `node:` modules and `
 | `jevMac` | HMAC-SHA256 under the step's token of `nonce`, the command and the answer: the broker signs each answer, the hook checks it. |
 | `jevChannelFromEnv` | The step's Jev broker from `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`, or undefined (#205). |
 | `askJevBroker` | Jev's rating from the broker over `node:net`: one command (cut to `JEV_MAX_CHARS`), the token and a random nonce on one line, one reply. Undefined for no channel, a refusal, an error, a reply that is no probability, a missing or wrong MAC (`jevMac`), or no reply in 5 s. |
-| `withJev` | The Pi gate's last rule in the hook: a `Bash` command `claudeDecision` refused as unchecked (`needsJev`) goes to the broker, and `jevDecision` gives the answer. Every other refusal, and a step with no broker, stays as it is. |
+| `withJev` | The Pi gate's last rule in the hook: a `Bash` command `claudeDecision` refused as unchecked (`needsJev`) goes to the broker, and `jevDecision` gives the answer. Every other refusal, and a step with no broker, stays as it is. The hook passes its gate rules, so `needsJev` asks their `readsEnvironment` too. |
 
 ## src/engines/claude-gate-hook.ts
 
@@ -376,7 +376,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
 | `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, or a hidden character ("one word" and "ends with an option" only in job files saved before #158). `grantableAsk` is one with no `why`. |
 | `JEV_THRESHOLD`, `JEV_MAX_CHARS` | The Pi gate's Jev threshold (0.3) and how much of a command Jev gets (4000 characters), #205. |
-| `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`. |
+| `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`, or that the loaded rules' `readsEnvironment` (northernaut-pi bfd6f12, crew's reader ported) calls a reader: either one refuses. Older rules have none, so crew's copy stays. |
 | `jevProbability` | Jev's answer as a number from 0 to 1, else undefined (NaN too): no answer. |
 | `jevDecision` | The Pi gate's answer from Jev's rating: below `JEV_THRESHOLD` none; at or above `Jev: possibly destructive (N%)`; with no rating `Unchecked command (Jev unavailable)`. |
 | `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |

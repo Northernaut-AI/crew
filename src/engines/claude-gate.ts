@@ -151,11 +151,12 @@ export function askJevBroker(broker: { channel: string; token: string }, raw: st
 
 /**
  * The Pi gate's last rule for a Bash command `reason` refused as unchecked (`needsJev`): Jev's rating through the broker decides
- * (`jevDecision`), and `jev` is what the gate log records. Every other refusal, and every call with no broker, stays as it is.
+ * (`jevDecision`), and `jev` is what the gate log records. Every other refusal, and every call with no broker, stays as it is. `rules`:
+ * the step's gate rules, whose `readsEnvironment` `needsJev` asks too.
  */
-export async function withJev(tool: string, input: unknown, reason: string | undefined, broker: { channel: string; token: string } | undefined, timeoutMs?: number): Promise<{ reason: string | undefined; jev?: number | "unavailable" }> {
+export async function withJev(tool: string, input: unknown, reason: string | undefined, broker: { channel: string; token: string } | undefined, rules?: Pick<GateRules, "readsEnvironment">, timeoutMs?: number): Promise<{ reason: string | undefined; jev?: number | "unavailable" }> {
 	const command = tool === "Bash" ? (input as { command?: unknown } | undefined)?.command : undefined;
-	if (!broker || typeof command !== "string" || !needsJev(reason, command)) return { reason };
+	if (!broker || typeof command !== "string" || !needsJev(reason, command, rules)) return { reason };
 	const p = await askJevBroker(broker, command, timeoutMs);
 	return { reason: jevDecision(p, command), jev: p === undefined ? "unavailable" : logRating(p) };
 }
