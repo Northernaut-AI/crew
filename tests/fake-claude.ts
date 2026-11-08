@@ -13,6 +13,7 @@ import { join } from "node:path";
  * - FAKE_CLAUDE_HANG: after the init event it waits forever (a step that is killed); FAKE_CLAUDE_HANG_EARLY: before any output;
  * - FAKE_CLAUDE_BIG: it prints one line of this many bytes first;
  * - FAKE_CLAUDE_IN_USE: with --session-id it fails as 2.1.319 does for a session that exists ("Session ID ... is already in use");
+ *   `late`: it first replays the stream (hooks too) but its result event, then fails so;
  * - FAKE_CLAUDE_EXIT: its exit code.
  * Every call's argv, env and stdin are also appended to `<FAKE_CLAUDE_OUT>.calls.jsonl`.
  * `$CWD`, `$SESSION` and `$PLUGIN` in the stream become the step's folder, its `--session-id`/`--resume` value and its `--plugin-dir`.
@@ -26,7 +27,8 @@ const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : un
 const call = JSON.stringify({ args, env: process.env, stdin: readFileSync(0, "utf8"), cwd: process.cwd() });
 writeFileSync(out + ".json", call);
 appendFileSync(out + ".calls.jsonl", call + "\\n");
-if (process.env.FAKE_CLAUDE_IN_USE && value("--session-id")) {
+const late = process.env.FAKE_CLAUDE_IN_USE === "late" && value("--session-id");
+if (process.env.FAKE_CLAUDE_IN_USE && process.env.FAKE_CLAUDE_IN_USE !== "late" && value("--session-id")) {
 	process.stderr.write("Error: Session ID " + value("--session-id") + " is already in use.\\n");
 	process.exit(1);
 }
@@ -39,6 +41,7 @@ const events = args.includes("--include-hook-events") && !process.env.FAKE_CLAUD
 let hooks = 0;
 for (const l of process.env.FAKE_CLAUDE_HANG_EARLY ? [] : lines) {
 	const ev = JSON.parse(l);
+	if (late && ev.type === "result") continue;
 	process.stdout.write(l + "\\n");
 	for (const b of ev.type === "assistant" ? ev.message.content : []) {
 		if (b.type !== "tool_use" || b.id === process.env.FAKE_CLAUDE_SKIP) continue;
@@ -53,7 +56,10 @@ for (const l of process.env.FAKE_CLAUDE_HANG_EARLY ? [] : lines) {
 		break;
 	}
 }
-if (!process.env.FAKE_CLAUDE_HANG) process.exitCode = Number(process.env.FAKE_CLAUDE_EXIT ?? 0);
+if (late) {
+	process.stderr.write("Error: Session ID " + value("--session-id") + " is already in use.\\n");
+	process.exitCode = 1;
+} else if (!process.env.FAKE_CLAUDE_HANG) process.exitCode = Number(process.env.FAKE_CLAUDE_EXIT ?? 0);
 `;
 
 export const STEP_STREAM = join(import.meta.dirname, "fixtures", "claude-2.1.319-step.jsonl");

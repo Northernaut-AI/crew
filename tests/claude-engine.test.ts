@@ -8,6 +8,7 @@ import { remainingUsd } from "../src/budget.ts";
 import { checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
 import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
 import { gateMark, markedId } from "../src/engines/claude-gate.ts";
+import { type JevAccess, jevKey } from "../src/engines/jev.ts";
 import { FALLBACK_PATTERNS, fallbackReason } from "../src/flow-fallback.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -23,7 +24,9 @@ after(() => rmSync(s.dir, { recursive: true, force: true }));
 /** Crew's environment for the tests: none of this machine's Claude Code or Anthropic settings. */
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|CREW_)/.test(k)));
 const fakeEnv = (over: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ ...cleanEnv, FAKE_CLAUDE_OUT: s.out, FAKE_CLAUDE_STREAM: STEP_STREAM, ...over });
-const engine = (env: NodeJS.ProcessEnv = fakeEnv(), o: { spawnClaude?: typeof spawn; timeoutMs?: number } = {}) => new ClaudeEngine({ command: s.claude, home: s.home, piRepo: s.piRepo, env, ...o });
+/** No Jev unless a test gives one (#205): no test runs this machine's Pi for a key. */
+const NO_JEV = "none in this test";
+const engine = (env: NodeJS.ProcessEnv = fakeEnv(), o: { spawnClaude?: typeof spawn; timeoutMs?: number; jev?: () => Promise<JevAccess> } = {}) => new ClaudeEngine({ command: s.claude, home: s.home, piRepo: s.piRepo, env, jev: async () => ({ unavailable: NO_JEV }), ...o });
 let n = 0;
 const req = (over: Partial<StepRequest> = {}): StepRequest => ({ role: "worker", sessionId: `j1-worker-r${++n}`, model: "anthropic/claude-sonnet-5-5", tools: ["read", "grep", "find", "ls", "bash", "edit", "write", "mcp__arc__get_component"], prompt: "do the work", cwd: s.project, resume: false, budgetUsd: 4.567, ...over });
 const ran = () => JSON.parse(readFileSync(`${s.out}.json`, "utf8")) as { args: string[]; env: Record<string, string>; stdin: string; cwd: string };
@@ -53,7 +56,7 @@ describe("ClaudeEngine (#172)", () => {
 			return spawn(process.execPath, [s.script, ...words.slice(1)], { ...o, windowsVerbatimArguments: false });
 		}) as typeof spawn;
 		const cmd = join(s.dir, "Program Files", "claude.cmd");
-		const result = await new ClaudeEngine({ command: cmd, home: s.home, piRepo: s.piRepo, env: fakeEnv(), spawnClaude }).runStep(req());
+		const result = await new ClaudeEngine({ command: cmd, home: s.home, piRepo: s.piRepo, env: fakeEnv(), spawnClaude, jev: async () => ({ unavailable: NO_JEV }) }).runStep(req());
 		assert.equal(result.toolCalls, 4);
 		assert.equal(seen?.cmd, "cmd.exe");
 		assert.deepEqual(seen?.args.slice(0, 3), ["/d", "/s", "/c"]);
@@ -65,8 +68,8 @@ describe("ClaudeEngine (#172)", () => {
 	test("a step's result: the final text, the cost, the tool calls (a subagent's too) and the refusals from the gate log", async () => {
 		const r = req();
 		const result = await engine().runStep(r);
-		assert.equal(result.text, "Done: the readme says demo. The permission gate refused the push and npm test.\n\nClaude Code steps have no Arc tools; left out: mcp__arc__get_component");
-		assert.equal((await engine().runStep(req({ tools: ["read"] }))).text, "Done: the readme says demo. The permission gate refused the push and npm test.", "no Arc tool asked for: no line");
+		assert.equal(result.text, `Done: the readme says demo. The permission gate refused the push and npm test.\n\nJev is not available to Claude Code steps: ${NO_JEV}\n\nClaude Code steps have no Arc tools; left out: mcp__arc__get_component`);
+		assert.equal((await engine().runStep(req({ tools: ["read"] }))).text, `Done: the readme says demo. The permission gate refused the push and npm test.\n\nJev is not available to Claude Code steps: ${NO_JEV}`, "no Arc tool asked for: no line");
 		assert.equal(result.cost, 0.0421);
 		assert.equal(result.toolCalls, 4);
 		assert.deepEqual(result.blocked, ["git push origin main", "npm test"]);
@@ -101,7 +104,7 @@ describe("ClaudeEngine (#172)", () => {
 		const settings = JSON.parse(readFileSync(value(ran().args, "--settings"), "utf8"));
 		const gate = join(s.home, "claude-steps", r.sessionId, "gate");
 		assert.deepEqual(settings.hooks, { PreToolUse: [{ matcher: "", hooks: [{ type: "command", command: process.execPath, args: [join(gate, "claude-gate-hook.ts")], timeout: 30, onFailure: "block" }] }] });
-		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts"]) assert.equal(readFileSync(join(gate, f), "utf8"), readFileSync(join(import.meta.dirname, "..", "src", "engines", f), "utf8"), `${f} is the snapshot`);
+		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts"]) assert.equal(readFileSync(join(gate, f), "utf8"), readFileSync(join(import.meta.dirname, "..", "src", "engines", f), "utf8"), `${f} is the snapshot`);
 		assert.equal(readFileSync(join(gate, "gate-rules.ts"), "utf8"), readFileSync(join(s.piRepo, "extensions", "lib", "gate-rules.ts"), "utf8"), "the gate rules from the northernaut-pi checkout");
 		assert.equal(settings.disableBundledSkills, true);
 		assert.equal(settings.disableSkillShellExecution, true, "a skill's inline shell would run with no tool call");
@@ -181,11 +184,11 @@ describe("ClaudeEngine (#172)", () => {
 		const stopped = engine(fakeEnv({ FAKE_CLAUDE_HANG_EARLY: "1" })).runStep(req({ signal: early.signal }));
 		setTimeout(() => early.abort(new Error("rejected early")), 800);
 		await assert.rejects(stopped, (e: Error & { cost?: number }) => /rejected early/.test(e.message) && e.cost === undefined);
-		await assert.rejects(new ClaudeEngine({ command: join(s.dir, "no-such-claude"), home: s.home, piRepo: s.piRepo, env: fakeEnv() }).runStep(req()), (e: Error & { cost?: number }) => /ENOENT/.test(e.message) && e.cost === undefined, "claude did not start: nothing spent");
+		await assert.rejects(new ClaudeEngine({ command: join(s.dir, "no-such-claude"), home: s.home, piRepo: s.piRepo, env: fakeEnv(), jev: async () => ({ unavailable: NO_JEV }) }).runStep(req()), (e: Error & { cost?: number }) => /ENOENT/.test(e.message) && e.cost === undefined, "claude did not start: nothing spent");
 	});
 
 	test("the env: CREW_* job variables from the job only, crew's Claude Code folder, every CLAUDE_* of crew's own dropped", async () => {
-		const shell = fakeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "x", CLAUDE_CONFIG_DIR: "/mine", CLAUDECODE: "1", CLAUDE_ADDITIONAL_DIRECTORIES: "/etc", CREW_CLAUDE_ROOT: "/evil", CREW_ALLOWED_COMMANDS: '["rm -rf /"]', CREW_HOME: "/elsewhere", KEEP_ME: "yes", ANTHROPIC_MODEL: "claude-x", ANTHROPIC_CUSTOM_HEADERS: "X: y", ANTHROPIC_API_KEY: "key", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
+		const shell = fakeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "x", CLAUDE_CONFIG_DIR: "/mine", CLAUDECODE: "1", CLAUDE_ADDITIONAL_DIRECTORIES: "/etc", CREW_CLAUDE_ROOT: "/evil", CREW_JEV_CHANNEL: "/evil.sock", CREW_JEV_TOKEN: "mine", TYPESAFE_API_KEY: "ts-key", CREW_ALLOWED_COMMANDS: '["rm -rf /"]', CREW_HOME: "/elsewhere", KEEP_ME: "yes", ANTHROPIC_MODEL: "claude-x", ANTHROPIC_CUSTOM_HEADERS: "X: y", ANTHROPIC_API_KEY: "key", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
 		await engine(shell).runStep(req({ grantedCommands: ["npm test"], tier2Globs: [".claude/**"] }));
 		const { env } = ran();
 		assert.equal(env.CLAUDE_CONFIG_DIR, join(s.home, "claude"));
@@ -193,6 +196,9 @@ describe("ClaudeEngine (#172)", () => {
 		assert.equal(env.CREW_CLAUDE_ROOT, s.project);
 		assert.equal(env.CREW_ROLE, "worker");
 		assert.equal(env.CREW_ALLOWED_COMMANDS, undefined, "never from crew's shell");
+		for (const k of ["CREW_JEV_CHANNEL", "CREW_JEV_TOKEN", "TYPESAFE_API_KEY"]) assert.equal(env[k], undefined, `${k}: never from crew's shell (#205)`);
+		assert.equal(claudeEnv(req(), { typesafe_api_key: "k", crew_jev_token: "t" }, {}, "win32").typesafe_api_key, undefined, "any letter case on Windows");
+		assert.equal(claudeEnv(req(), { crew_jev_token: "t" }, {}, "win32").crew_jev_token, undefined);
 		assert.equal(env.CREW_GRANTED_COMMANDS, '["npm test"]');
 		assert.equal(env.CREW_TIER2_GLOBS, '[".claude/**"]');
 		for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "CLAUDE_ADDITIONAL_DIRECTORIES", "ANTHROPIC_MODEL", "ANTHROPIC_CUSTOM_HEADERS"]) assert.equal(env[k], undefined, k);
@@ -202,6 +208,80 @@ describe("ClaudeEngine (#172)", () => {
 		assert.equal(claudeEnv(req(), { claude_code_git_bash_path: "b" }, {}, "win32").claude_code_git_bash_path, "b");
 		for (const k of ["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"]) assert.equal(env[k], "1", k);
 		assert.equal(env.KEEP_ME, "yes");
+	});
+
+	test("#205: Jev through the step's broker: a safe rating runs, a high one parks, none is Jev unavailable; the rest never reach Jev", async () => {
+		const asked: string[] = [];
+		let p: number | undefined = 0.1;
+		const jev = async (): Promise<JevAccess> => ({ from: "TYPESAFE_API_KEY", classify: async (c) => (asked.push(c), p === undefined ? Promise.reject(new Error("down")) : p) });
+		const KEY = "ts-KNOWN-KEY-205-claude";
+		const r = req();
+		const safe = await engine(fakeEnv({ TYPESAFE_API_KEY: KEY }), { jev }).runStep(r);
+		assert.deepEqual(asked, ["npm test"], "the read, the push and the subagent's grep never reach Jev");
+		assert.deepEqual(safe.blocked, ["git push origin main"]);
+		assert.equal(safe.asks, undefined);
+		assert.doesNotMatch(safe.text, /Jev is not available/);
+		const { env } = ran();
+		assert.ok(env.CREW_JEV_CHANNEL && /^[0-9a-f]{64}$/.test(env.CREW_JEV_TOKEN), "the hook gets the channel and the token");
+		assert.equal(env.TYPESAFE_API_KEY, undefined, "never the key");
+		const logText = readFileSync(join(s.home, "claude-steps", r.sessionId, "gate-log.jsonl"), "utf8");
+		assert.deepEqual(parseGateLog(logText).map((l) => [l.tool_use_id, l.decision, l.jev]), [["toolu_01read", "allow", undefined], ["toolu_02push", "deny", undefined], ["toolu_03test", "allow", 0.1], ["toolu_04sub", "allow", undefined]]);
+		for (const [what, text] of [["the env", JSON.stringify(env)], ["the gate log", logText], ["the step's text", JSON.stringify(safe)], ["the hook answers", readFileSync(`${s.out}.hooks.jsonl`, "utf8")]]) assert.ok(!text.includes(KEY), `no key in ${what}`);
+		if (process.platform !== "win32") assert.ok(!existsSync(env.CREW_JEV_CHANNEL), "the broker stops with the step");
+		p = 0.9;
+		assert.deepEqual((await engine(fakeEnv(), { jev }).runStep(req())).asks, [{ command: "npm test", reason: "Jev: possibly destructive (90%)" }]);
+		p = undefined;
+		const down = await engine(fakeEnv(), { jev }).runStep(req());
+		assert.deepEqual(down.asks, [{ command: "npm test", reason: "Unchecked command (Jev unavailable)" }]);
+		assert.doesNotMatch(down.text, /Jev is not available/, "Jev had a key: the gate log has the misses");
+		const none = await engine().runStep(req());
+		assert.deepEqual(none.asks, [{ command: "npm test", reason: "Unchecked command" }], "no key: as before #205");
+		assert.equal(ran().env.CREW_JEV_CHANNEL, undefined);
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_IN_USE: "1", TYPESAFE_API_KEY: KEY }), { jev }).runStep(req()), (e: Error) => /already in use/.test(e.message) && !e.message.includes(KEY), "no key in an error");
+	});
+
+	test("#205: after the in-use retry, the broker's note compares only that attempt's requests with its gate log", async () => {
+		const jev = async (): Promise<JevAccess> => ({ from: "TYPESAFE_API_KEY", classify: async () => 0.1 });
+		rmSync(`${s.out}.calls.jsonl`, { force: true });
+		const result = await engine(fakeEnv({ FAKE_CLAUDE_IN_USE: "late" }), { jev }).runStep(req({ resume: true, prompt: "go on", startPrompt: "the whole prompt" }));
+		assert.equal(readFileSync(`${s.out}.calls.jsonl`, "utf8").trim().split("\n").length, 2, "two attempts, both asked Jev for npm test");
+		assert.doesNotMatch(result.text, /Jev's broker got/);
+	});
+
+	test("#205: the key from Pi's login through a fake CREW_PI reaches only crew's classifier, never the step", async () => {
+		const KEY = "ts-KNOWN-KEY-205-pi";
+		const pi = join(s.dir, process.platform === "win32" ? "fake-pi.cmd" : "fake-pi");
+		const body = `process.stdout.write(${JSON.stringify(`${KEY}
+`)});
+`;
+		writeFileSync(join(s.dir, "fake-pi.cjs"), body);
+		writeFileSync(pi, process.platform === "win32" ? `@"${process.execPath}" "${join(s.dir, "fake-pi.cjs")}" %*\r\n` : `#!${process.execPath}\n${body}`, { mode: 0o755 });
+		const keys: string[] = [];
+		const jev = async (): Promise<JevAccess> => {
+			const k = await jevKey({ CREW_PI: pi });
+			if (!("key" in k)) return { unavailable: k.reason };
+			keys.push(k.key);
+			return { from: k.from, classify: async () => 0.2 };
+		};
+		const r = req();
+		const result = await engine(fakeEnv({ CREW_PI: pi }), { jev }).runStep(r);
+		assert.deepEqual(keys, [KEY], "found through Pi's own command");
+		assert.equal(result.asks, undefined, "npm test ran on Jev's 0.2");
+		const seen = [JSON.stringify(ran().env), readFileSync(join(s.home, "claude-steps", r.sessionId, "gate-log.jsonl"), "utf8"), JSON.stringify(result)];
+		for (const text of seen) assert.ok(!text.includes(KEY));
+	});
+
+	test("#205: no secret reaches a Claude Code step's environment but ANTHROPIC_API_KEY, Claude Code's login", async () => {
+		const fakes: Record<string, string> = { OPENAI_API_KEY: "F-key-1", NPM_TOKEN: "F-token-2", MY_SECRET: "F-secret-3", PGPASSWORD: "F-password-4", MYSQL_PASSWD: "F-passwd-5", AZURE_CREDENTIALS: "F-credential-6", SSH_PRIVATE: "F-private-7", AWS_BEARER_TOKEN_BEDROCK: "F-bedrock-8", GOOGLE_APPLICATION_CREDENTIALS: "/F-google-9.json", DATABASE_URL: "postgres://u:F-url-10@db/x", TYPESAFE_KEY: "F-ts-11", typesafe_api_key: "F-ts-12" };
+		await engine(fakeEnv({ ...fakes, ANTHROPIC_API_KEY: "sk-ant-login", HOME: "/home/x", REDIS_URL: "redis://cache:6379" })).runStep(req());
+		const { env } = ran();
+		const text = JSON.stringify(env);
+		for (const [k, v] of Object.entries(fakes)) assert.ok(!text.includes(v), `${k}: not in the step's environment`);
+		assert.equal(env.ANTHROPIC_API_KEY, "sk-ant-login");
+		assert.equal(env.HOME, "/home/x");
+		assert.equal(env.REDIS_URL, "redis://cache:6379", "a URL with no password stays");
+		assert.ok(env.PATH ?? env.Path);
+		assert.ok(env.CREW_CLAUDE_GATE_LOG && env.CREW_ROLE, "crew's own step variables stay");
 	});
 
 	test("ANTHROPIC_BASE_URL and the other endpoint or vendor variables refuse the step", async () => {
@@ -456,7 +536,7 @@ describe("the Claude Code engine's arguments and the router (#172)", () => {
 		for (const model of ["anthropic/claude-sonnet-5-5", "openai/gpt-6-sol", "google/gemini-3", "anthropic-proxy/x"]) await router.runStep(req({ model }));
 		assert.deepEqual(seen, ["claude:anthropic/claude-sonnet-5-5", "pi:openai/gpt-6-sol", "pi:google/gemini-3", "pi:anthropic-proxy/x"]);
 		assert.equal(router.sandbox, false);
-		assert.equal(router.jev, false);
+		assert.equal((router as Engine).jev, undefined, "#205: Claude Code steps ask Jev too, so the #69 warning follows the Jev key");
 	});
 
 	test("remainingUsd: the job's cap less its spend, or crew's spending cap less the window's spend, whichever is less", () => {

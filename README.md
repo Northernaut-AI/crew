@@ -328,7 +328,8 @@ CREW_ENGINE=claude crew run "add a health check" --repo ~/dev/app
 Local jobs only, on the `crew` profile: crew refuses it with `--ci`, `crew-plain`, a `sandbox` and
 `crew improve`. Each Claude Code step gets only its role's tools, no MCP, none of your settings, and
 crew's permission gate as a hook that blocks the call when it fails, run from a copy crew takes at the
-step's start; crew kills a step at the first tool that ran without the hook's answer. There is no Jev, so steps park more. See
+step's start; crew kills a step at the first tool that ran without the hook's answer. The gate asks Jev through a broker in crew's
+process, so the key never enters the step (ADR 0022); with no Jev key, steps park more. See
 [Claude Code engine](docs/handbook/configuration.md#claude-code-engine) and
 `docs/adr/0021-claude-code-engine.md`. Measure a real step's cost before you use it for real jobs:
 Claude Code's own setup is large.
@@ -356,8 +357,8 @@ prompt holds the repo's `AGENTS.md` and the skills list. Cost comes from Pi Dura
 
 Limits:
 - Local jobs only: `--ci` refuses it.
-- No Jev: a command the gate would ask Jev about is blocked. That includes `git add` and `git commit`,
-  so crew commits each worker round itself (`fix: worker round <N> (crew)`, no repo hooks), as in CI
+- Jev in crew's process (ADR 0022): a command the gate would ask Jev about runs when Jev rates it safe, and
+  is blocked with no Jev key or no answer. Crew still commits each worker round itself (`fix: worker round <N> (crew)`, no repo hooks), as in CI
   and the sandbox; the worker is told not to commit.
 - Tools: `read`, `write`, `edit` and `bash` only. No `grep`, `find`, `ls` and no Arc MCP tools.
 - No Docker sandbox: a step with `.crew.json` `sandbox` fails (`DurableEngine does not support the sandbox yet`).

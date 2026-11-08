@@ -184,4 +184,22 @@ describe("panel health: the Claude Code engine (#172)", () => {
 		assert.equal(byId(chosen, "claude").status, "fail", "chosen but not installed");
 		assert.equal(byId(chosen, "claude-gate").status, "fail", "no gate rules to copy");
 	});
+
+	test("#205: whether Claude Code steps get Jev: TYPESAFE_API_KEY, else Pi's login by `pi auth check`, never a key", async () => {
+		const { home, piDir } = fixture();
+		const pi = process.platform === "win32" ? "pi.cmd" : "pi";
+		const seen: string[] = [];
+		const exec = (table: Record<string, { code: number; out: string }>): Exec => async (cmd, args) => (seen.push(`${cmd} ${args.join(" ")}`), fakeExec({ [`${claude} --version`]: { code: 0, out: "2.1.319" }, ...table })(cmd, args));
+		const key = await checkHealth({ home, piDir, exec: exec({}), env: { TYPESAFE_API_KEY: "SECRET-JEV" }, piRepo: join(home, "npi") });
+		assert.deepEqual([byId(key, "claude-jev").status, byId(key, "claude-jev").detail], ["ok", "Jev: from TYPESAFE_API_KEY"]);
+		assert.doesNotMatch(JSON.stringify(key), /SECRET/);
+		const check = process.platform === "win32" ? `cmd.exe /d /s /c ${pi} auth check --provider typesafe` : `${pi} auth check --provider typesafe`;
+		const login = await checkHealth({ home, piDir, exec: exec({ [check]: { code: 0, out: "ready SECRET-PRINTED" } }), env: {}, piRepo: join(home, "npi") });
+		assert.deepEqual([byId(login, "claude-jev").status, byId(login, "claude-jev").detail], ["ok", "Jev: from Pi's login"]);
+		assert.doesNotMatch(JSON.stringify(login), /SECRET/, "Pi's output is never shown");
+		const none = await checkHealth({ home, piDir, exec: exec({ [check]: { code: 1, out: "not_ready" } }), env: {}, piRepo: join(home, "npi") });
+		assert.deepEqual([byId(none, "claude-jev").status, byId(none, "claude-jev").detail], ["warn", "Jev: not available (steps park on unchecked commands)"]);
+		assert.ok(seen.includes(check), seen.join("; "));
+		assert.ok(!seen.some((c) => /--credentials|print-api-key/.test(c)), "never a command that prints the key");
+	});
 });

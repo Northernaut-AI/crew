@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -55,6 +55,9 @@ function faux(script: Record<string, FauxResponseStep[]>) {
 const text = (t: string) => fauxAssistantMessage(t);
 const bash = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" });
 
+/** No Jev unless a test gives one (#205): no test runs this machine's Pi for a key. */
+const NO_JEV = async () => ({ unavailable: "none in this test" });
+
 const step = (cwd: string, over: Partial<StepRequest> = {}): StepRequest => ({
 	role: "planner", sessionId: "j1-planner-r1", model: "fauxa/m1", tools: ["read"], prompt: "go", cwd, resume: false, ...over,
 });
@@ -66,7 +69,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		writeFileSync(join(cwd, "AGENTS.md"), "House rule: be brief.");
 		let request: any;
 		const models = faux({ fauxa: [(ctx) => ((request = ctx), text("PLAN OK"))] });
-		const result = await new DurableEngine({ home, models, piRepo }).runStep(step(cwd, { tools: ["read", "grep", "mcp__arc__get_skill"] }));
+		const result = await new DurableEngine({ jev: NO_JEV, home, models, piRepo }).runStep(step(cwd, { tools: ["read", "grep", "mcp__arc__get_skill"] }));
 		assert.equal(result.text, "PLAN OK");
 		assert.equal(result.cost, 0);
 		assert.equal(result.toolCalls, 0);
@@ -83,7 +86,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const cwd = fresh("repo");
 		mkdirSync(join(cwd, "src"));
 		const models = faux({ fauxa: [bash("rm -rf src"), text("done")] });
-		const result = await new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+		const result = await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
 		assert.deepEqual(result.blocked, ["rm -rf src"]);
 		assert.equal(result.asks, undefined, "a dangerous command is never grantable (#101)");
 		assert.equal(result.toolCalls, 1);
@@ -93,7 +96,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 	test("a command the gate could not check comes back in full, for a person to grant (#101)", async () => {
 		const command = `echo ${"x".repeat(200)} > out.txt`;
 		const models = faux({ fauxa: [bash(command), text("done")] });
-		const result = await new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+		const result = await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
 		assert.deepEqual(result.asks, [{ command, reason: "Unchecked command" }]);
 		assert.equal(result.blocked?.[0], command.slice(0, 120));
 	});
@@ -104,9 +107,71 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		writeFileSync(join(home, "panel", "token"), "SECRET-TOKEN");
 		let seen = "";
 		const models = faux({ fauxa: [fauxAssistantMessage(fauxToolCall("read", { path: join(home, "panel", "token") }), { stopReason: "toolUse" }), (ctx) => ((seen = JSON.stringify(ctx.messages)), text("done"))] });
-		await new DurableEngine({ home, models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["read"] }));
+		await new DurableEngine({ jev: NO_JEV, home, models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["read"] }));
 		assert.match(seen, /crew worker may not read or change crew's own state \(the panel token, settings, job and run files\): read/);
 		assert.doesNotMatch(seen, /SECRET-TOKEN/);
+	});
+
+	test("#205: Jev in crew's process: a safe rating runs the command, a high one or none refuses; outbound never reaches Jev", async () => {
+		const asked: string[] = [];
+		const jevOf = (p: number | Error) => async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), p instanceof Error ? Promise.reject(p) : p) });
+		const run = async (p: number | Error | undefined, command: string) => {
+			const cwd = fresh("repo");
+			const jev = p === undefined ? async () => ({ unavailable: "no key in this test" }) : jevOf(p);
+			const result = await new DurableEngine({ home: fresh("home"), models: faux({ fauxa: [bash(command), text("done")] }), piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+			return { result, cwd };
+		};
+		const safe = await run(0.1, "echo hi > out.txt");
+		assert.ok(existsSync(join(safe.cwd, "out.txt")), "Jev rated it safe: it ran");
+		assert.deepEqual(safe.result.blocked, []);
+		assert.deepEqual((await run(0.3, "echo hi > out.txt")).result.asks, [{ command: "echo hi > out.txt", reason: "Jev: possibly destructive (30%)" }]);
+		const down = await run(new Error("down"), "echo hi > out.txt");
+		assert.deepEqual(down.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command (Jev unavailable)" }]);
+		assert.ok(!existsSync(join(down.cwd, "out.txt")));
+		assert.deepEqual(asked, ["echo hi > out.txt", "echo hi > out.txt", "echo hi > out.txt"]);
+		await run(0, "git push origin main");
+		await run(0, "rm -rf src");
+		assert.equal(asked.length, 3, "outbound and dangerous never reach Jev");
+		const none = await run(undefined, "echo hi > out.txt");
+		assert.deepEqual(none.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command" }], "no key: as before #205");
+		assert.equal(none.result.text, "done\n\nJev is not available to durable engine steps: no key in this test");
+	});
+
+	test("#206: a step's commands get the Pi step's environment with no key or token, never crew's own CREW_* values", async (t) => {
+		const fake = { TYPESAFE_API_KEY: "ts-FAKE-1", ANTHROPIC_API_KEY: "sk-ant-FAKE-2", OPENAI_API_KEY: "sk-FAKE-3", GH_TOKEN: "gh-FAKE-4", GITHUB_TOKEN: "gh-FAKE-5", AWS_SECRET_ACCESS_KEY: "aws-FAKE-6",
+			MY_SECRET: "F-secret-7", PGPASSWORD: "F-password-8", MYSQL_PASSWD: "F-passwd-9", AZURE_CREDENTIALS: "F-credential-10", SSH_PRIVATE: "F-private-11", AWS_BEARER_TOKEN_BEDROCK: "F-bedrock-12", GOOGLE_APPLICATION_CREDENTIALS: "/F-google-13.json", DATABASE_URL: "postgres://u:F-url-14@db/x",
+			CREW_ALLOWED_COMMANDS: '["rm -rf /"]' };
+		for (const [k, v] of Object.entries(fake)) {
+			const was = process.env[k];
+			process.env[k] = v;
+			t.after(() => (was === undefined ? delete process.env[k] : (process.env[k] = was)));
+		}
+		const cwd = fresh("repo");
+		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async () => 0 });
+		// Granted, so they run (a grant comes before Jev); Jev at 0 would let `echo ok > h` run.
+		const models = faux({ fauxa: [bash("printenv TYPESAFE_API_KEY > f"), bash("env > g"), bash("echo ok > h"), text("done")] });
+		const result = await new DurableEngine({ home: fresh("home"), models, piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: ["printenv TYPESAFE_API_KEY > f", "env > g"] }));
+		assert.equal(result.blocked?.length, 0, JSON.stringify(result.blocked));
+		const env = Object.fromEntries(readFileSync(join(cwd, "g"), "utf8").split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+		const seen = `${readFileSync(join(cwd, "f"), "utf8")}${readFileSync(join(cwd, "g"), "utf8")}`;
+		for (const [k, v] of Object.entries(fake)) if (k !== "CREW_ALLOWED_COMMANDS") assert.ok(!seen.includes(v), `no ${k} in the step's commands`);
+		assert.equal(env.CREW_ALLOWED_COMMANDS, undefined, "never from crew's own environment");
+		assert.equal(env.CREW_ROLE, "worker", "the job's own variables are there");
+		assert.ok(env.PATH ?? env.Path, "the rest of the environment is there");
+		assert.ok(existsSync(join(cwd, "h")));
+	});
+
+	test("#205: Tier 2, crew state, a grant, the allowed list and environment readers never reach Jev", async () => {
+		const asked: string[] = [];
+		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), 0) });
+		const home = fresh("home");
+		mkdirSync(join(home, "panel"));
+		writeFileSync(join(home, "panel", "token"), "SECRET-TOKEN");
+		const commands = ["echo x > package.json", `cat ${join(home, "panel", "token")}`, "touch granted.txt", "npm run lint", "printenv", "env"];
+		const models = faux({ fauxa: [...commands.map(bash), text("done")] });
+		const result = await new DurableEngine({ home, models, piRepo, jev }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: ["touch granted.txt"], allowedCommands: ["npm run lint"] }));
+		assert.deepEqual(asked, []);
+		assert.deepEqual(result.asks?.map((a) => [a.command, a.reason]), [["printenv", "Unchecked command"], ["env", "Unchecked command"]], "environment readers: the plain refusal, grantable");
 	});
 
 	test("gate rules older than northernaut-pi ab2a368, or none, stop the step before it starts: it fails closed, never allows", async () => {
@@ -116,7 +181,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 			writeFileSync(join(old, "extensions", "lib", "gate-rules.ts"), body);
 			return old;
 		};
-		const run = (piRepo: string) => new DurableEngine({ home: fresh("home"), models: faux({ fauxa: [text("never")] }), piRepo }).runStep(step(fresh("repo")));
+		const run = (piRepo: string) => new DurableEngine({ jev: NO_JEV, home: fresh("home"), models: faux({ fauxa: [text("never")] }), piRepo }).runStep(step(fresh("repo")));
 		await assert.rejects(run(gate("export const isOutbound = () => false;\n")), /have no isDangerous, .*crewStateHit.*: update your northernaut-pi checkout \(ab2a368 or later\)/);
 		// 37cf2a1 (#20): a text check only, no grants, no added globs.
 		const fns = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "touchesCrewState"];
@@ -127,7 +192,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 	test("a granted command runs as typed; with one more word it is refused, and a settings Tier 2 glob is enforced (#101, #145)", async () => {
 		const cwd = fresh("repo");
 		const models = faux({ fauxa: [bash("touch a.txt"), bash("touch a.txt b.txt"), fauxAssistantMessage(fauxToolCall("write", { path: "web/x.txt", content: "x" }), { stopReason: "toolUse" }), text("done")] });
-		const result = await new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash", "write"], grantedCommands: ["touch a.txt"], tier2Globs: ["web/**"] }));
+		const result = await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash", "write"], grantedCommands: ["touch a.txt"], tier2Globs: ["web/**"] }));
 		assert.ok(existsSync(join(cwd, "a.txt")), "the grant ran");
 		assert.ok(!existsSync(join(cwd, "b.txt")), "no extra words");
 		assert.deepEqual(result.asks, [{ command: "touch a.txt b.txt", reason: "Unchecked command" }]);
@@ -139,8 +204,8 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const home = fresh("home");
 		const cwd = fresh("repo");
 		const [a, b] = await Promise.all([
-			new DurableEngine({ home, models: faux({ fauxa: [text("one")] }), piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1" })),
-			new DurableEngine({ home, models: faux({ fauxa: [text("two")] }), piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j2-worker-r1" })),
+			new DurableEngine({ jev: NO_JEV, home, models: faux({ fauxa: [text("one")] }), piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1" })),
+			new DurableEngine({ jev: NO_JEV, home, models: faux({ fauxa: [text("two")] }), piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j2-worker-r1" })),
 		]);
 		assert.deepEqual([a.text, b.text], ["one", "two"]);
 		assert.ok(existsSync(join(home, "durable", "j1.sqlite")));
@@ -152,7 +217,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const cwd = fresh("repo");
 		const command = "touch started && sleep 5";
 		const req = step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], allowedCommands: [command] });
-		const first = new DurableEngine({ home, models: faux({ fauxa: [bash(command)] }), piRepo });
+		const first = new DurableEngine({ jev: NO_JEV, home, models: faux({ fauxa: [bash(command)] }), piRepo });
 		const running = first.runStep(req);
 		running.catch(() => undefined);
 		// Close only once bash is really running (its marker file exists), at most 10 s.
@@ -165,7 +230,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		await assert.rejects(running);
 		let seen: any;
 		const models = faux({ fauxa: [(ctx) => ((seen = ctx.messages.at(-1)), text("finished"))] });
-		const result = await new DurableEngine({ home, models, piRepo }).runStep({ ...req, resume: true, prompt: "continue" });
+		const result = await new DurableEngine({ jev: NO_JEV, home, models, piRepo }).runStep({ ...req, resume: true, prompt: "continue" });
 		assert.equal(result.text, "finished");
 		// Pi Durable never reruns a bash call it cut off: the model gets an `interrupted` error result instead.
 		assert.equal(seen.role, "toolResult");
@@ -177,14 +242,14 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 	test("a finished step is not run again on resume", async () => {
 		const home = fresh("home");
 		const cwd = fresh("repo");
-		await new DurableEngine({ home, models: faux({ fauxa: [text("PLAN")] }), piRepo }).runStep(step(cwd));
-		const again = await new DurableEngine({ home, models: faux({ fauxa: [] }), piRepo }).runStep(step(cwd, { resume: true }));
+		await new DurableEngine({ jev: NO_JEV, home, models: faux({ fauxa: [text("PLAN")] }), piRepo }).runStep(step(cwd));
+		const again = await new DurableEngine({ jev: NO_JEV, home, models: faux({ fauxa: [] }), piRepo }).runStep(step(cwd, { resume: true }));
 		assert.equal(again.text, "PLAN");
 	});
 
 	test("a model error fails the step", async () => {
 		const models = faux({ fauxa: [fauxAssistantMessage("", { stopReason: "error", errorMessage: "invalid request" })] });
-		await assert.rejects(new DurableEngine({ home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"))), /durable run did not finish cleanly \(model_error: invalid request/);
+		await assert.rejects(new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"))), /durable run did not finish cleanly \(model_error: invalid request/);
 	});
 
 	test("a sandbox job fails before any container starts (no image pull first)", async () => {
@@ -195,7 +260,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const home = fresh("home");
 		const docker = new FakeDocker();
 		const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
-		const crew = new Crew(new Store(home), new DurableEngine({ home, models: faux({ fauxa: [] }), piRepo }), new GitActions(), () => sandboxed, undefined, docker);
+		const crew = new Crew(new Store(home), new DurableEngine({ jev: NO_JEV, home, models: faux({ fauxa: [] }), piRepo }), new GitActions(), () => sandboxed, undefined, docker);
 		const job = await crew.start("t", repo);
 		assert.equal(job.status, "failed");
 		assert.match(job.note ?? "", /DurableEngine does not support the sandbox yet/);
@@ -204,17 +269,17 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 
 	test("rejects the sandbox, missing keys and missing gate rules", async () => {
 		const cwd = fresh("repo");
-		const engine = new DurableEngine({ home: fresh("home"), models: faux({ fauxa: [] }), piRepo });
+		const engine = new DurableEngine({ jev: NO_JEV, home: fresh("home"), models: faux({ fauxa: [] }), piRepo });
 		await assert.rejects(engine.runStep(step(cwd, { sandbox: { name: "crew-j1", root: cwd } })), /DurableEngine does not support the sandbox yet/);
 		await assert.rejects(engine.runStep(step(cwd, { sessionId: "../x-planner-r1" })), /refusing session id/);
 		const saved = process.env.ANTHROPIC_API_KEY;
 		delete process.env.ANTHROPIC_API_KEY;
 		try {
-			await assert.rejects(new DurableEngine({ home: fresh("home"), piRepo }).runStep(step(cwd, { model: "anthropic/claude-sonnet-5-5" })), /no API key for anthropic/);
+			await assert.rejects(new DurableEngine({ jev: NO_JEV, home: fresh("home"), piRepo }).runStep(step(cwd, { model: "anthropic/claude-sonnet-5-5" })), /no API key for anthropic/);
 		} finally {
 			if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
 		}
-		await assert.rejects(new DurableEngine({ home: fresh("home"), models: faux({ fauxa: [] }), piRepo: fresh("nopi") }).runStep(step(cwd)), /gate rules .* not found/);
+		await assert.rejects(new DurableEngine({ jev: NO_JEV, home: fresh("home"), models: faux({ fauxa: [] }), piRepo: fresh("nopi") }).runStep(step(cwd)), /gate rules .* not found/);
 	});
 
 	test("full flow on DurableEngine", async () => {
@@ -233,7 +298,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const write = fauxAssistantMessage(fauxToolCall("write", { path: "a.txt", content: "x\n" }), { stopReason: "toolUse" });
 		const models = faux({ fauxa: [text("PLAN"), write, text("done")], fauxb: [text("Verdict: APPROVE")] });
 		const home = join(dir, "home");
-		const crew = new Crew(new Store(home), new DurableEngine({ home, models, piRepo }), new GitActions());
+		const crew = new Crew(new Store(home), new DurableEngine({ jev: NO_JEV, home, models, piRepo }), new GitActions());
 		let job = await crew.start("add a.txt", repo);
 		assert.equal(job.status, "awaiting_plan_approval", job.note);
 		job = await crew.approve(job.id);

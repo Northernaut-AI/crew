@@ -51,6 +51,9 @@ export function withCost(e: unknown, cost: number): StepError {
 	return err;
 }
 
+/** Pi's command when CREW_PI is not set: `pi`, `pi.cmd` on Windows (spawn reaches cmd.exe only through a name ending in .cmd). */
+export const defaultPiCommand = (platform: NodeJS.Platform = process.platform): string => (platform === "win32" ? "pi.cmd" : "pi");
+
 /** Pi's agent folder: its settings.json lists the packages Pi loads. */
 export const defaultPiDir = (env: NodeJS.ProcessEnv = process.env) => env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 
@@ -104,7 +107,7 @@ export class PiEngine implements Engine {
 	 * `dropEnv`: variables Pi (and every command it runs) must not get, e.g. the GitHub token in CI. `spawnPi`: tests only, to reach
 	 * the child's streams (a Windows-only pipe error, #82).
 	 */
-	constructor(command = process.env.CREW_PI ?? (process.platform === "win32" ? "pi.cmd" : "pi"), timeoutMs = 45 * 60_000, dropEnv: string[] = [], spawnPi: typeof spawn = spawn) {
+	constructor(command = process.env.CREW_PI ?? defaultPiCommand(), timeoutMs = 45 * 60_000, dropEnv: string[] = [], spawnPi: typeof spawn = spawn) {
 		if (/["%!^&|<>]/.test(command)) throw new Error(`Unsafe CREW_PI path: ${command}`);
 		this.command = command;
 		this.timeoutMs = timeoutMs;
@@ -217,13 +220,13 @@ function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /**
  * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
- * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE and CREW_SANDBOX/CREW_SANDBOX_ROOT come only from the job,
+ * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE, CREW_SANDBOX/CREW_SANDBOX_ROOT and CREW_JEV_CHANNEL/CREW_JEV_TOKEN (the Claude Code engine's Jev broker, #205) come only from the job,
  * never from crew's own environment (a value in your shell would reach every step). A step with repo scripts (#176, `scriptShell`) gets
  * npm_config_script_shell set to npm's default shell (`npmScriptShell`), so no `.npmrc`, the worktree's or yours, can point `npm run` at another
- * program. This is the Pi engine only: DurableEngine does not set it. A `.npmrc` `node-options` can still run worker code (the trust of #69).
+ * program. The durable engine uses it too, for its commands (#206). A `.npmrc` `node-options` can still run worker code (the trust of #69).
  */
 export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[], platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
-	const fromJob = ["CREW_ROLE", "CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
+	const fromJob = ["CREW_ROLE", "CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_SANDBOX", "CREW_SANDBOX_ROOT", "CREW_JEV_CHANNEL", "CREW_JEV_TOKEN"];
 	// Windows reads `crew_tier2_exclude` as CREW_TIER2_EXCLUDE: there a name in any letter case is the same variable (#82).
 	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
 	const dropped = new Set([...dropEnv, ...fromJob].map(name));

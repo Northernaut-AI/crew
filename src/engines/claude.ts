@@ -8,13 +8,16 @@ import { isClosedPipe, killTree, stepEnv, withCost } from "../engine.ts";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
 import { ClaudeJsonCollector, parseGateLog } from "./claude-json.ts";
 import { loadGateRules } from "./durable-gate.ts";
+import { type JevAccess, jevAccess, withJevNote } from "./jev.ts";
+import { brokerNote, stepBroker } from "./jev-broker.ts";
+import { withoutSecrets } from "./secrets.ts";
 
 /**
  * The Claude Code engine (#172, ADR 0021), opt-in with CREW_ENGINE=claude, local jobs only: RouterEngine runs `anthropic/*` steps here
  * and every other model on PiEngine. One `claude -p` process per step, with crew's tool list, no MCP, no user, project or local
  * settings (`--restricted`), a crew-only config folder (`<CREW_HOME>/claude`), and crew's permission gate as a PreToolUse hook that
- * fails closed (`onFailure: "block"`), run from a copy taken at the step's start. After the step, every tool call in the stream must
- * have a line in the gate's log.
+ * fails closed (`onFailure: "block"`), run from a copy taken at the step's start, which asks Jev through a broker in crew's process
+ * (#205). After the step, every tool call in the stream must have a line in the gate's log.
  */
 
 /** Crew's tool names as Claude Code's. Arc's MCP tools have none: a Claude Code step runs with no MCP, so they are left out, not refused. */
@@ -27,7 +30,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const PLUGIN = "crew-roles";
 
 /** The files of the gate's snapshot, from this folder: the hook and what it imports. The gate rules come from northernaut-pi. */
-const GATE_FILES = ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts"];
+const GATE_FILES = ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts"];
 
 /** Phase 1 is Anthropic's own service only: these point Claude Code at another endpoint or vendor. */
 const REFUSED_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
@@ -125,8 +128,8 @@ export const hasClaudeLogin = (configDir: string, platform: NodeJS.Platform = pr
 /**
  * The step's environment: `stepEnv` (every CREW_* job variable as it is), with every CLAUDE_* variable of crew's own environment dropped
  * (CLAUDE_CODE_*, CLAUDE_CONFIG_DIR, and the rest: a Claude Code session that runs crew sets dozens, some of which add folders or
- * change the effort) but CLAUDE_CODE_GIT_BASH_PATH, every ANTHROPIC_* but ANTHROPIC_API_KEY (models, headers, beta switches), and
- * CLAUDECODE and CREW_CLAUDE_*; then crew's Claude Code folder, the reductions, and what the hook reads. Throws when a variable points Claude Code at another endpoint or vendor (REFUSED_ENV).
+ * change the effort) but CLAUDE_CODE_GIT_BASH_PATH, every ANTHROPIC_* but ANTHROPIC_API_KEY (models, headers, beta switches),
+ * CLAUDECODE and CREW_CLAUDE_*, and every secret but ANTHROPIC_API_KEY (`withoutSecrets`: Jev's key stays in crew's process, #205); then crew's Claude Code folder, the reductions, and what the hook reads. Throws when a variable points Claude Code at another endpoint or vendor (REFUSED_ENV).
  */
 export function claudeEnv(req: StepRequest, base: NodeJS.ProcessEnv, hook: Record<string, string>, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
 	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
@@ -136,7 +139,7 @@ export function claudeEnv(req: StepRequest, base: NodeJS.ProcessEnv, hook: Recor
 	// Kept: the API key (Anthropic's own service), and Git Bash's path, which Claude Code needs on Windows.
 	const kept = (k: string) => name(k) === "ANTHROPIC_API_KEY" || name(k) === "CLAUDE_CODE_GIT_BASH_PATH";
 	const dropped = (k: string) => !kept(k) && (/^(CLAUDE_|CREW_CLAUDE_|ANTHROPIC_)/.test(name(k)) || name(k) === "CLAUDECODE");
-	return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !dropped(k))), ...STEP_ENV, ...hook };
+	return { ...withoutSecrets(Object.fromEntries(Object.entries(env).filter(([k]) => !dropped(k))), (k) => name(k) === "ANTHROPIC_API_KEY"), ...STEP_ENV, ...hook };
 }
 
 /** The skills of a plugin source folder: each `<name>/SKILL.md`, but `release` (it tags and publishes). */
@@ -212,17 +215,16 @@ const describe = (file: string): string => readFileSync(file, "utf8").match(/^--
 
 export class ClaudeEngine implements Engine {
 	readonly sandbox = false;
-	/** Its gate has no Jev: what Pi's gate would ask Jev about is refused, and may park the job (#101). */
-	readonly jev = false;
 	private readonly command: string;
 	private readonly home: string;
 	private readonly piRepo: string;
 	private readonly timeoutMs: number;
 	private readonly spawnClaude: typeof spawn;
 	private readonly env: NodeJS.ProcessEnv;
+	private readonly jevAccess: () => Promise<JevAccess>;
 
-	/** `command`: CREW_CLAUDE, else `defaultClaudeCommand()`; a `.cmd` runs through cmd.exe. `env`: crew's own (tests give one). `spawnClaude`: tests only. */
-	constructor(o: { command?: string; home?: string; piRepo?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; spawnClaude?: typeof spawn } = {}) {
+	/** `command`: CREW_CLAUDE, else `defaultClaudeCommand()` (a `.cmd` via cmd.exe). `env`: crew's own. `jev`: default `jevAccess(env)`. */
+	constructor(o: { command?: string; home?: string; piRepo?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; jev?: () => Promise<JevAccess>; spawnClaude?: typeof spawn } = {}) {
 		this.command = o.command ?? process.env.CREW_CLAUDE ?? defaultClaudeCommand();
 		if (/["%!^&|<>]/.test(this.command)) throw new Error(`Unsafe CREW_CLAUDE path: ${this.command}`);
 		this.home = o.home ?? process.env.CREW_HOME ?? join(homedir(), ".crew");
@@ -230,6 +232,7 @@ export class ClaudeEngine implements Engine {
 		this.timeoutMs = o.timeoutMs ?? 45 * 60_000;
 		this.spawnClaude = o.spawnClaude ?? spawn;
 		this.env = o.env ?? process.env;
+		this.jevAccess = o.jev ?? (() => jevAccess(this.env));
 	}
 
 	/** Crew's own Claude Code config folder: its login, sessions and state, inside the crew home, which the gate keeps steps out of. */
@@ -262,15 +265,23 @@ export class ClaudeEngine implements Engine {
 		});
 		await this.prepare(req, dir, source, names);
 		const files = { log, marker, login };
+		// Jev's broker for this step, in crew's process (#205): the hook gets its channel and token, never the key.
+		const { broker, unavailable } = await stepBroker(dir, await this.jevAccess());
+		const jevEnv = broker ? { ...env, CREW_JEV_CHANNEL: broker.channel, CREW_JEV_TOKEN: broker.token } : env;
 		let result: StepResult;
+		let since = 0; // the broker's requests before this attempt: its gate log starts empty
 		try {
-			result = await this.spawnStep({ ...req, prompt }, args, env, files);
+			result = await this.spawnStep({ ...req, prompt }, args, jevEnv, files);
 		} catch (e) {
 			// The session did start, but its mark was not written (cut off right after init): once more, as a resume.
 			if (!req.resume || resume || !(e as { sessionInUse?: boolean }).sessionInUse) throw e;
 			writeFileSync(log, "");
-			result = await this.spawnStep(req, argsFor(true), env, files);
+			since = broker?.requests() ?? 0;
+			result = await this.spawnStep(req, argsFor(true), jevEnv, files);
+		} finally {
+			await broker?.close();
 		}
+		result = withJevNote(result, "Claude Code", unavailable, brokerNote(broker, readFileSync(log, "utf8"), since));
 		// Not in the spec's tool map (ADR 0021): Arc's MCP tools are left out, and the step's output says so for the person who reads it.
 		const arc = req.tools.filter((t) => (ARC_TOOLS as readonly string[]).includes(t));
 		return arc.length ? { ...result, text: `${result.text}\n\nClaude Code steps have no Arc tools; left out: ${arc.join(", ")}` } : result;
@@ -373,10 +384,9 @@ export class ClaudeEngine implements Engine {
 	}
 }
 
-/** CREW_ENGINE=claude: `anthropic/*` steps on Claude Code, every other model on Pi, with its own gate, unchanged. No sandbox; Jev only in Pi steps. */
+/** CREW_ENGINE=claude: `anthropic/*` steps on Claude Code, every other model on Pi, with its own gate, unchanged. No sandbox. */
 export class RouterEngine implements Engine {
 	readonly sandbox = false;
-	readonly jev = false;
 	private readonly claude: Engine;
 	private readonly pi: Engine;
 	constructor(claude: Engine, pi: Engine) {
