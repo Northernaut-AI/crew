@@ -45,7 +45,9 @@ const RULES_GLOBS = ["risk-map.yml", ".crew.json", ".pi/**", ".claude/**", "**/.
 export const TOOL_RUN_GLOBS = [
 	...anywhere(["AGENTS.md", "AGENTS.override.md"]),
 	"lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", "lefthook-local.yml", "lefthook-local.yaml", ".lefthook-local.yml", ".pre-commit-config.yaml", ".overcommit.yml", ".huskyrc*", ".lintstagedrc*", "lint-staged.config.*", "simple-git-hooks*", ".simple-git-hooks*",
-	".vscode/tasks.json", ".vscode/launch.json", ".devcontainer/**", ".devcontainer.json", "mise.toml", ".mise.toml", ".tool-versions", ".envrc",
+	".vscode/tasks.json", ".vscode/launch.json", ".vscode/settings.json", ".devcontainer/**", ".devcontainer.json", ".tool-versions", ".envrc",
+	// Pi's skills and agent files from .agents folders, and every config path mise reads (fix round 4)
+	".agents/**", "**/.agents/**", "mise.toml", ".mise.toml", "mise.*.toml", ".mise.*.toml", "mise/**", ".mise/**", ".config/mise.toml", ".config/mise/**",
 ];
 
 /** The #77 list: always a person's call before an unattended push outside a list run, whatever risk-map.yml says. The union of the two rows below. */

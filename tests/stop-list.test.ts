@@ -263,11 +263,13 @@ describe("crew always stops: files that change how crew or your tools run (fix r
 	}
 
 	// fix round 3: agent context files, hook managers, and editor and dev-environment runners
-	const TOOLS = ["AGENTS.md", "pkg/AGENTS.md", "AGENTS.override.md", "web/AGENTS.override.md", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", "lefthook-local.yml", ".pre-commit-config.yaml", ".overcommit.yml", ".huskyrc", ".huskyrc.json", ".lintstagedrc", ".lintstagedrc.mjs", "lint-staged.config.js", "simple-git-hooks.json", ".simple-git-hooks.cjs", ".lefthook.yaml", "lefthook-local.yaml", ".lefthook-local.yml", ".vscode/tasks.json", ".vscode/launch.json", ".devcontainer/devcontainer.json", ".devcontainer/Dockerfile", ".devcontainer.json", "mise.toml", ".mise.toml", ".tool-versions", ".envrc"];
+	const TOOLS = ["AGENTS.md", "pkg/AGENTS.md", "AGENTS.override.md", "web/AGENTS.override.md", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", "lefthook-local.yml", ".pre-commit-config.yaml", ".overcommit.yml", ".huskyrc", ".huskyrc.json", ".lintstagedrc", ".lintstagedrc.mjs", "lint-staged.config.js", "simple-git-hooks.json", ".simple-git-hooks.cjs", ".lefthook.yaml", "lefthook-local.yaml", ".lefthook-local.yml", ".vscode/tasks.json", ".vscode/launch.json", ".devcontainer/devcontainer.json", ".devcontainer/Dockerfile", ".devcontainer.json", "mise.toml", ".mise.toml", ".tool-versions", ".envrc",
+		// fix round 4
+		".agents/skills/x/SKILL.md", "pkg/.agents/skills/y/SKILL.md", ".config/mise.toml", ".config/mise/config.toml", ".config/mise/conf.d/a.toml", "mise.local.toml", ".mise.local.toml", "mise.dev.toml", ".mise/config.toml", "mise/config.toml", ".vscode/settings.json"];
 	for (const map of [{}, { globs: ["src/payments/**"] }]) {
 		test(`agent context files, hook managers and dev-environment runners, ${map.globs ? "with" : "without"} a risk map`, async () => {
 			for (const path of TOOLS) assert.match((await push([f(path)], job({ riskMap: map }))) ?? "", /changes how crew or your tools run .*AGENTS\.md, git hooks and hook managers, .*editor and dev-environment runners/, path);
-			assert.equal(await push([f(".vscode/settings.json"), f("docs/agents.txt")], job({ riskMap: map })), undefined, "other files do not stop");
+			assert.equal(await push([f(".vscode/extensions.json"), f("docs/agents.txt"), f("src/mise.ts")], job({ riskMap: map })), undefined, "other files do not stop");
 		});
 	}
 
