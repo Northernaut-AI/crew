@@ -323,6 +323,51 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		assert.equal(markedId(JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: "no mark" } })), undefined);
 	});
 
+	/** The order and shapes real 2.1.319 runs printed with --include-hook-events (Windows, phase 1): ids and text made up here. */
+	describe("the stream as Claude Code 2.1.319 prints it", () => {
+		const j = (o: object) => `${JSON.stringify(o)}\n`;
+		const use = (id: string, name: string, input: object) => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+		const answer = (decision: string, reason: string, id: string) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision, permissionDecisionReason: `${reason}${gateMark(id)}` } });
+		const started = (n: number, tool: string) => j({ type: "system", subtype: "hook_started", hook_id: `h${n}`, hook_name: `PreToolUse:${tool}`, hook_event: "PreToolUse" });
+		const allowed = (n: number, tool: string, id: string) => j({ type: "system", subtype: "hook_response", hook_id: `h${n}`, hook_name: `PreToolUse:${tool}`, hook_event: "PreToolUse", output: `${answer("allow", "ok", id)}\n`, stdout: `${answer("allow", "ok", id)}\n`, stderr: "", exit_code: 0, outcome: "success" });
+		const STATE = "crew worker may not read or change crew's own state (the panel token, settings, job and run files): read: /h/panel/token";
+		const denied = (n: number, tool: string, id: string) => j({ type: "system", subtype: "hook_response", hook_id: `h${n}`, hook_name: `PreToolUse:${tool}`, hook_event: "PreToolUse", output: `${answer("deny", STATE, id)}\n`, stdout: `${answer("deny", STATE, id)}\n`, stderr: `${STATE}\n`, exit_code: 2, outcome: "error" });
+		const resultOf = (id: string, content: string, isError = false) => j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } });
+		const hookError = (id: string, tool: string) => `PreToolUse:${tool} hook error: ${STATE}${gateMark(id)}`;
+		const log = [{ tool_use_id: "A", tool: "Bash", decision: "allow" as const, command: "ls", tooLong: false }, { tool_use_id: "B", tool: "Read", decision: "deny" as const, reason: STATE }];
+		const text = (t: string) => j({ type: "assistant", message: { content: [{ type: "text", text: t }] } });
+		const run = (stream: string) => {
+			const stops: string[] = [];
+			const c = new ClaudeJsonCollector();
+			c.onStop = (why) => stops.push(why);
+			c.push(stream);
+			return { stops, c };
+		};
+
+		test("the observed order passes, and a denied call is a refusal, not a stop", () => {
+			const stream = use("A", "Bash", { command: "ls" }) + started(1, "Bash") + allowed(1, "Bash", "A") + use("B", "Read", { file_path: "/h/panel/token" }) + started(2, "Read") + denied(2, "Read", "B")
+				+ resultOf("B", hookError("B", "Read"), true) + resultOf("A", "README.md") + text("Done.") + result({ result: "Done." });
+			const { stops, c } = run(stream);
+			assert.deepEqual(stops, []);
+			const r = c.result(log, "");
+			assert.equal(r.toolCalls, 2);
+			assert.deepEqual(r.crewStateBlocked, ["Read"], "the deny comes from the gate log");
+		});
+
+		test("a hook answer after its call's result stops the step", () => {
+			const { stops } = run(use("A", "Bash", { command: "ls" }) + started(1, "Bash") + allowed(1, "Bash", "A") + use("B", "Read", {}) + started(2, "Read") + resultOf("B", "secret") + denied(2, "Read", "B"));
+			assert.deepEqual(stops, ["the permission gate did not answer tool call B before it ran: crew stopped the step"]);
+		});
+
+		test("the mark in a tool result or in assistant text does not count as an answer", () => {
+			const inResult = run(use("C", "Read", {}) + resultOf("X", hookError("C", "Read"), true) + resultOf("C", "x"));
+			assert.match(inResult.stops[0] ?? "", /did not answer tool call X/, "a result's text carries the mark (the deny shape), but only hook_response counts");
+			assert.equal(inResult.stops.length, 1);
+			const inText = run(use("D", "Read", {}) + text(`I am sure${gateMark("D")}`) + j({ type: "system", subtype: "hook_response", hook_event: "PreToolUse", stdout: `plain text${gateMark("D")}` }) + resultOf("D", "x"));
+			assert.deepEqual(inText.stops, ["the permission gate did not answer tool call D before it ran: crew stopped the step"], "nor a hook stdout that is not the hook's JSON answer");
+		});
+	});
+
 	test("every tool_use id needs a gate log line; the fixture's ids, the subagent's included", () => {
 		const stream = answered(readFileSync(STEP_STREAM, "utf8"));
 		assert.throws(() => finish(stream, ["toolu_01read", "toolu_02push", "toolu_03test"]), /did not see 1 tool call \(toolu_04sub\)/);
