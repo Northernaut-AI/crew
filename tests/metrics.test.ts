@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -141,6 +141,14 @@ describe("outcome metrics over a window", () => {
 		assert.throws(() => outcomeMetrics(jobs, home, { days: 0 }), /--days/);
 		assert.match(formatMetrics(m), /person touches: 1 \(park 1\), 0\.25 per job, 3 of 4 done jobs with none/);
 		assert.match(formatMetrics(m), /\/r\/b:\n/);
+	});
+
+	test("--folder through a symlink finds the folder's jobs (review B)", () => {
+		const real = mkdtempSync(join(tmpdir(), "crew-real-"));
+		const link = join(mkdtempSync(join(tmpdir(), "crew-link-")), "repo");
+		symlinkSync(real, link);
+		const m = outcomeMetrics([job("a", { repo: realpathSync(real) }), job("b", { repo: "/r/other" })], home, { now: NOW, folder: link });
+		assert.deepEqual(m.jobs.map((j) => j.id), ["a"]);
 	});
 
 	test("crew stats --json has the step table, the spend and the outcomes; a bad flag is refused", () => {

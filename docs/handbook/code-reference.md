@@ -626,7 +626,7 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `revertedJobs` | Jobs with a `reverted` outcome in `decisions.jsonl`. A broken line is skipped. |
 | `jobMetrics` | One job: touches by cause, park, round limit, rounds, automatic answers and judge grants (worked, failed, open), pushed, merged by crew and reverted (`job.autoMerge` when a job has it, #116, #189), cost. |
 | `totals` | The totals of some jobs, with touches per known job, park rate, rounds per job and cost per merged PR. |
-| `outcomeMetrics` | The jobs created in the last `days`, of all folders or one (its main checkout, `folderKey`), with a total per folder. |
+| `outcomeMetrics` | The jobs created in the last `days`, of all folders or one (its main checkout, by its real path and `folderKey`), with a total per folder. |
 | `totalsLines`, `formatMetrics` | What `crew stats` prints. |
 
 ## src/bench.ts

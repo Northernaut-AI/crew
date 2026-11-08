@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { jobRepo, decisionsFile } from "./decisions.ts";
 import { TOUCH_CAUSES, type TouchCause } from "./job-events.ts";
 import { folderKey } from "./settings.ts";
@@ -93,6 +93,15 @@ export function revertedJobs(home: string): Set<string> {
 	return out;
 }
 
+/** A folder's key: its real path when it exists (a symlink is its target), then `folderKey`. */
+const realFolder = (p: string): string => {
+	try {
+		return folderKey(realpathSync.native(p));
+	} catch {
+		return folderKey(p); // a folder that is gone keeps its path
+	}
+};
+
 const tally = (xs: ("worked" | "failed" | undefined)[]): Tally => ({ worked: xs.filter((x) => x === "worked").length, failed: xs.filter((x) => x === "failed").length, open: xs.filter((x) => x === undefined).length });
 
 /** One job's metrics. */
@@ -107,7 +116,7 @@ export function jobMetrics(job: Job, reverted: Set<string> = new Set()): JobMetr
 	const stops = events?.filter((e) => e.kind === "stop");
 	return {
 		id: job.id,
-		folder: folderKey(jobRepo(job)),
+		folder: realFolder(jobRepo(job)),
 		status: job.status,
 		createdAt: job.createdAt,
 		...(touches ? { touches, touchTotal: Object.values(touches).reduce((a, n) => a + (n ?? 0), 0) } : {}),
@@ -156,7 +165,7 @@ export function outcomeMetrics(jobs: Job[], home: string, o: { days?: number; fo
 	const days = o.days ?? DEFAULT_METRICS_DAYS;
 	if (!(Number.isInteger(days) && days >= 1 && days <= MAX_METRICS_DAYS)) throw new Error(`--days must be a whole number from 1 to ${MAX_METRICS_DAYS}`);
 	const from = new Date((o.now ?? new Date()).getTime() - days * 86_400_000).toISOString();
-	const folder = o.folder === undefined ? undefined : folderKey(o.folder);
+	const folder = o.folder === undefined ? undefined : realFolder(o.folder);
 	const reverted = revertedJobs(home);
 	const picked = jobs.filter((j) => j.createdAt >= from).map((j) => jobMetrics(j, reverted)).filter((m) => folder === undefined || m.folder === folder);
 	const folders = [...new Set(picked.map((m) => m.folder))].sort();
