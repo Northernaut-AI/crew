@@ -223,73 +223,6 @@ p.warn { color: var(--attn); }
 .switch::after { content: ""; position: absolute; inset: -0.5rem; }
 .switch:checked { background: var(--accent); border-color: var(--accent); }
 .switch:checked::before { left: auto; right: 3px; background: var(--bg); }
-.scope-row { margin-top: 0; }
-/* A rule a person must not miss: in the page's flow, next to what it is about, not in a collapsed list. */
-.note { margin: 0.5rem 0 0; padding: 0.6rem 0.8rem; border-left: 3px solid var(--line); border-radius: 0 var(--radius) var(--radius) 0; background: var(--surface); font-size: 0.875rem; }
-.note.warn { border-left-color: var(--attn); }
-.options { margin: 0; padding: 0 0 0.8rem; font-size: 0.875rem; }
-.options dt { margin-top: 0.6rem; font-weight: 600; }
-.options dd { margin: 0.1rem 0 0; }
-.options dd .muted { display: block; }
-/* ---- Files that need a person (Risk map, #149) ---- */
-.note ul { margin: 0.3rem 0; padding-left: 1.25rem; }
-.note p { margin: 0.3rem 0 0; }
-.choice { display: flex; flex-wrap: wrap; gap: 0 1.25rem; border: 0; padding: 0; margin: 0.75rem 0 0; min-width: 0; }
-.choice + .scope-row[hidden] { display: none; }
-.choice legend { padding: 0; font-size: 0.85rem; color: var(--muted); }
-.choice .radio { display: flex; align-items: center; gap: 0.5rem; min-height: var(--tap); margin: 0; font-size: 1rem; color: var(--text); cursor: pointer; }
-.choice input[type="radio"] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
-.risk-list, .rm-rows { margin: 0.5rem 0 0; padding: 0; list-style: none; }
-.risk-list li { padding: 0.25rem 0; overflow-wrap: anywhere; }
-.answers li, .summary li, .precedent { overflow-wrap: anywhere; } /* refs, commands and job ids are long words (#208) */
-.precedent { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.4rem 0; }
-.precedent .grow { min-width: 0; }
-.precedent .btn { flex: none; }
-.precedent p { margin: 0.2rem 0 0; }
-.precedents { list-style: none; padding: 0; margin: 0; }
-.flag:has(#gs-once:checked) #gs-help { display: none; } /* the "from now on" help only with that choice */
-.risk-list .muted { margin-left: 0.25rem; }
-pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
-.risk-list li.removed code { text-decoration: line-through; color: var(--muted); }
-.risk-list .btn.small { margin-left: 0.5rem; vertical-align: baseline; }
-.rm-row + .rm-row { margin-top: 0.5rem; }
-.rm-row .row { flex-wrap: nowrap; }
-.rm-row .field { min-width: 0; }
-.rm-row p:empty, #rm-add-problem:empty { display: none; }
-.rm-row p { margin: 0.2rem 0 0; font-size: 0.875rem; }
-.legend { padding: 0; }
-.legend dd { color: var(--muted); }
-.more { margin-top: 0.5rem; color: var(--muted); font-size: 0.9rem; }
-.more > summary { display: list-item; min-height: var(--tap); padding: 0.6rem 0; cursor: pointer; }
-.more ul { margin: 0 0 0.5rem; padding-left: 1.25rem; }
-.more li + li { margin-top: 0.25rem; }
-.model-head { display: none; }
-/* On a phone the model has the whole width: a cut-off name hides the part that tells two models apart. */
-.model-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "name name" "model model" "level ." "suggest suggest"; gap: 0 0.5rem; padding: 0.85rem 0; }
-.model-head + .model-row { border-top: 0; }
-.model-row + .model-row { border-top: 1px solid var(--line); }
-.role-name { grid-area: name; }
-.role-name b { display: block; font-weight: 600; }
-.role-name b::first-letter { text-transform: uppercase; }
-.role-name p { font-size: 0.875rem; color: var(--muted); margin: 0.1rem 0 0; }
-.role-model { grid-area: model; min-width: 0; }
-.role-level { grid-area: level; min-width: 0; }
-.role-fb-head { grid-area: fbhead; margin: 0.6rem 0 0; font-size: 0.8rem; color: var(--muted); }
-.role-fb { grid-area: fb; min-width: 0; }
-.role-fblevel { grid-area: fblevel; min-width: 0; }
-.model-row.has-fb { grid-template-areas: "name name" "model model" "level ." "fbhead fbhead" "fb fb" "fblevel ." "suggest suggest"; }
-.role-suggest { grid-area: suggest; margin-top: 0.4rem; font-size: 0.85rem; color: var(--muted); overflow-wrap: anywhere; }
-.role-suggest p { margin: 0; }
-.role-suggest button.link { min-height: 0; padding: 0.35rem 0.25rem; font-size: inherit; }
-.col-label { font-size: 0.8rem; margin: 0.5rem 0 0.2rem; }
-@media (min-width: 640px) {
-	.model-head, .model-row { grid-template-columns: 13rem minmax(0, 1fr) 6.5rem; }
-	.model-head { display: grid; gap: 0 0.75rem; padding: 0.6rem 0 0; color: var(--muted); font-size: 0.8rem; }
-	.model-row { grid-template-areas: "name model level" "name suggest suggest"; gap: 0 0.75rem; align-items: start; }
-	.model-row.has-fb { grid-template-areas: "name model level" "name fbhead fbhead" "name fb fblevel" "name suggest suggest"; }
-	.role-fb-head { margin-top: 0.4rem; }
-	.col-label { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-}
 .indent { margin-left: 1.85rem; padding-left: 0.75rem; border-left: 2px solid var(--line); }
 
 .fab {
@@ -342,10 +275,6 @@ pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .doc blockquote p { margin: 0; }
 .doc details { margin: 0.5rem 0 1rem; }
 .doc summary { padding: 0.7rem 0; cursor: pointer; color: var(--muted); font-size: 0.9rem; }
-.pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 2rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
-.pager a { display: inline-flex; align-items: center; min-height: var(--tap); }
-
-main.doc { max-width: 760px; }
 /* Text from an agent or an issue: the handbook's styles, in a box of its own. pre-line keeps the line breaks that agentMarkdown keeps. */
 .doc.md { max-height: 22rem; overflow: auto; margin-top: 0.3rem; padding: 0.3rem 0.8rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-size: 0.92rem; overflow-wrap: anywhere; }
 .sheet .doc.md { max-height: none; }
@@ -356,12 +285,6 @@ main.doc { max-width: 760px; }
 .doc.md hr { margin: 0.75rem 0; border: 0; border-top: 1px solid var(--line); }
 .doc.md li > ul { margin: 0.2rem 0 0; }
 .doc.md pre { background: var(--bg); }
-.doc-nav, .doc-toc { display: none; }
-.doc-nav a, .doc-toc a { display: flex; align-items: center; min-height: var(--tap); padding: 0.25rem 0.7rem; border-radius: 10px; color: var(--muted); text-decoration: none; }
-.doc-nav a[aria-current="page"] { background: var(--accent-bg); color: var(--accent); font-weight: 700; }
-.doc-toc ul { list-style: none; margin: 0; padding: 0; }
-.doc-toc a { font-size: 0.875rem; }
-.doc-toc-title { margin: 0; padding: 0 0.7rem 0.25rem; font-size: 0.875rem; font-weight: 600; }
 
 /* A phone on its side: the bars must not eat the screen. */
 @media (max-height: 500px) and (max-width: 959px) {
@@ -405,20 +328,6 @@ main.doc { max-width: 760px; }
 	.fab { position: static; min-height: var(--tap); border-radius: 12px; box-shadow: none; }
 	.toolbar .fab { margin-left: auto; }
 }
-/* The handbook: chapters at the left. The dropdown stays for a phone. */
-@media (min-width: 960px) {
-	.docs-page { display: grid; grid-template-columns: 15rem minmax(0, 1fr); align-items: start; }
-	.docs-page .top { grid-column: 1 / -1; }
-	.docs-page #chapter { display: none; }
-	.doc-nav { display: block; position: sticky; top: var(--top); height: calc(100dvh - var(--top)); overflow: auto; padding: 0.75rem 0.6rem; border-right: 1px solid var(--line); }
-	main.doc { width: 100%; padding: 1.25rem 2rem 2rem; }
-}
-/* Room for the headings of the chapter as well, in place of the fold-out list. */
-@media (min-width: 1280px) {
-	.docs-page { grid-template-columns: 15rem minmax(0, 1fr) 15rem; }
-	.doc-toc { display: block; position: sticky; top: var(--top); max-height: calc(100dvh - var(--top)); overflow: auto; padding: 1.25rem 0.6rem; }
-	.doc .on-page { display: none; }
-}
 /* List and job side by side. The list scrolls by itself, so you keep your place in it while you read a job. */
 @media (min-width: 1100px) {
 	.split { display: grid; grid-template-columns: minmax(20rem, 26rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; max-width: 90rem; }
@@ -461,110 +370,6 @@ main.doc { max-width: 760px; }
 button.link { min-height: var(--tap); background: transparent; border: 0; padding: 0.25rem 0; text-align: left; color: var(--active); cursor: pointer; }
 button.link .meta { display: block; color: var(--muted); font-size: 0.85rem; }
 .group-title .meta { color: var(--muted); font-size: 0.8rem; font-weight: 400; overflow-wrap: anywhere; }
-
-/* ---- board: the page stops at the screen and each column scrolls by itself, so all three heads stay in view. Height comes from the flex chain, not from sums of bar heights: the warning banner can wrap. ---- */
-body:has(.board) { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
-#view:has(.board) { flex: 1; min-height: 0; width: 100%; max-width: none; padding-bottom: 0.75rem; display: flex; }
-.board { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.6rem; }
-.board > .empty { margin: auto; }
-.board-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-/* The repo is the title of the page, and the way to change it. It sits in one toolbar with the buttons that act on it. The full path is in its tooltip. */
-.repo-switch { display: inline-flex; align-items: center; gap: 0.4rem; min-width: 0; max-width: 100%; min-height: var(--tap); padding: 0 0.5rem 0 0.7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; }
-.repo-mark { flex: none; width: 1.15rem; height: 1.15rem; fill: currentColor; }
-.repo-mark.line { fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linejoin: round; }
-.repo-owner { flex: 0 2 auto; min-width: 2rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.repo-name { flex: 0 1 auto; min-width: 3rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.repo-chevron { flex: none; width: 1.1rem; height: 1.1rem; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.repo-owner + .repo-name { margin-left: -0.15rem; }
-/* A phone gives the repo its own row and shares the next one, so no button is left alone on a line. */
-@media (max-width: 479px) {
-	.repo-switch { flex: 1 1 100%; }
-	.repo-chevron { margin-left: auto; }
-	.board-head > button.btn { flex: 1; }
-}
-.btn.small.icon { display: inline-flex; align-items: center; justify-content: center; padding: 0; color: var(--muted); }
-.btn.small.icon svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-/* List runs (#96): above the columns, never more than a third of the screen. */
-.list-runs { flex: none; max-height: 33dvh; overflow-y: auto; display: grid; gap: 0.5rem; }
-.list-entries { margin: 0.4rem 0; padding: 0; list-style: none; }
-.kanban { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 88%; gap: 0.6rem; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; }
-.board-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; scroll-snap-align: start; background: var(--col-bg); border-radius: var(--radius); }
-.board-col-head { flex: none; display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.65rem 0.8rem 0.5rem; font-size: 0.95rem; }
-.board-col-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; padding: 0.1rem 0.5rem 0.5rem; }
-.board-col-body:focus-visible { outline-offset: -3px; }
-.board-col-body > * + * { margin-top: 0.5rem; }
-.board-col-empty { padding: 1.5rem 0.5rem; text-align: center; }
-.bcard { padding: 0.65rem 0.75rem; }
-.bcard > * + * { margin-top: 0.4rem; }
-.bcard .chip { font-size: 0.75rem; }
-.bcard .row { gap: 0.3rem; }
-/* No padding: it would show a sliver of the fourth line under the cut. */
-button.bcard-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; width: 100%; padding: 0; color: var(--text); font-weight: 600; line-height: 1.3; }
-.bcard-num { color: var(--muted); font-weight: 400; }
-.bcard-do { display: flex; gap: 0.4rem; justify-content: flex-end; }
-/* Labels and the button share a row, so more cards fit in the column. */
-.bcard-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 0.5rem; }
-.bcard-foot > .row { flex: 1; min-width: 0; }
-.bcard-foot > .btn { flex: none; }
-.board-col-head .count { background: var(--surface); }
-.btn.small { padding: 0 0.8rem; font-size: 0.875rem; border-radius: 10px; }
-@media (min-width: 800px) {
-	.kanban { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); grid-auto-columns: auto; overflow: visible; }
-}
-
-/* ---- folder picker: the size never changes, so nothing jumps under your finger while you filter or move between folders. ---- */
-.sheet.picker { height: 85dvh; }
-.picker-body { height: 100%; display: flex; flex-direction: column; }
-.picker-head { flex: none; padding: 1rem 1rem 0.5rem; }
-.picker-head h2 { margin: 0 0 0.6rem; outline: none; }
-.picker-head p:empty { display: none; }
-.picker-panes { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 0.5rem; }
-.picker-panes h3 { margin: 0; padding: 0.6rem 0.5rem 0.25rem; color: var(--muted); font-size: 0.8rem; font-weight: 600; }
-.picker-foot { flex: none; display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.6rem 1rem calc(0.6rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
-.picker-foot .btn { min-width: 0; }
-.picker-foot #picker-use { overflow: hidden; text-overflow: ellipsis; }
-.crumbs { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.1rem; padding: 0.3rem 0.5rem; background: var(--bg); font-size: 0.875rem; font-weight: 600; overflow-wrap: anywhere; }
-.crumb { min-height: var(--tap); min-width: 1.75rem; padding: 0 0.3rem; border: 0; border-radius: 8px; background: transparent; color: var(--active); font-weight: 400; cursor: pointer; }
-.crumb-sep { color: var(--muted); font-weight: 400; }
-.fold-list { list-style: none; margin: 0; padding: 0; }
-.fold-none { padding: 0.75rem 0.5rem; }
-.fold-row { display: flex; align-items: stretch; border-radius: 10px; }
-.fold-main { flex: 1; min-width: 0; min-height: var(--tap); display: flex; align-items: center; gap: 0.55rem; padding: 0.3rem 0.5rem; border: 0; border-radius: 10px; background: transparent; text-align: left; cursor: pointer; }
-.fold-main:focus-visible, .fold-open:focus-visible, .crumb:focus-visible { outline-offset: -3px; }
-.fold-icon { flex: none; width: 1.15rem; height: 1.15rem; fill: none; stroke: var(--muted); stroke-width: 1.75; stroke-linejoin: round; }
-.fold-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.fold-path { display: block; color: var(--muted); font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The width puts this arrow in line with the arrow button on a repo's row. */
-.fold-go { flex: none; width: calc(var(--tap) - 1rem); text-align: center; color: var(--muted); font-size: 1.2rem; line-height: 1; }
-.fold-use { color: var(--accent); font-size: 0.875rem; font-weight: 700; }
-.fold-open { flex: none; width: var(--tap); border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 1.2rem; cursor: pointer; }
-.fold-main:active, .fold-open:active, .crumb:active { background: var(--surface-2); }
-@media (min-width: 640px) {
-	.sheet.picker { max-width: 50rem; height: min(38rem, 85dvh); }
-	.picker-head { padding: 1.25rem 1.5rem 0.75rem; }
-	.picker-foot { padding: 0.75rem 1.5rem; }
-	/* Recent stays beside the folders, as in a file dialog. Each side scrolls by itself. */
-	.picker-panes { display: flex; overflow: hidden; gap: 0.5rem; padding: 0 1rem; border-top: 1px solid var(--line); }
-	.picker-panes > section { flex: 1; min-width: 0; overflow-y: auto; scrollbar-width: thin; padding-bottom: 0.5rem; }
-	.picker-panes > #picker-recent { flex: 0 0 15rem; border-right: 1px solid var(--line); padding-right: 0.5rem; }
-	.picker-panes > #picker-recent[hidden] { display: none; }
-}
-@media (hover: hover) {
-	.fold-main:hover, .fold-open:hover, .crumb:hover { background: var(--surface-2); }
-	.repo-switch, .theme-seg .seg-btn { min-height: 2.25rem; }
-	.theme-seg .seg-btn:hover { color: var(--text); }
-	.repo-switch:hover { border-color: var(--muted); }
-	.btn.small.icon { min-width: 2.25rem; }
-	.btn.small.icon:hover { color: var(--text); }
-	.fold-open:hover { color: var(--text); }
-	.crumb, .fold-main, .fold-open { min-height: 2.25rem; }
-	.btn.small { min-height: 2.25rem; }
-	button.bcard-title { min-height: 0; }
-	button.bcard-title:hover { text-decoration: underline; }
-}
-@media (prefers-reduced-motion: no-preference) {
-	.sheet.picker[open] { animation: sheet-in 0.18s ease-out; }
-}
 
 /* A note can hold a parked job's commands, one per line (#101). */
 .job-note { white-space: pre-wrap; overflow-wrap: anywhere; }

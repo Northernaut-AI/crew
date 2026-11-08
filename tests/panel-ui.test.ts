@@ -11,6 +11,8 @@ import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
+/** Every stylesheet of the panel, in the order the pages load them. */
+const allCss = () => ["app.css", "board.css", "settings.css", "docs.css"].map(ui).join("\n");
 const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
@@ -237,7 +239,7 @@ describe("panel UI files", () => {
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /env\(safe-area-inset-bottom\)/);
 		assert.match(css, /--bg: light-dark\(/);
 		assert.match(css, /:root\[data-theme="dark"\] \{ color-scheme: dark; \}/);
@@ -321,7 +323,7 @@ describe("panel UI files", () => {
 		assert.match(js, /\.showModal\(\)/);
 		assert.match(js, /querySelector\("\[autofocus\]"\) \?\? root\.querySelector\("button, textarea, input, select"\)\)\?\.focus\(\)/, "focus goes to a control, not the scrolling body");
 		assert.doesNotMatch(js, /aria-modal/, "showModal already makes the page inert");
-		assert.match(ui("app.css"), /::backdrop/);
+		assert.match(allCss(), /::backdrop/);
 	});
 
 	test("a refresh keeps what you are doing: filters keep focus, and an unchanged page is not rebuilt", () => {
@@ -351,7 +353,7 @@ describe("panel UI files", () => {
 		const html = ui("index.html");
 		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, 6);
 		assert.doesNotMatch(html, /[▤◫≡⚙]/);
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /@media \(min-width: 960px\)[^]*--rail/);
 		assert.match(css, /@media \(min-width: 1100px\)[^]*\.split/);
 		assert.match(css, /--bar: 0px/);
@@ -364,13 +366,13 @@ describe("panel UI files", () => {
 		assert.match(js, /if \(slug === loaded\) return goToAnchor\(anchor\);/);
 		assert.match(js, /setAttribute\("aria-current", "page"\)/);
 		assert.match(js, /if \(ok\) loaded = slug;/, "a chapter that failed can be asked for again");
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /@media \(min-width: 960px\)[^]*\.docs-page #chapter \{ display: none; \}/);
 		assert.match(css, /main:focus[^{]*\{ outline: none; \}/, "code moves the focus to main: no ring around the page");
 	});
 
 	test("navigation: clear of the notch, clear of the banner, and the current tab is not marked by colour alone", () => {
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /\n\.top \{[^}]*env\(safe-area-inset-top\)/, "the sticky header holds the inset, or it slides under the notch");
 		assert.doesNotMatch(css, /\nbody \{[^}]*env\(safe-area-inset-top\)/);
 		assert.match(css, /--top: calc\(57px \+ env\(safe-area-inset-top\)\)/);
@@ -580,7 +582,7 @@ describe("panel theme", () => {
 
 describe("panel board layout", () => {
 	test("the page stops at the screen and each column scrolls by itself, keeping its place through a refresh", () => {
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /body:has\(\.board\) \{ height: 100dvh; overflow: hidden;/);
 		assert.match(css, /\.board-col-body \{[^}]*min-height: 0; overflow-y: auto;/);
 		assert.match(ui("board.js"), /class="board-col-body" data-scroll="col-\$\{key\}"/);
@@ -598,7 +600,7 @@ describe("panel board cards", () => {
 		assert.match(code, /boardColumn\("mine", "Assigned to me"/);
 		assert.match(code, /boardColumns\(b\.jobs, gh\.issues, gh\.prs, gh\.viewer\)/);
 		assert.match(code, /<span class="chip attention">Assigned to /);
-		assert.match(ui("app.css"), /repeat\(4, minmax\(0, 1fr\)\)/);
+		assert.match(allCss(), /repeat\(4, minmax\(0, 1fr\)\)/);
 	});
 	test("Start job has two labelled switches for this job only, off when the sheet opens, and sends only the ones turned on (#123)", () => {
 		const code = ui("board.js");
@@ -615,7 +617,7 @@ describe("panel board cards", () => {
 		assert.doesNotMatch(sheetCode, /id="si-skip-(plan|push)"[^>]*autofocus/);
 		assert.match(sheetCode, /<section class="si-text" id="si-text" aria-labelledby="si-text-title" hidden>[^]*\$\{i\.body \? `<div class="doc md">\$\{agentMarkdown\(i\.body\)\}<\/div>`/, "the text crew works from, through agentMarkdown (escaped)");
 		assert.match(code, /\$\("#si-text"\)\.hidden = !\(\$\("#si-skip-plan"\)\.checked \|\| \$\("#si-skip-push"\)\.checked\)/, "shown only with a switch on, by the hidden attribute");
-		assert.doesNotMatch(ui("app.css"), /si-text/, "no :has() rule decides it");
+		assert.doesNotMatch(allCss(), /si-text/, "no :has() rule decides it");
 		for (const k of ["plan", "push"]) assert.match(sheetCode, new RegExp(`id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note si-text-note"`));
 		assert.match(code, /\.\.\.\(Object\.keys\(skips\)\.length && \{ seen: seenFor\(\[n\]\) \}\)/, "seen only with a skip");
 	});

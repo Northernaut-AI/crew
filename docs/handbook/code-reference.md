@@ -58,7 +58,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -1290,7 +1290,8 @@ The handbook page.
 | --- | --- |
 | `index.html` | The panel page. |
 | `docs.html` | The handbook page. |
-| `app.css` | All styles. Light and dark. |
+| `app.css` | The shared styles: colours (light and dark), layout, cards, sheets, navigation. |
+| `board.css`, `settings.css`, `docs.css` | The Board and the folder picker, the Settings tab, and the handbook page. Loaded after `app.css`; each file stays under 400 lines. |
 | `sw.js` | Service worker: network first, cache as the fallback. |
 | `manifest.webmanifest`, `icon.svg` | Install data. |
 
