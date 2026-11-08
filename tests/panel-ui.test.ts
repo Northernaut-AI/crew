@@ -343,6 +343,8 @@ describe("panel UI files", () => {
 		assert.match(css, /--bg: light-dark\(/);
 		assert.match(css, /:root\[data-theme="dark"\] \{ color-scheme: dark; \}/);
 		assert.match(css, /--tap: 44px/);
+		assert.match(css, /\.fab \{[^}]*min-height: var\(--fab\)/);
+		assert.match(css, /\n\.jobs-list \{ padding-bottom: calc\(var\(--fab\) \+ 1\.5rem \+ env\(safe-area-inset-bottom\)\); \}/, "the last card scrolls clear of the floating New job button");
 		const fixed = [...css.matchAll(/(?<=[\s;{])(?:min-)?width:\s*(\d+)px/g)].map((m) => Number(m[1]));
 		assert.ok(fixed.every((w) => w <= 320), `fixed widths: ${fixed}`);
 		assert.doesNotMatch(css, /width:\s*\d+vw/);

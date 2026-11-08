@@ -22,6 +22,7 @@
 	--bar: 64px;
 	--top: calc(57px + env(safe-area-inset-top));
 	--tap: 44px;
+	--fab: 52px;
 	--mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 /* The theme buttons in the header set this. With no attribute, the system decides. */
@@ -228,10 +229,10 @@ p.warn { color: var(--attn); }
 
 .fab {
 	position: fixed; right: calc(1rem + env(safe-area-inset-right)); bottom: calc(var(--bar) + env(safe-area-inset-bottom) + 1rem); z-index: 3;
-	min-height: 52px; padding: 0 1.3rem; border-radius: 999px; border: 0; background: var(--accent); color: var(--bg); font-weight: 700; box-shadow: 0 6px 20px rgb(0 0 0 / 0.3); cursor: pointer;
+	min-height: var(--fab); padding: 0 1.3rem; border-radius: 999px; border: 0; background: var(--accent); color: var(--bg); font-weight: 700; box-shadow: 0 6px 20px rgb(0 0 0 / 0.3); cursor: pointer;
 }
 /* The last card can scroll clear of the button. */
-.jobs-list { padding-bottom: 4.5rem; }
+.jobs-list { padding-bottom: calc(var(--fab) + 1.5rem + env(safe-area-inset-bottom)); }
 .ptr { position: fixed; top: calc(var(--top) + 0.5rem); left: 50%; transform: translateX(-50%); z-index: 15; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 1rem; font-size: 0.85rem; }
 .toast {
 	position: fixed; left: calc(1rem + env(safe-area-inset-left)); right: calc(1rem + env(safe-area-inset-right)); bottom: calc(var(--bar) + env(safe-area-inset-bottom) + 0.75rem); z-index: 12;
