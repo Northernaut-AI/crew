@@ -1707,3 +1707,15 @@ test("a new job saves the engine CREW_ENGINE names, so its approve and resume ru
 		else process.env.CREW_ENGINE = saved;
 	}
 });
+
+test("a worker on any engine, Claude Code's (no Jev) included, is told crew commits its round, never to commit (#172)", async () => {
+	const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+	Object.assign(m.engine, { jev: false }); // as ClaudeEngine and the router: a git commit would park the job
+	await m.crew.approve((await m.crew.start("t", "/repo")).id);
+	const workers = m.engine.calls.filter((c) => c.role === "worker");
+	assert.ok(workers.length > 0);
+	for (const w of workers) {
+		assert.match(w.prompt, /Do NOT run git add or git commit: the crew commits every change you leave/);
+		assert.doesNotMatch(w.prompt, /Commit your changes there/);
+	}
+});
