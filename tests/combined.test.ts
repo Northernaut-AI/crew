@@ -377,3 +377,42 @@ describe("the northernaut-pi pin at 3edf66f (#47)", () => {
 		assert.match(bash("cat notes.txt", old)?.reason ?? "", /^Unchecked command/, "older rules: no read-only shortcut (fails closed)");
 	});
 });
+
+describe("needsJev with the gate's step 6 (northernaut-pi 3edf66f): the file system in view", () => {
+	test("a link to an environ file, a dangling link, a recursive read from / or /proc, a `..` after a link: refused before Jev; older rules: always", async () => {
+		const { symlinkSync } = await import("node:fs");
+		const rules = await import("./fixtures/gate-rules.ts");
+		const old = await import("./fixtures/gate-rules-ab2a368.ts");
+		const { needsJev, readsEnvironFiles } = await import("../src/engines/durable-gate.ts");
+		const cwd = mkdtempSync(join(tmpdir(), "crew-combined-env-"));
+		mkdirSync(join(cwd, "src"));
+		symlinkSync("/proc/self/environ", join(cwd, "notes-link"));
+		symlinkSync(join(cwd, "no-such-file"), join(cwd, "dangling"));
+		symlinkSync("/proc/self/fd", join(cwd, "fds"));
+		for (const c of ["cat notes-link", "cat dangling", "grep -r KEY /", "rg KEY /proc/self", "cat fds/../environ", "echo ok && head notes-link"]) assert.equal(readsEnvironFiles(rules, c, cwd), true, c);
+		for (const c of ["rg foo src", "cat src/a.txt", "echo a > f"]) assert.equal(readsEnvironFiles(rules, c, cwd), false, c);
+		const unchecked = (c: string) => `Unchecked command (blocked: no UI to confirm): ${c}`;
+		assert.equal(needsJev(unchecked("cat notes-link"), "cat notes-link", rules, cwd), false);
+		assert.equal(needsJev(unchecked("echo a > f"), "echo a > f", rules, cwd), true, "a plain unchecked command still goes to Jev");
+		assert.equal(readsEnvironFiles(old, "echo a > f", cwd), true, "rules without step 6: refused before Jev (fails closed)");
+		assert.equal(needsJev(unchecked("echo a > f"), "echo a > f", old, cwd), false);
+		assert.equal(needsJev(unchecked("echo a > f"), "echo a > f", { ...rules, environFileLink: () => { throw new Error("boom"); } }, cwd), false, "a check that throws: refused");
+	});
+});
+
+describe("after crew itself crashed during a Claude Code step, one resume is enough", () => {
+	test("the cut-off attempt is a failed live check (proof and proof-only skips gone, a call in the summary), and the step runs again at once", async () => {
+		const allClaude = { ...DEFAULTS, models: Object.fromEntries(Object.keys(DEFAULTS.models).map((r) => [r, CLAUDE])) as typeof DEFAULTS.models, fallbacks: {} };
+		const crashed = () => {
+			throw Object.assign(new Error("the last attempt of this planner step ended with crew itself (crew was stopped or crashed) before Claude Code gave its result: crew could not finish the live check of its tool calls, so crew refuses its result"), { crashedAttempt: true });
+		};
+		const t = tinyCrew({ planner: [crashed, "| # | Step | Files | Test | Risk |"] }, { cfg: allClaude });
+		const job = await t.crew.start("task", "/repo", { engine: "claude", skipPlanApproval: true, skipsByProof: ["plan"] });
+		assert.equal(job.status, "awaiting_plan_approval", "no failure: the plan was made, and it waits for a person");
+		assert.equal(t.engine.calls.filter((c) => c.role === "planner").length, 2);
+		const saved = t.store.load(job.id);
+		assert.deepEqual([saved.gateUnseen, saved.skipPlanApproval, saved.skipsByProof], [true, undefined, undefined]);
+		const { callsFile } = await import("../src/calls.ts");
+		assert.match(readFileSync(callsFile(t.home), "utf8"), /planner round 1: crew ran the step again; crew had stopped during it, so its live check never finished: no proof of the gate for this job, and its plan and push wait for a person/);
+	});
+});

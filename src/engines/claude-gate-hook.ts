@@ -34,7 +34,8 @@ try {
 	input = call.tool_input;
 	const rules = await loadGateRules(join(import.meta.dirname, "gate-rules.ts"));
 	// A command the rules leave unchecked goes to Jev through crew's broker, when the step has one (#205); every other refusal stands.
-	const { reason, jev } = await withJev(tool, input, claudeDecision({ tool, input, cwd: call.cwd }, contextFromEnv(process.env, rules), rules), jevChannelFromEnv(process.env), rules);
+	const ctx = contextFromEnv(process.env, rules);
+	const { reason, jev } = await withJev(tool, input, claudeDecision({ tool, input, cwd: call.cwd }, ctx, rules), jevChannelFromEnv(process.env), rules, ctx.root);
 	// Logged before the answer: an allow that cannot be logged is a deny.
 	appendFileSync(log, `${JSON.stringify(gateLogLine(id, tool, reason, input, jev))}\n`);
 	answer(reason === undefined ? "allow" : "deny", reason ?? "crew's permission gate allows it");

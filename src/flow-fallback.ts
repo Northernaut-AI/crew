@@ -4,6 +4,7 @@ import { redact } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
 import { runCounted, stepRequest } from "./flow-steps.ts";
+import { recordCall } from "./calls.ts";
 import { dropProofSkips } from "./flow-new-job.ts";
 import { LIVE_CHECK_FAILED } from "./gate-proof.ts";
 import { cancelRequested } from "./job-lock.ts";
@@ -71,7 +72,11 @@ async function runBudgeted(engine: Engine, store: Store, job: Job, step: Step, r
 			if (dropProofSkips(job)) e.message = `${e.message}; ${PROOF_SKIPS_DROPPED}`;
 			save();
 		}
-		throw e;
+		if (!(e as { crashedAttempt?: boolean }).crashedAttempt) throw e;
+		// Crew itself died during the last attempt: that attempt is refused above, and the step runs again now, so one resume is enough.
+		const dropped = e instanceof Error && e.message.includes(PROOF_SKIPS_DROPPED) ? ", and its plan and push wait for a person" : "";
+		recordCall(dirname(store.dir), job, "auto", `${step.role} round ${step.round}: crew ran the step again; crew had stopped during it, so its live check never finished: no proof of the gate for this job${dropped}`);
+		await runBudgeted(engine, store, job, step, req, save); // the engine removed its mark: this attempt cannot come back here for it
 	}
 }
 

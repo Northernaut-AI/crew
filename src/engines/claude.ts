@@ -197,7 +197,8 @@ export class ClaudeEngine implements Engine {
 		const open = join(dir, "attempt-open");
 		if (existsSync(open)) {
 			rmSync(open, { force: true });
-			throw new Error(`the last attempt of this ${req.role} step ended with crew itself (crew was stopped or crashed) before Claude Code gave its result: ${UNCHECKED}. Resume the job again to run the step`);
+			// `crashedAttempt`: the flow records it as a failed live check, then runs the step again at once (src/flow-fallback.ts).
+			throw Object.assign(new Error(`the last attempt of this ${req.role} step ended with crew itself (crew was stopped or crashed) before Claude Code gave its result: ${UNCHECKED}`), { crashedAttempt: true });
 		}
 		// A resume whose cut-off attempt never got to Claude Code's init event (no login, a refused variable, a crash) has no session: it starts again, with the whole prompt.
 		const resume = req.resume && existsSync(marker);

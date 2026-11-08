@@ -43,6 +43,13 @@ export interface GateRules {
 	FS_BUDGET: number;
 	/** Whether a command reads the process environment: northernaut-pi bfd6f12 and later (ADR 0007), crew's `readsEnv` ported. `needsJev` asks both. */
 	readsEnvironment?(command: string): boolean;
+	/**
+	 * The gate's step 6 with the file system in view (northernaut-pi 3edf66f, #43): a command's simple commands, a word that leads to an
+	 * environment file (through a link, a dangling link, a `..` after a link), and a recursive read from `/` or `/proc` or below.
+	 */
+	shellSegments?(command: string): string[][];
+	environFileLink?(cwd: string, words: string[], fsr: unknown): string | undefined;
+	recursiveEnvironReader?(cwd: string | undefined, words: string[], fsr: unknown): string | undefined;
 	/** The gate's list for `cwd`; only `takesTier2Exclude` calls it. */
 	tier2Globs?(cwd: string, extra: Tier2Extra): string[];
 }
@@ -184,18 +191,36 @@ function decide(input: GateInput, rules: GateRules): { block: true; reason: stri
 export const JEV_THRESHOLD = 0.3;
 export const JEV_MAX_CHARS = 4000;
 
+/** The rules `needsJev` reads: the environment readers, and the gate's step 6 with the file system in view. */
+export type JevRules = Partial<Pick<GateRules, "readsEnvironment" | "shellSegments" | "environFileLink" | "recursiveEnvironReader" | "RealPaths" | "FS_BUDGET">>; // each one checked before use
+
 /**
  * The gate's refusal of a command its rules leave unchecked: the one command the Pi gate asks Jev about, after every other rule (#205).
- * A command that reads the environment stays refused: Jev would rate it safe. Crew's `readsEnv` and, when `rules` export it, the gate's
- * `readsEnvironment` (northernaut-pi bfd6f12) both decide, so a reader either one knows never reaches Jev.
+ * A command that reads the environment stays refused: Jev would rate it safe. Crew's `readsEnv`, the gate's `readsEnvironment`
+ * (northernaut-pi bfd6f12), and the gate's step 6 in the step's folder `cwd` (`readsEnvironFiles`, 3edf66f) all decide, so a reader any
+ * one knows never reaches Jev. Rules without step 6, or a check that cannot run, never reach Jev either (fails closed).
  */
-export function needsJev(reason: string | undefined, command: string, rules?: Pick<GateRules, "readsEnvironment">): boolean {
+export function needsJev(reason: string | undefined, command: string, rules: JevRules | undefined, cwd: string): boolean {
 	if (reason !== ask("Unchecked command", command).reason) return false;
 	try {
-		return !readsEnv(command) && !(typeof rules?.readsEnvironment === "function" && rules.readsEnvironment(command));
+		return !readsEnv(command) && !(typeof rules?.readsEnvironment === "function" && rules.readsEnvironment(command)) && !readsEnvironFiles(rules, command, cwd);
 	} catch {
 		return false; // a command crew cannot read is no command for Jev: it stays refused
 	}
+}
+
+/**
+ * The Pi gate's step 6 with the file system in view (northernaut-pi 3edf66f, permission-gate.ts): a word that leads to an environment file
+ * through a link (also a dangling one, or a `..` after one, `environFileLink`), or a recursive read from `/`, `/proc` or below
+ * (`recursiveEnvironReader`; one that only follows links goes to Jev, as there). With one resolver for the call. Rules without these
+ * functions: true, so the command is refused before Jev (fails closed).
+ */
+export function readsEnvironFiles(rules: JevRules | undefined, command: string, cwd: string): boolean {
+	const { shellSegments, environFileLink, recursiveEnvironReader } = rules ?? {};
+	if (!rules || typeof shellSegments !== "function" || typeof environFileLink !== "function" || typeof recursiveEnvironReader !== "function" || typeof rules.RealPaths !== "function" || typeof rules.FS_BUDGET !== "number") return true;
+	const fsr = new rules.RealPaths(rules.FS_BUDGET);
+	const segments = shellSegments(command);
+	return environFileLink(cwd, segments.flatMap((w) => w.slice(1)), fsr) !== undefined || segments.some((w) => ![undefined, "follows"].includes(recursiveEnvironReader(cwd, w, fsr)));
 }
 
 /** Jev's answer as a probability: a number from 0 to 1. Anything else (NaN too) is no answer, which refuses: fail closed. */
