@@ -8,11 +8,12 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeDecision, contextFromEnv, gateLogLine } from "./claude-gate.ts";
+import { claudeDecision, contextFromEnv, gateLogLine, gateMark } from "./claude-gate.ts";
 import { loadGateRules } from "./durable-gate.ts";
 
+/** The answer, with the call's id marked at the end, so the engine sees this hook answered it before the tool ran. */
 const answer = (decision: "allow" | "deny", reason: string): void => {
-	process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision, permissionDecisionReason: reason } })}\n`);
+	process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision, permissionDecisionReason: `${reason}${id ? gateMark(id) : ""}` } })}\n`);
 	if (decision === "deny") {
 		process.stderr.write(`${reason}\n`);
 		process.exitCode = 2;

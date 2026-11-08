@@ -1,6 +1,6 @@
 import { type StepError, withCost } from "../engine.ts";
 import type { StepResult } from "../types.ts";
-import type { GateLogLine } from "./claude-gate.ts";
+import { type GateLogLine, markedId } from "./claude-gate.ts";
 import { Refusals } from "./durable-gate.ts";
 
 /** A line over this is never kept, as in PiJsonCollector; here it fails the step, since it could hold a tool call the coverage check must see. */
@@ -35,6 +35,18 @@ export class ClaudeJsonCollector {
 	/** The `init` event arrived: Claude Code has the session, so a later attempt may `--resume` it. */
 	sessionStarted = false;
 	tail = "";
+	/** The tool_use ids crew's hook answered (`hook_response` events, `--include-hook-events`). */
+	private answered = new Set<string>();
+	/** Why the step must stop now, once known: a tool ran with no hook answer, or a block crew cannot gate. */
+	private stopped?: string;
+	/** Called once, at the first reason to stop: ClaudeEngine kills the step there, while it runs. */
+	onStop?: (why: string) => void;
+
+	private stop(why: string): void {
+		if (this.stopped) return;
+		this.stopped = why;
+		this.onStop?.(why);
+	}
 
 	push(chunk: string): void {
 		let start = 0;
@@ -66,16 +78,27 @@ export class ClaudeJsonCollector {
 		const line = raw.trim();
 		if (!line) return;
 		this.tail = line.slice(-500);
-		let ev: { type?: unknown; subtype?: unknown; message?: { content?: unknown } };
+		let ev: { type?: unknown; subtype?: unknown; hook_event?: unknown; stdout?: unknown; message?: { content?: unknown } };
 		try {
 			ev = JSON.parse(line);
 		} catch {
 			return; // not an event: Claude Code prints only JSON lines here, and the tail keeps it for an error
 		}
+		const blocks = Array.isArray(ev.message?.content) ? (ev.message.content as { type?: unknown; id?: unknown; tool_use_id?: unknown }[]) : [];
 		if (ev.type === "system" && ev.subtype === "init") this.sessionStarted = true;
-		else if (ev.type === "result") this.end = ev as ResultEvent;
-		else if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
-			for (const b of ev.message.content as { type?: unknown; id?: unknown }[]) if (b?.type === "tool_use" && typeof b.id === "string") this.toolUses.add(b.id);
+		else if (ev.type === "system" && ev.subtype === "hook_response" && ev.hook_event === "PreToolUse") {
+			const id = markedId(ev.stdout);
+			if (id) this.answered.add(id);
+		} else if (ev.type === "result") this.end = ev as ResultEvent;
+		else if (ev.type === "assistant") {
+			for (const b of blocks) {
+				if (b?.type === "tool_use" && typeof b.id === "string") this.toolUses.add(b.id);
+				// server_tool_use, mcp_tool_use, ...: a tool that runs where no crew hook can see it.
+				else if (typeof b?.type === "string" && b.type.endsWith("tool_use")) this.stop(`the step used a ${b.type} block, a tool crew's permission gate cannot see: crew stopped the step`);
+			}
+		} else if (ev.type === "user") {
+			// The strictest order Claude Code's stream allows: crew's hook answered this call before its result.
+			for (const b of blocks) if (b?.type === "tool_result" && typeof b.tool_use_id === "string" && !this.answered.has(b.tool_use_id)) this.stop(`the permission gate did not answer tool call ${b.tool_use_id} before it ran: crew stopped the step`);
 		}
 	}
 
@@ -90,6 +113,7 @@ export class ClaudeJsonCollector {
 		if (this.buf && !this.skipping) this.line(this.buf);
 		this.buf = "";
 		if (this.tooLarge) throw new Error("a line of Claude Code's stream was larger than 5 MB; refusing the step");
+		if (this.stopped) throw new Error(this.stopped);
 		const end = this.end;
 		if (!end) throw new Error(`Claude Code ended with no result: its spend is unknown, and crew counts $0 for this attempt (last output: ${this.tail || "none"})`);
 		const cost = typeof end.total_cost_usd === "number" && end.total_cost_usd > 0 ? end.total_cost_usd : 0;

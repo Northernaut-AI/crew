@@ -6,8 +6,10 @@ import { join } from "node:path";
  * A fake `claude` for the Claude Code engine's tests (#172), no real Claude Code needed. It writes its argv, env and stdin to
  * `<FAKE_CLAUDE_OUT>.json`, then replays the NDJSON in FAKE_CLAUDE_STREAM (by default tests/fixtures/claude-2.1.319-step.jsonl, hand-made
  * from the shapes of the phase 0 runs on 2.1.319). As Claude Code does, it runs the PreToolUse hook from the `--settings` file (exec form)
- * for each `tool_use` before it prints it, and records each answer in `<FAKE_CLAUDE_OUT>.hooks.jsonl`.
+ * for each `tool_use` after it prints it, records each answer in `<FAKE_CLAUDE_OUT>.hooks.jsonl` and, with `--include-hook-events`,
+ * prints the `hook_started` and `hook_response` events (the shape of 2.1.319's `system` hook events), before the tool's result.
  * - FAKE_CLAUDE_SKIP: a tool_use id whose hook it does not run (a call the gate never saw);
+ * - FAKE_CLAUDE_NO_HOOK_EVENTS: it runs the hook but prints no hook events;
  * - FAKE_CLAUDE_HANG: after the init event it waits forever (a step that is killed);
  * - FAKE_CLAUDE_BIG: it prints one line of this many bytes first;
  * - FAKE_CLAUDE_EXIT: its exit code.
@@ -24,14 +26,19 @@ const hook = JSON.parse(readFileSync(value("--settings"), "utf8")).hooks.PreTool
 const esc = (s) => JSON.stringify(s).slice(1, -1);
 if (process.env.FAKE_CLAUDE_BIG) process.stdout.write("x".repeat(Number(process.env.FAKE_CLAUDE_BIG)) + "\\n");
 const lines = readFileSync(process.env.FAKE_CLAUDE_STREAM, "utf8").replaceAll("$CWD", esc(process.cwd())).replaceAll("$SESSION", value("--session-id") ?? value("--resume")).replaceAll("$PLUGIN", esc(value("--plugin-dir"))).split("\\n").filter(Boolean);
+const events = args.includes("--include-hook-events") && !process.env.FAKE_CLAUDE_NO_HOOK_EVENTS;
+let hooks = 0;
 for (const l of lines) {
 	const ev = JSON.parse(l);
+	process.stdout.write(l + "\\n");
 	for (const b of ev.type === "assistant" ? ev.message.content : []) {
 		if (b.type !== "tool_use" || b.id === process.env.FAKE_CLAUDE_SKIP) continue;
 		const r = spawnSync(hook.command, hook.args, { input: JSON.stringify({ session_id: "s", transcript_path: "/t", cwd: process.cwd(), permission_mode: "dontAsk", hook_event_name: "PreToolUse", tool_name: b.name, tool_input: b.input, tool_use_id: b.id }), encoding: "utf8", env: process.env, timeout: hook.timeout * 1000 });
 		appendFileSync(out + ".hooks.jsonl", JSON.stringify({ id: b.id, status: r.status, stdout: r.stdout, stderr: r.stderr }) + "\\n");
+		const hook_id = "hook-" + ++hooks;
+		const name = "PreToolUse:" + b.name;
+		if (events) process.stdout.write(JSON.stringify({ type: "system", subtype: "hook_started", hook_id, hook_name: name, hook_event: "PreToolUse" }) + "\\n" + JSON.stringify({ type: "system", subtype: "hook_response", hook_id, hook_name: name, hook_event: "PreToolUse", output: r.stdout, stdout: r.stdout, stderr: r.stderr, exit_code: r.status, outcome: r.status === 0 ? "success" : "error" }) + "\\n");
 	}
-	process.stdout.write(l + "\\n");
 	if (ev.type === "system" && process.env.FAKE_CLAUDE_HANG) {
 		setInterval(() => undefined, 1000);
 		break;

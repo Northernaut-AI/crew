@@ -6,6 +6,7 @@ import { after, describe, test } from "node:test";
 import { remainingUsd } from "../src/budget.ts";
 import { ClaudeEngine, claudeArgs, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine } from "../src/engines/claude.ts";
 import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
+import { gateMark, markedId } from "../src/engines/claude-gate.ts";
 import { FALLBACK_PATTERNS, fallbackReason } from "../src/flow-fallback.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -46,7 +47,7 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 	test("the argv has every flag crew needs and none it must never pass", async () => {
 		await engine().runStep(req({ model: "anthropic/claude-opus-5-5:xhigh" }));
 		const { args } = ran();
-		for (const f of ["-p", "--verbose", "--restricted", "--no-chrome", "--strict-mcp-config", "--exclude-dynamic-system-prompt-sections"]) assert.ok(args.includes(f), f);
+		for (const f of ["-p", "--verbose", "--include-hook-events", "--restricted", "--no-chrome", "--strict-mcp-config", "--exclude-dynamic-system-prompt-sections"]) assert.ok(args.includes(f), f);
 		assert.equal(value(args, "--output-format"), "stream-json");
 		assert.equal(value(args, "--model"), "claude-opus-5-5");
 		assert.equal(value(args, "--effort"), "xhigh");
@@ -93,8 +94,11 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 		assert.ok(!ran().args.includes("--session-id"));
 	});
 
-	test("a tool call the gate never saw fails the step", async () => {
-		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_SKIP: "toolu_03test" })).runStep(req()), (e: Error & { cost?: number }) => /the permission gate did not see 1 tool call \(toolu_03test\)/.test(e.message) && e.cost === 0.0421);
+	test("a tool that runs with no hook answer stops the step while it runs, before its next tool", async () => {
+		rmSync(`${s.out}.hooks.jsonl`, { force: true });
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_SKIP: "toolu_03test" })).runStep(req()), /the permission gate did not answer tool call toolu_03test before it ran: crew stopped the step/);
+		assert.doesNotMatch(readFileSync(`${s.out}.hooks.jsonl`, "utf8"), /toolu_04sub/, "killed at that result: the next tool call never ran");
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_NO_HOOK_EVENTS: "1" })).runStep(req()), /did not answer tool call toolu_01read before it ran/, "no hook events at all (a settings file Claude Code ignored): stopped at the first tool");
 	});
 
 	test("a killed step: killTree on abort, no result, its spend unknown and counted $0", async (t) => {
@@ -235,8 +239,32 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		assert.equal(finish(`${"z".repeat(4_000_000)}\n${result({})}`).text, "ok", "a big line that is no event is skipped");
 	});
 
+	/** The fixture with crew's hook answer (a hook_response event) after each assistant line's tool calls, as `--include-hook-events` prints it. */
+	const answered = (stream: string) =>
+		stream.split("\n").flatMap((l) => [l, ...(l.startsWith('{"type":"assistant"') ? (JSON.parse(l).message.content as { type: string; id: string }[]).filter((b) => b.type === "tool_use").map((b) => JSON.stringify({ type: "system", subtype: "hook_response", hook_id: "h", hook_name: "PreToolUse:Bash", hook_event: "PreToolUse", stdout: JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: `ok${gateMark(b.id)}` } }) })) : [])]).join("\n");
+
+	test("a tool result with no hook answer before it stops the step at once, once; a block crew cannot gate too", () => {
+		const stops: string[] = [];
+		const c = new ClaudeJsonCollector();
+		c.onStop = (why) => stops.push(why);
+		const use = (id: string) => `${JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: {} }] } })}\n`;
+		const res = (id: string) => `${JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "x" }] } })}\n`;
+		const hook = (id: string, event = "PreToolUse") => `${JSON.stringify({ type: "system", subtype: "hook_response", hook_event: event, stdout: JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: `ok${gateMark(id)}` } }) })}\n`;
+		c.push(use("a") + hook("a") + res("a"));
+		assert.deepEqual(stops, [], "answered before its result");
+		c.push(use("b") + hook("b", "PostToolUse") + hook("c") + res("b") + res("c"));
+		assert.deepEqual(stops, ["the permission gate did not answer tool call b before it ran: crew stopped the step"], "another event's answer or another id's does not count; one stop only");
+		assert.throws(() => c.result([], ""), /did not answer tool call b/);
+		const server = new ClaudeJsonCollector();
+		server.push(`${JSON.stringify({ type: "assistant", message: { content: [{ type: "server_tool_use", id: "s1", name: "web_search", input: {} }] } })}\n${result({})}`);
+		assert.throws(() => server.result([], ""), /used a server_tool_use block, a tool crew's permission gate cannot see/);
+		assert.throws(() => finish(`${JSON.stringify({ type: "assistant", message: { content: [{ type: "mcp_tool_use", id: "m1" }] } })}\n${result({})}`), /mcp_tool_use/);
+		assert.equal(markedId("not json"), undefined);
+		assert.equal(markedId(JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: "no mark" } })), undefined);
+	});
+
 	test("every tool_use id needs a gate log line; the fixture's ids, the subagent's included", () => {
-		const stream = readFileSync(STEP_STREAM, "utf8");
+		const stream = answered(readFileSync(STEP_STREAM, "utf8"));
 		assert.throws(() => finish(stream, ["toolu_01read", "toolu_02push", "toolu_03test"]), /did not see 1 tool call \(toolu_04sub\)/);
 		assert.equal(finish(stream, ["toolu_01read", "toolu_02push", "toolu_03test", "toolu_04sub"]).toolCalls, 4);
 		assert.deepEqual(parseGateLog('{"tool_use_id":"a","tool":"Read","decision":"allow"}\nnot json\n{"tool":"Read","decision":"allow"}\n{"tool_use_id":"b","tool":"Bash","decision":"maybe"}\n').map((l) => l.tool_use_id), ["a"]);

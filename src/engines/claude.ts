@@ -80,7 +80,7 @@ export function claudeArgs(o: { session: string; resume: boolean; model: string;
 	const { name, effort } = claudeModel(o.model);
 	if (!(Number.isFinite(o.budgetUsd) && o.budgetUsd >= 0.01)) throw new Error(`over budget, or no budget: $${o.budgetUsd} left for this step`);
 	const args = [
-		"-p", "--verbose", "--output-format", "stream-json", "--model", name, ...(effort ? ["--effort", effort] : []),
+		"-p", "--verbose", "--output-format", "stream-json", "--include-hook-events", "--model", name, ...(effort ? ["--effort", effort] : []),
 		"--restricted", "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-chrome",
 		"--strict-mcp-config", "--mcp-config", join(o.dir, "mcp.json"), "--tools", claudeTools(o.tools).join(","),
 		"--settings", join(o.dir, "settings.json"), "--plugin-dir", join(o.dir, `${PLUGIN}-plugin`), "--append-system-prompt-file", join(o.dir, "system.md"),
@@ -241,6 +241,11 @@ export class ClaudeEngine implements Engine {
 			const collector = new ClaudeJsonCollector();
 			// A cut-off step reported no result: its spend is unknown, and crew counts $0 (ADR 0021).
 			const fail = (e: unknown) => reject(withCost(e, 0));
+			// A tool ran that the hook did not answer (a settings file Claude Code ignored, managed settings that drop hooks): stop at once.
+			collector.onStop = (why) => {
+				killTree(child.pid);
+				fail(new Error(why));
+			};
 			req.signal?.addEventListener("abort", () => {
 				killTree(child.pid);
 				fail(req.signal!.reason);

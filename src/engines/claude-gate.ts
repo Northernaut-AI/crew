@@ -63,6 +63,22 @@ export interface GateLogLine {
 	tooLong?: boolean;
 }
 
+/**
+ * The mark the hook puts at the end of its answer's reason, which Claude Code shows in the stream's `hook_response` event
+ * (`--include-hook-events`): ClaudeEngine stops a step whose tool runs with no such answer for its id (#172).
+ */
+export const gateMark = (id: string): string => ` (crew gate: ${id})`;
+
+/** The tool_use id a hook answer (its stdout) carries in its mark, or undefined. */
+export function markedId(stdout: unknown): string | undefined {
+	try {
+		const reason = (JSON.parse(String(stdout)) as { hookSpecificOutput?: { permissionDecisionReason?: unknown } }).hookSpecificOutput?.permissionDecisionReason;
+		return typeof reason === "string" ? / \(crew gate: ([^\s()]+)\)$/.exec(reason)?.[1] : undefined;
+	} catch {
+		return undefined; // not the hook's answer
+	}
+}
+
 /** The log line for a decision. */
 export function gateLogLine(id: string, tool: string, reason: string | undefined, input: unknown): GateLogLine {
 	const raw = tool === "Bash" ? (input as { command?: unknown } | undefined)?.command : undefined;
