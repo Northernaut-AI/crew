@@ -69,6 +69,7 @@ export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
 
 /** One look of the checks phase: wait, leave the PR open with the reason, or merge it. */
 async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Look> {
+	if (!mergeOn(d, job)) return { leave: "Merge my PRs (autoMerge) is off now for this folder" }; // read again at each look
 	const held = revertWaiting(d, job);
 	if (held) return { leave: `a revert crew opened in this folder (job ${held.id}) waits for you: crew merges nothing here until you clear it` };
 	const repo = jobRepo(job);
@@ -91,7 +92,7 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 	if (open) return { leave: `${open} review thread${open === 1 ? " is" : "s are"} not resolved` };
 	if (pr.mergeable === "UNKNOWN" || pr.mergeStateStatus === "UNKNOWN") return { wait: "GitHub is still checking whether the PR can merge" };
 	if (pr.isDraft) return (await readyPr(repo, s.pr, d.exec, d.cwd), { wait: "crew marked the draft ready for review: it merges at the next look" });
-	const stop = stopNow(d, job.id) ?? (cancelRequested(d.store.dir, job.id) ? "a person asked to stop it" : undefined); // from disk, right before the merge
+	const stop = stopNow(d, job.id) ?? (cancelRequested(d.store.dir, job.id) ? "a person asked to stop it" : !mergeOn(d, job) ? "Merge my PRs (autoMerge) is off now for this folder" : undefined); // from disk, right before the merge
 	if (stop) return { leave: stop };
 	try {
 		await mergePr(repo, s.pr, pr.head, "squash", d.exec, d.cwd); // checks again, then exactly this head: never --admin or --auto
@@ -151,6 +152,9 @@ function stopNow(d: MergeDeps, id: string): string | undefined {
 	}
 	return job.status === "done" ? undefined : `the job is ${job.status}`;
 }
+
+/** `autoMerge` for the job's folder, read from settings.json now (global, then the folder's own value). */
+const mergeOn = (d: MergeDeps, job: Job): boolean => autoMergeFor(readSettings(d.home), jobRepo(job));
 
 /** Ends a job's open phase when a person rejects or cancels it (#116): crew leaves the PR as it is. From `stopped` in src/flow-auto.ts. */
 export function closeOnStop(job: Job): void {

@@ -446,3 +446,28 @@ describe("a person's stop always wins over a merge (fix round 1)", () => {
 		assert.equal(job.findings?.[0]?.issueUrl, "https://github.com/o/r/issues/9");
 	});
 });
+
+describe("Merge my PRs turned off during the wait (fix round 1)", () => {
+	test("read again at each look: the next look leaves the PR open", async () => {
+		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] }, onLook: (n, gh) => n === 1 && (gh.required = [{ name: "ci", bucket: "pass" }]) });
+		s.d.sleep = async (ms) => {
+			s.clock.t += ms;
+			writeFileSync(join(s.home, "settings.json"), JSON.stringify({ autoMerge: true, repos: { [s.job.repo]: { autoMerge: false } } }));
+		};
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 0);
+		assert.match(job.autoMerge?.result ?? "", /left PR #7 open: Merge my PRs \(autoMerge\) is off now/);
+	});
+
+	test("read again right before the merge", async () => {
+		const s = setup();
+		const real = s.d.exec;
+		s.d.exec = async (cmd, args, o) => {
+			if (args[0] === "api" && args[1] === "graphql") writeFileSync(join(s.home, "settings.json"), JSON.stringify({ autoMerge: false })); // the last read before the merge
+			return real(cmd, args, o);
+		};
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 0);
+		assert.match(job.autoMerge?.result ?? "", /off now/);
+	});
+});
