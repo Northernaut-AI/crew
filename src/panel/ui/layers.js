@@ -68,14 +68,20 @@ export const grantScope = () => `<fieldset class="flag"><legend>Allow these comm
 	<div class="row"><input type="radio" name="grant-scope" id="gs-once" value="once" aria-describedby="gs-help"><label for="gs-once">Only this job</label></div>
 	<p class="flag-help" id="gs-help">From now on: later jobs in this folder may run exactly these commands without asking. Settings lists them, with Remove.</p></fieldset>`;
 
-/** The Jobs page: the newest summary that is due, with links to its jobs, and when the next one is. */
-export function summaryHtml(r) {
+/**
+ * The Jobs page: one row that folds out (`open`: your last choice) to the newest summary that is due, with links to its jobs, and when
+ * the next one is. With no summary due yet, one line says when it is.
+ */
+export function summaryHtml(r, open = false) {
 	const last = r?.summaries?.[0];
 	if (!r?.minutes || (!last && !r.next)) return "";
 	const LABEL = { push: "Ready to push", done: "Finished", ideas: "Issues filed", judge: "Granted without you", auto: "Answered without you" };
-	return `<section class="next summary" aria-labelledby="summary-title"><h2 id="summary-title">Summary${last ? `, ${esc(when(last.from))} to ${esc(when(last.to).slice(11))} UTC` : ""}</h2>
-		${last ? `<ul>${last.calls.map((c) => `<li><a href="${esc(routeFor({ tab: "jobs", jobId: c.job }))}" class="mono">${esc(c.job)}</a> ${esc(LABEL[c.kind] ?? c.kind)}: ${esc(c.text)}</li>`).join("")}</ul>` : ""}
-		${r.next ? `<p class="muted">The next summary is due at ${esc(when(r.next).slice(11))} UTC${r.held?.length ? `; ${r.held.length} push approval${r.held.length === 1 ? " waits" : "s wait"} for it` : ""}.</p>` : ""}
-	</section>`;
+	const held = r.held?.length ? `${r.held.length} push approval${r.held.length === 1 ? " waits" : "s wait"} for it` : "";
+	const next = r.next ? `The next summary is due at ${esc(when(r.next).slice(11))} UTC${held ? `; ${held}` : ""}.` : "";
+	if (!last) return `<p class="digest-line muted">${next}</p>`;
+	const n = last.calls.length;
+	return `<details class="digest" data-step="digest" ${open ? "open" : ""}><summary><span class="grow">crew answered ${n} thing${n === 1 ? "" : "s"} for you since ${esc(when(last.from).slice(11))} UTC${held ? ` · ${held}` : ""}</span><span class="digest-toggle" aria-hidden="true"></span></summary>
+		<ul>${last.calls.map((c) => `<li><a href="${esc(routeFor({ tab: "jobs", jobId: c.job }))}" class="mono">${esc(c.job)}</a> ${esc(LABEL[c.kind] ?? c.kind)}: ${esc(c.text)}</li>`).join("")}</ul>
+		<p class="muted">Summary of ${esc(when(last.from))} to ${esc(when(last.to).slice(11))} UTC.${next ? ` ${next}` : ""}</p>
+	</details>`;
 }
-
