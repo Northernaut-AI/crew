@@ -486,6 +486,18 @@ try {
 		assert.equal((await waiting).stdout.trim(), "3");
 	});
 
+	test("crew stats shows the reservations next to the spend, in its line and its JSON", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		m.store.save(spent("j202611080000sp08", 8));
+		writeFileSync(reservationsFile(m.home), JSON.stringify([{ job: "j202611080000aaaa", step: "s", usd: 2, at: new Date().toISOString(), pid: process.pid }]));
+		const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+		const { CREW_ROLE: _role, ...env } = process.env;
+		const line = await run(process.execPath, [cli, "stats"], { env: { ...env, CREW_HOME: m.home } });
+		assert.match(line.stdout, /spending cap for all jobs: \$10, \$8\.00 spent in total \(and \$2\.00 reserved by Claude Code steps that run now\)/);
+		const json = JSON.parse((await run(process.execPath, [cli, "stats", "--json"], { env: { ...env, CREW_HOME: m.home } })).stdout);
+		assert.deepEqual([json.spend.spentUsd, json.spend.reservedUsd], [8, 2]);
+	});
+
 	test("a released reservation frees its amount; another job's counts, the job's own does not; one per job", async () => {
 		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
 		m.store.save(spent("j202611080000sp07", 4));
