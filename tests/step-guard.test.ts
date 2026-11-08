@@ -49,10 +49,10 @@ test("the real CLI: CREW_ROLE= and env -i do not get a step past it", { skip: pr
 
 test("every spelling of a person-only crew command is never kept and never the judge's to grant", () => {
 	const job: Job = { id: "j1", task: "t", repo: "/r", branch: "b", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", allowedCommands: [], repoCommands: [] };
-	for (const c of ["CREW_ROLE= crew bench --yes", "env -u CREW_ROLE crew bench --yes", "env -i PATH=/bin crew precedents --remove x", "npx crew bench --yes", "node /x/src/cli.ts bench --yes", "node C:\\x\\src\\cli.ts approve j1", "'crew' bench", "\\crew bench", "crew -- bench"]) {
+	for (const c of ["CREW_ROLE= crew bench --yes", "env -u CREW_ROLE crew bench --yes", "env -i PATH=/bin crew precedents --remove x", "npx crew bench --yes", "node /x/src/cli.ts bench --yes", "node C:\\x\\src\\cli.ts approve j1", "'crew' bench", "\\crew bench", "crew -- bench", "cd x && crew bench --yes", "xargs -I {} crew bench --yes", "time -o f crew bench", "env -S 'crew bench --yes'", "sh -c 'crew approve j1'", "npm exec crew -- bench", "timeout 5m crew precedents --remove x"]) {
 		assert.ok(personOnly(c), c);
 		assert.equal(keepable(c), false, c);
 		assert.equal(judgeRefusal(job, { command: c, reason: "r", jev: 0.1 }, mkdtempSync(join(tmpdir(), "crew-guard-"))), "it is a crew command for a person", c);
 	}
-	for (const c of ["crew status", "npm test", "crewmate bench", "crew stats --json"]) assert.equal(personOnly(c), false, c);
+	for (const c of ["crew status", "npm test", "crewmate bench", "crew stats --json", 'git commit -m "crew run fixes"', "echo crew bench", "grep -n 'crew approve' README.md"]) assert.equal(personOnly(c), false, c);
 });

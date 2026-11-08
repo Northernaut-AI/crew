@@ -224,7 +224,7 @@ Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decis
 | `Decision`, `DecidedBy`, `Outcome`, `DecisionRow`, `Precedent` | A line: the repo (the job's main checkout), the exact command, `granted` or `rejected`, by `person`, `judge` or `precedent`, the job and the time; a job's `outcome` (`merged`, `rejected`, `reverted`) is a line of its own. A precedent is the person's latest answer on a command in a repo, with its job's outcome. |
 | `decisionsFile` | The file's path. |
 | `PERSON_ONLY` | The crew commands that act for a person (`approve`, `merge`, `run`, ...): a step gets none (`refusedInStep`), and no decision keeps one. Moved here from `src/cli.ts`. |
-| `personOnly` | A crew command that acts for a person, however it is spelled (`X= crew bench`, `env -u X crew`, `npx crew`, `node <path>/cli.ts`, quotes, `crew -- bench`): never kept, never the judge's to grant. |
+| `personOnly` | A crew command that acts for a person at a command position (after `;`, `&&`, `\|`, assignments and wrappers such as `env -u X`, `xargs -I {}`, `time -o f`, `npx`, `npm exec`, `node <path>/cli.ts`, `sh -c`, `env -S`): never kept, never the judge's to grant. Text that only mentions one (`git commit -m "crew run fixes"`) is not one. |
 | `keepable` | A command crew may keep: the grant rules (trimmed, at most 2000 characters, no hidden character), no person-only crew command, and nothing `redact` would change (a secret). |
 | `jobRepo` | The folder a job's decisions are kept under: its main checkout. |
 | `precedentRepo` | One key per repo: git's top level, its real path, lower case on Windows and macOS; a line written before is keyed the same way when read. |
