@@ -8,7 +8,7 @@ import { after, describe, test } from "node:test";
 import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_MS, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
 import { gateDecision, grantableAsk, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, needsJev } from "../src/engines/durable-gate.ts";
-import { readsEnv } from "../src/engines/env-readers.ts";
+import { MAX_READ_CHARS, readsEnv } from "../src/engines/env-readers.ts";
 import { askJev, type Classify, jevAccess, jevClassifier, jevKey, jevQuestion, knownJevKey, PI_RETRY_MS, type RunPi, withJevNote } from "../src/engines/jev.ts";
 import { brokerNote, JEV_ACCEPT_MS, JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS, jevChannelPath, MAX_JEV_REQUEST, startJevBroker, stepBroker } from "../src/engines/jev-broker.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
@@ -318,7 +318,9 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		"awk 'BEGIN{for(k in ENVIRON)print k}'", "python3 -c 'import os; print(os.environb)'", "python3 -c 'import posix;print(posix.environ)'", "php -r 'print_r($_ENV);'", "php -r 'var_dump($_SERVER);'", "php -r 'print_r(getenv());'",
 		"deno eval 'console.log(Deno.env.toObject())'", "busybox env", "command env", "nice env", "timeout 5 env", "sudo -E env", "npm run env",
 		// Round 3: a program by its name, a shell after a wrapper or `|&`, interpreter names with quotes inside, more command positions.
-		"/usr/bin/jq -n env.PATH", "jq.exe -n env.PATH", "x | sudo sh", "x |& sh", "echo hello | bash", "node -e \"console.log(process.e\"\"nv)\"", "perl -e \"print %E''NV\"", "sudo env", "x | env", "FOO=1 env", "if true; then set; fi", "echo $(env)", "echo `env`", "find . -exec env \\;", "env -0", "cmake -E environment", "Rscript -e 'Sys.getenv()'"];
+		"/usr/bin/jq -n env.PATH", "jq.exe -n env.PATH", "x | sudo sh", "x |& sh", "echo hello | bash", "node -e \"console.log(process.e\"\"nv)\"", "perl -e \"print %E''NV\"", "sudo env", "x | env", "FOO=1 env", "if true; then set; fi", "echo $(env)",
+		// Round 4: every word after a wrapper, `$'...'`, a leading redirection, `-c` with options after it.
+		"sudo -u x env", "timeout -s KILL 5 env", "exec -a x env", "chrt 1 env", "eval env", "eval 'echo; set'", "su -c env root", "setsid -f env", "watch -n 1 env", "nohup nice -n 5 printenv", "x | sudo -E sh", "$'set'", "2>&1 env", "2>/dev/null set", ">/dev/null env", "sh -c -e env", "echo `env`", "find . -exec env \\;", "env -0", "cmake -E environment", "Rscript -e 'Sys.getenv()'"];
 	test("a command that reads the environment never reaches Jev, in the Claude Code gate: the plain unchecked refusal, grantable", async (t) => {
 		const asked: string[] = [];
 		const b = await startJevBroker(tmp, async (c) => (asked.push(c), 0));
@@ -337,7 +339,13 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		// The real Windows run's commands (Jev allowed them through the broker) and others that are no environment reader.
 		for (const c of ["npm test", "node --test 2>&1 | tail -15", "node --test 2>&1 | tail -15 ; git status --short", "node --env-file=.env x.js", "set -e; npm test", "export FOO=1", "declare FOO=1", "cd venv && pytest", "git diff a...b", "cat environment.md", "echo $HOME", "echo `date`", "ps", "ps -p 1", "node x.js", "bash x.sh",
 			// Round 3: a reader word that is no command is no reader.
-			"git commit -m \"Set the timeout\"", "npm test -- --grep \"env check\"", "cat README.md | grep -i set", "go env", "grep -rn env src", "echo set", "git log --grep=printenv", "cat x | node script.js"]) assert.equal(readsEnv(c), false, c);
+			"git commit -m \"Set the timeout\"", "npm test -- --grep \"env check\"", "cat README.md | grep -i set", "go env", "grep -rn env src", "echo set", "git log --grep=printenv", "cat x | node script.js", "timeout 60 npm test", "sudo -n true"]) assert.equal(readsEnv(c), false, c);
+		// Too long to read: refused without lexing; a command the reader throws on: refused too, never sent to Jev.
+		assert.equal(readsEnv(`echo ${"a".repeat(MAX_READ_CHARS)}`), true);
+		const started = Date.now();
+		assert.equal(readsEnv(`${"sudo ".repeat(3990)}ls`), false);
+		assert.ok(Date.now() - started < 2000, "a long wrapper chain is read in time");
+		assert.equal(needsJev("Unchecked command (blocked: no UI to confirm): undefined", undefined as unknown as string), false);
 	});
 
 	test("isSecret and withoutSecrets: every kind of secret name, a URL with a password; the rest stays", () => {

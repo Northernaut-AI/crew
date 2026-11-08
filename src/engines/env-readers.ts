@@ -6,8 +6,10 @@
 /** Shells, and interpreters that run a here-string or here-document (`tclsh <<< ...`, `python3 <<EOF`). */
 const SHELLS = /^(sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd)$/;
 const INTERPRETERS = /^(tclsh|wish|python\d*(\.\d+)?|node|perl|ruby|php|lua|rscript|deno|bun|awk|gawk)$/;
-/** Programs that run the next word as a command (their options and a number, `timeout 5`, come first). */
-const WRAPPERS = new Set(["sudo", "exec", "command", "nohup", "xargs", "time", "nice", "timeout", "stdbuf", "busybox", "builtin", "doas"]);
+/** Programs that run a later word as a command: every word after one counts as a program, whatever its options (`sudo -u x env`). */
+const WRAPPERS = new Set(["sudo", "exec", "command", "nohup", "xargs", "time", "nice", "timeout", "stdbuf", "busybox", "builtin", "doas", "chrt", "ionice", "taskset", "setsid", "flock", "watch", "strace", "ltrace", "eval", "coproc", "runuser", "su"]);
+/** Longer commands are refused without being read (the reader's work grows with the command). */
+export const MAX_READ_CHARS = 20_000;
 /** Shell words after which a command starts. */
 const KEYWORDS = new Set(["{", "then", "do", "else", "elif", "if", "while", "until", "!"]);
 /** Operators after which a command starts; `|` and `|&` also feed it on stdin. */
@@ -33,7 +35,8 @@ function lex(command: string): Token[] {
 		const c = command[i];
 		const two = command.slice(i, i + 2);
 		const three = command.slice(i, i + 3);
-		if (c === "'") {
+		if (c === "'" || (c === "$" && command[i + 1] === "'")) {
+			if (c === "$") i++; // `$'...'` as `'...'`: its escapes are not read, which fails closed only for the plain ones
 			const j = command.indexOf("'", i + 1);
 			const part = command.slice(i + 1, j < 0 ? undefined : j);
 			word += part;
@@ -79,11 +82,12 @@ const programOf = (t: { word: string; raw: string }) => [t.word, t.raw].map((w) 
 function readsEnvWords(tokens: Token[]): boolean {
 	let start = true; // a command may start at this word
 	let piped = false; // the command that starts here reads a pipe
+	let wrapped = false; // after a wrapper, every word of the simple command counts as a program
 	let skipTarget = false;
 	for (let i = 0; i < tokens.length; i++) {
 		const t = tokens[i];
 		if ("op" in t) {
-			if (STARTS.has(t.op)) (start = true), (piped = t.op === "|" || t.op === "|&");
+			if (STARTS.has(t.op)) (start = true), (piped = t.op === "|" || t.op === "|&"), (wrapped = false);
 			skipTarget = REDIRECT.test(t.op);
 			continue;
 		}
@@ -97,7 +101,8 @@ function readsEnvWords(tokens: Token[]): boolean {
 			if (/^-(exec|execdir|ok)$/.test(t.word)) start = true; // find runs the next word
 			continue;
 		}
-		if (KEYWORDS.has(t.word) || /^[A-Za-z_]\w*=/.test(t.word)) continue; // still a command position: `{ set; }`, `FOO=1 env`
+		// Still a command position: `{ set; }`, `FOO=1 env`, and a redirection's file descriptor (`2>&1 env`).
+		if (KEYWORDS.has(t.word) || /^[A-Za-z_]\w*=/.test(t.word) || (/^\d+$/.test(t.word) && REDIRECT.test((tokens[i + 1] as { op?: string } | undefined)?.op ?? ""))) continue;
 		// The simple command from here: its words, up to the next separator (redirections and their targets left out).
 		const args: string[] = [];
 		const ops: string[] = [];
@@ -117,22 +122,17 @@ function readsEnvWords(tokens: Token[]): boolean {
 		if (is("jq") && args.some((a) => /\benv\b|\$ENV\b/.test(a))) return true;
 		if (is("cmake") && args.some((a) => a.toLowerCase() === "environment")) return true;
 		if (is(/^(npm|pnpm|yarn)$/) && /^(run|run-script)? ?env$/.test(args.filter((a) => !a.startsWith("-")).slice(0, 2).join(" "))) return true;
-		if (is(SHELLS)) {
-			if (piped || args.includes("-s") || ops.some((o) => o === "<<" || o === "<<<")) return true;
-			// `bash -c '<script>'`, `bash -lc ...`, `cmd /c ...`: the script is a command line of its own.
+		if (is("eval") && readsEnv(args.join(" "))) return true;
+		if (is(SHELLS) || is(/^(su|runuser)$/)) {
+			if (is(SHELLS) && (piped || args.includes("-s") || ops.some((o) => o === "<<" || o === "<<<"))) return true;
+			// `bash -c '<script>'`, `bash -lc ...`, `sh -c -e '<script>'`, `su -c ...`, `cmd /c ...`: the script is a command line of its own.
 			const c = args.findIndex((a) => /^-[a-z]*c$/i.test(a) || /^\/[ck]$/i.test(a));
-			if (c >= 0 && readsEnv(/^\//.test(args[c]) ? args.slice(c + 1).join(" ") : (args[c + 1] ?? ""))) return true;
+			const script = /^\//.test(args[c] ?? "") ? args.slice(c + 1).join(" ") : args.slice(c + 1).find((a) => !a.startsWith("-"));
+			if (c >= 0 && readsEnv(script ?? "")) return true;
 		}
 		if (is(INTERPRETERS) && (piped || ops.some((o) => o === "<<" || o === "<<<")) && !args.some((a) => !a.startsWith("-"))) return true;
-		if (names.some((n) => WRAPPERS.has(n)) || is("env")) {
-			// The wrapped program starts after the wrapper's options and a number (`sudo -E env`, `timeout 5 env`, `nice -n 5 set`).
-			let j = i + 1;
-			while (j < tokens.length && "word" in tokens[j] && (/^-/.test((tokens[j] as { word: string }).word) || /^\d+\w?$/.test((tokens[j] as { word: string }).word))) j++;
-			i = j - 1;
-			continue;
-		}
-		start = false;
-		piped = false;
+		if (names.some((n) => WRAPPERS.has(n))) wrapped = true; // fails closed: `timeout -s KILL 5 env`, `exec -a x env`
+		if (!wrapped) (start = false), (piped = false);
 	}
 	return false;
 }
@@ -153,6 +153,7 @@ function readsEnvWords(tokens: Token[]): boolean {
  * command is refused, and a person may grant it.
  */
 export function readsEnv(command: string): boolean {
+	if (command.length > MAX_READ_CHARS) return true;
 	const plain = command.replace(/['"\\]/g, "");
 	return readsEnvWords(lex(command)) || [command, plain].some((c) => /\benv:/i.test(c)
 		|| /\/proc\/\S*(env|[*?[])/i.test(c)

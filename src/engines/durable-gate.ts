@@ -155,7 +155,14 @@ export const JEV_MAX_CHARS = 4000;
  * The gate's refusal of a command its rules leave unchecked: the one command the Pi gate asks Jev about, after every other rule (#205).
  * A command that reads the environment (`readsEnv`) stays refused: Jev would rate it safe.
  */
-export const needsJev = (reason: string | undefined, command: string): boolean => reason === ask("Unchecked command", command).reason && !readsEnv(command);
+export function needsJev(reason: string | undefined, command: string): boolean {
+	if (reason !== ask("Unchecked command", command).reason) return false;
+	try {
+		return !readsEnv(command);
+	} catch {
+		return false; // a command crew cannot read is no command for Jev: it stays refused
+	}
+}
 
 /** Jev's answer as a probability: a number from 0 to 1. Anything else (NaN too) is no answer, which refuses: fail closed. */
 export const jevProbability = (v: unknown): number | undefined => (typeof v === "number" && v >= 0 && v <= 1 ? v : undefined);
