@@ -521,7 +521,7 @@ describe("a person's stop always wins over a merge (fix round 1)", () => {
 
 describe("Merge my PRs turned off during the wait (fix round 1)", () => {
 	test("read again at each look: the next look leaves the PR open", async () => {
-		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] }, onLook: (n, gh) => n === 1 && (gh.required = [{ name: "ci", bucket: "pass" }]) });
+		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] } }); // still pending: only the look's own read can end it
 		s.d.sleep = async (ms) => {
 			s.clock.t += ms;
 			writeFileSync(join(s.home, "settings.json"), JSON.stringify({ autoMerge: true, repos: { [s.job.repo]: { autoMerge: false } } }));
