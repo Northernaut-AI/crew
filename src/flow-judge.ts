@@ -222,10 +222,11 @@ export async function checkJudged(ctx: LayerCtx, job: Job, step: Step): Promise<
 	return `${text}.\n${parkNote(job, job.pendingCommands)}`;
 }
 
-/** A job that ended (done or cancelled) leaves no checkpoint ref behind (#208). Best effort: a failure is said in the note, never thrown. */
+const ENDED: Job["status"][] = ["done", "cancelled", "failed", "proposal", "ready"];
+/** A job that ended (done, cancelled, failed, proposal, ready) leaves no checkpoint ref behind (#208). Best effort: a failure is said in the note, never thrown. */
 export async function dropCheckpoints(actions: Actions, job: Job, save: () => void): Promise<void> {
 	const left = (job.checkpoints ?? []).filter((c) => !c.dropped);
-	if ((job.status !== "done" && job.status !== "cancelled") || !left.length || !actions.dropRefs) return;
+	if (!ENDED.includes(job.status) || !left.length || !actions.dropRefs) return;
 	await actions.dropRefs(job.baseRepo ?? job.repo, left.map((c) => c.ref)).then(
 		() => left.forEach((c) => (c.dropped = true)),
 		(e) => (job.note = `${job.note ?? ""}; crew could not delete its checkpoint refs (${e instanceof Error ? e.message.slice(0, 200) : e}): git update-ref -d ${left.map((c) => c.ref).join(" ")}`),

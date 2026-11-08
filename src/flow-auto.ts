@@ -42,6 +42,7 @@ export function usePrecedents(job: Job, step: Step, home: string): void {
 	if (step.role !== "worker" && step.role !== "reviewer") return;
 	if (!precedentsApply(home, job)) {
 		delete job.precedents;
+		delete step.precedents; // a resumed step too: nothing passes to the gate once the layers are off
 		return;
 	}
 	job.precedents = precedentsFor(home, job);
