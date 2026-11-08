@@ -523,14 +523,20 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		const { CREW_PI: _pi, CREW_HOME: _home, NODE_TEST_CONTEXT: _ctx, ...env } = process.env;
 		const path = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
 		// CREW_TEST_NO_PI_GUARD: setup leaves CREW_PI unset, so an engine on process.env would reach this pi too.
-		const r = spawnSyncNode(["--import", "./tests/setup.ts", "--test", "--test-reporter=tap", "--test-timeout=120000", "tests/durable-engine.test.ts", "tests/claude-engine.test.ts"], { ...env, CREW_TEST_NO_PI_GUARD: "1", [path]: `${dir}${process.platform === "win32" ? ";" : ":"}${env[path] ?? ""}` });
-		assert.match(r.stdout, /# pass [1-9]/, "the engine tests ran");
-		assert.equal(r.status, 0, r.stdout.slice(-2000));
+		// One child per engine test file, each with a limit far above its own length: alone claude-engine takes about 80 s and durable-engine
+		// about 15 s, and one child with both took 140 s under the full suite's load, past the old 120 s limit. Every test still runs and is checked.
+		const childLimitMs = 10 * 60_000;
+		for (const file of ["tests/durable-engine.test.ts", "tests/claude-engine.test.ts"]) {
+			const r = spawnSyncNode(["--import", "./tests/setup.ts", "--test", "--test-reporter=tap", `--test-timeout=${childLimitMs}`, file], { ...env, CREW_TEST_NO_PI_GUARD: "1", [path]: `${dir}${process.platform === "win32" ? ";" : ":"}${env[path] ?? ""}` }, childLimitMs + 60_000);
+			assert.match(r.stdout, /# pass [1-9]/, `${file}: its tests ran`);
+			assert.match(r.stdout, /^# cancelled 0$/m, `${file}: no test was cancelled`);
+			assert.equal(r.status, 0, `${file}: ${r.error?.message ?? ""}${r.stdout.slice(-2000)}`);
+			t.diagnostic(`${file}: ${/# pass \d+/.exec(r.stdout)?.[0]}`);
+		}
 		assert.ok(!existsSync(log) || !readFileSync(log, "utf8").includes("auth"), existsSync(log) ? readFileSync(log, "utf8") : "");
-		t.diagnostic(`engine tests: ${/# pass \d+/.exec(r.stdout)?.[0]}`);
 	});
 });
 
-function spawnSyncNode(args: string[], env: NodeJS.ProcessEnv) {
-	return spawnSync(process.execPath, args, { cwd: join(import.meta.dirname, ".."), env, encoding: "utf8", timeout: 300_000 });
+function spawnSyncNode(args: string[], env: NodeJS.ProcessEnv, timeout = 300_000) {
+	return spawnSync(process.execPath, args, { cwd: join(import.meta.dirname, ".."), env, encoding: "utf8", timeout });
 }
