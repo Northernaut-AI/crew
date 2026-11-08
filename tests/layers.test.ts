@@ -338,6 +338,18 @@ describe("layer 2: the judge (#208)", () => {
 		assert.match(commandStop('echo "a\\" ; bash x ; \\""', []) ?? "", /wrapper \(bash\)/);
 		assert.match(commandStop('echo "a; ./x.sh"', []) ?? "", /command word is a path/);
 	});
+
+	test("#221 fix round 1: a quoted argument to an interpreter or a shell is code, never plain", () => {
+		const code = [
+			`node -e "require('fs').rmSync('src',{recursive:true,force:true})"`, `python3 -c "import shutil; shutil.rmtree('src')"`, 'cmd.exe /c "del /q src"', 'bash.exe -c "git push"',
+			'deno eval "Deno.removeSync(1)"', 'bun -e "x"', 'python -c "x"', 'python3.12 -c "x"', 'ruby -e "x"', 'perl -e "x"', 'php -r "x"', 'lua -e "x"', 'osascript -e "x"', 'Rscript -e "x"', `awk "BEGIN{system(1)}"`,
+			'sh -c "x"', 'zsh -c "x"', 'dash -c "x"', 'fish -c "x"', 'ksh -c "x"', 'cmd /c "x"', 'powershell -Command "x"', 'pwsh -c "x"', 'PowerShell.exe -Command "x"',
+			'node.exe -e "x"', 'NODE.CMD -e "x"', 'python.bat -c "x"', '/usr/bin/node -e "x"', 'C:/tools/node.exe -e "x"', 'X=1 node -e "x"', 'env node -e "x"', 'sudo python3 -c "x"', 'nice ruby -e "x"', 'git status && node -e "x"',
+		];
+		for (const c of code) assert.ok(commandStop(c, []), c);
+		assert.equal(commandStop("node --test tests/a.test.ts", []), undefined, "no quote: as before");
+		assert.equal(commandStop('git commit -m "use node for it"', []), undefined, "an interpreter's name in a quoted message is no command word");
+	});
 });
 
 describe("automatic first answers before a person (#179)", () => {

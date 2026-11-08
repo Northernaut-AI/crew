@@ -191,7 +191,14 @@ export function listMergeJobStop(job: Job, head: string): string | undefined {
  * command of a plain shape (`notPlain`), and then the stop words are checked on every word of each part, options skipped, so an option
  * before a subcommand (`npm -D i x`, `yarn --cwd x add y`, `git -C x -c ...`) still hits.
  */
-const SHELL_WORDS = new Set(["sh", "bash", "zsh", "dash", "ksh", "pwsh", "cmd", "eval", "exec", "xargs", "env", "sudo", "nohup", "time", "timeout", "nice"]);
+const SHELL_WORDS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "pwsh", "powershell", "cmd", "eval", "exec", "xargs", "env", "sudo", "nohup", "time", "timeout", "nice"]);
+/** Programs that run the text of an argument as code (#221 fix round 1): a quoted argument to one is never plain text. */
+const INTERPRETERS = new Set(["node", "nodejs", "deno", "bun", "python", "py", "pypy", "ruby", "irb", "perl", "php", "lua", "luajit", "osascript", "rscript", "r", "tclsh", "wish", "awk", "gawk", "mawk", "nawk", "sed", "julia", "elixir", "erl", "escript", "groovy", "jshell", "swift", "kotlin", "scala"]);
+/** A word as a program name: lower case, no folder, no `.exe`, `.cmd`, `.bat` or `.com`; `version` also drops a version (`python3.12`). */
+const programName = (word: string, version = false): string => {
+	const name = word.toLowerCase().split(/[\\/]/).at(-1)!.replace(/\.(exe|cmd|bat|com)$/, "");
+	return version ? name.replace(/[\d.]+$/, "") : name;
+};
 const SYNTAX = /['"\\$`(){}<>*?[!#~]/;
 
 /** The parts of a plain command (split on `&&`, `||`, `;`, `|`, `&`), each as its words. */
@@ -253,9 +260,12 @@ const bare = (command: string) => command.replace(/["\\]/g, "");
 export function notPlain(command: string): string | undefined {
 	const parts = readings(command);
 	if (typeof parts === "string") return parts;
-	const wrapper = parts.flat().find((w) => SHELL_WORDS.has(w));
+	const wrapper = parts.flat().find((w) => SHELL_WORDS.has(programName(w)));
 	if (wrapper) return `it runs another shell or a wrapper (${wrapper})`;
 	if (parts.some((p) => p[0].includes("/"))) return "its command word is a path";
+	// The command word after any assignments (`X=1 node`): with a quote in the command, an interpreter's argument is code.
+	const program = parts.map((p) => p.find((w) => !/^[A-Za-z_]\w*=/.test(w))).find((w) => w !== undefined && INTERPRETERS.has(programName(w, true)));
+	if (program && command.includes('"')) return `a quoted argument to ${program} is code, not plain text`;
 	return undefined;
 }
 
