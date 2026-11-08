@@ -11,6 +11,7 @@ import { Crew } from "../src/flow.ts";
 import { addWorktreeMap, newJob } from "../src/flow-new-job.ts";
 import { stepRequest } from "../src/flow-steps.ts";
 import { Store } from "../src/store.ts";
+import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import { ScriptEngine } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
@@ -28,7 +29,7 @@ const folder = (map?: string) => {
 	if (map !== undefined) writeFileSync(join(r, "risk-map.yml"), map);
 	return r;
 };
-const ALWAYS = ["risk-map.yml", ".pi/**", "**/product-pack.yml"];
+const ALWAYS = ["risk-map.yml", ".pi/**", "**/product-pack.yml", ...CREW_ALWAYS_TIER2];
 
 describe("a job's Tier 2 globs (#159)", () => {
 	test("a local job saves its risk map at the start, and keeps it when the file changes later", () => {
@@ -56,11 +57,11 @@ describe("a job's Tier 2 globs (#159)", () => {
 	});
 
 	test("over the gate's limits the job does not start: no entry is dropped silently", () => {
-		const many = `tier2:\n${Array.from({ length: 95 }, (_, i) => `  - "d${i}/**"`).join("\n")}\n`;
+		const many = `tier2:\n${Array.from({ length: 93 }, (_, i) => `  - "d${i}/**"`).join("\n")}\n`;
 		const repo = folder(many);
 		const h = home({ tier2Paths: Array.from({ length: 5 }, (_, i) => `s${i}/**`) });
-		assert.throws(() => newJob("t", repo, DEFAULTS, {}, h), /103 Tier 2 globs together, and the permission gate takes at most 100/);
-		assert.equal(newJob("t", repo, DEFAULTS, {}, home()).riskMap?.globs?.length, 95, "98 with the always list: within the limit");
+		assert.throws(() => newJob("t", repo, DEFAULTS, {}, h), /105 Tier 2 globs together, and the permission gate takes at most 100/);
+		assert.equal(newJob("t", repo, DEFAULTS, {}, home()).riskMap?.globs?.length, 93, "100 with the always lists (the gate's and crew's, #193): within the limit");
 		assert.throws(() => newJob("t", folder(`tier2:\n  - "${"a".repeat(201)}"\n`), DEFAULTS, {}, home()), /over 200 characters/);
 	});
 
@@ -68,11 +69,11 @@ describe("a job's Tier 2 globs (#159)", () => {
 		const h = home({ tier2Paths: Array.from({ length: 98 }, (_, i) => `s${i}/**`) });
 		const store = new Store(h);
 		const crew = new Crew(store, new ScriptEngine({}), new GitActions(), () => DEFAULTS, undefined, new FakeDocker());
-		await assert.rejects(crew.start("t", folder('tier2:\n  - "x/**"\n')), /102 Tier 2 globs together/);
+		await assert.rejects(crew.start("t", folder('tier2:\n  - "x/**"\n')), /106 Tier 2 globs together/);
 		assert.equal(store.list().length, 0);
 		const job = newJob("t", folder('tier2:\n  - "x/**"\n'), DEFAULTS, {}, home());
 		const step = { role: "worker", round: 1, sessionId: "s", model: "m", status: "running", startedAt: "", cost: 0 } as const;
-		assert.throws(() => stepRequest(job, step, DEFAULTS, "p", false, h), /102 Tier 2 globs together/, "the settings grew after the start: the step fails, the gate gets no cut list");
+		assert.throws(() => stepRequest(job, step, DEFAULTS, "p", false, h), /106 Tier 2 globs together/, "the settings grew after the start: the step fails, the gate gets no cut list");
 	});
 
 	test("an uncommitted change to the main checkout's map reaches crew's plan check and the gate, also in a worktree (#159)", async () => {
@@ -127,7 +128,7 @@ describe("a job's Tier 2 globs (#159)", () => {
 		addWorktreeMap(Object.assign(neither, { repo: folder() }), h, riskMapGlobs(neither.repo));
 		assert.deepEqual(neither.riskMap, {});
 		const big = newJob("t", folder(`tier2:\n${Array.from({ length: 60 }, (_, i) => `  - "m${i}/**"`).join("\n")}\n`), DEFAULTS, { worktree: true }, h);
-		assert.throws(() => addWorktreeMap(Object.assign(big, { repo: folder(`tier2:\n${Array.from({ length: 60 }, (_, i) => `  - "o${i}/**"`).join("\n")}\n`) }), h, riskMapGlobs(big.repo)), /123 Tier 2 globs together/);
+		assert.throws(() => addWorktreeMap(Object.assign(big, { repo: folder(`tier2:\n${Array.from({ length: 60 }, (_, i) => `  - "o${i}/**"`).join("\n")}\n`) }), h, riskMapGlobs(big.repo)), /127 Tier 2 globs together/);
 	});
 });
 
@@ -181,7 +182,7 @@ describe("a worktree's own risk-map.yml past the gate's limits (#163)", () => {
 	test("over 100 globs in the PR branch's map: cancelled with the count, no worktree and no branch", async () => {
 		const { job, engine, left } = await startFix(many(101));
 		assert.equal(job.status, "cancelled");
-		assert.match(job.note ?? "", /^worktree setup failed: the PR branch's \(feature\/x\) risk-map\.yml, with the main checkout's and the settings, breaks the permission gate's limit: risk-map\.yml and the settings have 105 Tier 2 globs together, and the permission gate takes at most 100/);
+		assert.match(job.note ?? "", /^worktree setup failed: the PR branch's \(feature\/x\) risk-map\.yml, with the main checkout's and the settings, breaks the permission gate's limit: risk-map\.yml and the settings have 109 Tier 2 globs together, and the permission gate takes at most 100/);
 		assert.deepEqual(left, { worktrees: "never made", branch: "", listed: 1 }, "refused before the add: no worktree folder was ever made");
 		assert.equal(job.repo, job.baseRepo, "never moved into a worktree");
 		assert.equal(engine.calls.length, 0);
@@ -254,7 +255,7 @@ describe("a worktree's own risk-map.yml past the gate's limits (#163)", () => {
 			const crew = new Crew(new Store(h), new ScriptEngine({ planner: ["PLAN"] }), new GitActions(), () => DEFAULTS, undefined, new FakeDocker());
 			const job = await crew.start("t", repo, { worktree: true });
 			assert.equal(job.status, "cancelled");
-			assert.match(job.note ?? "", /the base branch's risk-map\.yml, or its worktree setup, with the main checkout's and the settings, breaks the permission gate's limit: .*105 Tier 2 globs together/);
+			assert.match(job.note ?? "", /the base branch's risk-map\.yml, or its worktree setup, with the main checkout's and the settings, breaks the permission gate's limit: .*109 Tier 2 globs together/);
 			assert.deepEqual(readdirSync(join(h, "worktrees")), [], "the worktree crew made is gone");
 			assert.equal(git(repo, "branch", "--list", "--format=%(refname:short)", job.branch), "", "and its branch");
 			assert.ok(existsSync(join(repo, "big.yml")), "the main checkout is untouched");

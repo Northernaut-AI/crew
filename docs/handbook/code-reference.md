@@ -462,6 +462,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `DEFAULT_TIER2`, `ALWAYS_TIER2` | Crew's built-in Tier 2 list and the gate's own rules, equal to the gate's (a test compares them with `tests/fixtures/gate-rules.ts`). |
+| `CREW_ALWAYS_TIER2` | Claude Code's config files (`.claude/**`, `**/.claude/**`, `.mcp.json`, `CLAUDE.md`, #193): always Tier 2 in crew's checks after `ALWAYS_TIER2`, whatever `risk-map.yml` says, and sent to the gate in `CREW_TIER2_GLOBS`, for every engine. |
 | `builtinTier2` | The built-in list less the entries an exclude names exactly, never less than `ALWAYS_TIER2` (#143). |
 | `excludeProblem`, `cleanExclude` | Why an entry cannot be in `tier2Exclude` (not an exact built-in entry, or one of the gate's own rules), and the checked list. |
 | `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |
@@ -605,8 +606,8 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 
 | Name | Purpose |
 | --- | --- |
-| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. |
-| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
+| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, Claude Code config (`.claude/`, `.mcp.json`, `CLAUDE.md`, #193), git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. |
+| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, Claude Code's config (`.claude/`, `.mcp.json`, `CLAUDE.md`), any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
 | `FileChange` | One file of a change, with `binary` when git counts no lines for it. |
 | `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |

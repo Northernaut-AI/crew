@@ -11,7 +11,7 @@ import { addWorktreeMap, newJob } from "../src/flow-new-job.ts";
 import { stepRequest } from "../src/flow-steps.ts";
 import { saveAnswer } from "../src/panel/risk-map.ts";
 import { checkSettings, readSettings, settingsTier2, updateSettings } from "../src/settings.ts";
-import { ALWAYS_TIER2, builtinTier2, DEFAULT_TIER2, excludeProblem, TIER2_PAIRS } from "../src/tier2-lists.ts";
+import { ALWAYS_TIER2, builtinTier2, CREW_ALWAYS_TIER2, DEFAULT_TIER2, excludeProblem, TIER2_PAIRS } from "../src/tier2-lists.ts";
 import { BUILTIN_PAIRS } from "../src/panel/ui/riskmap.js";
 import * as gateRules from "./fixtures/gate-rules.ts";
 import * as oldGateRules from "./fixtures/gate-rules-ab2a368.ts";
@@ -107,7 +107,8 @@ describe("tier2Exclude in settings.json (#143)", () => {
 
 describe("crew's checks and the gate leave out the same entries (#143)", () => {
 	test("no risk-map.yml: the built-in list less the excludes, never the always list; a map is never changed", () => {
-		assert.deepEqual(new Set(mergeTier2(undefined, [], [], PKG).map((s) => s.glob)), new Set(builtinTier2(PKG)));
+		assert.deepEqual(new Set(mergeTier2(undefined, [], [], PKG).map((s) => s.glob)), new Set([...builtinTier2(PKG), ...CREW_ALWAYS_TIER2]), "with crew's own always list (#193), which no exclude removes");
+		assert.ok(CREW_ALWAYS_TIER2.every((g) => excludeProblem(g)), "nor can an exclude name one");
 		assert.ok(!builtinTier2(PKG).includes("package.json") && !builtinTier2(PKG).includes("**/package.json"));
 		assert.deepEqual(builtinTier2(DEFAULT_TIER2), [...ALWAYS_TIER2], "never less than the gate's own rules");
 		const mapped = folder('tier2:\n  - "package.json"\n');

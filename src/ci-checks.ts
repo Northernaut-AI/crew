@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "./run.ts";
 import { MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, settingsTier2 } from "./settings.ts";
-import { ALWAYS_TIER2, builtinTier2, DEFAULT_TIER2 } from "./tier2-lists.ts";
+import { ALWAYS_TIER2, builtinTier2, CREW_ALWAYS_TIER2, DEFAULT_TIER2 } from "./tier2-lists.ts";
 import type { Job, Scenario } from "./types.ts";
 
 /** An added line that would stop a test from running or failing (`.skip`, `.only`, `.todo`, `xit`, `fit`...). */
@@ -148,6 +148,7 @@ export function mergeTier2(file: string[] | undefined, folder: string[], global:
 		for (const glob of globs.map((g) => g.trim())) if (glob && !out.some((o) => o.glob === glob)) out.push({ glob, source });
 	};
 	add(ALWAYS_TIER2, "always");
+	add(CREW_ALWAYS_TIER2, "always"); // #193: Claude Code's config, also for a job with a risk-map.yml
 	if (!file) add(builtinTier2(exclude), "defaults");
 	add(file ?? [], "risk-map.yml");
 	add(folder, "folder");
