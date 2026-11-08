@@ -161,6 +161,31 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.ok(existsSync(join(cwd, "h")));
 	});
 
+	test("#209: a step's commands get no ssh agent, askpass or credential helper, and local git (status, diff, log) still works", async (t) => {
+		// GIT_CONFIG_COUNT and its pairs too: a step that kept the count but lost GIT_CONFIG_KEY_0 (KEY: a secret's name) had no working git.
+		const access = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: "Authorization: F-header-1", SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/a", GIT_ASKPASS: "/b", GIT_SSH_COMMAND: "ssh -i k", GCM_CREDENTIAL_STORE: "cache", VSCODE_GIT_ASKPASS_MAIN: "/c", VSCODE_GIT_IPC_HANDLE: "/d" };
+		for (const [k, v] of Object.entries(access)) {
+			const was = process.env[k];
+			process.env[k] = v;
+			t.after(() => (was === undefined ? delete process.env[k] : (process.env[k] = was)));
+		}
+		const cwd = fresh("repo");
+		execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
+		writeFileSync(join(cwd, "a.txt"), "one\n");
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "add", "a.txt"], { cwd });
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first"], { cwd });
+		writeFileSync(join(cwd, "a.txt"), "two\n");
+		const commands = ["env > e.out", "git status --short > s.out 2>&1", "git diff > d.out 2>&1", "git log --oneline > l.out 2>&1"];
+		const models = faux({ fauxa: [...commands.map(bash), text("done")] });
+		const result = await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: commands }));
+		assert.equal(result.blocked?.length, 0, JSON.stringify(result.blocked));
+		const env = readFileSync(join(cwd, "e.out"), "utf8");
+		for (const k of Object.keys(access)) assert.doesNotMatch(env, new RegExp(`^${k}=`, "m"), k);
+		assert.match(readFileSync(join(cwd, "s.out"), "utf8"), /M a\.txt/);
+		assert.match(readFileSync(join(cwd, "d.out"), "utf8"), /\+two/);
+		assert.match(readFileSync(join(cwd, "l.out"), "utf8"), /first/);
+	});
+
 	test("#205: Tier 2, crew state, a grant, the allowed list and environment readers never reach Jev", async () => {
 		const asked: string[] = [];
 		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), 0) });

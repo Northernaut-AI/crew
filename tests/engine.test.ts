@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ALLOWED_TOOLS, ARC_TOOLS, DEFAULTS, validateConfig } from "../src/config.ts";
-import { isClosedPipe, missingGate, PiJsonCollector, PiEngine, parsePiJson, piArgs } from "../src/engine.ts";
+import { isClosedPipe, missingGate, PiJsonCollector, PiEngine, parsePiJson, piArgs, stepEnv } from "../src/engine.ts";
 
 test("piArgs keeps MCP off when a role has no Arc tools", () => {
 	const a = piArgs("j-coach-r1", "m/x", ["read", "grep"]);
@@ -180,4 +180,31 @@ test("PiJsonCollector names the Tier 2 paths the gate refused, for a file change
 	const r = c.result();
 	assert.deepEqual(r.tier2Blocked, ["src/auth/login.ts", "migrations/1.sql"], "the paths, not the command; not a path outside the project");
 	assert.deepEqual(r.blocked, ["sed -i s/a/b/ migrations/1.sql", "cd /tmp"]);
+});
+
+/** The ssh agent, askpass and credential helpers of #209, as a shell, VS Code and Git Credential Manager set them. */
+const LOGIN_ACCESS_ENV = { SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/usr/bin/ssh-askpass", SSH_ASKPASS_REQUIRE: "force", GIT_ASKPASS: "/x/askpass.sh", GIT_SSH_COMMAND: "ssh -i ~/.ssh/id_work", GCM_CREDENTIAL_STORE: "secretservice", GCM_INTERACTIVE: "auto", VSCODE_GIT_ASKPASS_NODE: "/code/node", VSCODE_GIT_ASKPASS_MAIN: "/code/askpass-main.js", VSCODE_GIT_ASKPASS_EXTRA_ARGS: "", VSCODE_GIT_IPC_HANDLE: "/run/vscode-git.sock" };
+
+test("#209: a Pi step gets no ssh agent, askpass or credential helper, in any letter case on Windows; the rest stays", { skip: process.platform === "win32" ? "the fake Pi is a shell script" : false }, async () => {
+	const dir = mkdtempSync(join(tmpdir(), "crew-access-"));
+	const fake = join(dir, "fake-agent");
+	const ev = JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop" } });
+	writeFileSync(fake, `#!/bin/sh\ncat > /dev/null\nenv > "${join(dir, "env")}"\necho '${ev}'\n`, { mode: 0o755 });
+	const was = Object.fromEntries(Object.keys(LOGIN_ACCESS_ENV).map((k) => [k, process.env[k]]));
+	Object.assign(process.env, LOGIN_ACCESS_ENV, { KEEP_ME: "yes" });
+	try {
+		await new PiEngine(fake).runStep({ role: "worker", sessionId: "s", model: "m/x", tools: ["read"], cwd: dir, prompt: "p" } as never);
+	} finally {
+		for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k];
+		else process.env[k] = v;
+		delete process.env.KEEP_ME;
+	}
+	const seen = readFileSync(join(dir, "env"), "utf8");
+	for (const k of Object.keys(LOGIN_ACCESS_ENV)) assert.doesNotMatch(seen, new RegExp(`^${k}=`, "m"), k);
+	assert.match(seen, /^KEEP_ME=yes$/m);
+	const win = stepEnv({ role: "worker", sessionId: "s", model: "m/x", tools: [], prompt: "p", cwd: "/r", resume: false }, { ssh_auth_sock: "/a", Git_AskPass: "/b", gcm_x: "c", Path: "C:\\bin" }, [], "win32");
+	assert.deepEqual(Object.keys(win).sort(), ["CREW_ROLE", "Path"]);
+	const ci = stepEnv({ role: "worker", sessionId: "s", model: "m/x", tools: [], prompt: "p", cwd: "/r", resume: false }, LOGIN_ACCESS_ENV, ["GH_TOKEN"]);
+	assert.deepEqual([ci.GCM_INTERACTIVE, ci.GCM_CREDENTIAL_STORE, ci.SSH_AUTH_SOCK], ["never", undefined, undefined], "a step that drops tokens: crew's own no-login values only");
+	assert.match(ci.GIT_SSH_COMMAND ?? "", /IdentityAgent=none/);
 });

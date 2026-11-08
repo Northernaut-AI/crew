@@ -349,9 +349,9 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 	});
 
 	test("isSecret and withoutSecrets: every kind of secret name, a URL with a password; the rest stays", () => {
-		for (const k of ["OPENAI_API_KEY", "NPM_TOKEN", "MY_SECRET", "PGPASSWORD", "MYSQL_PASSWD", "AZURE_CREDENTIALS", "SSH_PRIVATE", "AWS_BEARER_TOKEN_BEDROCK", "GOOGLE_APPLICATION_CREDENTIALS", "typesafe_key", "CREW_JEV_TOKEN"]) assert.ok(isSecret(k, "x"), k);
+		for (const k of ["OPENAI_API_KEY", "NPM_TOKEN", "MY_SECRET", "PGPASSWORD", "MYSQL_PASSWD", "AZURE_CREDENTIALS", "SSH_PRIVATE", "AWS_BEARER_TOKEN_BEDROCK", "GOOGLE_APPLICATION_CREDENTIALS", "typesafe_key", "CREW_JEV_TOKEN", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "git_config_value_12"]) assert.ok(isSecret(k, "x"), k);
 		assert.ok(isSecret("DATABASE_URL", "postgres://u:p@h/db"));
-		for (const [k, v] of [["HTTPS_PROXY", "http://u:p@proxy:3128"], ["http_proxy", "http://u:p@proxy:3128"], ["ALL_PROXY", "socks5://u:p@p:1080"], ["no_proxy", "localhost"], ["PATH", "/usr/bin"], ["HOME", "/home/x"], ["REDIS_URL", "redis://cache:6379"], ["CLAUDE_CODE_GIT_BASH_PATH", "C:\\Git\\bin\\bash.exe"], ["CREW_ROLE", "worker"], ["CREW_JEV_CHANNEL", "/s.sock"]]) assert.ok(!isSecret(k, v), k);
+		for (const [k, v] of [["HTTPS_PROXY", "http://u:p@proxy:3128"], ["http_proxy", "http://u:p@proxy:3128"], ["ALL_PROXY", "socks5://u:p@p:1080"], ["no_proxy", "localhost"], ["PATH", "/usr/bin"], ["HOME", "/home/x"], ["REDIS_URL", "redis://cache:6379"], ["CLAUDE_CODE_GIT_BASH_PATH", "C:\\Git\\bin\\bash.exe"], ["CREW_ROLE", "worker"], ["CREW_JEV_CHANNEL", "/s.sock"], ["GIT_CONFIG_PARAMETERS", "'core.fsmonitor=false'"], ["GIT_CONFIG_GLOBAL", "/g"]]) assert.ok(!isSecret(k, v), k);
 		assert.deepEqual(withoutSecrets({ PATH: "/b", NPM_TOKEN: "t", ANTHROPIC_API_KEY: "k", UNSET: undefined }, (k) => k === "ANTHROPIC_API_KEY"), { PATH: "/b", ANTHROPIC_API_KEY: "k" });
 	});
 
