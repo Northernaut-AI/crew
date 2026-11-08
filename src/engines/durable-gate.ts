@@ -5,7 +5,8 @@
  * crew step has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts).
  * First, for every tool, crew's own state by resolved path (the panel token, settings, job files, where a one-time grant
  * lives, ADR 0014); then, for a shell command, outbound, dangerous, read-only, Tier 2 and outside paths, the exact grants and
- * the allowed list; for a file change, Tier 2. Crew's Tier 2 globs (the job's risk map and the settings, #159) are added to the gate's list, as CREW_TIER2_GLOBS,
+ * the allowed list; for a file change, Tier 2. A read-only command may be compound, as for the Pi gate's bash tool, with rules that read it
+ * (`takesCompoundReads`, northernaut-pi bfd6f12). Crew's Tier 2 globs (the job's risk map and the settings, #159) are added to the gate's list, as CREW_TIER2_GLOBS,
  * and the settings' excludes (#143) leave built-in entries out, as CREW_TIER2_EXCLUDE, when the rules take them (`takesTier2Exclude`).
  */
 
@@ -23,7 +24,8 @@ export type Tier2Extra = string[] | { add: string[]; exclude: string[] };
 export interface GateRules {
 	isOutbound(command: string): boolean;
 	isDangerous(command: string): boolean;
-	isReadOnly(command: string): boolean;
+	/** `cwd` and `bash`: northernaut-pi bfd6f12 and later (ADR 0007); older rules take the command only (`takesCompoundReads`). */
+	isReadOnly(command: string, cwd?: string, bash?: boolean): boolean;
 	isAllowedCommand(command: string, allowed: string[]): boolean;
 	parseAllowedCommands(raw: string | undefined): string[];
 	/** The rules below are northernaut-pi ab2a368 (#22) and later. `fsr`: one RealPaths per tool call, as the gate makes it. */
@@ -54,6 +56,22 @@ export function takesTier2Exclude(rules: GateRules): boolean {
 		return false;
 	}
 }
+
+/**
+ * Do these rules read a compound command (northernaut-pi bfd6f12, ADR 0007: read-only parts joined by `&&`, `||`, `;` or `|`, and `cd` to
+ * the project root)? Older rules ignore the extra arguments and refuse the syntax, so the probe is false with them: fails closed.
+ */
+export function takesCompoundReads(rules: Pick<GateRules, "isReadOnly">): boolean {
+	try {
+		return rules.isReadOnly("cd . && ls", NO_MAP, true) === true;
+	} catch {
+		return false;
+	}
+}
+
+/** `isReadOnly` as the Pi gate calls it: with `cwd` and `bash` (true for the bash tool, false for PowerShell) when the rules take them, else the command alone. */
+export const readOnlyCommand = (rules: Pick<GateRules, "isReadOnly">, command: string, cwd: string, bash: boolean): boolean =>
+	takesCompoundReads(rules) ? rules.isReadOnly(command, cwd, bash) : rules.isReadOnly(command);
 
 /** The functions and the class DurableEngine checks for before it trusts a gate-rules file (and FS_BUDGET, a number). */
 export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "outsidePathsInCommand", "crewStateHit", "parseTier2Globs", "shellWords", "RealPaths"] as const;
@@ -121,14 +139,16 @@ function decide(input: GateInput, rules: GateRules): { block: true; reason: stri
 		if (rules.isOutbound(command)) return { block: true, reason: `crew ${role} may not send work outside (the crew pushes after a human approves): ${command}` };
 		if (rules.isDangerous(command)) return ask("Dangerous command", command);
 		let outside: string[];
+		let readOnly: boolean;
 		let tier2: string[];
 		try {
 			outside = rules.outsidePathsInCommand(cwd, command, fsr);
-			tier2 = rules.isReadOnly(command) && !outside.length ? [] : [...new Set([...outside, ...rules.tier2PathsInCommand(cwd, command, extraTier2, true, fsr)])];
+			readOnly = !outside.length && readOnlyCommand(rules, command, cwd, tool === "bash");
+			tier2 = readOnly ? [] : [...new Set([...outside, ...rules.tier2PathsInCommand(cwd, command, extraTier2, true, fsr)])];
 		} catch (e) {
 			return ask(`Command could not be checked (${message(e)})`, command);
 		}
-		if (rules.isReadOnly(command) && !outside.length) return undefined;
+		if (readOnly) return undefined;
 		if (tier2.length) return ask(`Command touches Tier 2 or unchecked path(s): ${tier2.join(", ")}`, command);
 		if (rules.parseAllowedCommands(JSON.stringify(input.grantedCommands ?? [])).includes(command.trim())) return undefined;
 		if (rules.isAllowedCommand(command, input.allowedCommands ?? [])) return undefined;

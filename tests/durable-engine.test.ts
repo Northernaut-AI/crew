@@ -206,6 +206,22 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.deepEqual(result.asks?.map((a) => [a.command, a.reason]), [["printenv", "Unchecked command"], ["env", "Unchecked command"]], "environment readers: the plain refusal, grantable");
 	});
 
+	test("northernaut-pi bfd6f12: `cd \"<project>\" && cat package.json` runs with no Jev; `cd sub && git status` is no read; a quoted writing option is Tier 2", async () => {
+		const asked: string[] = [];
+		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), 0.9) });
+		const cwd = fresh("repo");
+		writeFileSync(join(cwd, "package.json"), '{"name":"read-me-1"}');
+		let seen = "";
+		const commands = [`cd ${JSON.stringify(cwd)} && cat package.json`, "cd sub && git status", "git diff '--output=package.json'"];
+		const models = faux({ fauxa: [...commands.map(bash), (ctx) => ((seen = JSON.stringify(ctx.messages)), text("done"))] });
+		const result = await new DurableEngine({ home: fresh("home"), models, piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+		assert.match(seen, /read-me-1/, "the read ran");
+		assert.deepEqual(asked, ["cd sub && git status"], "only the cd elsewhere reaches Jev");
+		assert.deepEqual(result.asks, [{ command: "cd sub && git status", reason: "Jev: possibly destructive (90%)" }]);
+		assert.deepEqual(result.tier2Blocked, ["package.json"]);
+		assert.equal(readFileSync(join(cwd, "package.json"), "utf8"), '{"name":"read-me-1"}');
+	});
+
 	test("gate rules older than northernaut-pi ab2a368, or none, stop the step before it starts: it fails closed, never allows", async () => {
 		const gate = (body: string) => {
 			const old = fresh("old-pi");

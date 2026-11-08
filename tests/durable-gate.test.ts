@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { gateDecision, type GateRules, tier2Refused } from "../src/engines/durable-gate.ts";
+import { gateDecision, type GateRules, takesCompoundReads, tier2Refused } from "../src/engines/durable-gate.ts";
 import * as rules from "./fixtures/gate-rules.ts";
+import * as rulesAb2a368 from "./fixtures/gate-rules-ab2a368.ts";
 
 const GATE_BLOCK = /blocked|may not send work outside|may not read or change crew's own state|not approved/i;
 const cwd = mkdtempSync(join(tmpdir(), "crew-gate-"));
@@ -102,6 +103,21 @@ describe("gateDecision (permission-gate rules minus Jev)", () => {
 		assert.match(blocked(bash("echo x > web/a.ts", { tier2Globs: ["web/**"], grantedCommands: ["echo x > web/a.ts"] })), /^Command touches Tier 2 or unchecked path\(s\): web\/a\.ts/);
 		assert.match(blocked(file("edit", ".github/x", ["web/**"])), /Tier 2 file/, "never removes one");
 		assert.match(blocked(file("write", "src/a.ts", ["x".repeat(201), " ", " src/** "])), /Tier 2 file/, "the gate's own parse: bad entries are dropped, the others trimmed and used");
+	});
+
+	test("a read-only compound command is read-only for bash, with `cd` only to the project root; PowerShell and older rules keep one command (northernaut-pi bfd6f12, ADR 0007)", () => {
+		assert.ok(takesCompoundReads(rules));
+		assert.equal(bash(`cd ${JSON.stringify(cwd)} && ls && cat package.json`), undefined, "Claude Code's cd prefix: no Tier 2 refusal for a read");
+		assert.equal(bash("git status; git diff --stat 2>/dev/null"), undefined);
+		assert.equal(blocked(bash("cd sub && git status")), "Unchecked command (blocked: no UI to confirm): cd sub && git status", "a subfolder may hold a planted git repository");
+		assert.match(blocked(bash("git diff '--output=package.json'")), /^Command touches Tier 2 or unchecked path\(s\): package\.json /, "a quoted writing option");
+		assert.match(blocked(bash("cd . && cat ../x")), /outside the project/, "the outside check still runs first");
+		const ps = gateDecision({ tool: "powershell", command: "cd . && ls", cwd, role: "worker", input: {} }, rules);
+		assert.match(blocked(ps), /^Unchecked command/, "PowerShell reads operators its own way: one plain command only");
+		assert.equal(takesCompoundReads(rulesAb2a368 as unknown as GateRules), false);
+		const old = gateDecision({ tool: "bash", command: "cd . && ls && cat package.json", cwd, role: "worker", input: {} }, rulesAb2a368 as unknown as GateRules);
+		assert.match(blocked(old), /^Command touches Tier 2 or unchecked path\(s\): package\.json/, "older rules: the one-argument call, as before");
+		assert.equal(takesCompoundReads({ isReadOnly: () => { throw new Error("boom"); } }), false, "fails closed");
 	});
 
 	test("an error in the rules blocks the call, never allows it", () => {

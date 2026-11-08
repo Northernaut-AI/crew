@@ -243,6 +243,26 @@ describe("ClaudeEngine (#172)", () => {
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_IN_USE: "1", TYPESAFE_API_KEY: KEY }), { jev }).runStep(req()), (e: Error) => /already in use/.test(e.message) && !e.message.includes(KEY), "no key in an error");
 	});
 
+	test("northernaut-pi bfd6f12: `cd \"<project>\" && cat package.json` is allowed with no Jev; `cd sub && git status` is no read; a quoted writing option is Tier 2", async () => {
+		const lines = readFileSync(STEP_STREAM, "utf8").split("\n").filter(Boolean);
+		const call = lines[3];
+		const result = lines[4];
+		const commands = [`cd ${JSON.stringify(s.project)} && cat package.json`, "cd sub && git status", "git diff '--output=package.json'"];
+		const esc = (c: string) => JSON.stringify(c).slice(1, -1);
+		const calls = commands.flatMap((c, i) => [call.replaceAll("git push origin main", esc(c)).replaceAll("toolu_02push", `toolu_0${i}bfd`), result.replaceAll("toolu_02push", `toolu_0${i}bfd`)]);
+		const stream = join(s.dir, "bfd6f12.jsonl");
+		writeFileSync(stream, [lines[0], ...calls, ...lines.slice(-2)].join("\n") + "\n");
+		const asked: string[] = [];
+		const jev = async (): Promise<JevAccess> => ({ from: "TYPESAFE_API_KEY", classify: async (c) => (asked.push(c), 0.9) });
+		const r = req();
+		const step = await engine(fakeEnv({ FAKE_CLAUDE_STREAM: stream }), { jev }).runStep(r);
+		const log = parseGateLog(readFileSync(join(s.home, "claude-steps", r.sessionId, "gate-log.jsonl"), "utf8"));
+		assert.deepEqual(log.map((l) => [l.command, l.decision, l.jev]), [[commands[0], "allow", undefined], [commands[1], "deny", 0.9], [commands[2], "deny", undefined]]);
+		assert.deepEqual(asked, ["cd sub && git status"], "only the cd elsewhere reaches Jev");
+		assert.deepEqual(step.asks, [{ command: "cd sub && git status", reason: "Jev: possibly destructive (90%)" }]);
+		assert.deepEqual(step.tier2Blocked, ["package.json"]);
+	});
+
 	test("#205: after the in-use retry, the broker's note compares only that attempt's requests with its gate log", async () => {
 		const jev = async (): Promise<JevAccess> => ({ from: "TYPESAFE_API_KEY", classify: async () => 0.1 });
 		rmSync(`${s.out}.calls.jsonl`, { force: true });
