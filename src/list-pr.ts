@@ -17,6 +17,8 @@ interface ListPrState {
 	ci: CiState;
 	/** The names of the checks on the head that succeeded: SUCCESS, not SKIPPED or NEUTRAL, which `ci` counts as passed. */
 	succeeded: string[];
+	/** The PR's labels (auto merge: `crew:hold`, #116). */
+	labels: string[];
 }
 
 /** The gh of one repo: from `cwd`, first output line in the error. Also src/merge-gh.ts's (#116). */
@@ -36,12 +38,12 @@ const lines = <T>(out: string): T[] => out.split(/\r?\n/).filter((l) => l.trim()
 /** The PR now: open, merged or closed, its head, GitHub's merge state and the checks on its head commit. */
 export async function readListPr(origin: GitHubRepo, n: number, exec: GhExec, cwd: string): Promise<ListPrState> {
 	const { gh } = ghFor(origin, exec, cwd);
-	const pr = JSON.parse(await gh(["pr", "view", String(n), "-R", origin.slug, "--json", "state,headRefOid,baseRefName,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup"])) as {
-		state: ListPrState["state"]; headRefOid: string; baseRefName: string; isDraft: boolean; mergeable: string; mergeStateStatus: string; reviewDecision?: string | null; statusCheckRollup?: RollupEntry[] | null;
+	const pr = JSON.parse(await gh(["pr", "view", String(n), "-R", origin.slug, "--json", "state,headRefOid,baseRefName,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,labels"])) as {
+		state: ListPrState["state"]; headRefOid: string; baseRefName: string; isDraft: boolean; mergeable: string; mergeStateStatus: string; reviewDecision?: string | null; statusCheckRollup?: RollupEntry[] | null; labels?: { name: string }[] | null;
 	};
 	const rollup = pr.statusCheckRollup ?? [];
 	const succeeded = rollup.filter((e) => (e.__typename === "StatusContext" ? e.state : e.status === "COMPLETED" && e.conclusion) === "SUCCESS").map((e) => e.name || e.context || "check");
-	return { state: pr.state, head: pr.headRefOid, base: pr.baseRefName, isDraft: pr.isDraft, mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus, reviewDecision: pr.reviewDecision ?? "", ci: ciState(rollup), succeeded };
+	return { state: pr.state, head: pr.headRefOid, base: pr.baseRefName, isDraft: pr.isDraft, mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus, reviewDecision: pr.reviewDecision ?? "", ci: ciState(rollup), succeeded, labels: (pr.labels ?? []).map((l) => l.name) };
 }
 
 /** The repo's default branch: where a PR crew opened with no chosen base goes. */

@@ -15,9 +15,9 @@ import { recordCall } from "./calls.ts";
 import { jobRepo, markReverted, PERSON_ONLY } from "./decisions.ts";
 import { gateProven } from "./engine.ts";
 import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
-import { changesRequested, defaultBranch, readListPr } from "./list-pr.ts";
-import { checkRuns, green, mergeCommit, parents, red, requiredChecks, unresolvedThreads } from "./merge-gh.ts";
-import { type GhExec, mergePr, originRepo, readyPr } from "./pr.ts";
+import { defaultBranch, readListPr } from "./list-pr.ts";
+import { changeRequested, checkRuns, green, mergeCommit, parents, red, requiredChecks, unresolvedThreads } from "./merge-gh.ts";
+import { type GhExec, type GitHubRepo, mergePr, originRepo } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
 import { autoMergeFor, folderKey, readSettings } from "./settings.ts";
 import type { Store } from "./store.ts";
@@ -51,47 +51,95 @@ const now = (d: MergeDeps) => (d.now ?? Date.now)();
 const revertWaiting = (d: MergeDeps, job: Job): Job | undefined =>
 	d.store.list().find((j) => j.id !== job.id && j.status === "needs_human" && !!j.autoMerge?.revert && folderKey(jobRepo(j)) === folderKey(jobRepo(job)));
 
+/** Why this job's PR needed a person, so crew never merges it itself (#116), or undefined. */
+function personNeeded(job: Job): string | undefined {
+	if (job.personApproved) return "a person approved a step of this job";
+	if (!job.autoPushed) return "a person approved its push";
+	if (job.plain || !gateProven()) return "crew has no proof that the permission gate is loaded for this run";
+	return undefined;
+}
+
+/** A local job of the person's own (never CI, a fix job, a list run's job, which merges its own, or a board or issue job). */
+const ownJob = (job: Job): boolean => !job.ci && !job.pushTo && !job.listRun && job.issue === undefined;
+
+/** Crew will merge this job's PR itself, so it opens the PR ready for review, not as a draft (owner's ruling, fix round 1). */
+export const mergesItself = (home: string, job: Job): boolean => ownJob(job) && !personNeeded(job) && autoMergeFor(readSettings(home), jobRepo(job));
+
 /**
- * Starts the checks phase for a done job, once, when `autoMerge` is on for its folder: true when crew may merge. A CI job, a fix job, a
- * list run's job (it merges its own) and a board job (a stranger's issue) never get one. A job a person approved anything in, or that
- * ran with no gate, gets the reason instead.
+ * Starts the checks phase for a done job, once, when `autoMerge` is on for its folder (on by default): true when crew may merge. A job
+ * that is not the person's own never gets one; a job that needed a person gets the reason instead.
  */
 export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
-	if (job.status !== "done" || job.autoMerge || job.ci || job.pushTo || job.listRun || (job.issue !== undefined && !job.issueOpened)) return false;
-	if (!autoMergeFor(readSettings(d.home), jobRepo(job))) return false;
+	if (job.status !== "done" || job.autoMerge || !ownJob(job) || !mergeOn(d, job)) return false;
 	const pr = Number(/\/pull\/(\d+)$/.exec(job.prUrl ?? "")?.[1]);
-	const why = !pr ? "crew saved no PR for it" : job.personApproved ? "a person approved a step of this job" : !job.autoPushed ? "a person approved its push" : job.plain || !gateProven() ? "crew has no proof that the permission gate is loaded for this run" : undefined;
+	const why = !pr ? "crew saved no PR for it" : personNeeded(job);
 	job.autoMerge = { phase: why ? "end" : "checks", since: new Date(now(d)).toISOString(), polls: 0, pr, ...(why ? { result: `crew does not merge PR #${pr || "?"} itself: ${why}` } : {}) };
 	if (why) recordCall(d.home, job, "merge", job.autoMerge.result!);
 	d.store.save(job);
 	return !why;
 }
 
-/** One look of the checks phase: wait, leave the PR open with the reason, or merge it. */
-async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Look> {
-	if (!mergeOn(d, job)) return { leave: "Merge my PRs (autoMerge) is off now for this folder" }; // read again at each look
+/** How long a PR with no check at all waits for one to show up before crew takes it that the repo has no CI. */
+export const NO_CI_GRACE_MS = 2 * 60_000;
+/** The label a person puts on a PR to stop crew from merging it. */
+export const HOLD_LABEL = "crew:hold";
+
+type PrNow = Awaited<ReturnType<typeof readListPr>>;
+
+/**
+ * The checks the merge waits for: the base's required checks when it has any, else every check on the head, else (no check at all) crew's
+ * own passing test round on this commit (`noCi`: the revert net then cannot watch). A reason to wait, `{ leave }`, or undefined: green.
+ */
+async function checksReason(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, origin: GitHubRepo, t: number): Promise<string | { leave: string } | undefined> {
+	const required = await requiredChecks(origin, s.pr, d.exec, d.cwd);
+	if (required !== "none" && required.length) {
+		const failed = required.filter((c) => c.bucket === "fail" || c.bucket === "cancel").map((c) => c.name);
+		if (failed.length) return `required checks failed: ${few(failed)}`;
+		if (required.some((c) => c.bucket === "pending")) return "required checks still run";
+		if (!required.some((c) => c.bucket === "pass")) return "every required check was skipped: nothing tested this code";
+	}
+	if (pr.ci.state === "failing") return `checks failed: ${few(pr.ci.checks.filter((c) => c.state === "failed").map((c) => c.name))}`;
+	if (pr.ci.state === "running") return "checks still run";
+	if (pr.ci.checks.length) return pr.succeeded.length ? undefined : "every check was skipped: nothing tested this code";
+	if (t - Date.parse(s.since) < NO_CI_GRACE_MS) return "no check is reported on the PR yet";
+	if (!(job.tested?.sha === job.pushedSha && job.tested?.exitCode === 0)) return { leave: "the repo reports no checks, and crew ran no passing test round on this commit (runTests)" };
+	s.noCi = true;
+	return undefined;
+}
+
+/**
+ * Why crew does not merge now, re-validated from GitHub: a reason to wait (it may change), `{ leave }` for good, or undefined. Checked at
+ * every look, the catch-up after a restart included (owner's ruling, fix round 1).
+ */
+async function notYet(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, origin: GitHubRepo, t: number): Promise<string | { leave: string } | undefined> {
 	const held = revertWaiting(d, job);
-	if (held) return { leave: `a revert crew opened in this folder (job ${held.id}) waits for you: crew merges nothing here until you clear it` };
+	if (held) return `a revert crew opened in this folder (job ${held.id}) waits for you: crew merges nothing here until you clear it`;
+	if (pr.base !== s.base) return `the PR goes into ${pr.base}, not ${s.base} where crew opened it`;
+	if (pr.isDraft) return "the PR is a draft";
+	if (pr.labels.includes(HOLD_LABEL)) return `a person put the ${HOLD_LABEL} label on it`;
+	const checks = await checksReason(d, job, s, pr, origin, t);
+	if (checks) return checks;
+	if (pr.reviewDecision === "CHANGES_REQUESTED" || (await changeRequested(origin, s.pr, d.exec, d.cwd))) return "a reviewer asks for changes";
+	const open = await unresolvedThreads(origin, s.pr, d.exec, d.cwd);
+	if (open) return `${open} review thread${open === 1 ? " is" : "s are"} not resolved`;
+	if (pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY") return `the PR conflicts with ${pr.base}`;
+	if (pr.mergeable === "UNKNOWN" || pr.mergeStateStatus === "UNKNOWN") return "GitHub is still checking whether the PR can merge";
+	return undefined;
+}
+
+/** One look of the checks phase: wait with the reason, leave the PR open for good, or merge it. */
+async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState, t: number): Promise<Look> {
+	if (!mergeOn(d, job)) return { leave: "Merge my PRs (autoMerge) is off now for this folder" }; // read again at each look
 	const repo = jobRepo(job);
 	const origin = await originRepo(repo, d.exec);
 	const pr = await readListPr(origin, s.pr, d.exec, d.cwd);
+	// For good: a person closed it, someone merged it, or someone added commits.
 	if (pr.state !== "OPEN") return { leave: `PR #${s.pr} is ${pr.state.toLowerCase()}, not by crew` };
 	if (pr.head !== job.pushedSha) return { leave: `PR #${s.pr}'s head ${short(pr.head)} is not the commit crew pushed (${short(job.pushedSha)}): someone pushed to it` };
 	s.base ??= job.prBase ?? (await defaultBranch(origin, d.exec, d.cwd)); // where crew opened it
-	if (pr.base !== s.base) return { leave: `PR #${s.pr} now goes into ${pr.base}, not ${s.base}` };
-	const required = await requiredChecks(origin, s.pr, d.exec, d.cwd);
-	if (required === "none") return pr.ci.state === "running" || pr.ci.state === "none" ? { wait: "the PR's checks have not started or still run" } : { leave: `${s.base} requires no checks: crew merges only behind checks that branch protection or a ruleset requires` };
-	const failed = required.filter((c) => c.bucket === "fail" || c.bucket === "cancel").map((c) => c.name);
-	if (failed.length) return { leave: `required checks failed: ${few(failed)}` };
-	if (!required.length || required.some((c) => c.bucket === "pending")) return { wait: "required checks still run" };
-	if (!required.some((c) => c.bucket === "pass")) return { leave: "every required check was skipped: nothing tested this code" };
-	if (pr.ci.state === "failing") return { leave: `checks failed: ${few(pr.ci.checks.filter((c) => c.state === "failed").map((c) => c.name))}` };
-	if (pr.ci.state === "running") return { wait: "checks still run" };
-	if (pr.reviewDecision === "CHANGES_REQUESTED" || (await changesRequested(origin, s.pr, d.exec, d.cwd)).standing) return { leave: "a reviewer asks for changes" };
-	const open = await unresolvedThreads(origin, s.pr, d.exec, d.cwd);
-	if (open) return { leave: `${open} review thread${open === 1 ? " is" : "s are"} not resolved` };
-	if (pr.mergeable === "UNKNOWN" || pr.mergeStateStatus === "UNKNOWN") return { wait: "GitHub is still checking whether the PR can merge" };
-	if (pr.isDraft) return (await readyPr(repo, s.pr, d.exec, d.cwd), { wait: "crew marked the draft ready for review: it merges at the next look" });
+	const why = await notYet(d, job, s, pr, origin, t);
+	if (typeof why === "string") return { wait: why };
+	if (why) return why;
 	const stop = stopNow(d, job.id) ?? (cancelRequested(d.store.dir, job.id) ? "a person asked to stop it" : !mergeOn(d, job) ? "Merge my PRs (autoMerge) is off now for this folder" : undefined); // from disk, right before the merge
 	if (stop) return { leave: stop };
 	try {
@@ -99,7 +147,7 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 	} catch (e) {
 		// gh can fail after GitHub merged (--delete-branch refused, a timeout): the PR's state decides, never gh's exit code.
 		const sha = await mergeCommit(origin, s.pr, d.exec, d.cwd).catch(() => undefined);
-		if (!sha) return { leave: e instanceof Error ? e.message : String(e) };
+		if (!sha) return { wait: e instanceof Error ? e.message : String(e) };
 		s.merged = { sha };
 	}
 	return "merged";
@@ -181,31 +229,42 @@ export async function lookOnce(d: MergeDeps, id: string): Promise<"wait" | "end"
 async function look(d: MergeDeps, job: Job): Promise<"wait" | "end"> {
 	const s = job.autoMerge!;
 	const t = now(d);
-	const late = t - Date.parse(s.since) >= AUTO_MERGE_WAIT_MS;
-	let look: Look;
-	try {
-		look = s.phase === "checks" ? await mergeLook(d, job, s) : await watchLook(d, job, s);
-	} catch (e) {
-		look = { wait: `a GitHub read failed (${e instanceof Error ? e.message.slice(0, 200) : e})` }; // looked at again; never merged on it
-	}
+	const merged = `crew merged PR #${s.pr} (squash, ${short(job.pushedSha)})`;
 	const done = (result: string, phase: AutoMergeState["phase"] = "end") => {
 		Object.assign(s, { phase, result, polls: 0, since: new Date(t).toISOString() });
+		delete s.next;
 		d.store.save(job);
 		return phase === "end" ? "end" : "wait";
 	};
-	if (look === "merged") {
-		recordCall(d.home, job, "merge", `crew merged PR #${s.pr} (squash, ${short(job.pushedSha)})`); // in the summary (#182)
-		return done(`crew merged PR #${s.pr} (squash, ${short(job.pushedSha)}) and watches ${s.base}'s checks on it`, "watch");
+	// Past the phase's time nothing is merged or reverted, also on a catch-up days later: the PR stays as it is, in the summary.
+	if (t - Date.parse(s.since) >= AUTO_MERGE_WAIT_MS) {
+		const last = s.result ? ` (last look: ${s.result.replace(/^crew waits to merge PR #\d+: |^crew merged PR #\d+ \([^)]*\); /, "")})` : "";
+		const result = s.phase === "checks" ? `crew left PR #${s.pr} open: ${AUTO_MERGE_WAIT_MS / 60_000} minutes passed${last}` : `${merged}; crew stopped watching ${s.base} after ${AUTO_MERGE_WAIT_MS / 60_000} minutes${last}`;
+		if (s.phase === "checks") recordCall(d.home, job, "merge", result);
+		return done(result);
 	}
-	if ("revert" in look) return (await revertNow(d, job, s, look.revert), d.store.save(job), "end");
-	if (s.phase === "checks" && ("leave" in look || late)) {
-		const result = `crew left PR #${s.pr} open: ${"leave" in look ? look.leave : `${look.wait}, after ${AUTO_MERGE_WAIT_MS / 60_000} minutes`}`;
+	let look: Look;
+	try {
+		look = s.phase === "checks" ? await mergeLook(d, job, s, t) : await watchLook(d, job, s);
+	} catch (e) {
+		look = { wait: `a GitHub read failed (${e instanceof Error ? e.message.slice(0, 200) : e})` }; // looked at again; never merged on it
+	}
+	if (look === "merged" && s.noCi) {
+		const result = `${merged}; no CI: the revert net cannot watch it (crew's own test round passed on this commit)`;
 		recordCall(d.home, job, "merge", result);
 		return done(result);
 	}
-	const merged = `crew merged PR #${s.pr} (squash, ${short(job.pushedSha)})`;
+	if (look === "merged") {
+		recordCall(d.home, job, "merge", merged); // in the summary (#182)
+		return done(`${merged} and watches ${s.base}'s checks on it`, "watch");
+	}
+	if ("revert" in look) return (await revertNow(d, job, s, look.revert), d.store.save(job), "end");
+	if ("leave" in look && s.phase === "checks") {
+		const result = `crew left PR #${s.pr} open: ${look.leave}`;
+		recordCall(d.home, job, "merge", result);
+		return done(result);
+	}
 	if ("leave" in look) return done(`${merged}; ${look.leave}`);
-	if (late) return done(`${merged}; crew stopped watching ${s.base} after ${AUTO_MERGE_WAIT_MS / 60_000} minutes: ${look.wait}`);
 	s.polls += 1;
 	s.next = new Date(t + pollMs(s.polls)).toISOString();
 	s.result = s.phase === "checks" ? `crew waits to merge PR #${s.pr}: ${look.wait}` : `${merged}; ${look.wait}`;

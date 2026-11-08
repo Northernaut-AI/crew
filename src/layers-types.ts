@@ -56,6 +56,8 @@ export interface Checkpoint {
 export interface AutoMergeState {
 	phase: "checks" | "watch" | "end";
 	since: string;
+	/** The repo reports no checks: crew merged on its own passing test round, and the revert net cannot watch. */
+	noCi?: true;
 	/** Looks in this phase, for the backoff. */
 	polls: number;
 	/** Not before this time: the next look. One waiter per job: whoever looks first (the CLI, the panel's timer, a catch-up) moves it. */

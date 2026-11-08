@@ -21,15 +21,15 @@ export const stopListNote = () => `<div class="note" id="s-stop-list"><p>Even wi
 	<p>Nothing else in the change calls you: a lockfile, CI config or a big change alone does not, unless the repo's risk-map.yml lists it. It also stops with no permission gate, when the reviewer says NEEDS HUMAN or gives no verdict, when crew rewrote the verdict, when origin's push URL changed, and at the cost cap. The job page says which one.</p></div>`;
 
 /**
- * The `autoMerge` switch of the scope on screen (all folders, or `scope` with its entry: its own value, else the global one). Off by
+ * The `autoMerge` switch of the scope on screen (all folders, or `scope` with its entry: its own value, else the global one). On by
  * default. `data-initial`: Save sends it only when it changed.
  */
 export function autoMergeSection(settings, scope = "", entry = {}) {
-	const on = (scope ? (entry.autoMerge ?? settings.autoMerge) : settings.autoMerge) === true;
+	const on = (scope ? (entry.autoMerge ?? settings.autoMerge) : settings.autoMerge) !== false; // on unless set off (#116, owner's ruling)
 	return `<div class="group" role="group" aria-labelledby="s-merge-title">
 			<div class="setting"><div class="grow"><label for="s-merge" id="s-merge-title">Merge my PRs${scope ? ` in ${esc(folderName(scope))}` : ""}</label>
 				<p class="when-off" id="s-merge-off">You merge every PR crew opens.</p>
-				<p class="when-on warn" id="s-merge-on">When crew opened a PR with no person (both approvals skipped and nothing on the list above), it waits up to 30 minutes for the checks and merges the PR (squash) when every check the branch protection or a ruleset requires passed, no other check failed, no review asks for changes and no review thread is open. A repo with no required checks is never merged: set them on GitHub first. Crew then watches the base branch for 30 minutes: when a check that passed before turns red on its merge, crew opens a revert PR and stops for you at once. Crew never merges a revert, a PR a person approved, a Board job, a fix job or a CI job.${scope ? " This switch is for this folder only (Applies to, below)." : " Choose a folder under Applies to, below, to set it for one folder."}</p></div>
+				<p class="when-on warn" id="s-merge-on">On unless you turn it off. When crew opened a PR with no person (both approvals skipped, the permission gate proven, nothing on the list above), it opens the PR ready for review and waits up to 30 minutes for the checks: the ones branch protection or a ruleset requires; with none required, every check on the PR; with no checks at all, crew's own test run on that commit. It merges (squash) only when they are green, the PR is still open, not a draft, has only crew's commits, goes into the same branch, can merge, has no change request and no open review thread. To stop one merge, add the label crew:hold on GitHub. Red or still running after 30 minutes: the PR stays open, and the summary says why. Crew then watches the base branch for 30 minutes: when a check that passed before turns red on its merge (after one re-run), crew opens a revert PR and stops for you at once. Crew never merges a revert, a PR a person approved, a Board job, a fix job or a CI job.${scope ? " This switch is for this folder only (Applies to, below)." : " Choose a folder under Applies to, below, to set it for one folder."}</p></div>
 				<input type="checkbox" role="switch" id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on" data-initial="${on ? "1" : "0"}" ${on ? "checked" : ""}></div>
 		</div>`;
 }

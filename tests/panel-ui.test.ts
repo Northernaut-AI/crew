@@ -1093,13 +1093,14 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.match(ui("settings.js"), /\$\{stopListNote\(\)\}/);
 	});
 
-	test("Merge my PRs: off by default, a folder's own value first, saved only when it changed, keyboard and label", () => {
-		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on" data-initial="0" >/);
+	test("Merge my PRs: on by default, a folder's own value first, saved only when it changed, keyboard and label", () => {
+		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on" data-initial="1" checked>/);
+		assert.match(autoMergeSection({ autoMerge: false }), /data-initial="0" >/);
 		assert.match(autoMergeSection({ autoMerge: true }), /data-initial="1" checked/);
 		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", { autoMerge: false }), /Merge my PRs in app<\/label>[\s\S]*data-initial="0" >/);
 		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", {}), /data-initial="1" checked/);
 		assert.match(autoMergeSection({}), /<label for="s-merge"/);
-		assert.match(autoMergeSection({}), /never merged: set them on GitHub first/, "no required checks: the panel says why");
+		assert.match(autoMergeSection({}), /crew:hold/, "the panel says how to stop one merge");
 		assert.match(ui("settings.js"), /\.\.\.autoMergeChange\(\)/);
 		assert.match(ui("settings.js"), /\$\("#s-merge"\)\.dataset\.initial === "1"/);
 		assert.ok(!autoMergeSection({}, evil).includes("<img"), "the folder name is escaped");

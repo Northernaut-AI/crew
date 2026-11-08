@@ -4,13 +4,14 @@ import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { endGrant, grantedTo } from "./flow-asks.ts";
 import { openFixPr, pinPushUrl } from "./flow-stops.ts";
 import { replyToReviews } from "./fix-review.ts";
 import { runWatched } from "./job-lock.ts";
 import { listRunActive } from "./list-state.ts";
 import { sandboxRoot } from "./sandbox.ts";
+import { mergesItself } from "./auto-merge.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
 import { type Actions, type CiState, type CommandAsk, type Engine, type Job, PrBaseMismatch, type Role, type Step, type StepRequest, type StepResult, type TestRunner } from "./types.ts";
 
@@ -302,7 +303,7 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void, job
 	}
 	if (!job.prUrl) {
 		// No person approved this push: a draft, so a merge queue or auto-merge cannot take it before someone looks. A list run merges its own (#96).
-		job.prUrl = open ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed && !job.listRun));
+		job.prUrl = open ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed && !job.listRun && !(jobsDir && mergesItself(dirname(jobsDir), job))));
 		save();
 	}
 	return undefined;

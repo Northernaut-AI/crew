@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, pollMs, watchAutoMerges } from "../src/auto-merge.ts";
+import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, mergesItself, pollMs, watchAutoMerges } from "../src/auto-merge.ts";
 import { deleteJob } from "../src/cli.ts";
 import { callsFile } from "../src/calls.ts";
 import { listPrecedents, precedentsFor, recordDecisions, recordOutcome } from "../src/decisions.ts";
@@ -29,8 +29,10 @@ type Run = { id: number; name: string; status: string; conclusion: string | null
 const run = (name: string, conclusion: string | null, id = 1): Run => ({ id, name, status: conclusion ? "completed" : "in_progress", conclusion });
 
 interface Gh {
-	pr: { state: "OPEN" | "MERGED" | "CLOSED"; head: string; base: string; isDraft: boolean; mergeable: string; mergeStateStatus: string; reviewDecision: string; rollup: object[] };
+	pr: { state: "OPEN" | "MERGED" | "CLOSED"; head: string; base: string; isDraft: boolean; mergeable: string; mergeStateStatus: string; reviewDecision: string; rollup: object[]; labels?: { name: string }[] };
 	required: RequiredCheck[] | "none" | "nochecks";
+	reviews: { id: number; state: string; user: string }[];
+	mergeFails?: string;
 	threads: number;
 	runs: Record<string, Run[]>;
 	parents: string[];
@@ -41,7 +43,7 @@ interface Gh {
 function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 	const gh: Gh = {
 		pr: { state: "OPEN", head: HEAD, base: "main", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", rollup: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] },
-		required: [{ name: "ci", bucket: "pass" }], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
+		required: [{ name: "ci", bucket: "pass" }], reviews: [], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
 	};
 	const ok = (out: string) => ({ code: 0, out });
 	const exec: GhExec = async (cmd, args) => {
@@ -51,7 +53,7 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		if (a === "pr" && b === "view" && args.includes("state,mergeCommit")) return ok(gh.pr.state === "MERGED" ? `${MERGE}\n` : "");
 		if (a === "pr" && b === "view") {
 			const p = gh.pr;
-			return ok(JSON.stringify({ number: 7, title: "t", author: { login: "me" }, state: p.state, headRefOid: p.head, baseRefName: p.base, headRefName: "crew/x", isDraft: p.isDraft, mergeable: p.mergeable, mergeStateStatus: p.mergeStateStatus, reviewDecision: p.reviewDecision, isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: p.rollup }));
+			return ok(JSON.stringify({ number: 7, title: "t", author: { login: "me" }, state: p.state, headRefOid: p.head, baseRefName: p.base, headRefName: "crew/x", isDraft: p.isDraft, mergeable: p.mergeable, mergeStateStatus: p.mergeStateStatus, reviewDecision: p.reviewDecision, isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: p.rollup, labels: p.labels ?? [] }));
 		}
 		if (a === "repo" && b === "view" && args.includes("defaultBranchRef")) return ok("main\n");
 		if (a === "repo" && b === "view") return ok(JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, viewerPermission: "WRITE" }));
@@ -61,9 +63,9 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 			return { code: gh.required.some((c) => c.bucket === "pending") ? 8 : 0, out: JSON.stringify(gh.required) };
 		}
 		if (a === "pr" && b === "ready") return (gh.pr.isDraft = false), ok("");
-		if (a === "pr" && b === "merge") return (gh.pr.state = "MERGED"), ok("");
+		if (a === "pr" && b === "merge") return gh.mergeFails ? { code: 1, out: gh.mergeFails } : ((gh.pr.state = "MERGED"), ok(""));
 		if (a === "api" && b === "graphql") return ok("1\n".repeat(gh.threads));
-		if (a === "api" && /pulls\/7\/reviews$/.test(b)) return ok("");
+		if (a === "api" && /pulls\/7\/reviews$/.test(b)) return ok(gh.reviews.map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /commits\/[0-9a-f]+\/check-runs/.test(b)) return ok((gh.runs[/commits\/([0-9a-f]+)\//.exec(b)![1]] ?? []).map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /commits\/[0-9a-f]+$/.test(b)) return ok(gh.parents.join("\n"));
 		throw new Error(`fake gh: ${args.join(" ")}`);
@@ -129,30 +131,85 @@ describe("auto merge (#116)", () => {
 		assert.deepEqual([0, 1, 2, 3, 4, 5, 9].map(pollMs), [15_000, 30_000, 60_000, 120_000, 240_000, 300_000, 300_000]);
 	});
 
-	const refusals: [string, Setup, RegExp][] = [
-		["no required checks on the base", { gh: { required: "none" } }, /left PR #7 open: main requires no checks: crew merges only behind checks that branch protection or a ruleset requires/],
+	// Owner's ruling (fix round 1): these are re-checked at every look until the deadline; the PR then stays open, in the summary.
+	const waits: [string, Setup, RegExp][] = [
 		["a required check failed", { gh: { required: [{ name: "ci", bucket: "fail" }] } }, /required checks failed: ci/],
 		["every required check skipped", { gh: { required: [{ name: "ci", bucket: "skipping" }] } }, /every required check was skipped/],
 		["another check failed", { gh: { pr: { ...fakeGh().gh.pr, rollup: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }, { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" }] } } }, /checks failed: lint/],
 		["changes requested", { gh: { pr: { ...fakeGh().gh.pr, reviewDecision: "CHANGES_REQUESTED" } } }, /a reviewer asks for changes/],
+		["a change request from a reviewer with no write access", { gh: { reviews: [{ id: 1, state: "CHANGES_REQUESTED", user: "outsider" }] } }, /a reviewer asks for changes/],
 		["an unresolved review thread", { gh: { threads: 2 } }, /2 review threads are not resolved/],
-		["someone pushed to the PR", { gh: { pr: { ...fakeGh().gh.pr, head: "d".repeat(40) } } }, /someone pushed to it/],
-		["the PR is not mergeable", { gh: { pr: { ...fakeGh().gh.pr, mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" } } }, /cannot merge: Conflicts/],
-		["the PR moved to another base", { gh: { pr: { ...fakeGh().gh.pr, base: "dev" } } }, /now goes into dev, not main/],
-		["someone else merged it", { gh: { pr: { ...fakeGh().gh.pr, state: "MERGED" } } }, /is merged, not by crew/],
-		["required checks still run after 30 minutes", { gh: { required: [{ name: "ci", bucket: "pending" }] } }, /left PR #7 open: required checks still run, after 30 minutes/],
+		["the PR is not mergeable", { gh: { pr: { ...fakeGh().gh.pr, mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" } } }, /the PR conflicts with main/],
+		["the PR moved to another base", { gh: { pr: { ...fakeGh().gh.pr, base: "dev" } } }, /goes into dev, not main where crew opened it/],
+		["the PR is a draft", { gh: { pr: { ...fakeGh().gh.pr, isDraft: true } } }, /the PR is a draft/],
+		["a person put crew:hold on it", { gh: { pr: { ...fakeGh().gh.pr, labels: [{ name: "crew:hold" }] } } }, /a person put the crew:hold label on it/],
+		["required checks still run", { gh: { required: [{ name: "ci", bucket: "pending" }] } }, /required checks still run/],
+		["GitHub refuses the merge", { gh: { mergeFails: "Pull request is not mergeable" } }, /gh pr merge failed: Pull request is not mergeable/],
 	];
-	for (const [what, o, note] of refusals) {
-		test(`refuses: ${what}`, async () => {
+	for (const [what, o, note] of waits) {
+		test(`does not merge, records why and waits to the deadline: ${what}`, async () => {
 			const s = setup(o);
 			const job = await driveAutoMerge(s.d, s.job.id);
-			assert.equal(s.merges().length, 0, "no merge");
+			assert.equal(s.gh.calls.filter((c) => c[1] === "pr" && c[2] === "merge" && !o.gh?.mergeFails).length, 0, "no merge");
 			assert.equal(job.autoMerge?.phase, "end");
+			assert.match(job.autoMerge?.result ?? "", /^crew left PR #7 open: 30 minutes passed \(last look: /);
 			assert.match(job.autoMerge?.result ?? "", note);
 			assert.match(s.calls(), /"kind":"merge","text":"crew left PR #7 open/, "the summary says why");
-			assert.equal(job.status, "done", "the PR stays open, the job done");
+			assert.equal(job.status, "done", "no person call: the PR stays open, the job done");
 		});
 	}
+
+	// For good, at once: a person closed it, someone merged it, someone added commits, or the person turned it off.
+	const forGood: [string, Setup, RegExp][] = [
+		["someone pushed to the PR", { gh: { pr: { ...fakeGh().gh.pr, head: "d".repeat(40) } } }, /someone pushed to it/],
+		["someone else merged it", { gh: { pr: { ...fakeGh().gh.pr, state: "MERGED" } } }, /is merged, not by crew/],
+		["a person closed it", { gh: { pr: { ...fakeGh().gh.pr, state: "CLOSED" } } }, /is closed, not by crew/],
+	];
+	for (const [what, o, note] of forGood) {
+		test(`ends the merge phase for good at once: ${what}`, async () => {
+			const s = setup(o);
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(s.merges().length, 0);
+			assert.equal(job.autoMerge?.phase, "end");
+			assert.match(job.autoMerge?.result ?? "", note);
+			assert.equal(s.clock.t, Date.parse("2026-11-08T10:00:00Z"), "no wait");
+		});
+	}
+
+	test("no required checks: it waits for every check on the head and merges when all are green", async () => {
+		const s = setup({ gh: { required: "none", pr: { ...fakeGh().gh.pr, rollup: [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS" }] } }, onLook: (n, gh) => n === 1 && (gh.pr.rollup = [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }]) });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 1);
+		assert.equal(job.autoMerge?.merged?.sha, MERGE);
+	});
+
+	test("no checks at all: it merges once crew's own test round passed on that commit, and says the revert net cannot watch", async () => {
+		const s = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] } }, job: { tested: { sha: HEAD, exitCode: 0 } } });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 1);
+		assert.equal(job.autoMerge?.phase, "end");
+		assert.match(job.autoMerge?.result ?? "", /no CI: the revert net cannot watch it/);
+		assert.match(s.calls(), /no CI: the revert net cannot watch it/);
+		assert.ok(s.clock.t - Date.parse("2026-11-08T10:00:00Z") >= 2 * 60_000, "it gave the checks two minutes to show up first");
+	});
+
+	for (const [what, tested] of [["no test round", undefined], ["a failed test round", { sha: HEAD, exitCode: 1 }], ["a test round on another commit", { sha: "e".repeat(40), exitCode: 0 }]] as const) {
+		test(`no checks at all and ${what}: the PR stays open`, async () => {
+			const s = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] } }, job: tested ? { tested } : {} });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(s.merges().length, 0);
+			assert.match(job.autoMerge?.result ?? "", /left PR #7 open: the repo reports no checks, and crew ran no passing test round on this commit/);
+		});
+	}
+
+	test("past the deadline nothing is merged, also by a catch-up days later", async () => {
+		const s = setup();
+		s.store.save({ ...s.job, autoMerge: { phase: "checks", since: new Date(s.clock.t - AUTO_MERGE_WAIT_MS).toISOString(), polls: 3, pr: 7, result: "crew waits to merge PR #7: required checks still run" } });
+		await catchUpAutoMerges(s.d);
+		assert.equal(s.merges().length, 0, "green now, but too late");
+		assert.match(s.store.load(s.job.id).autoMerge?.result ?? "", /left PR #7 open: 30 minutes passed \(last look: required checks still run\)/);
+		assert.deepEqual(s.gh.calls, [], "it does not even look");
+	});
 
 	test("the 30 minutes are a hard limit", async () => {
 		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] } });
@@ -160,20 +217,22 @@ describe("auto merge (#116)", () => {
 		assert.ok(s.clock.t - Date.parse("2026-11-08T10:00:00Z") >= AUTO_MERGE_WAIT_MS && s.clock.t - Date.parse("2026-11-08T10:00:00Z") < AUTO_MERGE_WAIT_MS + 5 * 60_000);
 	});
 
-	test("a draft is marked ready only once everything else passed, then merged at the next look", async () => {
-		const s = setup({ gh: { pr: { ...fakeGh().gh.pr, isDraft: true } } });
-		const job = await driveAutoMerge(s.d, s.job.id);
-		const at = (sub: string) => s.gh.calls.findIndex((c) => c[1] === "pr" && c[2] === sub);
-		assert.ok(at("ready") > 0 && at("ready") < at("merge"));
-		assert.equal(job.autoMerge?.merged?.sha, MERGE);
+	test("crew opens the PR ready, not as a draft, when it will merge it itself", async () => {
+		const s = setup();
+		assert.equal(mergesItself(s.home, s.job), true);
+		assert.equal(mergesItself(s.home, { ...s.job, personApproved: true }), false);
+		writeFileSync(join(s.home, "settings.json"), JSON.stringify({ autoMerge: false }));
+		assert.equal(mergesItself(s.home, s.job), false);
+		assert.match(readFileSync(new URL("../src/flow-steps.ts", import.meta.url), "utf8"), /!!job\.autoPushed && !job\.listRun && !\(jobsDir && mergesItself\(dirname\(jobsDir\), job\)\)/);
 	});
 
 	const never: [string, Setup][] = [
-		["autoMerge off", { settings: {} }],
+		["autoMerge set off", { settings: { autoMerge: false } }],
 		["a CI job", { job: { ci: { tests: {} } as Job["ci"] } }],
 		["a fix job", { job: { pushTo: "their-branch" } }],
 		["a list run's job (it merges its own)", { job: { listRun: "l202611080000abcd" } }],
 		["a board job (a stranger's issue)", { job: { issue: 12 } }],
+		["an issue job, even one crew opened for your task", { job: { issue: 12, issueOpened: true } }],
 		["a job that is not done", { job: { status: "awaiting_push_approval" } }],
 	];
 	for (const [what, o] of never) {
@@ -219,8 +278,8 @@ describe("auto merge (#116)", () => {
 		}
 	});
 
-	test("a New job whose issue crew opened for your own task is yours: it merges", async () => {
-		const s = setup({ job: { issue: 12, issueOpened: true } });
+	test("on by default", async () => {
+		const s = setup({ settings: {} });
 		assert.equal((await driveAutoMerge(s.d, s.job.id)).autoMerge?.merged?.sha, MERGE);
 	});
 
@@ -235,7 +294,7 @@ describe("auto merge (#116)", () => {
 	});
 
 	test("settings: global and per folder in settings.json, the panel may set both", () => {
-		assert.equal(autoMergeFor({}, "/r"), false, "off by default");
+		assert.equal(autoMergeFor({}, "/r"), true, "on by default (owner's ruling; it still needs proof of the gate)");
 		assert.equal(autoMergeFor({ autoMerge: true }, "/r"), true);
 		assert.equal(autoMergeFor({ autoMerge: true, repos: { "/r": { autoMerge: false } } }, "/r"), false);
 		assert.deepEqual(updateSettings({}, { autoMerge: true }), { autoMerge: true });
@@ -336,7 +395,7 @@ describe("the revert net (#189)", { skip: process.platform === "win32" }, () => 
 		const s = setup({ gh: { runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", null, 2)] } } });
 		const job = await driveAutoMerge(s.d, s.job.id);
 		assert.equal(job.status, "done");
-		assert.match(job.autoMerge?.result ?? "", /crew stopped watching main after 30 minutes: waiting for ci on the merge commit/);
+		assert.match(job.autoMerge?.result ?? "", /crew stopped watching main after 30 minutes \(last look: waiting for ci on the merge commit\)/);
 	});
 
 	test("a merge commit that is not crew's squash (two parents) is never reverted", async () => {
@@ -492,7 +551,7 @@ describe("gh pr merge fails after GitHub merged (fix round 1)", () => {
 		const real = s.d.exec;
 		s.d.exec = async (cmd, args, o) => (args[0] === "pr" && args[1] === "merge" ? { code: 1, out: "Pull request is not mergeable" } : real(cmd, args, o));
 		const job = await driveAutoMerge(s.d, s.job.id);
-		assert.match(job.autoMerge?.result ?? "", /left PR #7 open: gh pr merge failed: Pull request is not mergeable/);
+		assert.match(job.autoMerge?.result ?? "", /left PR #7 open: 30 minutes passed \(last look: gh pr merge failed: Pull request is not mergeable\)/);
 	});
 });
 

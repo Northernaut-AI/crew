@@ -33,6 +33,14 @@ export async function requiredChecks(origin: GitHubRepo, n: number, exec: GhExec
 
 const THREADS = "query($owner: String!, $name: String!, $n: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $n) { reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { isResolved } } } } }";
 
+/** Whether any reviewer's latest review asks for changes, whatever their access (auto merge, #116; a fix job reads writers only). */
+export async function changeRequested(origin: GitHubRepo, n: number, exec: GhExec, cwd: string): Promise<boolean> {
+	const out = await ghFor(origin, exec, cwd).api(`pulls/${n}/reviews`, ".[] | {state, user: .user.login} | tojson");
+	const latest = new Map<string, string>(); // a later approval or dismissal replaces a change request; a comment does not
+	for (const r of out.split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l) as { state: string; user?: string | null })) if (r.user && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state)) latest.set(r.user, r.state);
+	return [...latest.values()].includes("CHANGES_REQUESTED");
+}
+
 /** How many review threads of the PR are not resolved. */
 export async function unresolvedThreads(origin: GitHubRepo, n: number, exec: GhExec, cwd: string): Promise<number> {
 	const out = await ghFor(origin, exec, cwd).gh(["api", "graphql", "--hostname", origin.host, "--paginate", "-f", `query=${THREADS}`, "-f", `owner=${origin.owner}`, "-f", `name=${origin.name}`, "-F", `n=${n}`, "--jq", ".data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | 1"]);

@@ -75,7 +75,7 @@ export interface CrewSettings {
 	autoAnswer?: boolean;
 	/** Calls that can wait go into one summary every this many minutes (#182, src/calls.ts), 1 to MAX_SUMMARY_MINUTES. Absent: 60. 0: no summary, each call at once. */
 	summaryMinutes?: number;
-	/** Crew merges a PR it pushed with no person, behind green required checks (#116, ADR 0024, src/auto-merge.ts). Absent: off. A folder's own value wins. Never `.crew.json`. */
+	/** Crew merges a PR it pushed with no person, once its checks are green (#116, ADR 0024, src/auto-merge.ts). Absent: on, with proof of the gate. A folder's own value wins. Never `.crew.json`. */
 	autoMerge?: boolean;
 }
 
@@ -269,8 +269,8 @@ export function settingsTier2(settings: CrewSettings, repo: string, platform: No
 /** `autoAnswer` for a job's main checkout: the folder's own value, else the global one, else on (#208). */
 export const autoAnswerFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoAnswer ?? settings.autoAnswer ?? true;
 
-/** `autoMerge` for a job's main checkout: the folder's own value, else the global one, else off (#116). */
-export const autoMergeFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoMerge ?? settings.autoMerge ?? false;
+/** `autoMerge` for a job's main checkout: the folder's own value, else the global one, else on (#116, owner's ruling; it still needs proof of the gate). */
+export const autoMergeFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoMerge ?? settings.autoMerge ?? true;
 
 /** No file: no settings. A broken file stops the command: falling back to defaults could silently change who approves. */
 export function readSettings(home: string): CrewSettings {
