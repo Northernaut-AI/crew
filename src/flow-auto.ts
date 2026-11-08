@@ -5,7 +5,7 @@ export { filedCall } from "./calls.ts";
 import { jobTier2Globs, tier2Hits } from "./ci-checks.ts";
 import { envReaderFor, type EnvReader, jobRepo, personOnly, precedentsFor, recordOutcome } from "./decisions.ts";
 import { extensionArgs } from "./engine.ts";
-import { blockedLine, MAX_ASKS, shownCommand } from "./engines/durable-gate.ts";
+import { MAX_ASKS, shownCommand } from "./engines/durable-gate.ts";
 import { lockHolder, sendUndeny, takeUndenies, withJobLock } from "./job-lock.ts";
 import { PUSH_GUARD_GLOBS, stopListPush } from "./list-stops.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
@@ -144,11 +144,9 @@ export async function denyAndGo(actions: Actions, home: string, job: Job, step: 
 	const pending = job.pendingCommands ?? [];
 	if (!pending.length || step.role !== "worker" || mergeRoundMessage(job) || !judgeApplies(home, job)) return false;
 	const done = workerSaysDone(step.output);
-	if (done === false || step.tier2Blocked?.length || step.crewStateBlocked?.length || step.ungrantable?.length) return false;
-	const asks = step.asks ?? [];
-	const lines = new Set(asks.map((a) => blockedLine(a.command)));
-	// Every refusal is one of the asks, and none was left out of the asks (at most MAX_ASKS; `blocked` holds more).
-	if (asks.length >= MAX_ASKS || step.blocked?.some((b) => !lines.has(b))) return false;
+	// Every refusal is one of the asks, by its whole command: `Refusals` counts the others (another reason, no command, ungrantable,
+	// past MAX_ASKS). A step's attempts merge their asks under the same cap, so a full list may have lost one.
+	if (done === false || step.otherRefusals || step.tier2Blocked?.length || step.crewStateBlocked?.length || step.ungrantable?.length || (step.asks?.length ?? 0) >= MAX_ASKS) return false;
 	if (pending.some((p) => p.why || !UNCHECKED.includes(p.reason) || personOnly(p.command) || job.answers?.some((a) => a.cause === "deny" && a.command === p.command))) return false;
 	if (!advanced && !(done && (await hasWork(actions, job, head)))) return false;
 	const env = await envReaderFor(job.repo);

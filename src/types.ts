@@ -39,7 +39,6 @@ export type JobStatus =
 	| "cancelled";
 
 export type StepStatus = "running" | "done" | "failed";
-
 /** What CREW_ENGINE names (src/engines/select.ts). */
 export type EngineKind = "pi" | "durable" | "claude";
 
@@ -58,9 +57,10 @@ export interface Step {
 	headBefore?: string;
 	/** Worker: branch head after the step (lets crew improve replay a round's exact result). Reviewer: the commit it looked at. */
 	headAfter?: string;
-	/** Tool calls Pi reported, and the commands the permission gate blocked (one line, at most 120 chars each). */
+	/** Tool calls Pi reported, the commands the permission gate blocked (one line, at most 120 chars each), and the refusals that are no whole ask (#221). */
 	toolCalls?: number;
 	blocked?: string[];
+	otherRefusals?: number;
 	/** Tier 2 paths the permission gate refused to let the step change (#99). */
 	tier2Blocked?: string[];
 	/** Commands the gate refused only for want of a Jev answer, as the gate compares them (#101). A person may grant them once. */

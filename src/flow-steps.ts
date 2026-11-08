@@ -369,12 +369,11 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 	if (step.role !== "triager") addFindings(job, result.text); // the triager read anyone's issue text: only its verdict is used (#114)
 	step.cost += result.cost;
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
-	if (result.blocked?.length) step.blocked = [...new Set([...(step.blocked ?? []), ...result.blocked])];
-	if (result.tier2Blocked?.length) step.tier2Blocked = [...new Set([...(step.tier2Blocked ?? []), ...result.tier2Blocked])];
+	for (const k of ["blocked", "tier2Blocked", "crewStateBlocked"] as const) if (result[k]?.length) step[k] = [...new Set([...(step[k] ?? []), ...result[k]])];
+	if (result.otherRefusals) step.otherRefusals = (step.otherRefusals ?? 0) + result.otherRefusals;
 	const asks = (old: CommandAsk[] | undefined, more: CommandAsk[]) => [...new Map([...(old ?? []), ...more].map((a) => [a.command, a])).values()].slice(0, MAX_ASKS);
 	if (result.asks?.length) step.asks = asks(step.asks, result.asks);
 	if (result.ungrantable?.length) step.ungrantable = asks(step.ungrantable, result.ungrantable);
-	if (result.crewStateBlocked?.length) step.crewStateBlocked = [...new Set([...(step.crewStateBlocked ?? []), ...result.crewStateBlocked])];
 	step.endedAt = new Date().toISOString();
 	job.costTotal += result.cost;
 }

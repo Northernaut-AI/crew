@@ -252,7 +252,7 @@ The judge makes at most 3 model calls in a job, never for a CI, fix or board job
 
 **Deny and continue (#221).** A worker round that parks only on checks the gate refused as unchecked, after the task is done, does not call you. Crew denies those commands for the job, as your reject does (later steps are told not to run them; nothing is kept in `decisions.jsonl`), and the review is next. All of these must hold, else the job parks as before:
 
-- every refused command of the round was refused only as unchecked: no Tier 2, outbound, dangerous or crew-state refusal, no Jev rating, no command with a hidden character or too long to grant, no environment reader (crew's and the gate's) and no crew command for a person;
+- every refusal of the round was a command refused only as unchecked, kept whole: no Tier 2, outbound, dangerous or crew-state refusal, no refused file change or other tool call, no Jev rating, no command with a hidden character or too long to grant, no environment reader (crew's and the gate's) and no crew command for a person;
 - the worker's report does not end with `Task: not done`, and the round has a commit (or the report ends with `Task: done` and the branch has the job's work);
 - the stop list needs no person on the job's diff;
 - the job is one the judge may run for (not CI, a fix job or a board job) and `autoAnswer` is on.

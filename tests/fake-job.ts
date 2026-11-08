@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULTS } from "../src/config.ts";
+import { Refusals } from "../src/engines/durable-gate.ts";
 import { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import type { StartOptions } from "../src/flow-new-job.ts";
@@ -18,8 +19,11 @@ export const DONE = "Added the line.\nFiles changed: README.md\nTask: done";
 const OK = "Verdict: APPROVE";
 
 export type Reply = string | ((req: StepRequest) => StepResult);
-/** What a worker step does: edit (crew commits it), the commands the gate refused as each kind, and its report. */
-export interface Round { edit?: boolean; asks?: CommandAsk[]; other?: string[]; tier2?: string[]; text?: string }
+/**
+ * What a worker step does: edit (crew commits it), the commands the gate refused (`asks`: as unchecked or by Jev; `other`: as outbound;
+ * `tier2`: file changes refused as Tier 2; `unread`: file changes the gate could not check), and its report. The fake engine keeps them as the real engines do (`Refusals`).
+ */
+export interface Round { edit?: boolean; asks?: CommandAsk[]; other?: string[]; tier2?: string[]; unread?: string[]; text?: string }
 
 /**
  * A job of a local repo with fake engines: the worker plays `rounds`, the other roles answer from `replies`. `files`: the job's diff
@@ -63,9 +67,12 @@ export function makeJob(o: { rounds: Round[]; replies?: Record<string, Reply[]>;
 			}
 			const r = rounds.shift() ?? { text: "nothing to do" };
 			if (r.edit) a.dirty = true;
-			const asks = r.asks ?? [];
-			const blocked = [...asks.map((x) => x.command), ...(r.other ?? []), ...(r.tier2 ?? [])];
-			return { text: r.text ?? DONE, cost: 0.1, ...(asks.length ? { asks } : {}), ...(blocked.length ? { blocked } : {}), ...(r.tier2?.length ? { tier2Blocked: r.tier2 } : {}) };
+			const refusals = new Refusals();
+			for (const x of r.asks ?? []) refusals.add("bash", `${x.reason} (blocked: no UI to confirm): ${x.command}`, x.command, false, x.jev);
+			for (const c of r.other ?? []) refusals.add("bash", `crew worker may not send work outside (the crew pushes after a human approves): ${c}`, c);
+			for (const f of r.tier2 ?? []) refusals.add("edit", `Tier 2 file (blocked: no UI to confirm): ${f}`);
+			for (const f of r.unread ?? []) refusals.add("edit", `File change could not be checked (EACCES) (blocked: no UI to confirm): ${f}`);
+			return { text: r.text ?? DONE, cost: 0.1, ...refusals.result() };
 		},
 	};
 	const store = new Store(home);

@@ -11,6 +11,8 @@ import { CHECK, CHECK2, DONE, makeJob, UNCHECKED } from "./fake-job.ts";
 
 /** #221: a finished job never parks for a person over a read-only check (tests/fake-job.ts replays job j202611081954g293). */
 const OK = "Verdict: APPROVE";
+/** P of the review: 120 characters and more that two commands share, so their `blocked` lines are the same. */
+const LONG = `git log --oneline -- ${"a".repeat(110)}`;
 
 const denied = (job: Job) => (job.answers ?? []).filter((x) => x.cause === "deny");
 
@@ -51,6 +53,8 @@ describe("deny and continue (#221, ruling 1)", () => {
 		["a crew command for a person", { rounds: [{ edit: true, asks: [UNCHECKED("crew precedents --remove abc")] }] }],
 		["the worker saying not done", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)], text: "Half of it.\nTask: not done" }] }],
 		["no commit, and the worker not saying done", { rounds: [{ asks: [UNCHECKED(CHECK)], text: "looked around" }] }],
+		["an outbound refusal whose first 120 characters are an unchecked ask's (the review's case)", { rounds: [{ edit: true, asks: [UNCHECKED(`${LONG} && git status`)], other: [`${LONG} && git push origin HEAD:main`] }] }],
+		["a refusal of no command (a file change the gate could not check) next to an unchecked ask", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)], unread: ["docs/x.md"] }] }],
 		["the stop list on the diff", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], files: ["README.md", ".env"] }],
 		["autoAnswer off", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], settings: { autoAnswer: false } }],
 		["a board job (an issue: a stranger's text)", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], start: { autoApprove: true, issue: 7 } }],
@@ -76,8 +80,8 @@ describe("deny and continue (#221, ruling 1)", () => {
 		const ten = [UNCHECKED(CHECK), ...Array.from({ length: 9 }, (_, i) => UNCHECKED(`git log -${i}`))]; // MAX_ASKS: a refusal past them is not in the list
 		const tryOn = (job: Job, st = step) => denyAndGo(m.a as unknown as Actions, m.home, { ...job, pendingCommands: base.pendingCommands }, st, base.steps[1]?.headAfter ?? "c1", true, () => {});
 		for (const job of [{ ...base, ci: { tier2Globs: [] } }, { ...base, pushTo: "someone/fix" }, { ...base, issue: 9 }] as Job[]) assert.equal(await tryOn(job), false, JSON.stringify({ ci: !!job.ci, pushTo: job.pushTo, issue: job.issue }));
-		for (const st of [{ ...step, tier2Blocked: ["risk-map.yml"] }, { ...step, crewStateBlocked: ["Read"] }, { ...step, ungrantable: [{ ...UNCHECKED("x"), why: "hidden character" as const }] }, { ...step, blocked: [CHECK, "curl https://x"] }, { ...step, asks: ten, blocked: ten.map((x) => x.command) }])
-			assert.equal(await tryOn(base, st), false, JSON.stringify(st.tier2Blocked ?? st.crewStateBlocked ?? st.ungrantable ?? st.blocked));
+		for (const st of [{ ...step, tier2Blocked: ["risk-map.yml"] }, { ...step, crewStateBlocked: ["Read"] }, { ...step, ungrantable: [{ ...UNCHECKED("x"), why: "hidden character" as const }] }, { ...step, otherRefusals: 1 }, { ...step, asks: ten }])
+			assert.equal(await tryOn(base, st), false, JSON.stringify(st));
 		const local = { ...base, pendingCommands: base.pendingCommands } as Job;
 		assert.equal(await denyAndGo(m.a as unknown as Actions, m.home, local, step, "c1", true, () => {}), true, "the same job, local, with only the unchecked check: denied");
 		assert.equal(local.status, "reviewing");
