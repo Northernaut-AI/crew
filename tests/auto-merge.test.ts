@@ -500,14 +500,26 @@ describe("the revert net (#189)", { skip: process.platform === "win32" }, () => 
 		assert.deepEqual([jobMetrics(answered).mergedByCrew, jobMetrics(answered).reverted], [true, true]);
 	});
 
-	test("metrics (#177) count a PR auto merge left open, and the ones it left open because they change CI", async () => {
+	test("metrics (#177) count a PR auto merge left open, and the ones it left open because they change CI; never what a person did (fix-INT1)", async () => {
 		const s = setup({ gh: { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 0 }] } });
 		const ci = jobMetrics(await driveAutoMerge(s.d, s.job.id));
 		assert.deepEqual([ci.leftOpen, ci.ciRefused, ci.mergedByCrew], [true, true, undefined]);
+		const late = setup({ gh: { required: [{ name: "ci", bucket: "pending" }], pr: { ...fakeGh().gh.pr, rollup: [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", conclusion: "" }] } } });
+		late.d.sleep = async (ms) => void (late.clock.t += AUTO_MERGE_WAIT_MS + ms);
+		const deadline = jobMetrics(await driveAutoMerge(late.d, late.job.id));
+		assert.deepEqual([deadline.leftOpen, deadline.ciRefused], [true, undefined], "still running at the deadline: crew left it open");
+		// fix-INT1: what a person did is not "left open by auto merge"
 		const t = setup({ job: { personApproved: true } });
 		const person = jobMetrics(await driveAutoMerge(t.d, t.job.id));
-		assert.deepEqual([person.leftOpen, person.ciRefused], [true, undefined]);
-		const sums = totals([ci, person]);
+		const merged = setup({ gh: { pr: { ...fakeGh().gh.pr, state: "MERGED" } } });
+		const byPerson = jobMetrics(await driveAutoMerge(merged.d, merged.job.id));
+		const closed = setup({ gh: { pr: { ...fakeGh().gh.pr, state: "CLOSED" } } });
+		const closedByPerson = jobMetrics(await driveAutoMerge(closed.d, closed.job.id));
+		for (const [what, m] of [["a person approved its push", person], ["a person merged it", byPerson], ["a person closed it", closedByPerson]] as const) assert.deepEqual([m.leftOpen, m.mergedByCrew], [undefined, undefined], what);
+		const ended = (result: string) => jobMetrics({ ...t.job, autoMerge: { phase: "end", since: "", polls: 0, pr: 7, result } }).leftOpen;
+		for (const r of ["crew does not merge PR #7: a person stopped the job", "crew left PR #7 open: the job is cancelled", "crew left PR #7 open: the job was deleted", "crew left PR #7 open: a person asked to stop it"]) assert.equal(ended(r), undefined, r);
+		assert.equal(ended("crew left PR #7 open: 30 minutes passed"), true);
+		const sums = totals([ci, deadline, person, byPerson]);
 		assert.deepEqual([sums.leftOpen, sums.ciRefused, sums.mergedByCrew], [2, 1, 0]);
 		assert.match(totalsLines(sums).join("\n"), /0 merged by crew, 2 left open by auto merge \(1 change CI\)/);
 	});

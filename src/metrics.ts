@@ -106,10 +106,16 @@ const realFolder = (p: string): string => {
 
 const tally = (xs: ("worked" | "failed" | undefined)[]): Tally => ({ worked: xs.filter((x) => x === "worked").length, failed: xs.filter((x) => x === "failed").length, open: xs.filter((x) => x === undefined).length });
 
+/**
+ * Auto merge ended its checks phase with the PR open, for a reason of crew's (the deadline, red checks, CI changes, ...), not a person's:
+ * never a PR a person approved or stopped ("crew does not merge PR #n ..."), merged or closed, or a job a person rejected or deleted.
+ */
+const crewLeftOpen = (result: string): boolean => /^crew left PR #\d+ open: /.test(result) && !/^crew left PR #\d+ open: (PR #\d+ is (merged|closed), not by crew|the job (is |was deleted)|a person asked to stop it)/.test(result);
+
 /** One job's metrics. */
 export function jobMetrics(job: Job, reverted: Set<string> = new Set()): JobMetrics {
 	const merge = job.autoMerge;
-	const leftOpen = merge?.phase === "end" && !merge.merged; // ended in its checks phase: no merge, for the reason in `result`
+	const leftOpen = merge?.phase === "end" && !merge.merged && crewLeftOpen(merge.result ?? "");
 	const events = job.events;
 	let touches: Partial<Record<TouchCause, number>> | undefined;
 	if (events) {
