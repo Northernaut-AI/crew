@@ -75,8 +75,6 @@ export interface CrewSettings {
 	autoAnswer?: boolean;
 	/** Calls that can wait go into one summary every this many minutes (#182, src/calls.ts), 1 to MAX_SUMMARY_MINUTES. Absent: 60. 0: no summary, each call at once. */
 	summaryMinutes?: number;
-	/** The stop list's size row (#188, src/list-stops.ts): more lines added and removed than this stops an unattended change. Absent: 2000. By hand only: raising it lowers a guard. */
-	maxChangedLines?: number;
 	/** Crew merges a PR it pushed with no person, behind green required checks (#116, ADR 0024, src/auto-merge.ts). Absent: off. A folder's own value wins. Never `.crew.json`. */
 	autoMerge?: boolean;
 }
@@ -221,8 +219,7 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "maxChangedLines"].includes(key)) throw new Error(`unknown setting: ${key}`);
-	if (v.maxChangedLines !== undefined && !(Number.isInteger(v.maxChangedLines) && (v.maxChangedLines as number) >= 1 && (v.maxChangedLines as number) <= 100_000)) throw new Error("maxChangedLines must be a whole number from 1 to 100000");
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	checkTier2(v.tier2);
 	checkSpend(v);

@@ -1,12 +1,12 @@
 /**
- * The stop list (#96 ADR 0012, #188 ADR 0024): what makes crew stop for a person in a job that approves its own plan, push or merge.
- * One table in one place, for @oecer's decisions: each row's `stops` says stop (true) or continue (false). A row still "to be decided"
- * stops, which is the safe side. `needsPerson` checks it on the paths a skipped plan names, on the diff before every unattended push
+ * The stop tables: what makes crew stop for a person in a job that approves its own plan, push or merge. A list run's table (#96,
+ * ADR 0012), for @oecer's decisions: each row's `stops` says stop (true) or continue (false), and a row "to be decided" stops. A local
+ * job's stop list (#188, ADR 0024, the owner's ruling): a Tier 2 path, a tracked file deleted outside the plan, a file that looks like a
+ * secret; nothing else. `needsPerson` picks the table: on the paths a skipped plan names, on the diff before every unattended push
  * (`stopListPush`, from `unattendedPushStop`), and a list run on the PR's files and local diff before each merge (src/list-run.ts).
- * The #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to this table.
+ * The #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to the tables.
  */
 import { jobTier2Sources, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
-import { readSettings } from "./settings.ts";
 import type { Actions, Job } from "./types.ts";
 
 /** One file of a change: what happened to it, the lines it lost, and whether it is a gitlink (a repo inside the repo). */
@@ -14,8 +14,6 @@ export interface FileChange {
 	path: string;
 	status: "added" | "deleted" | "modified";
 	removed: number;
-	/** The lines it gained (absent: none counted, as in a plan or GitHub's file list). For the size row (#188). */
-	added?: number;
 	gitlink?: boolean;
 	/** A binary file: git counts no lines for it, so its removed lines say nothing. */
 	binary?: boolean;
@@ -23,23 +21,15 @@ export interface FileChange {
 
 /** More lines removed than this, in all files together, stops the run. To be decided by @oecer (#96). */
 export const MAX_REMOVED_LINES = 300;
-/** More lines added and removed together than this stops an unattended change (#188): `maxChangedLines` in settings.json. */
-export const DEFAULT_MAX_CHANGED_LINES = 2000;
 
-const ENV = /(^|\/)\.env[^/]*$/;
-const ENV_EXAMPLE = /(^|\/)\.env\.example$/;
+const ENV = /(^|\/)\.env[^/]*$/i; // case-insensitive: Windows and macOS read .ENV as .env
+const ENV_EXAMPLE = /(^|\/)\.env\.example$/i;
 const anywhere = (names: string[]) => names.flatMap((name) => [name, `**/${name}`]);
 /** CI config, package.json and lockfiles: the ci-deps row, which @oecer decides. */
 const CI_DEPS_GLOBS = [
 	".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", "Jenkinsfile",
 	...anywhere(["package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]),
-	// Other ecosystems' manifests and lockfiles (#188): a dependency change runs new code on the next install.
-	...anywhere(["Cargo.toml", "Cargo.lock", "go.mod", "go.sum", "go.work", "requirements*.txt", "Pipfile", "Pipfile.lock", "pyproject.toml", "poetry.lock", "uv.lock", "setup.py", "Gemfile", "Gemfile.lock", "composer.json", "composer.lock", "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradle.lockfile", "pubspec.yaml", "pubspec.lock", "mix.exs", "mix.lock", "deno.json", "deno.jsonc", "deno.lock", "packages.lock.json"]),
 ];
-/** Files that look like secrets (#188): keys, certificates, credential stores, Terraform state and variables, a service account. */
-const SECRET = /(^|\/)(id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.pgpass|\.htpasswd|(credentials|secrets?)(\.[\w.-]+)?|[^/]*service[-_]?account[^/]*\.json)$|\.(pem|key|p12|pfx|jks|keystore|ppk|tfvars|tfstate(\.backup)?)$/i;
-/** Database migrations (#188): a folder named migrations, migration or migrate, Alembic's versions, Prisma's migrations. */
-const MIGRATION = /(^|\/)(migrations?|migrate)\/|(^|\/)alembic\/versions\//i;
 /** Crew's and the gate's own rules, Claude Code's config (#193), git hooks, and package manager config that runs code or points elsewhere: the rules row, which always stops. */
 const RULES_GLOBS = ["risk-map.yml", ".crew.json", ".pi/**", ".claude/**", "**/.claude/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml", ...anywhere([".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "product-pack.yml", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"])];
 
@@ -51,22 +41,16 @@ const GIT_FILES = /(^|\/)\.gitmodules$/;
 /** A Tier 2 glob with its source (`tier2Sources`), or a bare glob whose source crew does not know. */
 export type Tier2Glob = string | Tier2Source;
 
-/** What a check knows beyond the files (#188): deletions its plan names (`(deleted)`), and the size limit. */
-export interface StopContext {
-	planned?: string[];
-	maxLines?: number;
-}
-
 export interface ListStopRow {
 	id: string;
 	/** What the row looks for, in the note a person reads. */
 	rule: string;
 	/** The rule for these matches, when it depends on them (the tier2 row names where its globs come from, #148). */
-	ruleFor?(files: FileChange[], tier2: Tier2Glob[], ctx: StopContext): string;
+	ruleFor?(files: FileChange[], tier2: Tier2Glob[]): string;
 	/** True: stop. False: continue. A row "to be decided" stops. */
 	stops: boolean;
 	/** The paths (or a short reason) that match. `tier2` is the main checkout's Tier 2 globs. */
-	hits(files: FileChange[], tier2: Tier2Glob[], ctx: StopContext): string[];
+	hits(files: FileChange[], tier2: Tier2Glob[]): string[];
 }
 
 const paths = (files: FileChange[]) => files.map((f) => f.path);
@@ -83,14 +67,12 @@ function tier2Rule(files: FileChange[], tier2: Tier2Glob[]): string {
 
 export const LIST_STOPS: ListStopRow[] = [
 	{ id: "env", rule: "a .env file changed or added, but not .env.example", stops: true, hits: (f) => paths(f).filter((p) => ENV.test(p) && !ENV_EXAMPLE.test(p)) },
-	{ id: "secrets", rule: "a file that looks like a secret (a key, a certificate, credentials, Terraform state)", stops: true, hits: (f) => paths(f).filter((p) => SECRET.test(p)) },
 	{
-		id: "deleted", rule: `a file deleted that the plan does not name, a binary file changed, or more than ${MAX_REMOVED_LINES} lines removed`, stops: true, // threshold to be decided
-		hits: (f, _t, ctx) => {
+		id: "deleted", rule: `a file deleted, a binary file changed, or more than ${MAX_REMOVED_LINES} lines removed`, stops: true, // threshold to be decided
+		hits: (f) => {
 			const removed = f.reduce((n, c) => n + c.removed, 0);
 			const binary = f.filter((c) => c.binary && c.status !== "added").map((c) => `${c.path} (binary)`); // its lines are not counted
-			// A deletion the plan names stopped at the plan check (`needsPerson` "plan"), so a person saw it; the push does not ask again.
-			return [...paths(f.filter((c) => c.status === "deleted" && !ctx.planned?.includes(c.path))), ...binary, ...(removed > MAX_REMOVED_LINES ? [`${removed} lines removed`] : [])];
+			return [...paths(f.filter((c) => c.status === "deleted")), ...binary, ...(removed > MAX_REMOVED_LINES ? [`${removed} lines removed`] : [])];
 		},
 	},
 	{ id: "tier2", rule: "a Tier 2 path (risk-map.yml or settings)", ruleFor: tier2Rule, stops: true, hits: (f, tier2) => tier2Hits(paths(f), tier2.map(globOf)) }, // to be decided, per path
@@ -99,15 +81,16 @@ export const LIST_STOPS: ListStopRow[] = [
 	// Not for a decision: a change here can turn off a check or run code. Always stops.
 	{ id: "rules", rule: "crew's or the gate's rules, Claude Code config, git hooks or package manager config", stops: true, hits: (f) => tier2Hits(paths(f), RULES_GLOBS) },
 	{ id: "git", rule: "a nested git repository or .gitmodules", stops: true, hits: (f) => paths(f.filter((c) => c.gitlink || GIT_FILES.test(c.path))) },
-	{ id: "migrations", rule: "a database migration", stops: true, hits: (f) => paths(f).filter((p) => MIGRATION.test(p)) },
-	{
-		id: "size", rule: "a change over the size limit (maxChangedLines)", stops: true,
-		hits: (f, _t, ctx) => {
-			const lines = f.reduce((n, c) => n + c.removed + (c.added ?? 0), 0);
-			const max = ctx.maxLines ?? DEFAULT_MAX_CHANGED_LINES;
-			return lines > max ? [`${lines} lines changed, the limit is ${max}`] : [];
-		},
-	},
+];
+
+/** Files that look like secrets (#188): `.env*` (not `.env.example`), keys, certificates, keystores, vault and credential files, Terraform state. */
+const SECRET = /(^|\/)(\.env(?!\.example$)[^/]*|id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.pgpass|\.htpasswd|(credentials|secrets?)(\.[\w.-]+)?|[^/]*service[-_]?account[^/]*\.json)$|\.(pem|key|crt|cer|der|p12|pfx|jks|keystore|ppk|asc|gpg|pgp|kdbx|age|vault|tfvars|tfstate(\.backup)?)$/i;
+
+/** A local job's stop list (#188): `planned` is the deletions its plan names, which stopped at the plan, so a person saw them. */
+export const localStops = (planned: string[]): ListStopRow[] => [
+	{ id: "tier2", rule: "a Tier 2 path (risk-map.yml or settings)", ruleFor: tier2Rule, stops: true, hits: (f, tier2) => tier2Hits(paths(f), tier2.map(globOf)) },
+	{ id: "deleted", rule: "a tracked file deleted that the plan does not name", stops: true, hits: (f) => paths(f.filter((c) => c.status === "deleted" && !planned.includes(c.path))) },
+	{ id: "secrets", rule: "a file that looks like a secret (.env, a key, a certificate, a keystore, a vault or credentials file)", stops: true, hits: (f) => paths(f).filter((p) => SECRET.test(p)) },
 ];
 
 /**
@@ -119,23 +102,23 @@ export const LIST_PAUSE_STATUSES: Job["status"][] = ["awaiting_plan_approval", "
 
 const few = (xs: string[]) => `${xs.slice(0, 5).join(", ")}${xs.length > 5 ? `, and ${xs.length - 5} more` : ""}`;
 
-/** Why the table stops this change, or undefined: one part per row that stops and matches, with its files. `prefix`: who stops (a list run, or the stop list of any job). */
-export function listStopNote(files: FileChange[], tier2: Tier2Glob[], ctx: StopContext = {}, prefix = "list run stop"): string | undefined {
-	const parts = LIST_STOPS.filter((r) => r.stops).flatMap((r) => {
-		const hits = [...new Set(r.hits(files, tier2, ctx))]; // GitHub's list and the local diff name the same files
-		return hits.length ? [`${r.ruleFor?.(files, tier2, ctx) ?? r.rule} (${few(hits)})`] : [];
+/** Why the table (`rows`, a list run's by default) stops this change, or undefined: one part per row that stops and matches, with its files. */
+export function listStopNote(files: FileChange[], tier2: Tier2Glob[], rows = LIST_STOPS, prefix = "list run stop"): string | undefined {
+	const parts = rows.filter((r) => r.stops).flatMap((r) => {
+		const hits = [...new Set(r.hits(files, tier2))]; // GitHub's list and the local diff name the same files
+		return hits.length ? [`${r.ruleFor?.(files, tier2) ?? r.rule} (${few(hits)})`] : [];
 	});
 	return parts.length ? `${prefix}: ${parts.join("; ")}: a person decides` : undefined;
 }
 
 /**
- * The one check of whether an unattended change needs a person (#188, ADR 0024): the table, on the job's Tier 2 globs, with the size
- * limit from settings.json (`maxChangedLines`, never `.crew.json`). On a plan's paths (no `plan`) a planned deletion stops; on the real
- * diff, the deletions `plan` names (the job's plan, which stopped for them) do not stop again.
+ * The one check of whether an unattended change needs a person (#188, ADR 0024), on the job's Tier 2 globs. A list run's job: its table,
+ * as it was. A local job: the stop list; on a plan's paths (no `plan`) a planned deletion stops, and on the real diff the deletions `plan`
+ * names (the job's plan, which stopped for them) do not stop again. A big change alone never calls the person.
  */
 export function needsPerson(job: Job, files: FileChange[], home: string, plan = ""): string | undefined {
-	const planned = planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path);
-	return listStopNote(files, jobTier2Sources(job, home), { planned, maxLines: readSettings(home).maxChangedLines }, job.listRun ? "list run stop" : "stop list");
+	if (job.listRun) return listStopNote(files, jobTier2Sources(job, home));
+	return listStopNote(files, jobTier2Sources(job, home), localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path)), "stop list");
 }
 
 /**

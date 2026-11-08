@@ -26,24 +26,23 @@ const push = (files: FileChange[], j = job(), h = home()) => unattendedPushStop(
 describe("the stop list: each entry stops an unattended push, with its reason (#188)", () => {
 	const cases: [string, FileChange[], RegExp][] = [
 		["a Tier 2 path", [f("src/auth/login.ts")], /a Tier 2 path from crew's built-in list \(src\/auth\/login\.ts\)/],
-		[".env", [f(".env")], /a \.env file/],
-		[".env in a folder", [f("web/.env.local", { status: "added" })], /a \.env file/],
+		["CI config on the built-in Tier 2 list", [f(".github/workflows/ci.yml")], /a Tier 2 path from crew's built-in list \(\.github\/workflows\/ci\.yml\)/],
+		["package.json on the built-in Tier 2 list", [f("web/package.json")], /a Tier 2 path/],
+		["a migration on the built-in Tier 2 list", [f("migrations/0042_add_users.sql", { status: "added" })], /a Tier 2 path/],
+		["crew's always-Tier-2 files", [f("CLAUDE.md")], /a Tier 2 path from crew's always-Tier-2 list/],
+		[".env", [f(".env")], /looks like a secret \(.*\) \(\.env\)/],
+		[".env in a folder, any case", [f("web/.ENV.local", { status: "added" })], /looks like a secret/],
 		["a private key", [f("deploy/id_rsa", { status: "added" })], /looks like a secret \(.*\) \(deploy\/id_rsa\)/],
 		["a certificate", [f("certs/server.pem")], /looks like a secret/],
+		["a .crt certificate", [f("certs/ca.CRT")], /looks like a secret/],
+		["a keystore", [f("android/release.jks")], /looks like a secret/],
+		["a vault file", [f("secrets/db.kdbx")], /looks like a secret/],
+		["a gpg file", [f("keys/backup.gpg")], /looks like a secret/],
+		["an age file", [f("ops/token.age")], /looks like a secret/],
 		["credentials", [f("config/credentials.json")], /looks like a secret/],
 		["a service account", [f("gcp-service-account.json")], /looks like a secret/],
 		["Terraform state", [f("infra/terraform.tfstate")], /looks like a secret/],
-		["a deleted file", [f("src/old.ts", { status: "deleted", removed: 3 })], /a file deleted that the plan does not name.*\(src\/old\.ts\)/],
-		["CI config", [f(".github/workflows/ci.yml")], /CI config, package\.json or a lockfile/],
-		["a lockfile", [f("web/pnpm-lock.yaml")], /CI config, package\.json or a lockfile/],
-		["a Cargo manifest", [f("Cargo.toml")], /CI config, package\.json or a lockfile \(Cargo\.toml\)/],
-		["go.sum", [f("svc/go.sum")], /lockfile \(svc\/go\.sum\)/],
-		["requirements", [f("requirements-dev.txt")], /lockfile \(requirements-dev\.txt\)/],
-		["a Gemfile.lock", [f("Gemfile.lock")], /lockfile/],
-		["a migration", [f("db/migrations/0042_add_users.sql", { status: "added" })], /a database migration \(db\/migrations\/0042_add_users\.sql\)/],
-		["a Rails migration", [f("db/migrate/20261108_x.rb", { status: "added" })], /a database migration/],
-		["an Alembic version", [f("alembic/versions/abc.py", { status: "added" })], /a database migration/],
-		["a diff over the size limit", [f("src/big.ts", { added: 1990, removed: 11 })], /over the size limit \(maxChangedLines\) \(2001 lines changed, the limit is 2000\)/],
+		["a deleted file", [f("src/old.ts", { status: "deleted", removed: 3 })], /a tracked file deleted that the plan does not name \(src\/old\.ts\)/],
 	];
 	for (const [what, files, note] of cases) {
 		test(what, async () => {
@@ -54,39 +53,48 @@ describe("the stop list: each entry stops an unattended push, with its reason (#
 	}
 
 	test("a clean change needs no person", async () => {
-		assert.equal(await push([f("src/a.ts", { added: 40, removed: 10 }), f("docs/a.md", { status: "added", added: 20 })]), undefined);
+		assert.equal(await push([f("src/a.ts", { removed: 10 }), f("docs/a.md", { status: "added" })]), undefined);
 	});
 
-	test("the size limit is maxChangedLines in settings.json, by hand only", async () => {
-		assert.equal(await push([f("src/big.ts", { added: 2500 })], job(), home({ maxChangedLines: 3000 })), undefined);
-		assert.match((await push([f("src/a.ts", { added: 60 })], job(), home({ maxChangedLines: 50 }))) ?? "", /60 lines changed, the limit is 50/);
-		assert.throws(() => checkSettings({ maxChangedLines: 0 }), /maxChangedLines must be a whole number from 1 to 100000/);
-		assert.throws(() => checkSettings({ repos: { [join(tmp, "repo")]: { maxChangedLines: 9 } } }), /maxChangedLines cannot be set for one folder/);
+	test("only Tier 2, deletions and secrets: lockfiles, manifests, migrations and CI config off the repo's Tier 2 list pass (owner's ruling)", async () => {
+		const mapped = job({ riskMap: { globs: ["src/payments/**"] } });
+		const others = [".github/workflows/ci.yml", "package.json", "pnpm-lock.yaml", "Cargo.toml", "go.sum", "db/migrations/1.sql", ".husky/pre-commit", ".crew.json"].map((p) => f(p));
+		assert.equal(await push(others, mapped), undefined);
+		assert.match((await push([f("src/payments/pay.ts")], mapped)) ?? "", /a Tier 2 path from risk-map\.yml \(src\/payments\/pay\.ts\)/);
+		assert.match((await push([f(".env.production")], mapped)) ?? "", /looks like a secret/, "a .env file stops also when the risk map leaves .env out");
+		assert.equal(await push([f(".env.example")], mapped), undefined);
+	});
+
+	test("a big change alone never calls the person in a local job; a list run keeps its rows (owner's ruling)", async () => {
+		const big = [f("src/big.ts", { removed: 5000 }), f("assets/logo.png", { binary: true })];
+		assert.equal(await push(big), undefined);
+		assert.match(needsPerson(job({ listRun: "l202611080000abcd" }), big, home()) ?? "", /^list run stop: a file deleted, a binary file changed, or more than 300 lines removed \(assets\/logo\.png \(binary\), 5000 lines removed\)/);
+		assert.throws(() => checkSettings({ maxChangedLines: 3000 }), /unknown setting: maxChangedLines/);
 	});
 
 	test("a deletion the plan names stopped at the plan, so the push does not ask again; one it does not name stops", async () => {
 		const plan = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Drop the old page | src/old.ts (deleted) | x | 1 |";
 		const j = job({ skipPlanApproval: true, steps: [{ role: "planner", round: 1, sessionId: "p", model: "m", status: "done", startedAt: "", cost: 0, output: plan }, ...job().steps] });
-		assert.match(localPlanStop(j, plan, home())?.note ?? "", /stop list: a file deleted that the plan does not name.*\(src\/old\.ts\)/, "the plan check of a job that skips its plan");
+		assert.match(localPlanStop(j, plan, home())?.note ?? "", /stop list: a tracked file deleted that the plan does not name \(src\/old\.ts\)/, "the plan check of a job that skips its plan");
 		assert.equal(needsPerson(j, [f("src/old.ts", { status: "deleted", removed: 5 })], home(), plan), undefined);
 		assert.match(needsPerson(j, [f("src/other.ts", { status: "deleted", removed: 5 })], home(), plan) ?? "", /\(src\/other\.ts\)/);
 	});
 
 	test("a plan a person reads is not checked against the list: they read it", () => {
-		const plan = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Bump | Cargo.toml | x | 1 |";
+		const plan = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Rotate | certs/ca.pem | x | 1 |";
 		assert.deepEqual(localPlanStop(job(), plan, home()), { status: "awaiting_plan_approval" });
-		assert.match(localPlanStop(job({ skipPlanApproval: true }), plan, home())?.note ?? "", /stop list: CI config, package\.json or a lockfile \(Cargo\.toml\)/);
+		assert.match(localPlanStop(job({ skipPlanApproval: true }), plan, home())?.note ?? "", /stop list: a file that looks like a secret .* \(certs\/ca\.pem\)/);
 	});
 
 	test("a list run's job keeps its own name for the stop", () => {
 		assert.match(needsPerson(job({ listRun: "l202611080000abcd" }), [f(".env")], home()) ?? "", /^list run stop: /);
 	});
 
-	test("the stop list cannot be loosened from .crew.json: it reads only settings.json", () => {
+	test("the stop list cannot be loosened from .crew.json", () => {
 		const repo = join(tmp, "repo-crewjson");
 		mkdirSync(repo);
-		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ maxChangedLines: 100000 }));
-		assert.match(needsPerson(job({ repo }), [f("src/big.ts", { added: 2500 })], home()) ?? "", /the limit is 2000/);
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ tier2: [] }));
+		assert.match(needsPerson(job({ repo }), [f(".env")], home()) ?? "", /looks like a secret/);
 	});
 });
 

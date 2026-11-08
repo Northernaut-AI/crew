@@ -8,21 +8,17 @@ import { esc, folderName } from "./render.js";
 /** The skips as Settings and New job show them: on unless set off (#188), as src/run-options.ts reads them. An old file's `autoApprove` sets both. */
 export const settingsSkips = (s) => ({ plan: s.skipPlanApproval ?? s.autoApprove ?? true, push: s.skipPushApproval ?? s.autoApprove ?? true });
 
-/** The stop list (`LIST_STOPS` in src/list-stops.ts), in the words a person reads. Fixed text. */
+/** The stop list (`localStops` in src/list-stops.ts), in the words a person reads. Fixed text. */
 export const STOP_LIST = [
-	"a Tier 2 file (Files that need a person, below)",
-	"a .env file, or a file that looks like a secret: a key, a certificate, credentials, Terraform state",
-	"a deleted file (one the plan names stops at the plan instead), a changed binary file, or more than 300 lines removed",
-	"CI config, a package manifest or a lockfile",
-	"a database migration",
-	"crew's or the gate's rules, Claude Code config, git hooks, package manager config, a nested git repository",
-	"more than 2000 lines changed (maxChangedLines in settings.json)",
+	"a Tier 2 file: the risk-map.yml list, or crew's built-in list with .env files, .github, package.json, .npmrc and migrations (Files that need a person, below)",
+	"a tracked file deleted that the plan does not name (one the plan names stops at the plan instead)",
+	"a file that looks like a secret: a .env file, a key, a certificate, a keystore, a vault or credentials file",
 ];
 
 /** Under the skips: what still stops a job that skips, in plain words. */
-export const stopListNote = () => `<div class="note" id="s-stop-list"><p>Even with both switches on, crew stops for you when the change has:</p>
+export const stopListNote = () => `<div class="note" id="s-stop-list"><p>Even with both switches on, crew stops for you only when the change has:</p>
 	<ul>${STOP_LIST.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
-	<p>It also stops with no permission gate, when the reviewer says NEEDS HUMAN or gives no verdict, when crew rewrote the verdict, when origin's push URL changed, and at the cost cap. The job page says which one.</p></div>`;
+	<p>Nothing else in the change calls you: a lockfile, CI config or a big change alone does not, unless the repo's risk-map.yml lists it. It also stops with no permission gate, when the reviewer says NEEDS HUMAN or gives no verdict, when crew rewrote the verdict, when origin's push URL changed, and at the cost cap. The job page says which one.</p></div>`;
 
 /**
  * The `autoMerge` switch of the scope on screen (all folders, or `scope` with its entry: its own value, else the global one). Off by

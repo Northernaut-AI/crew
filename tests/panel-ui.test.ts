@@ -11,7 +11,7 @@ import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 import { autoSelect, cardStale, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
 import { autoMergeHtml, autoMergeSection, settingsSkips, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
-import { LIST_STOPS } from "../src/list-stops.ts";
+import { localStops } from "../src/list-stops.ts";
 
 /** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -1085,9 +1085,10 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	});
 
 	test("the stop list in plain words: one line for each row crew checks", () => {
-		assert.equal(STOP_LIST.length, LIST_STOPS.length - 2, "env and secrets share a line, and so do rules and git");
+		assert.equal(STOP_LIST.length, localStops([]).length, "one line per row");
 		const note = stopListNote();
-		for (const words of ["Tier 2", ".env", "secret", "deleted", "lockfile", "migration", "git hooks", "2000 lines"]) assert.ok(note.includes(words), words);
+		for (const words of ["Tier 2", ".env", "secret", "deleted", "risk-map.yml"]) assert.ok(note.includes(words), words);
+		assert.doesNotMatch(note, /lines changed|lines removed|binary/, "a big change alone never stops a local job");
 		assert.match(ui("settings.js"), /\$\{stopListNote\(\)\}/);
 	});
 

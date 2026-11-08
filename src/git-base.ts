@@ -57,11 +57,9 @@ export async function diffChanges(repo: string, from: string, to: string): Promi
 	const diff = (mode: string) => run("git", ["diff", mode, "-z", "--no-renames", "--no-ext-diff", "--no-textconv", from, to], repo).then((o) => o.split("\0"));
 	const [raw, num] = await Promise.all([diff("--raw"), diff("--numstat")]);
 	const removed = new Map<string, number | "binary">();
-	const added = new Map<string, number>();
 	for (const entry of num) {
-		const [, add, del, path] = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(entry) ?? [];
+		const [, del, path] = /^(?:\d+|-)\t(\d+|-)\t(.*)$/s.exec(entry) ?? [];
 		if (path !== undefined) removed.set(path, del === "-" ? "binary" : Number(del));
-		if (path !== undefined && add !== "-") added.set(path, Number(add));
 	}
 	const out: FileChange[] = [];
 	for (let i = 0; i + 1 < raw.length; i += 2) {
@@ -69,7 +67,7 @@ export async function diffChanges(repo: string, from: string, to: string): Promi
 		if (!status) continue;
 		const path = raw[i + 1];
 		const lost = removed.get(path) ?? 0;
-		out.push({ path, status: STATUS[status] ?? "modified", removed: lost === "binary" ? 0 : lost, ...(added.get(path) ? { added: added.get(path) } : {}), ...(lost === "binary" ? { binary: true } : {}), ...(newMode === "160000" || oldMode === "160000" ? { gitlink: true } : {}) });
+		out.push({ path, status: STATUS[status] ?? "modified", removed: lost === "binary" ? 0 : lost, ...(lost === "binary" ? { binary: true } : {}), ...(newMode === "160000" || oldMode === "160000" ? { gitlink: true } : {}) });
 	}
 	return out;
 }

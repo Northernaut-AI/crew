@@ -314,7 +314,7 @@ describe("auto-approve", () => {
 		assert.equal(job.status, "awaiting_plan_approval");
 		const after = await m.crew.approve(job.id);
 		assert.equal(after.status, "awaiting_push_approval");
-		assert.match(after.note ?? "", /^stop list: .*CI config, package\.json or a lockfile \(\.github\/workflows\/ci\.yml\): a person decides$/);
+		assert.match(after.note ?? "", /^stop list: a Tier 2 path from crew's built-in list \(\.github\/workflows\/ci\.yml\): a person decides$/);
 		assert.equal(m.actions.pushes, 0);
 	});
 
@@ -543,7 +543,7 @@ describe("auto-approve", () => {
 			assert.equal(m.actions.pushes, 0);
 			return { job, m };
 		};
-		for (const file of [".github/workflows/ci.yml", ".gitlab-ci.yml", "risk-map.yml", "package.json", "web/package.json", ".npmrc", "web/yarn.lock", "bun.lock", ".gitmodules", ".crew.json", ".githooks/pre-push"]) {
+		for (const file of [".github/workflows/ci.yml", "risk-map.yml", "package.json", "web/package.json", ".npmrc", ".env", "certs/server.pem"]) { // Tier 2, or a secret (#188: nothing else)
 			test(`a change to ${file}`, async () => {
 				const { job, m } = await stopsAt({ autoApprove: true }, (m) => (m.actions.changed = ["src/a.ts", file]));
 				assert.match(job.note ?? "", new RegExp(`^stop list: .*\\(${file.replaceAll(".", "\\.")}\\).*: a person decides$`));
