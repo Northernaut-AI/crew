@@ -67,6 +67,10 @@ for (const l of process.env.FAKE_CLAUDE_HANG_EARLY ? [] : lines) {
 		const extra = JSON.parse(process.env.FAKE_CLAUDE_INIT ?? "{}");
 		for (const k of Object.keys(extra)) ev[k] = [...ev[k], ...extra[k]];
 		process.stdout.write(JSON.stringify(ev) + "\\n");
+		if (process.env.FAKE_CLAUDE_HANG) { // "after the init event it waits forever", as documented above
+			setInterval(() => undefined, 1000);
+			break;
+		}
 		continue;
 	}
 	process.stdout.write(l + "\\n");
