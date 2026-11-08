@@ -231,7 +231,7 @@ Crew does not load `.env` files. Set the variables in your shell. See `.env.exam
 | `CREW_PI_NO_EXTENSIONS` | not set | `1` adds `--no-extensions` to each step, so Pi loads no package and no gate. The panel sets it for `crew-plain`, and clears it for `crew`. A step on a repo with a `sandbox` is refused with it, because bash would run on the host. |
 | `CREW_PI_REPO` | `~/dev/northernaut-pi` | Your northernaut-pi checkout. The panel's System tab reads skills and branches from it, the durable engine reads the gate rules from it (it needs ab2a368 or later, with `crewStateHit`, `outsidePathsInCommand` and `parseTier2Globs`, and does not start a step without them), and `crew improve` edits its skills unless you pass `--pi`. |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi's folder. The panel reads `auth.json`, `mcp.json` and `sessions` from it, for names only. |
-| `CREW_ENGINE` | `pi` | The engine for steps. `durable` is the experimental `DurableEngine`, for local jobs only. Crew refuses `durable` with `--ci`, and any other value. |
+| `CREW_ENGINE` | `pi` | The engine for a new job's steps. `durable` is the experimental `DurableEngine`, for local jobs only. Crew refuses `durable` with `--ci`, and any other value. The job saves it (`engine`, #194): its approve and resume run on that engine, whatever `CREW_ENGINE` is then. |
 | `CREW_MODELS` | not set | CI only. JSON with all four CI roles. See [Operator settings](ci-mode.md#operator-settings). |
 | `GH_TOKEN` | not set | CI only. `gh` reads it. Locally, `gh auth login` is enough. |
 | `HOME`, `USERPROFILE` | from the system | Used to find `~/dev/northernaut-pi`. |

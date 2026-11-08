@@ -35,6 +35,9 @@ export type JobStatus =
 
 export type StepStatus = "running" | "done" | "failed";
 
+/** What CREW_ENGINE names (src/engines/select.ts). */
+export type EngineKind = "pi" | "durable";
+
 export interface Step {
 	role: Role;
 	round: number;
@@ -124,6 +127,8 @@ export interface Job {
 	repoCommands?: string[];
 	/** Started with no permission gate (crew-plain): kept on the job, so its profile outlives its pruned run records (#45). */
 	plain?: boolean;
+	/** The engine the job started on (CREW_ENGINE, #194): approve and resume run on it, whatever CREW_ENGINE says then. Absent: a job saved before, which follows CREW_ENGINE. */
+	engine?: EngineKind;
 	/** A conflict fix (#94): the PR's base branch, which crew merges into the PR's branch before the plan. Saved at once, so a job cut off before its merge started still starts it on resume. */
 	mergeBase?: string;
 	/** A New job with triage (#114): its start options, until the triage lets the setup run (a person may approve it in another process). */

@@ -217,7 +217,7 @@ async function main(argv: string[]) {
 	const crewFor = async (id: string) => {
 		const job = store.load(id);
 		const { actions, dropEnv } = partsFor(job);
-		return new Crew(store, await createEngine({ ci: !!job.ci, dropEnv }), actions, job.ci ? ciConfig(home) : settingsConfigFor(home));
+		return new Crew(store, await createEngine({ ci: !!job.ci, dropEnv, job }), actions, job.ci ? ciConfig(home) : settingsConfigFor(home)); // the job's own engine (#194)
 	};
 	switch (cmd) {
 		case "run": {

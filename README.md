@@ -326,7 +326,8 @@ CREW_ENGINE=durable crew run "add a health check" --repo ~/dev/app
 CREW_ENGINE=durable crew approve <job>
 ```
 
-Use the same `CREW_ENGINE` for every command of a job. `CREW_PI_REPO` points at your northernaut-pi
+A job saves the engine it started on (`engine` in the job file, #194), so `crew approve` and `crew resume` run it there, whatever
+`CREW_ENGINE` says then; a job saved before that follows `CREW_ENGINE`. `CREW_PI_REPO` points at your northernaut-pi
 checkout (default `~/dev/northernaut-pi`, ab2a368 or later): the engine loads the permission gate rules from
 `extensions/lib/gate-rules.ts` and lists the skills in `skills/`.
 

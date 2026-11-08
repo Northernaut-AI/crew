@@ -1690,3 +1690,18 @@ describe("a list run's job (#96)", () => {
 		assert.doesNotMatch(job.note ?? "", /protected files/, "one source: the table, not a second list");
 	});
 });
+
+test("a new job saves the engine CREW_ENGINE names, so its approve and resume run on it (#194)", async () => {
+	const saved = process.env.CREW_ENGINE;
+	try {
+		delete process.env.CREW_ENGINE;
+		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "pi", "unset: pi");
+		process.env.CREW_ENGINE = "durable";
+		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "durable");
+		process.env.CREW_ENGINE = "bogus";
+		await assert.rejects(make({ planner: ["PLAN"] }).crew.start("t", "/repo"), /unknown CREW_ENGINE: bogus/);
+	} finally {
+		if (saved === undefined) delete process.env.CREW_ENGINE;
+		else process.env.CREW_ENGINE = saved;
+	}
+});

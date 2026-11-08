@@ -3,6 +3,7 @@ import { GateLimitError, gateTier2Globs, riskMapGlobs, settingsTier2Exclude, tie
 import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./ci.ts";
 import type { CrewConfig, RoleModels } from "./config.ts";
 import { repoCommandsAt } from "./repo-scripts.ts";
+import { engineKind } from "./engines/select.ts";
 import { readSettings } from "./settings.ts";
 import { newJobId } from "./store.ts";
 import type { Actions, Job, ReviewComment } from "./types.ts";
@@ -40,7 +41,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
 		...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
 		...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
-		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}),
+		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}), engine: engineKind(), // #194: its approve and resume run on it
 		// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 		...(opts.worktree ? { baseRepo: repo } : {}),
 		...(opts.triage ? { startOptions: { ...(opts.worktree ? { worktree: true } : {}), ...(opts.fixBranch ? { fixBranch: opts.fixBranch } : {}), ...(opts.fixSha ? { fixSha: opts.fixSha } : {}), ...(opts.base ? { base: opts.base } : {}) } } : {}),

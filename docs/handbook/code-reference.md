@@ -305,7 +305,8 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 
 | Name | Purpose |
 | --- | --- |
-| `createEngine` | Picks the engine from `CREW_ENGINE`. Refuses `durable` with `--ci`, and any unknown value. |
+| `createEngine` | Picks the engine: for a job, the one it saved (`job.engine`, #194; one this crew does not know is refused), else `CREW_ENGINE`. Refuses `durable` with `--ci`. |
+| `engineKind`, `EngineKind` | The engine `CREW_ENGINE` names for a new job (unset: `pi`), which `newJob` saves as `engine`; any unknown value throws. |
 
 ## src/engines/durable.ts
 
