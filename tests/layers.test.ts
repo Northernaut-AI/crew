@@ -313,6 +313,11 @@ describe("layer 2: the judge (#208)", () => {
 		for (const c of ["rm -f a", "git clean -fd", "find . -name x -delete", "npm i", "pnpm add x", "cargo add serde", "npm run db:migrate", "alembic upgrade head", "cat .env", "cp a .github/workflows/x.yml", "touch package-lock.json", "echo x > .crew.json"]) assert.ok(commandStop(c, []), c);
 		for (const c of ["npm test", "npm run build", "node --test tests/a.test.ts", "tsc --noEmit", "go test ./..."]) assert.equal(commandStop(c, []), undefined, c);
 		assert.ok(commandStop("node scripts/x.js src/auth/a.ts", ["**/auth/**"]), "a Tier 2 path of the job");
+		// Review round 1: lockfile changers, network code runners, git writes outside the tree.
+		for (const c of ["yarn", "yarn install", "pnpm install", "npm ci", "cargo build", "cargo update", "cargo generate-lockfile", "go mod tidy", "go get x", "bundle", "bundle install", "pip install x", "poetry lock", "poetry install", "uv lock", "uv sync", "npm test && yarn"]) assert.match(commandStop(c, []) ?? "", /dependencies or a lockfile/, c);
+		for (const c of ["npx tsc", "pnpm dlx x", "npm exec x", "yarn dlx x", "bunx x", "uvx x", "pipx run x"]) assert.match(commandStop(c, []) ?? "", /from the network/, c);
+		for (const c of ["git branch -f main x", "git branch -D x", "git branch -m a b", "git branch -M a b", "git branch -c a b", "git branch -C a b", "git update-ref refs/heads/x y", "git symbolic-ref HEAD refs/heads/x", "git tag v1", "git stash", "git config user.name x", "git worktree add ../x", "git gc", "git prune", "git reflog expire --all", "git push", "git remote add x y", "git -c core.hooksPath=x commit", "git -C . stash"]) assert.match(commandStop(c, []) ?? "", /git state outside/, c);
+		for (const c of ["yarn test", "yarn build", "pnpm test", "cargo test", "cargo clippy", "go vet ./...", "git status", "git diff", "git log", "git branch", "git branch --list", "git add .", "git commit -m x", "bundle exec rspec", "pytest"]) assert.equal(commandStop(c, []), undefined, c);
 	});
 });
 
