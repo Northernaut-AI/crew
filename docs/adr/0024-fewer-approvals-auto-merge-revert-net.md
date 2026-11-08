@@ -109,3 +109,6 @@ This branch was merged with the outcome metrics and `crew bench` (#177, #178, AD
 - **The models a claude job started with.** A `claude` job saves its models at the start (`startModels`), and its steps run on those: a worker's edit of `.crew.json` cannot route a later step to Pi.
 - **Metrics.** "Left open by auto merge" counts only what crew left open, never what a person approved, stopped, merged or closed.
 - **Scope.** `engine` is global: a folder's settings scope cannot change it.
+
+## Update (2026-11-08, northernaut-pi pin 3edf66f)
+Crew's pin moved from bfd6f12 to 3edf66f (northernaut-pi #47). The gate's person-only list now holds `bench` and `precedents`, anywhere in a command, and a test keeps it equal to crew's `PERSON_ONLY`; another checks that the Claude Code hook refuses both. The gate's `isReadOnly` takes its resolver: crew's durable and Claude Code gates pass the call's resolver, so a word that leads to an environment file through a symlink, or a recursive read from `/` or `/proc`, is never read-only. Rules without that check (`takesResolver` probes it) get no read-only shortcut at all, so an older checkout fails closed.

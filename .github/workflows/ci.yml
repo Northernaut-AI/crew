@@ -31,7 +31,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Northernaut-AI/northernaut-pi
-          ref: bfd6f12e487eb18cfa3effd8751eb93227a99db8
+          ref: 3edf66fe69ba7b0af60f6fe5d2c2af1dea28fd99
           token: ${{ secrets.NORTHERNAUT_PI_TOKEN }}
           path: northernaut-pi
           persist-credentials: false

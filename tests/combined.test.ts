@@ -323,3 +323,57 @@ describe("fix-INT1: the global engine cannot be changed from a folder's settings
 		assert.match(js, /const engineChange = \(\) => \(state\.settingsScope \|\| /);
 	});
 });
+
+describe("the northernaut-pi pin at 3edf66f (#47)", () => {
+	const fixture = readFileSync(new URL("./fixtures/gate-rules.ts", import.meta.url), "utf8");
+
+	test("crew's PERSON_ONLY is exactly the gate's CREW_PERSON_ONLY", async () => {
+		const { PERSON_ONLY } = await import("../src/decisions.ts");
+		const list = /const CREW_PERSON_ONLY = new Set\(\[([^\]]*)\]\)/.exec(fixture)?.[1];
+		assert.ok(list, "the fixture names CREW_PERSON_ONLY");
+		const gate = [...list!.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+		assert.deepEqual([...gate].sort(), [...PERSON_ONLY].sort());
+		for (const c of ["bench", "precedents"]) assert.ok(gate.includes(c), c);
+	});
+
+	test("crew's built-in Tier 2 list is the gate's DEFAULT_TIER2", async () => {
+		const gate = await import("./fixtures/gate-rules.ts");
+		const { DEFAULT_TIER2 } = await import("../src/tier2-lists.ts");
+		assert.deepEqual([...DEFAULT_TIER2], [...gate.DEFAULT_TIER2]);
+	});
+
+	test("the Claude Code hook refuses crew bench and crew precedents, however a step wraps them", async () => {
+		const rules = await import("./fixtures/gate-rules.ts");
+		const { claudeDecision } = await import("../src/engines/claude-gate.ts");
+		const root = mkdtempSync(join(tmpdir(), "crew-combined-hook-"));
+		const home = mkdtempSync(join(tmpdir(), "crew-combined-hook-home-"));
+		const plugin = join(home, "plugin");
+		mkdirSync(plugin);
+		const ctx = { role: "worker", root, pluginDir: plugin, skills: [], crewHome: home, allowedCommands: [], grantedCommands: [], tier2Globs: [], tier2Exclude: [] };
+		const decide = (command: string) => claudeDecision({ tool: "Bash", input: { command }, cwd: root }, ctx, rules as never);
+		for (const command of ["crew bench --yes", "crew precedents --remove x", "env -i crew bench --yes", "npx crew precedents", "echo ok && crew bench", "sh -c 'crew bench --yes'", "node /opt/crew/src/cli.ts bench --yes"]) assert.ok(decide(command), command);
+		assert.equal(decide("ls"), undefined, "a plain read still runs");
+	});
+
+	test("the durable and Claude Code gates pass the resolver: a link to an environment file is never read-only; rules without the check give no read-only shortcut", async () => {
+		const { symlinkSync } = await import("node:fs");
+		const rules = await import("./fixtures/gate-rules.ts");
+		const old = await import("./fixtures/gate-rules-ab2a368.ts");
+		const { gateDecision, readOnlyCommand, takesResolver } = await import("../src/engines/durable-gate.ts");
+		const cwd = mkdtempSync(join(tmpdir(), "crew-combined-fsr-"));
+		writeFileSync(join(cwd, "notes.txt"), "x");
+		symlinkSync("/proc/self/environ", join(cwd, "notes-link"));
+		const bash = (command: string, r: unknown = rules) => gateDecision({ tool: "bash", command, cwd, role: "worker", input: {} }, r as never);
+		assert.equal(takesResolver(rules as never), true);
+		assert.equal(bash("cat notes.txt"), undefined, "a plain read");
+		assert.match(bash("cat notes-link")?.reason ?? "", /^Unchecked command/, "the link leads to an environment file");
+		assert.match(bash(`cd "${cwd}" && cat notes-link`)?.reason ?? "", /^Unchecked command/, "also in a compound read");
+		let used = 0;
+		const real = new rules.RealPaths(rules.FS_BUDGET);
+		const spy = new Proxy(real, { get: (t, p) => ((used += 1), typeof Reflect.get(t, p) === "function" ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });
+		assert.equal(readOnlyCommand(rules as never, "cat notes.txt", cwd, true, spy), true);
+		assert.ok(used > 0, "this call's resolver is the one the rules use");
+		assert.equal(takesResolver(old as never), false);
+		assert.match(bash("cat notes.txt", old)?.reason ?? "", /^Unchecked command/, "older rules: no read-only shortcut (fails closed)");
+	});
+});

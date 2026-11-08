@@ -250,7 +250,7 @@ const NAMES_AGENT = "names a nested agent (claude or pi)";
  * A plainly read-only command (`grep -rn claude src`) is not refused: it cannot start anything; with `root`, also a read-only compound
  * one (`cd "<root>" && cat pi`), as the gate reads it for the Bash tool.
  */
-export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords">, root?: string): string | undefined {
+export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords" | "RealPaths" | "FS_BUDGET">, root?: string): string | undefined {
 	const command = raw.replace(/\\\r?\n/g, "");
 	if (root === undefined ? rules.isReadOnly(command) : readOnlyCommand(rules, command, root, true)) return undefined;
 	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return NAMES_AGENT;

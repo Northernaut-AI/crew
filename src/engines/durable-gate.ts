@@ -6,7 +6,7 @@
  * First, for every tool, crew's own state by resolved path (the panel token, settings, job files, where a one-time grant
  * lives, ADR 0014); then, for a shell command, outbound, dangerous, read-only, Tier 2 and outside paths, the exact grants and
  * the allowed list; for a file change, Tier 2. A read-only command may be compound, as for the Pi gate's bash tool, with rules that read it
- * (`takesCompoundReads`, northernaut-pi bfd6f12). Crew's Tier 2 globs (the job's risk map and the settings, #159) are added to the gate's list, as CREW_TIER2_GLOBS,
+ * with the gate's resolver for links to an environment file (`takesResolver`, northernaut-pi 3edf66f; older rules: no read-only shortcut). Crew's Tier 2 globs (the job's risk map and the settings, #159) are added to the gate's list, as CREW_TIER2_GLOBS,
  * and the settings' excludes (#143) leave built-in entries out, as CREW_TIER2_EXCLUDE, when the rules take them (`takesTier2Exclude`).
  */
 
@@ -24,8 +24,11 @@ export type Tier2Extra = string[] | { add: string[]; exclude: string[] };
 export interface GateRules {
 	isOutbound(command: string): boolean;
 	isDangerous(command: string): boolean;
-	/** `cwd` and `bash`: northernaut-pi bfd6f12 and later (ADR 0007); older rules take the command only (`takesCompoundReads`). */
-	isReadOnly(command: string, cwd?: string, bash?: boolean): boolean;
+	/**
+	 * `cwd` and `bash`: northernaut-pi bfd6f12 and later (ADR 0007). `platform` and `fsr`, the gate's resolver: 3edf66f and later (#43: a
+	 * link to an environment file, a recursive read from `/` or `/proc`; `takesResolver`). Older rules ignore the arguments.
+	 */
+	isReadOnly(command: string, cwd?: string, bash?: boolean, platform?: NodeJS.Platform, fsr?: unknown): boolean;
 	isAllowedCommand(command: string, allowed: string[]): boolean;
 	parseAllowedCommands(raw: string | undefined): string[];
 	/** The rules below are northernaut-pi ab2a368 (#22) and later. `fsr`: one RealPaths per tool call, as the gate makes it. */
@@ -60,20 +63,28 @@ export function takesTier2Exclude(rules: GateRules): boolean {
 }
 
 /**
- * Do these rules read a compound command (northernaut-pi bfd6f12, ADR 0007: read-only parts joined by `&&`, `||`, `;` or `|`, and `cd` to
- * the project root)? Older rules ignore the extra arguments and refuse the syntax, so the probe is false with them: fails closed.
+ * Do these rules check a read through the gate's resolver (northernaut-pi 3edf66f, #43: a word that leads to an environment file through
+ * a symlink, a recursive read from `/` or `/proc`)? Older rules ignore the argument, and the probe sees that they never used it.
  */
-export function takesCompoundReads(rules: Pick<GateRules, "isReadOnly">): boolean {
+export function takesResolver(rules: Pick<GateRules, "isReadOnly" | "RealPaths" | "FS_BUDGET">): boolean {
 	try {
-		return rules.isReadOnly("cd . && ls", NO_MAP, true) === true;
+		let used = false;
+		const real = new rules.RealPaths(rules.FS_BUDGET) as object;
+		const fsr = new Proxy(real, { get: (t, p) => ((used = true), typeof Reflect.get(t, p) === "function" ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });
+		rules.isReadOnly("cat crew-resolver-probe", NO_MAP, true, process.platform, fsr);
+		return used;
 	} catch {
 		return false;
 	}
 }
 
-/** `isReadOnly` as the Pi gate calls it: with `cwd` and `bash` (true for the bash tool, false for PowerShell) when the rules take them, else the command alone. */
-export const readOnlyCommand = (rules: Pick<GateRules, "isReadOnly">, command: string, cwd: string, bash: boolean): boolean =>
-	takesCompoundReads(rules) ? rules.isReadOnly(command, cwd, bash) : rules.isReadOnly(command);
+/**
+ * `isReadOnly` as the Pi gate calls it: with `cwd`, `bash` (true for the bash tool, false for PowerShell), the platform and this call's
+ * resolver `fsr`. Rules with no resolver check (`takesResolver`) give no read-only shortcut at all: they cannot see a link to an
+ * environment file, so the command goes on to the Tier 2, allowed and Jev checks (fails closed).
+ */
+export const readOnlyCommand = (rules: Pick<GateRules, "isReadOnly" | "RealPaths" | "FS_BUDGET">, command: string, cwd: string, bash: boolean, fsr: unknown = new rules.RealPaths(rules.FS_BUDGET)): boolean =>
+	takesResolver(rules) && rules.isReadOnly(command, cwd, bash, process.platform, fsr);
 
 /** The functions and the class DurableEngine checks for before it trusts a gate-rules file (and FS_BUDGET, a number). */
 export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "outsidePathsInCommand", "crewStateHit", "parseTier2Globs", "shellWords", "RealPaths"] as const;
@@ -145,7 +156,7 @@ function decide(input: GateInput, rules: GateRules): { block: true; reason: stri
 		let tier2: string[];
 		try {
 			outside = rules.outsidePathsInCommand(cwd, command, fsr);
-			readOnly = !outside.length && readOnlyCommand(rules, command, cwd, tool === "bash");
+			readOnly = !outside.length && readOnlyCommand(rules, command, cwd, tool === "bash", fsr);
 			tier2 = readOnly ? [] : [...new Set([...outside, ...rules.tier2PathsInCommand(cwd, command, extraTier2, true, fsr)])];
 		} catch (e) {
 			return ask(`Command could not be checked (${message(e)})`, command);
