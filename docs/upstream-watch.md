@@ -7,6 +7,17 @@ weeks. crew's Claude Code engine also runs on `@anthropic-ai/claude-code` (#202)
 
 ## What it does
 
+The watch has three jobs (#198), so the code of the newest upstream release never runs where a token can write:
+
+| Job | Token | Runs |
+| --- | --- | --- |
+| `check` | `contents: read`, `issues: read` (the repo is private) | crew's script and `npm view`: steps 1 and 2 |
+| `test` | `contents: read` only | the new Pi, pi-durable, pi-ai and Claude Code: steps 3 and 4 |
+| `report` | `contents: read`, `issues: write` | crew's script only, on `test`'s step outcomes and northernaut-pi's test counts (one line of `# tests N;# pass N;...`), passed as job outputs and read through `env`: steps 5 and 6 |
+
+No checkout keeps `GITHUB_TOKEN` in `.git/config` (`persist-credentials: false` on every `actions/checkout`, also in `ci.yml` and `release.yml`): no step of crew's workflows needs git auth (`gh` gets `GH_TOKEN` from the environment). `report` runs even when `test` failed, and then says the tests did not pass. Limit: code in `test` can still make its own results look better (print a passing summary); it cannot open, edit or close an issue.
+
+
 1. **Check.** `node scripts/upstream-watch.mjs check` compares npm's latest with our pins: the CLI from
    `.github/workflows/ci.yml`, Claude Code from its install line there too (`claude-code@2.1.319`), the libraries
    from `package.json`. Nothing newer: the run ends here.

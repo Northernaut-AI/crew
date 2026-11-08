@@ -147,8 +147,10 @@ test("upstream watch: a failed pin or northernaut-pi checkout is the cause the i
 	assert.doesNotMatch(r.body, /crew's install or tests fail/);
 	const yaml = read(".github/workflows/upstream-watch.yml");
 	assert.match(yaml, /^\s+id: gate\s*$/m, "the checkout step has an id");
-	assert.match(yaml, /PIN: \$\{\{ steps\.pin\.outcome \}\}/);
-	assert.match(yaml, /GATE: \$\{\{ steps\.gate\.outcome \}\}/);
+	assert.match(yaml, /^\s+pin: \$\{\{ steps\.pin\.outcome \}\}$/m, "the test job hands the outcomes on");
+	assert.match(yaml, /^\s+gate: \$\{\{ steps\.gate\.outcome \}\}$/m);
+	assert.match(yaml, /PIN: \$\{\{ needs\.test\.outputs\.pin \}\}/);
+	assert.match(yaml, /GATE: \$\{\{ needs\.test\.outputs\.gate \}\}/);
 	assert.match(yaml, /if \[ "\$PIN" != success \] \|\| \[ "\$GATE" != success \]; then result=nogate; fi/);
 });
 
@@ -191,4 +193,35 @@ test("every workflow that runs the real-gate tests checks out northernaut-pi at 
 		}
 		assert.match(yaml, /CREW_PI_REPO(?:: |=")\$\{\{ github\.workspace \}\}\/northernaut-pi|CREW_PI_REPO="\$GITHUB_WORKSPACE\/northernaut-pi"/, `${file}: npm test gets the checkout as CREW_PI_REPO`);
 	}
+});
+
+/** A workflow's jobs by name: the text of each, from its `  name:` line to the next. */
+const jobsOf = (yaml: string): Record<string, string> => Object.fromEntries(yaml.slice(yaml.search(/^jobs:\s*$/m)).split(/\r?\n(?=  [\w-]+:\s*$)/m).slice(1).map((j) => [j.trim().split(":")[0], j]));
+
+test("no checkout keeps GITHUB_TOKEN in .git/config, and the upstream code runs in a job that cannot write issues (#198)", () => {
+	for (const file of [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/upstream-watch.yml"]) {
+		const yaml = read(file);
+		const checkouts = [...yaml.matchAll(/^(\s+)- (?:name: .*\r?\n\1  )?(?:[\w-]+: .*\r?\n\1  )*uses: actions\/checkout@.*\r?\n((?:\1  .*\r?\n?)*)/gm)];
+		assert.ok(checkouts.length, file);
+		for (const c of checkouts) assert.match(c[0], /^\s+persist-credentials: false\s*$/m, `${file}: ${c[0].split("\n")[0].trim()}`);
+		assert.equal(checkouts.length, (yaml.match(/uses: actions\/checkout@/g) ?? []).length, `${file}: every checkout was read`);
+	}
+	const watch = read(".github/workflows/upstream-watch.yml");
+	assert.match(watch.slice(0, watch.search(/^jobs:/m)), /^permissions:\r?\n  contents: read\r?\n(?!  )/m, "the workflow's default: read only");
+	const jobs = jobsOf(watch);
+	assert.deepEqual(Object.keys(jobs), ["check", "test", "report"]);
+	const perms = (job: string) => /^    permissions:\r?\n((?:      .*\r?\n)*)/m.exec(job)?.[1].trim().split(/\s*\r?\n\s*/);
+	assert.deepEqual(perms(jobs.test), ["contents: read"], "the job that runs upstream's code reads the repo and nothing else");
+	assert.match(jobs.test, /npm test/);
+	assert.match(jobs.test, /pi-coding-agent@\$cli/);
+	assert.deepEqual(perms(jobs.report), ["contents: read", "issues: write"]);
+	assert.deepEqual(perms(jobs.check), ["contents: read", "issues: read"]);
+	for (const name of ["check", "report"]) {
+		assert.doesNotMatch(jobs[name], /npm (ci|test|install)|node --test|repository: Northernaut-AI|working-directory/, `${name} runs no upstream code`);
+	}
+	assert.match(jobs.report, /gh issue create/);
+	assert.doesNotMatch(jobs.test, /gh issue|issues: write/);
+	assert.match(jobs.report, /^    needs: \[check, test\]$/m);
+	assert.match(jobs.report, /^    if: always\(\) && needs\.check\.outputs\.new == 'true'$/m, "a test job that failed still gets its issue");
+	assert.doesNotMatch(watch, /\$\{\{ needs\.[\w.]+ \}\}"?\s*(?:>|\|)|run: .*\$\{\{ needs\./, "the test job's outputs reach a shell only through env");
 });
