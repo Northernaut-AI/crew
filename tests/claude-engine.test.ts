@@ -80,6 +80,13 @@ describe("ClaudeEngine (#172)", () => {
 		assert.deepEqual(log.map((l) => [l.tool_use_id, l.decision]), [["toolu_01read", "allow"], ["toolu_02push", "deny"], ["toolu_03test", "deny"], ["toolu_04sub", "allow"]]);
 	});
 
+	test("the judge's call (noContext, #208): the system prompt does not send it to AGENTS.md", async () => {
+		await engine().runStep(req({ tools: [], noContext: true }));
+		assert.doesNotMatch(readFileSync(value(ran().args, "--append-system-prompt-file"), "utf8"), /AGENTS\.md/);
+		await engine().runStep(req());
+		assert.match(readFileSync(value(ran().args, "--append-system-prompt-file"), "utf8"), /AGENTS\.md/, "every other step reads it");
+	});
+
 	test("the argv has every flag crew needs and none it must never pass", async () => {
 		await engine().runStep(req({ model: "anthropic/claude-opus-5-5:xhigh" }));
 		const { args } = ran();

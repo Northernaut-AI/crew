@@ -89,7 +89,7 @@ export class DurableEngine implements Engine {
 		const Crew = defineExtension({
 			name: "crew",
 			sections: [
-				section("agents_md", () => readIf(join(req.cwd, "AGENTS.md"))),
+				section("agents_md", () => (req.noContext ? undefined : readIf(join(req.cwd, "AGENTS.md")))), // never for the judge (#208)
 				section("skills", () => skillsList(req.skillsDir ?? join(this.piRepo, "skills"))),
 			],
 			hooks: [

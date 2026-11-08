@@ -128,6 +128,7 @@ export class PiEngine implements Engine {
 			if (!SAFE_PATH.test(req.skillsDir)) return Promise.reject(new Error(`Refusing unsafe skills path: ${req.skillsDir}`));
 			args.push("--no-skills", "--skill", req.skillsDir);
 		}
+		if (req.noContext) args.push("--no-context-files"); // the judge (#208): no AGENTS.md or CLAUDE.md (Pi 1.4.0 and 1.5.0 have the flag)
 		const noGate = missingGate(this.command);
 		if (noGate) return Promise.reject(new Error(noGate));
 		if (req.sandbox && extensionArgs().length) return Promise.reject(new Error("This repo sets a sandbox, and the sandbox needs northernaut-pi's sandbox-bash extension. With extensions off (crew-plain), bash would run on the host, so crew refuses to start the step. Use the crew profile."));

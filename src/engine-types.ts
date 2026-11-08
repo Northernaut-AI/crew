@@ -31,6 +31,8 @@ export interface StepRequest {
 	sandbox?: { name: string; root: string };
 	/** What the step may still spend (`remainingUsd`): Claude Code's --max-budget-usd (#172). */
 	budgetUsd?: number;
+	/** The judge's one call (#208): no AGENTS.md, CLAUDE.md or other context file of a folder (Pi's --no-context-files; the other engines leave theirs out). */
+	noContext?: true;
 	/** With `resume`: the step's whole prompt, for an engine that has no session to resume and starts it again (ClaudeEngine, #172). */
 	startPrompt?: string;
 }
