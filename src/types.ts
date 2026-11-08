@@ -2,12 +2,14 @@ import type { CiState, Handoff } from "./ci-types.ts";
 import type { FileChange } from "./list-stops.ts";
 import type { StartSetup } from "./flow-new-job.ts";
 import type { IssueRef } from "./issues.ts";
+import type { ReviewComment } from "./fix-review.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
-/** In src/issues.ts and src/flow-new-job.ts for the file limit. */
+/** In src/issues.ts, src/flow-new-job.ts and src/fix-review.ts for the file limit. */
 export type { IssueRef } from "./issues.ts";
 export type { StartSetup } from "./flow-new-job.ts";
+export type { ReviewComment } from "./fix-review.ts";
 
 /** `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists. */
 export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager";
@@ -83,16 +85,6 @@ export interface PendingCommand extends CommandAsk {
 	round: number;
 }
 
-/** A review thread a review fix answers: `id` is its first comment's, `thread` its GraphQL id when crew could read it. */
-export interface ReviewComment {
-	id: number;
-	thread?: string;
-	/** Crew posted its reply, so a resume does not post it twice. */
-	replied?: true;
-	/** GitHub refused the reply (`HTTP 404`: a deleted comment; 403 or 422: a locked PR). The done note names it. */
-	skipped?: string;
-}
-
 export interface Job {
 	id: string;
 	task: string;
@@ -128,7 +120,8 @@ export interface Job {
 	issueRepo?: string;
 	/** Local jobs: commands the permission gate allows without Jev, as in CI: the repo's pack commands and test command (#69). */
 	allowedCommands?: string[];
-	/** The repo's own scripts the gate allows after the pack's (#176, src/repo-scripts.ts), read from the start commit once, at the start. */ repoCommands?: string[];
+	/** The repo's own script commands (#176, src/repo-scripts.ts), read from the start commit once, at the start; the gate gets them as exact grants. */
+	repoCommands?: string[];
 	/** Started with no permission gate (crew-plain): kept on the job, so its profile outlives its pruned run records (#45). */
 	plain?: boolean;
 	/** A conflict fix (#94): the PR's base branch, which crew merges into the PR's branch before the plan. Saved at once, so a job cut off before its merge started still starts it on resume. */
@@ -268,6 +261,8 @@ export interface StepRequest {
 	allowedCommands?: string[];
 	/** A person's one-time grants (#101, ADR 0014), passed to Pi as CREW_GRANTED_COMMANDS: the gate allows only the exact command. */
 	grantedCommands?: string[];
+	/** The job's repo script commands are among the grants (#176): npm's script shell is pinned to the platform default (npm_config_script_shell). */
+	scriptShell?: true;
 	/** Tier 2 globs from crew's settings (#145), passed to Pi as CREW_TIER2_GLOBS: the gate adds them to its own list. */
 	tier2Globs?: string[];
 	/** Built-in Tier 2 entries the settings leave out (#143), passed to Pi as CREW_TIER2_EXCLUDE: the gate drops them only with no risk-map.yml. */

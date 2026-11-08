@@ -35,8 +35,8 @@ export interface CrewSettings {
 	 */
 	runTests?: boolean;
 	/**
-	 * New jobs let the permission gate run the repo's own scripts without Jev, as product commands (#176, src/repo-scripts.ts):
-	 * `npm run <name>`, `npm test` and `make <target>`, read from the job's start commit, minus any whose body is outbound or dangerous.
+	 * New jobs let the permission gate run some of the repo's own package.json scripts without Jev, exactly (#176, ADR 0020, src/repo-scripts.ts):
+	 * allowed names whose bodies call only known local tools, read from the job's start commit.
 	 * Absent: on. Only where the allowed list applies (#69). Only here, never in `.crew.json`.
 	 */
 	repoScriptCommands?: boolean;

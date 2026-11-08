@@ -4,7 +4,7 @@ import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from "./budget.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, warnUnchecked, workerStop } from "./flow-asks.ts";
-import { addWorktreeMap, newJob, saveRepoCommands, type StartOptions } from "./flow-new-job.ts";
+import { addWorktreeMap, afterBranch, newJob, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
@@ -18,7 +18,8 @@ import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor
 import type { Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
-const MAX_TEST_FIXES = 2; // how many worker rounds in a row may go to a failing test before a person decides
+/** How many worker rounds in a row may go to a failing test before a person decides. */
+const MAX_TEST_FIXES = 2;
 /**
  * The dispatcher. Every change to a job is saved before and after each step,
  * so `resume` can always pick up from the logbook.
@@ -106,14 +107,8 @@ export class Crew {
 				throw err;
 			}
 		}
-		await saveRepoCommands(job, (await this.actions.head(job.repo)).sha, dirname(this.store.dir)); // the start commit's scripts (#176), saved with the first step
-		await startSync(this.actions, job); // a conflict fix's merge starts in the loop, before its plan (#94)
-		if (job.ci) {
-			if (this.actions.base) job.prBase = this.actions.base; // saved: a later approve or resume has no other way to know the PR's base
-			job.ci.baseSha = (await this.actions.head(job.repo)).sha;
-			if (!job.ci.testCommand) return this.stop(job, "needs_human", "no test command: set commands.test in product-pack.yml or a \"test\" script in package.json");
-		}
-		return this.advance(job);
+		const ciStop = await afterBranch(this.actions, job, dirname(this.store.dir)); // the start commit's scripts (#176), a conflict fix's merge (#94), CI's base
+		return ciStop ? this.stop(job, "needs_human", ciStop) : this.advance(job);
 	}
 
 	/** A person approved a triage stop (#114): crew files and assigns the issue, then sets the job up as `start` would have. */

@@ -5,7 +5,17 @@
 import { redact, safeMarkdown } from "./ci-pr-body.ts";
 import { type FixablePr, readOpenPr } from "./fix-pr.ts";
 import type { GhExec, PrView } from "./pr.ts";
-import type { Actions, Job, ReviewComment } from "./types.ts";
+import type { Actions, Job } from "./types.ts";
+
+/** A review thread a review fix answers: `id` is its first comment's, `thread` its GraphQL id when crew could read it. Here, not in src/types.ts, for its file limit. */
+export interface ReviewComment {
+	id: number;
+	thread?: string;
+	/** Crew posted its reply, so a resume does not post it twice. */
+	replied?: true;
+	/** GitHub refused the reply (`HTTP 404`: a deleted comment; 403 or 422: a locked PR). The done note names it. */
+	skipped?: string;
+}
 
 /** Whose comments count (#132, a decision for @oecer): GitHub's `permission` of the commenter (maintain reads as write, triage as read). Anyone else's are not read. */
 export const REVIEWER_PERMISSIONS = ["admin", "write"];

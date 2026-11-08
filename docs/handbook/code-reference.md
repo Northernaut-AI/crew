@@ -37,7 +37,7 @@ src/
   ci.ts             headless mode
   ci-checks.ts      CI: test and Tier 2 checks
   ci-pack.ts        CI: product-pack.yml
-  repo-scripts.ts   a repo's own scripts as product commands (#176)
+  repo-scripts.ts   a repo's own build, lint and test scripts as exact grants (#176)
   ci-pr-body.ts     CI: safe text for a PR
   board.ts          GitHub board
   board-cli.ts      crew board: a pass, one issue, a list run
@@ -152,7 +152,7 @@ Helpers of the dispatcher.
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
 | `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor`; the step's one-time grant (#101) goes in `grantedCommands` (`CREW_GRANTED_COMMANDS`, exact only), and the settings' Tier 2 globs for the job's folder in `tier2Globs` (`CREW_TIER2_GLOBS`, #145). It reads the settings from the crew home it is given. |
-| `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox or with `testsLocally` (#69), then the job's `repoCommands` (#176), once each. A job with no list gets no repo scripts either. |
+| `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox or with `testsLocally` (#69). Where it gives a list, `stepRequest` adds the job's `repoCommands` (#176) to the exact grants, after a person's, and sets `scriptShell`. |
 | `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. A one-time grant ends with the step, success or not. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
 | `isRunning` | Another process may be saving a job with this status. |
@@ -213,7 +213,8 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | --- | --- |
 | `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); the worktree side's globs are passed in, and undefined means no file there, so the built-in list. Past the gate's limits it throws, naming the PR branch's or the base branch's map (or its worktree setup), and the job is cancelled; any other error passes through as it is. `prepareWorktree` calls it before `git worktree add` with the map of the commit it will check out, so a refused map leaves no worktree and no branch, and again on the new tree, where a refusal removes both (#163). |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
-| `saveRepoCommands` | #176: at the job's setup, the repo's script commands of its start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
+| `saveRepoCommands` | #176: the repo's script commands of the job's start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
+| `afterBranch` | The end of `Crew.setUp`, once the branch or worktree exists, moved out of `src/flow.ts` for its file limit: `saveRepoCommands` from the start commit, a conflict fix's `startSync` (#94), and a CI job's PR base and `baseSha`. Returns the note of a CI job with no test command. |
 
 ## src/flow-proposal.ts
 
@@ -289,7 +290,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
-| `stepEnv` | The environment of one step. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment; on Windows a name in another letter case counts as the same, for these and `dropEnv` (#82). |
+| `stepEnv` | The environment of one step. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment; on Windows a name in another letter case counts as the same, for these and `dropEnv` (#82). With `scriptShell` (repo commands, #176) it sets `npm_config_script_shell` to `npmScriptShell` and drops crew's own value in any letter case. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `providerNames`, `hasJevKey` | The provider names in Pi's `auth.json` (names only), and whether Jev has a key: `TYPESAFE_API_KEY`, or a Typesafe or Jev login. The panel's health check and the #69 warning use it. |
@@ -504,7 +505,7 @@ The base branch (#131), for `src/actions.ts`.
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
 | `IssueRef`, `StartSetup` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118), in `src/issues.ts`; a triaged job's start options, in `src/flow-new-job.ts`. Re-exported here. |
-| `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). |
+| `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). In `src/fix-review.ts` since #176, for the file limit of `src/types.ts`; `src/types.ts` re-exports it. |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
 | `StepRequest`, `StepResult`, `Engine` | The engine interface. |
@@ -689,10 +690,12 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 
 | Name | Purpose |
 | --- | --- |
-| `repoScriptCommands` | #176: the accepted commands for a package.json and a Makefile: `npm run <name>` for each script, `npm test` with a test script, then `make <target>` for each simple target. A body (with npm's `pre`/`post` scripts; for make, every line of the file outside a rule) is refused when the gate's `isOutbound` or `isDangerous` says so, on any line or the whole, or when it matches crew's doubt list: network tools (`curl`, `wget`, `docker`, `scp`, ...), installs, `npx`, `eval`, command substitution, script runners by pattern (`npm-run-all`, `turbo`). A script that runs other scripts is accepted only when each runs no script itself and is accepted: one level deep. A Makefile with `include` or `define` gives no targets; a target defined twice is refused. |
-| `scriptCalls` | The scripts a body runs (`npm run x`, `npm test`, `pnpm`/`yarn`/`bun` `x` or `run x`, `make a b`, `$(MAKE) a`), quotes taken out; undefined for a form crew cannot follow (an option before the name, `make -C`, `make X=1`, a bare `npm run`). |
-| `repoCommandsAt` | The commands of `repoScriptCommands` for the files in commit `sha` (a full SHA), read with `git ls-tree` and `git show`, never from the tree; a file over 256 KB or not a plain file is not read. Judged with the gate rules of the northernaut-pi checkout (`CREW_PI_REPO`, as the durable engine loads them): none when they cannot be loaded, or when git cannot read the commit (fail closed). |
-| `MAX_REPO_COMMANDS`, `MAX_REPO_COMMAND_CHARS` | At most 100 commands, each at most 200 characters; names are letters, digits and `:_.-` only. |
+| `SCRIPT_NAMES`, `allowedScriptName` | #176, ADR 0020: the script names crew collects: `build`, `lint`, `format`, `fmt`, `check`, `typecheck`, `types`, `test`, alone or before a `:` (`lint:fix`), and `^[A-Za-z0-9][A-Za-z0-9:_.-]*$`. Any other name is never collected. |
+| `TOOL_HEADS`, `bodyRuns` | The local tools a body may call. `bodyRuns` splits a body on `&&`: each command must start with a tool head (as whole words), or be `npm run <name>` / `npm test` of an allowed name, with no more words. A body with `$`, a backtick, `|`, `;`, `<`, `>`, a lone `&`, a newline, `npx`, or `-e`/`-c`/`--eval`/`-p` after an interpreter is refused, as is one the gate's `isOutbound` or `isDangerous` flags (a rule that throws refuses). Returns the scripts it runs, or undefined. |
+| `repoScriptCommands` | The commands for a `package.json`, in its order: `npm run <name>` for each accepted script, then `npm test`. A name is accepted when it is allowed and its body and npm's `pre<name>` and `post<name>` pass `bodyRuns`, and each script they run is accepted and runs none itself (one level deep). |
+| `repoCommandsAt` | The commands of `repoScriptCommands` for `package.json` in commit `sha` (a full SHA), read with `git ls-tree` and `git show`, never from the tree; over 256 KB or not a plain file: not read. Judged with the gate rules of the northernaut-pi checkout (`CREW_PI_REPO`, `loadGateRules`): none when they cannot be loaded, or when git cannot read the commit (fail closed). |
+| `npmScriptShell` | The platform's shell for npm scripts (`sh`, `cmd.exe` on Windows): `stepEnv` sets it as `npm_config_script_shell` for a step with repo commands (`scriptShell`), which beats a `script-shell` in a project `.npmrc`. |
+| `MAX_REPO_COMMANDS`, `MAX_REPO_COMMAND_CHARS` | At most 100 commands, each at most 200 characters. |
 
 ## src/ci-pr-body.ts
 
