@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { SAFE_PATH } from "../config.ts";
 import { type ClaudeSettings, isLocalPath, SKILL_PART } from "../run-options.ts";
@@ -217,17 +217,27 @@ const NOT_COPIED = /^(hooks|bin|\.claude-plugin|plugin\.json|\.mcp\.json|\.lsp\.
 /**
  * Copies one skill folder from `source` to `dest` (which must not exist): regular files and folders only, read through a handle that
  * does not follow a link, each file the one `lstat` saw, with one link (a hard link may share a file outside), not executable, and
- * the whole under SKILL_COPY_LIMITS. Each folder must still be where crew listed it (a folder swapped for a link is refused).
+ * the whole under SKILL_COPY_LIMITS. Each folder must still be the one crew listed (real path and inode) after its listing and after
+ * each file of it is opened, so a parent swapped for a link mid-copy is refused. `afterList`: for a test only.
  */
-function copySkill(source: string, dest: string, name: string): void {
+export function copySkill(source: string, dest: string, name: string, afterList?: (dir: string) => void): void {
 	const left = { ...SKILL_COPY_LIMITS };
 	const refuse = (why: string): never => {
 		throw new Error(`the skill ${name} (${source}) ${why}; refusing the step`);
 	};
 	const walk = (from: string, realFrom: string, to: string) => {
-		if (realpathSync.native(from) !== realFrom) refuse(`changed while crew copied it (${from})`);
+		const at = lstatSync(from);
+		// The folder is still the one crew listed: same real path and inode, after its listing and after each file is opened.
+		const still = () => {
+			const now = statSync(from);
+			if (realpathSync.native(from) !== realFrom || now.ino !== at.ino || now.dev !== at.dev) refuse(`changed while crew copied it (${from})`);
+		};
+		still();
 		mkdirSync(to);
-		for (const entry of readdirSync(from)) {
+		const entries = readdirSync(from);
+		afterList?.(from); // a test's race, between the listing and the copy
+		still();
+		for (const entry of entries) {
 			const [src, out] = [join(from, entry), join(to, entry)];
 			if (--left.entries < 0) refuse(`holds more than ${SKILL_COPY_LIMITS.entries} files and folders`);
 			if (NOT_COPIED.test(entry)) refuse(`holds ${entry}, which a skill crew loads may not hold`);
@@ -239,10 +249,11 @@ function copySkill(source: string, dest: string, name: string): void {
 				continue;
 			}
 			if (!st.isFile()) refuse(`holds ${src}, which is not a regular file`);
-			// O_NOFOLLOW: a link put there after the lstat is not followed (Windows has no such flag: the fstat check below stands).
+			// O_NOFOLLOW: a link put there after the lstat is not followed (Windows has no such flag: the fstat and folder checks stand).
 			const fd = openSync(src, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
 			try {
 				const f = fstatSync(fd);
+				still();
 				if (!f.isFile() || f.ino !== st.ino || f.dev !== st.dev) refuse(`changed while crew copied it (${src})`);
 				if (f.nlink > 1) refuse(`holds ${src}, a file with more than one hard link: it may be a file outside the skill`);
 				// shortcut: Windows reports no execute bit, so an executable there is not refused; its copy is never run either.

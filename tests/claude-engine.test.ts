@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, type SpawnOptions, spawnSync } from "node:child_process";
-import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { remainingUsd } from "../src/budget.ts";
 import { allowedSkills, checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
 import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
+import { copySkill } from "../src/engines/claude-skills.ts";
 import { gateMark, inputDigest, markedId } from "../src/engines/claude-gate.ts";
 import { type JevAccess, jevKey } from "../src/engines/jev.ts";
 import { FALLBACK_PATTERNS, fallbackReason } from "../src/flow-fallback.ts";
@@ -592,6 +593,21 @@ describe("ClaudeEngine (#172)", () => {
 		writeFileSync(join(skillAt(bad, "exec"), "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
 		await assert.rejects(step("exec"), /an executable file/);
 		if (spawnSync("mkfifo", [join(skillAt(bad, "fifo"), "pipe")]).status === 0) await assert.rejects(step("fifo"), /not a regular file/);
+		// A parent folder swapped for a link between its listing and the copy of its files (#195): refused, nothing from elsewhere copied.
+		const raced = skillAt(join(s.dir, "raced"), "r");
+		mkdirSync(join(raced, "docs"));
+		writeFileSync(join(raced, "docs", "a.md"), "mine");
+		const elsewhere = join(s.dir, "elsewhere-docs");
+		mkdirSync(elsewhere, { recursive: true });
+		writeFileSync(join(elsewhere, "a.md"), "SECRET");
+		const swap = (dir: string) => {
+			if (!dir.endsWith("docs")) return;
+			renameSync(dir, `${dir}-was`);
+			symlinkSync(elsewhere, dir);
+		};
+		const into = join(s.dir, "raced-copy");
+		assert.throws(() => copySkill(raced, into, "user:r", swap), /changed while crew copied it/);
+		assert.ok(!existsSync(join(into, "docs", "a.md")), "the file from elsewhere was not copied");
 		for (const f of readdirSync(join(s.home, "claude-steps"))) assert.ok(!existsSync(join(s.home, "claude-steps", f, "crew-roles-plugin")), "no copy is left after a refused step");
 	});
 });
