@@ -139,3 +139,22 @@ export function listMergeJobStop(job: Job, head: string): string | undefined {
 	if (job.pushedSha !== head) return `the PR's head ${head.slice(0, 7)} is not the commit crew reviewed and pushed (${job.pushedSha?.slice(0, 7) ?? "none"}): someone pushed to it`;
 	return undefined;
 }
+
+/** Command words that delete files, change dependencies (and so a lockfile), or run a migration: never a judge's grant (#208). */
+const DELETES = /(^|[\s;&|(])(rm|rmdir|unlink|shred|truncate|git\s+(rm|clean|reset\s+--hard|checkout\s+--|restore))(\s|$)|\s-delete(\s|$)/;
+const INSTALLS = /(^|[\s;&|(])((npm|pnpm|yarn|bun)\s+(i|install|add|update|upgrade|remove|uninstall|rm|ci|dedupe|audit\s+fix)|(pip3?|pipx|poetry|uv|cargo|go|gem|bundle|composer)\s+(install|add|get|update|upgrade|remove|sync|lock))(\s|$)/;
+const MIGRATES = /migrat|db:(migrate|reset|seed|drop|push|rollback)|\b(alembic|flyway|liquibase|seed)\b|prisma\s+(migrate|db\s+push)/i;
+
+/**
+ * Why a command is on the stop list for the judge (#208, ADR 0023), or undefined: a deletion, a dependency or lockfile change, a migration,
+ * or a path word on this table's stop rows (a .env file, a Tier 2 path, CI config, a lockfile, crew's or the gate's rules, .gitmodules).
+ * The gate's own refusals (outbound, dangerous, Tier 2, paths outside the project, crew's state) come first: the judge sees none of those.
+ */
+export function commandStop(command: string, tier2: Tier2Glob[]): string | undefined {
+	if (DELETES.test(command)) return "it can delete files";
+	if (INSTALLS.test(command)) return "it can change dependencies or a lockfile";
+	if (MIGRATES.test(command)) return "it can run a migration";
+	const words = command.split(/[\s;&|()<>'"`=,]+/).filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
+	const note = listStopNote(words.map((path) => ({ path, status: "modified" as const, removed: 0 })), tier2);
+	return note ? `it names a file on the stop list (${note.replace(/^list run stop: /, "").replace(/: a person decides$/, "")})` : undefined;
+}

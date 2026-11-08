@@ -10,6 +10,9 @@ import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
 import { allowedFor, checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { runWithFallback } from "./flow-fallback.ts";
+import { baseAgain, filedCall, onJobBranch, reviewAgain, stopped, tryAuto, usePrecedents, workerAgain } from "./flow-auto.ts";
+import { checkJudged, judgeGrant, type LayerCtx } from "./flow-judge.ts";
+import { stepModel } from "./review-model.ts";
 import { afterReproducer } from "./flow-repro.ts";
 import { fileAll, fileEnhancementsNow, pendingFindings, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
@@ -21,42 +24,35 @@ import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./ty
 /** How many worker rounds in a row may go to a failing test before a person decides. */
 const MAX_TEST_FIXES = 2;
 /**
- * The dispatcher. Every change to a job is saved before and after each step,
- * so `resume` can always pick up from the logbook.
+ * The dispatcher. Every change to a job is saved before and after each step, so `resume` can always pick up from the logbook.
  *
  *   planning -> awaiting_plan_approval -(approve)-> working <-> reviewing (max N rounds)
  *     -> awaiting_push_approval -(approve)-> pushing -> done
  *   needs_human -(approve)-> reviewing if the code changed since the last review, else working with the last review   (never straight to push)
  *   parked (a step's commands the gate could not check, src/flow-asks.ts): needs_human -(approve)-> that step again, those commands allowed once
+ *   Before a person (#208, #179, ADR 0023): the person's precedents (src/decisions.ts), the judge (src/flow-judge.ts), one automatic answer per cause (src/flow-auto.ts)
  *   New job with triage (#114, src/flow-triage.ts), before any branch: triager -> cancelled (a duplicate) | needs_human (approve: file the issue) | the issue filed, then planning
  *   any point: over_budget | failed | cancelled
  *   over_budget -(resume with a higher cap from a human, or under crew's spending cap again)-> where it stopped. A push is never stopped: it costs no model money.
  *   A person may change a job's cap at any status but done, cancelled and failed for good (#113); a running job takes it at its next check.
  *
- * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
- * awaiting_push_approval, and only a human `approve` from there pushes.
+ * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches awaiting_push_approval, and only a human `approve` from there pushes.
  *
  * `job.skipPlanApproval` and `job.skipPushApproval` (local jobs; set at the start from flags or the settings, never from the repo) skip one wait each:
- *   planning -> working, and a review with verdict APPROVE -> pushing. It opens a PR and never merges.
- *   NEEDS HUMAN, no verdict, the last round, a moved branch and the cost cap all still stop the job.
+ *   planning -> working, and a review with verdict APPROVE -> pushing (a PR, never a merge). NEEDS HUMAN, no verdict, the last round, a moved branch and the cost cap still stop it.
  *
  * CI jobs (`ci` set) never wait for a human, unless `ci.confirmPr` asks them to (-> awaiting_push_approval before pushing):
- *   planning -> reproducing -> working <-> reviewing -> pushing (draft PR) -> done
- *   Tier 2 (planned or made) -> proposal; no failing test before or no pass after -> needs_human.
+ *   planning -> reproducing -> working <-> reviewing -> pushing (draft PR) -> done; Tier 2 (planned or made) -> proposal; no failing test before or no pass after -> needs_human.
  *   With `ci.handoff`, pushing writes a bundle + handoff.json instead (-> ready); `crew publish` pushes later.
- * Crew runs the test command itself: the model's word is never the pass/fail signal.
- * In CI the permission gate blocks git add/commit for agents, so crew commits what the reproducer and each
- * worker round leave (fixed message and identity, no repo hooks); every check then runs on crew's commits.
- * Local jobs with `.crew.json` `sandbox`: each step's bash runs in the job's container (src/sandbox.ts), started
- * before a step and removed whenever the job stops, also while it waits for a human. `.git` is read-only there,
- * so crew commits each worker round on the host, as in CI.
+ * Crew runs the test command itself: the model's word is never the pass/fail signal. In CI the permission gate blocks git add/commit for
+ * agents, so crew commits what the reproducer and each worker round leave (fixed message and identity, no repo hooks); every check then
+ * runs on crew's commits. Local jobs with `.crew.json` `sandbox`: each step's bash runs in the job's container (src/sandbox.ts), started
+ * before a step and removed whenever the job stops, also while it waits for a human. `.git` is read-only there, so crew commits on the host.
  *
  * Local jobs: the permission gate can block git add/commit, so crew commits what each worker round leaves, also with repo hooks off. They keep up with their base branch at each sync point (src/base-sync.ts, #131).
- * Crew runs the test command before the first worker step and on each new commit before a review. A failure this job caused
- * goes back to the worker (MAX_TEST_FIXES), before any paid review. maxReviewRounds counts finished reviews, not rounds.
+ * Crew runs the test command before the first worker step and on each new commit before a review. A failure this job caused goes back to the worker (MAX_TEST_FIXES), before any paid review. maxReviewRounds counts finished reviews, not rounds.
  *
- * Steps report bugs and ideas outside their task in a `crew-issues` block; crew files them when the job stops
- * (a local job unless `noIssues`, once its plan passed; a CI job only after its push, with `ci.fileIssues`), or on request at any status but a running one (`fileIssues`). With `fileEnhancements` a New job's ideas go out after each step (#118).
+ * Steps report bugs and ideas outside their task in a `crew-issues` block; crew files them when the job stops (a local job unless `noIssues`, once its plan passed; a CI job only after its push, with `ci.fileIssues`), or on request at any status but a running one (`fileIssues`). With `fileEnhancements` a New job's ideas go out after each step (#118).
  */
 export class Crew {
 	readonly store: Store; // public: `crew run --ci` checks crew's spending cap with it before it assigns the issue (#112)
@@ -129,7 +125,7 @@ export class Crew {
 	 * a parked job runs the refused step again with its grant, or goes on when nothing was grantable). `asks`: the hash of the refused
 	 * commands the person saw (#101). `result`: what the person did or found, for the next worker or reviewer prompt.
 	 */
-	async approve(id: string, base?: string, asks?: string, result?: string, post = false): Promise<Job> {
+	async approve(id: string, base?: string, asks?: string, result?: string, post = false, once = false): Promise<Job> {
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
 			if (job.status === "needs_human" && job.triage === "asks") return this.triaged(job); // a person says it is new work
@@ -145,7 +141,7 @@ export class Crew {
 			if (result !== undefined && job.status !== "needs_human") throw new Error(`Job ${id} is ${job.status}; --result is for going on from needs_human`);
 			if (base !== undefined) job.prBase = await checkedPrBase(job, base, this.actions);
 			if (job.status === "needs_human") {
-				const from = await fromHuman(this.actions, job, () => this.store.save(job), result);
+				const from = await fromHuman(this.actions, job, () => this.store.save(job), result, dirname(this.store.dir), once); // `once`: no precedent (#180)
 				if (!from) return job;
 				to = from;
 			}
@@ -211,7 +207,7 @@ export class Crew {
 			await releaseSandbox(job, this.docker);
 			this.store.save(job);
 		}
-		if (filesOnStop(job) && pendingFindings(job).length) await fileAll(this.actions, job, () => this.store.save(job), true);
+		if (filesOnStop(job) && pendingFindings(job).length) await filedCall(dirname(this.store.dir), job, () => fileAll(this.actions, job, () => this.store.save(job), true)); // a call for the summary (#182)
 		return job;
 	}
 
@@ -220,6 +216,8 @@ export class Crew {
 			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
 		}
 		const cfg = withJobModels(this.configFor(job.repo, job.baseRepo ?? job.repo), job.models);
+		const [home, save] = [dirname(this.store.dir), () => this.store.save(job)];
+		const ctx = (): LayerCtx => ({ actions: this.actions, engine: this.engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }); // the judge (#208)
 		try {
 			while (true) {
 				if (cancelRequested(this.store.dir, job.id)) return job; // rejected from another process: it sets the status
@@ -267,15 +265,17 @@ export class Crew {
 						}
 						const feedback = testsFail(job) ? undefined : lastOutput(job, "reviewer"); // a test-fix round: only the failure, not a review already addressed (#81)
 						const step = await this.step(job, "worker", cfg, workerPrompt(job, lastOutput(job, "planner") ?? "", feedback, true));
-						let head = await this.actions.head(job.repo);
+						let head = await onJobBranch(this.actions, home, job, await this.actions.head(job.repo)); // left it: back once (#179)
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
 						const nested = job.sandboxCfg ? nestedGitDirs(job.repo) : [];
 						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`);
 						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : (mergeRoundMessage(job) ?? (job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`)); // one commit: its message becomes the squash title (#90)
 						if (await commitStep(this.actions, job, message)) head = await this.actions.head(job.repo);
-						if (tier2BlockNote(step)) return this.stop(job, "needs_human", tier2BlockNote(step));
+						const undone = (await checkJudged(ctx(), job, step)) ?? tier2BlockNote(step); // a judge's grant broke the tests: tree restored (#208)
+						if (undone) return this.stop(job, "needs_human", undone);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						const held = workerStop(job, step, await workerRoundStop(this.actions, job, step, head.sha, advanced), head.sha, advanced);
+						if (held && ((await judgeGrant(ctx(), job, step)) || workerAgain(home, job, held, advanced, !!mergeRoundMessage(job), save))) break; // before a person (#208, #179)
 						if (held) return this.stop(job, "needs_human", held);
 						step.headAfter = head.sha;
 						job.status = "reviewing";
@@ -283,12 +283,12 @@ export class Crew {
 						break;
 					}
 					case "reviewing": {
-						const head = await this.actions.head(job.repo);
+						const head = await onJobBranch(this.actions, home, job, await this.actions.head(job.repo));
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `expected branch ${job.branch} checked out for review, found ${head.branch}`);
 						if (testsLocally(job)) {
 							await testOnce(job, head.sha, testRunnerFor(job, this.runTests, this.docker), () => this.store.save(job), this.actions);
 							if (testsFail(job)) {
-								if ((job.testFixes ?? 0) >= MAX_TEST_FIXES) return this.stop(job, "needs_human", `\`${job.testCommand}\` still fails after ${MAX_TEST_FIXES} fix rounds (exit ${job.tested!.exitCode})`);
+								if ((job.testFixes ?? 0) >= MAX_TEST_FIXES && !tryAuto(home, job, "tests", `\`${job.testCommand}\` still failed after ${MAX_TEST_FIXES} fix rounds: one more worker round with the test output`)) return this.stop(job, "needs_human", `\`${job.testCommand}\` still fails after ${MAX_TEST_FIXES} fix rounds (exit ${job.tested!.exitCode})`);
 								job.testFixes = (job.testFixes ?? 0) + 1;
 								job.round += 1;
 								job.status = "working";
@@ -304,7 +304,8 @@ export class Crew {
 						const verdict = reviewVerdict(report);
 						job.verdict = verdict;
 						job.note = verdict === parseVerdict(report) ? undefined : "the reviewer asked for changes but listed no [must] item: crew counts this as APPROVE";
-						const parked = parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
+						const parked = (await checkJudged(ctx(), job, step)) ?? parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
+						if (parked && (await judgeGrant(ctx(), job, step))) break; // or the judge (#208)
 						if (parked) return this.stop(job, "needs_human", parked);
 						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, ciProposal(job, []), "reviewer: needs human (Tier 2)");
 						if (job.ci && verdict === "APPROVE") {
@@ -328,6 +329,7 @@ export class Crew {
 							break;
 						}
 						if (verdict === "NEEDS HUMAN") return this.stop(job, "awaiting_push_approval", withPushUrlNote(job, "reviewer: needs human (Tier 2)"));
+						if (verdict === undefined && reviewAgain(home, job, save)) break; // once more, in a fresh session (#179)
 						if (verdict === undefined) return this.stop(job, "needs_human", "reviewer gave no verdict");
 						if (reviewCount(job) >= cfg.maxReviewRounds) return this.stop(job, "needs_human", `still REQUEST CHANGES after ${reviewCount(job)} rounds`);
 						job.round += 1;
@@ -344,6 +346,7 @@ export class Crew {
 						return held ? this.stop(job, "awaiting_push_approval", withPushUrlNote(job, held)) : this.stop(job, "done", doneNote(job));
 					}
 					default:
+						if (job.status === "needs_human" && (await baseAgain(this.actions, home, job, save))) break; // held on its base branch: crew answers once, as a person's approve would (#179)
 						return job;
 				}
 			}
@@ -362,7 +365,7 @@ export class Crew {
 		warnUnchecked(job, allowedFor(job), this.engine.jev !== false); // #69: now that the sandbox settings are known
 		const resume = existing?.status === "running";
 		const step: Step = existing ?? {
-			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, model: cfg.models[role],
+			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, ...stepModel(job, role, cfg), // a reviewer on the model that wrote the code: another one (#181)
 			status: "running", startedAt: new Date().toISOString(), cost: 0,
 		};
 		if (!existing) {
@@ -370,6 +373,7 @@ export class Crew {
 			job.steps.push(step);
 		}
 		step.status = "running";
+		usePrecedents(job, step, dirname(this.store.dir)); // the person's earlier grants in this repo, read fresh (#180)
 		this.store.save(job);
 		await runWithFallback(this.engine, this.store, job, step, cfg, prompt, resume); // once more on the role's fallback when its model cannot serve (#117)
 		await fileEnhancementsNow(this.actions, job, () => this.store.save(job), cancelRequested(this.store.dir, job.id)); // the step ended cleanly: its ideas go out now, with `fileEnhancements` (#118)
@@ -384,6 +388,7 @@ export class Crew {
 		job.note = [note, left].filter(Boolean).join("; ") || undefined;
 		if (status !== "failed" && status !== "over_budget") delete job.resumeFrom;
 		tidyAsks(job);
+		stopped(dirname(this.store.dir), job); // the outcome of its decisions, a call for the summary (#208, #182)
 		this.store.save(job);
 		return job;
 	}

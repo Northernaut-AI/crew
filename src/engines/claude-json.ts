@@ -132,7 +132,7 @@ export class ClaudeJsonCollector {
 		const text = end.result ?? "";
 		if (!text.trim()) throw withCost(new Error("Claude Code's final message has no text"), cost);
 		const refusals = new Refusals();
-		for (const l of log) if (l.decision === "deny") refusals.add(l.tool, l.reason ?? "", l.command, l.tooLong);
+		for (const l of log) if (l.decision === "deny") refusals.add(l.tool, l.reason ?? "", l.command, l.tooLong, l.jev);
 		return { text, cost, toolCalls: this.toolUses.size, ...refusals.result() };
 	}
 }

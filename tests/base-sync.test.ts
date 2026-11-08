@@ -15,6 +15,12 @@ import type { Engine, Job, StepRequest } from "../src/types.ts";
 
 /** Base sync against real git (#131): a bare origin, the job's checkout, and a second clone that moves origin's main. */
 const tmp = () => mkdtempSync(join(tmpdir(), "crew-sync-"));
+/** A crew home for the person's path: the layers before a person (#179: crew answers a conflict itself) are off, and have their own tests (tests/layers.test.ts). */
+const personHome = () => {
+	const h = tmp();
+	writeFileSync(join(h, "settings.json"), JSON.stringify({ autoAnswer: false }));
+	return h;
+};
 const gitAt = (cwd: string) => (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd, encoding: "utf8" }).trim();
 
 function setup() {
@@ -256,7 +262,7 @@ describe("a real job keeps up with main (#131)", () => {
 	test("a failed fetch stops the start, and the note says why", async () => {
 		const { dir, git } = setup();
 		git("remote", "set-url", "origin", join(tmp(), "gone.git"));
-		const crew = new Crew(new Store(tmp()), engine(dir, () => {}, []), new GitActions(), () => DEFAULTS);
+		const crew = new Crew(new Store(personHome()), engine(dir, () => {}, []), new GitActions(), () => DEFAULTS);
 		await assert.rejects(crew.start("t", dir), /could not fetch main from origin/);
 		assert.equal(git("branch", "--show-current"), "main", "no job branch");
 	});
@@ -265,7 +271,7 @@ describe("a real job keeps up with main (#131)", () => {
 		const { dir, git, onMain } = setup();
 		let moved = "";
 		const calls: StepRequest[] = [];
-		const crew = new Crew(new Store(tmp()), engine(dir, (n) => n === 1 && (moved = onMain("b.txt", "b\n", "add b")), calls), new GitActions(), () => DEFAULTS);
+		const crew = new Crew(new Store(personHome()), engine(dir, (n) => n === 1 && (moved = onMain("b.txt", "b\n", "add b")), calls), new GitActions(), () => DEFAULTS);
 		const started = await crew.start("edit a", dir);
 		assert.equal(started.status, "awaiting_plan_approval", started.note);
 		const start = git("rev-parse", "main");
@@ -285,7 +291,7 @@ describe("a real job keeps up with main (#131)", () => {
 		const { dir, git, onMain } = setup();
 		let moved = "";
 		const calls: StepRequest[] = [];
-		const crew = new Crew(new Store(tmp()), engine(dir, (n) => n === 1 && (moved = onMain("a.txt", "one\ntwo\nthree (main)\n", "change a on main")), calls), new GitActions(), () => DEFAULTS);
+		const crew = new Crew(new Store(personHome()), engine(dir, (n) => n === 1 && (moved = onMain("a.txt", "one\ntwo\nthree (main)\n", "change a on main")), calls), new GitActions(), () => DEFAULTS);
 		let job = await crew.approve((await crew.start("edit a", dir)).id);
 		assert.equal(job.status, "needs_human");
 		git("fetch", "-q", "origin");
@@ -312,7 +318,7 @@ describe("a real job keeps up with main (#131)", () => {
 		const { dir, git, onMain } = setup();
 		let moved = "";
 		const calls: StepRequest[] = [];
-		const crew = new Crew(new Store(tmp()), engine(dir, (n) => n === 1 && (moved = onMain("b.txt", "b\n", "add b")), calls), new GitActions(), () => DEFAULTS);
+		const crew = new Crew(new Store(personHome()), engine(dir, (n) => n === 1 && (moved = onMain("b.txt", "b\n", "add b")), calls), new GitActions(), () => DEFAULTS);
 		const started = await crew.start("edit a", dir, { worktree: true });
 		assert.notEqual(started.repo, dir);
 		const job = await crew.approve(started.id);
@@ -339,7 +345,7 @@ describe("a real job keeps up with main (#131)", () => {
 				return base.runStep(req);
 			},
 		};
-		const crew = new Crew(new Store(tmp()), resolving, new GitActions(), () => DEFAULTS);
+		const crew = new Crew(new Store(personHome()), resolving, new GitActions(), () => DEFAULTS);
 		let job = await crew.approve((await crew.start("edit a", dir)).id);
 		assert.equal(job.status, "needs_human");
 		assert.match(job.note ?? "", new RegExp(`origin/main moved to ${moved.slice(0, 7)} and conflicts with this branch in a\\.txt\\. Commits on main that touched them: ${moved.slice(0, 7)} change a on main\\.`));

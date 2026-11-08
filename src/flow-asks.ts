@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
+import { dirname } from "node:path";
 import { afterSyncStop, conflictFixMerge, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
 import { hasJevKey } from "./engine.ts";
 import { knownJevKey } from "./engines/jev.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
+import { recordDecisions } from "./decisions.ts";
+import { personAnswered } from "./flow-auto.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
 import { withJobLock } from "./job-lock.ts";
 import type { Store } from "./store.ts";
@@ -56,12 +59,20 @@ export function parkNote(job: Job, pending: PendingCommand[]): string {
 
 /**
  * Parks the job on what `step` asked, grantable or not: its note, after `before` (a note the step already left), or undefined. Never a
- * CI job, a command a person denied or went on without, or one this very step was granted: no re-park loop.
+ * CI job, a command a person denied or went on without, or one this very step was granted: no re-park loop. A command the person rejected
+ * in this repo before (#180, `job.precedents`) is denied without asking, and the job's answers say "rejected before by you".
  */
 export function parkOn(job: Job, step: Step, before?: string): string | undefined {
 	if (job.ci) return undefined;
 	const done = new Set([...(job.deniedCommands ?? []), ...(job.ranByPerson ?? []), ...(step.granted ?? [])]);
-	const asks = [...(step.asks ?? []), ...(step.ungrantable ?? [])].filter((a) => !done.has(a.command));
+	const rejected = new Set(job.precedents?.rejected ?? []);
+	const all = [...(step.asks ?? []), ...(step.ungrantable ?? [])].filter((a) => !done.has(a.command));
+	const refusedBefore = all.filter((a) => rejected.has(a.command)).map((a) => a.command);
+	if (refusedBefore.length) {
+		job.deniedCommands = [...new Set([...(job.deniedCommands ?? []), ...refusedBefore])];
+		(job.answers ??= []).push(...refusedBefore.map((c) => ({ kind: "precedent" as const, round: step.round, time: new Date().toISOString(), text: `rejected before by you: ${shownCommand(c)}` })));
+	}
+	const asks = all.filter((a) => !rejected.has(a.command));
 	if (!asks.length) return undefined;
 	job.pendingCommands = asks.map((a) => ({ ...a, role: step.role, round: step.round }));
 	return [before, parkNote(job, job.pendingCommands)].filter(Boolean).join("; ");
@@ -105,12 +116,15 @@ export function checkAsks(job: Job, asks: string | undefined): void {
  * `crew approve` from needs_human: where the job goes on, or undefined when it stays (a merge in the tree with conflicts). A parked
  * job commits what a person changed by hand, then runs the refused role again with its grant; any other goes on as `afterHuman` says.
  */
-export async function fromHuman(actions: Actions, job: Job, save: () => void, result?: string): Promise<"working" | "reviewing" | undefined> {
+export async function fromHuman(actions: Actions, job: Job, save: () => void, result?: string, home?: string, once = false): Promise<"working" | "reviewing" | undefined> {
 	if (await unfinishedMerge(actions, job, save)) return undefined; // never commit a merge's conflict markers
 	await commitHandEdits(actions, job); // first: a person may have concluded the merge, which the next line looks for
 	if (await conflictFixMerge(actions, job, save)) return undefined; // the reviewer gets the real merge sha (#164); before takeAsks, so a hold keeps the grant
 	const parked = job.pendingCommands?.[0]?.role;
 	const granted = parked ? takeAsks(job) : false;
+	// A person's grant, unless "only this job" (`--once`): a precedent for later jobs of this repo (#180). Each cause may be tried once again (#179).
+	if (granted && home && !once) recordDecisions(home, job, job.grants!.commands, "granted", "person");
+	personAnswered(job);
 	if (result) job.personResult = result;
 	// Nothing to grant: the review stands, but only for the commit it read. A hand commit made during the park, or a person's
 	// result text a model must read before the push, gets a new review below.
@@ -147,6 +161,7 @@ export const rejectParked = (store: Store, id: string, reason?: string, seen?: s
 		if (!isParked(job) || (seen !== undefined && seen !== asksHash(job))) return undefined;
 		const commands = job.pendingCommands!.map((p) => p.command);
 		const n = commands.length;
+		recordDecisions(dirname(store.dir), job, commands, "rejected", "person"); // refused without asking in later jobs of this repo (#180)
 		job.deniedCommands = [...new Set([...(job.deniedCommands ?? []), ...commands])];
 		if (reason) job.denyReasons = [...new Set([...(job.denyReasons ?? []), reason])];
 		delete job.pendingCommands;

@@ -229,10 +229,10 @@ describe("ClaudeEngine (#172)", () => {
 		for (const [what, text] of [["the env", JSON.stringify(env)], ["the gate log", logText], ["the step's text", JSON.stringify(safe)], ["the hook answers", readFileSync(`${s.out}.hooks.jsonl`, "utf8")]]) assert.ok(!text.includes(KEY), `no key in ${what}`);
 		if (process.platform !== "win32") assert.ok(!existsSync(env.CREW_JEV_CHANNEL), "the broker stops with the step");
 		p = 0.9;
-		assert.deepEqual((await engine(fakeEnv(), { jev }).runStep(req())).asks, [{ command: "npm test", reason: "Jev: possibly destructive (90%)" }]);
+		assert.deepEqual((await engine(fakeEnv(), { jev }).runStep(req())).asks, [{ command: "npm test", reason: "Jev: possibly destructive (90%)", jev: 0.9 }], "with Jev's rating from the gate log (#208's judge reads it)");
 		p = undefined;
 		const down = await engine(fakeEnv(), { jev }).runStep(req());
-		assert.deepEqual(down.asks, [{ command: "npm test", reason: "Unchecked command (Jev unavailable)" }]);
+		assert.deepEqual(down.asks, [{ command: "npm test", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }]);
 		assert.doesNotMatch(down.text, /Jev is not available/, "Jev had a key: the gate log has the misses");
 		const none = await engine().runStep(req());
 		assert.deepEqual(none.asks, [{ command: "npm test", reason: "Unchecked command" }], "no key: as before #205");

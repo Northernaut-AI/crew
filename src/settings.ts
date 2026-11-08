@@ -68,6 +68,13 @@ export interface CrewSettings {
 	spendCapUsd?: number;
 	/** The window of `spendCapUsd`: a UTC calendar day, a UTC calendar month, or all time. Absent: month. Only with a cap. */
 	spendWindow?: SpendWindow;
+	/**
+	 * Crew answers before it asks a person (#208, #179, ADR 0023): the person's precedents, the judge, one automatic first answer per cause.
+	 * Absent: on. A folder's own value under `repos` beats it. Only here, never in `.crew.json`. Off: crew stops for a person as before.
+	 */
+	autoAnswer?: boolean;
+	/** Calls that can wait go into one summary every this many minutes (#182, src/calls.ts), 1 to MAX_SUMMARY_MINUTES. Absent: 60. 0: no summary, each call at once. */
+	summaryMinutes?: number;
 }
 
 /** One folder's settings under `repos`. */
@@ -76,6 +83,8 @@ export interface RepoSettings {
 	tier2Paths?: string[];
 	/** Added to the global `tier2Exclude` for this folder: both lists apply. */
 	tier2Exclude?: string[];
+	/** This folder's `autoAnswer`, over the global one. */
+	autoAnswer?: boolean;
 }
 
 export const SPEND_WINDOWS = ["day", "month", "total"] as const;
@@ -101,9 +110,15 @@ export interface SettingsUpdate {
 	/** The spending cap for all jobs, always global, also with `repo`. null removes it, and its window with it. */
 	spendCapUsd?: number | null;
 	spendWindow?: SpendWindow;
+	autoAnswer?: boolean;
+	summaryMinutes?: number;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer"];
+export const MAX_SUMMARY_MINUTES = 1440;
+const checkSummary = (v: unknown) => {
+	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
+};
 export const TIER2_MODES = ["ask", "proposal", "skip"] as const;
 export type Tier2Mode = (typeof TIER2_MODES)[number];
 const checkTier2 = (v: unknown) => {
@@ -198,10 +213,11 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	checkTier2(v.tier2);
 	checkSpend(v);
+	checkSummary(v.summaryMinutes);
 	if (v.models !== undefined) checkModels(v.models, "models");
 	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
 	if (v.tier2Exclude !== undefined) cleanExclude(v.tier2Exclude, "tier2Exclude", true);
@@ -214,7 +230,8 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 		for (const [repo, entry] of Object.entries(v.repos)) {
 			if (!isLocalPath(repo)) throw new Error(`repos: ${repo} must be an absolute local path without ..`);
 			if (!isPlainObject(entry)) throw new Error(`repos: ${repo} must be an object`);
-			for (const key of Object.keys(entry)) if (key !== "models" && key !== "tier2Paths" && key !== "tier2Exclude") throw new Error(`repos: ${key} cannot be set for one folder`);
+			for (const key of Object.keys(entry)) if (!["models", "tier2Paths", "tier2Exclude", "autoAnswer"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
+			if (entry.autoAnswer !== undefined && typeof entry.autoAnswer !== "boolean") throw new Error(`repos: ${repo}: autoAnswer must be true or false`);
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
 			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
 			if (entry.tier2Exclude !== undefined) cleanExclude(entry.tier2Exclude, `repos: ${repo}: tier2Exclude`, true);
@@ -243,6 +260,9 @@ export function settingsTier2(settings: CrewSettings, repo: string, platform: No
 	return { folder: own?.tier2Paths ?? [], global: settings.tier2Paths ?? [], exclude: [...new Set([...(settings.tier2Exclude ?? []), ...(own?.tier2Exclude ?? [])])] };
 }
 
+/** `autoAnswer` for a job's main checkout: the folder's own value, else the global one, else on (#208). */
+export const autoAnswerFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoAnswer ?? settings.autoAnswer ?? true;
+
 /** No file: no settings. A broken file stops the command: falling back to defaults could silently change who approves. */
 export function readSettings(home: string): CrewSettings {
 	const file = settingsFile(home);
@@ -269,7 +289,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow"].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes"].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.spendCapUsd === null) {
@@ -288,6 +308,8 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	if (update.triageNewJobs !== undefined) next.triageNewJobs = update.triageNewJobs; // it only adds a stop before a job starts
 	if (update.fileEnhancements !== undefined) next.fileEnhancements = update.fileEnhancements; // as fileIssues: the panel can already file
 	if (update.repoScriptCommands !== undefined) next.repoScriptCommands = update.repoScriptCommands; // inside the gate, after its checks: the panel can already grant a refused command
+	if (update.autoAnswer !== undefined) next.autoAnswer = update.autoAnswer; // the layers before a person (#208): the panel can already grant; a folder's own value is set in the file
+	if (update.summaryMinutes !== undefined) next.summaryMinutes = update.summaryMinutes; // when the panel shows the calls that can wait (#182)
 	if (update.tier2 !== undefined) {
 		checkTier2(update.tier2);
 		if (update.tier2 === "ask") delete next.tier2;
@@ -355,41 +377,5 @@ export function settingsConfigFor(home: string, operator?: Record<Role, string>)
 	};
 }
 
-export interface RunFlags {
-	skipPlanApproval?: boolean;
-	skipPushApproval?: boolean;
-	/** Shorthand for both skips. */
-	autoApprove?: boolean;
-	noIssues?: boolean;
-	/** Crew runs the test command on this machine (see `CrewSettings.runTests`). */
-	runTests?: boolean;
-	/** The duplicate check first (see `CrewSettings.triageNewJobs`). */
-	triage?: boolean;
-	/** Ideas filed after each step (see `CrewSettings.fileEnhancements`). */
-	fileEnhancements?: boolean;
-}
-
-/**
- * The approvals and filing of a new local job. Per approval, the first answer wins: its own flag, the job's `--auto-approve`,
- * the settings' own skip, the settings' old `autoApprove`. `plain`: this run has no permission gate, and a job with neither a
- * gate nor an approval has nothing left to stop it.
- */
-export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal"; triage?: true; fileEnhancements?: true } {
-	if (plain && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
-	const triage = flags.triage ?? settings.triageNewJobs ?? false;
-	if (plain && triage) throw new Error("the duplicate check reads issues and PRs that other people write, so it needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS, the panel's crew-plain). Turn off Check for duplicates first in the panel's Settings (triageNewJobs in settings.json), or start with --no-triage, or use the crew profile with the gate");
-	const ideas = flags.fileEnhancements ?? settings.fileEnhancements ?? false;
-	if (plain && ideas && !(flags.noIssues ?? settings.fileIssues === false)) throw new Error("filing ideas right away puts model text on GitHub before a person read it, so it needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS, the panel's crew-plain). Turn off File ideas right away in the panel's Settings (fileEnhancements in settings.json), or start with --no-file-enhancements, or use the crew profile with the gate");
-	const skip = (own: boolean | undefined, global: boolean | undefined) => !plain && (own ?? flags.autoApprove ?? global ?? settings.autoApprove ?? false);
-	const noIssues = flags.noIssues ?? settings.fileIssues === false;
-	return {
-		...(skip(flags.skipPlanApproval, settings.skipPlanApproval) ? { skipPlanApproval: true } : {}),
-		...(skip(flags.skipPushApproval, settings.skipPushApproval) ? { skipPushApproval: true } : {}),
-		...(noIssues ? { noIssues: true } : {}),
-		...((flags.runTests ?? settings.runTests) ? { runTests: true } : {}),
-		// Saved on the job: a Tier 2 plan then ends as a proposal. `skip` is for board passes; a job someone started asks.
-		...(settings.tier2 === "proposal" ? { tier2: "proposal" as const } : {}),
-		...(triage ? { triage: true } : {}),
-		...(!noIssues && ideas ? { fileEnhancements: true } : {}),
-	};
-}
+/** The approvals and filing of a new local job: in src/run-options.ts for this file's limit. */
+export { resolveRunOptions, type RunFlags } from "./run-options.ts";

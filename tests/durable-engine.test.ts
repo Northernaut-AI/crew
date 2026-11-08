@@ -124,9 +124,9 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const safe = await run(0.1, "echo hi > out.txt");
 		assert.ok(existsSync(join(safe.cwd, "out.txt")), "Jev rated it safe: it ran");
 		assert.deepEqual(safe.result.blocked, []);
-		assert.deepEqual((await run(0.3, "echo hi > out.txt")).result.asks, [{ command: "echo hi > out.txt", reason: "Jev: possibly destructive (30%)" }]);
+		assert.deepEqual((await run(0.3, "echo hi > out.txt")).result.asks, [{ command: "echo hi > out.txt", reason: "Jev: possibly destructive (30%)", jev: 0.3 }]);
 		const down = await run(new Error("down"), "echo hi > out.txt");
-		assert.deepEqual(down.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command (Jev unavailable)" }]);
+		assert.deepEqual(down.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }]);
 		assert.ok(!existsSync(join(down.cwd, "out.txt")));
 		assert.deepEqual(asked, ["echo hi > out.txt", "echo hi > out.txt", "echo hi > out.txt"]);
 		await run(0, "git push origin main");
