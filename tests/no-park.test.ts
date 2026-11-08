@@ -153,6 +153,7 @@ describe("deny and continue (#221, ruling 1)", () => {
 		assert.equal(waiting.status, "awaiting_push_approval", waiting.note);
 		const job = await m.crew.approve(waiting.id, undefined, denyId(CHECK));
 		assert.equal(job.status, "awaiting_push_approval", "no push: the undo approves nothing");
+		assert.deepEqual(jobMetrics(job).touches, { push: 1 }, "the undo is a person's answer to the job that waits");
 		assert.deepEqual(job.deniedCommands, []);
 		assert.equal(denied(job)[0].result, "failed");
 		assert.equal(undoDeny(job, denyId(CHECK)), false, "once");

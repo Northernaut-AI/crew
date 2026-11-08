@@ -8,6 +8,7 @@ import { extensionArgs } from "./engine.ts";
 import { MAX_ASKS, shownCommand } from "./engines/durable-gate.ts";
 import { lockHolder, sendUndeny, takeUndenies, withJobLock } from "./job-lock.ts";
 import { withoutFindings } from "./issues.ts";
+import { personEvent } from "./job-events.ts";
 import { PUSH_GUARD_GLOBS, stopListPush } from "./list-stops.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
 import { closeOnStop } from "./auto-merge.ts";
@@ -208,6 +209,7 @@ export function undoDeny(job: Job, id: string): boolean {
 	const answer = job.answers?.find((a) => a.cause === "deny" && a.command !== undefined && denyId(a.command) === id && job.deniedCommands?.includes(a.command));
 	if (!answer) return false;
 	job.deniedCommands = job.deniedCommands!.filter((c) => c !== answer.command);
+	personEvent(job, "approve"); // a person touch when the job waits for one (#177); a running job's undo is none
 	answer.result = "failed";
 	answer.text += "; undone by you";
 	return true;
