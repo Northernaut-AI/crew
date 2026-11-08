@@ -158,11 +158,11 @@ Then the outcomes (#177, `outcomes` in the JSON) of the jobs created in the last
 
 | Line | What it counts |
 | --- | --- |
-| person touches | Your approve, reject or resume of a job that waited for you, by cause: `plan`, `push`, `park`, `tier2`, `tests`, `verdict`, `rounds`, `conflict`, `commit`, `branch`, `cap`, `failed`, `triage`, `other`. Then the touches per job, and the done jobs with none. |
+| person touches | Your approve, reject or resume of a job that waited for you, by cause: `plan`, `push`, `park`, `tier2`, `tests`, `verdict`, `rounds`, `conflict`, `commit`, `branch`, `cap`, `failed`, `triage`, `revert` (the revert of crew's own merge, #189), `other`. Then the touches per job, and the done jobs with none. |
 | park rate | The jobs that stopped on refused commands at least once. |
 | rounds | Worker rounds, and the jobs that stopped at `maxReviewRounds`. |
 | automatic answers, judge grants | What crew answered without you (ADR 0023) and whether it worked. A judge's grant failed when crew put the tree back to its checkpoint. |
-| PRs | Pushed, merged by crew (#116) and reverted (#189). Crew does not ask GitHub: a merge by a person is not known. Cost per merged PR. |
+| PRs | Pushed, merged by crew (#116), left open by auto merge (with how many of those change CI), and reverted (#189). Crew does not ask GitHub: a merge by a person is not known. Cost per merged PR. |
 
 A job saved before crew recorded its stops (`events`, ADR 0025) has unknown touches: crew counts it as unknown, never as 0, and each line says how many jobs it knows. With `--json`, the output is JSON. No network.
 

@@ -69,3 +69,8 @@ A crash resume of a running job, a list run's own resume, crew's automatic answe
 - `personOnly` reads a crew command only at a command position (after `;`, `&&`, `||`, `|`, `&`, assignments and wrappers, into `sh -c` and `env -S`), so a commit message that names one is not one.
 - The panel's System page warns when a step variable is in the panel's own environment: crew would refuse every action for a person.
 - Not changed: the process walk fails open when `/proc` cannot be read (hidepid, another user's process); the gate covers it once crew's pin moves. A test that crew's `PERSON_ONLY` is in the pinned gate's list waits for that pin (the gate at bfd6f12 lists neither `bench` nor `precedents`).
+
+## Update (2026-11-08, the combined branch with #116, #188, #189 and #195)
+- The metrics read `job.autoMerge` as the job type now has it: merged by crew (`merged` is kept at the merge, also with no CI), left open by auto merge (the merge phase ended with no merge), left open because the PR changes CI, and reverted. `crew stats` and the Outcomes card show all four.
+- A new cause, `revert`: the revert net (#189) calls the person outside `Crew.stop`, and now records that stop; the person's reject of the job is a `revert` touch. An automatic merge is never a touch.
+- `crew bench` replays each job on the engine it saved (#195; a job saved before #194 on today's), and saves the engine per job. A job that skipped an approval counts a touch where the stop list (#188, ADR 0024) still calls a person, on the plan (`listPlanStop`) and on the trial's diff (`stopListPush`), with the cause `Crew.stop` would record. Bench has no push, PR or merge action.

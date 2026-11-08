@@ -339,7 +339,8 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); the worktree side's globs are passed in, and undefined means no file there, so the built-in list. Past the gate's limits it throws, naming the PR branch's or the base branch's map (or its worktree setup), and the job is cancelled; any other error passes through as it is. `prepareWorktree` calls it before `git worktree add` with the map of the commit it will check out, so a refused map leaves no worktree and no branch, and again on the new tree, where a refusal removes both (#163). |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 | `saveRepoCommands` | #176: the repo's script commands of the job's start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
-| `afterBranch` | The end of `Crew.setUp`, once the branch or worktree exists, moved out of `src/flow.ts` for its file limit: the default skips that only the proof of the gate turned on are dropped when the proof fails in the job's tree, `saveRepoCommands` from the start commit, a conflict fix's `startSync` (#94), and a CI job's PR base and `baseSha`. Returns the note of a CI job with no test command. |
+| `prepareTree` | The job's branch, or its worktree (`worktree`), moved out of `Crew.setUp` for its file limit. A worktree that cannot be made returns the note the job is cancelled with; a branch that cannot be made cancels the job, then throws. |
+| `afterBranch` | The end of `Crew.setUp`, once the branch or worktree exists, moved out of `src/flow.ts` for its file limit: the default skips that only the proof of the gate turned on are dropped when the proof on the job's engine (`jobGateProven`, with the models it runs on) fails in the job's tree, `saveRepoCommands` from the start commit, a conflict fix's `startSync` (#94), and a CI job's PR base and `baseSha`. Returns the note of a CI job with no test command. |
 
 ## src/flow-proposal.ts
 
@@ -643,7 +644,7 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `DEFAULT_METRICS_DAYS`, `MAX_METRICS_DAYS` | The window: 30 days by default, at most 3650. |
 | `Tally`, `JobMetrics`, `MetricsTotals`, `Metrics` | Types. A field that is absent is unknown, never 0. |
 | `revertedJobs` | Jobs with a `reverted` outcome in `decisions.jsonl`. A broken line is skipped. |
-| `jobMetrics` | One job: touches by cause, park, round limit, rounds, automatic answers and judge grants (worked, failed, open), pushed, merged by crew and reverted (`job.autoMerge` when a job has it, #116, #189), cost. |
+| `jobMetrics` | One job: touches by cause, park, round limit, rounds, automatic answers and judge grants (worked, failed, open), pushed, merged by crew, left open by auto merge (and of those, the PRs that change CI), and reverted (`job.autoMerge`, #116, #189), cost. |
 | `totals` | The totals of some jobs, with touches per known job, park rate, rounds per job and cost per merged PR. |
 | `outcomeMetrics` | The jobs created in the last `days`, of all folders or one (its main checkout, by its real path and `folderKey`), with a total per folder. |
 | `totalsLines`, `formatMetrics` | What `crew stats` prints. |
@@ -931,6 +932,8 @@ Proof that a run's steps get the northernaut-pi gate (#188, ADR 0024). The gate 
 | Name | Purpose |
 | --- | --- |
 | `gateProven` | Not crew-plain, plain `pi`, the gate's files installed where Pi loads them (fix round 4), the gate's own package source in Pi's settings (Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes, host and owner in any case; a source that only ends in `northernaut-pi` is another package), and every filter that applies keeps the gate's file `extensions/permission-gate.ts`, with Pi's own rules and globs: every entry of that source (not only the first) and its `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), every local path entry that is the gate's install folder or a folder whose `package.json` names `northernaut-pi` (a local path crew cannot resolve is no proof), the top-level `extensions` of Pi's settings and of the `.pi/settings.json` in the folder where the steps run, for the files they load (as in Pi, never a package's files: a person's own globs keep the proof; another path to the gate's file that they load and turn off outranks the package and is no proof). A real entry in that `.pi/settings.json` is proof only as an `autoload: false` change of a personal one that does not turn the gate off: any other loads the gate from inside the job's tree. A glob crew cannot read (braces, classes, extglobs), or a spelling of the source crew cannot read, is no proof. Unknown is no proof. The skips' default and auto merge (with the job's own tree) need it. |
+| `jobGateProven` | The proof on the job's engine (ADR 0024, combined branch): Pi and durable, `gateProven`; Claude Code, crew's own hook, proven by phase 1's live check on each Claude Code step, unless a step failed it (`gateUnseen`); a model that is not `anthropic/*` (`runsOnClaudeCode`) runs on Pi and needs `gateProven` too. `crew run`, `afterBranch`, auto merge and the panel's default skips (`defaultGateProven`) use it. |
+| `runsOnClaudeCode`, `LIVE_CHECK_FAILED`, `configModels`, `stepModels` | RouterEngine's rule for the models it runs on Claude Code; the refusals of the live hook check (src/engines/claude-json.ts), which set `gateUnseen` in `runWithFallback`; the models of a job's config (fallbacks included) and of its steps (their fallbacks included). |
 | `filterKeepsGate` | Pi's `applyPatterns` for the gate's file in a package entry: absent all, `[]` none, plain globs select, then every `!glob` drops, `+path` adds back, `-path` drops, whatever their order (what `pi config` writes). |
 | `gitRepoOf` | A package source as Pi reads it: a git repo (host, `owner/repo`), `other` (npm, or a local path), or undefined for a git spelling crew does not read. |
 | `piGlob` | One glob as Pi's minimatch reads it (case-sensitive; `*`, `?` and `**` never match a name that starts with a dot; a last `**` takes at least one name), for `*`, `**`, `?` and plain text; undefined for other syntax. |
@@ -1242,6 +1245,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `piBranches` | The current branch and the `improve/*` branches. |
 | `parseModelList` | `pi --list-models` as `provider/model` names. |
 | `systemData` | `/api/system`: the checks, the sessions, the skills, the branches and the outcome metrics of the last 30 days (#177). |
+| `defaultGateProven` | `/api/settings` `gateProven`: the skips' default as `crew run` decides it, on the engine new jobs start on (CREW_ENGINE, else `settings.engine`) with the models they run on (`jobGateProven`). |
 
 ## src/panel/ui/render.js
 
@@ -1547,6 +1551,7 @@ npm run typecheck
 | `tests/e2e.test.ts` | Real Pi runs |
 | `tests/stats.test.ts` | `crew stats` |
 | `tests/metrics.test.ts` | Person touches by cause, unknown for old jobs, the window and folder filters, `crew stats --json`, the Outcomes card (#177) |
+| `tests/combined.test.ts` | The interactions of the combined branch (ADR 0024's last update): the proof of the gate on each engine, the live check's refusals, the panel's default skips, person-only commands in Pi and Claude Code steps, the service worker's shell |
 | `tests/trial.test.ts` | The trial step on the Claude Code engine fake: the rest of the cap as `--max-budget-usd` |
 | `tests/bench.test.ts` | `crew bench` with a fake engine: the start commit, cleanup on failure, the cap, no push, the touches, `--yes` (#178) |
 | `tests/release-notes.test.ts` | The release notes |
