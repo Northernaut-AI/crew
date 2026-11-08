@@ -279,7 +279,7 @@ If crew refuses the start, the dialog stays open, shows the reason and keeps wha
 
 **Cost cap** is an optional number, at most $50. It is `--cost-cap`.
 
-**Agent engine** is `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest), starting from [Settings](#settings-tab) (#195). Hidden in CI mode, and refused (`claude`) with Skip permissions. It is `--engine`.
+**Agent engine** is `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest), starting at **Default**, which sends no engine, so the job gets crew's `CREW_ENGINE`, else the one in [Settings](#settings-tab), else `pi` (#195). Hidden in CI mode, and refused (`claude`) with Skip permissions. It is `--engine`.
 
 **Models for this job** opens a row for each role: a model, and a reasoning level. A blank row uses the settings. Each filled row is `--model`.
 
@@ -413,10 +413,10 @@ Open it from **More**. The tab is read-only. It shows names and yes or no, never
 | Permission gate | The northernaut-pi package is in Pi's `settings.json`, and its gate is northernaut-pi ab2a368 or later | fail, or warn if `CREW_PI` is set, because crew cannot see what that command loads. warn when the gate is older than ab2a368: a crew step could then read crew's state by a relative path, grants are ignored, and the settings' Tier 2 paths stop only crew's own checks. Crew finds the gate's `extensions/lib/gate-rules.ts` in a local package path, in the folder where Pi installs a git package (`<Pi's folder>/git/<host>/<owner>/northernaut-pi`), or else in `CREW_PI_REPO`, and checks it as the durable engine does. When it finds none (an npm package, say), the row stays ok and says crew could not check the version. The check never stops a step. |
 | MCP servers | `mcp.json` names a server with `arc` | warn |
 | GitHub CLI | `gh auth status` works | fail |
-| Claude Code | Shown with `CREW_ENGINE=claude`, `engine: "claude"` or `claude` in `settings.json`, or when `claude --version` (`CREW_CLAUDE`) works (#172, #195) | fail |
+| Claude Code | Shown with `CREW_ENGINE=claude`, `engine: "claude"` or `claude.skills` in `settings.json`, or when `claude --version` (`CREW_CLAUDE`) works (#172, #195) | fail |
 | Claude Code login | `<CREW_HOME>/claude` has `.credentials.json`, checked by its existence only, never read | fail, with how to log in there; warn on macOS, where the Keychain holds it |
 | Claude Code gate rules | `CREW_PI_REPO` has `extensions/lib/gate-rules.ts`, northernaut-pi ab2a368 or later: Claude Code steps copy it | fail when missing, warn when older |
-| Claude Code plugins | Shown with the other Claude Code rows (#195). `crew-roles` and the folders in `claude.pluginDirs` in `settings.json`, by plugin name (`.claude-plugin/plugin.json` `name`, else the folder name), and `claude.skillDirs` | fail when a folder in `claude.pluginDirs` or `claude.skillDirs` is missing |
+| Claude Code skills | Shown with the other Claude Code rows (#195). `crew-roles`, and your allowlisted `claude.skills` by name, after the same checks a step makes: the `claude.pluginDirs` and `claude.skillDirs` folders, and a copy of each skill (deleted after) | fail, with the reason, when a step would refuse to start |
 | Claude Code Jev | Shown with the other Claude Code rows (#205). "Jev: from TYPESAFE_API_KEY", or "Jev: from Pi's login" when `pi auth check --provider typesafe --json` says `ready` (never with `--credentials`; its output is not shown) | warn: "Jev: not available (steps park on unchecked commands)" |
 | Jev key | "from TYPESAFE_API_KEY", or "from Pi's login" by the same `pi auth check` (#207). Crew never reads Pi's `auth.json`, so there is no Provider logins row any more | warn: "missing" |
 | `CREW_*` variables | Always ok. Shows the names only. | |

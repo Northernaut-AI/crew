@@ -93,7 +93,7 @@ The answer is `200` with `{ "settings": <the new settings>, "excluded": { "globa
 | `spendWindow` | `day`, `month` or `total`. Only with a cap. |
 | `autoAnswer` | `true` or `false` (#208): for all folders, or with `repo` that folder's own value. |
 | `summaryMinutes` | A whole number from 0 to 1440 (#182). |
-| `engine` | `pi` or `claude` (#195). Global only. `pi` removes the key from `settings.json`. `claude.pluginDirs` and `claude.skillDirs` are hand-edited only: the API refuses `claude`. |
+| `engine` | `pi` or `claude` (#195). Global only. `pi` removes the key from `settings.json`. `claude.skills`, `claude.pluginDirs` and `claude.skillDirs` are hand-edited only: the API refuses `claude`. |
 | `repo` | Absolute path, no `..`. The folder that `models`, `tier2Paths`, `tier2Exclude` or `autoAnswer` is for. It needs one of them. Without it, they are for all folders. A save for one of them keeps the other one of the folder. |
 
 Crew refuses a field that it does not know, a role that it does not know, a model name that is not safe, and a fallback equal to its own model.
