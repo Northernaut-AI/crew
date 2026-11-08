@@ -51,13 +51,19 @@ describe("claudeDecision: the tool map (#172)", () => {
 	test("a Bash command that starts claude or pi is refused, also when granted; a read-only one that names them is not", () => {
 		for (const c of ["claude -p hi", "cd src && pi --print x", "/opt/claude-code/bin/claude --resume x", "npx @anthropic-ai/claude-code -p x", "npx '@anthropic-ai/claude-code' -p x", "$(which claude) -p x", "env FOO=1 pi.cmd -p", "node -e \"spawn('claude')\"", "cl''aude -p hi", 'c""laude -p hi', "c\\laude -p hi", "'claude' -p hi", "C:\\tools\\claude.exe -p hi", "sh -c 'p\\i --print'", "cd pi && npm test", "cla\\\nude -p hi", "cla\\\r\nude -p hi", "./node_modules/.bin/cl*de -p hi", "/usr/bin/p? --print", "./cl[a]ude -p hi", "C:\\bin\\claude.e*e -p", "./[!x]i -p",
 			"{c,}laude -p hi", "cl{a,}ude -p hi", "{claude,x} -p hi", "cl``aude -p hi", "cl`true`aude -p hi", "cl[^x]ude -p hi", "cl[[:alpha:]]ude -p hi", "cl@(a)ude -p hi",
-			"x=cla; y=ude; $x$y -p hi", "$'cl\\x61ude' -p hi", "${A:-claude} -p", "$(printf claude) -p", "cl+(a)ude -p", "cl[]a]ude -p"]) {
-			assert.match(bash(c, { grantedCommands: [c] }) ?? "", /names a nested agent \(claude or pi\) or uses shell syntax crew cannot check/, `${c}: refused, also when granted`);
+			"x=cla; y=ude; $x$y -p hi", "$'cl\\x61ude' -p hi", "${A:-claude} -p", "$(printf claude) -p", "cl+(a)ude -p", "cl[]a]ude -p", "cl[[x]]ude -p",
+			"git -c alias.x='!claude' x", "vim -c ':!claude'", "ex -c '!claude'", "less +!claude x"]) {
+			assert.match(bash(c, { grantedCommands: [c] }) ?? "", /may not run a command that (names a nested agent \(claude or pi\)|uses .*, which crew cannot check for a nested agent): an agent would run with no crew gate/, `${c}: refused, also when granted`);
+		}
+		// The refusal names its reason.
+		for (const [c, why] of [["claude -p hi", "names a nested agent (claude or pi)"], ["$x -p", "uses a $ expansion, which crew cannot check for a nested agent"], ["{c,}laude -p", "uses a brace group, which crew cannot check for a nested agent"], ["cl`true`aude", "uses a backtick, which crew cannot check for a nested agent"], ["cl@(a)ude", "uses an extglob, which crew cannot check for a nested agent"], ["cl[^x]ude", "uses a bracket expression, which crew cannot check for a nested agent"]]) {
+			assert.equal(startsAgent(c, rules), why, c);
+			assert.equal(bash(c, { grantedCommands: [c] }), `crew worker may not run a command that ${why}: an agent would run with no crew gate: ${c}`);
 		}
 		for (const c of ["grep -rn claude src", "ls", "cat README.md"]) assert.equal(bash(c), undefined, c);
 		assert.ok(!startsAgent("npm test -- --grep pipeline", rules), "a word that only contains pi is no agent");
 		assert.ok(!startsAgent("npm run build -- src/*.ts", rules), "a glob that matches no agent's name is none");
-		for (const c of ["ls src/*.ts", 'npm test -- --grep "a b"', "test -f x", "node --test tests/a.test.ts", "git commit -m 'fix [the] thing'"]) {
+		for (const c of ["ls src/*.ts", 'npm test -- --grep "a b"', "test -f x", "node --test tests/a.test.ts", "git commit -m 'fix [the] thing'", "[ -f x ] && echo y", "npm test -- --grep '[unclosed'", "node scripts/check.js app/[...slug]/page.tsx", "git -c core.pager=less log -1"]) {
 			assert.ok(!startsAgent(c, rules), c);
 			assert.equal(bash(c, { grantedCommands: [c] }), undefined, `${c}: granted, it runs`);
 		}

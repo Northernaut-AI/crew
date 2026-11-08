@@ -120,7 +120,6 @@ const GLOB_CHARS = /[*?[{]/;
 /** Agents a step must never start (#172): one would run with crew's Claude Code login and none of this gate. */
 const AGENTS = new Set(["claude", "pi"]);
 
-/** Whether one token is `claude` or `pi`, as a path's last part too, with or without a Windows program extension. */
 /** The program names an agent can have, with and without a Windows program extension. */
 const AGENT_NAMES = [...AGENTS].flatMap((a) => [a, ...["exe", "cmd", "bat", "ps1"].map((x) => `${a}.${x}`)]);
 
@@ -134,40 +133,53 @@ function globMatches(glob: string, name: string): boolean {
 	}
 }
 
-/** Whether one token is `claude` or `pi`, as a path's last part too, with or without a Windows program extension, or a glob that matches one (`cl*de`). */
+/**
+ * Whether one token is `claude` or `pi`, as a path's last part too, with or without a Windows program extension, or a glob that matches
+ * one (`cl*de`). A token is a glob only with `*`, `?`, or a `[` with a `]` after it; a lone `[` (`[ -f x ]`) is compared as it is.
+ */
 const isAgent = (token: string) => {
 	const name = basename(token);
-	if (/[*?[]/.test(name)) return AGENT_NAMES.some((a) => globMatches(name, a));
+	if (/[*?]|\[.*\]/.test(name)) return AGENT_NAMES.some((a) => globMatches(name, a));
 	return AGENTS.has(name.toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, ""));
 };
 
+/** The refusal's words for a command that names an agent itself. */
+const NAMES_AGENT = "names a nested agent (claude or pi)";
+
 /**
- * Whether a shell command names `claude` or `pi` as a word, or Claude Code's package. The words are the shell's (`shellWords`: `cl''aude`
- * is `claude`), each split again at shell syntax (a quoted `sh -c "claude -p"`, `$(...)`, `x=pi`), and read twice: with backslashes
+ * Why a shell command may start a nested agent, or undefined: it names `claude` or `pi` as a word, or Claude Code's package (`NAMES_AGENT`),
+ * or it uses syntax crew cannot check for one (`uncheckable`). The words are the shell's (`shellWords`: `cl''aude` is `claude`), each
+ * split again at shell syntax (a quoted `sh -c "claude -p"`, `$(...)`, `x=pi`), and each token read as it is and split again where a
+ * program's name can follow (`!claude` in a git alias or `vim -c ':!claude'`, `+!claude` for less, `,` `@` `=`), each with backslashes
  * dropped, as the shell drops them (`c\laude`), and as path separators (`C:\tools\claude.exe`). Any position counts, which is wider
  * than "as a command name" on purpose (`cd pi && npm test` is refused too): it fails closed. A line continuation (`cla\` and a
  * newline, then `ude`) is joined first, as the shell joins it, and a glob word counts when it matches an agent's name (`./bin/cl*de`).
  * A plainly read-only command (`grep -rn claude src`) is not refused: it cannot start anything.
  */
-export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords">): boolean {
+export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords">): string | undefined {
 	const command = raw.replace(/\\\r?\n/g, "");
-	if (rules.isReadOnly(command)) return false;
-	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return true;
+	if (rules.isReadOnly(command)) return undefined;
+	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return NAMES_AGENT;
 	const words = rules.shellWords(command);
-	if (uncheckable(command, words)) return true;
-	const tokens = words.flatMap((w) => w.split(/[\s;&|<>()`'"$={}]+/));
-	return tokens.some((t) => isAgent(t.replace(/\\/g, "")) || isAgent(t.replace(/\\/g, "/")));
+	const syntax = uncheckable(command, words);
+	if (syntax) return `uses ${syntax}, which crew cannot check for a nested agent`;
+	const tokens = words.flatMap((w) => w.split(/[\s;&|<>()`'"$={}]+/)).flatMap((t) => [t, ...t.split(/[!:+,@=]+/)]);
+	return tokens.some((t) => isAgent(t.replace(/\\/g, "")) || isAgent(t.replace(/\\/g, "/"))) ? NAMES_AGENT : undefined;
 }
 
 /**
- * Shell syntax that can spell a program's name in ways the word checks cannot follow (#172): fail closed on it instead of chasing
- * spellings. A backtick or an extglob opener (`@(` `*(` `+(` `?(` `!(`) anywhere; an expansion (`$name`, `${`, `$(`, `$'...'`), which
- * can join a name from parts; in a word, a brace group (`{c,}laude`, `cl{a,}ude`) or a bracket expression the glob match does not
- * read (`[^`, `[[:alpha:]]`, `[]`, `[=`, `[.`).
+ * The shell syntax in a command that can spell a program's name in ways the word checks cannot follow (#172), or undefined: crew fails
+ * closed on it instead of chasing spellings. A backtick or an extglob opener (`@(` `*(` `+(` `?(` `!(`) anywhere; an expansion (`$name`,
+ * `${`, `$(`, `$'...'`), which can join a name from parts; in a word, a brace group (`{c,}laude`, `cl{a,}ude`) or a bracket
+ * expression the glob match does not read (`[^`, `[[`, `[]`). `[...slug]` (a Next.js route folder) is an ordinary class.
  */
-function uncheckable(command: string, words: string[]): boolean {
-	if (command.includes("`") || /[@*+?!]\(/.test(command) || /\$[\w{('"]/.test(command)) return true;
-	return words.some((w) => /\{[^}]*\}|\{[^}]*,/.test(w) || /\[[\^\[\]:=.]/.test(w));
+function uncheckable(command: string, words: string[]): string | undefined {
+	if (command.includes("`")) return "a backtick";
+	if (/[@*+?!]\(/.test(command)) return "an extglob";
+	if (/\$[\w{('"]/.test(command)) return "a $ expansion";
+	if (words.some((w) => /\{[^}]*\}|\{[^}]*,/.test(w))) return "a brace group";
+	if (words.some((w) => /\[[\^\[\]]/.test(w))) return "a bracket expression";
+	return undefined;
 }
 
 /** `p` through its symlinks: the real path of the deepest folder that exists, with the rest as given. */
@@ -237,7 +249,8 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 	};
 	if (tool === "Bash") {
 		if (typeof input.command !== "string") return "Bash call with no command";
-		if (startsAgent(input.command, rules)) return `crew ${ctx.role} may not run a command that names a nested agent (claude or pi) or uses shell syntax crew cannot check: an agent would run with no crew gate: ${input.command}`;
+		const agent = startsAgent(input.command, rules);
+		if (agent) return `crew ${ctx.role} may not run a command that ${agent}: an agent would run with no crew gate: ${input.command}`;
 		return gateDecision({ ...base, tool: "bash", command: input.command }, rules)?.reason;
 	}
 	const file = FILE_TOOLS[tool];
