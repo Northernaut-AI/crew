@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -334,6 +334,10 @@ describe("after a restart: the next person-only command looks once (#116, #189)"
 		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] } });
 		s.store.save({ ...s.job, autoMerge: { phase: "checks", since: new Date(s.clock.t).toISOString(), polls: 0, pr: 7 } });
 		s.store.save({ ...s.job, id: "j202611080000end1", autoMerge: { phase: "end", since: "", polls: 0, pr: 9 } });
+		writeFileSync(join(s.store.dir, `${s.job.id}.lock`), JSON.stringify({ pid: 999_999 })); // another process drives it
+		await catchUpAutoMerges(s.d);
+		assert.equal(s.store.load(s.job.id).autoMerge?.polls, 0, "a job another process holds is left to it");
+		rmSync(join(s.store.dir, `${s.job.id}.lock`));
 		await catchUpAutoMerges(s.d);
 		const job = s.store.load(s.job.id);
 		assert.equal(job.autoMerge?.phase, "checks");

@@ -68,8 +68,8 @@ describe("the stop list: each entry stops an unattended push, with its reason (#
 		const plan = "| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Drop the old page | src/old.ts (deleted) | x | 1 |";
 		const j = job({ skipPlanApproval: true, steps: [{ role: "planner", round: 1, sessionId: "p", model: "m", status: "done", startedAt: "", cost: 0, output: plan }, ...job().steps] });
 		assert.match(localPlanStop(j, plan, home())?.note ?? "", /stop list: a file deleted that the plan does not name.*\(src\/old\.ts\)/, "the plan check of a job that skips its plan");
-		assert.equal(needsPerson(j, [f("src/old.ts", { status: "deleted", removed: 5 })], home(), "push", plan), undefined);
-		assert.match(needsPerson(j, [f("src/other.ts", { status: "deleted", removed: 5 })], home(), "push", plan) ?? "", /\(src\/other\.ts\)/);
+		assert.equal(needsPerson(j, [f("src/old.ts", { status: "deleted", removed: 5 })], home(), plan), undefined);
+		assert.match(needsPerson(j, [f("src/other.ts", { status: "deleted", removed: 5 })], home(), plan) ?? "", /\(src\/other\.ts\)/);
 	});
 
 	test("a plan a person reads is not checked against the list: they read it", () => {
@@ -79,14 +79,14 @@ describe("the stop list: each entry stops an unattended push, with its reason (#
 	});
 
 	test("a list run's job keeps its own name for the stop", () => {
-		assert.match(needsPerson(job({ listRun: "l202611080000abcd" }), [f(".env")], home(), "push") ?? "", /^list run stop: /);
+		assert.match(needsPerson(job({ listRun: "l202611080000abcd" }), [f(".env")], home()) ?? "", /^list run stop: /);
 	});
 
 	test("the stop list cannot be loosened from .crew.json: it reads only settings.json", () => {
 		const repo = join(tmp, "repo-crewjson");
 		mkdirSync(repo);
 		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ maxChangedLines: 100000 }));
-		assert.match(needsPerson(job({ repo }), [f("src/big.ts", { added: 2500 })], home(), "push") ?? "", /the limit is 2000/);
+		assert.match(needsPerson(job({ repo }), [f("src/big.ts", { added: 2500 })], home()) ?? "", /the limit is 2000/);
 	});
 });
 

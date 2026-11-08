@@ -130,11 +130,11 @@ export function listStopNote(files: FileChange[], tier2: Tier2Glob[], ctx: StopC
 
 /**
  * The one check of whether an unattended change needs a person (#188, ADR 0024): the table, on the job's Tier 2 globs, with the size
- * limit from settings.json (`maxChangedLines`, never `.crew.json`). `plan`: the paths a plan names, where a planned deletion stops. `push`
- * and `merge`: the real diff, where the deletions the job's plan names do not stop again.
+ * limit from settings.json (`maxChangedLines`, never `.crew.json`). On a plan's paths (no `plan`) a planned deletion stops; on the real
+ * diff, the deletions `plan` names (the job's plan, which stopped for them) do not stop again.
  */
-export function needsPerson(job: Job, files: FileChange[], home: string, stage: "plan" | "push" | "merge", plan = ""): string | undefined {
-	const planned = stage === "plan" ? [] : planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path);
+export function needsPerson(job: Job, files: FileChange[], home: string, plan = ""): string | undefined {
+	const planned = planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path);
 	return listStopNote(files, jobTier2Sources(job, home), { planned, maxLines: readSettings(home).maxChangedLines }, job.listRun ? "list run stop" : "stop list");
 }
 
@@ -155,7 +155,7 @@ export function planChanges(plan: string): FileChange[] {
 }
 
 /** The table on the paths a plan names, when no person reads it: a list job's, or one that skips its plan (#188). */
-export const listPlanStop = (job: Job, plan: string, home: string, skipped = !!job.listRun): string | undefined => (skipped ? needsPerson(job, planChanges(plan), home, "plan") : undefined);
+export const listPlanStop = (job: Job, plan: string, home: string, skipped = !!job.listRun): string | undefined => (skipped ? needsPerson(job, planChanges(plan), home) : undefined);
 
 /** The table on a job's diff before an unattended push, from where the worker started (`base`). A diff crew cannot read stops it. */
 export async function stopListPush(actions: Actions, job: Job, base: string | undefined, head: string, home: string, plan: string): Promise<string | undefined> {
@@ -166,7 +166,7 @@ export async function stopListPush(actions: Actions, job: Job, base: string | un
 	} catch (e) {
 		return `${job.listRun ? "list run stop" : "stop list"}: crew could not list the change (${e instanceof Error ? e.message : e}): a person decides`;
 	}
-	return needsPerson(job, files, home, "push", plan);
+	return needsPerson(job, files, home, plan);
 }
 
 /** The job checks before crew merges the PR of a list job: the verdict, the cost, and that the PR's head is the commit crew reviewed and pushed. */

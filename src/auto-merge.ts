@@ -191,7 +191,7 @@ export async function driveAutoMerge(d: MergeDeps, id: string): Promise<Job> {
 /** After a restart: the next person-only command looks once at each job whose phase is open and that no process holds. */
 export async function catchUpAutoMerges(d: MergeDeps): Promise<void> {
 	for (const { id } of d.store.list().filter((j) => j.autoMerge && j.autoMerge.phase !== "end")) {
-		if (lockHolder(d.store.dir, id)) continue;
+		if (lockHolder(d.store.dir, id)) continue; // its own process drives it (withJobLock would refuse too, with an error line)
 		await withJobLock(d.store.dir, id, async () => {
 			const job = d.store.load(id);
 			if (job.autoMerge && job.autoMerge.phase !== "end") await lookOnce(d, job);
