@@ -29,7 +29,7 @@ export function boardJobOptions(settings: CrewSettings, args: string[], plain: b
 	const flags = { skipPlanApproval: args.includes("--skip-plan-approval") || undefined, skipPushApproval: args.includes("--skip-push-approval") || undefined };
 	const issue = boardIssueArg(args);
 	if ((flags.skipPlanApproval || flags.skipPushApproval) && issue === undefined) throw new Error("--skip-plan-approval and --skip-push-approval go with --issue <n> only: Auto-pick and list runs set their own approvals");
-	const skips = resolveRunOptions({}, flags, plain);
+	const skips = resolveRunOptions({ autoApprove: false }, flags, plain); // only its own flags: a board job never takes the default skips (#188)
 	const seen = issue === undefined ? undefined : issueSeen(args, issue);
 	if (seen !== undefined && !skips.skipPlanApproval && !skips.skipPushApproval) throw new Error("--seen with --issue goes with a skip: without one, a person reads the plan anyway");
 	return { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}), ...(skips.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(skips.skipPushApproval ? { skipPushApproval: true } : {}), ...(seen !== undefined ? { seen } : {}) };

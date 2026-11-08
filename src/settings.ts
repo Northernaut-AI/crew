@@ -75,6 +75,10 @@ export interface CrewSettings {
 	autoAnswer?: boolean;
 	/** Calls that can wait go into one summary every this many minutes (#182, src/calls.ts), 1 to MAX_SUMMARY_MINUTES. Absent: 60. 0: no summary, each call at once. */
 	summaryMinutes?: number;
+	/** The stop list's size row (#188, src/list-stops.ts): more lines added and removed than this stops an unattended change. Absent: 2000. By hand only: raising it lowers a guard. */
+	maxChangedLines?: number;
+	/** Crew merges a PR it pushed with no person, behind green required checks (#116, ADR 0024, src/auto-merge.ts). Absent: off. A folder's own value wins. Never `.crew.json`. */
+	autoMerge?: boolean;
 }
 
 /** One folder's settings under `repos`. */
@@ -85,6 +89,8 @@ export interface RepoSettings {
 	tier2Exclude?: string[];
 	/** This folder's `autoAnswer`, over the global one. */
 	autoAnswer?: boolean;
+	/** This folder's `autoMerge`, over the global one. */
+	autoMerge?: boolean;
 }
 
 export const SPEND_WINDOWS = ["day", "month", "total"] as const;
@@ -112,9 +118,11 @@ export interface SettingsUpdate {
 	spendWindow?: SpendWindow;
 	autoAnswer?: boolean;
 	summaryMinutes?: number;
+	/** The global value, or the folder's with `repo` (#116). */
+	autoMerge?: boolean;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
@@ -213,7 +221,8 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "maxChangedLines"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	if (v.maxChangedLines !== undefined && !(Number.isInteger(v.maxChangedLines) && (v.maxChangedLines as number) >= 1 && (v.maxChangedLines as number) <= 100_000)) throw new Error("maxChangedLines must be a whole number from 1 to 100000");
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	checkTier2(v.tier2);
 	checkSpend(v);
@@ -230,8 +239,8 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 		for (const [repo, entry] of Object.entries(v.repos)) {
 			if (!isLocalPath(repo)) throw new Error(`repos: ${repo} must be an absolute local path without ..`);
 			if (!isPlainObject(entry)) throw new Error(`repos: ${repo} must be an object`);
-			for (const key of Object.keys(entry)) if (!["models", "tier2Paths", "tier2Exclude", "autoAnswer"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
-			if (entry.autoAnswer !== undefined && typeof entry.autoAnswer !== "boolean") throw new Error(`repos: ${repo}: autoAnswer must be true or false`);
+			for (const key of Object.keys(entry)) if (!["models", "tier2Paths", "tier2Exclude", "autoAnswer", "autoMerge"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
+			for (const key of ["autoAnswer", "autoMerge"]) if (entry[key] !== undefined && typeof entry[key] !== "boolean") throw new Error(`repos: ${repo}: ${key} must be true or false`);
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
 			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
 			if (entry.tier2Exclude !== undefined) cleanExclude(entry.tier2Exclude, `repos: ${repo}: tier2Exclude`, true);
@@ -262,6 +271,9 @@ export function settingsTier2(settings: CrewSettings, repo: string, platform: No
 
 /** `autoAnswer` for a job's main checkout: the folder's own value, else the global one, else on (#208). */
 export const autoAnswerFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoAnswer ?? settings.autoAnswer ?? true;
+
+/** `autoMerge` for a job's main checkout: the folder's own value, else the global one, else off (#116). */
+export const autoMergeFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoMerge ?? settings.autoMerge ?? false;
 
 /** No file: no settings. A broken file stops the command: falling back to defaults could silently change who approves. */
 export function readSettings(home: string): CrewSettings {
@@ -316,12 +328,13 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	}
 	if (update.repo !== undefined) {
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
-		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined) throw new Error("repo needs models, tier2Paths, tier2Exclude or autoAnswer");
+		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined && update.autoMerge === undefined) throw new Error("repo needs models, tier2Paths, tier2Exclude, autoAnswer or autoMerge");
 		const repo = resolve(update.repo);
 		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models. A key written another way (#82) is that entry.
 		const { [repoKey(next, repo) ?? repo]: old, ...others } = next.repos ?? {};
 		const entry: RepoSettings = { ...old };
 		if (update.autoAnswer !== undefined) entry.autoAnswer = update.autoAnswer; // the folder's own value (#208)
+		if (update.autoMerge !== undefined) entry.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
 		const models = update.models === undefined ? undefined : checkModels(update.models, "models");
 		if (models) {
 			if (Object.keys(models).length) entry.models = models;
@@ -342,6 +355,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		else delete next.repos;
 	} else {
 		if (update.autoAnswer !== undefined) next.autoAnswer = update.autoAnswer; // the layers before a person (#208): the panel can already grant
+		if (update.autoMerge !== undefined) next.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
 		if (update.models !== undefined) {
 			const models = checkModels(update.models, "models");
 			if (Object.keys(models).length) next.models = models;

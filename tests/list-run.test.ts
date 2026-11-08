@@ -682,11 +682,11 @@ describe("list run: the stop table (#96)", () => {
 		assert.match(listStopNote([f("lib/a.ts")], sourced)!, /a Tier 2 path from settings \(lib\/a\.ts\)/);
 		assert.match(listStopNote([f("package.json")], [])!, /package\.json or a lockfile/);
 		assert.match(listStopNote([f(".husky/pre-commit")], [])!, /git hooks or package manager config \(\.husky\/pre-commit\)/);
-		assert.deepEqual(PUSH_GUARD_GLOBS.filter((g) => !LIST_STOPS.some((r) => (r.id === "ci-deps" || r.id === "rules") && r.hits([f(g.replace("**/", "x/").replace("/**", "/a"))], []).length)), [], "the #77 list is the two rows together");
+		assert.deepEqual(PUSH_GUARD_GLOBS.filter((g) => !LIST_STOPS.some((r) => (r.id === "ci-deps" || r.id === "rules") && r.hits([f(g.replace("**/", "x/").replace("/**", "/a"))], [], {}).length)), [], "the #77 list is the two rows together");
 		assert.match(listStopNote([f("a.png", { binary: true })], [])!, /binary/);
 		assert.equal(listStopNote([f("a.png", { binary: true, status: "added" })], []), undefined, "an added binary loses nothing");
 		assert.match(listStopNote([f("vendor/sub", { gitlink: true })], [])!, /nested git repository/);
-		assert.deepEqual(LIST_STOPS.map((r) => [r.id, r.stops]), [["env", true], ["deleted", true], ["tier2", true], ["ci-deps", true], ["rules", true], ["git", true]], "rows to be decided stop");
+		assert.deepEqual(LIST_STOPS.map((r) => [r.id, r.stops]), [["env", true], ["secrets", true], ["deleted", true], ["tier2", true], ["ci-deps", true], ["rules", true], ["git", true], ["migrations", true], ["size", true]], "rows to be decided stop");
 	});
 
 	test("a row set to continue does not stop", () => {
@@ -736,11 +736,11 @@ describe("list run: the stop table (#96)", () => {
 		git("commit", "-qm", "two");
 		const changes = await diffChanges(repo, from, git("rev-parse", "HEAD"));
 		assert.deepEqual(changes.sort((a, b) => a.path.localeCompare(b.path)), [
-			{ path: ".env", status: "added", removed: 0 },
+			{ path: ".env", status: "added", removed: 0, added: 1 },
 			{ path: "a.txt", status: "modified", removed: 2 },
 			{ path: "b.bin", status: "modified", removed: 0, binary: true },
 			{ path: "old.txt", status: "deleted", removed: 1 },
-			{ path: "sub", status: "added", removed: 0, gitlink: true },
+			{ path: "sub", status: "added", removed: 0, added: 1, gitlink: true },
 		]);
 	});
 });

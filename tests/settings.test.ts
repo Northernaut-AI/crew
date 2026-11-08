@@ -213,26 +213,29 @@ describe("saving from the panel", () => {
 });
 
 describe("what a new job starts with", () => {
-	test("nothing set: asks for approval and files issues, as before", () => {
-		assert.deepEqual(resolveRunOptions({}, {}), {});
+	const SKIPS = { skipPlanApproval: true, skipPushApproval: true } as const;
+	test("nothing set: both approvals skipped with a gate (#188, ADR 0024), none with no gate, and issues filed", () => {
+		assert.deepEqual(resolveRunOptions({}, {}), SKIPS);
+		assert.deepEqual(resolveRunOptions({}, {}, true), {}, "no gate: a person approves both");
 	});
 
 	test("the global flags are the default", () => {
-		assert.deepEqual(resolveRunOptions({ skipPlanApproval: true, skipPushApproval: true, fileIssues: false }, {}), { skipPlanApproval: true, skipPushApproval: true, noIssues: true });
-		assert.deepEqual(resolveRunOptions({ skipPlanApproval: false, fileIssues: true }, {}), {});
+		assert.deepEqual(resolveRunOptions({ skipPlanApproval: true, skipPushApproval: true, fileIssues: false }, {}), { ...SKIPS, noIssues: true });
+		assert.deepEqual(resolveRunOptions({ skipPlanApproval: false, fileIssues: true }, {}), { skipPushApproval: true });
+		assert.deepEqual(resolveRunOptions({ skipPlanApproval: false, skipPushApproval: false }, {}), {}, "a person turns them off");
 	});
 
 	test("each approval has its own default, and the old autoApprove means both", () => {
-		assert.deepEqual(resolveRunOptions({ skipPlanApproval: true }, {}), { skipPlanApproval: true });
-		assert.deepEqual(resolveRunOptions({ skipPushApproval: true }, {}), { skipPushApproval: true });
-		assert.deepEqual(resolveRunOptions({ autoApprove: true }, {}), { skipPlanApproval: true, skipPushApproval: true });
+		assert.deepEqual(resolveRunOptions({ skipPlanApproval: false }, {}), { skipPushApproval: true });
+		assert.deepEqual(resolveRunOptions({ skipPushApproval: false }, {}), { skipPlanApproval: true });
+		assert.deepEqual(resolveRunOptions({ autoApprove: false }, {}), {}, "the old shorthand off turns both off");
 		assert.deepEqual(resolveRunOptions({ autoApprove: true, skipPushApproval: false }, {}), { skipPlanApproval: true }, "the settings' own skip beats the old shorthand");
 	});
 
 	test("crew runs the tests on the host only when asked: the setting, or the job's own flag (#76)", () => {
-		assert.deepEqual(resolveRunOptions({ runTests: true }, {}), { runTests: true });
-		assert.deepEqual(resolveRunOptions({}, { runTests: true }), { runTests: true });
-		assert.deepEqual(resolveRunOptions({ runTests: true }, { runTests: false }), {}, "the job's own flag beats the setting");
+		assert.deepEqual(resolveRunOptions({ runTests: true }, {}), { ...SKIPS, runTests: true });
+		assert.deepEqual(resolveRunOptions({}, { runTests: true }), { ...SKIPS, runTests: true });
+		assert.deepEqual(resolveRunOptions({ runTests: true }, { runTests: false }), SKIPS, "the job's own flag beats the setting");
 		assert.throws(() => checkSettings({ runTests: "yes" }), /runTests must be true or false/);
 		assert.throws(() => updateSettings({}, { runTests: true } as never), /unknown field: runTests/, "the panel cannot turn it on");
 	});
@@ -357,6 +360,6 @@ test("tier2: ask, proposal or skip; the panel may set it; only proposal is saved
 	assert.deepEqual(updateSettings({}, { tier2: "proposal" }), { tier2: "proposal" });
 	assert.deepEqual(updateSettings({ tier2: "proposal" }, { tier2: "ask" }), {}, "ask is the default: nothing saved");
 	assert.throws(() => updateSettings({}, { tier2: "yes" } as never), /tier2 must be/);
-	assert.deepEqual(resolveRunOptions({ tier2: "proposal" }, {}), { tier2: "proposal" });
-	assert.deepEqual(resolveRunOptions({ tier2: "skip" }, {}), {}, "skip is for board passes");
+	assert.deepEqual(resolveRunOptions({ tier2: "proposal" }, {}, true), { tier2: "proposal" });
+	assert.deepEqual(resolveRunOptions({ tier2: "skip" }, {}, true), {}, "skip is for board passes");
 });
