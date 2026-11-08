@@ -140,3 +140,28 @@ describe("the panel's default skips follow the same proof (GET /api/settings gat
 		}
 	});
 });
+
+describe("person-only commands of the three branches never start from a step", () => {
+	const none = { stepAncestor: () => undefined };
+	test("bench, precedents, merge and every command that runs or catches up an auto merge: refused under any step variable", async () => {
+		const { PERSON_ONLY } = await import("../src/decisions.ts");
+		const { refusedInStep, STEP_VARS } = await import("../src/step-guard.ts");
+		const { catchesUp } = await import("../src/auto-merge.ts");
+		for (const c of ["bench", "precedents", "merge", "pr-ready", "run", "resume", "approve", "reject", "board", "panel"]) assert.ok(PERSON_ONLY.has(c), c);
+		for (const c of PERSON_ONLY) for (const v of STEP_VARS) assert.match(refusedInStep(c, [], { [v]: "" }, none) ?? "", /is for a person/, `${c} with ${v}`);
+		assert.match(refusedInStep("issues", ["--file"], { CREW_ROLE: "worker" }, none) ?? "", /is for a person/);
+		const above = { stepAncestor: () => ({ pid: 9, role: "worker" }) };
+		for (const [c, rest] of [["bench", ["--yes"]], ["precedents", ["--remove", "x"]]] as const) assert.match(refusedInStep(c, [...rest], {}, above) ?? "", /process 9 above it has CREW_ROLE/, c);
+		// The catch-up of open merge phases runs only after a command, and only after one that a step is refused.
+		for (const c of ["status", "stats", "log", "issues", "bench", "precedents", "merge", "run", "resume", "approve"]) if (catchesUp(c, [])) assert.ok(refusedInStep(c, [], { CREW_ROLE: "worker" }, none), c);
+		assert.deepEqual(["status", "stats", "log"].map((c) => catchesUp(c, [])), [false, false, false]);
+	});
+
+	test("a Claude Code step (#220) carries the step variables too, so the same refusal holds there", async () => {
+		const { claudeEnv } = await import("../src/engines/claude.ts");
+		const { refusedInStep } = await import("../src/step-guard.ts");
+		const env = claudeEnv({ role: "worker", sessionId: "s", model: CLAUDE, tools: ["bash"], prompt: "p", cwd: "/repo", resume: false }, { PATH: "/usr/bin" }, {}, "linux");
+		assert.equal(env.CREW_ROLE, "worker");
+		for (const c of ["bench", "precedents", "merge", "run"]) assert.match(refusedInStep(c, [], env, none) ?? "", /inside a crew worker step/, c);
+	});
+});
