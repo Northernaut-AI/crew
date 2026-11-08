@@ -22,7 +22,7 @@ const risks = (job) => [GRANT_RISK, ...(job.issue !== undefined || job.pushTo ? 
 const commands = (n) => `${n} command${n === 1 ? "" : "s"}`;
 
 /** A command as a list line: no grant can allow it (`why`), or the gate's reason. */
-const line = (ask) => (ask.why ? `Cannot be granted (${ask.why}): ${shownCommand(ask.command)}` : `${shownCommand(ask.command)}  (${ask.reason})`);
+const line = (ask) => (ask.why ? `Cannot be granted (${ask.why}): ${shownCommand(ask.command)}` : `${shownCommand(ask.command)}  (${ask.reason}${ask.rejectedBefore ? "; you rejected it before in this repo: Approve replaces that answer" : ""})`);
 
 /** What happened and what to do, in place of explainStop for a parked job. */
 export function parkedWhy(job) {

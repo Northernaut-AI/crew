@@ -1,9 +1,10 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
 import { grantableAsk } from "./engines/durable-gate.ts";
 import { readsEnv } from "./engines/env-readers.ts";
-import { folderKey } from "./settings.ts";
 import type { Job } from "./types.ts";
 
 /**
@@ -19,7 +20,7 @@ export type DecidedBy = "person" | "judge" | "precedent";
 export type Outcome = "merged" | "rejected" | "reverted";
 
 export interface DecisionRow {
-	/** The job's main checkout, resolved: the folder `repos` in settings.json is keyed by (`folderKey` compares them). */
+	/** The repo: the job's main checkout as `precedentRepo` keys it (git's top level, real path; a line written before is keyed the same way when read). */
 	repo: string;
 	/** Exact, trimmed: as the gate compares a grant. */
 	command: string;
@@ -46,7 +47,7 @@ const MAX_PRECEDENT_CHARS = 32_000;
  * agent steered by issue text cannot merge a PR or approve its own job (#78). Not a boundary on its own: a step can unset the
  * variable, so the permission gate blocks these commands too. Here, so the CLI and the grant rules share one list.
  */
-export const PERSON_ONLY = new Set(["run", "approve", "reject", "resume", "delete", "publish", "merge", "pr-ready", "board", "fix-pr", "improve", "panel"]);
+export const PERSON_ONLY = new Set(["run", "approve", "reject", "resume", "delete", "publish", "merge", "pr-ready", "board", "fix-pr", "improve", "panel", "precedents"]);
 
 /** A crew command that acts for a person (`crew approve`, `node src/cli.ts merge`): never kept, whatever was granted. */
 function personOnly(command: string): boolean {
@@ -79,13 +80,50 @@ function readLines(home: string): Line[] {
 
 const append = (home: string, lines: Line[]) => lines.length && appendFileSync(decisionsFile(home), lines.map((l) => `${JSON.stringify(l)}\n`).join(""), { mode: 0o600 });
 
-/** The repo a job's decisions are kept under: its main checkout. */
+/** The folder a job's decisions are kept under: its main checkout. */
 export const jobRepo = (job: Pick<Job, "repo" | "baseRepo">): string => job.baseRepo ?? job.repo;
 
-/** Records `commands` as decided for `job`'s repo; a command that is not keepable is left out. Never a CI job: it has no person. */
-export function recordDecisions(home: string, job: Pick<Job, "id" | "repo" | "baseRepo" | "ci">, commands: string[], decision: Decision, by: DecidedBy, now = new Date()): void {
-	if (job.ci) return;
-	append(home, [...new Set(commands)].filter(keepable).map((command) => ({ repo: jobRepo(job), command, decision, by, job: job.id, time: now.toISOString() })));
+const repoKeys = new Map<string, string>();
+/**
+ * One key per repo, whatever path names it: git's top level of `dir` (a subfolder is its repo), its real path (a symlink is its target),
+ * in lower case on Windows and macOS. A folder git cannot read keeps its resolved path. Kept for the process.
+ */
+export function precedentRepo(dir: string, platform: NodeJS.Platform = process.platform): string {
+	const known = repoKeys.get(dir);
+	if (known !== undefined) return known;
+	let p = resolve(dir);
+	try {
+		p = execFileSync("git", ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim() || p;
+	} catch {
+		// not a repo, or gone: its resolved path
+	}
+	try {
+		p = realpathSync.native(p);
+	} catch {
+		// a folder that is gone keeps its path
+	}
+	const key = platform === "win32" || platform === "darwin" ? p.toLowerCase() : p;
+	repoKeys.set(dir, key);
+	return key;
+}
+
+/** A precedent's short id, for `crew precedents --remove` (#180): from its repo and command. */
+export const precedentId = (p: Pick<DecisionRow, "repo" | "command">): string => createHash("sha256").update(`${precedentRepo(p.repo)}\n${p.command}`).digest("hex").slice(0, 10);
+
+/** The commands `crew approve` of this parked job keeps for later jobs of its repo: none with `once`, for a CI or fix job, or none grantable. */
+export const keptOnApprove = (job: Pick<Job, "status" | "pendingCommands" | "ci" | "pushTo">, once: boolean): string[] =>
+	once || job.ci || job.pushTo || job.status !== "needs_human" ? [] : [...new Set((job.pendingCommands ?? []).filter((p) => !p.why).map((p) => p.command))].filter(keepable);
+
+/** The line `crew approve` prints when it kept grants: where, how many, and how to undo each. */
+export const keptLine = (job: Pick<Job, "repo" | "baseRepo">, kept: string[]): string => {
+	const repo = precedentRepo(jobRepo(job));
+	return `kept for later jobs in ${repo}: ${kept.length} command${kept.length === 1 ? "" : "s"}; undo: crew precedents --remove ${kept.map((command) => precedentId({ repo, command })).join(",")}`;
+};
+
+/** Records `commands` as decided for `job`'s repo; a command that is not keepable is left out. Never a CI job (no person) or a fix job (someone else's PR). */
+export function recordDecisions(home: string, job: Pick<Job, "id" | "repo" | "baseRepo" | "ci" | "pushTo">, commands: string[], decision: Decision, by: DecidedBy, now = new Date()): void {
+	if (job.ci || job.pushTo) return;
+	append(home, [...new Set(commands)].filter(keepable).map((command) => ({ repo: precedentRepo(jobRepo(job)), command, decision, by, job: job.id, time: now.toISOString() })));
 }
 
 /** A job ended: its decisions get its outcome. Only for a job that has decisions. */
@@ -97,14 +135,17 @@ export function recordOutcome(home: string, jobId: string, outcome: Outcome, now
 export function listPrecedents(home: string, repo?: string): Precedent[] {
 	const outcomes = new Map<string, Outcome>();
 	const rows = new Map<string, DecisionRow>();
-	const key = (r: { repo: string; command: string }) => JSON.stringify([folderKey(r.repo), r.command]);
+	const key = (r: { repo: string; command: string }) => JSON.stringify([precedentRepo(r.repo), r.command]);
 	for (const l of readLines(home)) {
 		if ("outcome" in l) outcomes.set(l.job, l.outcome);
 		else if ("removed" in l) rows.delete(key(l));
-		else if (l.by === "person" && (l.decision === "granted" || l.decision === "rejected") && typeof l.command === "string" && typeof l.repo === "string") rows.set(key(l), l);
+		else if (l.by === "person" && (l.decision === "granted" || l.decision === "rejected") && typeof l.command === "string" && typeof l.repo === "string") {
+			rows.delete(key(l)); // a newer answer moves to the end: the newest are kept when the list is cut
+			rows.set(key(l), { ...l, repo: precedentRepo(l.repo) });
+		}
 	}
 	return [...rows.values()]
-		.filter((r) => repo === undefined || folderKey(r.repo) === folderKey(repo))
+		.filter((r) => repo === undefined || r.repo === precedentRepo(repo))
 		.map((r) => (outcomes.has(r.job) ? { ...r, outcome: outcomes.get(r.job) } : r));
 }
 
