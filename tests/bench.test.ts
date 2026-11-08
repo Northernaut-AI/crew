@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { Bench, formatBench, pickBenchJobs } from "../src/bench.ts";
 import { refusedInStep } from "../src/cli.ts";
-import { DEFAULTS } from "../src/config.ts";
+import { type CrewConfig, DEFAULTS } from "../src/config.ts";
 import { GitTrialEnv } from "../src/improve/env.ts";
 import { benchMain } from "../src/stats-cli.ts";
 import { Store } from "../src/store.ts";
@@ -57,7 +57,9 @@ class BenchEngine implements Engine {
 	}
 }
 
-function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}) {
+const SANDBOXED = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
+
+function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}, cfg: CrewConfig = DEFAULTS) {
 	const r = repo();
 	const home = tmp();
 	const store = new Store(home);
@@ -70,13 +72,18 @@ function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}
 	store.save(job);
 	const engine = new BenchEngine(replies);
 	const tests: string[] = [];
-	const bench = new Bench(store, engine, new GitTrialEnv(join(home, "trials")), () => DEFAULTS, async (cwd) => (tests.push(cwd), { exitCode: 0 }), new FakeDocker(), "fake");
+	const env = new GitTrialEnv(join(home, "trials"));
+	const commits: string[] = [];
+	const commitAll = env.commitAll.bind(env);
+	env.commitAll = async (p: string, m: string) => (commits.push(m), commitAll(p, m));
+	const docker = new FakeDocker();
+	const bench = new Bench(store, engine, env, () => cfg, async (cwd) => (tests.push(cwd), { exitCode: 0 }), docker, "fake");
 	const clean = () => {
 		assert.deepEqual(readdirSync(join(home, "trials")).filter((f) => !f.startsWith(".")), [], "no worktree left");
 		assert.equal(gitIn(r.dir, "branch", "--list", "bench/*"), "", "no branch left");
 		assert.equal(gitIn(r.dir, "worktree", "list").split("\n").length, 1);
 	};
-	return { ...r, home, store, job, engine, bench, tests, clean };
+	return { ...r, home, store, job, engine, bench, tests, clean, commits, docker };
 }
 
 describe("crew bench (#178, ADR 0025)", () => {
@@ -120,6 +127,15 @@ describe("crew bench (#178, ADR 0025)", () => {
 		assert.match(run.jobs[0].error ?? "", /left bench\/.*nothing committed/);
 		assert.deepEqual(run.jobs[0].touches, { plan: 1, branch: 1 });
 		assert.equal(gitIn(s.dir, "rev-parse", "feature-x"), s.base, "the person's branch did not move");
+		s.clean();
+	});
+
+	test("a sandboxed worker that makes a git repository inside the trial: crew commits nothing (review B)", async () => {
+		const s = setUp({ planner: ["PLAN"], worker: [(req) => (mkdirSync(join(req.cwd, "sub", ".git"), { recursive: true }), writeFileSync(join(req.cwd, "sub", ".git", "config"), "[core]\n\tfsmonitor = touch /tmp/x\n"), { text: "did it", cost: 0.1 })] }, {}, SANDBOXED);
+		const run = await s.bench.run([s.job], 5);
+		assert.equal(run.jobs[0].status, "error");
+		assert.match(run.jobs[0].error ?? "", /git repository inside the trial: nothing committed/);
+		assert.deepEqual(s.commits, []);
 		s.clean();
 	});
 

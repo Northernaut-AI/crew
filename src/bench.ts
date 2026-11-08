@@ -11,7 +11,7 @@ import { withoutFindings } from "./issues.ts";
 import type { TouchCause } from "./job-events.ts";
 import { jobMetrics } from "./metrics.ts";
 import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
-import type { DockerCli } from "./sandbox.ts";
+import { nestedGitDirs, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
 import type { Engine, Job, Role, StepResult, TestRunner } from "./types.ts";
 
@@ -209,6 +209,7 @@ export class Bench {
 				r.bench.rounds = t.round;
 				// Before the commit: the worktree shares its branches with your repo, so a commit on another branch would land on yours.
 				if ((await this.env.branchOf(cwd)) !== branch) throw (touch("branch"), new Error(`the worker left ${branch}: nothing committed`));
+				if (cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("the worker made a git repository inside the trial: nothing committed (its config could run commands on the host)"); // as the job flow and improve
 				await this.env.commitAll(cwd, `bench: worker round ${t.round} (crew)`);
 				const head = await this.env.headOf(cwd);
 				if (head === head0) return void stop("commit");
