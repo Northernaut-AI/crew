@@ -289,6 +289,10 @@ test("the New job form has every control, with a label; the question is on by de
 	const js = ["app.js", "core.js", "screens.js", "settings.js"].map((f) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8")).join("\n");
 	for (const id of ["nj-issue", "nj-confirm", "nj-hooks", "nj-issues", "nj-cap", "nj-engine", "s-engine"]) assert.match(js, new RegExp(`<label for="${id}">`), id);
 	assert.match(js, /id="nj-confirm"[^>]* checked/);
+	// #195: the engine starts at Default, which sends no engine, so CREW_ENGINE still beats settings.json for a panel-started job.
+	assert.match(js, /<select id="nj-engine"[^>]*><option value="" selected>Default \(crew's CREW_ENGINE, else Settings: /);
+	assert.doesNotMatch(js, /id="nj-engine"[\s\S]{0,400}\$\{\(defaults\.engine \?\? "pi"\) === v \? "selected"/, "no engine is preselected");
+	assert.match(js, /\.\.\.\(!ci && \$\("#nj-engine"\)\?\.value \? \{ engine: \$\("#nj-engine"\)\.value \} : \{\}\)/, "an empty value sends no engine");
 	assert.match(js, /id="nj-issues"[^>]*\$\{defaults\.fileIssues \? "checked" : ""\}/, "filing starts from the settings");
 	assert.match(js, /<legend>Run without approval<\/legend>/, "one title over the skips");
 	for (const [id, step] of [["nj-skip-plan", "plan"], ["nj-skip-push", "push"]]) {

@@ -66,7 +66,8 @@ export function parseCostCap(text: string | undefined): number | undefined {
 /** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]` */
 export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const valueOf = (opt: string) => optionValue(args, opt);
-	if (args.includes("--no-issues")) throw new Error("--no-issues is for local jobs; a CI job files issues only with --file-issues"); if (args.includes("--engine")) throw new Error("--engine is for local jobs; a CI job runs on pi");
+	if (args.includes("--no-issues")) throw new Error("--no-issues is for local jobs; a CI job files issues only with --file-issues");
+	if (args.includes("--engine")) throw new Error("--engine is for local jobs; a CI job runs on pi");
 	for (const f of ["--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval"]) if (args.includes(f)) throw new Error(`${f} is for local jobs; a CI job asks for a person only with --confirm-pr`);
 	const models = parseModelArgs(args);
 	const issue = valueOf("--issue");

@@ -79,7 +79,8 @@ async function newJobSheet() {
 			<div><label for="nj-base">Start from branch (optional, not for CI mode)</label>
 			<input id="nj-base" class="field" autocapitalize="off" autocorrect="off" placeholder="origin's default branch" aria-describedby="nj-base-help"><p id="nj-base-help" class="muted">The review and the PR go against this branch.</p></div>
 			<div id="nj-engine-wrap"><label for="nj-engine">Agent engine (not for CI mode)</label>
-			<select id="nj-engine" class="field" aria-describedby="nj-engine-help">${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(defaults.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select><p id="nj-engine-help" class="muted">The job keeps this engine for Approve and Resume.</p></div>
+			<select id="nj-engine" class="field" aria-describedby="nj-engine-help"><option value="" selected>Default (crew's CREW_ENGINE, else Settings: ${esc(ENGINE_OPTIONS.find(([v]) => v === (defaults.engine ?? "pi"))?.[1] ?? "northernaut-pi")})</option>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>
+			<p id="nj-engine-help" class="muted">The job keeps this engine for Approve and Resume. Default sends no engine, so the crew process decides as for crew run.</p></div>
 		</div>
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-ci" aria-describedby="nj-ci-help"><label for="nj-ci">Run in CI mode (crew run --ci)</label></div>
 		<div id="nj-ci-help" class="flag-help">
