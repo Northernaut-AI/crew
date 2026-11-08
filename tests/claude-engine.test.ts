@@ -118,7 +118,8 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_NO_HOOK_EVENTS: "1" })).runStep(req()), /did not answer tool call toolu_01read before it ran/, "no hook events at all (a settings file Claude Code ignored): stopped at the first tool");
 	});
 
-	test("a killed step: killTree on abort, no result, its spend unknown and counted $0", async (t) => {
+	test("a killed step: killTree on abort, no result, its spend unknown and counted as its whole budget", async (t) => {
+		writeFileSync(join(s.dir, "empty.jsonl"), `${readFileSync(STEP_STREAM, "utf8").split("\n")[0]}\n`);
 		let child: ChildProcess | undefined;
 		t.after(() => {
 			try {
@@ -134,11 +135,14 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 		for (let i = 0; i < 100 && !existsSync(`${s.out}.json`); i++) await new Promise((r) => setTimeout(r, 50));
 		await new Promise((r) => setTimeout(r, 300));
 		abort.abort(new Error("rejected from another process"));
-		await assert.rejects(step, (e: Error & { cost?: number }) => /rejected from another process/.test(e.message) && !e.cost);
+		await assert.rejects(step, (e: Error & { cost?: number }) => /rejected from another process/.test(e.message) && e.cost === 4.567, "its spend is unknown: the whole budget counts, so N resumes cannot spend N times what is left");
 		await new Promise((r) => setTimeout(r, 300));
 		assert.throws(() => process.kill(child!.pid!, 0), /ESRCH/, "the process is gone");
 		const timedOut = engine(fakeEnv({ FAKE_CLAUDE_HANG: "1" }), { timeoutMs: 1500 }).runStep(req());
-		await assert.rejects(timedOut, /timed out after .* its spend is unknown, and crew counts \$0/);
+		await assert.rejects(timedOut, (e: Error & { cost?: number }) => /timed out after .* its spend is unknown, so crew counts the step's whole budget \(\$4\.57\)/.test(e.message) && e.cost === 4.567);
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_SKIP: "toolu_01read" })).runStep(req()), (e: Error & { cost?: number }) => /did not answer tool call toolu_01read/.test(e.message) && e.cost === 4.567, "a step crew stopped counts its budget too");
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: join(s.dir, "empty.jsonl") })).runStep(req()), (e: Error & { cost?: number }) => /no result/.test(e.message) && e.cost === 4.567);
+		await assert.rejects(new ClaudeEngine({ command: join(s.dir, "no-such-claude"), home: s.home, piRepo: s.piRepo, env: fakeEnv() }).runStep(req()), (e: Error & { cost?: number }) => /ENOENT/.test(e.message) && e.cost === undefined, "claude did not start: nothing spent");
 	});
 
 	test("the env: CREW_* job variables from the job only, crew's Claude Code folder, every CLAUDE_* of crew's own dropped", async () => {
@@ -242,7 +246,8 @@ describe("Claude Code's stream and its errors (#172)", () => {
 	});
 
 	test("no result event: spend unknown; a final message with no text fails", () => {
-		assert.match(error('{"type":"system","subtype":"init"}\n').message, /ended with no result: its spend is unknown, and crew counts \$0/);
+		assert.equal(error('{"type":"system","subtype":"init"}\n').cost, undefined, "no result: no cost on the error (the engine counts the budget)");
+		assert.match(error('{"type":"system","subtype":"init"}\n').message, /ended with no result: its spend is unknown/);
 		assert.match(error(result({ result: " " })).message, /final message has no text/);
 	});
 

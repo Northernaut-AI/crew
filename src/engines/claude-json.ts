@@ -104,7 +104,7 @@ export class ClaudeJsonCollector {
 
 	/**
 	 * The step's result, checked. `log`: the gate log of this attempt; `loginHint`: what a person runs when Claude Code has no login. Throws:
-	 * - a line over 5 MB, or no `result` event (killed, crashed: its spend is unknown, and crew counts $0, ADR 0021);
+	 * - a line over 5 MB, or no `result` event (killed, crashed: its spend is unknown, and ClaudeEngine counts the step's whole budget, ADR 0021);
 	 * - "the permission gate did not see N tool calls": a `tool_use` with no log line, so it may have run unchecked;
 	 * - the budget error (`error_max_budget_usd`) as "over budget", never a fallback case;
 	 * - any other error with `stopReason` "error" and `modelError`, which `runWithFallback` reads (#117).
@@ -112,11 +112,13 @@ export class ClaudeJsonCollector {
 	result(log: GateLogLine[], loginHint: string): StepResult {
 		if (this.buf && !this.skipping) this.line(this.buf);
 		this.buf = "";
-		if (this.tooLarge) throw new Error("a line of Claude Code's stream was larger than 5 MB; refusing the step");
-		if (this.stopped) throw new Error(this.stopped);
 		const end = this.end;
-		if (!end) throw new Error(`Claude Code ended with no result: its spend is unknown, and crew counts $0 for this attempt (last output: ${this.tail || "none"})`);
-		const cost = typeof end.total_cost_usd === "number" && end.total_cost_usd > 0 ? end.total_cost_usd : 0;
+		// With no result the spend is unknown: the error has no cost, and ClaudeEngine counts the step's budget.
+		const cost = typeof end?.total_cost_usd === "number" && end.total_cost_usd > 0 ? end.total_cost_usd : 0;
+		const refuse = (message: string) => (end ? withCost(new Error(message), cost) : new Error(message));
+		if (this.tooLarge) throw refuse("a line of Claude Code's stream was larger than 5 MB; refusing the step");
+		if (this.stopped) throw refuse(this.stopped);
+		if (!end) throw new Error(`Claude Code ended with no result: its spend is unknown (last output: ${this.tail || "none"})`);
 		const seen = new Set(log.map((l) => l.tool_use_id));
 		const unseen = [...this.toolUses].filter((id) => !seen.has(id));
 		if (unseen.length) throw withCost(new Error(`the permission gate did not see ${unseen.length} tool call${unseen.length === 1 ? "" : "s"} (${unseen.slice(0, 3).join(", ")}): the step may have run a tool unchecked, so crew refuses its result`), cost);

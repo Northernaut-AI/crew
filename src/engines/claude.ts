@@ -251,8 +251,10 @@ export class ClaudeEngine implements Engine {
 		return new Promise((resolve, reject) => {
 			const child = this.spawnClaude(cmd, cmdArgs, { cwd: req.cwd, windowsHide: true, windowsVerbatimArguments: isCmd, detached: process.platform !== "win32", env });
 			const collector = new ClaudeJsonCollector();
-			// A cut-off step reported no result: its spend is unknown, and crew counts $0 (ADR 0021).
-			const fail = (e: unknown) => reject(withCost(e, 0));
+			// A cut-off step reported no result: its spend is unknown, so it counts the whole budget Claude Code was held to (ADR 0021). So N resumes cannot spend N times what is left.
+			const budget = req.budgetUsd ?? 0;
+			const unknown = `its spend is unknown, so crew counts the step's whole budget ($${budget.toFixed(2)})`;
+			const fail = (e: unknown) => reject(withCost(e, budget));
 			// A tool ran that the hook did not answer (a settings file Claude Code ignored, managed settings that drop hooks): stop at once.
 			collector.onStop = (why) => {
 				killTree(child.pid);
@@ -267,7 +269,7 @@ export class ClaudeEngine implements Engine {
 			const limit = req.timeoutMs ?? this.timeoutMs;
 			const timer = setTimeout(() => {
 				killTree(child.pid);
-				fail(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min; its spend is unknown, and crew counts $0 for it`));
+				fail(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min; ${unknown}`));
 			}, limit);
 			child.stdout.on("data", (d) => {
 				collector.push(String(d));
@@ -283,15 +285,15 @@ export class ClaudeEngine implements Engine {
 			child.stderr.on("data", (d) => (err = (err + d).slice(-4000)));
 			child.on("error", (e) => {
 				clearTimeout(timer);
-				fail(e);
+				reject(e); // claude did not start (ENOENT): nothing was spent
 			});
 			child.on("close", (code) => {
 				clearTimeout(timer);
 				try {
-					if (!collector.finished) return fail(Object.assign(new Error(`claude exited ${code} with no result (${err.slice(-500).trim() || collector.tail || "no output"}); its spend is unknown, and crew counts $0 for it`), /session id \S+ is already in use/i.test(err) ? { sessionInUse: true } : {}));
+					if (!collector.finished) return fail(Object.assign(new Error(`claude exited ${code} with no result (${err.slice(-500).trim() || collector.tail || "no output"}); ${unknown}`), /session id \S+ is already in use/i.test(err) ? { sessionInUse: true } : {}));
 					resolve(collector.result(parseGateLog(readFileSync(files.log, "utf8")), files.login));
 				} catch (e) {
-					reject(e);
+					reject(e); // a run that ended with a result: its cost is on the error
 				}
 			});
 			// Claude Code may exit before it reads its prompt: the close handler reports why, so the broken pipe is no second error.
