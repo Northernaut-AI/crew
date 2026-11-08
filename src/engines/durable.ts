@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { piRepoDir } from "../config.ts";
+import { stepEnv } from "../engine.ts";
 // shortcut: chord is a transitive dependency of pi-durable 1.5.0, resolved through npm hoisting; declare it exactly once pi-durable stops hoisting it or crew imports more of it.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
@@ -17,6 +18,26 @@ import { gateDecision, jevDecision, loadGateRules, needsJev, Refusals } from "./
 import { askJev, type JevAccess, jevAccess, withJevNote } from "./jev.ts";
 
 const ctx = BACKGROUND_CONTEXT;
+
+/** Secrets crew's own process needs for the models and Jev; a step's commands never get them (#205, #206). */
+const SECRET = /(_API_KEY|_TOKEN|_SECRET|_SECRET_ACCESS_KEY|_PASSWORD)$/i;
+
+/** A step's command environment: what a Pi step gets (`stepEnv`), minus every SECRET. */
+export const durableStepEnv = (req: StepRequest, base: NodeJS.ProcessEnv): Record<string, string> =>
+	Object.fromEntries(Object.entries(stepEnv(req, base, [])).filter((e): e is [string, string] => e[1] !== undefined && !SECRET.test(e[0])));
+
+/** Pi Durable's local environment, with every command run in `stepEnvironment` alone: never crew's process environment (Pi Durable's default). */
+class StepExecutionEnv extends NodeExecutionEnv {
+	private readonly stepEnvironment: Record<string, string>;
+	constructor(cwd: string, env: Record<string, string>) {
+		super({ cwd });
+		this.stepEnvironment = env;
+	}
+
+	override exec(...[command, options, context]: Parameters<NodeExecutionEnv["exec"]>): ReturnType<NodeExecutionEnv["exec"]> {
+		return super.exec(command, { ...options, env: { ...this.stepEnvironment, ...options?.env }, inheritEnv: false }, context);
+	}
+}
 
 /** Which conversation each crew session (`<job>-<role>-r<round>`) runs in, inside its job's database. */
 const Sessions = defineDoc<{ ids: Record<string, number> }>({
@@ -34,7 +55,8 @@ const Sessions = defineDoc<{ ids: Record<string, number> }>({
  * - The northernaut-pi permission gate runs as a `beforeTool` hook (src/engines/durable-gate.ts), with the rules
  *   loaded from `<piRepo>/extensions/lib/gate-rules.ts` (ab2a368 or later). A command the rules leave unchecked goes to Jev in
  *   crew's process, as in the Pi gate (src/engines/jev.ts, #205); with no Jev key it is refused.
- * - Models from the environment's API keys only (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...); no Pi logins.
+ * - Models from the environment's API keys only (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...); no Pi logins. The harness's model calls
+ *   run in crew's process with them; a step's commands get the Pi step's environment with no key or token (`durableStepEnv`).
  */
 export class DurableEngine implements Engine {
 	readonly sandbox = false;
@@ -94,11 +116,12 @@ export class DurableEngine implements Engine {
 		registry.install(CodingTools);
 		registry.install(Crew);
 
+		const commandEnv = durableStepEnv(req, process.env);
 		const jobId = req.sessionId.split("-")[0];
 		if (!/^\w+$/.test(jobId)) throw new Error(`refusing session id ${req.sessionId}`);
 		mkdirSync(join(this.home, "durable"), { recursive: true });
 		const storage = await openNodeSqliteStorage(join(this.home, "durable", `${jobId}.sqlite`));
-		const harness = await Harness.open(storage, { models, registry, env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? req.cwd }) }, ctx);
+		const harness = await Harness.open(storage, { models, registry, env: ({ cwd }) => new StepExecutionEnv(cwd ?? req.cwd, commandEnv) }, ctx);
 		this.open.add(harness);
 		let timer: NodeJS.Timeout | undefined;
 		try {

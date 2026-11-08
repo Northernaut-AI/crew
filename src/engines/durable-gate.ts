@@ -150,8 +150,28 @@ function decide(input: GateInput, rules: GateRules): { block: true; reason: stri
 export const JEV_THRESHOLD = 0.3;
 export const JEV_MAX_CHARS = 4000;
 
-/** The gate's refusal of a command its rules leave unchecked: the one command the Pi gate asks Jev about, after every other rule (#205). */
-export const needsJev = (reason: string | undefined, command: string): boolean => reason === ask("Unchecked command", command).reason;
+/**
+ * Whether a command reads the process environment, where crew's own keys could be (#205): Jev's question is about damage only, so it
+ * rates printing a secret as safe. `env` or `printenv` as a word (any arguments), `set` alone, `export` alone or `-p`, `declare` or
+ * `typeset` with `-x` or `-p`, `compgen -e`, and any `environ` (`/proc/<pid>/environ`, Python's `os.environ`), `process.env`, `getenv`,
+ * Perl's `%ENV`/`$ENV{`, Ruby's `ENV[`, `Deno.env`; and a `$` expansion or a backtick, which reads a variable itself. Words are read with
+ * quotes dropped (`e'nv'`). Wider than needed on purpose: such a command is refused, and a person may grant it.
+ */
+export function readsEnv(command: string): boolean {
+	const segments = command.split(/[\n;&|()]+/).map((s) => s.trim());
+	// Backslashes as the shell drops them (`e\nv`), and as path separators (`C:\bin\env.exe`).
+	const words = [command.replace(/['"\\]/g, ""), command.replace(/['"]/g, "")].flatMap((c) => c.split(/[\s;&|()<>`=]+/)).map((w) => w.replace(/^.*[\\/]/, "").toLowerCase());
+	return words.some((w) => w === "env" || w === "printenv" || w === "env.exe" || w === "printenv.exe")
+		|| segments.some((s) => s === "set" || /^export(\s+-p\b.*)?$/.test(s) || /^(declare|typeset)\s+-\w*[xp]/.test(s) || /^compgen\s+-\w*e/.test(s))
+		|| /`|\$[\w{(]/.test(command)
+		|| /environ|process\s*\.\s*env\b|process\s*\[\s*["'`]env|getenv|[%$]ENV\b|\bENV\s*\[|Deno\s*\.\s*env/i.test(command);
+}
+
+/**
+ * The gate's refusal of a command its rules leave unchecked: the one command the Pi gate asks Jev about, after every other rule (#205).
+ * A command that reads the environment (`readsEnv`) stays refused: Jev would rate it safe.
+ */
+export const needsJev = (reason: string | undefined, command: string): boolean => reason === ask("Unchecked command", command).reason && !readsEnv(command);
 
 /** Jev's answer as a probability: a number from 0 to 1. Anything else (NaN too) is no answer, which refuses: fail closed. */
 export const jevProbability = (v: unknown): number | undefined => (typeof v === "number" && v >= 0 && v <= 1 ? v : undefined);
