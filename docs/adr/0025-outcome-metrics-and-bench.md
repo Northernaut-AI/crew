@@ -1,0 +1,52 @@
+# 0025. Outcome metrics and a benchmark of past jobs: what counts as a person touch
+
+Date: 2026-11-08
+Status: Proposed
+Deciders: Furkan, oecer
+
+## Context
+The owner wants crew to call a person only when it is really necessary (ADR 0023). Nothing measures whether that works: `crew stats` shows status, step time and cost (#177). A change to a skill, a prompt, a model or the engine (#172) has no fair measure before it ships either (#178).
+
+Most facts are in crew's home already: each job file (`steps`, `round`, `verdict`, `answers`, `checkpoints`, `prUrl`, `pushedSha`, `autoPushed`), `decisions.jsonl` (a job's `outcome`, `reverted`). One fact is not: a job file holds only its current status, so the stops a person answered in the past are gone once the job goes on. Limits: no network for metrics, no new dependency, every source file at most 400 lines, and nothing a step can write.
+
+## Decision
+**A person touch** is one answer of a person to a job that waited for one: `crew approve`, `crew reject` and `crew resume` of a stopped job (CLI or panel). Its cause is the stop it answered:
+
+| Cause | The stop |
+| --- | --- |
+| `plan` | the plan approval (`awaiting_plan_approval`) |
+| `push` | the push approval (`awaiting_push_approval`), not a Tier 2 one |
+| `park` | `needs_human` on refused commands (`pendingCommands`) |
+| `tier2` | a Tier 2 stop: a proposal, or a push approval for NEEDS HUMAN or a Tier 2 note |
+| `tests` | the tests still fail after the fix rounds |
+| `verdict` | no verdict |
+| `rounds` | still REQUEST CHANGES after `maxReviewRounds` |
+| `conflict` | the base branch: a conflict, or it kept moving |
+| `commit` | the worker made no commit |
+| `branch` | a step left the job branch |
+| `cap` | `over_budget` |
+| `failed` | `failed` (a resume) |
+| `triage` | a New job's triage asks |
+| `other` | any other `needs_human` |
+
+A crash resume of a running job, a list run's own resume, crew's automatic answers, precedents and the judge are not person touches. A list run's Cancel is a reject, so it counts.
+
+- **One new fact, `job.events` (`src/job-events.ts`).** Each stop for a person (`kind: "stop"`, from `Crew.stop`) and each person answer (`kind: "person"`, with `act`: approve, reject or resume) is one entry with its `time` and `cause`. A new job starts with `events: []`. A job saved before has no `events`: its touches, park and rounds stop are **unknown**, never zero, and each total says how many jobs it knows. The job file is crew's state, which the gate keeps steps out of (as `decisions.jsonl`). At most 200 entries a job (the oldest go first).
+- **The metrics (`src/metrics.ts`).** Pure derivation from the job files and `decisions.jsonl`, per job and over a window (default 30 days, by `createdAt`), for all folders and per folder (the main checkout): person touches by cause and in total, the jobs with zero touches, worker rounds, the jobs that stopped on `rounds`, the park rate (known jobs with a `park` stop), automatic answers that worked or failed (`answers[].result`), judge grants that worked (a checkpoint `checked` and not `restored`) or failed (`restored`), PRs pushed, merged by crew and reverted, and cost per merged PR. Crew does not ask GitHub: a PR a person merged is not known, so `merged` counts only crew's own merges. Hooks for #116 and #189 read `job.autoMerge.merged.sha` and `job.autoMerge.revert` when a job has them, and a `reverted` outcome in `decisions.jsonl`.
+- **`crew stats [--days N] [--folder X] [--json]`** prints the metrics under the step table; `--json` adds them under `outcomes`. The panel's System page has an **Outcomes** card for the last 30 days: a table per folder in a `<details>`, every text escaped.
+- **`crew bench` (`src/bench.ts`).** Replays past finished jobs (`--jobs a,b` or the last `--last N`, default 5, finished local jobs with a plan and a start commit) with the current skills, prompts, models and engine. Each job gets a scratch worktree at its start commit (crew improve's `GitTrialEnv`), and runs the planner, the worker and the reviewer as a job would, up to `maxReviewRounds`, with the job's saved allowed list and repo commands and the person's precedents for its repo. Crew runs the job's tests there only when the job ran them (`runTests`). Per job: tests passed, rounds, the person touches it would have needed (by the causes above; every park counts, as the judge is not asked), cost; and the totals beside the job's own. It never pushes, never opens a PR, never writes the job file or `decisions.jsonl`, checks that the person's checkout is as it was after every step (as improve does), and deletes its worktrees and branches, also when a step fails. It prints the estimate (the jobs' own cost) and the cap before it starts, and spends only with `--yes`. The cap is crew improve's: `$5` by default (`--cost-cap` up to `MAX_COST_CAP_USD`), `STEP_RESERVE_USD` before each step, `FAILED_STEP_ESTIMATE_USD` for a failed one, and it does not start while crew's spending cap is reached. The result goes to `<CREW_HOME>/bench/<id>.json`, so two runs can be compared.
+- `crew bench` is a person-only command (`PERSON_ONLY`): a step never starts one.
+
+## Options considered
+- Do nothing: no number shows whether a change reduces person touches.
+- Count touches from what the job file holds today (flags such as `skipPlanApproval`, the current note): wrong for every job that stopped twice, and a guess for causes. Not chosen.
+- A separate `touches.jsonl` in crew's home: survives `crew delete`, but a second file to keep in step with the job. Not chosen: the job file holds its own history, and a deleted job leaves the metrics.
+- Ask GitHub whether each PR merged (#177's idea): network, a token and time for a local report. Not chosen; crew's own merges (#116) are known without it.
+- A bench that runs the real dispatcher in a second crew home: exact, but it would record decisions, calls and the spending window, and needs every action faked. Not chosen: a bounded loop of the same prompts.
+- Events on the job, pure metrics, and a bench on improve's trial runner (chosen).
+
+## Consequences
+- The owner can see touches per job by cause, and compare a bench run with the jobs' own result before a change ships.
+- Old jobs show as unknown until they age out of the window.
+- A bench run spends money: capped, confirmed, and counted toward no job. It does not replay the judge, so its touches are an upper bound.
+- `src/bench.ts` and `src/improve/trial.ts` (the shared trial step) join Tier 2: they spend money. `src/metrics.ts` and `src/job-events.ts` decide no permission and stay out.
