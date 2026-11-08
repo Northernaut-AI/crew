@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { ARC_TOOLS, piRepoDir, SAFE_ARG, SAFE_PATH, validModelName } from "../config.ts";
 import { isClosedPipe, killTree, stepEnv, withCost } from "../engine.ts";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
@@ -97,6 +97,8 @@ export function claudeSettings(node: string, hook: string): object {
 	return {
 		hooks: { PreToolUse: [{ matcher: "", hooks: [{ type: "command", command: node, args: [hook], timeout: 30, onFailure: "block" }] }] },
 		disableBundledSkills: true,
+		// A skill's inline shell (!`cmd`) runs with no tool call, so no hook sees it.
+		disableSkillShellExecution: true,
 		enabledPlugins: Object.fromEntries(PLUGINS_OFF.map((p) => [`cc-plugin-${p}@builtin`, false])),
 	};
 }
@@ -123,6 +125,26 @@ export function claudeEnv(req: StepRequest, base: NodeJS.ProcessEnv, hook: Recor
 
 /** The skills of a plugin source folder: each `<name>/SKILL.md`, but `release` (it tags and publishes). */
 const skillNames = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name !== "release" && existsSync(join(dir, d.name, "SKILL.md"))).map((d) => d.name) : []);
+
+/** `child` is `parent` or inside it; path.relative compares as the platform does (on Windows in any case). */
+const isUnder = (child: string, parent: string) => {
+	const rel = relative(parent, child);
+	return rel === "" || !(rel === ".." || /^\.\.[\\/]/.test(rel) || isAbsolute(rel));
+};
+
+/**
+ * Refuses skills that could run code past the gate (#172): a source folder inside the step's project (the worker could write the skills
+ * its next step loads), and a SKILL.md whose front matter has `hooks` (they run as the skill loads) or `allowed-tools` (tools with no
+ * permission check).
+ */
+function checkSkills(source: string, names: string[], cwd: string): void {
+	if (existsSync(source) && isUnder(realpathSync.native(source), realpathSync.native(cwd))) throw new Error(`the skills folder ${source} is inside the step's project ${cwd}: a step there could change the skills crew loads; refusing the step`);
+	for (const n of names) {
+		const head = readFileSync(join(source, n, "SKILL.md"), "utf8").match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
+		const key = /^(hooks|allowed[-_]?tools)\s*:/im.exec(head)?.[1];
+		if (key) throw new Error(`the skill ${n} (${join(source, n, "SKILL.md")}) sets \`${key}\` in its front matter, which Claude Code would apply with no crew gate; refusing the step`);
+	}
+}
 
 /** A skill's `description:` from its front matter. */
 const describe = (file: string): string => readFileSync(file, "utf8").match(/^---\r?\n[\s\S]*?^description:\s*(.+)$/m)?.[1].trim() ?? "";
@@ -165,6 +187,7 @@ export class ClaudeEngine implements Engine {
 		if (!this.env.ANTHROPIC_API_KEY && hasClaudeLogin(this.configDir) === false) throw new Error(login);
 		const source = req.skillsDir ?? join(this.piRepo, "skills");
 		const names = skillNames(source);
+		checkSkills(source, names, req.cwd);
 		const log = join(dir, "gate-log.jsonl");
 		// Checked before anything is written: the arguments, and the environment's refusals.
 		const args = claudeArgs({ session: req.sessionId, resume: req.resume, model: req.model, tools: req.tools, dir, budgetUsd: req.budgetUsd });

@@ -70,6 +70,7 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts"]) assert.equal(readFileSync(join(gate, f), "utf8"), readFileSync(join(import.meta.dirname, "..", "src", "engines", f), "utf8"), `${f} is the snapshot`);
 		assert.equal(readFileSync(join(gate, "gate-rules.ts"), "utf8"), readFileSync(join(s.piRepo, "extensions", "lib", "gate-rules.ts"), "utf8"), "the gate rules from the northernaut-pi checkout");
 		assert.equal(settings.disableBundledSkills, true);
+		assert.equal(settings.disableSkillShellExecution, true, "a skill's inline shell would run with no tool call");
 		assert.equal(settings.enabledPlugins["cc-plugin-tips@builtin"], false);
 		const plugin = value(ran().args, "--plugin-dir");
 		assert.ok(existsSync(join(plugin, "skills", "planner", "SKILL.md")) && !existsSync(join(plugin, "skills", "release")), "northernaut-pi's skills, without release");
@@ -151,6 +152,21 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 		} finally {
 			writeFileSync(login, "{}");
 		}
+	});
+
+	test("skills that could run code past the gate refuse the step: a folder in the project, hooks or allowed-tools", async () => {
+		const skills = (dir: string, front: string) => {
+			mkdirSync(join(dir, "fixer"), { recursive: true });
+			writeFileSync(join(dir, "fixer", "SKILL.md"), `---\nname: fixer\ndescription: d\n${front}---\n# fixer\n`);
+			return dir;
+		};
+		const inside = skills(join(s.project, ".skills"), "");
+		await assert.rejects(engine().runStep(req({ skillsDir: inside })), /the skills folder .* is inside the step's project/);
+		rmSync(inside, { recursive: true, force: true });
+		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-hooks"), "hooks:\n  PreToolUse: []\n") })), /the skill fixer .* sets `hooks` in its front matter/);
+		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-tools"), "allowed-tools: Bash(*)\n") })), /sets `allowed-tools` in its front matter/);
+		const fine = await engine().runStep(req({ skillsDir: skills(join(s.dir, "s-fine"), "") }));
+		assert.equal(fine.toolCalls, 4, "an ordinary skills folder outside the project runs");
 	});
 
 	test("a step with no budget, or none left, does not start; nor one with a sandbox", async () => {
