@@ -3,15 +3,19 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
+import { autoSelect, cardStale, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
 
-const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js"].map(ui).join("\n");
+/** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
+const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+/** Every stylesheet of the panel, in the order the pages load them. */
+const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "docs.css"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "inbox.js", "jobs.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -187,16 +191,110 @@ describe("panel UI helpers", () => {
 		assert.equal(formatElapsed(3_900_000), "1h 5m");
 	});
 
-	test("the job list puts what waits for you first, then what runs, and keeps the server's order in each group", () => {
-		const j = (id: string, next: string) => ({ id, next });
-		const groups = groupJobs([j("old-done", "none"), j("a", "approve"), j("run", "watch"), j("b", "resume"), j("c", "reject"), j("new-done", "none")]);
-		assert.deepEqual(groups.map((g: { title: string }) => g.title), ["Waiting for you", "Running", "Finished"]);
-		assert.deepEqual(groups[0].jobs.map((x: { id: string }) => x.id), ["a", "b", "c"]);
-		assert.deepEqual(groups[1].jobs.map((x: { id: string }) => x.id), ["run"]);
-		assert.deepEqual(groups[2].jobs.map((x: { id: string }) => x.id), ["old-done", "new-done"]);
-		assert.deepEqual(groupJobs([j("x", "none")]).map((g: { title: string }) => g.title), ["Finished"], "an empty group is not shown");
-		assert.deepEqual(groupJobs([]), []);
+	test("the inbox: Needs you first (also when empty), held push approvals apart, then Running, then Finished today and earlier, folded", () => {
+		const now = Date.parse("2026-11-08T15:00:00");
+		const today = new Date(now - 3_600_000).toISOString();
+		const before = new Date(now - 3 * 86_400_000).toISOString();
+		const j = (id: string, next: string, updatedAt = today) => ({ id, next, updatedAt });
+		const jobs = [j("old-done", "none", before), j("a", "approve"), j("run", "watch"), j("b", "resume"), j("held", "approve"), j("c", "reject"), j("new-done", "none")];
+		const groups = inboxGroups(jobs, ["held"], now);
+		assert.deepEqual(groups.map((g: { key: string }) => g.key), ["needs", "held", "running", "today", "earlier"]);
+		assert.deepEqual(groups.map((g: { jobs: { id: string }[] }) => g.jobs.map((x) => x.id)), [["a", "b", "c"], ["held"], ["run"], ["new-done"], ["old-done"]]);
+		assert.deepEqual(groups.map((g: { collapsed?: boolean }) => !!g.collapsed), [false, true, false, true, true], "Needs you and Running are open; the rest fold");
+		assert.deepEqual(inboxGroups([j("x", "watch")], [], now).map((g: { key: string }) => g.key), ["needs", "running"], "Needs you shows even when empty; other empty groups do not");
+		assert.deepEqual(inboxGroups([], [], now).map((g: { jobs: unknown[] }) => g.jobs.length), [0]);
 		assert.deepEqual(["approve", "resume", "reject", "watch", "none"].map((next) => isWaiting({ next })), [true, true, true, false, false]);
+	});
+
+	test("a phone shows Needs you first: the filters wait behind one Filter button with a count; from 768 px they always show", () => {
+		const jobs = ui("jobs.js");
+		assert.match(jobs, /const active = \[status, q, folder && !byFolder\]\.filter\(Boolean\)\.length;/);
+		assert.match(jobs, /id="filter-toggle" aria-expanded="\$\{!!state\.filtersOpen\}" aria-controls="filter-body">Filter\$\{active \? ` <span class="count">\$\{active\}<span class="sr"> active<\/span><\/span>` : ""\}/);
+		assert.match(jobs, /headRow\(g, i \? "" : toggle\)/, "the button sits in the first heading only");
+		assert.match(jobs, /groupHtml\(g, i \? "" : toggle\)/);
+		assert.match(jobs, /<div id="filter-body" class="filter-body\$\{state\.filtersOpen \? " open" : ""\}">[^]*id="f-q"[^]*id="f-status"[^]*viewBtn\("status", "By status"\)[^]*<\/div>\n\t\t<\/div>\n\t\t<button class="fab"/, "search, status, grouping and folders are behind it; New job is not");
+		assert.ok(jobs.indexOf('id="filter-body"') < jobs.indexOf("data-results>"), "the filters stay outside the parts a refresh replaces, so typing keeps the focus");
+		const css = allCss();
+		assert.match(css, /\n\.filter-body:not\(\.open\) \{ display: none; \}/);
+		assert.match(css, /@media \(min-width: 768px\) \{[^}]*\}\n\t\.filter-body:not\(\.open\) \{ display: block; \}\n\t\.filter-toggle,/);
+	});
+
+	test("a wide screen with no job chosen opens the first that needs you, and keeps it while it exists", () => {
+		const jobs = [{ id: "run", next: "watch" }, { id: "held", next: "approve" }, { id: "a", next: "approve" }, { id: "b", next: "resume" }];
+		assert.equal(autoSelect(jobs, ["held"]), "a", "the first of Needs you: a held push approval is not in it");
+		assert.equal(autoSelect(jobs, [], null), "held");
+		assert.equal(autoSelect(jobs, ["held"], "run"), "run", "the one shown stays, even when it no longer needs you");
+		assert.equal(autoSelect(jobs, ["held"], "gone"), "a", "a deleted job is replaced");
+		assert.equal(autoSelect([{ id: "run", next: "watch" }]), null, "nothing needs you: nothing opens");
+		const screens = ui("screens.js");
+		assert.match(screens, /const shown = state\.jobId \?\? \(await autoJob\(\)\);/, "a job in the address always wins");
+		assert.doesNotMatch(screens, /replaceState/, "the address is left alone");
+	});
+
+	test("a card's one action follows the job's state, and opens the same confirm sheet as the job page", () => {
+		const parked = (cmds: object[]) => ({ status: "needs_human", pendingCommands: cmds });
+		assert.deepEqual(primaryAction({ status: "awaiting_plan_approval" }), { action: "approve", label: "Approve plan" });
+		assert.deepEqual(primaryAction({ status: "awaiting_push_approval" }), { action: "accept", label: "Approve push" });
+		assert.deepEqual(primaryAction(parked([{ command: "npm run build", reason: "r", role: "worker", round: 1 }])), { action: "approve", label: "Grant for this repo" });
+		assert.equal(primaryAction(parked([{ command: "rm -rf x", why: "a deletion", role: "worker", round: 1 }])), null, "nothing to grant: the job page says what to do by hand");
+		for (const status of ["needs_human", "failed", "over_budget", "planning", "working", "done", "cancelled", "proposal"]) assert.equal(primaryAction({ status }), null, status);
+		assert.match(waitReason(parked([{ command: "npm run build", reason: "r", role: "worker", round: 1 }])), /^Asks to run 1 command: npm run build/);
+		assert.equal(waitReason({ status: "awaiting_push_approval", verdict: "APPROVE" }), "The review says APPROVE. Ready to push.");
+		assert.equal(waitReason({ status: "failed", note: "boom\nsecond line" }), "Failed: boom");
+		assert.equal(waitReason({ status: "working" }), "No process runs it. Resume or reject it on the job page.");
+		const jobs = ui("jobs.js");
+		assert.match(jobs, /data-confirm="\$\{act\.action\}" data-id="\$\{esc\(j\.id\)\}"/, "the card's button is the job page's confirm button");
+		assert.doesNotMatch(jobs, /data-confirm="(reject|delete)"/, "Reject and Delete stay on the job page");
+		assert.match(jobs, /data-status="\$\{esc\(j\.status\)\}" data-asks="\$\{esc\(j\.asksHash \?\? ""\)\}"/, "the card says what it was drawn from");
+		const grant = { status: "needs_human", asks: "h1" };
+		assert.equal(cardStale(grant, { status: "needs_human", asksHash: "h1" }), false);
+		assert.equal(cardStale(grant, { status: "awaiting_plan_approval" }), true, "the job moved on: no Approve sheet for it from this card");
+		assert.equal(cardStale(grant, { status: "needs_human", asksHash: "h2" }), true, "other commands wait now");
+		assert.equal(cardStale({ status: "awaiting_push_approval", asks: "" }, { status: "awaiting_push_approval" }), false, "no asks on either side");
+		assert.equal(cardStale({}, { status: "done" }), false, "the job page's buttons carry no snapshot");
+		assert.match(ui("app.js"), /cardStale\(d, j\) \? \(notify\("This job changed\. Check it first\.", true\), render\(\)\) : confirm\(d\.confirm, j\)/);
+		assert.match(ui("screens.js"), /const base = state\.bases\?\.jobId === job\.id \? state\.prBase : "";/, "a branch chosen on another job's page does not go with a card's Approve push");
+	});
+
+	test("a folded group is a heading with a disclosure button, not a heading inside <summary>", () => {
+		const jobs = ui("jobs.js");
+		assert.doesNotMatch(jobs, /<summary>/);
+		assert.match(jobs, /groupHead\(g, `<button type="button" class="group-toggle" id="gt-\$\{g\.key\}" aria-expanded="\$\{open\}" aria-controls="gb-\$\{g\.key\}" data-group="\$\{key\}">/);
+		assert.match(jobs, /<div class="group-body" id="gb-\$\{g\.key\}" \$\{open \? "" : "hidden"\}>/);
+		assert.match(jobs, /state\.openSteps\[t\.dataset\.group\] = open;\n\t\tt\.setAttribute\("aria-expanded", String\(open\)\);/, "the choice outlives a refresh, and the button says it");
+	});
+
+	test("the job page shows the plan or the review once: next to the buttons, and one line in Steps that jumps there", () => {
+		const screens = ui("screens.js");
+		assert.match(screens, /s === aboutStep \? shownAbove\(j, s\) : stepBlock\(j, s, i\)/);
+		assert.match(screens, /<h2 id="decide-title" tabindex="-1">/);
+		assert.match(screens, /data-jump="decide-title"/);
+		assert.doesNotMatch(screens, /href="#decide-title"/, "a #hash would change the screen");
+		assert.match(ui("jobs.js"), /if \(t\?\.dataset\.jump\) document\.getElementById\(t\.dataset\.jump\)\?\.focus\(\);/);
+	});
+
+	test("the stage bar: Plan, Work, Review, Push, the mark on the stage where the job is, said in words", () => {
+		const at = (status: string, extra = {}) => stageOf({ status, ...extra });
+		assert.deepEqual(STAGES, ["Plan", "Work", "Review", "Push"]);
+		assert.deepEqual(at("planning", { liveRun: "r1" }), { index: 0, mark: "current" });
+		assert.deepEqual(at("awaiting_plan_approval"), { index: 0, mark: "waits" });
+		assert.deepEqual(at("working", { runner: 42 }), { index: 1, mark: "current" });
+		assert.deepEqual(at("working"), { index: 1, mark: "waits" }, "nothing drives it: it waits for you");
+		assert.deepEqual(at("reproducing", { liveRun: "r1" }), { index: 1, mark: "current" });
+		assert.deepEqual(at("reviewing", { liveRun: "r1" }), { index: 2, mark: "current" });
+		assert.deepEqual(at("awaiting_push_approval"), { index: 3, mark: "waits" });
+		assert.deepEqual(at("pushing", { liveRun: "r1" }), { index: 3, mark: "current" });
+		assert.deepEqual(at("done"), { index: 4, mark: "done" });
+		assert.deepEqual(at("needs_human", { pendingCommands: [{ command: "x", role: "worker", round: 1 }], steps: [{ role: "reviewer" }] }), { index: 1, mark: "waits" }, "parked: the stage of the role that asked");
+		assert.deepEqual(at("needs_human", { steps: [{ role: "worker" }, { role: "reviewer" }] }), { index: 2, mark: "waits" });
+		assert.deepEqual(at("failed", { steps: [{ role: "planner" }, { role: "worker" }] }), { index: 1, mark: "stopped" });
+		assert.deepEqual(at("failed"), { index: 0, mark: "stopped" }, "failed at setup");
+		const bar = stageBar({ status: "awaiting_push_approval" });
+		assert.equal((bar.match(/<li /g) ?? []).length, 4);
+		assert.match(bar, /Plan<span class="sr">: done<\/span>[^]*Review<span class="sr">: done<\/span>[^]*<li class="st waits" aria-current="step">[^]*Push<span class="sr">: needs you<\/span>/);
+		assert.match(stageBar({ status: "failed", steps: [{ role: "worker" }] }), /Work<span class="sr">: failed<\/span>[^]*Review<span class="sr">: not yet<\/span>/);
+		assert.match(stageBar({ status: "done" }), /Push<span class="sr">: done<\/span>/);
+		assert.doesNotMatch(stageBar({ status: "done" }), /aria-current/, "nothing left to mark");
 	});
 
 	test("relative time reads as an age, and bad input never prints Invalid Date", () => {
@@ -213,7 +311,7 @@ describe("panel UI helpers", () => {
 	});
 
 	test("the address is the screen: tabs and jobs round-trip, and anything else is the job list", () => {
-		for (const tab of ["jobs", "board", "logs", "improve", "system", "settings"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
+		for (const tab of ["jobs", "board", "logs", "improve", "system", "settings", "more"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
 		assert.deepEqual(parseRoute(`#job/${ID}`), { tab: "jobs", jobId: ID });
 		assert.equal(routeFor({ tab: "logs", jobId: null }), "#logs");
 		assert.equal(routeFor({ tab: "jobs", jobId: ID }), `#job/${ID}`);
@@ -233,18 +331,34 @@ describe("panel UI files", () => {
 		assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/);
 		assert.match(html, /rel="manifest" href="\/manifest\.webmanifest"/);
 		assert.match(html, /color-scheme/);
-		for (const tab of ["jobs", "board", "logs", "improve", "system", "settings"]) assert.match(html, new RegExp(`data-tab="${tab}"`));
+		assert.deepEqual([...html.matchAll(/data-tab="(\w+)"/g)].map((m) => m[1]), NAV, "the navigation is NAV, in order");
+	});
+
+	test("the navigation has at most five items; More holds Improve, System and Docs, and is marked on their screens", () => {
+		assert.deepEqual(NAV, ["jobs", "board", "logs", "settings", "more"]);
+		assert.ok(NAV.length <= 5);
+		assert.deepEqual(MORE.map((m: { title: string }) => m.title), ["Improve", "System", "Docs"]);
+		for (const m of MORE) assert.match(moreScreen(), new RegExp(`href="${m.href}"`));
+		assert.deepEqual(["jobs", "board", "logs", "settings", "more", "improve", "system"].map(navTab), ["jobs", "board", "logs", "settings", "more", "more", "more"]);
+		for (const tab of NAV) assert.equal(parseRoute(`#${tab}`).tab, tab, "every item is a screen");
+		assert.match(ui("app.js"), /b\.dataset\.tab === navTab\(tab\)/);
+		assert.match(ui("index.html"), /<a class="top-link top-docs" href="\/docs">Docs<\/a>/);
+		assert.match(allCss(), /\.top-docs \{ display: none; \}\n@media \(min-width: 768px\) \{ \.top-docs \{ display: inline-flex; \} \}/, "the header's Docs link only from 768 px; on a phone it is under More");
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /env\(safe-area-inset-bottom\)/);
 		assert.match(css, /--bg: light-dark\(/);
 		assert.match(css, /:root\[data-theme="dark"\] \{ color-scheme: dark; \}/);
 		assert.match(css, /--tap: 44px/);
+		assert.match(css, /\.fab \{[^}]*min-height: var\(--fab\)/);
+		assert.match(css, /\n\.jobs-list \{ padding-bottom: calc\(var\(--fab\) \+ 1\.5rem \+ env\(safe-area-inset-bottom\)\); \}/, "the last card scrolls clear of the floating New job button");
 		const fixed = [...css.matchAll(/(?<=[\s;{])(?:min-)?width:\s*(\d+)px/g)].map((m) => Number(m[1]));
 		assert.ok(fixed.every((w) => w <= 320), `fixed widths: ${fixed}`);
 		assert.doesNotMatch(css, /width:\s*\d+vw/);
+		assert.match(css, /\n\.theme-seg \.seg-btn \{[^}]*min-width: var\(--tap\)/, "the theme buttons are 44 px wide");
+		assert.doesNotMatch(css, /theme-seg \.seg-btn[^{]*\{[^}]*min-height: 2\.25rem/, "and 44 px high, also with a mouse");
 	});
 
 	test("app.js: branch picker has a label, the chosen branch is sent, run output goes through linkify", () => {
@@ -321,12 +435,16 @@ describe("panel UI files", () => {
 		assert.match(js, /\.showModal\(\)/);
 		assert.match(js, /querySelector\("\[autofocus\]"\) \?\? root\.querySelector\("button, textarea, input, select"\)\)\?\.focus\(\)/, "focus goes to a control, not the scrolling body");
 		assert.doesNotMatch(js, /aria-modal/, "showModal already makes the page inert");
-		assert.match(ui("app.css"), /::backdrop/);
+		assert.match(allCss(), /::backdrop/);
 	});
 
 	test("a refresh keeps what you are doing: filters keep focus, and an unchanged page is not rebuilt", () => {
 		const js = uiCode();
 		assert.match(js, /html === painted/);
+		assert.match(ui("app.js"), /if \(key\) \(view\.querySelector\(key\) \?\? viewHeading\(\)\)\?\.focus\(\{ preventScroll: true \}\);/, "a control that is gone after the refresh (a card that left Needs you) hands the focus to the heading, not to the body");
+		assert.match(ui("core.js"), /const h = view\.querySelector\("h2, h1"\);\n\th\?\.setAttribute\("tabindex", "-1"\);/);
+		assert.match(ui("core.js"), /\?\.close\(\);\n[^\n]*\n\tif \(document\.activeElement === document\.body\) viewHeading\(\)\?\.focus\(\{ preventScroll: true \}\);/, "also when a sheet closes after its card is gone");
+		assert.match(ui("jobs.js"), /<h2 class="group-title" id="g-\$\{g\.key\}" tabindex="-1">/, "a heading the refresh draws again can take the focus back");
 		assert.match(js, /\[data-results\]/);
 		assert.match(js, /\$\("#f-q"\)\.value = "";/, "Clear filters also clears a box that keeps the focus");
 		for (const id of ["b-max", "i-job"]) assert.match(js, new RegExp(`"${id}"`), `${id} survives a refresh`);
@@ -336,6 +454,8 @@ describe("panel UI files", () => {
 		const html = ui("index.html");
 		assert.doesNotMatch(html, /<main[^>]*aria-live/, "every refresh would read the whole page aloud");
 		assert.match(html, /id="toast"[^>]*role="status"/);
+		assert.match(html, /<p id="live" class="sr" aria-live="polite" aria-atomic="true"><\/p>/, "a change of the waiting count is said once");
+		assert.match(ui("core.js"), /if \(live\.dataset\.n !== undefined && live\.dataset\.n !== String\(n\)\)/, "not at every refresh, and not on the first paint");
 	});
 
 	test("a failed start keeps the form and the text you typed", () => {
@@ -347,13 +467,15 @@ describe("panel UI files", () => {
 	});
 
 	test("jobs are real links, nav icons are SVG, and the wide layout drops the phone tab bar", () => {
-		assert.match(uiCode(), /<a class="card[^"]*" href="\$\{esc\(routeFor/);
+		assert.match(uiCode(), /<a class="card-link" href="\$\{href\}"/);
+		assert.match(ui("jobs.js"), /const href = esc\(routeFor\(/);
 		const html = ui("index.html");
-		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, 6);
+		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, 5);
 		assert.doesNotMatch(html, /[▤◫≡⚙]/);
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /@media \(min-width: 960px\)[^]*--rail/);
-		assert.match(css, /@media \(min-width: 1100px\)[^]*\.split/);
+		assert.match(css, /@media \(min-width: 768px\) \{\n\t\.split \{/, "two panes from 768 px up");
+		assert.match(ui("core.js"), /const SPLIT = "\(min-width: 768px\)";/, "the script splits at the same width");
 		assert.match(css, /--bar: 0px/);
 	});
 
@@ -364,13 +486,13 @@ describe("panel UI files", () => {
 		assert.match(js, /if \(slug === loaded\) return goToAnchor\(anchor\);/);
 		assert.match(js, /setAttribute\("aria-current", "page"\)/);
 		assert.match(js, /if \(ok\) loaded = slug;/, "a chapter that failed can be asked for again");
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /@media \(min-width: 960px\)[^]*\.docs-page #chapter \{ display: none; \}/);
 		assert.match(css, /main:focus[^{]*\{ outline: none; \}/, "code moves the focus to main: no ring around the page");
 	});
 
 	test("navigation: clear of the notch, clear of the banner, and the current tab is not marked by colour alone", () => {
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /\n\.top \{[^}]*env\(safe-area-inset-top\)/, "the sticky header holds the inset, or it slides under the notch");
 		assert.doesNotMatch(css, /\nbody \{[^}]*env\(safe-area-inset-top\)/);
 		assert.match(css, /--top: calc\(57px \+ env\(safe-area-inset-top\)\)/);
@@ -580,7 +702,7 @@ describe("panel theme", () => {
 
 describe("panel board layout", () => {
 	test("the page stops at the screen and each column scrolls by itself, keeping its place through a refresh", () => {
-		const css = ui("app.css");
+		const css = allCss();
 		assert.match(css, /body:has\(\.board\) \{ height: 100dvh; overflow: hidden;/);
 		assert.match(css, /\.board-col-body \{[^}]*min-height: 0; overflow-y: auto;/);
 		assert.match(ui("board.js"), /class="board-col-body" data-scroll="col-\$\{key\}"/);
@@ -598,7 +720,7 @@ describe("panel board cards", () => {
 		assert.match(code, /boardColumn\("mine", "Assigned to me"/);
 		assert.match(code, /boardColumns\(b\.jobs, gh\.issues, gh\.prs, gh\.viewer\)/);
 		assert.match(code, /<span class="chip attention">Assigned to /);
-		assert.match(ui("app.css"), /repeat\(4, minmax\(0, 1fr\)\)/);
+		assert.match(allCss(), /repeat\(4, minmax\(0, 1fr\)\)/);
 	});
 	test("Start job has two labelled switches for this job only, off when the sheet opens, and sends only the ones turned on (#123)", () => {
 		const code = ui("board.js");
@@ -615,7 +737,7 @@ describe("panel board cards", () => {
 		assert.doesNotMatch(sheetCode, /id="si-skip-(plan|push)"[^>]*autofocus/);
 		assert.match(sheetCode, /<section class="si-text" id="si-text" aria-labelledby="si-text-title" hidden>[^]*\$\{i\.body \? `<div class="doc md">\$\{agentMarkdown\(i\.body\)\}<\/div>`/, "the text crew works from, through agentMarkdown (escaped)");
 		assert.match(code, /\$\("#si-text"\)\.hidden = !\(\$\("#si-skip-plan"\)\.checked \|\| \$\("#si-skip-push"\)\.checked\)/, "shown only with a switch on, by the hidden attribute");
-		assert.doesNotMatch(ui("app.css"), /si-text/, "no :has() rule decides it");
+		assert.doesNotMatch(allCss(), /si-text/, "no :has() rule decides it");
 		for (const k of ["plan", "push"]) assert.match(sheetCode, new RegExp(`id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note si-text-note"`));
 		assert.match(code, /\.\.\.\(Object\.keys\(skips\)\.length && \{ seen: seenFor\(\[n\]\) \}\)/, "seen only with a skip");
 	});

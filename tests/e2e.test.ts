@@ -58,7 +58,7 @@ describe("crew against real Pi", () => {
 		const result = await new PiEngine(pi).runStep(step(dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash", "write"], grantedCommands: ["touch a.txt"], tier2Globs: ["web/**"] }));
 		assert.ok(existsSync(join(dir, "a.txt")), "the granted command ran");
 		assert.ok(!existsSync(join(dir, "b.txt")), "the same command with one more word did not");
-		assert.deepEqual(result.asks, [{ command: "touch a.txt b.txt", reason: "Unchecked command (Jev unavailable)" }]);
+		assert.deepEqual(result.asks, [{ command: "touch a.txt b.txt", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }]);
 		assert.deepEqual(result.tier2Blocked, ["web/x.txt"]);
 		assert.ok(!existsSync(join(dir, "web")), "the settings glob stopped the write");
 	});
@@ -74,7 +74,7 @@ describe("crew against real Pi", () => {
 		const result = await new PiEngine(pi).runStep(step(dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: ["make"] }));
 		assert.ok(existsSync(join(dir, "made.txt")), "the granted one-word command ran");
 		assert.ok(!existsSync(join(dir, "other.txt")), "the same command with one more word did not");
-		assert.deepEqual(result.asks, [{ command: "make other", reason: "Unchecked command (Jev unavailable)" }, { command: "make -B", reason: "Unchecked command (Jev unavailable)" }], "both grantable now, the one that ends with an option too");
+		assert.deepEqual(result.asks, [{ command: "make other", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }, { command: "make -B", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }], "both grantable now, the one that ends with an option too");
 		assert.equal(result.ungrantable, undefined);
 	});
 
@@ -151,7 +151,7 @@ describe("crew against real Pi", () => {
 		assert.ok(existsSync(join(repo, "linted.txt")), "the collected script ran without Jev");
 		assert.equal(readFileSync(join(repo, "linted.txt"), "utf8"), "x", "once: not with the extra words");
 		assert.ok(!existsSync(join(repo, "evil.txt")), "through crew's shell, not the tree's .npmrc script-shell");
-		assert.deepEqual(result.asks, [{ command: "npm run lint --script-shell=./evil.sh", reason: "Unchecked command (Jev unavailable)" }, { command: "npm run deploy", reason: "Unchecked command (Jev unavailable)" }]);
+		assert.deepEqual(result.asks, [{ command: "npm run lint --script-shell=./evil.sh", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }, { command: "npm run deploy", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }]);
 	});
 
 	test("the real gate refuses a worker's git add and git commit of a merge with conflicts, with no Jev: crew commits the merge (#94)", async (t) => {

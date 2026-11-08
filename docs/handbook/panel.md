@@ -63,33 +63,37 @@ The three buttons at the right of the header set the theme: light, dark, or the 
   |  the current tab               |
   |                                |
   +--------------------------------+
-  | Jobs Board Logs Improve System |   tabs (and Settings)
+  | Jobs Board Logs Settings More  |   five sections
   +--------------------------------+
 ```
+
+The navigation has five items. **More** holds **Improve**, **System** and **Docs**, and it is marked while you are on Improve or System.
 
 The layout changes with the width of the window:
 
 | Width | Sections | Jobs tab |
 | --- | --- | --- |
-| Less than 960 px | Tab bar at the bottom | The list or one job. **+ New job** floats above the tab bar. |
-| 960 px to 1099 px | Rail at the left | The list or one job. **+ New job** is next to the filters. |
-| 1100 px or more | Rail at the left | The list and the job, side by side. The list scrolls by itself. |
+| Less than 768 px | Tab bar at the bottom | The inbox or one job. **+ New job** floats above the tab bar. |
+| 768 px to 959 px | Tab bar at the bottom | The inbox and the job, side by side. The inbox scrolls by itself. **+ New job** is next to the filters. |
+| 960 px or more | Rail at the left | The inbox and the job, side by side. |
+
+On a wide screen with no job chosen, the right pane opens the first job in **Needs you**. It stays there while that job exists, also when it no longer needs you, and the address does not change, so a phone turned back upright shows the inbox. A job you choose, or a link to one, always wins.
 
 ```
   +------------------------------------------------------+
   | crew  Docs                                           |
   +--------+----------------+----------------------------+
   | Jobs 3 | filters        | the job that you selected  |
-  | Board  | Waiting for you|                            |
-  | Logs   |   cards        |                            |
-  | Improve| Running        |                            |
-  | System |   cards        |                            |
+  | Board  | Needs you      |   stage bar                |
+  | Logs   |   cards        |   the plan or the review   |
+  |Settings| Running        |   + the decision box       |
+  | More   | Finished       |                            |
   +--------+----------------+----------------------------+
 ```
 
-The **Jobs** tab and the page title show how many jobs wait for you. **crew** in the header goes to the job list. On a phone on its side, the tab bar is lower, to leave room for the page.
+The **Jobs** tab and the page title show how many jobs wait for you. When that number changes, a screen reader says it once ("2 jobs need you."). **crew** in the header goes to the job list. On a phone on its side, the tab bar is lower, to leave room for the page.
 
-The address names the screen: `#jobs`, `#board`, `#logs`, `#improve`, `#system` or `#job/<id>`. The back button, a reload and a saved link all work.
+The address names the screen: `#jobs`, `#board`, `#logs`, `#settings`, `#more`, `#improve`, `#system` or `#job/<id>`. The back button, a reload and a saved link all work.
 
 Results and errors show in a message at the bottom. A result goes away after 6 seconds. An error stays until you tap **Dismiss**. The red `--allow-plain` banner stays on screen while you scroll.
 
@@ -125,9 +129,46 @@ The page always calls the `crew` profile gated, but only Pi knows what it loads.
 
 ## Jobs tab
 
-**By status** groups jobs into Waiting for you, Running and Finished. Each card shows its folder, and the pills filter by folder. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its card shows the checkout it came from, and the job page shows both.
+The Jobs tab is an inbox. It answers three questions at a glance: does anything need you, what runs, and did anything go wrong.
 
-The list has three groups: **Waiting for you**, **Running** and **Finished**. Each group shows its newest job first. Each job shows its status, profile, repo, issue, task, id, round, cost and last change. You can filter by any status and search the task, the id and the branch.
+| Group | Shows | Starts |
+| --- | --- | --- |
+| **Needs you (N)** | One card per job that waits for a person: the task, the folder, why it waits in one line, the stage bar, and its action as a button. "Nothing needs you." when it is empty. | Open |
+| Summary row | **crew answered N things for you since HH:MM UTC · Show** (see below). | Folded |
+| **Waits for the summary** | Push approvals held for the next summary. | Folded |
+| **Running** | One compact row per running job, with its stage bar. | Open |
+| **Finished today**, **Finished earlier** | Compact rows. | Folded |
+
+The button on a card depends on the job:
+
+| Job | Button |
+| --- | --- |
+| `awaiting_plan_approval` | **Approve plan** |
+| `needs_human`, parked on a command that can be granted | **Grant for this repo** |
+| `awaiting_push_approval` | **Approve push** (into the job's own base branch; to choose another, open the job) |
+| any other | none: open the job |
+
+The button opens the same confirm sheet as on the job page, so you read what it does before anything happens. If the job moved on since the card was drawn (another status, or other commands to grant), the page says **This job changed. Check it first.** and redraws the inbox instead. **Reject**, **Delete** and the other buttons are only on the job page. A tap anywhere else on a card opens the job; with a keyboard, the title is the link. A folded group remembers your choice until the page reloads.
+
+Every job has a **stage bar**: Plan, Work, Review, Push. The stages before the job's stage are done (solid), and its own stage is marked: half filled while it runs, dashed when it needs you, striped when it stopped (failed, over budget, cancelled). The name of that stage is bold, and a screen reader hears each stage's state in words.
+
+| Status | Stage | Mark |
+| --- | --- | --- |
+| `planning` | Plan | runs |
+| `awaiting_plan_approval` | Plan | needs you |
+| `reproducing`, `working` | Work | runs |
+| `reviewing` | Review | runs |
+| `awaiting_push_approval`, `ready` | Push | needs you |
+| `pushing` | Push | runs |
+| `needs_human` | the stage of the step that stopped (parked: of the role that asked) | needs you |
+| `failed`, `over_budget`, `cancelled` | the stage of the last step | stopped |
+| `done` | all four done | |
+
+A running job that nothing drives ([stuck](#stuck-jobs)) is marked as needing you.
+
+The search box, the status filter, **By status** or **By folder**, and the folder pills sit above the inbox from 768 px. On a phone they wait behind the **Filter** button at the right of the first heading, so **Needs you** is the first thing under the header; the button shows how many filters are on. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its card shows the checkout it came from, and the job page shows both.
+
+With `summaryMinutes` above 0 (default 60), the row after **Needs you** says how many things crew answered for you in the newest summary that is due. **Show** folds it out: the push approvals, finished jobs, filed issues, judge's grants and automatic answers of that window, each linked to its job, and when the next summary is due (#182). With no summary due yet, the row says when the next one is. The waiting count on the tab and in the page title leaves out a push approval until its summary is due. Every other stop counts at once. Crew has no other channel to tell you: no mail or chat.
 
 ### Status chips
 
@@ -146,7 +187,9 @@ The list has three groups: **Waiting for you**, **Running** and **Finished**. Ea
 
 ### Job page
 
-The job page shows the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests; for a parked job, the exact commands the gate could not check, with every character shown (a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`), the ones that cannot be granted marked with why, and what Approve and Reject do with them; and the #69 warning when every unchecked command will park the job), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
+The job page shows the stage bar, the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests; for a parked job, the exact commands the gate could not check, with every character shown (a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`), the ones that cannot be granted marked with why, and what Approve and Reject do with them; and the #69 warning when every unchecked command will park the job), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, **Answered without you** (your earlier answers crew used, the judge's calls, automatic answers and whether they worked, and the judge's checkpoints with their commands, #208), proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
+
+The buttons (the decision box) sit next to what they decide on: after the plan for a plan approval, after the review for a push approval, and after the commands for a parked job. On a wide screen the box stays beside the plan or the review while you scroll. That step's entry under Steps is one line, **Shown above, next to the buttons**, which takes you there. For any other job they are at the end of the page.
 
 ### Buttons
 
@@ -154,7 +197,7 @@ The job page shows the task, what happened and what to do (for a failed or needs
 | --- | --- |
 | `awaiting_plan_approval` | Approve, Reject, Change cost cap |
 | `needs_human` | Approve, Reject, Change cost cap |
-| `needs_human`, parked on refused commands | Approve (the sheet says **Allow once**, lists the commands, and says what else the gate allows; it sends a hash of what it showed, so crew refuses if they changed; with only commands that cannot be granted it says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads), Reject (the sheet says **Deny**: the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
+| `needs_human`, parked on refused commands | Approve (the sheet says **Allow**, lists the commands, says what else the gate allows, and asks **This repo from now on** (the default: later jobs in this folder may run them, #180) or **Only this job**; it sends a hash of what it showed, so crew refuses if they changed; with only commands that cannot be granted it says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads), Reject (the sheet says **Deny**: the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
 | `awaiting_push_approval` | Accept and create PR, Reject, Change cost cap |
 | `failed` | Reject, Resume |
 | `over_budget`, can continue | Reject, Resume (asks for a cap) |
@@ -316,7 +359,7 @@ A folder with no GitHub origin shows a message. So does `gh` when it is not logg
 
 ## Improve tab
 
-Choose a job that improve can learn from (done or waiting for push approval, with an approving review) and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
+Open it from **More**. Choose a job that improve can learn from (done or waiting for push approval, with an approving review) and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
 
 ## Settings tab
 
@@ -325,6 +368,9 @@ The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two swit
 | Control | Meaning |
 | --- | --- |
 | **Run without approval** | A title over **Skip plan approval** and **Skip push approval**, one switch each. The defaults for new local jobs. A note under them says that Board jobs, Auto-pick, Fix checks and Fix review still ask, and that the Start job sheet of one issue has its own switches for that job. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
+| **Answer before asking me** | `autoAnswer` (#208, #179), on by default. It shows and saves the scope of **Applies to**: all folders, or that folder's own value (it shows the global one while the folder has none). **Save changes** writes it only when you changed it. On: before it stops for you, crew uses your earlier answers in the folder, asks the judge about a command the gate could not check, and tries one fixed answer per stop. Off: it stops for you as before. See [Before crew asks you](how-it-works.md#before-crew-asks-you). |
+| **Summary every (minutes)** | `summaryMinutes` (#182): 0 to 1440, default 60. 0: no summary. |
+| **Your earlier answers** | Under **Save changes**: per folder, each command you allowed or refused for that folder, when, and from which job, with **Remove** (crew asks again next time). An answer from a reverted job says crew does not use it. |
 | **File issues automatically** | The default for new local and board jobs. |
 | **File ideas right away** | `fileEnhancements` (#118). Off: ideas wait with the bugs until the job stops. On: after each step of a New job, crew files the ideas it found at once, labelled enhancement, at most 20 a job, and skips one an open issue already has. Bugs still wait. |
 | **Check for duplicates first** | `triageNewJobs` (#114). Off: New job plans at once. On: a triager first reads the repo's issues and PRs; a match stops the job and names it, none makes crew open an issue for the task and assign it to you, and a doubt asks you. See [New job and its issue](issues.md#new-job-and-its-issue). |
@@ -356,7 +402,7 @@ A job that skips an approval shows a chip on its page: **no approvals** when it 
 
 ## System tab
 
-The tab is read-only. It shows names and yes or no, never a secret value. Results are cached for 30 seconds.
+Open it from **More**. The tab is read-only. It shows names and yes or no, never a secret value. Results are cached for 30 seconds.
 
 | Check | Good when | Otherwise |
 | --- | --- | --- |
@@ -377,7 +423,7 @@ The tab also shows the northernaut-pi branch, the `improve/*` branches that wait
 
 ## Docs
 
-The **Docs** link in the header opens this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.
+**Docs** under **More**, and from 768 px the **Docs** link in the header, open this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.
 
 | Width | Chapters | On this page |
 | --- | --- | --- |

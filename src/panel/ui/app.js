@@ -1,17 +1,20 @@
 import { splitModel } from "/models.js";
-import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
-import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
+import { esc, filingFlags, linkify, parseRoute, routeFor } from "/render.js";
+import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
+import { cardStale, navTab } from "/inbox.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
-import { JOB_ROLES, readModelRows, saveRiskMapForm, saveSettingsForm } from "/settings.js";
+import { JOB_ROLES, readModelRows, removePrecedent, saveRiskMapForm, saveSettingsForm } from "/settings.js";
 
 let painted = null;
 
 function focusKey(el) {
 	if (el.id) return `#${CSS.escape(el.id)}`;
 	if (el.matches("a[href]")) return `a[href="${CSS.escape(el.getAttribute("href"))}"]`;
-	for (const attr of ["data-confirm", "data-run", "data-jobs-view", "data-folder", "data-pick-folder", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+	// Every inbox card has the same action: the job id tells them apart.
+	if (el.dataset.confirm) return `[data-confirm="${CSS.escape(el.dataset.confirm)}"][data-id="${CSS.escape(el.dataset.id ?? "")}"]`;
+	for (const attr of ["data-run", "data-jobs-view", "data-folder", "data-pick-folder", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
 	return null;
 }
 
@@ -33,20 +36,12 @@ function paint(html) {
 	if (inControl && old.length && old.length === fresh.length) old.forEach((o, i) => o.replaceWith(fresh[i]));
 	else {
 		view.replaceChildren(next.content);
-		if (key) view.querySelector(key)?.focus({ preventScroll: true });
+		if (key) (view.querySelector(key) ?? viewHeading())?.focus({ preventScroll: true });
 	}
 	for (const [name, top, left] of scrolled) {
 		const el = view.querySelector(`[data-scroll="${name}"]`);
 		if (el) el.scrollTo(left, top);
 	}
-}
-
-function showWaiting(jobs) {
-	const n = jobs.filter(isWaiting).length;
-	const badge = $("#waiting");
-	badge.hidden = !n;
-	badge.innerHTML = `${n}<span class="sr"> waiting</span>`;
-	document.title = n ? `(${n}) crew panel` : "crew panel";
 }
 
 let rendering = false;
@@ -65,9 +60,10 @@ async function render() {
 			return;
 		}
 		state.allJobs = api("/api/jobs"); // one fetch, shared with the job list (#36)
-		const [html, jobs] = await Promise.all([SCREENS[state.tab](), state.allJobs]);
+		state.summary = api("/api/summary");
+		const [html, jobs, summary] = await Promise.all([SCREENS[state.tab](), state.allJobs, state.summary.catch(() => undefined)]);
 		paint(html);
-		showWaiting(jobs);
+		showWaiting(jobs, summary?.held);
 		state.offline = false;
 		showBanner();
 	} catch (e) {
@@ -90,7 +86,7 @@ async function render() {
 
 function markTab(tab) {
 	for (const b of document.querySelectorAll("[data-tab]")) {
-		if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
+		if (b.dataset.tab === navTab(tab)) b.setAttribute("aria-current", "page");
 		else b.removeAttribute("aria-current");
 	}
 }
@@ -229,12 +225,13 @@ document.addEventListener("click", async (ev) => {
 		return render();
 	}
 	if ("back" in d) return go("#jobs");
-	if (d.confirm) return api(`/api/jobs/${d.id}`).then((j) => confirm(d.confirm, j), (e) => notify(e.message, true));
+	if (d.confirm) return api(`/api/jobs/${d.id}`).then((j) => (cardStale(d, j) ? (notify("This job changed. Check it first.", true), render()) : confirm(d.confirm, j)), (e) => notify(e.message, true));
 	if (d.do) {
 		const [reason, result] = [$("#reason")?.value.trim(), $("#result")?.value.trim()]; // result: a parked job's Go on (#101)
 		const costCap = $("#cost-cap")?.value;
 		closeSheet();
-		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }) });
+		const once = $('input[name="grant-scope"]:checked')?.value === "once"; // a parked job's grant for this job only (#180)
+		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }) });
 		if (!run) return;
 		await followRun(run.id);
 		if (d.do === "delete") go("#jobs");
@@ -248,6 +245,7 @@ document.addEventListener("click", async (ev) => {
 		return;
 	}
 	if ("saveSettings" in d) return (await saveSettingsForm()) && render();
+	if ("removePrecedent" in d) return removePrecedent(d).then(render);
 	if ("saveRiskmap" in d) return (await saveRiskMapForm()) && render();
 	if ("startJob" in d) {
 		const task = $("#nj-task").value.trim();
@@ -355,7 +353,7 @@ document.addEventListener("toggle", (ev) => {
 	if (key) state.openSteps[key] = ev.target.open;
 }, true);
 addEventListener("hashchange", showRoute);
-matchMedia("(min-width: 1100px)").addEventListener("change", () => render());
+matchMedia(SPLIT).addEventListener("change", () => render());
 
 // ---- live updates (Server-Sent Events), with a slow poll as the fallback ----
 function live() {

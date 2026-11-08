@@ -523,7 +523,8 @@ describe("crew run --ci: the flow", () => {
 		const b = ci({ work: [] });
 		job = await b.start();
 		assert.equal(job.status, "needs_human");
-		assert.equal(job.note, "worker made no new commits in round 1");
+		assert.equal(job.note, "worker made no new commits in round 2", "the worker was asked again once (#179: an automatic answer that grants nothing runs for CI too)");
+		assert.equal(job.answers?.find((x) => x.cause === "commit")?.result, "failed");
 		assert.equal(b.actions.pushes.length, 0);
 	});
 

@@ -82,7 +82,7 @@ describe("the panel's Fix conflicts (#94)", () => {
 		assert.match(app, /\.\.\.\(d\.doFixConflicts && \{ conflicts: true \}\)/);
 		assert.match(board, /Crew tells the worker to keep what both sides meant, and stops for you when a file keeps only one side\./);
 		assert.doesNotMatch(board, /never drops a change/i, "crew cannot promise that; it checks and asks");
-		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /crew-panel-v23/, "the cache name moved with the UI");
+		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /crew-panel-v25/, "the cache name moved with the UI");
 	});
 
 	test("one fix job per PR: Fix conflicts goes through the same start and guard as Fix checks", () => {

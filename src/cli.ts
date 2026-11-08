@@ -10,6 +10,9 @@ import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
+import { keptLine, keptOnApprove, PERSON_ONLY } from "./decisions.ts";
+import { precedentsMain } from "./precedents-cli.ts";
+import { summaryLines, summaryReport } from "./calls.ts";
 import { fallbackNotes } from "./flow-fallback.ts";
 import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
@@ -48,9 +51,11 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
   crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs; crew's spending cap and the spend in its window
-  crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands once (--asks: only if they are still the ones you saw); --result: what you did or found, for the next step;
+  crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post] [--once]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands for the step that runs again
+                                      (--asks: only if they are still the ones you saw), and keep them for later jobs of this repo (--once: keep none); --result: what you did or found, for the next step;
                                       a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job
   crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
+  crew precedents [--repo <path>] [--remove <id>[,<id>...]]   your earlier grants and rejects per repo, used before you are asked; --remove: you are asked again
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
   crew resume [<job>] [--cost-cap <usd> [--cap-only]]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets the job's cap,
                                       also while it runs or waits (a running job takes it at its next check, with no second run);
@@ -92,6 +97,7 @@ function summary(job: Job): string {
 		...(job.gateWarning && !["done", "cancelled"].includes(job.status) ? [`  warning: ${job.gateWarning}`] : []),
 		...fallbackNotes(job).map((n) => `  fallback: ${n}`),
 		...(job.repoCommands?.length ? [`  repo scripts: ${job.repoCommands.join(", ")}  (exact grants, where this job has an allowed list)`] : []),
+		...(job.answers ?? []).slice(-5).map((a) => `  answered without you (${a.kind}${a.result ? `, ${a.result}` : ""}): ${a.text}`),
 		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
 		...(issues ? [`  ${issues}`] : []),
@@ -192,12 +198,7 @@ export async function deleteJob(store: Store, actions: Pick<GitActions, "removeW
 	});
 }
 
-/**
- * Commands that act for a person: approve, merge, push, start or spend. A crew step (CREW_ROLE set) gets none of them, so an
- * agent steered by issue text cannot merge a PR or approve its own job (#78). Not a boundary on its own: a step can unset the
- * variable, so the permission gate blocks these commands too.
- */
-const PERSON_ONLY = new Set(["run", "approve", "reject", "resume", "delete", "publish", "merge", "pr-ready", "board", "fix-pr", "improve", "panel"]);
+/** A crew step gets no person-only command (`PERSON_ONLY`, src/decisions.ts, #78). */
 
 export function refusedInStep(cmd: string | undefined, rest: string[], env: NodeJS.ProcessEnv = process.env): string | undefined {
 	if (!env.CREW_ROLE || !cmd) return undefined;
@@ -249,7 +250,7 @@ async function main(argv: string[]) {
 			process.exitCode = await publishMain(rest);
 			return;
 		case "status":
-			console.log(rest[0] ? summary(store.load(rest[0])) : store.list().map(summary).join("\n\n") || "no jobs");
+			console.log(rest[0] ? summary(store.load(rest[0])) : [store.list().map(summary).join("\n\n") || "no jobs", ...summaryLines(summaryReport(home))].join("\n\n")); // the summary of calls that can wait (#182)
 			return;
 		case "stats": {
 			const jobs = store.list();
@@ -259,14 +260,19 @@ async function main(argv: string[]) {
 		}
 		case "approve":
 			{
-				const { id, base, asks, result, post } = approveArgs(rest);
+				const { id, base, asks, result, post, once } = approveArgs(rest);
 				// A board proposal (#137): show what --post would post, change nothing, exit 0.
 				const preview = post || base || asks || result ? undefined : proposalPreview(store.load(id));
 				if (preview) return void console.log(preview);
-				const job = await (await crewFor(id)).approve(id, base, asks, result, post);
+				const kept = keptOnApprove(store.load(id), !!once); // a parked job's grants, kept for later jobs of its repo (#180)
+				const job = await (await crewFor(id)).approve(id, base, asks, result, post, once);
 				console.log(summary(job));
+				if (kept.length) console.log(keptLine(job, kept));
 				process.exitCode = exitCodeFor([job]);
 			}
+			return;
+		case "precedents":
+			console.log(precedentsMain(rest, home));
 			return;
 		case "reject": {
 			const { id, reason, asks } = rejectArgs(rest);

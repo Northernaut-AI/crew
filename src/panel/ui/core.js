@@ -1,4 +1,4 @@
-import { esc, parseRoute, skipsOf, stalled, statusChip } from "/render.js";
+import { esc, isWaiting, parseRoute, skipsOf, stalled, statusChip } from "/render.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $("#view");
@@ -78,7 +78,9 @@ const skipChip = (j) => {
 const stuckChip = (j) => (stalled(j) ? `<span class="chip attention">Stuck?</span>` : "");
 const short = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 const time = (t) => (t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
-const isSplit = () => matchMedia("(min-width: 1100px)").matches;
+/** The list and the job side by side, from a small tablet up. app.js re-renders when this changes. */
+const SPLIT = "(min-width: 768px)";
+const isSplit = () => matchMedia(SPLIT).matches;
 
 // ---- actions and the confirm sheet ----
 function sheet(html, wide = false) {
@@ -91,6 +93,8 @@ function sheet(html, wide = false) {
 function closeSheet() {
 	// close() first: it gives the focus back to the button that opened the sheet.
 	$("#sheet-root dialog")?.close();
+	// The button that opened it can be gone (its card left Needs you while the sheet was open): the focus goes to the heading, not the body.
+	if (document.activeElement === document.body) viewHeading()?.focus({ preventScroll: true });
 	$("#sheet-root").innerHTML = "";
 	// A part of the page that loaded while the sheet was open (the PR branch list) shows now.
 	if (state.renderAfterSheet) {
@@ -110,4 +114,24 @@ async function perform(req, onError = (message) => notify(message, true)) {
 	}
 }
 
-export { $, api, banner, chip, closeSheet, isSplit, notify, perform, pref, setPref, sheet, short, showBanner, skipChip, state, stuckChip, time, token, view };
+/** The screen's first heading, made focusable: where the focus goes when the control that had it is gone (a card that left Needs you). */
+function viewHeading() {
+	const h = view.querySelector("h2, h1");
+	h?.setAttribute("tabindex", "-1");
+	return h;
+}
+
+/** The tab's waiting count and the page title. A push approval that waits for its summary (`held`, #182) is not counted until then. Moved from app.js for its file limit. */
+function showWaiting(jobs, held = []) {
+	const n = jobs.filter((j) => isWaiting(j) && !held.includes(j.id)).length;
+	const badge = $("#waiting");
+	badge.hidden = !n;
+	badge.innerHTML = `${n}<span class="sr"> waiting</span>`;
+	document.title = n ? `(${n}) crew panel` : "crew panel";
+	// Said once when the count changes, not at every refresh, and never on the first paint.
+	const live = $("#live");
+	if (live.dataset.n !== undefined && live.dataset.n !== String(n)) live.textContent = n ? `${n} ${n === 1 ? "job needs" : "jobs need"} you.` : "Nothing needs you now.";
+	live.dataset.n = String(n);
+}
+
+export { $, api, banner, chip, closeSheet, isSplit, SPLIT, notify, perform, pref, setPref, sheet, short, showBanner, showWaiting, skipChip, state, stuckChip, time, token, view, viewHeading };

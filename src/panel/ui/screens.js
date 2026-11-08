@@ -1,7 +1,10 @@
-import { parkedConfirm, parkedHint, parkedWhy } from "/asks.js";
+import { parkedConfirm, parkedHint, parkedOn, parkedWhy } from "/asks.js";
+import { answersHtml, grantScope, summaryHtml } from "/layers.js";
 import { boardScreen } from "/board.js";
 import { canChangeCap, capCopy } from "/budget.js";
-import { actionLabel, actionsFor, canRaiseCap, improvable, STATUSES, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, folderName, formatElapsed, groupByFolder, groupJobs, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
+import { actionLabel, actionsFor, canRaiseCap, improvable, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, formatElapsed, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
+import { autoSelect, moreScreen, stageBar } from "/inbox.js";
+import { jobList } from "/jobs.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { fallbackNotes, modelRows, ROLE_INFO } from "/models.js";
 import { $, api, chip, isSplit, notify, pref, sheet, short, skipChip, state, stuckChip, time } from "/core.js";
@@ -12,13 +15,16 @@ const proposalOf = (j) => j.ci?.proposal ?? (j.status === "proposal" ? j.steps?.
 
 function confirm(action, job) {
 	const accept = action === "accept";
-	const c = parkedConfirm(action, job) ?? (action === "cap" ? capCopy(job) : confirmCopy(action, job, state.prBase));
+	// A card's Approve push opens this sheet without the job page: a branch chosen on another job's page must not go with it.
+	const base = state.bases?.jobId === job.id ? state.prBase : "";
+	const c = parkedConfirm(action, job) ?? (action === "cap" ? capCopy(job) : confirmCopy(action, job, base));
 	sheet(`<h2 id="sheet-title">${esc(c.title)}</h2><p>${esc(c.body)}</p>${c.list ? `<ul>${c.list.map((x) => `<li class="mono">${esc(x)}</li>`).join("")}</ul>` : ""}
 		${job.profile === "crew-plain" && (accept || action === "approve" || action === "resume") ? `<p class="bad-text">This job started with no permission gate. Its next steps run the same way.</p>` : ""}
 		${action === "reject" ? `<label for="reason">Reason (optional)</label><input id="reason" class="field" maxlength="200">` : ""}
+		${c.scope ? grantScope() : ""}
 		${c.result ? `<label for="result">What you did or found (optional, for the next step)</label><textarea id="result" class="field" maxlength="1000"></textarea>` : ""}
 		${(action === "resume" && canRaiseCap(job)) || action === "cap" ? `<label for="cost-cap">New cost cap in dollars (at most ${MAX_COST_CAP_USD})</label><input id="cost-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" step="any" value="${action === "cap" || job.costTotal < job.costCap ? job.costCap : Math.min(MAX_COST_CAP_USD, Math.ceil(job.costTotal) + 5)}">` : ""}
-		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action === "cap" ? "resume" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(state.prBase)}"` : ""} ${action === "approve" && job.status === "proposal" ? `data-post="1"` : action === "approve" && job.asksHash ? `data-asks="${esc(job.asksHash)}"` : action === "reject" ? `data-asks="${esc(job.asksHash ?? "none")}"` : ""}>${esc(c.confirm)}</button></div>`);
+		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action === "cap" ? "resume" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(base)}"` : ""} ${action === "approve" && job.status === "proposal" ? `data-post="1"` : action === "approve" && job.asksHash ? `data-asks="${esc(job.asksHash)}"` : action === "reject" ? `data-asks="${esc(job.asksHash ?? "none")}"` : ""}>${esc(c.confirm)}</button></div>`);
 }
 
 /**
@@ -140,40 +146,22 @@ const num = (v) => esc(String(Number(v)));
 const money = (v, digits) => esc(Number(v).toFixed(digits));
 
 // ---- screens ----
-async function jobList() {
-	const { status, q, folder } = state.filters;
-	// Unfiltered, the list is the one render() already fetches for the waiting count (#36).
-	const jobs = await (status || q ? api(`/api/jobs?${new URLSearchParams({ ...(status && { status }), ...(q && { q }) })}`) : state.allJobs ?? api("/api/jobs"));
-	const byFolder = state.jobsView === "folder";
-	const folders = [...new Set(jobs.map(jobFolder))];
-	const shown = folder && !byFolder ? jobs.filter((j) => jobFolder(j) === folder) : jobs;
-	const groups = byFolder ? groupByFolder(shown) : groupJobs(shown);
-	const groupHead = (g) => `<h2 class="group-title">${esc(g.title)} <span class="count">${g.jobs.length}</span>${g.path ? ` <span class="mono meta" title="${esc(g.path)}">${esc(g.path)}</span>` : ""}</h2>`;
-	const viewBtn = (id, label) => `<button class="seg-btn" data-jobs-view="${id}" aria-pressed="${state.jobsView === id}">${label}</button>`;
-	const pill = (path, label) => `<button class="pill" data-folder="${esc(path)}" aria-pressed="${folder === path}" ${path ? `title="${esc(path)}"` : ""}>${esc(label)}</button>`;
-	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : `<p class="empty">No jobs yet. Start one with New job.</p>`;
-	return `<div class="stack">
-		<div class="row toolbar"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select>
-		<input class="field grow" id="f-q" type="search" placeholder="Search" value="${esc(q)}" aria-label="Search jobs"><button class="fab" data-new-job>+ New job</button></div>
-		<div class="row"><div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>
-		${!byFolder && folders.length > 1 ? `<div class="pills" role="group" aria-label="Folder">${pill("", "All folders")}${folders.map((p) => pill(p, folderName(p))).join("")}</div>` : ""}</div>
-		<div class="stack jobs-list" data-results>${groups.map((g) => `${groupHead(g)}${g.jobs.map(jobCard).join("")}`).join("") || none}</div>
-	</div>`;
+/**
+ * With no job in the address on a wide screen: the first job that needs you. It stays while it exists, so the pane does not jump when
+ * the list changes; the address is left alone, so a phone turned back upright shows the inbox.
+ */
+async function autoJob() {
+	const [jobs, report] = await Promise.all([state.allJobs ?? api("/api/jobs"), (state.summary ?? Promise.resolve(undefined)).catch(() => undefined)]);
+	return (state.autoJobId = autoSelect(jobs, report?.held, state.autoJobId));
 }
 
 /** One pane on a phone. On a wide screen the list stays beside the job, so you can move through the jobs that wait for you. */
 async function jobsScreen() {
 	if (!isSplit()) return state.jobId ? jobDetail(state.jobId) : jobList();
-	const [list, detail] = await Promise.all([jobList(), state.jobId ? jobDetail(state.jobId) : `<p class="empty">Choose a job from the list.</p>`]);
+	const shown = state.jobId ?? (await autoJob());
+	const [list, detail] = await Promise.all([jobList(), shown ? jobDetail(shown) : `<p class="empty">Nothing needs you. Choose a job from the list.</p>`]);
 	return `<div class="split"><div class="split-list" data-scroll="list">${list}</div><div class="split-detail" data-results>${detail}</div></div>`;
 }
-
-const jobCard = (j) => `<a class="card tone-${statusChip(j.status).tone}" href="${esc(routeFor({ tab: "jobs", jobId: j.id }))}" ${state.jobId === j.id ? `aria-current="true"` : ""}>
-	<div class="row"><span class="chip folder" title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
-	<div class="title">${esc(taskParts(j.task).title)}</div>
-	<div class="meta mono">${esc(jobFolder(j))}</div>
-	<div class="meta">${j.issue ? `#${j.issue} · ` : ""}<span class="num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span> · round ${num(j.round)}</div>
-	<div class="meta mono">${esc(j.id)}</div></a>`;
 
 const STEP_TONE = { done: "good", failed: "bad", running: "active" };
 
@@ -186,6 +174,9 @@ function stepBlock(j, s, i) {
 	if (!s.output && !s.error) return `<div class="entry ${esc(s.status)}">${head}</div>`;
 	return `<details class="entry ${esc(s.status)}" data-step="${esc(key)}" ${open ? "open" : ""}><summary>${head}</summary>${s.output ? `<div class="doc md" data-scroll="step-${i}">${agentMarkdown(s.output)}</div>` : `<pre data-scroll="step-${i}">${esc(s.error)}</pre>`}</details>`;
 }
+
+/** The step whose output is next to the buttons: one line here, so the plan or the review is not on the page twice. */
+const shownAbove = (j, s) => `<div class="entry ${esc(s.status)}"><h3>${esc(s.role)} · round ${num(s.round)}</h3> <button type="button" class="link" data-jump="decide-title">Shown above, next to the buttons</button></div>`;
 
 async function jobDetail(id) {
 	const j = await api(`/api/jobs/${id}`);
@@ -202,22 +193,30 @@ async function jobDetail(id) {
 		${picker}
 		${hint.command ? `<div class="cmd"><code>${esc(hint.command)}</code><button class="btn" data-copy="${esc(hint.command)}">Copy</button></div>` : ""}
 		${j.status === "pushing" && j.liveRun ? `<button class="btn primary" data-run="${esc(j.liveRun)}">Open the push output</button>` : ""}`;
+	const bar = acts.length ? `<div class="action-bar" role="group" aria-label="Decide">${[...acts.filter(isMain), ...acts.filter((a) => !isMain(a))].map((a) => `<button class="btn ${isMain(a) ? "primary" : a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}">${esc(a === "cap" ? "Change cost cap" : actionLabel(a, j))}</button>`).join("")}</div>` : "";
+	// The decision box sits next to what it decides on: the plan, the review, or a parked job's commands under What happened.
+	const about = { awaiting_plan_approval: ["The plan", "planner"], awaiting_push_approval: ["The review", "reviewer"] }[j.status];
+	const aboutStep = about && j.steps.findLast((s) => s.role === about[1] && s.output);
+	const decision = aboutStep ? `<section class="decision" aria-labelledby="decide-title"><div class="decision-doc"><h2 id="decide-title" tabindex="-1">${about[0]}</h2><div class="doc md" data-scroll="decide">${agentMarkdown(aboutStep.output)}</div></div>${bar}</section>` : parkedOn(j) ? bar : "";
 	return `<article class="stack job">
 		<button class="btn" data-back>← Jobs</button>
 		<div class="row">${chip(j.status)}${stuckChip(j)}${j.verdict ? `<span class="chip">${esc(j.verdict)}</span>` : ""}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${skipChip(j)}</div>
 		<h2 id="job-title" class="job-title" tabindex="-1">${esc(task.title)}</h2>
+		${stageBar(j)}
 		${why ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="What happened"><h2>What happened</h2><ul>${why.points.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${why.todo.length ? `<h3>What to do</h3><ul>${why.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</section>` : ""}
 		${nextStep.trim() ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="Next step">${nextStep}</section>` : ""}
+		${decision}
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd>${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}${j.repoCommands?.length ? `<dt>Repo scripts</dt><dd class="mono">${esc(j.repoCommands.join(", "))}</dd>` : ""}</dl>
 		${task.body ? `<details class="flag" data-step="${esc(taskKey)}" ${state.openSteps[taskKey] ?? true ? "open" : ""}><summary>Task details</summary><div class="doc md" data-scroll="task">${agentMarkdown(task.body)}</div></details>` : ""}
 		${j.note ? `<p class="job-note">${esc(j.note)}</p>` : ""}${fallbackNotes(j).map((n) => `<p class="job-note">${esc(n)}</p>`).join("")}${j.gateWarning && !["done", "cancelled"].includes(j.status) ? `<p class="bad-text">${esc(j.gateWarning)}</p>` : ""}
 		${/^https:\/\//.test(j.prUrl ?? "") ? `<p><a href="${esc(j.prUrl)}" rel="noopener noreferrer">Open the pull request</a></p>` : ""}
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${findingsHtml(j)}
+		${answersHtml(j)}
 		${proposalOf(j) ? `<h2>Proposal</h2><div class="doc md">${agentMarkdown(proposalOf(j))}</div>` : ""}
 		<h2>Steps</h2>
-		${j.steps.length ? j.steps.map((s, i) => stepBlock(j, s, i)).reverse().join("") : `<p class="muted">No steps yet.</p>`}
-		${acts.length ? `<div class="action-bar">${[...acts.filter(isMain), ...acts.filter((a) => !isMain(a))].map((a) => `<button class="btn ${isMain(a) ? "primary" : a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}">${esc(a === "cap" ? "Change cost cap" : actionLabel(a, j))}</button>`).join("")}</div>` : ""}
+		${j.steps.length ? j.steps.map((s, i) => (s === aboutStep ? shownAbove(j, s) : stepBlock(j, s, i))).reverse().join("") : `<p class="muted">No steps yet.</p>`}
+		${decision ? "" : bar}
 	</article>`;
 }
 
@@ -286,6 +285,6 @@ async function systemScreen() {
 	</div>`;
 }
 
-const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen, settings: settingsScreen };
+const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen, settings: settingsScreen, more: async () => moreScreen() };
 
 export { confirm, newJobSheet, SCREENS, updateJobNotice };

@@ -13,6 +13,25 @@ test("piArgs keeps MCP off when a role has no Arc tools", () => {
 	assert.equal(a[a.indexOf("--tools") + 1], "read,grep");
 });
 
+test("piArgs with no tools (the judge's one call, #208): --no-tools, never an empty --tools", () => {
+	const a = piArgs("j-judge-r1-1", "m/x", []);
+	assert.ok(a.includes("--no-tools") && !a.includes("--tools") && a.includes("--no-mcp"));
+	assert.ok(a.every((x) => x.length > 0), "every argument passes the engine's SAFE_ARG check");
+});
+
+test("the judge's call (noContext, #208): Pi gets --no-context-files, so no AGENTS.md or CLAUDE.md is read", async () => {
+	let seen: string[] = [];
+	const spy = ((_cmd: string, args: string[]) => {
+		seen = args;
+		throw new Error("stop here");
+	}) as unknown as typeof import("node:child_process").spawn;
+	const run = (noContext?: true) => new PiEngine("/x/fake-runner", 60_000, [], spy).runStep({ role: "reviewer", sessionId: "j-judge-r1-1", model: "m/x", tools: [], cwd: ".", prompt: "p", resume: false, ...(noContext ? { noContext } : {}) }).catch(() => undefined);
+	await run(true);
+	assert.ok(seen.includes("--no-context-files") && seen.includes("--no-tools"), seen.join(" "));
+	await run();
+	assert.ok(!seen.includes("--no-context-files"), "every other step keeps the repo's AGENTS.md");
+});
+
 test("piArgs turns MCP on only for the exact Arc tools listed", () => {
 	const a = piArgs("j-worker-r1", "m/x", ["read", ...ARC_TOOLS]);
 	assert.ok(!a.includes("--no-mcp"));

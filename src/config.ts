@@ -139,7 +139,7 @@ export function repoConfig(repo: string): (Partial<Omit<CrewConfig, "models">> &
 }
 
 /** The same model, whatever its reasoning level: a fallback that only changes the level cannot help when the model cannot run. */
-const sameModel = (a: string, b: string) => a.replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "") === b.replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "");
+export const sameModel = (a: string, b: string): boolean => a.replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "") === b.replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "");
 
 /** One role's model setting as written (#117): a name, or exactly `{ model, fallback }`, two names crew can pass to Pi, not the same model. */
 export function checkModelSetting(role: string, setting: unknown, where: string): void {

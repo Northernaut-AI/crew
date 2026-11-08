@@ -16,6 +16,7 @@ import { type Actions, type Engine, type Job, PrBaseMismatch, type StepRequest, 
 import { FakeDocker } from "./fake-docker.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-"));
+writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false })); // these tests are about the person's path: the layers before a person (#208, #179) are off here, and have their own tests (tests/layers.test.ts)
 after(() => rmSync(home, { recursive: true, force: true }));
 const sbxRepo = join(home, "sbx-repo"); // a sandbox job needs the repository's top folder (a .git there)
 mkdirSync(join(sbxRepo, ".git"), { recursive: true });
@@ -643,8 +644,10 @@ describe("models for one job", () => {
 		assert.equal(engine.calls.length, 0);
 		assert.equal(actions.branch, "");
 		const job = await crew.start("t", "/repo", { models: { reviewer: DEFAULTS.models.worker } });
-		await crew.approve(job.id);
-		assert.equal(engine.calls.find((c) => c.role === "reviewer")?.model, DEFAULTS.models.worker);
+		const done = await crew.approve(job.id);
+		// Allowed (#170); the review then runs on another model the config names, and the step says why (#181).
+		assert.equal(engine.calls.find((c) => c.role === "reviewer")?.model, DEFAULTS.models.planner);
+		assert.match(done.steps.find((s) => s.role === "reviewer")?.modelWhy ?? "", /the worker wrote this code on .*: this review runs on the planner's model/);
 	});
 
 	test("the config is asked with the job's checkout and the folder it came from", async () => {

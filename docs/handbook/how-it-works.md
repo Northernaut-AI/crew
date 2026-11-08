@@ -164,6 +164,8 @@ The flow for CI jobs is different. See [CI mode](ci-mode.md#flow). A CI job reac
 - When the cost is over the cap.
 - When the permission gate refused a command it could not check. See [Commands the gate could not check](#commands-the-gate-could-not-check).
 
+Before crew stops for the no verdict, no commit, left branch, failing test and base-branch conflict stops, and before it parks, it tries the layers in [Before crew asks you](#before-crew-asks-you).
+
 ## Commands the gate could not check
 
 A crew step has no screen, so nobody can answer the permission gate during a run. When Jev gives no answer, or rates a command 30% or more destructive, the gate refuses the command. Crew then parks the job and asks you (#101, ADR 0014).
@@ -196,6 +198,58 @@ A crew step has no screen, so nobody can answer the permission gate during a run
 - A list run pauses on a parked job like on any `needs_human`. The run never grants a command: you approve or reject the job.
 - `crew reject` of a parked job denies the commands, and your reason goes to later worker and reviewer prompts as data. When it saw the job parked but the job no longer waits on those commands (with `--asks`, which the panel sends, also when they changed), it refuses and changes nothing. A list run's Cancel still cancels the job.
 - At each step start, crew works out whether every command the gate cannot check will park the job: with Pi, when Jev has no key and no allowed list applies to the job (a `network: none` sandbox gets its list at its first step); with the durable engine and with `CREW_ENGINE=claude`, always, since their gate never asks Jev. The warning is kept in `gateWarning`: `crew status` and the job page show it. A Jev key added since clears it at the next step. It is a warning, not a stop.
+
+## Before crew asks you
+
+A person is asked only when crew cannot move the job itself (#208, ADR 0023). Before it parks or stops for you, crew tries these layers in order. `autoAnswer: false` in `settings.json` (global, or one folder under `repos`) turns all of them off; then crew stops as described above.
+
+| Layer | What decides | What it can do |
+| --- | --- | --- |
+| 0. The gate's rules | Outbound, dangerous, Tier 2, paths outside the project, crew's state, environment readers | Refuse. Nothing below changes these. |
+| 1. Your earlier answers | `decisions.jsonl` in crew's home: what you allowed or refused in the same repo before | Allow your earlier grants as exact grants; refuse your earlier refusals without asking. |
+| 2. The judge | A second model, one call, no tools | Allow the refused commands for one more step, after a checkpoint. |
+| 2. Automatic first answers | Fixed rules, once per cause | One more step of a fixed kind, below. |
+| 3. You | | Everything else: the stop list, a cap, an answer that failed, the judge says "ask". |
+
+**Who the layers are for.** A CI job and a fix job (`crew fix-pr`, someone else's PR) get no precedents and no judge. A board or issue job gets your precedents (your own grants for your own repo) but no judge, which would read a stranger's text. The automatic first answers that grant no command apply to every job with a permission gate.
+
+**Your earlier answers (#180).** When you approve a parked job, crew keeps the commands as your answer for the folder (the panel's **This repo from now on**, the default; **Only this job** or `crew approve --once` keeps none). When you reject a parked job, crew keeps the commands as refused. At each worker or reviewer step start crew reads the folder's answers again: the allowed commands go to the gate in `CREW_GRANTED_COMMANDS`, so the gate's own checks still come first, and when a step asks only for commands you refused, they are denied without a park, with "rejected before by you" in the job's answers. When the job parks for other commands anyway, the ones you refused are asked again, marked in the note, so an approve can replace that answer. A repo is keyed by git's top level and its real path (a subfolder or a symlink is the same repo). `crew precedents` lists them with an id, and `crew precedents --remove <id>` removes one; `crew approve` says what it kept and prints that command. Crew never keeps a command with a secret in it, a person-only crew command (`crew approve`, `crew merge`), or one with a character you cannot see, and it never passes on a command that reads the environment. An answer from a job that was later marked reverted is not used. The panel's Settings lists the answers per folder with **Remove**.
+
+**The judge (#208).** A parked step whose commands are all grantable gets one call to a second model before you: the reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's model at a higher reasoning level. Its one call runs in an empty temporary folder, with no AGENTS.md, CLAUDE.md or other context file. It reads the task (at most 4000 characters), the plan, a diff summary (`git diff --stat` and at most 4000 characters), the commands with Jev's ratings and at most 20 of your earlier answers, and answers only `{ "decision": "grant" | "ask", "reason": "..." }`.
+
+```
+  parked step (all commands grantable, none refused before by you)
+        |
+        |  may the judge grant each one?  a plain shape (no quotes, $, backticks, redirects, globs, shells or wrappers);
+        |  Jev below 70%, or no rating and a repo script;
+        |  no deletion, install, migration, environment reader, .env, Tier 2, CI or rules file
+        +-- no --> park (you decide)
+        v
+  one model call (no tools, 2 minutes, its cost on the parked step)
+        |
+        +-- ask, an error, a timeout, an answer that is not the JSON --> park
+        v
+  grant: checkpoint refs/crew/checkpoints/<job>/<n>, the tests run there (when crew runs them)
+        |
+        v
+  round + 1: the same role again, with exactly these commands allowed
+        |
+        +-- the tests now fail where they passed at the checkpoint --> tree put back (only while HEAD is the job branch), park with both facts
+```
+
+The judge makes at most 3 model calls in a job, never for a CI, fix or board job or a job with no permission gate, never grants a command you rejected before, and only when the job and crew's spending cap still have money. Its grant is recorded in `decisions.jsonl` by `judge`, and it is never one of your answers.
+
+**Automatic first answers (#179).** Each cause gets one answer before you, until you next approve the job. Each one is a step that counts toward the caps, and the job page lists it.
+
+| Cause | Automatic first answer | When it fails again |
+| --- | --- | --- |
+| A test fails after the worker's fix rounds | One more worker round with the test output | `still fails after 2 fix rounds` |
+| The base branch conflicts, or keeps moving | What your approve does: the resolve round, or one more merge. Not when a conflicted file is Tier 2, CI config, a lockfile or a rules file. | The conflict note |
+| The reviewer gave no verdict | The reviewer again, in a new round (a fresh session) | `reviewer gave no verdict` |
+| The worker made no commit | The worker again | `worker made no new commits` |
+| A step left the job branch | Crew checks the job branch out again, only when the branch the step went to existed at the step's start with the same tip, or a detached HEAD has no commit beyond the job branch (git refuses when the checkout would overwrite changes) | `worker left branch`, `the reviewer left branch` |
+
+**A reviewer on the model that wrote the code (#181).** When the reviewer's model is the model of a worker step in this job, the review runs on the reviewer's fallback, else the planner's model or fallback, else the worker's fallback, and the step says why (`modelWhy`). With no other model, it runs on the same model at a higher reasoning level, and the PR body has one line that says so.
 
 ## How crew reads the verdict
 
@@ -363,6 +417,11 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `ranByPerson` | Commands no grant could allow, which a person approved going on without. Later steps are told so. |
 | `personResult` | `crew approve --result`: what the person did or found, for the next worker or reviewer prompt. Cleared when that step finishes. |
 | `gateWarning` | The #69 warning, set at the first step: every command the gate cannot check will park this job. |
+| `answers` | What crew answered without you (#208, #179): `kind` (`precedent`, `judge`, `auto`), the `cause` of an automatic answer, the `round`, the `text`, and `result` (`worked` or `failed`). |
+| `autoTried` | The causes crew answered once since you last approved the job. |
+| `precedents` | Your earlier answers in this folder as of the last worker or reviewer step: `granted` and `rejected`. |
+| `checkpoints` | The judge's checkpoints: `ref`, `sha`, the `head` it goes back to, the step (`role`, `round`) and its commands (`asks`), the test result there, and `restored`. |
+| `sameModelReview` | A review ran on the model that wrote the code, as no other was set (#181). |
 
 Each item in `steps`:
 
@@ -379,10 +438,13 @@ Each item in `steps`:
 | `headBefore`, `headAfter` | The branch head before and after the step. `headAfter` is for workers only. |
 | `toolCalls` | The number of tool calls. |
 | `blocked` | Shell commands that the permission gate refused. One line each, at most 120 characters, at most 20 for each step run. |
-| `asks` | The refused commands a person may grant, as the gate compares them: `command` and `reason`. At most 10. |
+| `asks` | The refused commands a person may grant, as the gate compares them: `command`, `reason` and Jev's rating (`jev`: a number, or `unavailable`). At most 10. |
 | `ungrantable` | Refused Jev asks that no grant can allow, with `why`. At most 10. |
 | `crewStateBlocked` | What the gate refused for touching crew's own state: the command, else the tool's name. |
 | `granted` | The one-time grant this step ran with. |
+| `precedents` | Your earlier grants in this folder that the gate allowed this step (#180). |
+| `judge` | The judge's call on what this step asked: `model`, `modelWhy`, `commands`, `decision`, `reason`, `cost` (also in `cost`). |
+| `modelWhy` | Why the step ran on another model than its role's (#181). |
 
 ## Tier 2
 

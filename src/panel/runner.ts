@@ -19,7 +19,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once"];
 
 export interface ActionRequest {
 	action: string;
@@ -66,7 +66,7 @@ export interface ActionRequest {
 	/** run: this job's budget. resume: the job's new cost cap (#113), also while it runs or waits. */
 	costCap?: number;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
-	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel" | "dismiss"; /** list, and board with issueNumber and a skip (#123). */ seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string; /** approve of a board proposal (#137): post the comment the sheet showed. */ post?: boolean;
+	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel" | "dismiss"; /** list, and board with issueNumber and a skip (#123). */ seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string; /** approve of a board proposal (#137): post the comment the sheet showed. */ post?: boolean; /** approve of a parked job: grant for this job only, no precedent (#180). */ once?: boolean;
 }
 
 export interface Command {
@@ -149,7 +149,7 @@ export function buildCommand(r: ActionRequest): Command {
 	for (const k of ["reviews", "conflicts"] as const) if (r[k] !== undefined && r.action !== "fix-pr") throw new Error(`${k} is only allowed for fix-pr`);
 	if (r.base !== undefined && r.action !== "approve" && r.action !== "run") throw new Error("base is only allowed for approve and run");
 	if (r.asks !== undefined && r.action !== "approve" && r.action !== "reject") throw new Error("asks is only allowed for approve and reject");
-	for (const k of ["result", "post"] as const) if (r[k] !== undefined && r.action !== "approve") throw new Error(`${k} is only allowed for approve`);
+	for (const k of ["result", "post", "once"] as const) if (r[k] !== undefined && r.action !== "approve") throw new Error(`${k} is only allowed for approve`);
 	if (r.issueNumber !== undefined) {
 		if (r.action !== "board") throw new Error("issueNumber is only allowed for board");
 		if (typeof r.issueNumber !== "number" || !Number.isInteger(r.issueNumber) || r.issueNumber < 1) throw new Error("issueNumber must be a whole number above 0");
@@ -191,7 +191,7 @@ export function buildCommand(r: ActionRequest): Command {
 			return cmd(["issues", id, "--file"], id);
 		}
 		case "approve":
-			return cmd(["approve", jobId(r.jobId), ...(r.base === undefined ? [] : ["--base", baseBranch(r.base)]), ...asksArgs(r.asks), ...(r.result === undefined ? [] : ["--result", text(r.result, "result", MAX_RESULT_CHARS)]), ...(flag(r.post, "post") ? ["--post"] : [])], jobId(r.jobId));
+			return cmd(["approve", jobId(r.jobId), ...(r.base === undefined ? [] : ["--base", baseBranch(r.base)]), ...asksArgs(r.asks), ...(r.result === undefined ? [] : ["--result", text(r.result, "result", MAX_RESULT_CHARS)]), ...(flag(r.post, "post") ? ["--post"] : []), ...(flag(r.once, "once") ? ["--once"] : [])], jobId(r.jobId));
 		case "resume": {
 			const id = jobId(r.jobId);
 			return cmd(["resume", id, ...costCapArgs(r.costCap)], id);

@@ -226,18 +226,22 @@ const HIDDEN = /[^\P{Cc}\n\t\r]|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u;
  * One word alone (`make`) and a command that ends with an option (`npm test --ci`) are grantable since #158: grants match exactly
  * (CREW_GRANTED_COMMANDS, northernaut-pi ab2a368), so no plain words can follow them.
  */
-export function jevAsk(command: string, reason: string, tooLong = false): CommandAsk | undefined {
+export function jevAsk(command: string, reason: string, tooLong = false, rating?: number | "unavailable"): CommandAsk | undefined {
 	const title = GRANTABLE.exec(reason)?.[1];
 	const raw = command.trim();
 	if (!title || !raw) return undefined;
 	const why: NotGrantable | undefined = tooLong || raw.length > MAX_ASK_CHARS ? "too long" : HIDDEN.test(raw) ? "hidden character" : undefined;
-	return why ? { command: raw.slice(0, MAX_ASK_CHARS), reason: title, why } : { command: raw, reason: title };
+	// Jev's rating (#208's judge): the gate log's, else the refusal's rounded percent, else "unavailable" by its text; none for "Unchecked command".
+	const pct = /\((\d+)%\)$/.exec(title)?.[1];
+	const jev = rating ?? (pct !== undefined ? Number(pct) / 100 : title.endsWith("(Jev unavailable)") ? "unavailable" : undefined);
+	const ask: CommandAsk = why ? { command: raw.slice(0, MAX_ASK_CHARS), reason: title, why } : { command: raw, reason: title };
+	return jev === undefined ? ask : { ...ask, jev };
 }
 
 /** A refused command a person may grant once, or undefined. */
 export function grantableAsk(command: string, reason: string, tooLong = false): { command: string; reason: string } | undefined {
 	const ask = jevAsk(command, reason, tooLong);
-	return ask && !ask.why ? ask : undefined;
+	return ask && !ask.why ? { command: ask.command, reason: ask.reason } : undefined;
 }
 
 /**
@@ -263,13 +267,13 @@ export class Refusals {
 	private ungrantable = new Map<string, CommandAsk>();
 	private crewState = new Set<string>();
 
-	/** One refused tool call. `command`: a shell command, trimmed and cut to at most MAX_ASK_CHARS + 1; `tooLong`: measured before the cut. */
-	add(tool: string, reason: string, command?: string, tooLong = false): void {
+	/** One refused tool call. `command`: a shell command, trimmed and cut to at most MAX_ASK_CHARS + 1; `tooLong`: measured before the cut; `jev`: the gate log's rating. */
+	add(tool: string, reason: string, command?: string, tooLong = false, jev?: number | "unavailable"): void {
 		for (const p of tier2Refused(reason)) if (this.tier2.size < MAX_BLOCKED) this.tier2.add(p);
 		if (CREW_STATE.test(reason) && this.crewState.size < MAX_BLOCKED) this.crewState.add(command === undefined ? tool : oneLine(command));
 		if (command === undefined) return;
 		if (this.blocked.size < MAX_BLOCKED) this.blocked.add(oneLine(command));
-		const ask = jevAsk(command, reason, tooLong);
+		const ask = jevAsk(command, reason, tooLong, jev);
 		const into = ask?.why ? this.ungrantable : this.asks;
 		if (ask && into.size < MAX_ASKS) into.set(ask.command, ask);
 	}

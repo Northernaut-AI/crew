@@ -3,18 +3,20 @@ import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, w
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from "./budget.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
-import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, warnUnchecked, workerStop } from "./flow-asks.ts";
+import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from "./flow-asks.ts";
 import { addWorktreeMap, afterBranch, newJob, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
-import { allowedFor, checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
-import { runWithFallback } from "./flow-fallback.ts";
+import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { roleStep } from "./flow-role-step.ts";
+import { baseAgain, filedCall, onJobBranch, reviewAgain, stopped, tryAuto, workerAgain } from "./flow-auto.ts";
+import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { afterReproducer } from "./flow-repro.ts";
-import { fileAll, fileEnhancementsNow, pendingFindings, withoutFindings } from "./issues.ts";
+import { fileAll, pendingFindings, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
-import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { dockerCli, nestedGitDirs, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
@@ -28,6 +30,7 @@ const MAX_TEST_FIXES = 2;
  *     -> awaiting_push_approval -(approve)-> pushing -> done
  *   needs_human -(approve)-> reviewing if the code changed since the last review, else working with the last review   (never straight to push)
  *   parked (a step's commands the gate could not check, src/flow-asks.ts): needs_human -(approve)-> that step again, those commands allowed once
+ *   Before a person (#208, #179, ADR 0023): the person's precedents (src/decisions.ts), the judge (src/flow-judge.ts), one automatic answer per cause (src/flow-auto.ts)
  *   New job with triage (#114, src/flow-triage.ts), before any branch: triager -> cancelled (a duplicate) | needs_human (approve: file the issue) | the issue filed, then planning
  *   any point: over_budget | failed | cancelled
  *   over_budget -(resume with a higher cap from a human, or under crew's spending cap again)-> where it stopped. A push is never stopped: it costs no model money.
@@ -129,7 +132,7 @@ export class Crew {
 	 * a parked job runs the refused step again with its grant, or goes on when nothing was grantable). `asks`: the hash of the refused
 	 * commands the person saw (#101). `result`: what the person did or found, for the next worker or reviewer prompt.
 	 */
-	async approve(id: string, base?: string, asks?: string, result?: string, post = false): Promise<Job> {
+	async approve(id: string, base?: string, asks?: string, result?: string, post = false, once = false): Promise<Job> {
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
 			if (job.status === "needs_human" && job.triage === "asks") return this.triaged(job); // a person says it is new work
@@ -145,7 +148,7 @@ export class Crew {
 			if (result !== undefined && job.status !== "needs_human") throw new Error(`Job ${id} is ${job.status}; --result is for going on from needs_human`);
 			if (base !== undefined) job.prBase = await checkedPrBase(job, base, this.actions);
 			if (job.status === "needs_human") {
-				const from = await fromHuman(this.actions, job, () => this.store.save(job), result);
+				const from = await fromHuman(this.actions, job, () => this.store.save(job), result, dirname(this.store.dir), once); // `once`: no precedent (#180)
 				if (!from) return job;
 				to = from;
 			}
@@ -211,7 +214,8 @@ export class Crew {
 			await releaseSandbox(job, this.docker);
 			this.store.save(job);
 		}
-		if (filesOnStop(job) && pendingFindings(job).length) await fileAll(this.actions, job, () => this.store.save(job), true);
+		await dropCheckpoints(this.actions, job, () => this.store.save(job)); // a job that ended keeps no checkpoint ref (#208)
+		if (filesOnStop(job) && pendingFindings(job).length) await filedCall(dirname(this.store.dir), job, () => fileAll(this.actions, job, () => this.store.save(job), true)); // a call for the summary (#182)
 		return job;
 	}
 
@@ -220,6 +224,8 @@ export class Crew {
 			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
 		}
 		const cfg = withJobModels(this.configFor(job.repo, job.baseRepo ?? job.repo), job.models);
+		const [home, save] = [dirname(this.store.dir), () => this.store.save(job)];
+		const ctx = (): LayerCtx => ({ actions: this.actions, engine: this.engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }); // the judge (#208)
 		try {
 			while (true) {
 				if (cancelRequested(this.store.dir, job.id)) return job; // rejected from another process: it sets the status
@@ -267,15 +273,17 @@ export class Crew {
 						}
 						const feedback = testsFail(job) ? undefined : lastOutput(job, "reviewer"); // a test-fix round: only the failure, not a review already addressed (#81)
 						const step = await this.step(job, "worker", cfg, workerPrompt(job, lastOutput(job, "planner") ?? "", feedback, true));
-						let head = await this.actions.head(job.repo);
+						let head = await onJobBranch(this.actions, home, job, await this.actions.head(job.repo)); // left it: back once (#179)
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`);
 						const nested = job.sandboxCfg ? nestedGitDirs(job.repo) : [];
 						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`);
 						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : (mergeRoundMessage(job) ?? (job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`)); // one commit: its message becomes the squash title (#90)
 						if (await commitStep(this.actions, job, message)) head = await this.actions.head(job.repo);
-						if (tier2BlockNote(step)) return this.stop(job, "needs_human", tier2BlockNote(step));
+						const undone = (await checkJudged(ctx(), job, step)) ?? tier2BlockNote(step); // a judge's grant broke the tests: tree restored (#208)
+						if (undone) return this.stop(job, "needs_human", undone);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						const held = workerStop(job, step, await workerRoundStop(this.actions, job, step, head.sha, advanced), head.sha, advanced);
+						if (held && ((await judgeGrant(ctx(), job, step)) || workerAgain(home, job, held, advanced, !!mergeRoundMessage(job), save))) break; // before a person (#208, #179)
 						if (held) return this.stop(job, "needs_human", held);
 						step.headAfter = head.sha;
 						job.status = "reviewing";
@@ -283,12 +291,12 @@ export class Crew {
 						break;
 					}
 					case "reviewing": {
-						const head = await this.actions.head(job.repo);
+						const head = await onJobBranch(this.actions, home, job, await this.actions.head(job.repo));
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `expected branch ${job.branch} checked out for review, found ${head.branch}`);
 						if (testsLocally(job)) {
 							await testOnce(job, head.sha, testRunnerFor(job, this.runTests, this.docker), () => this.store.save(job), this.actions);
 							if (testsFail(job)) {
-								if ((job.testFixes ?? 0) >= MAX_TEST_FIXES) return this.stop(job, "needs_human", `\`${job.testCommand}\` still fails after ${MAX_TEST_FIXES} fix rounds (exit ${job.tested!.exitCode})`);
+								if ((job.testFixes ?? 0) >= MAX_TEST_FIXES && !tryAuto(home, job, "tests", `\`${job.testCommand}\` still failed after ${MAX_TEST_FIXES} fix rounds: one more worker round with the test output`)) return this.stop(job, "needs_human", `\`${job.testCommand}\` still fails after ${MAX_TEST_FIXES} fix rounds (exit ${job.tested!.exitCode})`);
 								job.testFixes = (job.testFixes ?? 0) + 1;
 								job.round += 1;
 								job.status = "working";
@@ -298,13 +306,16 @@ export class Crew {
 							delete job.testFixes;
 						}
 						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job, lastOutput(job, "planner") ?? ""));
+						const after = await onJobBranch(this.actions, home, job, await this.actions.head(job.repo)); // before any check, restore or push (#179, #208)
+						if (after.branch !== job.branch) return this.stop(job, "needs_human", `the reviewer left branch ${job.branch} (now on ${after.branch || "a detached HEAD"})`);
 						step.headAfter = head.sha;
 						job.reviewedSha = head.sha;
 						const report = withoutFindings(step.output ?? "");
 						const verdict = reviewVerdict(report);
 						job.verdict = verdict;
 						job.note = verdict === parseVerdict(report) ? undefined : "the reviewer asked for changes but listed no [must] item: crew counts this as APPROVE";
-						const parked = parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
+						const parked = (await checkJudged(ctx(), job, step)) ?? parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
+						if (parked && (await judgeGrant(ctx(), job, step))) break; // or the judge (#208)
 						if (parked) return this.stop(job, "needs_human", parked);
 						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, ciProposal(job, []), "reviewer: needs human (Tier 2)");
 						if (job.ci && verdict === "APPROVE") {
@@ -328,6 +339,7 @@ export class Crew {
 							break;
 						}
 						if (verdict === "NEEDS HUMAN") return this.stop(job, "awaiting_push_approval", withPushUrlNote(job, "reviewer: needs human (Tier 2)"));
+						if (verdict === undefined && reviewAgain(home, job, save)) break; // once more, in a fresh session (#179)
 						if (verdict === undefined) return this.stop(job, "needs_human", "reviewer gave no verdict");
 						if (reviewCount(job) >= cfg.maxReviewRounds) return this.stop(job, "needs_human", `still REQUEST CHANGES after ${reviewCount(job)} rounds`);
 						job.round += 1;
@@ -344,6 +356,7 @@ export class Crew {
 						return held ? this.stop(job, "awaiting_push_approval", withPushUrlNote(job, held)) : this.stop(job, "done", doneNote(job));
 					}
 					default:
+						if (job.status === "needs_human" && (await baseAgain(this.actions, home, job, save))) break; // held on its base branch: crew answers once, as a person's approve would (#179)
 						return job;
 				}
 			}
@@ -354,26 +367,9 @@ export class Crew {
 		}
 	}
 
-	/** Runs one role step, or continues it if the logbook shows it was cut off. */
-	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
-		const existing = job.steps.find((s) => s.role === role && s.round === job.round);
-		if (existing?.status === "done") return existing;
-		await prepareSandbox(job, cfg, this.docker, this.engine);
-		warnUnchecked(job, allowedFor(job), this.engine.jev !== false); // #69: now that the sandbox settings are known
-		const resume = existing?.status === "running";
-		const step: Step = existing ?? {
-			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, model: cfg.models[role],
-			status: "running", startedAt: new Date().toISOString(), cost: 0,
-		};
-		if (!existing) {
-			if (role === "worker" || role === "reproducer") step.headBefore = (await this.actions.head(job.repo)).sha;
-			job.steps.push(step);
-		}
-		step.status = "running";
-		this.store.save(job);
-		await runWithFallback(this.engine, this.store, job, step, cfg, prompt, resume); // once more on the role's fallback when its model cannot serve (#117)
-		await fileEnhancementsNow(this.actions, job, () => this.store.save(job), cancelRequested(this.store.dir, job.id)); // the step ended cleanly: its ideas go out now, with `fileEnhancements` (#118)
-		return step;
+	/** Runs one role step, or continues it if the logbook shows it was cut off (src/flow-role-step.ts). */
+	private step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
+		return roleStep({ engine: this.engine, store: this.store, actions: this.actions, docker: this.docker }, job, role, cfg, prompt);
 	}
 
 	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */
@@ -384,6 +380,7 @@ export class Crew {
 		job.note = [note, left].filter(Boolean).join("; ") || undefined;
 		if (status !== "failed" && status !== "over_budget") delete job.resumeFrom;
 		tidyAsks(job);
+		stopped(dirname(this.store.dir), job); // the outcome of its decisions, a call for the summary (#208, #182)
 		this.store.save(job);
 		return job;
 	}

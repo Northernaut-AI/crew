@@ -92,6 +92,13 @@ describe("ClaudeEngine (#172)", () => {
 		assert.deepEqual(log.map((l) => [l.tool_use_id, l.decision]), [["toolu_01read", "allow"], ["toolu_02push", "deny"], ["toolu_03test", "deny"], ["toolu_04sub", "allow"]]);
 	});
 
+	test("the judge's call (noContext, #208): the system prompt does not send it to AGENTS.md", async () => {
+		await engine().runStep(req({ tools: [], noContext: true }));
+		assert.doesNotMatch(readFileSync(value(ran().args, "--append-system-prompt-file"), "utf8"), /AGENTS\.md/);
+		await engine().runStep(req());
+		assert.match(readFileSync(value(ran().args, "--append-system-prompt-file"), "utf8"), /AGENTS\.md/, "every other step reads it");
+	});
+
 	test("the argv has every flag crew needs and none it must never pass", async () => {
 		await engine().runStep(req({ model: "anthropic/claude-opus-5-5:xhigh" }));
 		const { args } = ran();
@@ -242,10 +249,10 @@ describe("ClaudeEngine (#172)", () => {
 		for (const [what, text] of [["the env", JSON.stringify(env)], ["the gate log", logText], ["the step's text", JSON.stringify(safe)], ["the hook answers", readFileSync(`${s.out}.hooks.jsonl`, "utf8")]]) assert.ok(!text.includes(KEY), `no key in ${what}`);
 		if (process.platform !== "win32") assert.ok(!existsSync(env.CREW_JEV_CHANNEL), "the broker stops with the step");
 		p = 0.9;
-		assert.deepEqual((await engine(fakeEnv(), { jev }).runStep(req())).asks, [{ command: "npm test", reason: "Jev: possibly destructive (90%)" }]);
+		assert.deepEqual((await engine(fakeEnv(), { jev }).runStep(req())).asks, [{ command: "npm test", reason: "Jev: possibly destructive (90%)", jev: 0.9 }], "with Jev's rating from the gate log (#208's judge reads it)");
 		p = undefined;
 		const down = await engine(fakeEnv(), { jev }).runStep(req());
-		assert.deepEqual(down.asks, [{ command: "npm test", reason: "Unchecked command (Jev unavailable)" }]);
+		assert.deepEqual(down.asks, [{ command: "npm test", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }]);
 		assert.doesNotMatch(down.text, /Jev is not available/, "Jev had a key: the gate log has the misses");
 		const none = await engine().runStep(req());
 		assert.deepEqual(none.asks, [{ command: "npm test", reason: "Unchecked command" }], "no key: as before #205");
@@ -275,7 +282,7 @@ describe("ClaudeEngine (#172)", () => {
 		const log = parseGateLog(readFileSync(join(s.home, "claude-steps", r.sessionId, "gate-log.jsonl"), "utf8"));
 		assert.deepEqual(log.map((l) => [l.command, l.decision, l.jev]), [[commands[0], "allow", undefined], [commands[1], "deny", 0.9], [commands[2], "deny", undefined]]);
 		assert.deepEqual(asked, ["cd sub && git status"], "only the cd elsewhere reaches Jev");
-		assert.deepEqual(step.asks, [{ command: "cd sub && git status", reason: "Jev: possibly destructive (90%)" }]);
+		assert.deepEqual(step.asks, [{ command: "cd sub && git status", reason: "Jev: possibly destructive (90%)", jev: 0.9 }]);
 		assert.deepEqual(step.tier2Blocked, ["package.json"]);
 	});
 

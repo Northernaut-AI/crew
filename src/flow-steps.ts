@@ -185,6 +185,7 @@ export function prBody(job: Job): string {
 			: skipsPush(job) ? ["Push approved automatically: a person read the plan, but no one looked at the review before the PR."] : []),
 		...(job.listRun ? [`List run \`${job.listRun}\`: crew merges this PR itself when the review approves, its head is the commit crew pushed, a check succeeded and none failed or runs, and no stop applies (ADR 0012).`] : []),
 		...(job.note ? [`Note: ${job.note}`] : []),
+		...(job.sameModelReview ? ["The review used the same model that wrote the code, at a higher reasoning level: no other model was set (#181)."] : []),
 		"",
 		"<details><summary>Plan</summary>",
 		"",
@@ -337,7 +338,7 @@ export async function handOff(actions: Actions, job: Job, ci: CiState, dir: stri
 export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string): StepRequest {
 	const allowed = allowedFor(job) ?? [];
 	const repo = allowedFor(job) ? (job.repoCommands ?? []) : []; // only where the job has an allowed list at all (#69)
-	const granted = [...new Set([...grantedTo(job, step), ...repo])];
+	const granted = [...new Set([...grantedTo(job, step), ...repo, ...(step.precedents ?? [])])]; // and the person's precedents in this repo (#180, `usePrecedents`)
 	const tier2 = gateTier2Globs(job, home);
 	const exclude = jobTier2Exclude(job, home);
 	return {

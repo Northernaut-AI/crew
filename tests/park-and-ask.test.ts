@@ -24,6 +24,7 @@ const grantAllows = (command: string, grants: string[]) => parseAllowedCommands(
 import { esc } from "../src/panel/ui/render.js";
 
 const home = mkdtempSync(join(tmpdir(), "crew-park-"));
+writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false })); // these tests are about the person's path: the layers before a person (#208, #179) are off here, and have their own tests (tests/layers.test.ts)
 after(() => rmSync(home, { recursive: true, force: true }));
 
 const JEV_DOWN = (c: string) => `Unchecked command (Jev unavailable) (blocked: no UI to confirm): ${c}`;
@@ -123,7 +124,7 @@ describe("which refusals a person may grant (#101)", () => {
 		assert.deepEqual(r.ungrantable?.map((a) => [a.why, a.command.slice(0, 9)]), [["too long", "npm run x"]], "it is kept to park on, cut, as not grantable");
 		assert.ok(r.asks?.some((a) => a.command === padded) === false && r.asks?.length === MAX_ASKS, "the cap");
 		assert.equal(r.asks?.length, MAX_ASKS);
-		assert.deepEqual(r.asks?.[0], ask(long));
+		assert.deepEqual(r.asks?.[0], { ...ask(long), jev: "unavailable" }, "the refusal's text says Jev was unavailable (#208's judge reads it)");
 		assert.ok(!r.asks?.some((a) => a.command === "rm -rf build"), "a dangerous command is no ask");
 		assert.equal(r.blocked?.[0], long.slice(0, 120));
 		assert.ok(r.blocked?.includes("rm -rf build"));
@@ -142,8 +143,8 @@ describe("which refusals a person may grant (#101)", () => {
 		r.add("read", "crew worker may not read or change crew's own state (the panel token, settings, job files): read");
 		r.add("bash", "crew worker may not read or change crew's own state (the panel token, settings, job files): bash", "cat ~/.crew/panel/token");
 		const out = r.result();
-		assert.deepEqual(out.asks, [ask("npm test")]);
-		assert.deepEqual(out.ungrantable, [{ ...ask("git add\u200b -A"), why: "hidden character" }]);
+		assert.deepEqual(out.asks, [{ ...ask("npm test"), jev: "unavailable" }]);
+		assert.deepEqual(out.ungrantable, [{ ...ask("git add\u200b -A"), why: "hidden character", jev: "unavailable" }]);
 		assert.deepEqual(out.crewStateBlocked, ["read", "cat ~/.crew/panel/token"]);
 		assert.deepEqual(out.blocked, ["git add\u200b -A", "npm test", "cat ~/.crew/panel/token"]);
 	});

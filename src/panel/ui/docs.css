@@ -1,0 +1,25 @@
+/* The handbook page only (docs.html). Loaded after app.css. */
+.pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 2rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
+.pager a { display: inline-flex; align-items: center; min-height: var(--tap); }
+
+main.doc { max-width: 760px; }
+.doc-nav, .doc-toc { display: none; }
+.doc-nav a, .doc-toc a { display: flex; align-items: center; min-height: var(--tap); padding: 0.25rem 0.7rem; border-radius: 10px; color: var(--muted); text-decoration: none; }
+.doc-nav a[aria-current="page"] { background: var(--accent-bg); color: var(--accent); font-weight: 700; }
+.doc-toc ul { list-style: none; margin: 0; padding: 0; }
+.doc-toc a { font-size: 0.875rem; }
+.doc-toc-title { margin: 0; padding: 0 0.7rem 0.25rem; font-size: 0.875rem; font-weight: 600; }
+/* The handbook: chapters at the left. The dropdown stays for a phone. */
+@media (min-width: 960px) {
+	.docs-page { display: grid; grid-template-columns: 15rem minmax(0, 1fr); align-items: start; }
+	.docs-page .top { grid-column: 1 / -1; }
+	.docs-page #chapter { display: none; }
+	.doc-nav { display: block; position: sticky; top: var(--top); height: calc(100dvh - var(--top)); overflow: auto; padding: 0.75rem 0.6rem; border-right: 1px solid var(--line); }
+	main.doc { width: 100%; padding: 1.25rem 2rem 2rem; }
+}
+/* Room for the headings of the chapter as well, in place of the fold-out list. */
+@media (min-width: 1280px) {
+	.docs-page { grid-template-columns: 15rem minmax(0, 1fr) 15rem; }
+	.doc-toc { display: block; position: sticky; top: var(--top); max-height: calc(100dvh - var(--top)); overflow: auto; padding: 1.25rem 0.6rem; }
+	.doc .on-page { display: none; }
+}
