@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { denyAndGo, denyId, undoDeny, workerSaysDone } from "../src/flow-auto.ts";
+import { denyAndGo, denyId, undoDeny, workerAgain, workerSaysDone } from "../src/flow-auto.ts";
 import { sendUndeny } from "../src/job-lock.ts";
 import { jobMetrics } from "../src/metrics.ts";
 import { workerPrompt } from "../src/prompts.ts";
@@ -175,6 +175,19 @@ describe("the no-commit answer (#221, ruling 2)", () => {
 		assert.equal(m.calls.filter((c) => c.role === "reviewer").length, 1, "the same commit is not reviewed twice");
 		assert.equal(m.workers().length, 3, "round 2, then the one retry");
 		assert.equal(job.status, "needs_human");
+	});
+
+	test("a test-fix round with no commit is no reason for the review: the one retry, as before", async () => {
+		const m = makeJob({ rounds: [{ edit: true }], settings: {} });
+		const job = await m.run();
+		const worker = { ...job.steps.find((s) => s.role === "worker")!, round: 2, output: "Nothing to fix.\nTask: done" };
+		const failing = { ...job, status: "working", round: 2, testCommand: "npm test", runTests: true, testsBefore: 0, tested: { sha: "c1", exitCode: 1, output: "boom" }, steps: [...job.steps.filter((s) => s.role !== "reviewer"), worker], answers: [] } as unknown as Job; // no review of c1 yet
+		assert.equal(await workerAgain(m.a as unknown as Actions, m.home, failing, worker, "no commits", "c1", false, () => {}), true);
+		assert.equal(failing.status, "working", "the worker again, not the review");
+		assert.deepEqual(failing.answers?.map((a) => a.cause), ["commit"]);
+		const passing = { ...failing, tested: { sha: "c1", exitCode: 0, output: "" }, answers: [], autoTried: [] } as unknown as Job;
+		assert.equal(await workerAgain(m.a as unknown as Actions, m.home, passing, worker, "no commits", "c1", false, () => {}), true);
+		assert.equal(passing.status, "reviewing", "with the tests passing, the review");
 	});
 
 	test("the worker's word: the last Task line, also in markdown", () => {

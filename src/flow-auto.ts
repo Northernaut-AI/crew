@@ -95,12 +95,14 @@ function again(job: Job, status: "working" | "reviewing", save: () => void): tru
 
 /**
  * A worker round that stops for a person (`held`, not a park): no commit (#68) gets one more worker round. When the worker says the task
- * is done and the job branch has its work since the base, not yet reviewed at this commit, the review is next instead (#221). A
+ * is done and the job branch has its work since the base, not yet reviewed at this commit, the review is next instead (#221), but not
+ * in a test-fix round (the review would not run on a commit whose tests fail). A
  * base-branch merge round or a park is never answered here. True: the job goes on.
  */
 export async function workerAgain(actions: Actions, home: string, job: Job, step: Step, held: string, head: string, advanced: boolean, save: () => void): Promise<boolean> {
 	if (advanced || mergeRoundMessage(job) || job.pendingCommands?.length) return false;
-	if (autoAnswerOn(home, job) && workerSaysDone(step.output) && !job.steps.some((s) => s.role === "reviewer" && s.status === "done" && s.headAfter === head) && (await hasWork(actions, job, head))) {
+	const testsFail = !!job.tested && job.tested.exitCode !== 0 && job.testsBefore === 0; // as flow-steps' testsFail: a test-fix round reviews nothing
+	if (autoAnswerOn(home, job) && !testsFail && workerSaysDone(step.output) && !job.steps.some((s) => s.role === "reviewer" && s.status === "done" && s.headAfter === head) && (await hasWork(actions, job, head))) {
 		logAnswer(home, job, "auto", `the worker made no commit in round ${job.round} and said the task is done, and ${job.branch} has the job's work: crew went on to the review`, "done");
 		return toReview(job, step, head, save);
 	}
