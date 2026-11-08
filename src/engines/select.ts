@@ -13,14 +13,14 @@ export function engineKind(env: NodeJS.ProcessEnv = process.env, fallback?: Engi
 
 /**
  * The engine for a new job (`opts.engine`, else `CREW_ENGINE`, else `settings.engine` in `home`, #195), or for `job`: the engine it saved (#194), so its approve and resume never move it to another
- * one; a job saved before has none and follows CREW_ENGINE. `pi` is PiEngine; `durable` is the opt-in experimental DurableEngine (local
+ * one; a job saved before has none and follows CREW_ENGINE, never `settings.engine`. `pi` is PiEngine; `durable` is the opt-in experimental DurableEngine (local
  * jobs only); `claude` (#172) runs `anthropic/*` steps on Claude Code and the rest on Pi (local jobs on the crew profile, not crew improve). The durable module is imported on demand, so a plain checkout without node_modules never loads the Pi Durable packages.
  */
 export async function createEngine(opts: { ci: boolean; dropEnv?: string[]; job?: Pick<Job, "id" | "engine">; engine?: EngineKind; home?: string; improve?: boolean }): Promise<Engine> {
 	const saved: string | undefined = opts.job?.engine;
 	if (saved !== undefined && !ENGINE_KINDS.includes(saved)) throw new Error(`job ${opts.job!.id} was started on engine "${saved}", which this crew cannot run: update crew, or reject the job`);
 	if (opts.engine !== undefined && !ENGINE_KINDS.includes(opts.engine)) throw new Error(`unknown engine: ${opts.engine}`);
-	const fromSettings = !opts.ci && !opts.improve && opts.home ? readSettings(opts.home).engine : undefined;
+	const fromSettings = !opts.ci && !opts.improve && !opts.job && opts.home ? readSettings(opts.home).engine : undefined;
 	const kind = (saved as EngineKind | undefined) ?? opts.engine ?? engineKind(process.env, fromSettings);
 	const pi = () => new PiEngine(undefined, undefined, opts.dropEnv ?? []);
 	if (kind === "pi") return pi();
@@ -32,3 +32,6 @@ export async function createEngine(opts: { ci: boolean; dropEnv?: string[]; job?
 	const { ClaudeEngine, RouterEngine } = await import("./claude.ts");
 	return new RouterEngine(new ClaudeEngine({ ...(opts.home ? { home: opts.home } : {}) }), pi());
 }
+
+/** Each local job's own engine, made for it at each use from what it saved (#195): a long board or list run never runs a job on another engine. */
+export const jobEngine = (home: string) => (job: Pick<Job, "id" | "engine">): Promise<Engine> => createEngine({ ci: false, job, home });

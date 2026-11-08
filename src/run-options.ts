@@ -89,13 +89,13 @@ export interface RunFlags {
 }
 
 /**
- * The approvals, filing and engine of a new local job. Per approval, the first answer wins: its own flag, the job's `--auto-approve`,
+ * The approvals, filing and `--engine` of a new local job (newJob resolves the rest: `CREW_ENGINE`, then `settings.engine`). Per approval, the first answer wins: its own flag, the job's `--auto-approve`,
  * the settings' own skip, the settings' old `autoApprove`. `plain`: this run has no permission gate, and a job with neither a
  * gate nor an approval has nothing left to stop it.
  */
 export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal"; triage?: true; fileEnhancements?: true; engine?: SettingsEngine } {
 	checkEngine(flags.engine);
-	if (plain && (flags.engine ?? settings.engine) === "claude") throw new Error("the Claude Code engine always runs crew's permission gate, so it does not run with crew-plain (CREW_PI_NO_EXTENSIONS=1): use the crew profile, or another engine");
+	if (plain && (flags.engine ?? (process.env.CREW_ENGINE || settings.engine)) === "claude") throw new Error("the Claude Code engine always runs crew's permission gate, so it does not run with crew-plain (CREW_PI_NO_EXTENSIONS=1): use the crew profile, or another engine");
 	if (plain && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
 	const triage = flags.triage ?? settings.triageNewJobs ?? false;
 	if (plain && triage) throw new Error("the duplicate check reads issues and PRs that other people write, so it needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS, the panel's crew-plain). Turn off Check for duplicates first in the panel's Settings (triageNewJobs in settings.json), or start with --no-triage, or use the crew profile with the gate");
@@ -103,7 +103,6 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 	if (plain && ideas && !(flags.noIssues ?? settings.fileIssues === false)) throw new Error("filing ideas right away puts model text on GitHub before a person read it, so it needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS, the panel's crew-plain). Turn off File ideas right away in the panel's Settings (fileEnhancements in settings.json), or start with --no-file-enhancements, or use the crew profile with the gate");
 	const skip = (own: boolean | undefined, global: boolean | undefined) => !plain && (own ?? flags.autoApprove ?? global ?? settings.autoApprove ?? false);
 	const noIssues = flags.noIssues ?? settings.fileIssues === false;
-	const engine = flags.engine ?? (!plain && !process.env.CREW_ENGINE && settings.engine === "claude" ? "claude" : undefined);
 	return {
 		...(skip(flags.skipPlanApproval, settings.skipPlanApproval) ? { skipPlanApproval: true } : {}),
 		...(skip(flags.skipPushApproval, settings.skipPushApproval) ? { skipPushApproval: true } : {}),
@@ -113,6 +112,6 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 		...(settings.tier2 === "proposal" ? { tier2: "proposal" as const } : {}),
 		...(triage ? { triage: true } : {}),
 		...(!noIssues && ideas ? { fileEnhancements: true } : {}),
-		...(engine ? { engine } : {}),
+		...(flags.engine ? { engine: flags.engine } : {}),
 	};
 }

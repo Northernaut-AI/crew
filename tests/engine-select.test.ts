@@ -5,7 +5,11 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { PiEngine } from "../src/engine.ts";
-import { createEngine, engineKind } from "../src/engines/select.ts";
+import { createEngine, engineKind, jobEngine } from "../src/engines/select.ts";
+import { Crew } from "../src/flow.ts";
+import { Store } from "../src/store.ts";
+import { FakeDocker } from "./fake-docker.ts";
+import { ScriptEngine, TinyActions } from "./fake-crew.ts";
 import { parseCiArgs } from "../src/ci.ts";
 import { newJob } from "../src/flow-new-job.ts";
 import { DEFAULTS } from "../src/config.ts";
@@ -86,8 +90,39 @@ describe("createEngine", () => {
 		assert.equal(newJob("t", "/r", DEFAULTS, { engine: "pi" }, home).engine, "pi", "newJob saves --engine override");
 		assert.equal(newJob("t", "/r", DEFAULTS, { ci: {} }, home).engine, "pi", "CI job ignores settings.json engine");
 		assert.equal(engineKind({}, "claude"), "claude");
+		assert.ok((await createEngine({ ci: false, home, job: { id: "old" } })) instanceof PiEngine, "a job saved before #194 follows CREW_ENGINE, never settings.json");
+		assert.throws(() => newJob("t", "/r", { ...DEFAULTS, sandbox: { image: "node:24", network: "none" } }, {}, home), /Claude Code engine does not support the sandbox/, "refused when the job is created");
+		assert.equal(newJob("t", "/r", { ...DEFAULTS, sandbox: { image: "node:24", network: "none" } }, { engine: "pi" }, home).engine, "pi");
 		saveSettings(home, updateSettings(readSettings(home), { engine: "pi" }));
 		assert.deepEqual(readSettings(home), {}, "saving pi removes the key from settings.json");
+	});
+
+	test("#195: a job keeps its engine through a board or list run: a settings change moves no job, and a new job starts on the new engine", async (t) => {
+		const home = mkdtempSync(join(tmpdir(), "crew-job-engine-"));
+		t.after(() => rmSync(home, { recursive: true, force: true }));
+		delete process.env.CREW_ENGINE;
+		const replies = () => ({ planner: ["P"], worker: ["W"], reviewer: ["Verdict: APPROVE"] });
+		const engines = { pi: new ScriptEngine(replies()), claude: new ScriptEngine(replies()) };
+		const actions = new TinyActions();
+		engines.pi.actions = engines.claude.actions = actions;
+		const made: string[] = [];
+		// One Crew for the whole run, as `crew board` and list runs have: each step gets its job's own engine.
+		const crew = new Crew(new Store(home), async (job) => (made.push(`${job.task}:${job.engine}`), engines[job.engine === "claude" ? "claude" : "pi"]), actions, () => DEFAULTS, undefined, new FakeDocker());
+		const old = await crew.start("old", "/repo");
+		assert.equal(old.engine, "pi");
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ engine: "claude" })); // the person picks Claude Code in the panel mid-run
+		const fresh = await crew.start("new", "/repo");
+		assert.equal(fresh.engine, "claude");
+		assert.deepEqual(engines.claude.calls.map((c) => c.role), ["planner"], "the new job from its first step");
+		const done = await crew.approve(old.id); // as a resume or a list run's follow-up does
+		assert.equal(done.engine, "pi");
+		assert.deepEqual(engines.pi.calls.map((c) => c.role).slice(0, 2), ["planner", "worker"], `the old job stays on its engine (${done.status}: ${done.note ?? ""})`);
+		assert.deepEqual(engines.claude.calls.map((c) => c.role), ["planner"], "and none of its steps ran on the new one");
+		assert.ok(made.every((m) => m === "old:pi" || m === "new:claude"), made.join(", "));
+		// The CLI's engine for such a Crew: from what the job saved, at each use.
+		assert.ok((await jobEngine(home)({ id: "a", engine: "pi" })) instanceof PiEngine, "settings say claude; the job says pi");
+		assert.equal((await jobEngine(home)({ id: "b", engine: "claude" })).constructor.name, "RouterEngine");
+		assert.ok((await jobEngine(home)({ id: "c" })) instanceof PiEngine, "a job with no saved engine: CREW_ENGINE (unset), not settings.json");
 	});
 
 	test("#195: checkSettings, checkClaudeSettings and resolveRunOptions for engine and claude.pluginDirs / claude.skillDirs", () => {
@@ -125,9 +160,15 @@ describe("createEngine", () => {
 		assert.deepEqual(checkClaudeSettings({ skillDirs: [join(someone, ".claude", "skills")] }, process.platform, someone), { skillDirs: [join(someone, ".claude", "skills")] }, "a folder inside it is fine");
 		assert.throws(() => checkSettings({ claude: { skillDirs: ["~/.claude"] } }), /must be a safe absolute local path/, "~ is not expanded");
 		assert.throws(() => checkSettings({ claude: { skillDirs: [join(homedir(), ".claude")] } }), /is or holds/, "your own home by default (a path check only, nothing is read)");
-		assert.equal(resolveRunOptions({ engine: "claude" }, {}, false).engine, "claude");
+		assert.equal(resolveRunOptions({ engine: "claude" }, {}, false).engine, undefined, "newJob reads settings.json itself, after CREW_ENGINE");
 		assert.equal(resolveRunOptions({ engine: "claude" }, { engine: "pi" }, false).engine, "pi");
 		assert.throws(() => resolveRunOptions({}, { engine: "claude" }, true), /does not run with crew-plain/);
+		assert.throws(() => resolveRunOptions({ engine: "claude" }, {}, true), /does not run with crew-plain/);
+		process.env.CREW_ENGINE = "pi";
+		assert.doesNotThrow(() => resolveRunOptions({ engine: "claude" }, {}, true), "CREW_ENGINE=pi beats settings.json, as documented");
+		process.env.CREW_ENGINE = "claude";
+		assert.throws(() => resolveRunOptions({}, {}, true), /does not run with crew-plain/, "CREW_ENGINE=claude with crew-plain");
+		delete process.env.CREW_ENGINE;
 		assert.throws(() => parseCiArgs(["--ci", "task", "--engine", "claude"]), /--engine is for local jobs/);
 	});
 

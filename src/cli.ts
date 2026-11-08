@@ -17,7 +17,7 @@ import { fallbackNotes } from "./flow-fallback.ts";
 import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
-import { createEngine } from "./engines/select.ts";
+import { createEngine, jobEngine } from "./engines/select.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
@@ -214,9 +214,8 @@ async function main(argv: string[]) {
 	if (refused) throw new Error(refused);
 	const store = new Store();
 	const home = dirname(store.dir);
-	// The engine is built on first use, so `crew status` and friends never need CREW_ENGINE to be valid.
-	let crewOnce: Crew | undefined;
-	const getCrew = async (engine?: SettingsEngine) => (crewOnce ??= new Crew(store, await createEngine({ ci: false, home, ...(engine ? { engine } : {}) }), new GitActions(), settingsConfigFor(home)));
+	// Each job's engine is built when its step runs (#195), so `crew status` and friends never need CREW_ENGINE to be valid.
+	const getCrew = async () => new Crew(store, jobEngine(home), new GitActions(), settingsConfigFor(home));
 	const crewFor = async (id: string) => {
 		const job = store.load(id);
 		const { actions, dropEnv } = partsFor(job);
@@ -235,7 +234,7 @@ async function main(argv: string[]) {
 			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
 			if (chosen.skipPushApproval) console.log("Push approval is skipped: an approving review opens the PR with no person.");
 			if (chosen.runTests) console.log("WARNING: crew runs the repo's test command on this machine, outside the permission gate. The worker can change what it runs (package.json scripts, test files). A sandbox job runs no tests on the host.");
-			const job = await (await getCrew(chosen.engine)).start(task, repo, { ...opts, ...chosen });
+			const job = await (await getCrew()).start(task, repo, { ...opts, ...chosen });
 			console.log(summary(job));
 			process.exitCode = exitCodeFor([job]);
 			return;
