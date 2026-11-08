@@ -191,7 +191,7 @@ describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 		for (const source of ["git:github.com/someone/northernaut-pi", "https://evil.com/Northernaut-AI/northernaut-pi", "git:github.com.evil.com/Northernaut-AI/northernaut-pi", "git:gitlab:Northernaut-AI/northernaut-pi", "npm:northernaut-pi", "/home/me/src/northernaut-pi", "git@github.com:Northernaut-AI/northernaut-pi.git", "git+https://github.com/Northernaut-AI/northernaut-pi", "git:github.com/Northernaut-AI/northernaut-pi-fork"]) {
 			assert.equal(proven({ packages: [source] }), false, source);
 		}
-		assert.equal(proven({ packages: ["https://github.com/Northernaut-AI/northernaut-pi/tree/main"] }), false, "a spelling crew cannot read that names it: no proof");
+		assert.equal(proven({ packages: [NPI, { source: "https://github.com/Northernaut-AI/northernaut-pi/tree/main", extensions: [] }] }), false, "a spelling crew cannot read that names it, next to the real one: no proof");
 		assert.equal(proven({ packages: [NPI, { extensions: [] }] }), false, "an entry with no source");
 	});
 
