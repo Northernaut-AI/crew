@@ -137,7 +137,7 @@ export const givesBack = (job) => job.status === "cancelled" || !!job.proposalUr
 /** Which action buttons to show. "accept" is `crew approve` of a reviewed branch: it pushes and opens the PR. */
 export function actionsFor(job) {
 	const a = [];
-	if (job.status === "awaiting_plan_approval" || job.status === "needs_human" || (job.status === "proposal" && job.issue !== undefined && !job.ci)) a.push("approve"); // a board proposal: Accept proposal (#137)
+	if ((job.status === "awaiting_plan_approval" || (job.status === "needs_human" && !job.autoMerge?.revert) || (job.status === "proposal" && job.issue !== undefined && !job.ci))) a.push("approve"); // a board proposal: Accept proposal (#137); a reverted merge: Reject only (#189)
 	if (job.status === "awaiting_push_approval") a.push("accept");
 	// A job another crew process runs can be rejected: crew stops that process first (#55).
 	if (stalled(job) || job.runner || ["awaiting_plan_approval", "awaiting_push_approval", "needs_human", "over_budget", "failed"].includes(job.status) || (job.status === "proposal" && job.issue !== undefined)) a.push("reject"); // a board proposal holds its issue: reject frees it

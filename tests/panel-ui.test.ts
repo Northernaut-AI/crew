@@ -10,12 +10,14 @@ import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 import { autoSelect, cardStale, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
+import { autoMergeHtml, autoMergeSection, settingsSkips, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
+import { LIST_STOPS } from "../src/list-stops.ts";
 
 /** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 /** Every stylesheet of the panel, in the order the pages load them. */
 const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "docs.css"].map(ui).join("\n");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "inbox.js", "jobs.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "merge.js", "inbox.js", "jobs.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -1069,5 +1071,57 @@ describe("panel list runs (#96)", () => {
 		assert.match(code, /no person has read/, "the sheet says crew merges unread code");
 		assert.match(code, /issues, seen: seenFor\(issues\)/, "the start sends when you saw each issue");
 		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/list\.js"/);
+	});
+});
+
+describe("fewer approvals on the panel (#188, #116, #189)", () => {
+	const evil = `<img src=x onerror=alert(1)>"'&`;
+	test("Settings shows the skips on unless set off, as crew reads them", () => {
+		assert.deepEqual(settingsSkips({}), { plan: true, push: true });
+		assert.deepEqual(settingsSkips({ skipPlanApproval: false }), { plan: false, push: true });
+		assert.deepEqual(settingsSkips({ autoApprove: false }), { plan: false, push: false }, "an old file's shorthand");
+		assert.match(ui("settings.js"), /const skips = settingsSkips\(settings\)/);
+		assert.match(ui("settings.js"), /return \{ skips: settingsSkips\(settings\)/, "New job starts from the same defaults");
+	});
+
+	test("the stop list in plain words: one line for each row crew checks", () => {
+		assert.equal(STOP_LIST.length, LIST_STOPS.length - 2, "env and secrets share a line, and so do rules and git");
+		const note = stopListNote();
+		for (const words of ["Tier 2", ".env", "secret", "deleted", "lockfile", "migration", "git hooks", "2000 lines"]) assert.ok(note.includes(words), words);
+		assert.match(ui("settings.js"), /\$\{stopListNote\(\)\}/);
+	});
+
+	test("Merge my PRs: off by default, a folder's own value first, saved only when it changed, keyboard and label", () => {
+		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on" data-initial="0" >/);
+		assert.match(autoMergeSection({ autoMerge: true }), /data-initial="1" checked/);
+		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", { autoMerge: false }), /Merge my PRs in app<\/label>[\s\S]*data-initial="0" >/);
+		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", {}), /data-initial="1" checked/);
+		assert.match(autoMergeSection({}), /<label for="s-merge"/);
+		assert.match(autoMergeSection({}), /never merged: set them on GitHub first/, "no required checks: the panel says why");
+		assert.match(ui("settings.js"), /\.\.\.autoMergeChange\(\)/);
+		assert.match(ui("settings.js"), /\$\("#s-merge"\)\.dataset\.initial === "1"/);
+		assert.ok(!autoMergeSection({}, evil).includes("<img"), "the folder name is escaped");
+	});
+
+	test("the job page shows what auto merge did, escaped, with the revert PR's link", () => {
+		assert.equal(autoMergeHtml({}), "");
+		const html = autoMergeHtml({ autoMerge: { phase: "end", result: evil, revert: { url: "https://github.com/o/r/pull/8", failing: [evil] } } });
+		assert.ok(!html.includes("<img"), "escaped");
+		assert.match(html, /Reverted: needs you/);
+		assert.match(html, /<a href="https:\/\/github\.com\/o\/r\/pull\/8" rel="noopener noreferrer">Open the revert PR<\/a>/);
+		assert.doesNotMatch(autoMergeHtml({ autoMerge: { phase: "end", revert: { url: "javascript:alert(1)", failing: [] } } }), /href/, "only an https link");
+		assert.match(autoMergeHtml({ autoMerge: { phase: "checks", result: "crew waits to merge PR #7" } }), /Waiting for the checks/);
+		assert.match(ui("screens.js"), /\$\{autoMergeHtml\(j\)\}/);
+	});
+
+	test("a reverted job offers Reject, never Approve", () => {
+		assert.deepEqual(actionsFor({ status: "needs_human", autoMerge: { phase: "end", revert: { failing: ["ci"] } } }), ["reject"]);
+		assert.ok(actionsFor({ status: "needs_human" }).includes("approve"));
+	});
+
+	test("the service worker caches the new module under a new name", () => {
+		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
+		assert.match(sw, /"\/merge\.js"/);
+		assert.match(sw, /crew-panel-v26/);
 	});
 });

@@ -1,5 +1,6 @@
 import { parkedConfirm, parkedHint, parkedOn, parkedWhy } from "/asks.js";
 import { answersHtml, grantScope, summaryHtml } from "/layers.js";
+import { autoMergeHtml } from "/merge.js";
 import { boardScreen } from "/board.js";
 import { canChangeCap, capCopy } from "/budget.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, formatElapsed, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
@@ -108,7 +109,7 @@ async function newJobSheet() {
 			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-push" aria-describedby="nj-skip-push-help" ${defaults.skips.push ? "checked" : ""}><label for="nj-skip-push">Skip push approval</label></div>
 			<div id="nj-skip-push-help" class="flag-help">
 				<p class="when-off"><b>Off:</b> Crew stops for you after the review, before the push.</p>
-				<p class="when-on"><b>On:</b> When the review says APPROVE, crew pushes and opens a PR. It never merges. Settings holds the defaults.</p>
+				<p class="when-on"><b>On:</b> When the review says APPROVE, crew pushes and opens a PR. It still stops for you on the stop list. It merges only with Merge my PRs on in Settings, which holds the defaults.</p>
 			</div></div>
 		</fieldset>
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-issues" aria-describedby="nj-issues-help" ${defaults.fileIssues ? "checked" : ""}><label for="nj-issues">File issues automatically</label></div>
@@ -213,6 +214,7 @@ async function jobDetail(id) {
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${findingsHtml(j)}
 		${answersHtml(j)}
+		${autoMergeHtml(j)}
 		${proposalOf(j) ? `<h2>Proposal</h2><div class="doc md">${agentMarkdown(proposalOf(j))}</div>` : ""}
 		<h2>Steps</h2>
 		${j.steps.length ? j.steps.map((s, i) => (s === aboutStep ? shownAbove(j, s) : stepBlock(j, s, i))).reverse().join("") : `<p class="muted">No steps yet.</p>`}

@@ -1,6 +1,7 @@
 import { spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
-import { esc, folderName, skipsOf } from "/render.js";
+import { esc, folderName } from "/render.js";
+import { autoMergeSection, settingsSkips, stopListNote } from "/merge.js";
 import { riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
 import { layersSection, precedentsSection, summaryUpdate } from "/layers.js";
@@ -34,11 +35,11 @@ export async function settingsScreen() {
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
 	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : []), ...(state.riskLastFolder ? [state.riskLastFolder] : [])])];
 	const values = scopeValues(settings, scope, modelsEntry);
-	const skips = skipsOf(settings);
+	const skips = settingsSkips(settings);
 	return `<div class="settings">
 		<h2>How jobs run</h2>
 		<h3 id="s-skip-title">Run without approval</h3>
-		<p class="muted">Pick the approvals crew skips. Each one is its own switch.</p>
+		<p class="muted">Pick the approvals crew skips. Each one is its own switch. Both are on until you turn them off.</p>
 		<div class="group" role="group" aria-labelledby="s-skip-title">
 			<div class="setting"><div class="grow"><label for="s-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="s-skip-plan-off">Crew stops for you after the plan, before any work.</p>
@@ -46,10 +47,12 @@ export async function settingsScreen() {
 				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board" ${skips.plan ? "checked" : ""}></div>
 			<div class="setting"><div class="grow"><label for="s-skip-push">Skip push approval</label>
 				<p class="when-off" id="s-skip-push-off">Crew stops for you after the review, before the push.</p>
-				<p class="when-on warn" id="s-skip-push-on">Crew pushes and opens a PR when the review says APPROVE. It never merges.</p></div>
+				<p class="when-on warn" id="s-skip-push-on">Crew pushes and opens a PR when the review says APPROVE. It merges only with Merge my PRs on, below.</p></div>
 				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" ${skips.push ? "checked" : ""}></div>
 		</div>
 		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask for both approvals, because other people write issues and pull requests. A New job that Check for duplicates first turned into an issue is a Board job too, so it asks as well. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
+		${stopListNote()}
+		${autoMergeSection(settings, scope, modelsEntry)}
 		${layersSection(settings, scope, modelsEntry)}
 		<h3>Issues</h3>
 		<div class="group">
@@ -145,7 +148,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...summary, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...summary, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {
@@ -158,11 +161,14 @@ export async function saveSettingsForm() {
 /** New job's boxes start from the settings. A failure reaches the caller: the form never guesses an approval. */
 export async function jobDefaults() {
 	const { settings, modelChoices } = await api("/api/settings");
-	return { skips: skipsOf(settings), fileIssues: settings.fileIssues !== false, modelChoices };
+	return { skips: settingsSkips(settings), fileIssues: settings.fileIssues !== false, modelChoices };
 }
 
 /** The switch of the scope on screen, only when it changed: a folder's own value is written only when you set it. */
 const autoAnswerChange = () => ($("#s-auto").checked === ($("#s-auto").dataset.initial === "1") ? {} : { autoAnswer: $("#s-auto").checked });
+
+/** The Merge my PRs switch, only when it changed (#116): as autoAnswerChange. */
+const autoMergeChange = () => ($("#s-merge").checked === ($("#s-merge").dataset.initial === "1") ? {} : { autoMerge: $("#s-merge").checked });
 
 /** Remove on a precedent: crew asks again next time. */
 export async function removePrecedent(d) {
