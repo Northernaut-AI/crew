@@ -214,6 +214,9 @@ describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 		assert.equal(proven({ packages: [NPI], extensions: ["~/mine/*.ts"] }), true, "a selection of the person's own extensions");
 		assert.equal(proven({ packages: [NPI], extensions: ["-git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"] }), true, "the same path the package added first keeps its state");
 		assert.equal(proven({ packages: [NPI], extensions: "x" }), false, "a shape crew does not know");
+		const pi = installedPi({ packages: [NPI] });
+		writeFileSync(join(pi, "settings.json"), JSON.stringify({ packages: [NPI], extensions: [join(pi, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"), "!**/permission-*"] }));
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree(undefined)), true, "the package's own path listed again and excluded: the package added it first");
 	});
 
 	test("another path to a gate file that top-level extensions or the auto folder load, and turn off, outranks the package: no proof", () => {
@@ -240,6 +243,7 @@ describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree({ packages: [{ source: root, extensions: ["!**"] }] })), false);
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree({ packages: [{ source: root }] })), true, "an alias that keeps it");
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: withPersonal([{ source: "./git/github.com/Northernaut-AI/northernaut-pi", extensions: [] }, NPI]) }, tree(undefined)), false, "a relative alias in Pi's settings");
+		rmSync(join(root, "package.json")); // a symlink is known by its real path, not by the name in package.json
 		symlinkSync(root, join(pi, "gl"));
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: withPersonal([{ source: join(pi, "gl"), extensions: [] }, NPI]) }, tree(undefined)), false, "a symlink to the folder");
 		const checkout = join(tmp, `co${n++}`);
