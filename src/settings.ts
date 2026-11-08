@@ -305,6 +305,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.engine !== undefined) {
+		if (update.repo !== undefined) throw new Error("engine is for all folders, not one: choose All folders under Applies to to change it"); // fix-INT1
 		checkEngine(update.engine);
 		if (update.engine === "pi") delete next.engine;
 		else next.engine = update.engine;

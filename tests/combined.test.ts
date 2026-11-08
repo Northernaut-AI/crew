@@ -311,3 +311,15 @@ describe("fix-INT1: a Claude Code job's models are the ones its config had at th
 		assert.equal(jobConfig(cfg, { models: { reviewer: "anthropic/y" } }).models.reviewer, "anthropic/y", "a Pi job reads its config as before");
 	});
 });
+
+describe("fix-INT1: the global engine cannot be changed from a folder's settings scope", () => {
+	test("updateSettings refuses engine with repo; the panel disables the select in a folder scope and never sends it there", async () => {
+		const { updateSettings } = await import("../src/settings.ts");
+		assert.throws(() => updateSettings({}, { repo: "/work/app", engine: "claude", autoMerge: false }), /engine is for all folders, not one/);
+		assert.equal(updateSettings({}, { engine: "claude" }).engine, "claude", "All folders can");
+		assert.equal(updateSettings({ engine: "claude" }, { repo: "/work/app", autoMerge: false }).engine, "claude", "a folder save keeps the global engine");
+		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
+		assert.match(js, /id="s-engine"[^>]*\$\{scope \? " disabled" : ""\}>/);
+		assert.match(js, /const engineChange = \(\) => \(state\.settingsScope \|\| /);
+	});
+});

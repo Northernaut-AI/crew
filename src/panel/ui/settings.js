@@ -47,8 +47,8 @@ export async function settingsScreen() {
 		<h3>Agent engine</h3>
 		<div class="group">
 			<div class="setting col"><div class="grow"><label for="s-engine">Agent engine</label>
-				<p class="muted" id="s-engine-help">Which coding engine new local and board jobs start on. A job keeps the engine it started with. New job can choose for one job.</p></div>
-				<select id="s-engine" class="field" aria-describedby="s-engine-help s-engine-options" data-initial="${esc(settings.engine ?? "pi")}">${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+				<p class="muted" id="s-engine-help">Which coding engine new local and board jobs start on. A job keeps the engine it started with. New job can choose for one job.${scope ? " It is for all folders: choose All folders under Applies to, below, to change it." : ""}</p></div>
+				<select id="s-engine" class="field" aria-describedby="s-engine-help s-engine-options" data-initial="${esc(settings.engine ?? "pi")}"${scope ? " disabled" : ""}>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
 			<dl class="options" id="s-engine-options">${ENGINE_OPTIONS.map(([, t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join("")}</dl>
 		</div>
 		<h3 id="s-skip-title">Run without approval</h3>
@@ -199,7 +199,7 @@ const autoAnswerChange = () => ($("#s-auto").checked === ($("#s-auto").dataset.i
 
 /** The Merge my PRs switch, only when it changed (#116): as autoAnswerChange. */
 /** The engine only when the person changed it, as the skips and Merge my PRs: a save of other settings never writes it (ADR 0024). */
-const engineChange = () => ($("#s-engine").value === $("#s-engine").dataset.initial ? {} : { engine: $("#s-engine").value });
+const engineChange = () => (state.settingsScope || $("#s-engine").value === $("#s-engine").dataset.initial ? {} : { engine: $("#s-engine").value }); // never from a folder's scope (fix-INT1)
 const autoMergeChange = () => ($("#s-merge").checked === ($("#s-merge").dataset.initial === "1") ? {} : { autoMerge: $("#s-merge").checked });
 
 /** Remove on a precedent: crew asks again next time. */
