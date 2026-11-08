@@ -8,6 +8,8 @@ import { type FileChange, needsPerson } from "../src/list-stops.ts";
 import { boardJobOptions } from "../src/board-cli.ts";
 import { checkSettings, resolveRunOptions } from "../src/settings.ts";
 import { gateProven } from "../src/engine.ts";
+import { ignoredPaths } from "../src/git-base.ts";
+import { execFileSync } from "node:child_process";
 import type { Actions, Job } from "../src/types.ts";
 
 /** #188, ADR 0024: one exact stop list for every unattended change, and the skips on by default with a gate. */
@@ -124,5 +126,19 @@ describe("proof of the gate (#188 fix round 1)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate, CREW_PI_NO_EXTENSIONS: "1" }), false, "crew-plain");
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate, CREW_PI: "/opt/my-pi-wrapper" }), false, "a command crew cannot look into");
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate, CREW_PI: "/usr/local/bin/pi" }), true);
+	});
+});
+
+describe("a force-added git-ignored file stops the push (#188 fix round 1)", { skip: process.platform === "win32" }, () => {
+	test("a file the main checkout ignores is a secret-like file; an ignored path that is not added is not checked", async () => {
+		const repo = join(tmp, `ign${n++}`);
+		mkdirSync(repo);
+		execFileSync("git", ["init", "-q"], { cwd: repo });
+		writeFileSync(join(repo, ".gitignore"), "config/local.json\n*.log\n");
+		assert.deepEqual(await ignoredPaths(repo, ["config/local.json", "src/a.ts", "x.log"]), ["config/local.json", "x.log"]);
+		assert.deepEqual(await ignoredPaths(repo, ["src/a.ts"]), []);
+		const actions = { diffChanges: async () => [f("config/local.json", { status: "added" }), f("src/a.ts")], ignoredPaths } as unknown as Actions;
+		const stop = await unattendedPushStop(actions, job({ repo }), "b".repeat(40), false, home());
+		assert.match(stop ?? "", /looks like a secret \(.*git-ignored file\) \(config\/local\.json\)/);
 	});
 });

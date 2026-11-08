@@ -307,6 +307,8 @@ export interface Actions {
 	changedFiles(repo: string, from: string, to: string): Promise<string[]>;
 	/** Each file changed between two commits, with its status and the lines it lost: for a list run's stops (#96). */
 	diffChanges?(repo: string, from: string, to: string): Promise<FileChange[]>;
+	/** Which of `paths` the checkout's ignore rules ignore (#188: a force-added git-ignored file stops an unattended push). */
+	ignoredPaths?(repo: string, paths: string[]): Promise<string[]>;
 	/** CI: `git diff -U0` between two commits, only for `paths` (empty `paths`: empty diff). */
 	diff?(repo: string, from: string, to: string, paths: string[]): Promise<string>;
 	/** Commit the remote branch points at, or undefined if it does not exist. `url`: the job's saved push URL instead of `origin`. */

@@ -49,6 +49,19 @@ export async function mergeHead(repo: string): Promise<string | undefined> {
 
 const STATUS: Record<string, FileChange["status"]> = { A: "added", D: "deleted" };
 
+/** Which of `paths` the checkout's ignore rules ignore (#188): a git-ignored file a step force-added. `--no-index`: tracked files too. */
+export async function ignoredPaths(repo: string, paths: string[]): Promise<string[]> {
+	if (!paths.length) return [];
+	return run("git", ["check-ignore", "--no-index", "--", ...paths], repo).then(
+		(out) => {
+			const found = out.split(/\r?\n/).filter(Boolean);
+			if (found.some((p) => !paths.includes(p))) throw new Error("git check-ignore quoted a path crew cannot match"); // fail closed: the push stops
+			return found;
+		},
+		(e: Error & { exitCode?: number | null }) => (e.exitCode === 1 ? [] : Promise.reject(e)), // 1: none is ignored
+	);
+}
+
 /**
  * Each file changed from `from` to `to` (#96): its status, the lines it lost (0 for a binary file) and whether it is a gitlink.
  * Tree to tree, with no renames, textconv or external diff, so nothing from the repo's config runs or reshapes the output.

@@ -613,6 +613,7 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
+| `ignoredPaths` | Which paths the checkout's ignore rules ignore (`git check-ignore --no-index`): a force-added git-ignored file stops an unattended push (#188). A name git quotes stops it too. |
 | `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws. |
 | `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
 | `mergeHead` | The commit a merge in progress waits to conclude. |
