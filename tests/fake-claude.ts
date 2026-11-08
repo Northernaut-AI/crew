@@ -58,10 +58,16 @@ if (!process.env.FAKE_CLAUDE_HANG) process.exitCode = Number(process.env.FAKE_CL
 export const STEP_STREAM = join(import.meta.dirname, "fixtures", "claude-2.1.319-step.jsonl");
 
 /** A folder with the fake `claude`, a northernaut-pi checkout (the gate fixture as its rules, two skills and `release`), and a project. */
-export function fakeClaudeSetup(): { dir: string; claude: string; piRepo: string; project: string; home: string; out: string } {
+/**
+ * `claude`: on Windows a `claude.cmd` that runs the script with Node (so the engine's cmd.exe path and its quoting run too), elsewhere a
+ * script with a #! line. `script`: the script itself, for a test that starts it with Node.
+ */
+export function fakeClaudeSetup(): { dir: string; claude: string; script: string; piRepo: string; project: string; home: string; out: string } {
 	const dir = mkdtempSync(join(tmpdir(), "crew-fake-claude-"));
-	const claude = join(dir, "claude");
-	writeFileSync(claude, `#!${process.execPath}\n${SCRIPT}`, { mode: 0o755 });
+	const script = join(dir, "claude.mjs");
+	writeFileSync(script, SCRIPT);
+	const claude = join(dir, process.platform === "win32" ? "claude.cmd" : "claude");
+	writeFileSync(claude, process.platform === "win32" ? `@"${process.execPath}" "${script}" %*\r\n` : `#!${process.execPath}\n${SCRIPT}`, { mode: 0o755 });
 	const piRepo = join(dir, "npi");
 	mkdirSync(join(piRepo, "extensions", "lib"), { recursive: true });
 	copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(piRepo, "extensions", "lib", "gate-rules.ts"));
@@ -75,5 +81,5 @@ export function fakeClaudeSetup(): { dir: string; claude: string; piRepo: string
 	const home = join(dir, "home");
 	mkdirSync(join(home, "claude"), { recursive: true });
 	writeFileSync(join(home, "claude", ".credentials.json"), "{}"); // a login, by its file
-	return { dir, claude, piRepo, project, home, out: join(dir, "out") };
+	return { dir, claude, script, piRepo, project, home, out: join(dir, "out") };
 }

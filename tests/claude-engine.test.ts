@@ -17,7 +17,6 @@ import { fakeClaudeSetup, STEP_STREAM } from "./fake-claude.ts";
  * stream hand-made from the shapes of the phase 0 runs of Claude Code 2.1.319, and runs crew's hook as Claude Code does. No real Claude
  * Code and no login: the flag contract test reads `claude --help` only.
  */
-const win = process.platform === "win32" ? "the fake claude is a script with a #! line" : false;
 const s = fakeClaudeSetup();
 after(() => rmSync(s.dir, { recursive: true, force: true }));
 /** Crew's environment for the tests: none of this machine's Claude Code or Anthropic settings. */
@@ -31,7 +30,25 @@ const ran = () => JSON.parse(readFileSync(`${s.out}.json`, "utf8")) as { args: s
 const valueOf = (args: string[], flag: string): string | null => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
 const value = (args: string[], flag: string): string => valueOf(args, flag) ?? assert.fail(`no ${flag} in ${args.join(" ")}`);
 
-describe("ClaudeEngine (#172)", { skip: win }, () => {
+describe("ClaudeEngine (#172)", () => {
+	test("a claude.cmd runs through cmd.exe /d /s /c with every argument quoted, and the line reads back as the same arguments", async () => {
+		let seen: { cmd: string; args: readonly string[]; verbatim?: boolean } | undefined;
+		const spawnClaude = ((cmd: string, args: readonly string[], o: { windowsVerbatimArguments?: boolean }) => {
+			seen = { cmd, args, verbatim: o.windowsVerbatimArguments };
+			// What cmd.exe /s /c does with the line: drop the outer quotes, then run the quoted words. Here: Node runs the fake with them.
+			const words = [...args[3].slice(1, -1).matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+			return spawn(process.execPath, [s.script, ...words.slice(1)], o as never);
+		}) as unknown as typeof spawn;
+		const cmd = join(s.dir, "Program Files", "claude.cmd");
+		const result = await new ClaudeEngine({ command: cmd, home: s.home, piRepo: s.piRepo, env: fakeEnv(), spawnClaude }).runStep(req());
+		assert.equal(result.toolCalls, 4);
+		assert.equal(seen?.cmd, "cmd.exe");
+		assert.deepEqual(seen?.args.slice(0, 3), ["/d", "/s", "/c"]);
+		assert.equal(seen?.verbatim, true);
+		assert.ok(seen?.args[3].startsWith(`""${cmd}" "-p" "--verbose"`), seen?.args[3]);
+		assert.equal(value(ran().args, "--max-budget-usd"), "4.56", "the arguments arrive as crew passed them");
+	});
+
 	test("a step's result: the final text, the cost, the tool calls (a subagent's too) and the refusals from the gate log", async () => {
 		const r = req();
 		const result = await engine().runStep(r);
