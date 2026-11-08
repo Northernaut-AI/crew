@@ -1,6 +1,6 @@
-// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit c07c3f6 (main, #23: CREW_TIER2_EXCLUDE, ADR 0004; on top of
-// ab2a368, #22: crew state by resolved path, exact grants, crew's Tier 2 globs), for crew's pure gate tests (tests/durable-gate.test.ts).
-// DurableEngine loads the real file at run time. Verbatim apart from these three header lines.
+// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit a909fbb (v0.4.0, CI's pin), byte-identical to c07c3f6 (#23:
+// CREW_TIER2_EXCLUDE, ADR 0004; on top of ab2a368, #22: crew state by resolved path, exact grants, crew's Tier 2 globs), for crew's pure
+// gate tests (tests/durable-gate.test.ts). DurableEngine loads the real file at run time. Verbatim apart from these three header lines.
 /**
  * Pure rules for the permission gate, kept separate so they can be unit-tested
  * without Pi. See tests/gate-rules.test.ts. Lives in lib/ so Pi does not load it as an extension.
