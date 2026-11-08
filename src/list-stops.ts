@@ -34,6 +34,15 @@ const CI_DEPS_GLOBS = [
 export const CI_GLOBS = [".github/workflows/**", ".github/actions/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", ".azure-pipelines/**", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", ".woodpecker.yml", ".woodpecker/**", "Jenkinsfile", "**/Jenkinsfile", ".semaphore/**", "appveyor.yml", ".appveyor.yml", "cloudbuild.yaml", "cloudbuild.yml", "buildspec.yml", ".tekton/**"];
 /** Crew's and the gate's own rules, Claude Code's config (#193), git hooks, and package manager config that runs code or points elsewhere: the rules row, which always stops. */
 const RULES_GLOBS = ["risk-map.yml", ".crew.json", ".pi/**", ".claude/**", "**/.claude/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml", ...anywhere([".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "product-pack.yml", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"])];
+/**
+ * Also always a stop in a local job (fix round 3): agent context files that Pi loads into every step's prompt with no project trust, hook
+ * managers that read their config when a hook runs, and editor and dev-environment config that runs commands.
+ */
+export const TOOL_RUN_GLOBS = [
+	...anywhere(["AGENTS.md", "AGENTS.override.md"]),
+	"lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", "lefthook-local.yml", "lefthook-local.yaml", ".lefthook-local.yml", ".pre-commit-config.yaml", ".overcommit.yml", ".huskyrc*", ".lintstagedrc*", "lint-staged.config.*", "simple-git-hooks*", ".simple-git-hooks*",
+	".vscode/tasks.json", ".vscode/launch.json", ".devcontainer/**", ".devcontainer.json", "mise.toml", ".mise.toml", ".tool-versions", ".envrc",
+];
 
 /** The #77 list: always a person's call before an unattended push outside a list run, whatever risk-map.yml says. The union of the two rows below. */
 export const PUSH_GUARD_GLOBS = [...CI_DEPS_GLOBS, ...RULES_GLOBS];
@@ -93,7 +102,7 @@ export const localStops = (planned: string[], ignored: string[] = [], hooks: str
 	{ id: "tier2", rule: "a Tier 2 path (risk-map.yml or settings)", ruleFor: tier2Rule, stops: true, hits: (f, tier2) => tier2Hits(paths(f), tier2.map(globOf)) },
 	// Crew always stops (fix round 2, main's rules and git rows): files that change how crew or your tools run, with or without a risk
 	// map, and no setting or .crew.json takes them out. `hooks`: the folder the main checkout's core.hooksPath names, as a glob.
-	{ id: "crew-always", rule: "a file that changes how crew or your tools run (crew's or the gate's rules, .crew.json, Claude Code config, git hooks, package manager config, a nested git repository or .gitmodules)", stops: true, hits: (f) => [...tier2Hits(paths(f), [...RULES_GLOBS, ...hooks]), ...paths(f.filter((c) => c.gitlink || GIT_FILES.test(c.path)))] },
+	{ id: "crew-always", rule: "a file that changes how crew or your tools run (crew's or the gate's rules, .crew.json, Claude Code config, AGENTS.md, git hooks and hook managers, package manager config, editor and dev-environment runners, a nested git repository or .gitmodules)", stops: true, hits: (f) => [...tier2Hits(paths(f), [...RULES_GLOBS, ...TOOL_RUN_GLOBS, ...hooks]), ...paths(f.filter((c) => c.gitlink || GIT_FILES.test(c.path)))] },
 	{ id: "deleted", rule: "a tracked file deleted that the plan does not name", stops: true, hits: (f) => paths(f.filter((c) => c.status === "deleted" && !planned.includes(c.path))) },
 	// `ignored`: added files the main checkout's ignore rules ignore, force-added (a local config, a file worktreeCopy copied in).
 	{ id: "secrets", rule: "a file that looks like a secret (.env, a key, a certificate, a keystore, a vault or credentials file, a git-ignored file)", stops: true, hits: (f) => paths(f).filter((p) => SECRET.test(p) || ignored.includes(p)) },

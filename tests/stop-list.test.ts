@@ -190,6 +190,15 @@ describe("crew always stops: files that change how crew or your tools run (fix r
 		});
 	}
 
+	// fix round 3: agent context files, hook managers, and editor and dev-environment runners
+	const TOOLS = ["AGENTS.md", "pkg/AGENTS.md", "AGENTS.override.md", "web/AGENTS.override.md", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", "lefthook-local.yml", ".pre-commit-config.yaml", ".overcommit.yml", ".huskyrc", ".huskyrc.json", ".lintstagedrc", ".lintstagedrc.mjs", "lint-staged.config.js", "simple-git-hooks.json", ".simple-git-hooks.cjs", ".lefthook.yaml", "lefthook-local.yaml", ".lefthook-local.yml", ".vscode/tasks.json", ".vscode/launch.json", ".devcontainer/devcontainer.json", ".devcontainer/Dockerfile", ".devcontainer.json", "mise.toml", ".mise.toml", ".tool-versions", ".envrc"];
+	for (const map of [{}, { globs: ["src/payments/**"] }]) {
+		test(`agent context files, hook managers and dev-environment runners, ${map.globs ? "with" : "without"} a risk map`, async () => {
+			for (const path of TOOLS) assert.match((await push([f(path)], job({ riskMap: map }))) ?? "", /changes how crew or your tools run .*AGENTS\.md, git hooks and hook managers, .*editor and dev-environment runners/, path);
+			assert.equal(await push([f(".vscode/settings.json"), f("docs/agents.txt")], job({ riskMap: map })), undefined, "other files do not stop");
+		});
+	}
+
 	test("the folder core.hooksPath names stops too", async () => {
 		const actions = { diffChanges: async () => [f("scripts/hooks/pre-commit")], hooksGlob: async () => ["scripts/hooks/**"] } as unknown as Actions;
 		assert.match((await unattendedPushStop(actions, job({ riskMap: { globs: [] } }), "b".repeat(40), false, home())) ?? "", /changes how crew or your tools run .*\(scripts\/hooks\/pre-commit\)/);
