@@ -312,11 +312,13 @@ export const stepModels = (job: Pick<Job, "steps">): string[] => job.steps.flatM
  * The proof of the gate for a job on its engine (ADR 0024, combined branch). Pi and the durable engine: Pi's gate package (`gateProven`).
  * Claude Code: crew's own PreToolUse hook is the gate, and each Claude Code step runs phase 1's live check (crew's hook answered every
  * call before it ran, and every call is in the gate log), or the step fails. So the proof holds unless a step of the job failed that
- * check (`gateUnseen`, kept through a resume). `models`: what the job runs on (its config) or ran on (`stepModels`); a model that is not
+ * check (`gateUnseen`, kept through a resume; on any engine). A job with no saved engine is a Claude Code job under CREW_ENGINE=claude. `models`: what the job runs on (its config) or ran on (`stepModels`); a model that is not
  * `anthropic/*` runs on Pi there, which needs `gateProven` too.
  */
 export function jobGateProven(job: Pick<Job, "engine" | "gateUnseen">, models: readonly string[], env: NodeJS.ProcessEnv = process.env, repo?: string): boolean {
-	if (job.engine !== "claude") return gateProven(env, repo);
-	if (job.gateUnseen) return false;
+	if (job.gateUnseen) return false; // on any engine: a Claude Code step of it failed its live check
+	// A job saved before #194 has no engine and runs on CREW_ENGINE (`createEngine`), so with CREW_ENGINE=claude it is a Claude Code job.
+	const engine = job.engine ?? (env.CREW_ENGINE === "claude" ? "claude" : "pi");
+	if (engine !== "claude") return gateProven(env, repo);
 	return models.every(runsOnClaudeCode) || gateProven(env, repo);
 }

@@ -36,6 +36,11 @@ describe("auto merge and engines: the proof of the gate on the job's engine", ()
 		assert.equal(jobGateProven({ engine: "claude" }, [CLAUDE, "openai/gpt-5"], none), false, "the openai step runs on Pi");
 		assert.equal(jobGateProven({ engine: "claude" }, [CLAUDE, "openai/gpt-5"], gate), true);
 		assert.equal(jobGateProven({ engine: "claude", gateUnseen: true }, [CLAUDE], gate), false, "a step failed its live check: no proof");
+		assert.equal(jobGateProven({ engine: "pi", gateUnseen: true }, [CLAUDE], gate), false, "gateUnseen first, on any engine (fix-INT1)");
+		assert.equal(jobGateProven({ gateUnseen: true }, [CLAUDE], { ...gate, CREW_ENGINE: "claude" }), false, "a job saved before #194 on CREW_ENGINE=claude");
+		assert.equal(jobGateProven({}, [CLAUDE], { ...none, CREW_ENGINE: "claude" }), true, "a job saved before #194 runs on CREW_ENGINE=claude: crew's hook is its gate");
+		assert.equal(jobGateProven({}, [CLAUDE, "openai/gpt-5"], { ...none, CREW_ENGINE: "claude" }), false, "and its Pi steps need Pi's proof");
+		assert.equal(jobGateProven({}, [CLAUDE], none), false, "a job saved before #194 with no CREW_ENGINE: Pi's proof");
 	});
 
 	test("the models a job runs on and ran on, fallbacks included", () => {
