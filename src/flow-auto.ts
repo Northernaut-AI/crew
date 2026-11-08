@@ -7,6 +7,7 @@ import { envReaderFor, type EnvReader, jobRepo, personOnly, precedentsFor, recor
 import { extensionArgs } from "./engine.ts";
 import { MAX_ASKS, shownCommand } from "./engines/durable-gate.ts";
 import { lockHolder, sendUndeny, takeUndenies, withJobLock } from "./job-lock.ts";
+import { withoutFindings } from "./issues.ts";
 import { PUSH_GUARD_GLOBS, stopListPush } from "./list-stops.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
 import { closeOnStop } from "./auto-merge.ts";
@@ -106,9 +107,13 @@ export async function workerAgain(actions: Actions, home: string, job: Job, step
 	return tryAuto(home, job, "commit", `the worker made no commit in round ${job.round}: crew asked it again, once (${held.slice(0, 200)})`) && again(job, "working", save);
 }
 
-/** The worker's own word on its task (#221): the last `Task: done` or `Task: not done` line of its report, or undefined with none. */
+/**
+ * The worker's own word on its task (#221): the last non-empty line of its report, without its crew-issues block, when it is `Task: done`
+ * or `Task: not done` (markdown around it is fine), else undefined. A `Task:` line anywhere else (a quoted file, a log) is no word.
+ */
 export function workerSaysDone(output: string | undefined): boolean | undefined {
-	const said = [...(output ?? "").matchAll(/^[\s*_`>#-]*task:[\s*_`]*(not done|done)[\s*_`.!]*$/gim)].at(-1)?.[1];
+	const last = withoutFindings(output ?? "").split(/\r?\n/).filter((l) => l.trim()).at(-1) ?? "";
+	const said = /^[ \t*_`>#-]*task:[ \t*_`]*(not done|done)[ \t*_`.!]*$/i.exec(last)?.[1];
 	return said === undefined ? undefined : said.toLowerCase() === "done";
 }
 

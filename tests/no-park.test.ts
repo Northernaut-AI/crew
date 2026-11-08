@@ -180,6 +180,10 @@ describe("the no-commit answer (#221, ruling 2)", () => {
 	test("the worker's word: the last Task line, also in markdown", () => {
 		assert.equal(workerSaysDone("x\n**Task: done**"), true);
 		assert.equal(workerSaysDone("Task: done\n\nTask: not done."), false);
+		assert.equal(workerSaysDone("The log said:\n```\nTask: done\n```\nI fixed half."), undefined, "a Task line in quoted output is no word");
+		assert.equal(workerSaysDone("```\nTask: done\n```"), undefined, "nor the last line of a fence");
+		assert.equal(workerSaysDone("Task:\ndone"), undefined, "one line only");
+		assert.equal(workerSaysDone("Done.\nTask: done\n\n```crew-issues\n- [bug] x: y\n```"), true, "the crew-issues block after it is left out");
 		assert.equal(workerSaysDone("The task is done."), undefined, "prose is no word");
 		assert.equal(workerSaysDone(undefined), undefined);
 		const job = { id: "j1", round: 1, branch: "b", repo: "/r", steps: [] } as unknown as Job;
