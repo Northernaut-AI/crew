@@ -49,8 +49,8 @@ describe("claudeDecision: the tool map (#172)", () => {
 	});
 
 	test("a Bash command that starts claude or pi is refused, also when granted; a read-only one that names them is not", () => {
-		for (const c of ["claude -p hi", "cd src && pi --print x", "/opt/claude-code/bin/claude --resume x", "npx @anthropic-ai/claude-code -p x", "$(which claude) -p x", "env FOO=1 pi.cmd -p", "node -e \"spawn('claude')\""]) {
-			assert.match(bash(c, { grantedCommands: [c] }) ?? "", /may not start another agent \(claude or pi\)/, c);
+		for (const c of ["claude -p hi", "cd src && pi --print x", "/opt/claude-code/bin/claude --resume x", "npx @anthropic-ai/claude-code -p x", "npx '@anthropic-ai/claude-code' -p x", "$(which claude) -p x", "env FOO=1 pi.cmd -p", "node -e \"spawn('claude')\"", "cl''aude -p hi", 'c""laude -p hi', "c\\laude -p hi", "'claude' -p hi", "C:\\tools\\claude.exe -p hi", "sh -c 'p\\i --print'", "cd pi && npm test"]) {
+			assert.match(bash(c, { grantedCommands: [c] }) ?? "", /names a nested agent \(claude or pi\)/, `${c}: refused, also when granted`);
 		}
 		for (const c of ["grep -rn claude src", "ls", "cat README.md"]) assert.equal(bash(c), undefined, c);
 		assert.ok(!startsAgent("npm test -- --grep pipeline", rules), "a word that only contains pi is no agent");
@@ -87,10 +87,15 @@ describe("claudeDecision: the tool map (#172)", () => {
 		assert.match(decide("Read", { file_path: join(root, "panel-link", "token") }) ?? "", /may read only inside the project/, "a symlink out of the project");
 		assert.match(decide("Read", { file_path: "~root/x" }) ?? "", /may read only inside the project/, "~user cannot be checked");
 		assert.match(decide("Grep", { pattern: "secret", path: join(home, "panel") }) ?? "", /may read only inside the project/);
-		assert.match(decide("Glob", { pattern: "../../panel/*" }) ?? "", /Glob pattern with \.\. cannot be checked/);
+		assert.match(decide("Glob", { pattern: "../../panel/*" }) ?? "", /Glob pattern with \.\. or a brace group/);
 		assert.match(decide("Glob", { pattern: `${home}/panel/*` }) ?? "", /may read only inside the project/);
 		assert.match(decide("Glob", { pattern: "~/.ssh/*" }) ?? "", /Glob pattern from ~ cannot be checked/);
-		assert.match(decide("Grep", { pattern: "x", glob: "../*" }) ?? "", /Grep glob with \.\. cannot be checked/);
+		assert.match(decide("Grep", { pattern: "x", glob: "../*" }) ?? "", /Grep glob with \.\. or a brace group that leaves the folder cannot be checked/);
+		for (const pattern of ["{/etc,src}/*", "{src,~/.ssh}/*", "src/{x,/etc/passwd}", "{a,C:\\Users}/x"]) {
+			assert.match(decide("Glob", { pattern }) ?? "", /brace group that leaves the folder cannot be checked/, pattern);
+			assert.match(decide("Grep", { pattern: "x", glob: pattern }) ?? "", /brace group that leaves the folder cannot be checked/, pattern);
+		}
+		assert.equal(decide("Glob", { pattern: "src/**/*.{ts,js}" }), undefined, "an ordinary brace group");
 		assert.match(decide("Read", {}) ?? "", /Read call with no path/);
 		assert.match(decide("Read", { file_path: join(root, "README.md"), note: `${home}/panel/token` }) ?? "", /may not read or change crew's own state/, "crew state named anywhere in the input");
 	});

@@ -77,20 +77,28 @@ export function gateLogLine(id: string, tool: string, reason: string | undefined
 const FILE_TOOLS: Record<string, readonly [string, string]> = { Edit: ["edit", "file_path"], Write: ["write", "file_path"], NotebookEdit: ["edit", "notebook_path"] };
 const READ_TOOLS = new Set(["Read", "Glob", "Grep"]);
 const DOTDOT = /(^|[\\/])\.\.([\\/]|$)/;
+/** A brace group with an alternative that leaves the folder: `{/etc,src}`, `{~/.ssh,x}`, `{C:\\x,y}`. */
+const BRACE_OUT = /\{(?:[^}]*,)?\s*(?:[\\/~]|[A-Za-z]:)/;
 const GLOB_CHARS = /[*?[{]/;
 
 /** Agents a step must never start (#172): one would run with crew's Claude Code login and none of this gate. */
 const AGENTS = new Set(["claude", "pi"]);
 
+/** Whether one token is `claude` or `pi`, as a path's last part too, with or without a Windows program extension. */
+const isAgent = (token: string) => AGENTS.has(basename(token).toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, ""));
+
 /**
- * Whether a shell command names `claude` or `pi` as a word (any position, also inside quotes, a path or `$(...)`), or Claude Code's
- * package. Wider than "as a command name" on purpose: a command crew refuses here would be refused as unchecked anyway, unless granted.
- * A plainly read-only command (`grep -rn claude src`) is not refused: it cannot start anything.
+ * Whether a shell command names `claude` or `pi` as a word, or Claude Code's package. The words are the shell's (`shellWords`: `cl''aude`
+ * is `claude`), each split again at shell syntax (a quoted `sh -c "claude -p"`, `$(...)`, `x=pi`), and read twice: with backslashes
+ * dropped, as the shell drops them (`c\laude`), and as path separators (`C:\tools\claude.exe`). Any position counts, which is wider
+ * than "as a command name" on purpose (`cd pi && npm test` is refused too): it fails closed. A plainly read-only command
+ * (`grep -rn claude src`) is not refused: it cannot start anything.
  */
-export function startsAgent(command: string, rules: Pick<GateRules, "isReadOnly">): boolean {
+export function startsAgent(command: string, rules: Pick<GateRules, "isReadOnly" | "shellWords">): boolean {
 	if (rules.isReadOnly(command)) return false;
-	if (/@anthropic-ai[\\/]claude-code/i.test(command)) return true;
-	return command.split(/[\s;&|<>()`'"$={}]+/).some((w) => AGENTS.has(basename(w.replace(/\\/g, "/")).toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, "")));
+	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return true;
+	const tokens = rules.shellWords(command).flatMap((w) => w.split(/[\s;&|<>()`'"$={}]+/));
+	return tokens.some((t) => isAgent(t.replace(/\\/g, "")) || isAgent(t.replace(/\\/g, "/")));
 }
 
 /** `p` through its symlinks: the real path of the deepest folder that exists, with the rest as given. */
@@ -130,12 +138,12 @@ function readPaths(tool: string, input: Record<string, unknown>, ctx: ClaudeGate
 	const at = tool === "Read" ? input.file_path : (input.path ?? ctx.root);
 	if (typeof at !== "string" || !at) return `${tool} call with no path`;
 	if (tool !== "Glob") {
-		if (tool === "Grep" && typeof input.glob === "string" && DOTDOT.test(input.glob)) return `a Grep glob with .. cannot be checked: ${input.glob}`;
+		if (tool === "Grep" && typeof input.glob === "string" && (DOTDOT.test(input.glob) || BRACE_OUT.test(input.glob))) return `a Grep glob with .. or a brace group that leaves the folder cannot be checked: ${input.glob}`;
 		return [at];
 	}
 	const pattern = input.pattern;
 	if (typeof pattern !== "string" || !pattern) return "Glob call with no pattern";
-	if (DOTDOT.test(pattern)) return `a Glob pattern with .. cannot be checked: ${pattern}`;
+	if (DOTDOT.test(pattern) || BRACE_OUT.test(pattern)) return `a Glob pattern with .. or a brace group that leaves the folder cannot be checked: ${pattern}`;
 	if (pattern.startsWith("~")) return `a Glob pattern from ~ cannot be checked: ${pattern}`;
 	if (!isAbsolute(pattern)) return [at];
 	// An absolute pattern is its own folder: the part before its first wildcard.
@@ -160,7 +168,7 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 	};
 	if (tool === "Bash") {
 		if (typeof input.command !== "string") return "Bash call with no command";
-		if (startsAgent(input.command, rules)) return `crew ${ctx.role} may not start another agent (claude or pi): it would run with no crew gate: ${input.command}`;
+		if (startsAgent(input.command, rules)) return `crew ${ctx.role} may not run a command that names a nested agent (claude or pi): one would run with no crew gate: ${input.command}`;
 		return gateDecision({ ...base, tool: "bash", command: input.command }, rules)?.reason;
 	}
 	const file = FILE_TOOLS[tool];

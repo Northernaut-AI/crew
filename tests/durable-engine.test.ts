@@ -120,7 +120,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		await assert.rejects(run(gate("export const isOutbound = () => false;\n")), /have no isDangerous, .*crewStateHit.*: update your northernaut-pi checkout \(ab2a368 or later\)/);
 		// 37cf2a1 (#20): a text check only, no grants, no added globs.
 		const fns = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "touchesCrewState"];
-		await assert.rejects(run(gate(fns.map((f) => `export const ${f} = () => false;`).join("\n"))), /have no outsidePathsInCommand, crewStateHit, parseTier2Globs, RealPaths, FS_BUDGET:/);
+		await assert.rejects(run(gate(fns.map((f) => `export const ${f} = () => false;`).join("\n"))), /have no outsidePathsInCommand, crewStateHit, parseTier2Globs, shellWords, RealPaths, FS_BUDGET:/);
 		await assert.rejects(run(fresh("no-pi")), /gate rules .* not found/);
 	});
 

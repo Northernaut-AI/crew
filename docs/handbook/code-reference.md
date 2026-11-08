@@ -330,7 +330,7 @@ Crew's gate for one Claude Code tool call. It imports only `node:` modules and `
 | Name | Purpose |
 | --- | --- |
 | `claudeDecision` | Why crew refuses a tool call, or undefined. A working folder other than the project is refused. `Bash` goes to `gateDecision` as `bash`, after `startsAgent`; `Edit`, `Write` and `NotebookEdit` as `edit`/`write` with `file_path`/`notebook_path`; `Read`, `Glob` and `Grep` must read inside the project or crew's skills plugin (through symlinks; `~` is the home folder, `..` in a pattern or glob is refused), and get the crew-state check unless they read the plugin only; `Skill` loads only crew's skills, by full name. Every other tool: "tool not allowed in a crew step". |
-| `startsAgent` | Whether a command names `claude` or `pi` as a word (or Claude Code's package): never allowed, also not by a grant. A plainly read-only command is not refused. |
+| `startsAgent` | Whether a command names `claude` or `pi` as a word (or Claude Code's package): never allowed, also not by a grant. The words are the gate rules' `shellWords` (quotes honoured), split again at shell syntax, read with backslashes dropped and as path separators. Any position counts (`cd pi && npm test` is refused too). A plainly read-only command is not refused. |
 | `contextFromEnv`, `ClaudeGateContext` | The hook's lists from the step's environment, parsed as the Pi gate parses them (`CREW_ROLE`, `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE`, `CREW_HOME`), and `CREW_CLAUDE_ROOT`, `CREW_CLAUDE_PLUGIN` and `CREW_CLAUDE_SKILLS`. A missing value throws, so the hook denies. |
 | `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. |
 
@@ -356,7 +356,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | Name | Purpose |
 | --- | --- |
 | `GateRules`, `GateInput` | Types: the rules of the permission gate (northernaut-pi ab2a368 or later), and one tool call, with its grants and the settings' Tier 2 globs. |
-| `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` needs before it starts a step. |
+| `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` and `ClaudeEngine` need before they start a step (`shellWords` for the Claude Code gate's nested-agent check, #172). |
 | `Tier2Extra`, `takesTier2Exclude` | Crew's changes to the gate's Tier 2 list, as the gate's `Tier2Extra` (a plain list adds; `{ add, exclude }` also leaves built-in entries out, northernaut-pi ADR 0004), and whether the loaded rules take the object (c07c3f6 or later). Older rules would read it as no added globs, so they get the plain list and the excludes do nothing (#143). |
 | `missingGateRules` | What a loaded gate-rules module lacks of the ab2a368 contract (`GATE_RULE_NAMES` and `FS_BUDGET`). `DurableEngine` and the panel's health check use it. |
 | `loadGateRules` | Imports a northernaut-pi `extensions/lib/gate-rules.ts` and checks it with `missingGateRules`; throws when the file is missing or lacks a rule. `DurableEngine` and `repoCommandsAt` (#176) use it. Moved here from `src/engines/durable.ts`. |
