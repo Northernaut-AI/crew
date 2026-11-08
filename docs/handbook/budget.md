@@ -183,13 +183,21 @@ The cap is reached when the spend is at the cap or above it. Crew checks it befo
 
 ### Steps that run at the same time (#200)
 
-A Claude Code step (`CREW_ENGINE=claude`, an `anthropic/*` model) is held to a budget (`--max-budget-usd`). When it starts, crew reserves that budget against the cap in `<CREW_HOME>/spend-reservations.json` (job, step, amount, time), under a lock (`<CREW_HOME>/jobs/spend-reservations.lock`), and the open reservations count as spent. So a second job that starts a step at the same time gets only what the first left, or stops, and the two together cannot pass the cap. When the step ends, crew saves its real cost, then removes the reservation. A reservation older than one hour (the 45 minute step timeout and a margin) belongs to a crew process that crashed, and is dropped. The stop note then says how much of the spend is reserved:
+A Claude Code step (`CREW_ENGINE=claude`, an `anthropic/*` model) is held to a budget (`--max-budget-usd`). When it starts, crew reserves that budget in `<CREW_HOME>/spend-reservations.json` (job, step, amount, time, the crew process's pid), under a lock (`<CREW_HOME>/jobs/spend-reservations.lock`). A reservation is not spend: it never stops or refuses a job. It only lowers the budget the next Claude Code step gets, so two steps that run at the same time cannot together pass the cap.
+
+| Case | What happens |
+| --- | --- |
+| Money is left after the others' reservations | The step reserves what is left and runs with it as its budget. |
+| Nothing is left after the others' reservations, but the real spend is under the cap | The step waits. It checks again every 30 seconds, for at most 10 minutes. A reject stops the wait. When the others release, it goes on. After 10 minutes it fails with "waited 10 min for other jobs' running Claude Code steps to release crew's spending cap ... Resume the job (crew resume <id>) when they finish." It spent nothing. |
+| The real spend is at the cap | The job stops as `over_budget` at its loop check, as before. |
+
+When a step ends, crew saves its real cost, then removes the reservation. A reservation of a crew process that is no longer running is dropped at once (by its pid). A reservation older than one hour (the 45 minute step timeout and a margin) is dropped too, as a backstop. `crew stats` and the panel's Settings show the reservations next to the spend:
 
 ```
-crew's spending cap for all jobs is reached: $10.00 spent in total ($2.00 of it reserved by steps that run now), cap $10 (spendCapUsd in settings.json)
+spending cap for all jobs: $10, $8.00 spent in total (and $2.00 reserved by Claude Code steps that run now)
 ```
 
-Pi and durable engine steps reserve nothing: crew has no estimate of their cost before they run, so they are not held to a budget, and jobs that run them at the same time can each go over the cap by up to one step. They do see the Claude Code steps' reservations. Without a spending cap, crew writes no reservations. A reservations file crew cannot read stops a job with the file's path: delete it when no job runs.
+Pi and durable engine steps reserve nothing: crew has no estimate of their cost before they run, so they are not held to a budget, and jobs that run them at the same time can each go over the cap by up to one step. A Claude Code reservation never stops them. Without a spending cap, crew writes no reservations. A reservations file crew cannot read stops the step with the file's path: delete it when no job runs.
 
 | What | Result |
 | --- | --- |
