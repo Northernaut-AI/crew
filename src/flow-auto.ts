@@ -180,22 +180,27 @@ export function takeUndos(job: Job, store: Store): void {
 	}
 }
 
+const UNDO_SENT = "the undo is sent: the process that runs this job takes it before its next step (or the next run does); the deny stands until then";
+
 /**
- * `crew approve <job> --asks <id>` with the id of a deny without you (#221): undone now when no process runs the job, else sent to the
- * one that does, which takes it before its next step. False: `id` names no deny of this job (approve goes on as before).
+ * `crew approve <job> --asks <id>` with the id of a deny without you (#221): undone now when no process runs the job (the job, saved),
+ * else sent to the one that does, which takes it before its next step (the job with a note that says so, not saved). Undefined: `id`
+ * names no deny of this job, and approve goes on as before.
  */
-export async function undoDenyOf(store: Store, id: string, deny: string): Promise<boolean> {
+export async function undoDenyOf(store: Store, id: string, deny: string): Promise<Job | undefined> {
 	const job = store.load(id);
-	if (!job.answers?.some((a) => a.cause === "deny" && a.command !== undefined && denyId(a.command) === deny)) return false;
+	if (!job.answers?.some((a) => a.cause === "deny" && a.command !== undefined && denyId(a.command) === deny)) return undefined;
 	if (job.status === "done" || job.status === "cancelled") throw new Error(`Job ${id} is ${job.status}: no step runs again, so there is no deny to undo`);
 	sendUndeny(store.dir, id, deny);
-	if (lockHolder(store.dir, id)) return true;
+	const sent = () => ({ ...store.load(id), note: UNDO_SENT });
+	if (lockHolder(store.dir, id)) return sent();
 	try {
 		await withJobLock(store.dir, id, async () => takeUndos(store.load(id), store));
 	} catch (e) {
-		if (!lockHolder(store.dir, id)) throw e; // a run took the job first: it takes the undo
+		if (!lockHolder(store.dir, id)) throw e;
+		return sent(); // a run took the job first: it takes the undo
 	}
-	return true;
+	return store.load(id);
 }
 
 /** A person's undo of a deny without them (#221): the command is no longer denied for later steps, and its answer failed. True when `id` names one still denied. */

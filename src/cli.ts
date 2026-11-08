@@ -29,7 +29,7 @@ import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, SETTINGS_ENGINES, type SettingsEngine, settingsConfigFor } from "./settings.ts";
 import { proofOnlySkips } from "./run-options.ts";
 import { benchMain, realBench, statsMain } from "./stats-cli.ts";
-import { dropSentCap, withJobLock } from "./job-lock.ts";
+import { dropSentCap, dropUndenies, withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -210,6 +210,7 @@ export async function deleteJob(store: Store, actions: Pick<GitActions, "removeW
 		if (found && DELETABLE.includes(found.status) && !holdsIssue(found) && found.baseRepo && found.repo !== found.baseRepo) await actions.removeWorktree(found.baseRepo, found.repo);
 		const gone = store.remove(id);
 		dropSentCap(store.dir, id); // a cap sent for it (#113): nothing will take it now
+		dropUndenies(store.dir, id); // and an undo (#221)
 		return gone;
 	});
 }

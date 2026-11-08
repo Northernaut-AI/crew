@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { callsFile } from "../src/calls.ts";
-import { shownAnswers } from "../src/cli.ts";
+import { deleteJob, shownAnswers } from "../src/cli.ts";
 import { denyAndGo, denyId, undoDeny, workerAgain, workerSaysDone } from "../src/flow-auto.ts";
-import { sendUndeny } from "../src/job-lock.ts";
+import { sendUndeny, takeUndenies } from "../src/job-lock.ts";
 import { jobMetrics } from "../src/metrics.ts";
 import { workerPrompt } from "../src/prompts.ts";
 import type { Actions, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -118,6 +118,26 @@ describe("deny and continue (#221, ruling 1)", () => {
 		assert.equal(denied(job).length, 1);
 		assert.equal(denied(job)[0].result, "failed");
 		assert.match(denied(job)[0].text, /undone by you$/);
+	});
+
+	test("the undo hand-off: two senders lose no id, a run of another process gets it with a note that says so, crew delete removes it", async () => {
+		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], start: { skipPlanApproval: true } });
+		const job = await m.run();
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		sendUndeny(m.store.dir, job.id, "aaaaaaaaaaaa");
+		sendUndeny(m.store.dir, job.id, "bbbbbbbbbbbb");
+		assert.deepEqual(takeUndenies(m.store.dir, job.id), ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
+		assert.deepEqual(takeUndenies(m.store.dir, job.id), [], "taken once");
+		writeFileSync(join(m.store.dir, `${job.id}.lock`), JSON.stringify({ token: "other", pid: 4_000_000, startedAt: "" })); // another process runs it
+		const sent = await m.crew.approve(job.id, undefined, denyId(CHECK));
+		assert.match(sent.note ?? "", /the undo is sent: the process that runs this job takes it before its next step/);
+		assert.deepEqual(m.store.load(job.id).deniedCommands, [CHECK], "not undone yet");
+		assert.ok(existsSync(join(m.store.dir, `${job.id}.undeny`)));
+		rmSync(join(m.store.dir, `${job.id}.lock`));
+		sendUndeny(m.store.dir, job.id, denyId(CHECK)); // sent again, then the job is cancelled before any run takes it
+		await m.crew.reject(job.id);
+		await deleteJob(m.store, { removeWorktree: async () => {} }, job.id);
+		assert.equal(existsSync(join(m.store.dir, `${job.id}.undeny`)), false, "crew delete removes it");
 	});
 
 	test("crew status keeps every open deny on screen, with its undo id, past the last 5 answers", () => {

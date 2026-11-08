@@ -123,7 +123,8 @@ export class Crew {
 	 * commands the person saw (#101). `result`: what the person did or found, for the next worker or reviewer prompt.
 	 */
 	async approve(id: string, base?: string, asks?: string, result?: string, post = false, once = false): Promise<Job> {
-		if (asks && (await undoDenyOf(this.store, id, asks))) return this.store.load(id); // `--asks <deny id>`: an undo, no approve (#221)
+		const undone = asks === undefined ? undefined : await undoDenyOf(this.store, id, asks); // `--asks <deny id>`: an undo, no approve (#221)
+		if (undone) return undone;
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
 			if (job.autoMerge?.revert) throw new Error(`Job ${id} waits on the revert of its merge: merge or close that PR on GitHub, then reject this job (#189)`);

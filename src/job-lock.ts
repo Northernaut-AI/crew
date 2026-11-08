@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -141,27 +141,30 @@ export function takeSentCap(dir: string, id: string): unknown {
 	return (JSON.parse(raw) as { costCap?: unknown })?.costCap;
 }
 
-/** A person's undo of a deny without them (#221) for a job another process runs: `<jobs>/<id>.undeny`, the deny ids, as `.cap`. */
-export function sendUndeny(dir: string, id: string, denyId: string): void {
-	const file = undenyFile(dir, id);
-	writeFileSync(`${file}.tmp`, JSON.stringify([...new Set([...takeUndenies(dir, id), denyId])]));
-	renameSync(`${file}.tmp`, file);
-}
+/**
+ * A person's undo of a deny without them (#221) for a job another process runs: `<jobs>/<id>.undeny`, one deny id a line. One append per
+ * id, so two senders at once lose none.
+ */
+export const sendUndeny = (dir: string, id: string, denyId: string): void => appendFileSync(undenyFile(dir, id), `${denyId}\n`);
 
-/** The deny ids sent for this job, once (the file goes when read). A file that does not parse is an error. */
+/** The deny ids sent for this job, once: the file is moved aside first, so an id sent meanwhile goes to a new file. A bad line is an error. */
 export function takeUndenies(dir: string, id: string): string[] {
-	let raw: string;
+	const file = undenyFile(dir, id);
+	const taken = `${file}.${process.pid}.taken`;
 	try {
-		raw = readFileSync(undenyFile(dir, id), "utf8");
+		renameSync(file, taken);
 	} catch (e) {
 		if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
 		throw e;
 	}
-	rmSync(undenyFile(dir, id), { force: true });
-	const ids: unknown = JSON.parse(raw);
-	if (!Array.isArray(ids) || !ids.every((x): x is string => typeof x === "string")) throw new Error(`the undo sent for job ${id} is not a list of deny ids`);
+	const ids = readFileSync(taken, "utf8").split("\n").filter(Boolean);
+	rmSync(taken, { force: true });
+	if (!ids.every((x) => /^[0-9a-f]{12}$/.test(x))) throw new Error(`the undo sent for job ${id} is not a list of deny ids`);
 	return ids;
 }
+
+/** Removes the undos sent for a job that is deleted: nothing will take them. */
+export const dropUndenies = (dir: string, id: string): void => rmSync(undenyFile(dir, id), { force: true });
 
 /** Removes a cap sent for a job that is deleted (#113): nothing will take it. */
 export const dropSentCap = (dir: string, id: string): void => rmSync(capFile(dir, id), { force: true });
