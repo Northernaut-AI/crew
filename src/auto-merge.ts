@@ -17,7 +17,7 @@ import { gateProven } from "./engine.ts";
 import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
 import { defaultBranch, readListPr } from "./list-pr.ts";
 import { changeRequested, checkRuns, green, mergeCommit, parents, red, requiredChecks, unresolvedThreads } from "./merge-gh.ts";
-import { type GhExec, type GitHubRepo, mergePr, originRepo } from "./pr.ts";
+import { type GhExec, type GitHubRepo, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
 import { autoMergeFor, folderKey, readSettings } from "./settings.ts";
 import type { Store } from "./store.ts";
@@ -71,7 +71,7 @@ export const mergesItself = (home: string, job: Job): boolean => ownJob(job) && 
  */
 export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
 	if (job.status !== "done" || job.autoMerge || !ownJob(job) || !mergeOn(d, job)) return false;
-	const pr = Number(/\/pull\/(\d+)$/.exec(job.prUrl ?? "")?.[1]);
+	const pr = prOfUrl(job.prUrl)?.n ?? 0;
 	const why = !pr ? "crew saved no PR for it" : personNeeded(job);
 	job.autoMerge = { phase: why ? "end" : "checks", since: new Date(now(d)).toISOString(), polls: 0, pr, ...(why ? { result: `crew does not merge PR #${pr || "?"} itself: ${why}` } : {}) };
 	if (why) recordCall(d.home, job, "merge", job.autoMerge.result!);
@@ -130,8 +130,7 @@ async function notYet(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, orig
 /** One look of the checks phase: wait with the reason, leave the PR open for good, or merge it. */
 async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState, t: number): Promise<Look> {
 	if (!mergeOn(d, job)) return { leave: "Merge my PRs (autoMerge) is off now for this folder" }; // read again at each look
-	const repo = jobRepo(job);
-	const origin = await originRepo(repo, d.exec);
+	const origin = prRepo(job);
 	const pr = await readListPr(origin, s.pr, d.exec, d.cwd);
 	// For good: a person closed it, someone merged it, or someone added commits.
 	if (pr.state !== "OPEN") return { leave: `PR #${s.pr} is ${pr.state.toLowerCase()}, not by crew` };
@@ -143,7 +142,7 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState, t: number): 
 	const stop = stopNow(d, job.id) ?? (cancelRequested(d.store.dir, job.id) ? "a person asked to stop it" : !mergeOn(d, job) ? "Merge my PRs (autoMerge) is off now for this folder" : undefined); // from disk, right before the merge
 	if (stop) return { leave: stop };
 	try {
-		await mergePr(repo, s.pr, pr.head, "squash", d.exec, d.cwd); // checks again, then exactly this head: never --admin or --auto
+		await mergePr(origin, s.pr, pr.head, "squash", d.exec, d.cwd); // checks again, then exactly this head: never --admin or --auto
 	} catch (e) {
 		// gh can fail after GitHub merged (--delete-branch refused, a timeout): the PR's state decides, never gh's exit code.
 		const sha = await mergeCommit(origin, s.pr, d.exec, d.cwd).catch(() => undefined);
@@ -155,7 +154,7 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState, t: number): 
 
 /** One look of the watch phase: the checks on crew's merge commit against those that passed on its parent. */
 async function watchLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Look> {
-	const origin = await originRepo(jobRepo(job), d.exec);
+	const origin = prRepo(job);
 	const m = (s.merged ??= {});
 	m.sha ??= await mergeCommit(origin, s.pr, d.exec, d.cwd);
 	if (!m.sha) return { wait: "GitHub has not named the merge commit yet" };
@@ -203,6 +202,13 @@ function stopNow(d: MergeDeps, id: string): string | undefined {
 	}
 	return job.status === "done" ? undefined : `the job is ${job.status}`;
 }
+
+/** The repo the job's PR is in, from its URL: in a fork clone gh can open it upstream, not in origin (#114). */
+const prRepo = (job: Job): GitHubRepo => {
+	const pr = prOfUrl(job.prUrl);
+	if (!pr) throw new Error(`crew cannot read the PR URL ${job.prUrl ?? "(none)"}`);
+	return pr.repo;
+};
 
 /** `autoMerge` for the job's folder, read from settings.json now (global, then the folder's own value). */
 const mergeOn = (d: MergeDeps, job: Job): boolean => autoMergeFor(readSettings(d.home), jobRepo(job));

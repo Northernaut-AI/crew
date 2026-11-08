@@ -1439,7 +1439,8 @@ Pull request rules for the Board and for `crew merge`. Every `gh` call names the
 | `mergeBlockers` | Why a PR cannot merge now. Every check must pass, not only required ones. A state crew does not know blocks. |
 | `conflicted` | GitHub says the PR conflicts with its base (`CONFLICTING`, `DIRTY`) or is behind it (`BEHIND`), not while it is still checking (`UNKNOWN`): **Fix conflicts** can help (#94). |
 | `mergeArgs` | The `gh pr merge` arguments: never `--admin` or `--auto`, always `--match-head-commit`. |
-| `mergePr` | Checks everything again, then merges exactly the commit you saw. |
+| `mergePr` | Checks everything again, then merges exactly the commit you saw. It takes a checkout (its origin) or the PR's repo. |
+| `prOfUrl` | The repo and number of a PR from its URL: where crew opened it, also from a fork clone. |
 | `readyPr` | Takes a PR out of draft. |
 
 ## `src/fix-pr.ts`

@@ -15,6 +15,14 @@ export interface GitHubRepo {
 	slug: string;
 }
 
+/** The repo and number of a PR from its URL (`https://<host>/<owner>/<name>/pull/<n>`): where crew opened it, also from a fork clone (#114). */
+export function prOfUrl(url: string | undefined): { repo: GitHubRepo; n: number } | undefined {
+	const m = /^https:\/\/([\w.-]+)\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)$/.exec(url ?? "");
+	if (!m) return undefined;
+	const [, host, owner, name, n] = m;
+	return { repo: { host, owner, name, slug: host === "github.com" ? `${owner}/${name}` : `${host}/${owner}/${name}` }, n: Number(n) };
+}
+
 /** The repo in an origin URL. A token in the URL stays out of the result. */
 export function parseRemote(url: string): GitHubRepo | undefined {
 	if (!SAFE_REMOTE.test(url)) return undefined;
@@ -149,9 +157,9 @@ async function gh(args: string[], exec: GhExec, cwd: string): Promise<string> {
 	return r.out;
 }
 
-/** Checks everything again, because the page may be stale, then merges exactly commit `sha`. */
-export async function mergePr(repo: string, n: number, sha: string, method: MergeMethod | undefined, exec: GhExec, cwd: string): Promise<string> {
-	const { slug } = await originRepo(repo, exec);
+/** Checks everything again, because the page may be stale, then merges exactly commit `sha`. `repo`: a checkout (its origin), or the PR's repo. */
+export async function mergePr(repo: string | GitHubRepo, n: number, sha: string, method: MergeMethod | undefined, exec: GhExec, cwd: string): Promise<string> {
+	const { slug } = typeof repo === "string" ? await originRepo(repo, exec) : repo;
 	const [pr, info] = await Promise.all([
 		gh(["pr", "view", String(n), "-R", slug, "--json", PR_FIELDS], exec, cwd).then((o) => JSON.parse(o) as PrView),
 		gh(["repo", "view", slug, "--json", REPO_FIELDS], exec, cwd).then((o) => JSON.parse(o) as RepoInfo),

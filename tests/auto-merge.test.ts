@@ -587,3 +587,14 @@ describe("the panel is not blocked by a wait (fix round 1, review I5)", () => {
 		clearInterval(timer);
 	});
 });
+
+describe("a fork clone: the PR is read where crew opened it (fix round 1)", () => {
+	test("every read and the merge name the PR's repo from its URL, not origin", async () => {
+		const s = setup({ job: { prUrl: "https://github.com/upstream/r/pull/7" } });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(job.autoMerge?.merged?.sha, MERGE);
+		const named = s.gh.calls.filter((c) => c[0] === "gh").map((c) => c.find((a) => /^(upstream|o)\/r$|^repos\/(upstream|o)\/r\//.test(a)) ?? "");
+		assert.ok(named.every((a) => a === "" || a.includes("upstream")), named.join(" "));
+		assert.ok(s.gh.calls.some((c) => c[1] === "pr" && c[2] === "merge" && c.includes("upstream/r")));
+	});
+});
