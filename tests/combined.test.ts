@@ -70,7 +70,16 @@ describe("auto merge and engines: the proof of the gate on the job's engine", ()
 		};
 		refused(stopped([use("t3", { command: "ls" }), end]), []);
 		refused(stopped([use("t4", { command: "ls" }), end]), [gateLogLine("t4", "Bash", undefined, { command: "rm -rf x" })]);
-		assert.equal(errors.length, 4);
+		// #220's second round: the stream may show only crew's plugin, skills and PreToolUse hook.
+		stopped([{ type: "system", subtype: "init", plugins: [{ name: "theirs", path: "/elsewhere" }], skills: [] }]);
+		stopped([{ type: "system", subtype: "init", plugins: [], skills: ["theirs:skill"] }]);
+		stopped([{ type: "system", subtype: "hook_response", hook_event: "SessionStart", hook_name: "theirs" }]);
+		stopped([{ type: "system", subtype: "hook_response", hook_event: "PreToolUse", hook_name: "theirs", stdout: "{}" }]);
+		refused(stopped([{ type: "system", subtype: "hook_started", hook_event: "PreToolUse", hook_name: "x", hook_id: "h1" }, end]), []);
+		const long = new ClaudeJsonCollector();
+		long.push(`${"x".repeat(6 * 1024 * 1024)}\n${JSON.stringify(end)}\n`);
+		refused(long, []);
+		assert.equal(errors.length, 10);
 		for (const e of errors) assert.match(e, LIVE_CHECK_FAILED);
 		for (const other of ["Claude Code run did not finish cleanly (error_during_execution)", "over budget: Claude Code stopped at the step's budget", "worker step timed out after 45 min"]) assert.doesNotMatch(other, LIVE_CHECK_FAILED);
 	});

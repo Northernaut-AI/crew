@@ -296,8 +296,11 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string):
 /** The models RouterEngine runs on Claude Code (src/engines/claude.ts `holdsBudget`); every other model of a `claude` job runs on Pi. */
 export const runsOnClaudeCode = (model: string): boolean => model.startsWith("anthropic/");
 
-/** The refusals of a Claude Code step's live hook check (src/engines/claude-json.ts): a tool may have run that crew's hook did not answer. */
-export const LIVE_CHECK_FAILED = /the permission gate did not (answer|see) |a tool crew's permission gate cannot see|the permission gate allowed another input/;
+/**
+ * The refusals of a Claude Code step's live checks on its stream (src/engines/claude-json.ts): a tool the hook did not answer or log, a
+ * call changed after the gate, a plugin, skill or hook that is not crew's, a line too long to read. Code may have run outside the gate.
+ */
+export const LIVE_CHECK_FAILED = /crew stopped the step|crew refuses (its|the step's) result|stream was larger than 5 MB/;
 
 /** Every model a job's roles may run on: their own and their fallbacks (the judge's is one of these, src/flow-judge.ts). */
 export const configModels = (cfg: Pick<CrewConfig, "models" | "fallbacks">): string[] => [...Object.values(cfg.models), ...Object.values(cfg.fallbacks ?? {})].filter((m): m is string => !!m);
