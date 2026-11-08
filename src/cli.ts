@@ -8,7 +8,7 @@ import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { mergePr, readyPr } from "./pr.ts";
-import { catchUpAutoMerges, driveAutoMerge, type MergeDeps } from "./auto-merge.ts";
+import { catchesUp, catchUpAutoMerges, driveAutoMerge, mergeDeps } from "./auto-merge.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
 import { keptLine, keptOnApprove, PERSON_ONLY } from "./decisions.ts";
@@ -219,9 +219,7 @@ async function main(argv: string[]) {
 	// The engine is built on first use, so `crew status` and friends never need CREW_ENGINE to be valid.
 	let crewOnce: Crew | undefined;
 	const getCrew = async () => (crewOnce ??= new Crew(store, await createEngine({ ci: false }), new GitActions(), settingsConfigFor(home)));
-	// Auto merge and the revert net (#116, #189): gh from crew's home, after the job's last step, only in a person's command.
-	const merges = async (): Promise<MergeDeps> => ({ store, home, exec: (await import("./panel/health.ts")).realExec, cwd: home, actions: new GitActions() });
-	if (PERSON_ONLY.has(cmd ?? "") && !rest.includes("--ci")) await catchUpAutoMerges(await merges());
+	const merges = () => mergeDeps(home); // auto merge and the revert net (#116, #189): gh from crew's home, after the job's last step
 	const crewFor = async (id: string) => {
 		const job = store.load(id);
 		const { actions, dropEnv } = partsFor(job);
@@ -376,7 +374,10 @@ async function main(argv: string[]) {
 }
 
 
-if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, "/").replace(/^\//, "")}` || process.argv[1]?.endsWith("cli.ts")) main(process.argv.slice(2)).catch((e) => {
+/** After a person's command, never before it: one look at each open merge phase (#116), so a reject, delete or cancel always wins. */
+const afterCommand = async ([cmd, ...rest]: string[]) => (catchesUp(cmd, rest) ? catchUpAutoMerges(await mergeDeps(dirname(new Store().dir))) : undefined);
+
+if (import.meta.url === `file:///${process.argv[1]?.replace(/\\/g, "/").replace(/^\//, "")}` || process.argv[1]?.endsWith("cli.ts")) main(process.argv.slice(2)).then(() => afterCommand(process.argv.slice(2))).catch((e) => {
 	console.error(`crew: ${e instanceof Error ? e.message : e}`);
 	process.exit(1);
 });

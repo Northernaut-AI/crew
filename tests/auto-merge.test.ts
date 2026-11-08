@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { AUTO_MERGE_WAIT_MS, catchUpAutoMerges, driveAutoMerge, type MergeDeps, pollMs } from "../src/auto-merge.ts";
+import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, pollMs } from "../src/auto-merge.ts";
+import { deleteJob } from "../src/cli.ts";
 import { callsFile } from "../src/calls.ts";
 import { listPrecedents, precedentsFor, recordDecisions, recordOutcome } from "../src/decisions.ts";
 import { Crew } from "../src/flow.ts";
@@ -368,5 +369,80 @@ describe("after a restart: the next person-only command looks once (#116, #189)"
 		s.gh.runs[MERGE] = [run("ci", null, 2)];
 		await catchUpAutoMerges(s.d);
 		assert.match(s.store.load(s.job.id).autoMerge?.result ?? "", /stopped watching main after 30 minutes/, "past the time: one last look, then it ends");
+	});
+});
+
+describe("a person's stop always wins over a merge (fix round 1)", () => {
+	const crewOf = (s: ReturnType<typeof setup>) => new Crew(s.store, {} as never, {} as Actions);
+	const open = (s: ReturnType<typeof setup>) => s.store.save({ ...s.store.load(s.job.id), autoMerge: { phase: "checks", since: new Date(s.clock.t).toISOString(), polls: 0, pr: 7 } });
+
+	test("reject, then a later person command: the PR stays open", async () => {
+		const s = setup();
+		open(s);
+		const rejected = await crewOf(s).reject(s.job.id, "wrong PR");
+		assert.equal(rejected.status, "cancelled");
+		assert.equal(rejected.autoMerge?.phase, "end", "reject closes the merge phase");
+		await catchUpAutoMerges(s.d);
+		assert.equal(s.merges().length, 0);
+		assert.match(s.store.load(s.job.id).autoMerge?.result ?? "", /a person stopped the job/);
+	});
+
+	test("delete, then a later person command: the PR stays open", async () => {
+		const s = setup();
+		open(s);
+		await deleteJob(s.store, { removeWorktree: async () => {} }, s.job.id);
+		await catchUpAutoMerges(s.d);
+		assert.equal(s.merges().length, 0);
+	});
+
+	test("a cancelled job (a list run's cancel rejects it) is never merged, even with its phase left open", async () => {
+		const s = setup();
+		s.store.save({ ...s.job, status: "cancelled", autoMerge: { phase: "checks", since: new Date(s.clock.t).toISOString(), polls: 0, pr: 7 } });
+		await catchUpAutoMerges(s.d);
+		assert.equal(s.merges().length, 0);
+	});
+
+	test("the catch-up runs after a person's command, never for reject, delete or a list cancel, never in CI", () => {
+		assert.equal(catchesUp("run", []), true);
+		assert.equal(catchesUp("approve", ["j1"]), true);
+		for (const [cmd, rest] of [["reject", ["j1"]], ["delete", ["j1"]], ["board", ["--list", "l1", "--cancel"]], ["run", ["--ci", "t"]], ["status", []], [undefined, []]] as const) assert.equal(catchesUp(cmd, [...rest]), false, `${cmd} ${rest.join(" ")}`);
+		assert.match(readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8"), /main\(process\.argv\.slice\(2\)\)\.then\(\(\) => afterCommand\(/, "after main, not before");
+	});
+
+	test("crew reject during the wait stops the merge: the wait holds no lock while it sleeps", async () => {
+		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] } });
+		let rejected = false;
+		s.d.sleep = async (ms) => {
+			s.clock.t += ms;
+			if (!rejected) await crewOf(s).reject(s.job.id, "stop it");
+			rejected = true;
+			s.gh.required = [{ name: "ci", bucket: "pass" }];
+		};
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(job.status, "cancelled");
+		assert.equal(s.merges().length, 0);
+	});
+
+	test("a stop request seen right before the merge wins", async () => {
+		const s = setup();
+		writeFileSync(join(s.store.dir, `${s.job.id}.cancel`), "now");
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 0);
+		assert.equal(job.autoMerge?.phase, "checks", "nothing merged; the reject that asked ends it");
+	});
+
+	test("File issues during the wait is not overwritten by the next look", async () => {
+		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] }, onLook: (n, gh) => n === 1 && (gh.required = [{ name: "ci", bucket: "pass" }]) });
+		let filed = false;
+		s.d.sleep = async (ms) => {
+			s.clock.t += ms;
+			if (filed) return;
+			filed = true;
+			const j = s.store.load(s.job.id);
+			s.store.save({ ...j, findings: [{ kind: "bug", title: "t", where: "a:1", impact: "", fix: "", issueUrl: "https://github.com/o/r/issues/9" }] });
+		};
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 1);
+		assert.equal(job.findings?.[0]?.issueUrl, "https://github.com/o/r/issues/9");
 	});
 });

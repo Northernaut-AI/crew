@@ -179,10 +179,12 @@ export class Crew {
 
 	/** Files what the steps reported, at any status but a running one: another process would be saving this job too. */
 	async fileIssues(id: string): Promise<Job> {
-		const job = this.store.load(id);
-		if (isRunning(job)) throw new Error(`Job ${id} is ${job.status}; file its issues when it stops`);
-		await fileAll(this.actions, job, () => this.store.save(job));
-		return job;
+		return withJobLock(this.store.dir, id, async () => { // under the lock: an auto merge look saves this job too (#116)
+			const job = this.store.load(id);
+			if (isRunning(job)) throw new Error(`Job ${id} is ${job.status}; file its issues when it stops`);
+			await fileAll(this.actions, job, () => this.store.save(job));
+			return job;
+		});
 	}
 
 	/**

@@ -12,9 +12,9 @@
  * commands and the gate blocks them. Every GitHub call goes through gh from crew's home, as src/list-run.ts does.
  */
 import { recordCall } from "./calls.ts";
-import { jobRepo, markReverted } from "./decisions.ts";
+import { jobRepo, markReverted, PERSON_ONLY } from "./decisions.ts";
 import { gateProven } from "./engine.ts";
-import { lockHolder, withJobLock } from "./job-lock.ts";
+import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
 import { changesRequested, defaultBranch, readListPr } from "./list-pr.ts";
 import { checkRuns, green, mergeCommit, parents, red, requiredChecks, unresolvedThreads } from "./merge-gh.ts";
 import { type GhExec, mergePr, originRepo, readyPr } from "./pr.ts";
@@ -91,6 +91,8 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 	if (open) return { leave: `${open} review thread${open === 1 ? " is" : "s are"} not resolved` };
 	if (pr.mergeable === "UNKNOWN" || pr.mergeStateStatus === "UNKNOWN") return { wait: "GitHub is still checking whether the PR can merge" };
 	if (pr.isDraft) return (await readyPr(repo, s.pr, d.exec, d.cwd), { wait: "crew marked the draft ready for review: it merges at the next look" });
+	const stop = stopNow(d, job.id) ?? (cancelRequested(d.store.dir, job.id) ? "a person asked to stop it" : undefined); // from disk, right before the merge
+	if (stop) return { leave: stop };
 	try {
 		await mergePr(repo, s.pr, pr.head, "squash", d.exec, d.cwd); // checks again, then exactly this head: never --admin or --auto
 	} catch (e) {
@@ -136,8 +138,39 @@ async function revertNow(d: MergeDeps, job: Job, s: AutoMergeState, failing: str
 	Object.assign(job, { status: "needs_human", note: s.result });
 }
 
-/** One look at a job's phase, saved: "wait" to look again later, "end" when nothing more is to do. Past the phase's time, it ends. */
-export async function lookOnce(d: MergeDeps, job: Job): Promise<"wait" | "end"> {
+/**
+ * Why crew must not merge or watch for this job now, re-read from disk, or undefined: it is no longer done (a person rejected or
+ * cancelled it), or its file is gone (deleted).
+ */
+function stopNow(d: MergeDeps, id: string): string | undefined {
+	let job: Job;
+	try {
+		job = d.store.load(id);
+	} catch {
+		return "the job was deleted";
+	}
+	return job.status === "done" ? undefined : `the job is ${job.status}`;
+}
+
+/** Ends a job's open phase when a person rejects or cancels it (#116): crew leaves the PR as it is. From `stopped` in src/flow-auto.ts. */
+export function closeOnStop(job: Job): void {
+	if (job.status === "cancelled" && job.autoMerge && job.autoMerge.phase !== "end") Object.assign(job.autoMerge, { phase: "end", result: `crew does not merge PR #${job.autoMerge.pr}: a person stopped the job` });
+}
+
+/**
+ * One look at a job's phase, under the job's lock and on the job as it is on disk now, saved: "wait" to look again later, "end" when
+ * nothing more is to do. Past the phase's time, it ends. A job that is no longer done (rejected, cancelled) or gone ends it unsaved: the
+ * person's stop already saved it. A stop request (`crew reject` waits on the lock) ends it too.
+ */
+export async function lookOnce(d: MergeDeps, id: string): Promise<"wait" | "end"> {
+	return withJobLock(d.store.dir, id, async () => {
+		if (stopNow(d, id) || cancelRequested(d.store.dir, id)) return "end";
+		const job = d.store.load(id);
+		return job.autoMerge && job.autoMerge.phase !== "end" ? look(d, job) : "end";
+	});
+}
+
+async function look(d: MergeDeps, job: Job): Promise<"wait" | "end"> {
 	const s = job.autoMerge!;
 	const t = now(d);
 	const late = t - Date.parse(s.since) >= AUTO_MERGE_WAIT_MS;
@@ -172,29 +205,41 @@ export async function lookOnce(d: MergeDeps, job: Job): Promise<"wait" | "end"> 
 }
 
 /**
- * The process that pushed the job's PR waits, merges and watches, under the job's lock, with the backoff (`pollMs`): at most two phases
- * of AUTO_MERGE_WAIT_MS. Nothing when `autoMerge` is off or the job is not one crew merges.
+ * The process that pushed the job's PR waits, merges and watches, with the backoff (`pollMs`): at most two phases of AUTO_MERGE_WAIT_MS.
+ * It holds the job's lock only for each look, never while it sleeps, so `crew reject` and the panel's Reject stop it. Nothing when
+ * `autoMerge` is off or the job is not one crew merges. The job as it is on disk at the end.
  */
 export async function driveAutoMerge(d: MergeDeps, id: string): Promise<Job> {
 	const peek = d.store.load(id);
-	if (peek.status !== "done" || peek.autoMerge?.phase === "end" || lockHolder(d.store.dir, id)) return peek; // nothing to do, or another process drives it
-	return withJobLock(d.store.dir, id, async () => {
-		const job = d.store.load(id);
-		if (!job.autoMerge && !beginAutoMerge(d, job)) return job;
-		while (job.autoMerge && job.autoMerge.phase !== "end") {
-			if ((await lookOnce(d, job)) === "wait") await (d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(pollMs(job.autoMerge.polls));
-		}
-		return job;
-	});
+	if (peek.status !== "done" || peek.autoMerge?.phase === "end" || lockHolder(d.store.dir, id)) return peek; // nothing to do, or another process holds it
+	const begun = peek.autoMerge || (await withJobLock(d.store.dir, id, async () => beginAutoMerge(d, d.store.load(id))));
+	const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+	// A look another process holds the lock for is looked at again later; a job deleted meanwhile ends the loop.
+	while (begun && (await lookOnce(d, id).catch(() => "wait" as const)) === "wait") await sleep(pollMs(stored(d, id)?.autoMerge?.polls ?? 0));
+	return stored(d, id) ?? peek;
 }
 
-/** After a restart: the next person-only command looks once at each job whose phase is open and that no process holds. */
+const stored = (d: MergeDeps, id: string): Job | undefined => {
+	try {
+		return d.store.load(id);
+	} catch {
+		return undefined;
+	}
+};
+
+/** The real gh, git and push for auto merge, run from crew's home (never the repo): the CLI's and the panel's. */
+export async function mergeDeps(home: string): Promise<MergeDeps> {
+	const [{ realExec }, { GitActions }, { Store }] = await Promise.all([import("./panel/health.ts"), import("./actions.ts"), import("./store.ts")]);
+	return { store: new Store(home), home, exec: realExec, cwd: home, actions: new GitActions() };
+}
+
+/** After a person's command (never before, never after reject, delete or cancel): one look at each open phase that no process holds. */
 export async function catchUpAutoMerges(d: MergeDeps): Promise<void> {
 	for (const { id } of d.store.list().filter((j) => j.autoMerge && j.autoMerge.phase !== "end")) {
-		if (lockHolder(d.store.dir, id)) continue; // its own process drives it (withJobLock would refuse too, with an error line)
-		await withJobLock(d.store.dir, id, async () => {
-			const job = d.store.load(id);
-			if (job.autoMerge && job.autoMerge.phase !== "end") await lookOnce(d, job);
-		}).catch((e: Error) => console.error(`crew: auto merge of job ${id}: ${e.message}`));
+		if (lockHolder(d.store.dir, id)) continue; // another process looks at it now (withJobLock would refuse too, with an error line)
+		await lookOnce(d, id).catch((e: Error) => console.error(`crew: auto merge of job ${id}: ${e.message}`));
 	}
 }
+
+/** Whether a crew command looks at open merge phases after it ran: a person's command, but not one that stops a job, and never CI. */
+export const catchesUp = (cmd: string | undefined, rest: string[]): boolean => !!cmd && PERSON_ONLY.has(cmd) && !["reject", "delete"].includes(cmd) && !rest.includes("--cancel") && !rest.includes("--ci");
