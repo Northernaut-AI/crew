@@ -129,7 +129,7 @@ describe("panel server", () => {
 		assert.deepEqual(global.sources.at(-1), { glob: "g/**", source: "global" });
 		assert.deepEqual(global.sources.find((s: { glob: string }) => s.glob === "**/auth/**"), { glob: "**/auth/**", source: "defaults" }, "a list adds to the built-in one (#153)");
 		const folder = (await settingsOf(get(`?repo=${encodeURIComponent(mapped)}`))).riskMap;
-		assert.deepEqual(folder.sources.map((s: { glob: string; source: string }) => `${s.source}:${s.glob}`), ["always:risk-map.yml", "always:.pi/**", "always:**/product-pack.yml", "always:.claude/**", "always:**/.claude/**", "always:.mcp.json", "always:CLAUDE.md", "risk-map.yml:a/**", "folder:f/**", "global:g/**"]);
+		assert.deepEqual(folder.sources.map((s: { glob: string; source: string }) => `${s.source}:${s.glob}`), ["always:risk-map.yml", "always:.pi/**", "always:**/product-pack.yml", "always:.claude/**", "always:**/.claude/**", "always:.mcp.json", "always:**/.mcp.json", "always:CLAUDE.md", "always:**/CLAUDE.md", "always:CLAUDE.local.md", "always:**/CLAUDE.local.md", "risk-map.yml:a/**", "folder:f/**", "global:g/**"]);
 		assert.equal((await get("?repo=relative%2Fpath")).status, 400);
 		assert.equal((await get(`?repo=${encodeURIComponent(`${mapped}/../x`)}`)).status, 400);
 	});

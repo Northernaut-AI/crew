@@ -16,7 +16,7 @@ export const ALWAYS_TIER2: readonly string[] = ["risk-map.yml", ".pi/**", "**/pr
  * commands and skills, its MCP servers and its memory file run or steer code on the machine of whoever opens the repo in Claude Code,
  * and a pushed PR carries them. Crew adds them to the gate's list in CREW_TIER2_GLOBS; northernaut-pi does not list them itself yet.
  */
-export const CREW_ALWAYS_TIER2: readonly string[] = [".claude/**", "**/.claude/**", ".mcp.json", "CLAUDE.md"];
+export const CREW_ALWAYS_TIER2: readonly string[] = [".claude/**", "**/.claude/**", ".mcp.json", "**/.mcp.json", "CLAUDE.md", "**/CLAUDE.md", "CLAUDE.local.md", "**/CLAUDE.local.md"];
 
 /** The built-in list less the entries `exclude` names exactly: what the gate uses with no risk-map.yml and CREW_TIER2_EXCLUDE. Never less than ALWAYS_TIER2. */
 export const builtinTier2 = (exclude: readonly string[] = []): string[] => DEFAULT_TIER2.filter((g) => ALWAYS_TIER2.includes(g) || !exclude.includes(g));

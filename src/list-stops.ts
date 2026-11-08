@@ -30,7 +30,7 @@ const CI_DEPS_GLOBS = [
 	...anywhere(["package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]),
 ];
 /** Crew's and the gate's own rules, Claude Code's config (#193), git hooks, and package manager config that runs code or points elsewhere: the rules row, which always stops. */
-const RULES_GLOBS = ["risk-map.yml", ".crew.json", ".pi/**", ".claude/**", "**/.claude/**", ".mcp.json", "CLAUDE.md", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml", ...anywhere([".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "product-pack.yml"])];
+const RULES_GLOBS = ["risk-map.yml", ".crew.json", ".pi/**", ".claude/**", "**/.claude/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml", ...anywhere([".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "product-pack.yml", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"])];
 
 /** The #77 list: always a person's call before an unattended push outside a list run, whatever risk-map.yml says. The union of the two rows below. */
 export const PUSH_GUARD_GLOBS = [...CI_DEPS_GLOBS, ...RULES_GLOBS];

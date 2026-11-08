@@ -80,7 +80,7 @@ describe("a list run's plan and push read Tier 2 globs from the settings", () =>
 });
 
 describe("Claude Code's config files are Tier 2 for every engine (#193)", () => {
-	const CLAUDE_FILES = [".claude/settings.json", "web/.claude/agents/a.md", ".mcp.json", "CLAUDE.md"];
+	const CLAUDE_FILES = [".claude/settings.json", "web/.claude/agents/a.md", ".mcp.json", "web/.mcp.json", "CLAUDE.md", "src/CLAUDE.md", "CLAUDE.local.md", "web/CLAUDE.local.md"];
 
 	test("crew's own checks flag them, with a risk-map.yml that leaves them out too, and the gate gets the globs", async () => {
 		const repo = folder();

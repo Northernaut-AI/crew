@@ -488,8 +488,9 @@ The base branch (#131), for `src/actions.ts`.
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them: a global models save is checked with every folder's override and `.crew.json` (#82). A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
 | `folderKey`, `repoKey`, `repoEntry` | How `repos` keys match a folder (#82): resolved, no trailing separator, and on Windows `/` as `\` in any letter case. `repoKey` is the key as written, `repoEntry` its entry. Every lookup of a folder's override uses them. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
+| `MAX_SETTINGS_TIER2_GLOBS` | The settings' share of the gate's `MAX_TIER2_GLOBS` (89): a list, and a folder's list with the global one, hold at most this, since the always lists (`ALWAYS_TIER2` and `CREW_ALWAYS_TIER2`) go to the gate in every job's `CREW_TIER2_GLOBS` too (#193). A settings file near the limit gets this error, not the gate's limit at a job's start. |
 | `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
-| `settingsTier2` | The Tier 2 lists that apply to a folder: its own and the global globs (`checkSettings` keeps them at most 100 together), and the built-in entries both scopes leave out (`exclude`, #143). |
+| `settingsTier2` | The Tier 2 lists that apply to a folder: its own and the global globs (`checkSettings` keeps them at most `MAX_SETTINGS_TIER2_GLOBS` together), and the built-in entries both scopes leave out (`exclude`, #143). |
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
@@ -502,7 +503,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `DEFAULT_TIER2`, `ALWAYS_TIER2` | Crew's built-in Tier 2 list and the gate's own rules, equal to the gate's (a test compares them with `tests/fixtures/gate-rules.ts`). |
-| `CREW_ALWAYS_TIER2` | Claude Code's config files (`.claude/**`, `**/.claude/**`, `.mcp.json`, `CLAUDE.md`, #193): always Tier 2 in crew's checks after `ALWAYS_TIER2`, whatever `risk-map.yml` says, and sent to the gate in `CREW_TIER2_GLOBS`, for every engine. |
+| `CREW_ALWAYS_TIER2` | Claude Code's config files (`.claude/**`, `**/.claude/**`, `.mcp.json`, `**/.mcp.json`, `CLAUDE.md`, `**/CLAUDE.md`, `CLAUDE.local.md`, `**/CLAUDE.local.md`, #193): always Tier 2 in crew's checks after `ALWAYS_TIER2`, whatever `risk-map.yml` says, and sent to the gate in `CREW_TIER2_GLOBS`, for every engine. |
 | `builtinTier2` | The built-in list less the entries an exclude names exactly, never less than `ALWAYS_TIER2` (#143). |
 | `excludeProblem`, `cleanExclude` | Why an entry cannot be in `tier2Exclude` (not an exact built-in entry, or one of the gate's own rules), and the checked list. |
 | `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |

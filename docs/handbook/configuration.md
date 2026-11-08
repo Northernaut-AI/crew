@@ -59,13 +59,13 @@ Whatever the value, a worker round that the gate stops from changing a Tier 2 fi
 
 ### Tier 2 paths in the settings
 
-You set these in the panel under **Files that need a person** (Settings), one row per path, or by hand. Each glob is a string of at most 200 characters. At most 100 globs in a list. A glob must not start with `/` or `!`, must not have a `..` segment and must not have a control character, because such a glob never matches a repo path. Crew refuses it instead of saving a path that looks like it works. The panel checks each row with the same rule as you type. An empty list removes the key.
+You set these in the panel under **Files that need a person** (Settings), one row per path, or by hand. Each glob is a string of at most 200 characters. At most 89 globs in a list, and in a folder's list and the global one together: the permission gate takes 100, and 11 go to the always-Tier-2 files. A glob must not start with `/` or `!`, must not have a `..` segment and must not have a control character, because such a glob never matches a repo path. Crew refuses it instead of saving a path that looks like it works. The panel checks each row with the same rule as you type. An empty list removes the key.
 
 Crew's own checks read one merged list for a folder. They are the plan check, the push check, the list run's plan, push and merge checks, and CI. Each glob is in the list once, under the first source that has it:
 
 | Order | Source | Who sets it |
 | --- | --- | --- |
-| 1 | `risk-map.yml`, `.pi/**` and `**/product-pack.yml` (the gate's), then `.claude/**`, `**/.claude/**`, `.mcp.json` and `CLAUDE.md` (crew's, #193) | Always Tier 2 |
+| 1 | `risk-map.yml`, `.pi/**` and `**/product-pack.yml` (the gate's), then `.claude/**`, `**/.claude/**`, `.mcp.json`, `**/.mcp.json`, `CLAUDE.md`, `**/CLAUDE.md`, `CLAUDE.local.md` and `**/CLAUDE.local.md` (crew's, #193) | Always Tier 2 |
 | 2 | `tier2:` in the repo's `risk-map.yml` | The repo |
 | 3 | `repos.<folder>.tier2Paths` | You, for one folder |
 | 4 | `tier2Paths` | You, for all folders |
@@ -330,7 +330,7 @@ tier2:
   - ".github/**"
 ```
 
-Crew itself reads only `tier2:`. These paths are always Tier 2: `risk-map.yml`, `.pi/**` and `**/product-pack.yml`. They are the permission gate's own list (#144). So crew's checks catch every path that the gate refuses. Crew adds Claude Code's config files to them, for every engine (#193): `.claude/**`, `**/.claude/**`, `.mcp.json` and `CLAUDE.md`. A hook in `.claude/settings.json`, an agent, an MCP server or a `CLAUDE.md` runs or steers code on the machine of whoever opens the repo in Claude Code, and a pushed PR carries it. The gate gets them in `CREW_TIER2_GLOBS`, so it refuses them too; northernaut-pi does not list them itself yet. They are never removable either. You can add more paths in the [settings](#tier-2-paths-in-the-settings); they add to the list, also in a repo with no `risk-map.yml`.
+Crew itself reads only `tier2:`. These paths are always Tier 2: `risk-map.yml`, `.pi/**` and `**/product-pack.yml`. They are the permission gate's own list (#144). So crew's checks catch every path that the gate refuses. Crew adds Claude Code's config files to them, for every engine (#193): `.claude/**`, `**/.claude/**`, `.mcp.json`, `**/.mcp.json`, `CLAUDE.md`, `**/CLAUDE.md`, `CLAUDE.local.md` and `**/CLAUDE.local.md`. A hook in `.claude/settings.json`, an agent, an MCP server or a `CLAUDE.md` runs or steers code on the machine of whoever opens the repo in Claude Code, and a pushed PR carries it. The gate gets them in `CREW_TIER2_GLOBS`, so it refuses them too; northernaut-pi does not list them itself yet. They are never removable either. You can add more paths in the [settings](#tier-2-paths-in-the-settings); they add to the list, also in a repo with no `risk-map.yml`.
 
 With no file, crew uses these defaults, and the paths in the settings come on top: `risk-map.yml`, `.env*`, `**/.env*`, `.pi/**`, `.github/**`, `package.json`, `**/package.json`, `migrations/**`, `supabase/migrations/**`, `**/auth/**`, `**/payments/**`, `**/billing/**`, `**/product-pack.yml`. They are the gate's defaults. A test compares both lists with the gate's copy in `tests/fixtures/gate-rules.ts`.
 

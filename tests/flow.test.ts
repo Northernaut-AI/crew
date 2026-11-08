@@ -1616,7 +1616,7 @@ test("a person's grant goes to the gate as its own exact list, never in the allo
 	assert.deepEqual(granted.tier2Globs?.slice(-2), ["infra/**", "web/**"], "the main checkout's folder list, then the global one, once each");
 	assert.deepEqual(granted.tier2Globs?.slice(0, 3), ["risk-map.yml", ".pi/**", "**/product-pack.yml"], "after the job's own risk map: here none, so the built-in list (#159)");
 	writeFileSync(join(home, "settings.json"), "{}");
-	assert.equal(req({ riskMap: { globs: [] } }).tier2Globs?.length, 7, "none set and an empty map: the always lists only (the gate's three and crew's four, #193)");
+	assert.equal(req({ riskMap: { globs: [] } }).tier2Globs?.length, 11, "none set and an empty map: the always lists only (the gate's three and crew's eight, #193)");
 });
 
 describe("a list run's job (#96)", () => {
