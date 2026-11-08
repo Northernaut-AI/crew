@@ -5,7 +5,7 @@ import { autoMergeSection, settingsSkips, stopListNote } from "/merge.js";
 import { riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
 import { layersSection, precedentsSection, summaryUpdate } from "/layers.js";
-import { $, api, notify, state } from "/core.js";
+import { $, api, changedSwitch, notify, state } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"];
 
@@ -39,16 +39,16 @@ export async function settingsScreen() {
 	return `<div class="settings">
 		<h2>How jobs run</h2>
 		<h3 id="s-skip-title">Run without approval</h3>
-		<p class="muted">Pick the approvals crew skips. Each one is its own switch. Both are on until you turn them off.</p>
+		<p class="muted">Pick the approvals crew skips. Each one is its own switch. ${gateProven ? "Both are on until you turn them off: crew has proof of the permission gate." : "Both are off unless you turn them on: crew has no proof of the permission gate (the northernaut-pi package in Pi's settings, its permission gate not filtered out)."}</p>
 		<div class="group" role="group" aria-labelledby="s-skip-title">
 			<div class="setting"><div class="grow"><label for="s-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="s-skip-plan-off">Crew stops for you after the plan, before any work.</p>
 				<p class="when-on warn" id="s-skip-plan-on">Work starts as soon as the plan is written. No person reads it first.</p></div>
-				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board" ${skips.plan ? "checked" : ""}></div>
+				<input type="checkbox" role="switch" id="s-skip-plan" class="switch" aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board" data-initial="${skips.plan ? "1" : "0"}" ${skips.plan ? "checked" : ""}></div>
 			<div class="setting"><div class="grow"><label for="s-skip-push">Skip push approval</label>
 				<p class="when-off" id="s-skip-push-off">Crew stops for you after the review, before the push.</p>
 				<p class="when-on warn" id="s-skip-push-on">Crew pushes and opens a PR when the review says APPROVE. It merges only with Merge my PRs on, below.</p></div>
-				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" ${skips.push ? "checked" : ""}></div>
+				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" data-initial="${skips.push ? "1" : "0"}" ${skips.push ? "checked" : ""}></div>
 		</div>
 		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask for both approvals, because other people write issues and pull requests. A New job that Check for duplicates first turned into an issue is a Board job too, so it asks as well. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
 		${stopListNote()}
@@ -148,7 +148,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...summary, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { ...changedSwitch("s-skip-plan", "skipPlanApproval"), ...changedSwitch("s-skip-push", "skipPushApproval"), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...summary, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {

@@ -10,7 +10,7 @@ import { DEFAULTS, piRepoDir } from "../config.ts";
 import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveSettings, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
-import { gateProven } from "../engine.ts";
+import { gateProven } from "../gate-proof.ts";
 import { watchAutoMerges } from "../auto-merge.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
 import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts";

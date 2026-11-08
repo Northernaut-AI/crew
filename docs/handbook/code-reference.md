@@ -55,6 +55,7 @@ src/
   list-state.ts     list runs: the saved state
   list-pr.ts        list runs: what crew reads about the PR
   list-stops.ts     the stop list of every unattended change (#188), and a list run's table
+  gate-proof.ts     proof that the permission gate loads (#188)
   auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
   merge-gh.ts       what auto merge and the revert net read on GitHub
   revert-net.ts     the revert PR of crew's own merge
@@ -402,7 +403,6 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `defaultPiCommand` | Pi's command when `CREW_PI` is not set: `pi`, `pi.cmd` on Windows. `PiEngine`, Jev's key lookup and the panel (`piCommand`) use it. |
 | `defaultPiDir`, `gatePackageInstalled`, `gatePackageSources` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), whether its `settings.json` lists the northernaut-pi package, and those package sources. |
-| `gateProven` | Proof that this run's steps get the gate (#188): not crew-plain, plain `pi`, and the gate package in Pi's settings. Unknown (a `CREW_PI` of your own) is no proof. The skips' default and auto merge need it. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
@@ -839,6 +839,15 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `notPlain` | Why a command is not of the plain shape the judge may grant (review round 2): printable ASCII, no shell syntax, no shell or wrapper word, no path as a command word. |
 | `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first, then the stop words on every word of each part, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
 
+## src/gate-proof.ts
+
+Proof that a run's steps get the northernaut-pi gate (#188, ADR 0024). The gate answers no question of its own, so crew reads what Pi will load and fails closed.
+
+| Name | Purpose |
+| --- | --- |
+| `gateProven` | Not crew-plain, plain `pi`, the northernaut-pi package in Pi's settings whose filter keeps `extensions/permission-gate.ts`, no top-level `extensions` entry that takes the gate out, and no repo `.pi/settings.json` that replaces or narrows the entry without it. Unknown is no proof. The skips' default and auto merge need it. |
+| `filterKeepsGate` | Pi's package filter rules for the gate's file: absent all, `[]` none, plain patterns select, then `!glob`, `+path`, `-path` in order (what `pi config` writes). |
+
 ## src/auto-merge.ts
 
 Opt-in auto merge (#116) and the revert net (#189), ADR 0024. Only crew's own process, after the job's last step.
@@ -1199,6 +1208,7 @@ What the other page files share.
 
 | Name | Purpose |
 | --- | --- |
+| `changedSwitch` | A switch's value to save only when the person changed it (`data-initial`), so a default never becomes an explicit value: the skips in Settings and New job. |
 | `$`, `view`, `state`, `token` | The page's elements, its state and the token. |
 | `api` | Calls the API with the token. |
 | `banner`, `showBanner` | The top warning. |

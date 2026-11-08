@@ -101,12 +101,12 @@ async function newJobSheet() {
 			</div></div>
 		</div>
 		<fieldset id="nj-auto-wrap" class="approvals"><legend>Run without approval</legend>
-			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-plan" aria-describedby="nj-skip-plan-help" ${defaults.skips.plan ? "checked" : ""}><label for="nj-skip-plan">Skip plan approval</label></div>
+			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-plan" aria-describedby="nj-skip-plan-help" data-initial="${defaults.skips.plan ? "1" : "0"}" ${defaults.skips.plan ? "checked" : ""}><label for="nj-skip-plan">Skip plan approval</label></div>
 			<div id="nj-skip-plan-help" class="flag-help">
 				<p class="when-off"><b>Off:</b> Crew stops for you after the plan, before any work.</p>
 				<p class="when-on"><b>On:</b> Work starts as soon as the plan is written. No person reads it first.</p>
 			</div></div>
-			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-push" aria-describedby="nj-skip-push-help" ${defaults.skips.push ? "checked" : ""}><label for="nj-skip-push">Skip push approval</label></div>
+			<div class="flag"><div class="row"><input type="checkbox" id="nj-skip-push" aria-describedby="nj-skip-push-help" data-initial="${defaults.skips.push ? "1" : "0"}" ${defaults.skips.push ? "checked" : ""}><label for="nj-skip-push">Skip push approval</label></div>
 			<div id="nj-skip-push-help" class="flag-help">
 				<p class="when-off"><b>Off:</b> Crew stops for you after the review, before the push.</p>
 				<p class="when-on"><b>On:</b> When the review says APPROVE, crew pushes and opens a PR. It still stops for you on the stop list. It merges only with Merge my PRs on in Settings, which holds the defaults.</p>

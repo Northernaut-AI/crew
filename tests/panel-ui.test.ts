@@ -1082,6 +1082,13 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.deepEqual(settingsSkips({ skipPlanApproval: false }, true), { plan: false, push: true });
 		assert.deepEqual(settingsSkips({ autoApprove: false }, true), { plan: false, push: false }, "an old file's shorthand");
 		assert.match(ui("settings.js"), /const skips = settingsSkips\(settings, gateProven\)/);
+		assert.match(ui("settings.js"), /\.\.\.changedSwitch\("s-skip-plan", "skipPlanApproval"\), \.\.\.changedSwitch\("s-skip-push", "skipPushApproval"\)/, "Save writes a skip only when the person changed it");
+		assert.doesNotMatch(ui("settings.js"), /skipPlanApproval: \$\("#s-skip-plan"\)\.checked/);
+		assert.match(ui("app.js"), /\.\.\.changedSwitch\("nj-skip-plan", "skipPlanApproval"\)/, "New job sends a skip only when changed: the CLI applies its own proof");
+		assert.match(ui("screens.js"), /id="nj-skip-plan" aria-describedby="nj-skip-plan-help" data-initial=/);
+		assert.match(ui("core.js"), /export const changedSwitch = \(id, key\) => \(\$\(`#\$\{id\}`\)\.checked === \(\$\(`#\$\{id\}`\)\.dataset\.initial === "1"\) \? \{\} :/);
+		assert.match(ui("settings.js"), /\$\{gateProven \? "Both are on until you turn them off: crew has proof of the permission gate\." : "Both are off unless you turn them on: crew has no proof of the permission gate/, "the text follows the proof");
+		assert.match(autoMergeSection({}), /proof of the permission gate: plain pi with the northernaut-pi package/, "the panel names the gate proof");
 		assert.match(ui("settings.js"), /return \{ skips: settingsSkips\(settings, gateProven\)/, "New job starts from the same defaults");
 	});
 
@@ -1125,6 +1132,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("the service worker caches the new module under a new name", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
-		assert.match(sw, /crew-panel-v26/);
+		assert.match(sw, /crew-panel-v27/);
 	});
 });

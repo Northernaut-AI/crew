@@ -13,7 +13,7 @@
  */
 import { recordCall } from "./calls.ts";
 import { jobRepo, markReverted, PERSON_ONLY } from "./decisions.ts";
-import { gateProven } from "./engine.ts";
+import { gateProven } from "./gate-proof.ts";
 import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
 import { defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { CI_GLOBS } from "./list-stops.ts";
@@ -57,7 +57,7 @@ const revertWaiting = (d: MergeDeps, job: Job): Job | undefined =>
 function personNeeded(job: Job): string | undefined {
 	if (job.personApproved) return "a person approved a step of this job";
 	if (!job.autoPushed) return "a person approved its push";
-	if (job.plain || !gateProven()) return "crew has no proof that the permission gate is loaded for this run";
+	if (job.plain || !gateProven(process.env, jobRepo(job))) return "crew has no proof that the permission gate is loaded for this run";
 	return undefined;
 }
 

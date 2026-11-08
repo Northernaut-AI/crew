@@ -7,7 +7,7 @@ import { localPlanStop, unattendedPushStop } from "../src/flow-stops.ts";
 import { type FileChange, needsPerson } from "../src/list-stops.ts";
 import { boardJobOptions } from "../src/board-cli.ts";
 import { checkSettings, resolveRunOptions } from "../src/settings.ts";
-import { gateProven } from "../src/engine.ts";
+import { filterKeepsGate, gateProven } from "../src/gate-proof.ts";
 import { hooksGlob, ignoredPaths } from "../src/git-base.ts";
 import { execFileSync } from "node:child_process";
 import type { Actions, Job } from "../src/types.ts";
@@ -126,6 +126,39 @@ describe("proof of the gate (#188 fix round 1)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate, CREW_PI_NO_EXTENSIONS: "1" }), false, "crew-plain");
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate, CREW_PI: "/opt/my-pi-wrapper" }), false, "a command crew cannot look into");
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate, CREW_PI: "/usr/local/bin/pi" }), true);
+	});
+
+	test("the three holes of review F2 are closed: a filtered entry, pi config, a repo .pi/settings.json", () => {
+		const npi = "git:github.com/Northernaut-AI/northernaut-pi";
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: [] }]) }), false, "an entry that loads no extension");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["-extensions/permission-gate.ts"] }]) }), false, "pi config turned the gate off");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/*.ts", "!extensions/permission-gate.ts"] }]) }), false);
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/jev-router.ts"] }]) }), false, "a selection without the gate");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/*.ts"] }]) }), true);
+		const top = join(tmp, `pi${n++}`);
+		mkdirSync(top);
+		writeFileSync(join(top, "settings.json"), JSON.stringify({ packages: [npi], extensions: ["-/home/me/.pi/agent/git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"] }));
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: top }), false, "a top-level entry that takes the gate out");
+		const gate = piHome([npi]);
+		const repo = (project: string | undefined) => {
+			const r = join(tmp, `prj${n++}`);
+			mkdirSync(join(r, ".pi"), { recursive: true });
+			if (project !== undefined) writeFileSync(join(r, ".pi", "settings.json"), project);
+			return r;
+		};
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate }, repo(undefined)), true, "no project settings");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate }, repo(JSON.stringify({ packages: [{ source: npi, extensions: [] }] }))), false, "a project entry replaces the personal one");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate }, repo(JSON.stringify({ packages: [{ source: npi, autoload: false, extensions: ["-extensions/permission-gate.ts"] }] }))), false, "a project delta that drops it");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate }, repo(JSON.stringify({ packages: ["npm:other"] }))), true, "other project packages");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate }, repo("{ not json")), false, "unreadable: no proof");
+	});
+
+	test("filterKeepsGate follows Pi's filter rules", () => {
+		assert.equal(filterKeepsGate(undefined), true);
+		assert.equal(filterKeepsGate([]), false);
+		assert.equal(filterKeepsGate(["-extensions/permission-gate.ts", "+extensions/permission-gate.ts"]), true, "in order");
+		assert.equal(filterKeepsGate(["./extensions/permission-gate.ts"]), true);
+		assert.equal(filterKeepsGate("extensions"), false, "a shape crew does not know");
 	});
 });
 

@@ -1,6 +1,6 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, linkify, parseRoute, routeFor } from "/render.js";
-import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
+import { $, api, changedSwitch, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
 import { cardStale, navTab } from "/inbox.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
@@ -259,7 +259,7 @@ document.addEventListener("click", async (ev) => {
 			...(issue ? { issue } : { task }),
 			...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
 			...filingFlags(ci, $("#nj-issues").checked),
-			...(ci ? {} : { skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked }),
+			...(ci ? {} : { ...changedSwitch("nj-skip-plan", "skipPlanApproval"), ...changedSwitch("nj-skip-push", "skipPushApproval") }), // a default stays the CLI's, with its own gate proof
 			...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
 			...(models && Object.keys(models).length ? { models } : {}),
 			...(cap ? { costCap: Number(cap) } : {}),

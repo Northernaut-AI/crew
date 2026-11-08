@@ -121,6 +121,9 @@ function viewHeading() {
 	return h;
 }
 
+/** A switch's value to save, only when the person changed it (`data-initial`): a default never becomes an explicit value (#188, fix round 2). */
+export const changedSwitch = (id, key) => ($(`#${id}`).checked === ($(`#${id}`).dataset.initial === "1") ? {} : { [key]: $(`#${id}`).checked });
+
 /** The tab's waiting count and the page title. A push approval that waits for its summary (`held`, #182) is not counted until then. Moved from app.js for its file limit. */
 function showWaiting(jobs, held = []) {
 	const n = jobs.filter((j) => isWaiting(j) && !held.includes(j.id)).length;
