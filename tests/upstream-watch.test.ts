@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { entriesBetween, gatePin, newer, ourPins, PACKAGES, relevant, report, testCounts } from "../scripts/upstream-watch.mjs";
+import { entriesBetween, gatePin, issueTitle, newer, ourPins, PACKAGES, relevant, report, testCounts } from "../scripts/upstream-watch.mjs";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
@@ -31,8 +31,39 @@ test("upstream watch: reads our pins from CI and package.json", () => {
 	const pins: Record<string, string> = ourPins(read(".github/workflows/ci.yml"), read("package.json"));
 	assert.match(pins["@earendil-works/pi-coding-agent"], /^\d+\.\d+\.\d+$/);
 	assert.equal(pins["@earendil-works/pi-durable"], JSON.parse(read("package.json")).dependencies["@earendil-works/pi-durable"]);
+	assert.equal(pins["@anthropic-ai/claude-code"], "2.1.319", "#202: Claude Code's pin, from ci.yml's install line");
 	assert.throws(() => ourPins("run: npm install pi", read("package.json")), /no pi-coding-agent/);
+	assert.throws(() => ourPins("npm install @earendil-works/pi-coding-agent@1.5.0", read("package.json")), /no claude-code@<version> in \.github\/workflows\/ci\.yml/);
 	assert.throws(() => ourPins(read(".github/workflows/ci.yml"), '{"dependencies":{"@earendil-works/pi-durable":"^1.5.0"}}'), /not pinned exactly/);
+});
+
+test("upstream watch: Claude Code's CHANGELOG (`## x.y.z`, no subheadings) is read, and a new Claude Code is reported with the flag words (#202)", () => {
+	const cc = "# Changelog\n\n## 2.1.321\n\n- Renamed `--include-hook-events` to `--hook-events`\n- Fixed a typo in /help\n\n## 2.1.320\n\n- Security: tightened `PreToolUse` hook input\n\n## 2.1.319\n\n- Already ours\n";
+	assert.deepEqual(entriesBetween(cc, "2.1.319", "2.1.321").map((e: { version: string; text: string }) => `${e.version}|${e.text}`), ["2.1.321|Renamed `--include-hook-events` to `--hook-events`", "2.1.321|Fixed a typo in /help", "2.1.320|Security: tightened `PreToolUse` hook input"]);
+	const u = [{ name: "@anthropic-ai/claude-code", ours: "2.1.319", latest: "2.1.321" }];
+	const r = report(u, "pass", { "@anthropic-ai/claude-code": cc }, GATE_PASS);
+	assert.equal(r.title, "Upstream: claude-code 2.1.321");
+	assert.equal(r.open, true);
+	assert.match(r.body, /- \*\*2\.1\.321:\*\* Renamed `--include-hook-events`/);
+	assert.match(r.body, /\*\*2\.1\.320:\*\* Security/);
+	assert.doesNotMatch(r.body, /typo in \/help/);
+	assert.match(r.body, /- Claude Code: crew's `\.github\/workflows\/ci\.yml` \(`claude-code@`\)/);
+	assert.doesNotMatch(report([{ name: "@earendil-works/pi-ai", ours: "1.5.0", latest: "1.6.0" }], "pass", {}, GATE_PASS).body, /- Claude Code:/);
+	assert.equal(issueTitle([{ name: "@earendil-works/pi-ai", latest: "1.6.0" }]), "Upstream: pi-ai 1.6.0", "Pi's titles stay as before");
+});
+
+test("CI runs the flag contract test on the pinned Claude Code, with no install script and no secret (#202); the watch on the new one", () => {
+	const ci = read(".github/workflows/ci.yml");
+	const pin = ourPins(ci, read("package.json"))["@anthropic-ai/claude-code"];
+	assert.match(ci, new RegExp(`run: npm install --prefix "\\$RUNNER_TEMP/cc" @anthropic-ai/claude-code@${pin.replaceAll(".", "\\.")} --ignore-scripts`));
+	assert.match(ci, /^\s+CREW_CLAUDE: \$\{\{ runner\.temp \}\}\/cc\/node_modules\/@anthropic-ai\/claude-code-linux-x64\/claude$/m, "the native binary: the package's bin is a stub without its postinstall");
+	assert.doesNotMatch(ci, /ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN/, "no login");
+	const watch = read(".github/workflows/upstream-watch.yml");
+	assert.match(watch, /npm install --prefix "\$RUNNER_TEMP\/cc" "@anthropic-ai\/claude-code@\$cc" --ignore-scripts/);
+	assert.match(watch, /CREW_CLAUDE="\$RUNNER_TEMP\/cc\/node_modules\/@anthropic-ai\/claude-code-linux-x64\/claude" npm test/);
+	assert.match(watch, /u\.name\.startsWith\('@earendil-works\/'\)/, "Claude Code is never installed into crew's node_modules");
+	assert.match(watch, /anthropics\/claude-code\/main\/CHANGELOG\.md" -o "\$cl\/claude-code\.md"/);
+	for (const p of PACKAGES) assert.match(watch, new RegExp(`\\$cl/(\\$d|${p.file})\\.md`), `${p.name}: its CHANGELOG lands where report reads it`);
 });
 
 test("upstream watch: newer compares x.y.z numerically", () => {
@@ -116,8 +147,10 @@ test("upstream watch: a failed pin or northernaut-pi checkout is the cause the i
 	assert.doesNotMatch(r.body, /crew's install or tests fail/);
 	const yaml = read(".github/workflows/upstream-watch.yml");
 	assert.match(yaml, /^\s+id: gate\s*$/m, "the checkout step has an id");
-	assert.match(yaml, /PIN: \$\{\{ steps\.pin\.outcome \}\}/);
-	assert.match(yaml, /GATE: \$\{\{ steps\.gate\.outcome \}\}/);
+	assert.match(yaml, /^\s+pin: \$\{\{ steps\.pin\.outcome \}\}$/m, "the test job hands the outcomes on");
+	assert.match(yaml, /^\s+gate: \$\{\{ steps\.gate\.outcome \}\}$/m);
+	assert.match(yaml, /PIN: \$\{\{ needs\.test\.outputs\.pin \}\}/);
+	assert.match(yaml, /GATE: \$\{\{ needs\.test\.outputs\.gate \}\}/);
 	assert.match(yaml, /if \[ "\$PIN" != success \] \|\| \[ "\$GATE" != success \]; then result=nogate; fi/);
 });
 
@@ -159,5 +192,83 @@ test("every workflow that runs the real-gate tests checks out northernaut-pi at 
 			assert.match(pin, /\$\(node scripts\/upstream-watch\.mjs pin\)/, `${file}: the pin step reads it with upstream-watch.mjs pin`);
 		}
 		assert.match(yaml, /CREW_PI_REPO(?:: |=")\$\{\{ github\.workspace \}\}\/northernaut-pi|CREW_PI_REPO="\$GITHUB_WORKSPACE\/northernaut-pi"/, `${file}: npm test gets the checkout as CREW_PI_REPO`);
+	}
+});
+
+/** A workflow's jobs by name: the text of each, from its `  name:` line to the next. */
+const jobsOf = (yaml: string): Record<string, string> => Object.fromEntries(yaml.slice(yaml.search(/^jobs:\s*$/m)).split(/\r?\n(?=  [\w-]+:\s*$)/m).slice(1).map((j) => [j.trim().split(":")[0], j]));
+
+test("no checkout keeps GITHUB_TOKEN in .git/config, and the upstream code runs in a job that cannot write issues (#198)", () => {
+	for (const file of [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/upstream-watch.yml"]) {
+		const yaml = read(file);
+		const checkouts = [...yaml.matchAll(/^(\s+)- (?:name: .*\r?\n\1  )?(?:[\w-]+: .*\r?\n\1  )*uses: actions\/checkout@.*\r?\n((?:\1  .*\r?\n?)*)/gm)];
+		assert.ok(checkouts.length, file);
+		for (const c of checkouts) assert.match(c[0], /^\s+persist-credentials: false\s*$/m, `${file}: ${c[0].split("\n")[0].trim()}`);
+		assert.equal(checkouts.length, (yaml.match(/uses: actions\/checkout@/g) ?? []).length, `${file}: every checkout was read`);
+	}
+	const watch = read(".github/workflows/upstream-watch.yml");
+	assert.match(watch.slice(0, watch.search(/^jobs:/m)), /^permissions:\r?\n  contents: read\r?\n(?!  )/m, "the workflow's default: read only");
+	const jobs = jobsOf(watch);
+	assert.deepEqual(Object.keys(jobs), ["check", "test", "report"]);
+	const perms = (job: string) => /^    permissions:\r?\n((?:      .*\r?\n)*)/m.exec(job)?.[1].trim().split(/\s*\r?\n\s*/);
+	assert.deepEqual(perms(jobs.test), ["contents: read"], "the job that runs upstream's code reads the repo and nothing else");
+	assert.match(jobs.test, /npm test/);
+	assert.match(jobs.test, /pi-coding-agent@\$cli/);
+	assert.deepEqual(perms(jobs.report), ["contents: read", "issues: write"]);
+	assert.deepEqual(perms(jobs.check), ["contents: read", "issues: read"]);
+	for (const name of ["check", "report"]) {
+		assert.doesNotMatch(jobs[name], /npm (ci|test|install)|node --test|repository: Northernaut-AI|working-directory/, `${name} runs no upstream code`);
+	}
+	assert.match(jobs.report, /gh issue create/);
+	assert.doesNotMatch(jobs.test, /gh issue|issues: write/);
+	assert.match(jobs.report, /^    needs: \[check, test\]$/m);
+	assert.match(jobs.report, /^    if: always\(\) && needs\.check\.outputs\.new == 'true'$/m, "a test job that failed still gets its issue");
+	const release = jobsOf(read(".github/workflows/release.yml"));
+	assert.deepEqual(Object.keys(release), ["test", "release"]);
+	assert.deepEqual(perms(release.test), ["contents: read"], "the release's tests (and the Pi they install) cannot write");
+	assert.match(release.test, /npm test/);
+	assert.deepEqual(perms(release.release), ["contents: write"]);
+	assert.match(release.release, /^    needs: test$/m);
+	assert.match(release.release, /gh release create/);
+	assert.doesNotMatch(release.release, /npm (ci|test|install|run)|node --test|pi-coding-agent|repository: Northernaut-AI/, "the job that can write installs nothing and runs no test");
+});
+
+/** The text of every `run:` of a workflow: a one-line value, or a `|` / `>` block (the lines indented deeper than its key). */
+function runBlocks(yaml: string): string[] {
+	const lines = yaml.split(/\r?\n/);
+	const out: string[] = [];
+	lines.forEach((line, i) => {
+		const m = /^(\s*)(?:- )?run:\s*(.*)$/.exec(line);
+		if (!m) return;
+		if (!/^[|>][+-]?\s*$/.test(m[2])) return void out.push(m[2]);
+		const keyIndent = m[1].length + (line.trimStart().startsWith("- ") ? 2 : 0);
+		const body: string[] = [];
+		for (let j = i + 1; j < lines.length && (!lines[j].trim() || lines[j].search(/\S/) > keyIndent); j++) body.push(lines[j]);
+		out.push(body.join("\n"));
+	});
+	return out;
+}
+
+const WORKFLOWS = [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/upstream-watch.yml"];
+
+test("no `run:` block puts a job's or a step's output into the script's text: they reach a shell only through env (#198)", () => {
+	assert.deepEqual(runBlocks("    steps:\n      - run: echo ${{ needs.a.outputs.b }}\n      - name: x\n        run: |\n          a\n          echo ${{ steps.s.outputs.o }}\n\n          b\n        env:\n          X: ${{ needs.a.outputs.b }}\n"), ["echo ${{ needs.a.outputs.b }}", "          a\n          echo ${{ steps.s.outputs.o }}\n\n          b"], "the helper reads one-line and block runs, and stops at the next key");
+	for (const file of WORKFLOWS) {
+		const runs = runBlocks(read(file));
+		assert.ok(runs.length, file);
+		for (const r of runs) {
+			assert.doesNotMatch(r, /\$\{\{\s*needs\./, `${file}: ${r.slice(0, 80)}`);
+			assert.doesNotMatch(r, /\$\{\{\s*steps\.[\w-]+\.outputs/, `${file}: ${r.slice(0, 80)}`);
+		}
+	}
+});
+
+test("no workflow caches, shares artifacts or runs on pull_request_target; setup-node caches nothing (#198)", () => {
+	for (const file of WORKFLOWS) {
+		const yaml = read(file);
+		assert.doesNotMatch(yaml, /actions\/cache@|upload-artifact|download-artifact|pull_request_target/, file);
+		const setups = yaml.split(/\r?\n(?=\s+- )/).filter((st) => /uses: actions\/setup-node@/.test(st));
+		assert.ok(setups.length, file);
+		for (const st of setups) assert.match(st, /^\s+package-manager-cache: false\s*$/m, `${file}: setup-node with no cache`);
 	}
 });

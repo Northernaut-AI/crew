@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { MAX_ASK_CHARS, Refusals } from "./engines/durable-gate.ts";
+import { isLoginAccess } from "./engines/secrets.ts";
 import { npmScriptShell } from "./repo-scripts.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -71,19 +72,6 @@ export function gatePackageSources(piDir: string): string[] {
 
 /** Is the northernaut-pi package in Pi's settings? */
 export const gatePackageInstalled = (piDir: string): boolean => gatePackageSources(piDir).length > 0;
-
-/** Provider names in Pi's auth.json. Names only: the values are never kept. */
-export function providerNames(piDir: string): string[] | undefined {
-	try {
-		const auth = JSON.parse(readFileSync(join(piDir, "auth.json"), "utf8"));
-		return auth && typeof auth === "object" ? Object.keys(auth) : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/** Jev, the gate's classifier, has a key: TYPESAFE_API_KEY, or a Typesafe or Jev login in Pi. The panel's health check uses the same test. */
-export const hasJevKey = (env: NodeJS.ProcessEnv = process.env, piDir = defaultPiDir(env)): boolean => !!env.TYPESAFE_API_KEY || !!providerNames(piDir)?.some((p) => /typesafe|jev/i.test(p));
 
 /**
  * Why a step must not start with no permission gate (#48), or undefined. Plain `pi` loads the gate only through the package in
@@ -203,15 +191,14 @@ function emptyDir(): string {
  * No GitHub login of yours, for a step that drops tokens (CI, also run locally with --ci): dropping GH_TOKEN left gh's
  * keyring login and git's credential helpers working (#47). gh gets an empty config folder (not logged in), git an empty
  * credential helper list (an empty value resets it, at command-line scope, so it beats every config file, Apple's and
- * Git Credential Manager's included), no prompts, no ssh agent and no ssh keys. Defence in depth: the gate still blocks outbound commands.
+ * Git Credential Manager's included), no prompts and no ssh keys (every step already has no ssh agent or askpass, #209). Defence in depth: the gate still blocks outbound commands.
  */
-function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	const { SSH_AUTH_SOCK: _agent, GIT_ASKPASS: _askpass, SSH_ASKPASS: _sshAskpass, ...rest } = env;
+function noGitHubLogin(rest: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	return {
 		...rest,
 		GH_CONFIG_DIR: (emptyGhConfig ??= emptyDir()),
-		// One variable with a non-empty value: Windows and some shells drop an empty one, and GIT_CONFIG_COUNT with a missing value breaks every git call.
-		GIT_CONFIG_PARAMETERS: [rest.GIT_CONFIG_PARAMETERS, "'credential.helper='"].filter(Boolean).join(" "),
+		// One variable with a non-empty value: Windows and some shells drop an empty one. Crew's own: the step's own GIT_CONFIG_* are gone (#209).
+		GIT_CONFIG_PARAMETERS: "'credential.helper='",
 		GIT_TERMINAL_PROMPT: "0",
 		GCM_INTERACTIVE: "never",
 		GIT_SSH_COMMAND: "ssh -F none -o IdentitiesOnly=yes -o IdentityFile=none -o IdentityAgent=none -o BatchMode=yes",
@@ -219,7 +206,8 @@ function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
+ * The step's environment: crew's own minus `dropEnv` and every way to log in as you that is no secret by name (`isLoginAccess`, #209: the ssh agent,
+ * askpass and credential helpers; every engine's steps come through here), plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
  * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE, CREW_SANDBOX/CREW_SANDBOX_ROOT and CREW_JEV_CHANNEL/CREW_JEV_TOKEN (the Claude Code engine's Jev broker, #205) come only from the job,
  * never from crew's own environment (a value in your shell would reach every step). A step with repo scripts (#176, `scriptShell`) gets
  * npm_config_script_shell set to npm's default shell (`npmScriptShell`), so no `.npmrc`, the worktree's or yours, can point `npm run` at another
@@ -231,7 +219,7 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
 	const dropped = new Set([...dropEnv, ...fromJob].map(name));
 	// With repo scripts (#176) npm's script shell is crew's: env beats a .npmrc, and npm reads any letter case of the name, with `_` or `-`.
-	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropped.has(name(k)) && !(req.scriptShell && /^npm_config_script[-_]shell$/i.test(k))));
+	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropped.has(name(k)) && !isLoginAccess(k) && !(req.scriptShell && /^npm_config_script[-_]shell$/i.test(k))));
 	const comSpec = Object.entries(base).find(([k]) => k.toLowerCase() === "comspec")?.[1];
 	return {
 		...(dropEnv.length ? noGitHubLogin(kept) : kept),

@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
-import { refuseNewJob, spendLine, spendReport } from "./budget.ts";
+import { refuseNewJob, reservedUsd, spendLine, spendReport } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
@@ -253,7 +253,7 @@ async function main(argv: string[]) {
 			return;
 		case "stats": {
 			const jobs = store.list();
-			const stats = { ...jobStats(jobs), spend: spendReport(readSettings(home), jobs) }; // crew's spending cap and its window (#112)
+			const stats = { ...jobStats(jobs), spend: spendReport(readSettings(home), jobs, new Date(), reservedUsd(home)) }; // crew's spending cap and its window (#112), and running steps' reservations (#200)
 			console.log(rest.includes("--json") ? JSON.stringify(stats, null, 2) : `${formatStats(stats)}\n${spendLine(stats.spend)}`);
 			return;
 		}

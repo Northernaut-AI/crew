@@ -23,6 +23,8 @@ const s = fakeClaudeSetup();
 after(() => rmSync(s.dir, { recursive: true, force: true }));
 /** Crew's environment for the tests: none of this machine's Claude Code or Anthropic settings. */
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|CREW_)/.test(k)));
+/** The ssh agent, askpass and credential helpers a step never gets (#209). */
+const LOGIN_ACCESS = { SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/a", GIT_ASKPASS: "/b", GIT_SSH_COMMAND: "ssh -i k", GCM_CREDENTIAL_STORE: "cache", VSCODE_GIT_ASKPASS_MAIN: "/c", VSCODE_GIT_IPC_HANDLE: "/d", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: "Authorization: F-1", GIT_CONFIG_PARAMETERS: "'credential.helper=!x'", VSCODE_IPC_HOOK_CLI: "/run/vscode-ipc.sock" };
 const fakeEnv = (over: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ ...cleanEnv, FAKE_CLAUDE_OUT: s.out, FAKE_CLAUDE_STREAM: STEP_STREAM, ...over });
 /** No Jev unless a test gives one (#205): no test runs this machine's Pi for a key. */
 const NO_JEV = "none in this test";
@@ -188,7 +190,7 @@ describe("ClaudeEngine (#172)", () => {
 	});
 
 	test("the env: CREW_* job variables from the job only, crew's Claude Code folder, every CLAUDE_* of crew's own dropped", async () => {
-		const shell = fakeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "x", CLAUDE_CONFIG_DIR: "/mine", CLAUDECODE: "1", CLAUDE_ADDITIONAL_DIRECTORIES: "/etc", CREW_CLAUDE_ROOT: "/evil", CREW_JEV_CHANNEL: "/evil.sock", CREW_JEV_TOKEN: "mine", TYPESAFE_API_KEY: "ts-key", CREW_ALLOWED_COMMANDS: '["rm -rf /"]', CREW_HOME: "/elsewhere", KEEP_ME: "yes", ANTHROPIC_MODEL: "claude-x", ANTHROPIC_CUSTOM_HEADERS: "X: y", ANTHROPIC_API_KEY: "key", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
+		const shell = fakeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "x", CLAUDE_CONFIG_DIR: "/mine", CLAUDECODE: "1", CLAUDE_ADDITIONAL_DIRECTORIES: "/etc", CREW_CLAUDE_ROOT: "/evil", CREW_JEV_CHANNEL: "/evil.sock", CREW_JEV_TOKEN: "mine", TYPESAFE_API_KEY: "ts-key", CREW_ALLOWED_COMMANDS: '["rm -rf /"]', CREW_HOME: "/elsewhere", KEEP_ME: "yes", ANTHROPIC_MODEL: "claude-x", ANTHROPIC_CUSTOM_HEADERS: "X: y", ANTHROPIC_API_KEY: "key", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe", ...LOGIN_ACCESS });
 		await engine(shell).runStep(req({ grantedCommands: ["npm test"], tier2Globs: [".claude/**"] }));
 		const { env } = ran();
 		assert.equal(env.CLAUDE_CONFIG_DIR, join(s.home, "claude"));
@@ -208,6 +210,7 @@ describe("ClaudeEngine (#172)", () => {
 		assert.equal(claudeEnv(req(), { claude_code_git_bash_path: "b" }, {}, "win32").claude_code_git_bash_path, "b");
 		for (const k of ["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"]) assert.equal(env[k], "1", k);
 		assert.equal(env.KEEP_ME, "yes");
+		for (const k of Object.keys(LOGIN_ACCESS)) assert.equal(env[k], undefined, `${k}: no ssh agent, askpass or credential helper (#209)`);
 	});
 
 	test("#205: Jev through the step's broker: a safe rating runs, a high one parks, none is Jev unavailable; the rest never reach Jev", async () => {
@@ -536,6 +539,7 @@ describe("the Claude Code engine's arguments and the router (#172)", () => {
 		for (const model of ["anthropic/claude-sonnet-5-5", "openai/gpt-6-sol", "google/gemini-3", "anthropic-proxy/x"]) await router.runStep(req({ model }));
 		assert.deepEqual(seen, ["claude:anthropic/claude-sonnet-5-5", "pi:openai/gpt-6-sol", "pi:google/gemini-3", "pi:anthropic-proxy/x"]);
 		assert.equal(router.sandbox, false);
+		assert.deepEqual(["anthropic/claude-sonnet-5-5", "openai/gpt-6-sol", "anthropic-proxy/x"].map((m) => router.holdsBudget(m)), [true, false, false], "#200: only a Claude Code step is held to its budget, so only it reserves one");
 		assert.equal((router as Engine).jev, undefined, "#205: Claude Code steps ask Jev too, so the #69 warning follows the Jev key");
 	});
 
@@ -559,7 +563,7 @@ describe("flag contract with the installed Claude Code (#172)", () => {
 		const command = process.env.CREW_CLAUDE ?? "claude";
 		const help = spawnSync(command, ["--help"], { encoding: "utf8", timeout: 30_000, env: { ...cleanEnv, CLAUDE_CONFIG_DIR: join(s.dir, "help-config") }, shell: process.platform === "win32" && command.endsWith(".cmd") });
 		if (help.error || help.status !== 0) {
-			// Required only when CREW_CLAUDE names a binary: CI's real-Pi run (CREW_E2E_REQUIRED) has no Claude Code installed.
+			// Required only when CREW_CLAUDE names a binary: CI sets it to the pinned Claude Code (#202); the release run has none, and skips.
 			if (process.env.CREW_CLAUDE) assert.fail(`claude --help failed: ${help.error?.message ?? help.stderr}`);
 			return t.skip("Claude Code is not installed (set CREW_CLAUDE to require this check)");
 		}

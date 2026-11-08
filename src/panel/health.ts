@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { piRepoDir } from "../config.ts";
-import { defaultPiDir, gatePackageInstalled, gatePackageSources, hasJevKey, providerNames } from "../engine.ts";
+import { defaultPiDir, gatePackageInstalled, gatePackageSources } from "../engine.ts";
 import { claudeLoginHint, defaultClaudeCommand, hasClaudeLogin } from "../engines/claude.ts";
 import { missingGateRules } from "../engines/durable-gate.ts";
 import type { GhExec } from "../pr.ts";
@@ -22,7 +22,7 @@ export interface Check {
 
 export interface HealthOptions {
 	home: string;
-	/** Pi's agent folder (auth.json, mcp.json, sessions). */
+	/** Pi's agent folder (settings.json, mcp.json). Crew never reads Pi's auth.json (#207). */
 	piDir?: string;
 	exec?: Exec;
 	env?: Record<string, string | undefined>;
@@ -30,7 +30,7 @@ export interface HealthOptions {
 	piRepo?: string;
 }
 
-export { defaultPiDir, providerNames };
+export { defaultPiDir };
 
 /** Runs a command with no shell and a short time limit. */
 export const realExec: Exec = (cmd, args, o = {}) =>
@@ -48,16 +48,28 @@ export const piCommandArgs = (command: string, args: string[]): [string, string[
 export const piVersionArgs = (command: string): [string, string[]] => piCommandArgs(command, ["--version"]);
 
 /**
- * Whether Claude Code steps get Jev (#205), where ClaudeEngine finds its key: TYPESAFE_API_KEY, else Pi's login, checked with
- * `pi auth check --provider typesafe` (never `--credentials`, and its output is not shown: no key is ever printed here).
+ * Where Jev gets its key, as the engines find it (#205, #207): TYPESAFE_API_KEY, else Pi's login when `pi auth check --provider typesafe --json`
+ * says `ready` (never `--credentials`; only the status is read, and Pi's output is never shown). Crew never opens Pi's auth file.
  */
-async function claudeJevCheck(exec: Exec, env: Record<string, string | undefined>): Promise<Check> {
-	const name = "Claude Code Jev";
-	if (env.TYPESAFE_API_KEY) return { id: "claude-jev", name, status: "ok", detail: "Jev: from TYPESAFE_API_KEY" };
-	const r = await exec(...piCommandArgs(env.CREW_PI ?? piCommand("pi"), ["auth", "check", "--provider", "typesafe"]));
-	return r.code === 0 ? { id: "claude-jev", name, status: "ok", detail: "Jev: from Pi's login" }
-		: { id: "claude-jev", name, status: "warn", detail: "Jev: not available (steps park on unchecked commands)", hint: "Set TYPESAFE_API_KEY, or log in to TypeSafe in Pi (`pi`, then /login), so the gate can ask Jev about commands its rules cannot check." };
+async function jevFrom(exec: Exec, env: Record<string, string | undefined>): Promise<"TYPESAFE_API_KEY" | "Pi's login" | undefined> {
+	if (env.TYPESAFE_API_KEY) return "TYPESAFE_API_KEY";
+	const r = await exec(...piCommandArgs(env.CREW_PI ?? piCommand("pi"), ["auth", "check", "--provider", "typesafe", "--json"]));
+	// `out` has stderr too: a line of Pi's JSON must say ready.
+	const ready = r.code === 0 && r.out.split(/\r?\n/).some((l) => {
+		try {
+			return JSON.parse(l)?.status === "ready";
+		} catch {
+			return false;
+		}
+	});
+	return ready ? "Pi's login" : undefined;
 }
+
+const JEV_HINT = "Set TYPESAFE_API_KEY, or log in to TypeSafe in Pi (`pi`, then /login), so the gate can ask Jev about commands its rules cannot check.";
+
+/** Whether Claude Code steps get Jev (#205), where ClaudeEngine finds its key (`jevFrom`). */
+const claudeJevCheck = (from: string | undefined): Check => from ? { id: "claude-jev", name: "Claude Code Jev", status: "ok", detail: `Jev: from ${from}` }
+	: { id: "claude-jev", name: "Claude Code Jev", status: "warn", detail: "Jev: not available (steps park on unchecked commands)", hint: JEV_HINT };
 
 const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";
 
@@ -120,7 +132,7 @@ async function rulesCheck(id: string, name: string, found: string, file: string 
  * existence only, never its content; macOS keeps it in the Keychain), and the gate rules ClaudeEngine copies from the northernaut-pi
  * checkout. ClaudeEngine refuses a step with rules older than ab2a368, or with no login where it can see one. And whether its steps get Jev.
  */
-async function claudeChecks(exec: Exec, env: Record<string, string | undefined>, home: string, piRepo: string): Promise<Check[]> {
+async function claudeChecks(exec: Exec, env: Record<string, string | undefined>, home: string, piRepo: string, jev: string | undefined): Promise<Check[]> {
 	const r = await exec(...piVersionArgs(env.CREW_CLAUDE ?? defaultClaudeCommand(env)));
 	if (r.code !== 0 && env.CREW_ENGINE !== "claude") return [];
 	const dir = join(home, "claude");
@@ -132,7 +144,7 @@ async function claudeChecks(exec: Exec, env: Record<string, string | undefined>,
 			: login ? { id: "claude-login", name: "Claude Code login", status: "ok", detail: `found in ${dir}` } : { id: "claude-login", name: "Claude Code login", status: "fail", detail: `none in ${dir}`, hint: claudeLoginHint(dir) },
 		existsSync(rules) ? await rulesCheck("claude-gate", "Claude Code gate rules", "the northernaut-pi checkout (CREW_PI_REPO)", rules)
 			: { id: "claude-gate", name: "Claude Code gate rules", status: "fail", detail: `no ${rules}`, hint: "Claude Code steps copy the gate rules from your northernaut-pi checkout: set CREW_PI_REPO to it." },
-		await claudeJevCheck(exec, env),
+		claudeJevCheck(jev),
 	];
 }
 
@@ -151,23 +163,15 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	else if (env.CREW_PI) out.push({ id: "gate", name: "Permission gate", status: "warn", detail: "no package in Pi's settings; CREW_PI is set", hint: "Crew cannot see if your CREW_PI command loads the gate. Check it in a terminal." });
 	else out.push({ id: "gate", name: "Permission gate", status: "fail", detail: "no northernaut-pi package in Pi's settings", hint: "Install the northernaut-pi package in Pi. Without it, the crew profile has no permission gate." });
 
-	const providers = providerNames(piDir);
-	out.push(
-		providers?.length
-			? { id: "providers", name: "Provider logins", status: "ok", detail: providers.join(", ") }
-			: { id: "providers", name: "Provider logins", status: "fail", detail: "none found", hint: "Run `pi`, then /login." },
-	);
-
 	const servers = mcpServerNames(piDir);
 	if (!servers) out.push({ id: "mcp", name: "MCP servers", status: "warn", detail: "no mcp.json", hint: "Add servers to mcp.json in Pi's agent folder (Arc for UI work)." });
 	else if (!servers.some((s) => /arc/i.test(s))) out.push({ id: "mcp", name: "MCP servers", status: "warn", detail: servers.join(", ") || "none", hint: "Arc is not configured." });
 	else out.push({ id: "mcp", name: "MCP servers", status: "ok", detail: servers.join(", ") });
 
 	await tool("gh", "GitHub CLI", "gh", ["auth", "status"], "Run `gh auth login`.");
-	out.push(...(await claudeChecks(exec, env, o.home, o.piRepo ?? piRepoDir())));
-
-	const jev = hasJevKey(env, piDir);
-	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? "set" : "missing", hint: jev ? undefined : "Set TYPESAFE_API_KEY for the permission gate classifier." });
+	const jev = await jevFrom(exec, env);
+	out.push(...(await claudeChecks(exec, env, o.home, o.piRepo ?? piRepoDir(), jev)));
+	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? `from ${jev}` : "missing", hint: jev ? undefined : JEV_HINT });
 
 	const names = Object.keys(env).filter((k) => k.startsWith("CREW_") && env[k]);
 	out.push({ id: "env", name: "CREW_* variables", status: "ok", detail: names.join(", ") || "none set" });

@@ -282,8 +282,8 @@ describe("sandbox (local jobs)", () => {
 		assert.equal(env.GIT_ASKPASS, undefined);
 		assert.equal(env.GIT_TERMINAL_PROMPT, "0");
 		assert.equal(env.GIT_CONFIG_PARAMETERS, "'credential.helper='");
-		assert.deepEqual([env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0], ["1", "core.fsmonitor"], "what was set stays");
-		assert.equal(stepEnv(req, { GIT_CONFIG_PARAMETERS: "'core.fsmonitor=false'" }, ["GH_TOKEN"]).GIT_CONFIG_PARAMETERS, "'core.fsmonitor=false' 'credential.helper='");
+		assert.deepEqual([env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0], [undefined, undefined], "git's config from crew's environment never reaches a step (#209)");
+		assert.equal(stepEnv(req, { GIT_CONFIG_PARAMETERS: "'credential.helper=!evil'" }, ["GH_TOKEN"]).GIT_CONFIG_PARAMETERS, "'credential.helper='", "only crew's own value");
 		assert.deepEqual(readdirSync(env.GH_CONFIG_DIR!), [], "gh sees an empty config: not logged in");
 		// A helper from a config file answers for github.com; the step's git never asks it.
 		const cfg = join(mkdtempSync(join(tmpdir(), "crew-gitcfg-")), "gitconfig");
