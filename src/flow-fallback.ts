@@ -4,6 +4,7 @@ import { redact } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
 import { runCounted, stepRequest } from "./flow-steps.ts";
+import { LIVE_CHECK_FAILED } from "./gate-proof.ts";
 import { cancelRequested } from "./job-lock.ts";
 import { RESUME_PROMPT } from "./prompts.ts";
 import type { Store } from "./store.ts";
@@ -59,6 +60,20 @@ function fallbackFailed(step: Step, e: unknown, save: () => void): Error {
  * crew has no estimate of its cost before it runs. A release that fails leaves the reservation to expire (RESERVATION_MAX_AGE_MS), never the step's error.
  */
 async function runBudgeted(engine: Engine, store: Store, job: Job, step: Step, req: StepRequest, save: () => void): Promise<void> {
+	try {
+		await runReserved(engine, store, job, step, req, save);
+	} catch (e) {
+		// Phase 1's live check refused a Claude Code step: the job keeps no proof of the gate, also after a resume (ADR 0024).
+		if (e instanceof Error && LIVE_CHECK_FAILED.test(e.message) && !job.gateUnseen) {
+			job.gateUnseen = true;
+			save();
+		}
+		throw e;
+	}
+}
+
+/** The step with its budget reserved, or with what is left (above). */
+async function runReserved(engine: Engine, store: Store, job: Job, step: Step, req: StepRequest, save: () => void): Promise<void> {
 	if (!engine.holdsBudget?.(req.model)) return runCounted(engine, store.dir, job, step, { ...req, budgetUsd: remainingUsd(job, store) }, save);
 	const { usd, release } = await reserveBudget(job, step, store);
 	try {

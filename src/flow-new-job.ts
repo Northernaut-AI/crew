@@ -4,7 +4,7 @@ import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./
 import type { CrewConfig, RoleModels } from "./config.ts";
 import { repoCommandsAt } from "./repo-scripts.ts";
 import { engineKind } from "./engines/select.ts";
-import { gateProven } from "./gate-proof.ts";
+import { jobGateProven } from "./gate-proof.ts";
 import { readSettings } from "./settings.ts";
 import { newJobId } from "./store.ts";
 import type { Actions, EngineKind, Job, ReviewComment } from "./types.ts";
@@ -95,10 +95,10 @@ export async function prepareTree(actions: Actions, job: Job, repo: string, opts
 /**
  * The setup once the job's branch or worktree exists, moved from `Crew.setUp` (src/flow.ts) for its file limit: the start commit's
  * scripts (#176), a conflict fix's merge, which starts in the loop before its plan (#94), and a CI job's PR base and base commit. The
- * note of a CI job that cannot run (no test command), else undefined.
+ * note of a CI job that cannot run (no test command), else undefined. `models`: what the job runs on, for its engine's proof of the gate.
  */
-export async function afterBranch(actions: Actions, job: Job, home: string): Promise<string | undefined> {
-	if (job.skipsByProof?.length && !gateProven(process.env, job.repo)) {
+export async function afterBranch(actions: Actions, job: Job, home: string, models: readonly string[]): Promise<string | undefined> {
+	if (job.skipsByProof?.length && !jobGateProven(job, models, process.env, job.repo)) {
 		// The default skips came from the proof for the folder crew started in; the steps run in this tree, whose .pi/settings.json may differ.
 		if (job.skipsByProof.includes("plan")) delete job.skipPlanApproval;
 		if (job.skipsByProof.includes("push")) delete job.skipPushApproval;

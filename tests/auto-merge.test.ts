@@ -378,6 +378,23 @@ describe("auto merge (#116)", () => {
 		}
 	});
 
+	test("a Claude Code job (#195): crew's own hook is the gate, proven by each step's live check; a Pi step or a failed check takes it away", async () => {
+		writeFileSync(join(gatePi, "settings.json"), JSON.stringify({ packages: [] })); // no gate package in Pi's settings at all
+		try {
+			const step = (role: "planner" | "worker" | "reviewer", model: string) => ({ role, round: 1, sessionId: `j-${role}`, model, status: "done" as const, startedAt: "", cost: 0 });
+			const claude: Partial<Job> = { engine: "claude", steps: [step("planner", "anthropic/claude-sonnet-4-5"), step("worker", "anthropic/claude-sonnet-4-5"), step("reviewer", "anthropic/claude-opus-4-1")] };
+			const s = setup({ job: claude });
+			assert.equal((await driveAutoMerge(s.d, s.job.id)).autoMerge?.merged?.sha, MERGE, "every step ran on Claude Code and passed its live check");
+			for (const [what, j] of [["a step failed its live check", { ...claude, gateUnseen: true }], ["a step ran on Pi", { ...claude, steps: [...claude.steps!, step("reviewer", "openai/gpt-5")] }], ["a Pi job", { ...claude, engine: "pi" }]] as [string, Partial<Job>][]) {
+				const t = setup({ job: j });
+				assert.match((await driveAutoMerge(t.d, t.job.id)).autoMerge?.result ?? "", /no proof that the permission gate is loaded/, what);
+				assert.equal(t.merges().length, 0, what);
+			}
+		} finally {
+			writeFileSync(join(gatePi, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
+		}
+	});
+
 	test("the proof reads .pi/settings.json where the steps ran, not the main checkout (fix round 3)", async () => {
 		const main = mkdtempSync(join(tmpdir(), "crew-automerge-main-"));
 		const tree = mkdtempSync(join(tmpdir(), "crew-automerge-tree-"));

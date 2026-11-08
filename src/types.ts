@@ -256,6 +256,8 @@ export interface Job {
 	sameModelReview?: true;
 	/** A person approved something in this job (`crew approve`): crew never merges its PR on its own (#116). */
 	personApproved?: true;
+	/** A Claude Code step of this job failed its live hook check (#195): a tool may have run unchecked, so no proof of the gate (ADR 0024). */
+	gateUnseen?: true;
 	/** Auto merge and the revert net (#116, #189, src/auto-merge.ts). */
 	autoMerge?: AutoMergeState;
 	/** Each stop for a person and each person's answer (#177, src/job-events.ts). Absent: a job saved before, whose touches are unknown. */

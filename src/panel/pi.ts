@@ -1,6 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { engineKind } from "../engines/select.ts";
+import { configModels, jobGateProven } from "../gate-proof.ts";
 import { safeGitArgs } from "../improve/env.ts";
+import { readSettings, settingsConfigFor } from "../settings.ts";
 import { outcomeMetrics } from "../metrics.ts";
 import type { Job } from "../types.ts";
 import type { Check, Exec } from "./health.ts";
@@ -61,4 +64,17 @@ export async function piBranches(piRepo: string, exec: Exec): Promise<{ current?
 /** `/api/system`: the connections, northernaut-pi's branches, skills and Pi sessions, and the outcome metrics of the last 30 days (#177). */
 export async function systemData(o: { checks: Promise<Check[]>; piDir: string; piRepo: string; exec: Exec; home: string; jobs: Job[] }) {
 	return { checks: await o.checks, sessions: listPiSessions(o.piDir), skills: listSkills(o.piRepo), branches: await piBranches(o.piRepo, o.exec), metrics: outcomeMetrics(o.jobs, o.home) };
+}
+
+/**
+ * The skips' default as `crew run` decides it (#188, ADR 0024): the proof of the gate on the engine a new job starts on (CREW_ENGINE, else
+ * `settings.engine` in `home`), with the models it runs on there. Settings no job could start with prove nothing.
+ */
+export function defaultGateProven(home: string, repo?: string): boolean {
+	try {
+		const kind = engineKind(process.env, readSettings(home).engine);
+		return jobGateProven({ engine: kind }, configModels(settingsConfigFor(home)(repo ?? home)), process.env, repo);
+	} catch {
+		return false;
+	}
 }

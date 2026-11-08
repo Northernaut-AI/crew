@@ -13,6 +13,7 @@ import { roleStep } from "./flow-role-step.ts";
 import { baseAgain, filedCall, onJobBranch, reviewAgain, stopped, tryAuto, workerAgain } from "./flow-auto.ts";
 import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { afterReproducer } from "./flow-repro.ts";
+import { configModels } from "./gate-proof.ts";
 import { personEvent, stopEvent } from "./job-events.ts";
 import { fileAll, pendingFindings, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
@@ -98,7 +99,7 @@ export class Crew {
 		if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) { job.pushUrlWas = pushUrlChange(this.store.dir, repo, job.pushUrl); this.store.save(job); } // before any step; CI pushes with its checkout's credentials (#80)
 		const cancel = await prepareTree(this.actions, job, repo, opts, dirname(this.store.dir), () => this.store.save(job), (note) => this.stop(job, "cancelled", note));
 		if (cancel) return this.stop(job, "cancelled", cancel); // cancelled, not failed: a resume must never fall back to your checkout
-		const ciStop = await afterBranch(this.actions, job, dirname(this.store.dir)); // the start commit's scripts (#176), a conflict fix's merge (#94), CI's base
+		const ciStop = await afterBranch(this.actions, job, dirname(this.store.dir), configModels(withJobModels(this.configFor(job.repo, job.baseRepo ?? job.repo), job.models))); // the start commit's scripts (#176), a conflict fix's merge (#94), CI's base
 		return ciStop ? this.stop(job, "needs_human", ciStop) : this.advance(job);
 	}
 

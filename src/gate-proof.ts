@@ -17,6 +17,8 @@ import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultPiCommand, defaultPiDir, extensionArgs } from "./engine.ts";
+import type { CrewConfig } from "./config.ts";
+import type { Job } from "./types.ts";
 
 /** The gate's own extension files in the package. */
 const GATE_FILES = ["extensions/permission-gate.ts"];
@@ -289,4 +291,29 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string):
 	}
 	const gateFiles = new Set(files.map(canon));
 	return topLevelKeeps(personal, piDir, gateFiles, files) && (repo === undefined || topLevelKeeps(project, projectBase, gateFiles, files));
+}
+
+/** The models RouterEngine runs on Claude Code (src/engines/claude.ts `holdsBudget`); every other model of a `claude` job runs on Pi. */
+export const runsOnClaudeCode = (model: string): boolean => model.startsWith("anthropic/");
+
+/** The refusals of a Claude Code step's live hook check (src/engines/claude-json.ts): a tool may have run that crew's hook did not answer. */
+export const LIVE_CHECK_FAILED = /the permission gate did not (answer|see) |a tool crew's permission gate cannot see|the permission gate allowed another input/;
+
+/** Every model a job's roles may run on: their own and their fallbacks (the judge's is one of these, src/flow-judge.ts). */
+export const configModels = (cfg: Pick<CrewConfig, "models" | "fallbacks">): string[] => [...Object.values(cfg.models), ...Object.values(cfg.fallbacks ?? {})].filter((m): m is string => !!m);
+
+/** Every model a job's steps ran on, their fallbacks' included. */
+export const stepModels = (job: Pick<Job, "steps">): string[] => job.steps.flatMap((s) => [s.model, ...(s.fallbackFrom ? [s.fallbackFrom.model] : []), ...(s.fallbackFailed ?? []).map((f) => f.model)]);
+
+/**
+ * The proof of the gate for a job on its engine (ADR 0024, combined branch). Pi and the durable engine: Pi's gate package (`gateProven`).
+ * Claude Code: crew's own PreToolUse hook is the gate, and each Claude Code step runs phase 1's live check (crew's hook answered every
+ * call before it ran, and every call is in the gate log), or the step fails. So the proof holds unless a step of the job failed that
+ * check (`gateUnseen`, kept through a resume). `models`: what the job runs on (its config) or ran on (`stepModels`); a model that is not
+ * `anthropic/*` runs on Pi there, which needs `gateProven` too.
+ */
+export function jobGateProven(job: Pick<Job, "engine" | "gateUnseen">, models: readonly string[], env: NodeJS.ProcessEnv = process.env, repo?: string): boolean {
+	if (job.engine !== "claude") return gateProven(env, repo);
+	if (job.gateUnseen) return false;
+	return models.every(runsOnClaudeCode) || gateProven(env, repo);
 }

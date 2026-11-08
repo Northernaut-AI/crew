@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { ClaudeJsonCollector } from "../src/engines/claude-json.ts";
+import { gateLogLine } from "../src/engines/claude-gate.ts";
+import { RouterEngine } from "../src/engines/claude.ts";
+import { configModels, jobGateProven, LIVE_CHECK_FAILED, runsOnClaudeCode, stepModels } from "../src/gate-proof.ts";
+import { DEFAULTS } from "../src/config.ts";
+import type { Engine, Step } from "../src/types.ts";
+import { tinyCrew } from "./fake-crew.ts";
+
+/** The interactions of the combined branch (F: #188, #116, #189; B: #177, #178; #220: #195), ADR 0024's last update. */
+
+/** A Pi folder with the gate package installed (`gate: true`), or with no package at all. */
+function piDir(gate: boolean): NodeJS.ProcessEnv {
+	const dir = mkdtempSync(join(tmpdir(), "crew-combined-pi-"));
+	writeFileSync(join(dir, "settings.json"), JSON.stringify({ packages: gate ? ["git:github.com/Northernaut-AI/northernaut-pi"] : [] }));
+	mkdirSync(join(dir, "git/github.com/Northernaut-AI/northernaut-pi/extensions"), { recursive: true });
+	writeFileSync(join(dir, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"), "");
+	return { PI_CODING_AGENT_DIR: dir };
+}
+
+const step = (role: Step["role"], model: string, more: Partial<Step> = {}): Step => ({ role, round: 1, sessionId: `j-${role}`, model, status: "done", startedAt: "", cost: 0, ...more });
+const CLAUDE = "anthropic/claude-sonnet-4-5";
+
+describe("auto merge and engines: the proof of the gate on the job's engine", () => {
+	test("Pi and durable jobs keep Pi's proof; a Claude Code job is proven by its live hook check, and its Pi steps need Pi's proof", () => {
+		const none = piDir(false);
+		const gate = piDir(true);
+		assert.equal(jobGateProven({ engine: "pi" }, [CLAUDE], none), false, "a Pi job needs the gate package in Pi's settings");
+		assert.equal(jobGateProven({}, [CLAUDE], gate), true, "a job saved before #194 runs on Pi");
+		assert.equal(jobGateProven({ engine: "durable" }, [CLAUDE], none), false);
+		assert.equal(jobGateProven({ engine: "claude" }, [CLAUDE, `${CLAUDE}:high`], none), true, "every step on Claude Code: crew's hook is the gate");
+		assert.equal(jobGateProven({ engine: "claude" }, [CLAUDE, "openai/gpt-5"], none), false, "the openai step runs on Pi");
+		assert.equal(jobGateProven({ engine: "claude" }, [CLAUDE, "openai/gpt-5"], gate), true);
+		assert.equal(jobGateProven({ engine: "claude", gateUnseen: true }, [CLAUDE], gate), false, "a step failed its live check: no proof");
+	});
+
+	test("the models a job runs on and ran on, fallbacks included", () => {
+		assert.deepEqual(configModels({ models: { ...DEFAULTS.models, worker: CLAUDE }, fallbacks: { worker: "openai/gpt-5" } }).filter((m) => m === CLAUDE || m === "openai/gpt-5"), [CLAUDE, "openai/gpt-5"]);
+		const job = { steps: [step("worker", CLAUDE, { fallbackFrom: { model: "openai/gpt-5", reason: "rate limit" } }), step("reviewer", CLAUDE, { fallbackFailed: [{ model: "google/gemini", error: "x" }] })] };
+		assert.deepEqual(stepModels(job), [CLAUDE, "openai/gpt-5", CLAUDE, "google/gemini"]);
+	});
+
+	test("runsOnClaudeCode is RouterEngine's own rule", () => {
+		const router = new RouterEngine({} as Engine, {} as Engine);
+		for (const m of [CLAUDE, "anthropic/x:high", "openai/gpt-5", "openrouter/anthropic/claude", "Anthropic/x", ""]) assert.equal(runsOnClaudeCode(m), router.holdsBudget(m), m);
+	});
+
+	test("LIVE_CHECK_FAILED is each refusal of phase 1's live check, as the collector words it, and no other error", () => {
+		const errors: string[] = [];
+		const stopped = (lines: object[]) => {
+			const c = new ClaudeJsonCollector();
+			c.onStop = (why) => errors.push(why);
+			c.push(`${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+			return c;
+		};
+		const use = (id: string, input: object, type = "tool_use") => ({ type: "assistant", message: { content: [{ type, id, name: "Bash", input }] } });
+		const end = { type: "result", subtype: "success", result: "ok", total_cost_usd: 0.01 };
+		stopped([use("t1", { command: "ls" }), { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1" }] } }]);
+		stopped([use("t2", {}, "server_tool_use")]);
+		const refused = (c: ClaudeJsonCollector, log: ReturnType<typeof gateLogLine>[]) => {
+			try {
+				c.result(log, "login");
+			} catch (e) {
+				errors.push((e as Error).message);
+			}
+		};
+		refused(stopped([use("t3", { command: "ls" }), end]), []);
+		refused(stopped([use("t4", { command: "ls" }), end]), [gateLogLine("t4", "Bash", undefined, { command: "rm -rf x" })]);
+		assert.equal(errors.length, 4);
+		for (const e of errors) assert.match(e, LIVE_CHECK_FAILED);
+		for (const other of ["Claude Code run did not finish cleanly (error_during_execution)", "over budget: Claude Code stopped at the step's budget", "worker step timed out after 45 min"]) assert.doesNotMatch(other, LIVE_CHECK_FAILED);
+	});
+
+	test("a step that fails its live check takes the job's proof away, also after a resume", async () => {
+		const unseen = () => {
+			throw new Error("the permission gate did not see 1 tool call (t1): the step may have run a tool unchecked, so crew refuses its result");
+		};
+		const t = tinyCrew({ planner: [unseen, "| # | Step | Files | Test | Risk |"] });
+		const failed = await t.crew.start("task", "/repo");
+		assert.equal(failed.status, "failed");
+		assert.equal(t.store.load(failed.id).gateUnseen, true);
+		const resumed = await t.crew.resume(failed.id);
+		assert.notEqual(resumed.status, "failed");
+		assert.equal(t.store.load(failed.id).gateUnseen, true, "kept: the tool that ran unchecked may have changed the tree");
+		const clean = tinyCrew({ planner: [() => { throw new Error("Claude Code run did not finish cleanly (error_during_execution)"); }] });
+		const other = await clean.crew.start("task", "/repo");
+		assert.equal(clean.store.load(other.id).gateUnseen, undefined, "any other failure keeps the proof");
+	});
+});
+
+describe("the default skips on a Claude Code job, proven again in the job's tree (afterBranch)", () => {
+	test("kept with every model on Claude Code and no Pi gate; dropped when a model runs on Pi", async () => {
+		const { afterBranch } = await import("../src/flow-new-job.ts");
+		const { TinyActions } = await import("./fake-crew.ts");
+		const before = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = piDir(false).PI_CODING_AGENT_DIR;
+		try {
+			const job = (engine: "claude" | "pi") => ({ id: "j1", task: "t", repo: "/repo", branch: "crew/j1", status: "planning" as const, round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", engine, repoCommands: [], skipPlanApproval: true as const, skipPushApproval: true as const, skipsByProof: ["plan", "push"] as ("plan" | "push")[] });
+			const home = mkdtempSync(join(tmpdir(), "crew-combined-home-"));
+			const kept = job("claude");
+			await afterBranch(new TinyActions(), kept, home, [CLAUDE]);
+			assert.deepEqual([kept.skipPlanApproval, kept.skipPushApproval], [true, true]);
+			const mixed = job("claude");
+			await afterBranch(new TinyActions(), mixed, home, [CLAUDE, "openai/gpt-5"]);
+			assert.deepEqual([mixed.skipPlanApproval, mixed.skipPushApproval, mixed.skipsByProof], [undefined, undefined, undefined]);
+			const pi = job("pi");
+			await afterBranch(new TinyActions(), pi, home, [CLAUDE]);
+			assert.equal(pi.skipPlanApproval, undefined, "a Pi job keeps Pi's proof");
+		} finally {
+			if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = before;
+		}
+	});
+});
+
+describe("the panel's default skips follow the same proof (GET /api/settings gateProven)", () => {
+	test("the engine new jobs start on, with the models they run on", async () => {
+		const { defaultGateProven } = await import("../src/panel/pi.ts");
+		const saved = { pi: process.env.PI_CODING_AGENT_DIR, engine: process.env.CREW_ENGINE };
+		process.env.PI_CODING_AGENT_DIR = piDir(false).PI_CODING_AGENT_DIR;
+		delete process.env.CREW_ENGINE;
+		try {
+			const home = mkdtempSync(join(tmpdir(), "crew-combined-panel-"));
+			const allClaude = Object.fromEntries(Object.keys(DEFAULTS.models).map((r) => [r, CLAUDE]));
+			const proven = (settings: object) => (writeFileSync(join(home, "settings.json"), JSON.stringify(settings)), defaultGateProven(home));
+			assert.equal(proven({}), false, "Pi with no gate package");
+			assert.equal(proven({ engine: "claude" }), false, "the default reviewer model runs on Pi");
+			assert.equal(proven({ engine: "claude", models: allClaude }), true);
+			process.env.CREW_ENGINE = "pi";
+			assert.equal(proven({ engine: "claude", models: allClaude }), false, "CREW_ENGINE beats settings.engine, as for crew run");
+		} finally {
+			for (const [k, v] of [["PI_CODING_AGENT_DIR", saved.pi], ["CREW_ENGINE", saved.engine]] as const) {
+				if (v === undefined) delete process.env[k];
+				else process.env[k] = v;
+			}
+		}
+	});
+});

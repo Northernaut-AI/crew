@@ -19,9 +19,9 @@ import { summaryLines, summaryReport } from "./calls.ts";
 import { fallbackNotes } from "./flow-fallback.ts";
 import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
-import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
-import { createEngine, jobEngine } from "./engines/select.ts";
-import { gateProven } from "./gate-proof.ts";
+import { operatorModels, parseModelArgs, piRepoDir, type RoleModels, withJobModels } from "./config.ts";
+import { createEngine, engineKind, jobEngine } from "./engines/select.ts";
+import { configModels, jobGateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
@@ -234,7 +234,9 @@ async function main(argv: string[]) {
 			const { task, repo, autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements, engine, ...opts } = runArgs(rest);
 			const flags = { autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements, engine };
 			const plain = process.env.CREW_PI_NO_EXTENSIONS === "1";
-			const chosen = resolveRunOptions(readSettings(home), flags, plain, gateProven(process.env, repo));
+			const kind = engine ?? engineKind(process.env, readSettings(home).engine); // as newJob picks it (#195)
+			const models = configModels(withJobModels(settingsConfigFor(home)(repo, repo), opts.models));
+			const chosen = resolveRunOptions(readSettings(home), flags, plain, jobGateProven({ engine: kind }, models, process.env, repo)); // on the job's engine (ADR 0024)
 			const skipsByProof = proofOnlySkips(readSettings(home), flags, plain, chosen); // proven again in the job's own tree (`afterBranch`)
 			console.log(chosen.triage ? `Checking ${repo}'s issues and PRs for the same work first ...` : `Planning in ${repo} ...`);
 			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
