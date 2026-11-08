@@ -10,12 +10,13 @@ crew runs durable planner, worker and reviewer jobs on Pi, with human approvals.
 | Typecheck | `npm run typecheck` (needs the dev dependencies: `npm ci --include=dev`) |
 | End-to-end tests on real Pi | `CREW_E2E_PI=<path to pi> npm test` |
 | Real-gate tests | also `CREW_PI_REPO=<northernaut-pi checkout>`; `CREW_E2E_REQUIRED=1` fails a missing Pi or gate instead of skipping it |
+| Claude Code flag contract | `claude` on `PATH` (or `CREW_CLAUDE`): `tests/claude-engine.test.ts` checks every flag crew passes against `claude --help`. It never starts a model session. It skips when no `claude` is found, and fails instead when `CREW_CLAUDE` is set. CI has no Claude Code, so CI skips it. |
 
 The two tests in `tests/sandbox.integration.test.ts` need Docker. There is no lint script.
 
 ## Layout
 
-- `src/`: the code, no build step (Node's type stripping). `src/cli.ts` is the command line, `src/flow.ts` the dispatcher, `src/engines/` the durable engine and its gate, `src/panel/` the control panel (`src/panel/ui/` is its browser code).
+- `src/`: the code, no build step (Node's type stripping). `src/cli.ts` is the command line, `src/flow.ts` the dispatcher, `src/engines/` the durable engine, the Claude Code engine (`claude*.ts`, ADR 0021) and their gate, `src/panel/` the control panel (`src/panel/ui/` is its browser code).
 - `tests/*.test.ts`: `node:test`, one file for each area. `tests/e2e/` holds the real-Pi helpers, `tests/fixtures/` the gate copies.
 - `docs/handbook/`: the handbook. `docs/handbook/code-reference.md` must name every export (`tests/docs.test.ts`).
 - `docs/adr/`: decisions. Copy `template.md`.
@@ -24,7 +25,7 @@ The two tests in `tests/sandbox.integration.test.ts` need Docker. There is no li
 ## Rules
 
 - Tiers are in `risk-map.yml` and `CONTRIBUTING.md`; `tests/repo-hygiene.test.ts` keeps both, and this list, equal.
-- Tier 2 (`src/flow.ts`, `src/flow-steps.ts`, `src/flow-asks.ts`, `src/flow-new-job.ts`, `src/flow-proposal.ts`, `src/flow-triage.ts`, `src/flow-repro.ts`, `src/budget.ts`, `src/flow-fallback.ts`, `src/base-sync.ts`, `src/actions.ts`, `src/review-gh.ts`, `src/run.ts`, `src/git-base.ts`, `src/engine.ts`, `src/config.ts`, `src/settings.ts`, `src/sandbox.ts`, `src/repo-scripts.ts`, `src/engines/**`, `package.json`, `tsconfig.json`, `.github/**`, `risk-map.yml`, `product-pack.yml`): the code owner approves.
+- Tier 2 (`src/flow.ts`, `src/flow-steps.ts`, `src/flow-asks.ts`, `src/flow-new-job.ts`, `src/flow-proposal.ts`, `src/flow-triage.ts`, `src/flow-repro.ts`, `src/budget.ts`, `src/flow-fallback.ts`, `src/base-sync.ts`, `src/actions.ts`, `src/review-gh.ts`, `src/run.ts`, `src/git-base.ts`, `src/engine.ts`, `src/config.ts`, `src/settings.ts`, `src/sandbox.ts`, `src/repo-scripts.ts`, `src/tier2-lists.ts`, `src/list-stops.ts`, `src/ci-checks.ts`, `src/engines/**`, `package.json`, `tsconfig.json`, `.github/**`, `risk-map.yml`, `product-pack.yml`): the code owner approves.
 - Write an ADR first when a change adds a dependency, or changes the gate, the engine, the sandbox or the approval rules.
 - No source file over 400 lines (`tests/repo-hygiene.test.ts`).
 - Every change gets a line under `## [Unreleased]` in `CHANGELOG.md`.

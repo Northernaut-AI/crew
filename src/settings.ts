@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
-import { cleanExclude, dropOrphans, pairProblem } from "./tier2-lists.ts";
+import { cleanExclude, CREW_ALWAYS_TIER2, DEFAULT_TIER2, dropOrphans, pairProblem } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
 
 /**
@@ -112,6 +112,11 @@ const checkTier2 = (v: unknown) => {
 const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
 export const MAX_TIER2_GLOBS = 100;
+/**
+ * The settings' share of the gate's MAX_TIER2_GLOBS: a job with no risk-map.yml sends the gate the built-in list (the gate's always list in
+ * it) and crew's always list (#193) in CREW_TIER2_GLOBS too, so with the most the settings take it still fits.
+ */
+export const MAX_SETTINGS_TIER2_GLOBS = MAX_TIER2_GLOBS - new Set([...DEFAULT_TIER2, ...CREW_ALWAYS_TIER2]).size;
 export const MAX_GLOB_LENGTH = 200;
 
 /**
@@ -133,7 +138,7 @@ export function globProblem(raw: string): string | undefined {
 /** A Tier 2 glob list, trimmed and without repeats, each glob checked by `globProblem`. */
 export function cleanGlobs(v: unknown, where: string): string[] {
 	if (!Array.isArray(v)) throw new Error(`${where} must be a list of globs`);
-	if (v.length > MAX_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_TIER2_GLOBS} globs`);
+	if (v.length > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_SETTINGS_TIER2_GLOBS} globs (the gate takes ${MAX_TIER2_GLOBS}, and ${MAX_TIER2_GLOBS - MAX_SETTINGS_TIER2_GLOBS} go to the built-in and always-Tier-2 files): remove ${v.length - MAX_SETTINGS_TIER2_GLOBS}`);
 	const out: string[] = [];
 	for (const raw of v) {
 		if (typeof raw !== "string") throw new Error(`${where}: each glob must be a string`);
@@ -216,9 +221,9 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 			// A folder's list and the global one apply together, so a pair split between them is half a pair too (#143).
 			const halfHere = pairProblem([...globalExclude, ...((entry.tier2Exclude as string[] | undefined) ?? [])]);
 			if (halfHere) throw new Error(`repos: ${repo}: tier2Exclude, with the global tier2Exclude: ${halfHere}`);
-			// The gate uses only the first MAX_TIER2_GLOBS of CREW_TIER2_GLOBS (#145): a folder's list and the global one together stay within it.
+			// The gate uses only the first MAX_TIER2_GLOBS of CREW_TIER2_GLOBS (#145): a folder's list and the global one together stay within the settings' share.
 			const both = new Set([...((entry.tier2Paths as string[] | undefined) ?? []), ...((v.tier2Paths as string[] | undefined) ?? [])]);
-			if (both.size > MAX_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_TIER2_GLOBS} globs (${both.size})`);
+			if (both.size > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_SETTINGS_TIER2_GLOBS} globs (${both.size}): remove ${both.size - MAX_SETTINGS_TIER2_GLOBS}`);
 			const twin = seen.get(folderKey(repo, platform));
 			if (twin !== undefined) throw new Error(`repos: ${twin} and ${repo} are the same folder: keep one`);
 			seen.set(folderKey(repo, platform), repo);

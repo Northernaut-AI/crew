@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { PiEngine } from "../src/engine.ts";
 import { createEngine } from "../src/engines/select.ts";
+import { assertSandboxEngine } from "../src/sandbox.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const saved = process.env.CREW_ENGINE;
@@ -30,6 +31,36 @@ describe("createEngine", () => {
 	test("durable with --ci throws", async () => {
 		process.env.CREW_ENGINE = "durable";
 		await assert.rejects(createEngine({ ci: true }), /CREW_ENGINE=durable is not allowed with --ci/);
+	});
+
+	test("a job's saved engine wins over CREW_ENGINE; one this crew does not know is refused; a job saved before follows CREW_ENGINE (#194)", async () => {
+		process.env.CREW_ENGINE = "durable";
+		assert.ok((await createEngine({ ci: false, job: { id: "j1", engine: "pi" } })) instanceof PiEngine, "approve or resume of a pi job stays on pi");
+		process.env.CREW_ENGINE = "pi";
+		await assert.rejects(createEngine({ ci: true, job: { id: "j1", engine: "durable" } }), /CREW_ENGINE=durable is not allowed with --ci/, "a durable job never moves to pi");
+		await assert.rejects(createEngine({ ci: false, job: { id: "j1", engine: "warp" as never } }), /job j1 was started on engine "warp", which this crew cannot run/);
+		assert.ok((await createEngine({ ci: false, job: { id: "j1" } })) instanceof PiEngine);
+	});
+
+	test("claude: a router, refused with --ci, with crew-plain, for crew improve and for a sandbox job (#172)", async () => {
+		process.env.CREW_ENGINE = "claude";
+		const e = await createEngine({ ci: false });
+		assert.equal(e.constructor.name, "RouterEngine");
+		assert.throws(() => assertSandboxEngine(e), /RouterEngine does not support the sandbox yet/, "a sandbox job fails before a container starts");
+		await assert.rejects(createEngine({ ci: true }), /CREW_ENGINE=claude is not allowed with --ci/);
+		await assert.rejects(createEngine({ ci: false, improve: true }), /crew improve does not run on CREW_ENGINE=claude/);
+		const plain = process.env.CREW_PI_NO_EXTENSIONS;
+		process.env.CREW_PI_NO_EXTENSIONS = "1";
+		try {
+			await assert.rejects(createEngine({ ci: false }), /does not run with crew-plain \(CREW_PI_NO_EXTENSIONS=1\)/);
+		} finally {
+			if (plain === undefined) delete process.env.CREW_PI_NO_EXTENSIONS;
+			else process.env.CREW_PI_NO_EXTENSIONS = plain;
+		}
+		process.env.CREW_ENGINE = "pi";
+		assert.equal((await createEngine({ ci: false, job: { id: "j1", engine: "claude" } })).constructor.name, "RouterEngine", "job.engine wins over CREW_ENGINE");
+		process.env.CREW_ENGINE = "claude";
+		assert.ok((await createEngine({ ci: false, job: { id: "j1", engine: "pi" } })) instanceof PiEngine, "and the other way round");
 	});
 
 	test("durable loads the engine on demand", async (t) => {
@@ -88,5 +119,12 @@ describe("dependency fence", () => {
 		const run = cli("bogus", "run", "x", "--repo", tmp);
 		assert.notEqual(run.status, 0);
 		assert.match(run.stderr, /unknown CREW_ENGINE: bogus/);
+		// #194: resume takes the job's saved engine, not CREW_ENGINE.
+		mkdirSync(join(home, "jobs"), { recursive: true });
+		const job = { id: "j202611070000abcd", task: "t", repo: tmp, branch: "crew/x", status: "failed", resumeFrom: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", engine: "warp" };
+		writeFileSync(join(home, "jobs", `${job.id}.json`), JSON.stringify(job));
+		const resume = cli("pi", "resume", job.id);
+		assert.notEqual(resume.status, 0);
+		assert.match(resume.stderr, /job j202611070000abcd was started on engine "warp", which this crew cannot run/);
 	});
 });

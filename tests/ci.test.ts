@@ -15,7 +15,7 @@ import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { workerPrompt } from "../src/prompts.ts";
 import * as gateRules from "./fixtures/gate-rules.ts";
-import { excludeProblem } from "../src/tier2-lists.ts";
+import { CREW_ALWAYS_TIER2, excludeProblem } from "../src/tier2-lists.ts";
 import { Store } from "../src/store.ts";
 import { type CrewSettings, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, saveSettings } from "../src/settings.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -270,7 +270,7 @@ describe("crew run --ci: what is read from the target repo", () => {
 
 	test("Tier 2: globs from risk-map.yml (gate defaults without one); planned and made changes", () => {
 		const globs = tier2Globs(repo({ "risk-map.yml": RISK }), settingsHome());
-		assert.deepEqual(globs, ["risk-map.yml", ".pi/**", "**/product-pack.yml", "src/payments/**", "package.json"]);
+		assert.deepEqual(globs, ["risk-map.yml", ".pi/**", "**/product-pack.yml", ...CREW_ALWAYS_TIER2, "src/payments/**", "package.json"]);
 		assert.ok(tier2Globs(repo(), settingsHome()).includes("**/auth/**"), "defaults when there is no map");
 		assert.deepEqual(tier2Hits(["src/app.ts", "src/payments/charge.ts", "./package.json", "src\\payments\\x.ts", "docs/package.json"], globs), ["src/payments/charge.ts", "./package.json", "src\\payments\\x.ts"]);
 		assert.deepEqual(plannedTier2(PLAN, globs), [], "the Read: line naming risk-map.yml is not a planned change");
@@ -296,6 +296,7 @@ describe("Tier 2 globs from the settings", () => {
 		const home = settingsHome({ tier2Paths: ["g/**", "package.json"], repos: { [r]: { tier2Paths: ["f/**", "g/**"] } } });
 		assert.deepEqual(tier2Sources(r, home), [
 			{ glob: "risk-map.yml", source: "always" }, { glob: ".pi/**", source: "always" }, { glob: "**/product-pack.yml", source: "always" },
+			...CREW_ALWAYS_TIER2.map((glob) => ({ glob, source: "always" })),
 			{ glob: "src/payments/**", source: "risk-map.yml" }, { glob: "package.json", source: "risk-map.yml" },
 			{ glob: "f/**", source: "folder" }, { glob: "g/**", source: "folder" },
 		]);
@@ -323,14 +324,14 @@ describe("Tier 2 globs from the settings", () => {
 		assert.equal(src(none, home)["web/**"], "global");
 		assert.deepEqual(tier2Hits(["package.json", ".env", "web/a.ts", "src/app.ts"], tier2Globs(none, home)), ["package.json", ".env", "web/a.ts"]);
 		assert.equal(src(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } }))["package.json"], "defaults", "nor does a folder list");
-		// The same list as the gate's, given the settings' globs (CREW_TIER2_GLOBS).
-		assert.deepEqual(new Set(tier2Globs(none, home)), new Set(gateRules.tier2Globs(none, settingsTier2Globs(none, home))));
+		// The same list as the gate's, given crew's own always list (#193) and the settings' globs (CREW_TIER2_GLOBS).
+		assert.deepEqual(new Set(tier2Globs(none, home)), new Set(gateRules.tier2Globs(none, [...CREW_ALWAYS_TIER2, ...settingsTier2Globs(none, home)])));
 	});
 
 	test("a repo file with an empty tier2 gets no defaults, with or without settings", () => {
 		const r = repo({ "risk-map.yml": "tier2:\n" });
-		assert.deepEqual(tier2Globs(r, settingsHome()), ["risk-map.yml", ".pi/**", "**/product-pack.yml"]);
-		assert.deepEqual(tier2Globs(r, settingsHome({ tier2Paths: ["g/**"] })), ["risk-map.yml", ".pi/**", "**/product-pack.yml", "g/**"]);
+		assert.deepEqual(tier2Globs(r, settingsHome()), ["risk-map.yml", ".pi/**", "**/product-pack.yml", ...CREW_ALWAYS_TIER2]);
+		assert.deepEqual(tier2Globs(r, settingsHome({ tier2Paths: ["g/**"] })), ["risk-map.yml", ".pi/**", "**/product-pack.yml", ...CREW_ALWAYS_TIER2, "g/**"]);
 	});
 
 	test("a folder key with a trailing slash still matches", () => {
@@ -359,7 +360,7 @@ describe("Tier 2 globs from the settings", () => {
 	test("crew's list equals the gate's for a repo with a risk-map.yml too, and crew's glob limits are the gate's (#145)", () => {
 		const r = repo({ "risk-map.yml": RISK });
 		const home = settingsHome({ tier2Paths: ["g/**", "package.json"], repos: { [r]: { tier2Paths: ["f/**"] } } });
-		assert.deepEqual(new Set(tier2Globs(r, home)), new Set(gateRules.tier2Globs(r, settingsTier2Globs(r, home))));
+		assert.deepEqual(new Set(tier2Globs(r, home)), new Set(gateRules.tier2Globs(r, [...CREW_ALWAYS_TIER2, ...settingsTier2Globs(r, home)])));
 		assert.equal(MAX_TIER2_GLOBS, gateRules.MAX_TIER2_GLOBS, "tests/fixtures/gate-rules.ts MAX_TIER2_GLOBS");
 		assert.equal(MAX_GLOB_LENGTH, gateRules.MAX_GLOB_LENGTH, "tests/fixtures/gate-rules.ts MAX_GLOB_LENGTH");
 	});

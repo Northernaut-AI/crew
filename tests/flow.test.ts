@@ -1616,7 +1616,7 @@ test("a person's grant goes to the gate as its own exact list, never in the allo
 	assert.deepEqual(granted.tier2Globs?.slice(-2), ["infra/**", "web/**"], "the main checkout's folder list, then the global one, once each");
 	assert.deepEqual(granted.tier2Globs?.slice(0, 3), ["risk-map.yml", ".pi/**", "**/product-pack.yml"], "after the job's own risk map: here none, so the built-in list (#159)");
 	writeFileSync(join(home, "settings.json"), "{}");
-	assert.equal(req({ riskMap: { globs: [] } }).tier2Globs?.length, 3, "none set and an empty map: the always list only");
+	assert.equal(req({ riskMap: { globs: [] } }).tier2Globs?.length, 11, "none set and an empty map: the always lists only (the gate's three and crew's eight, #193)");
 });
 
 describe("a list run's job (#96)", () => {
@@ -1689,4 +1689,33 @@ describe("a list run's job (#96)", () => {
 		assert.match(job.note ?? "", /list run stop: .*CI config, package\.json or a lockfile \(package\.json\)/);
 		assert.doesNotMatch(job.note ?? "", /protected files/, "one source: the table, not a second list");
 	});
+});
+
+test("a new job saves the engine CREW_ENGINE names, so its approve and resume run on it (#194)", async () => {
+	const saved = process.env.CREW_ENGINE;
+	try {
+		delete process.env.CREW_ENGINE;
+		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "pi", "unset: pi");
+		process.env.CREW_ENGINE = "durable";
+		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "durable");
+		process.env.CREW_ENGINE = "claude";
+		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "claude", "#172");
+		process.env.CREW_ENGINE = "bogus";
+		await assert.rejects(make({ planner: ["PLAN"] }).crew.start("t", "/repo"), /unknown CREW_ENGINE: bogus/);
+	} finally {
+		if (saved === undefined) delete process.env.CREW_ENGINE;
+		else process.env.CREW_ENGINE = saved;
+	}
+});
+
+test("a worker on any engine, Claude Code's (no Jev) included, is told crew commits its round, never to commit (#172)", async () => {
+	const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+	Object.assign(m.engine, { jev: false }); // as ClaudeEngine and the router: a git commit would park the job
+	await m.crew.approve((await m.crew.start("t", "/repo")).id);
+	const workers = m.engine.calls.filter((c) => c.role === "worker");
+	assert.ok(workers.length > 0);
+	for (const w of workers) {
+		assert.match(w.prompt, /Do NOT run git add or git commit: the crew commits every change you leave/);
+		assert.doesNotMatch(w.prompt, /Commit your changes there/);
+	}
 });

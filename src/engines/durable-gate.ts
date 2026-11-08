@@ -30,6 +30,8 @@ export interface GateRules {
 	outsidePathsInCommand(cwd: string, command: string, fsr: unknown): string[];
 	crewStateHit(cwd: string, tool: string, input: unknown, crewHome: string | undefined, fsr: unknown): string | undefined;
 	parseTier2Globs(raw: string | undefined): string[];
+	/** A command's words as the shell reads them, quotes honoured (the Claude Code gate's nested-agent check, #172). */
+	shellWords(command: string): string[];
 	RealPaths: new (budget: number) => unknown;
 	FS_BUDGET: number;
 	/** The gate's list for `cwd`; only `takesTier2Exclude` calls it. */
@@ -52,7 +54,7 @@ export function takesTier2Exclude(rules: GateRules): boolean {
 }
 
 /** The functions and the class DurableEngine checks for before it trusts a gate-rules file (and FS_BUDGET, a number). */
-export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "outsidePathsInCommand", "crewStateHit", "parseTier2Globs", "RealPaths"] as const;
+export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "outsidePathsInCommand", "crewStateHit", "parseTier2Globs", "shellWords", "RealPaths"] as const;
 
 /** What a loaded gate-rules module lacks of the ab2a368 contract (#22), by name; empty when it has all. DurableEngine and the panel's health check use it. */
 export const missingGateRules = (rules: Record<string, unknown>): string[] => [...GATE_RULE_NAMES.filter((n) => typeof rules[n] !== "function"), ...(typeof rules.FS_BUDGET === "number" ? [] : ["FS_BUDGET"])];

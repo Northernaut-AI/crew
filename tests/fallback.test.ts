@@ -201,6 +201,8 @@ describe("a step on its fallback (#117)", () => {
 		await m.crew.resume(job.id);
 		const last = m.engine.calls.filter((c) => c.role === "worker").at(-1)!;
 		assert.deepEqual([last.model, last.sessionId, last.resume, last.prompt], ["zai/glm-5.3", `${job.id}-worker-r1-fallback`, true, RESUME_PROMPT]);
+		assert.match(last.startPrompt ?? "", /You are the WORKER in crew job/, "the whole prompt too, for an engine with no session to resume (#172)");
+		assert.ok(m.engine.calls.filter((c) => !c.resume).every((c) => c.startPrompt === undefined), "only on a resume");
 	});
 
 	test("worker and reviewer can share a vendor or be the same model, including on a fallback (#170)", async () => {

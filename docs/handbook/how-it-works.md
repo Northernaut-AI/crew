@@ -7,7 +7,7 @@
 | CLI | `src/cli.ts` | Reads your command and calls the flow. |
 | Flow | `src/flow.ts` | The dispatcher. Moves a job from status to status. |
 | Store | `src/store.ts` | The logbook. One JSON file for each job, written atomically. |
-| Engine | `src/engine.ts` | Runs one step as one `pi` process. Reads its cost and its text. |
+| Engine | `src/engine.ts`, `src/engines/` | Runs one step as one `pi` process, reads its cost and its text. `CREW_ENGINE=claude` runs `anthropic/*` steps as one `claude -p` process instead (`src/engines/claude.ts`, #172). |
 | Actions | `src/actions.ts` | Git and GitHub work: branches, worktrees, push, PR. |
 | Prompts | `src/prompts.ts` | The text that each role gets. Reads the verdict from a review. |
 | Config | `src/config.ts` | Defaults, `.crew.json` and its rules. |
@@ -183,7 +183,7 @@ A crew step has no screen, so nobody can answer the permission gate during a run
 ```
 
 - Crew parks when the worker or reviewer step ends, before the next paid step. The job does not spend more rounds on work that cannot run.
-- Only these refusals park a job: `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`, and `Unchecked command` from the durable engine. A dangerous command, a Tier 2 path, an outbound command or crew's own state stays refused, also after approve. A Tier 2 file change stops the round as before (#99).
+- Only these refusals park a job: `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`, and `Unchecked command` from the durable and Claude Code engines. A dangerous command, a Tier 2 path, an outbound command or crew's own state stays refused, also after approve. A Tier 2 file change stops the round as before (#99).
 - Crew keeps each command as the gate compares it: in full, trimmed, up to 2000 characters, and at most 10 for each step. A multi-line command (a heredoc, a `git commit -m` with a newline) keeps its newlines, so its grant matches.
 - These commands cannot be granted: one longer than 2000 characters; one with a character you cannot see (a control character other than newline, tab and carriage return, a bidi or zero-width character, a line or paragraph separator, a space other than a plain one). One word alone (`make`) and a command whose last word is an option (`npm test --ci`, `git add -A`) can be granted since #158: the gate allows a grant only exactly as typed (below), so no more words can follow it. A job saved before #158 may still list such a command as not grantable.
 - They still park the job, so it does not spend more rounds: the note lists them under "Refused, cannot be granted", each with its reason. Run each yourself, then approve to go on without it (`ranByPerson`: later steps are told so, and it never parks the job again). Approve grants the other ones, if any, and runs the same role again with them. With nothing to grant, approve goes on as from any `needs_human` and runs no extra step: a worker round that committed goes to the review, and a review goes on with its verdict, but only while the head is the commit it reviewed: a commit you made during the park, or a `--result` text, gets a new review first. `crew approve --result "..."` (the text box on the panel's **Go on** sheet) tells the next worker or reviewer what you did or found, as data.
@@ -195,7 +195,7 @@ A crew step has no screen, so nobody can answer the permission gate during a run
 - CI jobs never park. They have their own allowed list and no person.
 - A list run pauses on a parked job like on any `needs_human`. The run never grants a command: you approve or reject the job.
 - `crew reject` of a parked job denies the commands, and your reason goes to later worker and reviewer prompts as data. When it saw the job parked but the job no longer waits on those commands (with `--asks`, which the panel sends, also when they changed), it refuses and changes nothing. A list run's Cancel still cancels the job.
-- At each step start, crew works out whether every command the gate cannot check will park the job: with Pi, when Jev has no key and no allowed list applies to the job (a `network: none` sandbox gets its list at its first step); with the durable engine, always, since its gate never asks Jev. The warning is kept in `gateWarning`: `crew status` and the job page show it. A Jev key added since clears it at the next step. It is a warning, not a stop.
+- At each step start, crew works out whether every command the gate cannot check will park the job: with Pi, when Jev has no key and no allowed list applies to the job (a `network: none` sandbox gets its list at its first step); with the durable engine and with `CREW_ENGINE=claude`, always, since their gate never asks Jev. The warning is kept in `gateWarning`: `crew status` and the job page show it. A Jev key added since clears it at the next step. It is a warning, not a stop.
 
 ## How crew reads the verdict
 
@@ -295,6 +295,27 @@ Only a human `crew approve` from `awaiting_push_approval` starts a push.
 
 `CREW_ROLE` tells the permission gate to block outbound commands in the step. Only crew itself pushes.
 
+With `CREW_ENGINE=claude`, an `anthropic/*` step runs on Claude Code instead (#172, ADR 0021):
+
+```
+  RouterEngine.runStep()  ->  ClaudeEngine.runStep()      (any other model: PiEngine, as above)
+    writes <CREW_HOME>/claude-steps/<session>/: gate/ (the hook, its imports and northernaut-pi's
+      gate-rules.ts, copied now), settings.json (the hook, onFailure "block"), mcp.json (no servers),
+      crew-roles-plugin/ (the skills), system.md, an empty gate-log.jsonl
+    claude -p --verbose --output-format stream-json --model <name> [--effort <level>]
+      --restricted --permission-mode dontAsk --permission-prompts none --tools <list>,Skill ...
+      --max-budget-usd <what the caps leave> --session-id <uuid> | --resume <uuid>
+    env:    the same CREW_* as above, CLAUDE_CONFIG_DIR=<CREW_HOME>/claude, none of crew's CLAUDE_*
+    |
+    v   each tool call: the hook runs crew's gate, logs one line, answers allow (exit 0) or deny (exit 2),
+    |   marked with the call's id; --include-hook-events shows the answer in the stream
+    |
+    v
+  ClaudeJsonCollector reads the stream: tool_use ids, hook answers, the result event
+    a tool_result with no hook answer before it: crew kills the step at once
+    every tool_use needs a gate log line, or the step fails; refusals come from the log
+```
+
 ## The job file
 
 Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read it.
@@ -324,6 +345,7 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `proposalUrl` | A person accepted the proposal: the comment crew posted on the issue. The job is `done` and gives its issue back. |
 | `issueRepo` | Board jobs: `host/owner/name` of the repo the issue came from, read from its URL. An accepted proposal is posted there (upstream in a fork clone). A job saved before it uses gh's default repo, as the board does. |
 | `baseRepo` | The main checkout, for worktree jobs. |
+| `engine` | The engine the job started on (`CREW_ENGINE`: `pi`, `durable` or `claude`, #194). Approve and resume run the job on it, whatever `CREW_ENGINE` says then. A job saved before has none and follows `CREW_ENGINE`. |
 | `ci` | CI state, see [CI mode](ci-mode.md#the-ci-part-of-the-job-file). |
 | `findings` | The bugs and ideas that steps reported, see [Issues a job finds](issues.md). |
 | `findingProblems` | Issue blocks that crew could not use, and why. |

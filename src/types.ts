@@ -9,6 +9,8 @@ export type { CiState, Handoff, Scenario } from "./ci-types.ts";
 /** In src/issues.ts, src/flow-new-job.ts and src/fix-review.ts for the file limit. */
 export type { IssueRef } from "./issues.ts";
 export type { StartSetup } from "./flow-new-job.ts";
+/** The engine contract, in src/engine-types.ts for the file limit. */
+export type { Engine, StepRequest, StepResult } from "./engine-types.ts";
 export type { ReviewComment } from "./fix-review.ts";
 
 /** `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists. */
@@ -34,6 +36,9 @@ export type JobStatus =
 	| "cancelled";
 
 export type StepStatus = "running" | "done" | "failed";
+
+/** What CREW_ENGINE names (src/engines/select.ts). */
+export type EngineKind = "pi" | "durable" | "claude";
 
 export interface Step {
 	role: Role;
@@ -124,6 +129,8 @@ export interface Job {
 	repoCommands?: string[];
 	/** Started with no permission gate (crew-plain): kept on the job, so its profile outlives its pruned run records (#45). */
 	plain?: boolean;
+	/** The engine the job started on (CREW_ENGINE, #194): approve and resume run on it, whatever CREW_ENGINE says then. Absent: a job saved before, which follows CREW_ENGINE. */
+	engine?: EngineKind;
 	/** A conflict fix (#94): the PR's base branch, which crew merges into the PR's branch before the plan. Saved at once, so a job cut off before its merge started still starts it on resume. */
 	mergeBase?: string;
 	/** A New job with triage (#114): its start options, until the triage lets the setup run (a person may approve it in another process). */
@@ -241,58 +248,6 @@ export interface Finding {
 
 /** Runs the target repo's test command; crew's own pass/fail signal, never the model's. */
 export type TestRunner = (repo: string, command: string) => Promise<{ exitCode: number; output?: string }>;
-
-export interface StepRequest {
-	role: Role;
-	sessionId: string;
-	model: string;
-	tools: string[];
-	prompt: string;
-	cwd: string;
-	/** True when continuing a step that was cut off. */
-	resume: boolean;
-	/** Use only the skills in this folder (improve trials test edited skills this way). */
-	skillsDir?: string;
-	/** Per-step time limit; the engine default applies when unset. */
-	timeoutMs?: number;
-	/** Aborts the step: its job was rejected from another process (#55). */
-	signal?: AbortSignal;
-	/** Commands the permission gate allows without Jev (passed to Pi as CREW_ALLOWED_COMMANDS): CI, and local jobs (#69). */
-	allowedCommands?: string[];
-	/** A person's one-time grants (#101, ADR 0014), passed to Pi as CREW_GRANTED_COMMANDS: the gate allows only the exact command. */
-	grantedCommands?: string[];
-	/** The job's repo script commands are among the grants (#176): npm's script shell is pinned to the platform default (npm_config_script_shell). */
-	scriptShell?: true;
-	/** Tier 2 globs from crew's settings (#145), passed to Pi as CREW_TIER2_GLOBS: the gate adds them to its own list. */
-	tier2Globs?: string[];
-	/** Built-in Tier 2 entries the settings leave out (#143), passed to Pi as CREW_TIER2_EXCLUDE: the gate drops them only with no risk-map.yml. */
-	tier2Exclude?: string[];
-	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */
-	sandbox?: { name: string; root: string };
-}
-
-export interface StepResult {
-	text: string;
-	cost: number;
-	toolCalls?: number;
-	blocked?: string[];
-	tier2Blocked?: string[];
-	/** Refused commands a person may grant (#101): at most MAX_ASKS, each full and at most MAX_ASK_CHARS. */
-	asks?: CommandAsk[];
-	ungrantable?: CommandAsk[];
-	crewStateBlocked?: string[];
-}
-
-/** The only thing the flow needs from an engine. Pi today; Pi Durable later. */
-export interface Engine {
-	runStep(request: StepRequest): Promise<StepResult>;
-	/** True when the engine's agents cannot commit (DurableEngine: no Jev to approve git commit), so crew commits each worker round. */
-	readonly crewCommits?: boolean;
-	/** False when the engine cannot run steps in the sandbox (DurableEngine): crew fails a sandbox job before it starts a container. */
-	readonly sandbox?: boolean;
-	/** False when the engine's gate never asks Jev (DurableEngine): every command it cannot check is refused (#69 warning). */
-	readonly jev?: boolean;
-}
 
 /** Side effects outside the model: git and GitHub. Swappable in tests. */
 export interface Actions {

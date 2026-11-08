@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { piRepoDir } from "../config.ts";
 import { defaultPiDir, gatePackageInstalled, gatePackageSources, hasJevKey, providerNames } from "../engine.ts";
+import { claudeLoginHint, hasClaudeLogin } from "../engines/claude.ts";
 import { missingGateRules } from "../engines/durable-gate.ts";
 import type { GhExec } from "../pr.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
@@ -81,24 +82,44 @@ export function gateRulesFile(piDir: string, piRepo: string): string | undefined
 }
 
 /** Whether the installed gate has the contract crew needs (northernaut-pi ab2a368, #22), by the check DurableEngine makes. Health only: no step is refused. */
-async function gateCheck(piDir: string, piRepo: string): Promise<Check> {
-	const name = "Permission gate";
-	const found = "northernaut-pi package in Pi's settings";
-	const file = gateRulesFile(piDir, piRepo);
-	if (!file) return { id: "gate", name, status: "ok", detail: `${found}; needs northernaut-pi ab2a368 or later; crew could not check the version` };
+const gateCheck = (piDir: string, piRepo: string): Promise<Check> => rulesCheck("gate", "Permission gate", "northernaut-pi package in Pi's settings", gateRulesFile(piDir, piRepo));
+
+/** The check of one gate rules file; `found`: where crew found the gate. */
+async function rulesCheck(id: string, name: string, found: string, file: string | undefined): Promise<Check> {
+	if (!file) return { id, name, status: "ok", detail: `${found}; needs northernaut-pi ab2a368 or later; crew could not check the version` };
 	let missing: string[];
 	try {
 		// The modified time in the URL: a gate updated while the panel runs is read again, not taken from the import cache.
 		missing = missingGateRules(await import(`${pathToFileURL(file).href}?mtime=${statSync(file).mtimeMs}`));
 	} catch (e) {
-		return { id: "gate", name, status: "warn", detail: `${found}; could not read ${file}`, hint: `${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
+		return { id, name, status: "warn", detail: `${found}; could not read ${file}`, hint: `${e instanceof Error ? e.message : String(e)}`.slice(0, 200) };
 	}
-	if (!missing.length) return { id: "gate", name, status: "ok", detail: `${found}; ab2a368 or later (${file})` };
+	if (!missing.length) return { id, name, status: "ok", detail: `${found}; ab2a368 or later (${file})` };
 	return {
-		id: "gate", name, status: "warn",
+		id, name, status: "warn",
 		detail: `${found}, but the gate (${file}) is older than northernaut-pi ab2a368: update it`,
 		hint: "With an older gate a crew step can read crew's own state by a relative path (the panel token too), a one-time grant is ignored (the command is refused again), and the Tier 2 paths in the settings stop only crew's own checks, not a worker step. Update the package (`pi update`) or your northernaut-pi checkout.",
 	};
+}
+
+/**
+ * Claude Code (#172), when CREW_ENGINE=claude or `claude` runs: its version, whether crew's own config folder has a login (by the file's
+ * existence only, never its content; macOS keeps it in the Keychain), and the gate rules ClaudeEngine copies from the northernaut-pi
+ * checkout. ClaudeEngine refuses a step with rules older than ab2a368, or with no login where it can see one.
+ */
+async function claudeChecks(exec: Exec, env: Record<string, string | undefined>, home: string, piRepo: string): Promise<Check[]> {
+	const r = await exec(...piVersionArgs(env.CREW_CLAUDE ?? (process.platform === "win32" ? "claude.exe" : "claude")));
+	if (r.code !== 0 && env.CREW_ENGINE !== "claude") return [];
+	const dir = join(home, "claude");
+	const login = hasClaudeLogin(dir);
+	const rules = join(piRepo, ...RULES);
+	return [
+		r.code === 0 ? { id: "claude", name: "Claude Code", status: "ok", detail: firstLine(r.out) || "found" } : { id: "claude", name: "Claude Code", status: "fail", detail: "not found or failed", hint: "CREW_ENGINE=claude needs Claude Code: install it, or set CREW_CLAUDE to its path." },
+		login === undefined ? { id: "claude-login", name: "Claude Code login", status: "warn", detail: `macOS keeps it in the Keychain; crew cannot check ${dir}`, hint: claudeLoginHint(dir) }
+			: login ? { id: "claude-login", name: "Claude Code login", status: "ok", detail: `found in ${dir}` } : { id: "claude-login", name: "Claude Code login", status: "fail", detail: `none in ${dir}`, hint: claudeLoginHint(dir) },
+		existsSync(rules) ? await rulesCheck("claude-gate", "Claude Code gate rules", "the northernaut-pi checkout (CREW_PI_REPO)", rules)
+			: { id: "claude-gate", name: "Claude Code gate rules", status: "fail", detail: `no ${rules}`, hint: "Claude Code steps copy the gate rules from your northernaut-pi checkout: set CREW_PI_REPO to it." },
+	];
 }
 
 export async function checkHealth(o: HealthOptions): Promise<Check[]> {
@@ -129,6 +150,7 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	else out.push({ id: "mcp", name: "MCP servers", status: "ok", detail: servers.join(", ") });
 
 	await tool("gh", "GitHub CLI", "gh", ["auth", "status"], "Run `gh auth login`.");
+	out.push(...(await claudeChecks(exec, env, o.home, o.piRepo ?? piRepoDir())));
 
 	const jev = hasJevKey(env, piDir);
 	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? "set" : "missing", hint: jev ? undefined : "Set TYPESAFE_API_KEY for the permission gate classifier." });

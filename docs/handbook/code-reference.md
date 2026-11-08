@@ -305,7 +305,47 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 
 | Name | Purpose |
 | --- | --- |
-| `createEngine` | Picks the engine from `CREW_ENGINE`. Refuses `durable` with `--ci`, and any unknown value. |
+| `createEngine` | Picks the engine: for a job, the one it saved (`job.engine`, #194; one this crew does not know is refused), else `CREW_ENGINE`. Refuses `durable` and `claude` with `--ci`, and `claude` with crew-plain (`CREW_PI_NO_EXTENSIONS=1`) and for `crew improve`. `claude` is a `RouterEngine` over `ClaudeEngine` and `PiEngine`. |
+| `engineKind`, `EngineKind` | The engine `CREW_ENGINE` names for a new job (unset: `pi`), which `newJob` saves as `engine`; any unknown value throws. |
+
+## src/engines/claude.ts
+
+The Claude Code engine (#172, ADR 0021), opt-in with `CREW_ENGINE=claude`, local jobs only.
+
+| Name | Purpose |
+| --- | --- |
+| `ClaudeEngine` | Runs one `anthropic/*` step as a `claude -p` process (`CREW_CLAUDE`, else `claude`; `claude.exe` on Windows, a `.cmd` through `cmd.exe /d /s /c`), the prompt on stdin. Refuses a sandbox step, a step with no budget or none left, skills that could run code past the gate (a skills folder inside the step's project, a `SKILL.md` whose front matter has `hooks` or `allowed-tools`), a step with no login where it can see one (`hasClaudeLogin`; `ANTHROPIC_API_KEY` counts). At each attempt it writes the step's folder, `<CREW_HOME>/claude-steps/<session>/`, fresh: the gate's snapshot in `gate/` (the hook, `claude-gate.ts`, `durable-gate.ts` and northernaut-pi's `gate-rules.ts`, checked with `loadGateRules`, and a `package.json` that makes them modules), `settings.json`, `mcp.json` (no servers), the skills plugin `crew-roles-plugin/` (northernaut-pi's `skills/` without `release`, or the step's `skillsDir`), `system.md` and an empty `gate-log.jsonl`. The `session` marker is written when the stream's `init` event arrives. A resume with no marker (the cut-off attempt never reached `init`) starts again with `--session-id` and the step's whole prompt (`startPrompt`); if Claude Code says that session is already in use, it runs once more as `--resume`. A timeout, a reject or a stop of the collector kills the process tree (`killTree`). A step with no result has an unknown spend: it counts its whole budget (`budgetUsd`, the cap Claude Code was held to), so repeated resumes cannot spend more than is left. One that ended before the stream's `init` event (an exit, an abort, the in-use refusal), or a `claude` that does not start, reached no model and counts nothing. `configDir` is `<CREW_HOME>/claude`. |
+| `RouterEngine` | `CREW_ENGINE=claude`: `anthropic/*` steps to `ClaudeEngine`, every other model to `PiEngine`. No sandbox, no Jev (`sandbox` and `jev` false). |
+| `claudeArgs` | The arguments: `-p --verbose --output-format stream-json --include-hook-events`, `--model` and `--effort`, `--restricted --permission-mode dontAsk --permission-prompts none --no-chrome --strict-mcp-config --mcp-config`, `--tools`, `--settings`, `--plugin-dir`, `--append-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--max-budget-usd` (rounded down to the cent; under $0.01 or no number refuses), and `--session-id` or `--resume`. Path values pass `SAFE_PATH`, the rest `SAFE_ARG`. |
+| `claudeModel`, `claudeTools`, `CLAUDE_TOOLS` | `anthropic/<model>[:<level>]` as `--model` and `--effort` (`:off` and `:minimal` are refused), and crew's tools as Claude Code's (`read` is `Read,Glob,Grep`; `grep` `Grep`; `find` and `ls` `Glob`; `bash`, `edit`, `write`), plus `Skill`. Arc's MCP tools are left out; any other name is refused. |
+| `claudeSessionId` | A stable UUID for crew's session id: SHA-1 based, laid out as version 5. |
+| `claudeSettings` | The settings file: the PreToolUse hook on every tool (matcher `""`, exec form with Node and the snapshot's hook, `timeout` 30, `onFailure: "block"`), `disableBundledSkills`, `disableSkillShellExecution` (a skill's inline shell would run with no tool call), and Claude Code's built-in plugins a step does not need turned off. |
+| `claudeEnv` | The step's environment: `stepEnv`, less every `CLAUDE_*` (but `CLAUDE_CODE_GIT_BASH_PATH`), `ANTHROPIC_*` (but `ANTHROPIC_API_KEY`), `CLAUDECODE` and `CREW_CLAUDE_*` of crew's own, plus the setup reductions and what the hook reads. Throws when `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is set. |
+| `checkSkills`, `unreadYaml` | The skill checks before a step: no skills folder inside the project (on the source, before anything is written), and, on the copy in the step's plugin (after the copy, before the spawn), for each file named `SKILL.md` in any letter case, the front matter found by Claude Code 2.1.319's own rule (a BOM stripped, `^---\s*\n([\s\S]*?)---`), which crew's line-by-line reading must find the same, or the step is refused (an unclosed one too). In the block, YAML syntax crew does not read line by line refuses the step (`unreadYaml`: an escape, a flow mapping or sequence, an explicit key, a tag, an anchor or alias, a merge key, a document marker), and so does the word `hooks` or `allowed-tools` (`allowed_tools`, `allowedtools`) anywhere, quotes removed. |
+| `claudeLoginHint`, `hasClaudeLogin` | The instruction for a login in crew's folder (`CLAUDE_CONFIG_DIR=<CREW_HOME>/claude claude`, then `/login`), and whether the folder has `.credentials.json`, by its existence only (on macOS undefined: the Keychain holds it). |
+
+## src/engines/claude-gate.ts
+
+Crew's gate for one Claude Code tool call. It imports only `node:` modules and `durable-gate.ts`, so the step's snapshot runs from the crew home (a fence test checks it).
+
+| Name | Purpose |
+| --- | --- |
+| `claudeDecision` | Why crew refuses a tool call, or undefined. A working folder other than the project is refused. `Bash` goes to `gateDecision` as `bash`, after `startsAgent`; `Edit`, `Write` and `NotebookEdit` as `edit`/`write` with `file_path`/`notebook_path`; `Read`, `Glob` and `Grep` must read inside the project or crew's skills plugin (through symlinks; `~` is the home folder; any `..` in a pattern or glob is refused, and a brace group only passes when it is not nested and every alternative is non-empty, has no `/` or `\`, and does not start with `.`, `~` or a drive), and get the crew-state check unless they read the plugin only; `Skill` loads only crew's skills, by full name. Every other tool: "tool not allowed in a crew step". |
+| `startsAgent` | Why a Bash command may start a nested agent, or undefined: it names `claude` or `pi` as a word, also behind `!`, `:`, `+`, `,`, `@` or `=` (a git alias `!claude`, `vim -c ':!claude'`, `less +!claude`), as a glob that matches one (a word is a glob only with `*`, `?` or a `[` with a `]` after it), or Claude Code's package ("names a nested agent (claude or pi)"); or it uses shell syntax crew cannot follow, named in the refusal ("uses a backtick, an extglob, a $ expansion, a brace group or a bracket expression (`[^`, `[[`, `[]`), which crew cannot check for a nested agent"). Never allowed, also not by a grant. A plainly read-only command is not refused. |
+| `contextFromEnv`, `ClaudeGateContext` | The hook's lists from the step's environment, parsed as the Pi gate parses them (`CREW_ROLE`, `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE`, `CREW_HOME`), and `CREW_CLAUDE_ROOT`, `CREW_CLAUDE_PLUGIN` and `CREW_CLAUDE_SKILLS`. A missing value throws, so the hook denies. |
+| `gateMark`, `markedId` | The mark the hook puts at the end of its answer's reason (` (crew gate: <tool_use id>)`), and the id a hook answer's stdout carries in it: how `ClaudeJsonCollector` sees, in the stream's `hook_response` events, that the hook answered a call before it ran. |
+| `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. |
+
+## src/engines/claude-gate-hook.ts
+
+The PreToolUse hook as a program: the call on stdin, the decision on stdout. It loads the gate rules next to itself, so only the snapshot runs (in `src/` it denies). It writes the log line before an allow; an allow that cannot be logged is a deny. An allow exits 0; a deny or any error prints the deny, its reason also on stderr, and exits 2. No exports.
+
+## src/engines/claude-json.ts
+
+| Name | Purpose |
+| --- | --- |
+| `ClaudeJsonCollector` | Reads Claude Code's NDJSON stream line by line: `sessionStarted` (the `init` event), every `tool_use` id (a subagent's too), crew's hook answers (`hook_response` events of `PreToolUse` with the hook's mark, `--include-hook-events`), and the `result` event. While the step runs it calls `onStop` (ClaudeEngine kills the step) at the first `tool_result` whose call the hook did not answer before it, and at any other block type ending in `tool_use` (`server_tool_use`, `mcp_tool_use`). A line over 5 MB fails the step. `result` checks the gate log: a `tool_use` with no line fails the step ("the permission gate did not see N tool calls"); `error_max_budget_usd` is over budget, never a fallback; "Not logged in" is the login instruction; any other error is a `StepError` with `stopReason` "error" and `modelError`; no `result` event means the spend is unknown. The refusals come from the log's denies, through `Refusals`, never from tool result text. |
+| `parseGateLog` | The gate log's lines; one that does not parse counts for nothing. |
 
 ## src/engines/durable.ts
 
@@ -318,7 +358,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | Name | Purpose |
 | --- | --- |
 | `GateRules`, `GateInput` | Types: the rules of the permission gate (northernaut-pi ab2a368 or later), and one tool call, with its grants and the settings' Tier 2 globs. |
-| `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` needs before it starts a step. |
+| `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` and `ClaudeEngine` need before they start a step (`shellWords` for the Claude Code gate's nested-agent check, #172). |
 | `Tier2Extra`, `takesTier2Exclude` | Crew's changes to the gate's Tier 2 list, as the gate's `Tier2Extra` (a plain list adds; `{ add, exclude }` also leaves built-in entries out, northernaut-pi ADR 0004), and whether the loaded rules take the object (c07c3f6 or later). Older rules would read it as no added globs, so they get the plain list and the excludes do nothing (#143). |
 | `missingGateRules` | What a loaded gate-rules module lacks of the ab2a368 contract (`GATE_RULE_NAMES` and `FS_BUDGET`). `DurableEngine` and the panel's health check use it. |
 | `loadGateRules` | Imports a northernaut-pi `extensions/lib/gate-rules.ts` and checks it with `missingGateRules`; throws when the file is missing or lacks a rule. `DurableEngine` and `repoCommandsAt` (#176) use it. Moved here from `src/engines/durable.ts`. |
@@ -360,6 +400,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, `crew run --ci` (before it assigns the issue), a board pass, a one-issue or list start, and `crew improve` call it first. |
 | `storeCapReached` | The cap's note for a store's home, or undefined. It reads the job files itself and skips one that cannot be read, with a count on stderr, so one bad file never stops every job. A list run checks it before a fix job. |
 | `capHandedOver` | Whether `crew resume --cost-cap` only hands the cap over (a crew process holds the job, or it waits for a person) and runs nothing. The panel runner lets only such a resume past its busy checks. Same rule as `canChangeCap` in the page. |
+| `remainingUsd` | What a job's next step may still spend: its cap less its spend, or the spending cap less the window's spend, whichever is less. `runWithFallback` puts it on the step's request (`budgetUsd`), for Claude Code's `--max-budget-usd` (#172). |
 | `budgetStop` | Why a job stops before its next model step: a cap a person sent is taken first (#113), then its own cap, then the spending cap. Undefined at pushing and for a waiting job. |
 | `checkCostCap` | Checks a person's new cap for one job (#113) before anything changes: not a CI job, not done, cancelled or failed for good; above 0 and at most $50; for an over-budget job, above what it spent. |
 | `askCostCap` | `crew resume --cost-cap` on a job another process runs: checks the cap, hands it to that process (`sendCostCap`) and starts no second runner. If that process let go meanwhile, it takes the cap itself under the job's lock. Returns the job as it will be, with a note. |
@@ -448,8 +489,9 @@ The base branch (#131), for `src/actions.ts`.
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them: a global models save is checked with every folder's override and `.crew.json` (#82). A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
 | `folderKey`, `repoKey`, `repoEntry` | How `repos` keys match a folder (#82): resolved, no trailing separator, and on Windows `/` as `\` in any letter case. `repoKey` is the key as written, `repoEntry` its entry. Every lookup of a folder's override uses them. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
+| `MAX_SETTINGS_TIER2_GLOBS` | The settings' share of the gate's `MAX_TIER2_GLOBS` (79): a list, and a folder's list with the global one, hold at most this, since a job with no `risk-map.yml` sends the gate the built-in list (`DEFAULT_TIER2`, with `ALWAYS_TIER2` in it) and `CREW_ALWAYS_TIER2` in `CREW_TIER2_GLOBS` too, 21 globs (#193). A settings file near the limit gets this error, not the gate's limit at a job's start. |
 | `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
-| `settingsTier2` | The Tier 2 lists that apply to a folder: its own and the global globs (`checkSettings` keeps them at most 100 together), and the built-in entries both scopes leave out (`exclude`, #143). |
+| `settingsTier2` | The Tier 2 lists that apply to a folder: its own and the global globs (`checkSettings` keeps them at most `MAX_SETTINGS_TIER2_GLOBS` together), and the built-in entries both scopes leave out (`exclude`, #143). |
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
@@ -462,6 +504,7 @@ The base branch (#131), for `src/actions.ts`.
 | Name | Purpose |
 | --- | --- |
 | `DEFAULT_TIER2`, `ALWAYS_TIER2` | Crew's built-in Tier 2 list and the gate's own rules, equal to the gate's (a test compares them with `tests/fixtures/gate-rules.ts`). |
+| `CREW_ALWAYS_TIER2` | Claude Code's config files (`.claude/**`, `**/.claude/**`, `.mcp.json`, `**/.mcp.json`, `CLAUDE.md`, `**/CLAUDE.md`, `CLAUDE.local.md`, `**/CLAUDE.local.md`, #193): always Tier 2 in crew's checks after `ALWAYS_TIER2`, whatever `risk-map.yml` says, and sent to the gate in `CREW_TIER2_GLOBS`, for every engine. |
 | `builtinTier2` | The built-in list less the entries an exclude names exactly, never less than `ALWAYS_TIER2` (#143). |
 | `excludeProblem`, `cleanExclude` | Why an entry cannot be in `tier2Exclude` (not an exact built-in entry, or one of the gate's own rules), and the checked list. |
 | `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |
@@ -508,7 +551,7 @@ The base branch (#131), for `src/actions.ts`.
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). In `src/fix-review.ts` since #176, for the file limit of `src/types.ts`; `src/types.ts` re-exports it. |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
-| `StepRequest`, `StepResult`, `Engine` | The engine interface. |
+| `StepRequest`, `StepResult`, `Engine` | The engine interface, in `src/engine-types.ts` (moved for the file limit; `src/types.ts` still exports them). `StepRequest.budgetUsd` is what the step may still spend, and `startPrompt` the whole prompt on a resume (#172). |
 | `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists the issues or PRs of origin or a given repo (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you, `prRepo` gives the repo `gh pr create` targets (#114). `createIssue` takes no label or one, and a repo. `firstMerge` finds the merge of a commit (#94). |
 
 ## src/board.ts
@@ -605,8 +648,8 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 
 | Name | Purpose |
 | --- | --- |
-| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. |
-| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
+| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, Claude Code config (`.claude/`, `.mcp.json`, `CLAUDE.md`, #193), git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. |
+| `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, Claude Code's config (`.claude/`, `.mcp.json`, `CLAUDE.md`), any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
 | `FileChange` | One file of a change, with `binary` when git counts no lines for it. |
 | `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |
@@ -1104,6 +1147,7 @@ npm run typecheck
 | `tests/commit-hooks.test.ts` | `--run-hooks` on crew's commits |
 | `tests/sandbox.test.ts`, `tests/sandbox.integration.test.ts` | The Docker sandbox |
 | `tests/durable-engine.test.ts`, `tests/durable-gate.test.ts`, `tests/engine-select.test.ts` | `DurableEngine`, its gate, and `CREW_ENGINE` |
+| `tests/claude-gate.test.ts`, `tests/claude-engine.test.ts`, `tests/fake-claude.ts` | The Claude Code engine (#172): the tool map and the hook as a process, the fence on its imports; the argv, settings, snapshot, sessions, errors, coverage check, kill, env and router, against a fake `claude` that replays `tests/fixtures/claude-2.1.319-step.jsonl` (hand-made from the shapes of the phase 0 runs) and runs the hook; and the flag contract with an installed `claude --help`. |
 | `tests/e2e.test.ts` | Real Pi runs |
 | `tests/stats.test.ts` | `crew stats` |
 | `tests/release-notes.test.ts` | The release notes |

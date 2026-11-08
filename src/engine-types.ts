@@ -1,0 +1,57 @@
+import type { CommandAsk, Role } from "./types.ts";
+
+/** The engine contract (moved from src/types.ts for its file limit): one step's request and result, and the engine that runs it. */
+
+export interface StepRequest {
+	role: Role;
+	sessionId: string;
+	model: string;
+	tools: string[];
+	prompt: string;
+	cwd: string;
+	/** True when continuing a step that was cut off. */
+	resume: boolean;
+	/** Use only the skills in this folder (improve trials test edited skills this way). */
+	skillsDir?: string;
+	/** Per-step time limit; the engine default applies when unset. */
+	timeoutMs?: number;
+	/** Aborts the step: its job was rejected from another process (#55). */
+	signal?: AbortSignal;
+	/** Commands the permission gate allows without Jev (passed to Pi as CREW_ALLOWED_COMMANDS): CI, and local jobs (#69). */
+	allowedCommands?: string[];
+	/** A person's one-time grants (#101, ADR 0014), passed to Pi as CREW_GRANTED_COMMANDS: the gate allows only the exact command. */
+	grantedCommands?: string[];
+	/** The job's repo script commands are among the grants (#176): npm's script shell is pinned to the platform default (npm_config_script_shell). */
+	scriptShell?: true;
+	/** Tier 2 globs from crew's settings (#145), passed to Pi as CREW_TIER2_GLOBS: the gate adds them to its own list. */
+	tier2Globs?: string[];
+	/** Built-in Tier 2 entries the settings leave out (#143), passed to Pi as CREW_TIER2_EXCLUDE: the gate drops them only with no risk-map.yml. */
+	tier2Exclude?: string[];
+	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */
+	sandbox?: { name: string; root: string };
+	/** What the step may still spend (`remainingUsd`): Claude Code's --max-budget-usd (#172). */
+	budgetUsd?: number;
+	/** With `resume`: the step's whole prompt, for an engine that has no session to resume and starts it again (ClaudeEngine, #172). */
+	startPrompt?: string;
+}
+
+export interface StepResult {
+	text: string;
+	cost: number;
+	toolCalls?: number;
+	blocked?: string[];
+	tier2Blocked?: string[];
+	/** Refused commands a person may grant (#101): at most MAX_ASKS, each full and at most MAX_ASK_CHARS. */
+	asks?: CommandAsk[];
+	ungrantable?: CommandAsk[];
+	crewStateBlocked?: string[];
+}
+
+/** The only thing the flow needs from an engine. Pi today; Pi Durable later. */
+export interface Engine {
+	runStep(request: StepRequest): Promise<StepResult>;
+	/** False when the engine cannot run steps in the sandbox (DurableEngine): crew fails a sandbox job before it starts a container. */
+	readonly sandbox?: boolean;
+	/** False when the engine's gate never asks Jev (DurableEngine): every command it cannot check is refused (#69 warning). */
+	readonly jev?: boolean;
+}

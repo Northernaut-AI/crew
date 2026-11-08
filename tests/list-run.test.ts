@@ -434,7 +434,7 @@ describe("list run: merge only when every condition holds (#96)", () => {
 		["a CI workflow", { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json or a lockfile \(\.github\/workflows\/ci\.yml\)/, "paused"],
 		["a lockfile", { files: [{ filename: "web/package-lock.json", status: "modified", deletions: 0 }] }, {}, /CI config, package\.json or a lockfile \(web\/package-lock\.json\)/, "paused"],
 		["git config", { files: [{ filename: ".gitmodules", status: "added", deletions: 0 }] }, {}, /nested git repository or \.gitmodules \(\.gitmodules\)/, "paused"],
-		["package manager config outside .github/workflows", { files: [{ filename: "web/.npmrc", status: "modified", deletions: 0 }] }, {}, /gate's rules, git hooks or package manager config \(web\/\.npmrc\)/, "paused"],
+		["package manager config outside .github/workflows", { files: [{ filename: "web/.npmrc", status: "modified", deletions: 0 }] }, {}, /gate's rules, Claude Code config, git hooks or package manager config \(web\/\.npmrc\)/, "paused"],
 		["a gitlink only the local diff shows", { local: [{ path: "vendor/x", status: "added", removed: 0, gitlink: true }] }, {}, /nested git repository or \.gitmodules \(vendor\/x\)/, "paused"],
 		["a changed binary file", { local: [{ path: "img/logo.png", status: "modified", removed: 0, binary: true }] }, {}, /binary file changed.*\(img\/logo\.png \(binary\)\)/, "paused"],
 		["a head crew did not push", {}, { pushedSha: hex(999) }, /someone pushed to it/, "paused"],

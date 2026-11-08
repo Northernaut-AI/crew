@@ -365,6 +365,9 @@ The tab is read-only. It shows names and yes or no, never a secret value. Result
 | Provider logins | `auth.json` in Pi's folder has a name | fail |
 | MCP servers | `mcp.json` names a server with `arc` | warn |
 | GitHub CLI | `gh auth status` works | fail |
+| Claude Code | Shown only with `CREW_ENGINE=claude`, or when `claude --version` (`CREW_CLAUDE`) works (#172) | fail |
+| Claude Code login | `<CREW_HOME>/claude` has `.credentials.json`, checked by its existence only, never read | fail, with how to log in there; warn on macOS, where the Keychain holds it |
+| Claude Code gate rules | `CREW_PI_REPO` has `extensions/lib/gate-rules.ts`, northernaut-pi ab2a368 or later: Claude Code steps copy it | fail when missing, warn when older |
 | Jev key | `TYPESAFE_API_KEY` is set, or a matching login exists | warn |
 | `CREW_*` variables | Always ok. Shows the names only. | |
 | Board lock | Free, or held for at most 1 hour | warn |

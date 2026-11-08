@@ -217,7 +217,7 @@ async function main(argv: string[]) {
 	const crewFor = async (id: string) => {
 		const job = store.load(id);
 		const { actions, dropEnv } = partsFor(job);
-		return new Crew(store, await createEngine({ ci: !!job.ci, dropEnv }), actions, job.ci ? ciConfig(home) : settingsConfigFor(home));
+		return new Crew(store, await createEngine({ ci: !!job.ci, dropEnv, job }), actions, job.ci ? ciConfig(home) : settingsConfigFor(home)); // the job's own engine (#194)
 	};
 	switch (cmd) {
 		case "run": {
@@ -304,7 +304,7 @@ async function main(argv: string[]) {
 			const id = need(positional(rest, ["--pi", "--base"])[0]);
 			refuseNewJob(store); // crew's spending cap (#112); improve's own spend is not counted against it
 			console.log(`Improving from job ${id} (skills in ${piRepo}); ${SAMPLES} runs per arm, cost cap $${IMPROVE_CAP_USD} ...`);
-			const run = await new Improver(store, await createEngine({ ci: false }), new GitTrialEnv(), settingsConfigFor(home)).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
+			const run = await new Improver(store, await createEngine({ ci: false, improve: true }), new GitTrialEnv(), settingsConfigFor(home)).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
 			console.log(`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}${run.note ? `  (${run.note})` : ""}`);
 			run.candidates.forEach((e, i) => console.log(`  edit ${i + 1}: ${e.file}: ${e.reason}`));
 			run.checks.forEach((c) => console.log(`  check: ${c.name}  (${c.command})`));
