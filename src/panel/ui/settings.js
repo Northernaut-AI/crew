@@ -50,7 +50,7 @@ export async function settingsScreen() {
 				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" ${skips.push ? "checked" : ""}></div>
 		</div>
 		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask for both approvals, because other people write issues and pull requests. A New job that Check for duplicates first turned into an issue is a Board job too, so it asks as well. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
-		${layersSection(settings)}
+		${layersSection(settings, scope, modelsEntry)}
 		<h3>Issues</h3>
 		<div class="group">
 			<div class="setting"><div class="grow"><label for="s-issues">File issues automatically</label>
@@ -145,7 +145,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, autoAnswer: $("#s-auto").checked, ...summary, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...summary, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {
@@ -160,6 +160,9 @@ export async function jobDefaults() {
 	const { settings, modelChoices } = await api("/api/settings");
 	return { skips: skipsOf(settings), fileIssues: settings.fileIssues !== false, modelChoices };
 }
+
+/** The switch of the scope on screen, only when it changed: a folder's own value is written only when you set it. */
+const autoAnswerChange = () => ($("#s-auto").checked === ($("#s-auto").dataset.initial === "1") ? {} : { autoAnswer: $("#s-auto").checked });
 
 /** Remove on a precedent: crew asks again next time. */
 export async function removePrecedent(d) {

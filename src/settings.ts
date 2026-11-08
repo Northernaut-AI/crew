@@ -308,7 +308,6 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	if (update.triageNewJobs !== undefined) next.triageNewJobs = update.triageNewJobs; // it only adds a stop before a job starts
 	if (update.fileEnhancements !== undefined) next.fileEnhancements = update.fileEnhancements; // as fileIssues: the panel can already file
 	if (update.repoScriptCommands !== undefined) next.repoScriptCommands = update.repoScriptCommands; // inside the gate, after its checks: the panel can already grant a refused command
-	if (update.autoAnswer !== undefined) next.autoAnswer = update.autoAnswer; // the layers before a person (#208): the panel can already grant; a folder's own value is set in the file
 	if (update.summaryMinutes !== undefined) next.summaryMinutes = update.summaryMinutes; // when the panel shows the calls that can wait (#182)
 	if (update.tier2 !== undefined) {
 		checkTier2(update.tier2);
@@ -317,11 +316,12 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	}
 	if (update.repo !== undefined) {
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
-		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined) throw new Error("repo needs models, tier2Paths or tier2Exclude");
+		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined) throw new Error("repo needs models, tier2Paths, tier2Exclude or autoAnswer");
 		const repo = resolve(update.repo);
 		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models. A key written another way (#82) is that entry.
 		const { [repoKey(next, repo) ?? repo]: old, ...others } = next.repos ?? {};
 		const entry: RepoSettings = { ...old };
+		if (update.autoAnswer !== undefined) entry.autoAnswer = update.autoAnswer; // the folder's own value (#208)
 		const models = update.models === undefined ? undefined : checkModels(update.models, "models");
 		if (models) {
 			if (Object.keys(models).length) entry.models = models;
@@ -341,6 +341,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		if (Object.keys(repos).length) next.repos = repos;
 		else delete next.repos;
 	} else {
+		if (update.autoAnswer !== undefined) next.autoAnswer = update.autoAnswer; // the layers before a person (#208): the panel can already grant
 		if (update.models !== undefined) {
 			const models = checkModels(update.models, "models");
 			if (Object.keys(models).length) next.models = models;
