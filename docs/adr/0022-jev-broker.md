@@ -10,7 +10,7 @@ The northernaut-pi gate asks Jev (`typesafe/jev-latest`) about a shell command t
 Limits:
 - The Claude Code hook is a separate process that runs inside the step. The step's tools inherit its environment. So the hook must not hold Jev's key.
 - On the owner's computer, Jev's key comes from a Pi login, not from `TYPESAFE_API_KEY`. Crew must not read Pi's auth files.
-- Pi 1.4.0 has `pi auth print-api-key --provider typesafe`, which prints a provider's key, and `pi auth check --provider typesafe`, which prints only `ready` or `not_ready` without `--credentials`.
+- Pi 1.4.0 and Pi 1.5.0 both have `pi auth print-api-key --provider typesafe`, which prints a provider's key, and `pi auth check --provider typesafe`, which prints only `ready` or `not_ready` without `--credentials` (checked with `pi auth --help` on both, 2026-11-08).
 - Crew already has `@earendil-works/pi-ai`, with the TypeSafe provider and `classify`.
 
 ## Decision
@@ -18,12 +18,13 @@ Crew makes the Pi gate's last decision itself, in its own process: the same ques
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Key | `src/engines/jev.ts` | `TYPESAFE_API_KEY`, else `pi auth print-api-key --provider typesafe` (`CREW_PI`, else `pi`), at most once per job process, in memory only. A reason never holds Pi's output. |
+| Key | `src/engines/jev.ts` | `TYPESAFE_API_KEY`, else `pi auth print-api-key --provider typesafe` (`CREW_PI`, else `pi`), in memory only: a key found is kept for the job process, a failure is asked again at most once a minute. A reason never holds Pi's output. |
 | Classifier | `src/engines/jev.ts` | pi-ai's TypeSafe provider with that key only; a 5 s limit; an error, a malformed answer or no answer is "no answer". |
-| Broker | `src/engines/jev-broker.ts` | One per Claude Code step, in crew's process: a Unix socket in the step's folder, or a Windows named pipe; never a TCP port. A random 32-byte token. One command per connection, 32 KiB at most, a command of 4000 characters at most. It answers `{ probability }` or `{ error }`. |
-| Hook | `src/engines/claude-gate.ts` | Gets `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`, never the key. Uses `node:net` only, 5 s limit. |
-| Durable engine | `src/engines/durable.ts` | Calls the classifier in-process, in its `beforeTool` hook. |
-| Gate log | `gate-log.jsonl` | `jev`: the rating to 2 decimals, or `"unavailable"`, for each command Jev was asked about (#190). |
+| Broker | `src/engines/jev-broker.ts` | One per Claude Code step, in crew's process: a Unix socket in the step's folder, or a Windows named pipe; never a TCP port. A random 32-byte token. One command per connection, 32 KiB at most, a command of 4000 characters at most. At most 4 connections, each with a fixed 5 s deadline from its accept; 2 Jev calls at a time (the rest wait); 200 requests a step. It answers `{ probability, mac }` or `{ error, mac }`: `mac` is HMAC-SHA256 under the token of the request's nonce, the command and the answer. |
+| Hook | `src/engines/claude-gate.ts` | Gets `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`, never the key. Uses `node:net` and `node:crypto` only, 5 s limit. Sends a random nonce; a reply with a missing or wrong MAC is "Jev unavailable". |
+| Durable engine | `src/engines/durable.ts` | Calls the classifier in-process, in its `beforeTool` hook. Its commands run with a Pi step's environment minus every key and token, never crew's process environment (#206). |
+| Environment readers | `src/engines/durable-gate.ts` (`readsEnv`) | A command that reads the environment (`env`, `printenv`, `set`, `export -p`, `/proc/*/environ`, `process.env`, a `$` expansion, ...) is never sent to Jev: Jev's question is about damage, so it would rate printing a secret as safe. It stays refused and grantable. |
+| Gate log | `gate-log.jsonl` | `jev`: the rating to 3 decimals, never rounded across 0.3, or `"unavailable"`, for each command Jev was asked about (#190). |
 
 ```
 Claude Code ──tool call──> hook (step) ──rules──> unchecked? ──no──> allow / refuse
@@ -45,7 +46,8 @@ Claude Code ──tool call──> hook (step) ──rules──> unchecked? ─
 - Claude Code and durable jobs park less: they get the Pi gate's answer for an unchecked command.
 - Fail closed: no key, no broker, a wrong token, a timeout, a malformed reply or a classify error gives the same grantable refusal as before. With no key at all the text stays `Unchecked command`, and the step's output ends with "Jev is not available to <engine> steps: <reason>"; with a key and no answer it is `Unchecked command (Jev unavailable)`.
 - The hook's own crash still blocks (`onFailure: "block"`); the live hook check is unchanged.
-- The token is in the step's environment, so a command the step runs can ask the broker too. It learns only Jev's rating of a command it chooses, never the key; each request costs one Jev call.
+- The token is in the step's environment, so a command the step runs can ask the broker too. It learns only Jev's rating of a command it chooses, never the key; each request costs one Jev call, at most 200 a step, and the step's output says when the broker got more requests than the gate asked.
+- Where Jev comes from can still look different in two places: the #69 warning and the panel's Jev key row see Pi's login by its name in `auth.json` until the engines' own lookup has run in that process. A step's note says so when the lookup failed but `auth.json` names TypeSafe.
 - The question is copied from northernaut-pi. A test compares it with `permission-gate.ts` when `CREW_PI_REPO` has a checkout. A change there needs a change here.
 - The panel's System tab says where Claude Code steps get Jev (`TYPESAFE_API_KEY`, Pi's login, or not available).
 - Not verified with the real Jev service: the tests use a fake classifier and a fake HTTP answer. A real run must confirm the request and the rating.

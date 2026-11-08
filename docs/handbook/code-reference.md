@@ -293,6 +293,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `stepEnv` | The environment of one step. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment; on Windows a name in another letter case counts as the same, for these and `dropEnv` (#82). With `scriptShell` (repo commands, #176) it sets `npm_config_script_shell` to `npmScriptShell` (with the base's `ComSpec` on Windows) and drops crew's own value in any letter case, spelled with `_` or `-`. Pi engine only: DurableEngine does not set it. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
+| `defaultPiCommand` | Pi's command when `CREW_PI` is not set: `pi`, `pi.cmd` on Windows. `PiEngine`, Jev's key lookup and the panel (`piCommand`) use it. |
 | `providerNames`, `hasJevKey` | The provider names in Pi's `auth.json` (names only), and whether Jev has a key: `TYPESAFE_API_KEY`, or a Typesafe or Jev login. The panel's health check and the #69 warning use it. |
 | `defaultPiDir`, `gatePackageInstalled`, `gatePackageSources` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), whether its `settings.json` lists the northernaut-pi package, and those package sources. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
@@ -335,9 +336,11 @@ Crew's gate for one Claude Code tool call. It imports only `node:` modules and `
 | `startsAgent` | Why a Bash command may start a nested agent, or undefined: it names `claude` or `pi` as a word, also behind `!`, `:`, `+`, `,`, `@` or `=` (a git alias `!claude`, `vim -c ':!claude'`, `less +!claude`), as a glob that matches one (a word is a glob only with `*`, `?` or a `[` with a `]` after it), or Claude Code's package ("names a nested agent (claude or pi)"); or it uses shell syntax crew cannot follow, named in the refusal ("uses a backtick, an extglob, a $ expansion, a brace group or a bracket expression (`[^`, `[[`, `[]`), which crew cannot check for a nested agent"). Never allowed, also not by a grant. A plainly read-only command is not refused. |
 | `contextFromEnv`, `ClaudeGateContext` | The hook's lists from the step's environment, parsed as the Pi gate parses them (`CREW_ROLE`, `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE`, `CREW_HOME`), and `CREW_CLAUDE_ROOT`, `CREW_CLAUDE_PLUGIN` and `CREW_CLAUDE_SKILLS`. A missing value throws, so the hook denies. |
 | `gateMark`, `markedId` | The mark the hook puts at the end of its answer's reason (` (crew gate: <tool_use id>)`), and the id a hook answer's stdout carries in it: how `ClaudeJsonCollector` sees, in the stream's `hook_response` events, that the hook answered a call before it ran. |
-| `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. `jev`: Jev's rating to 2 decimals, or `"unavailable"`, for a command Jev was asked about (#205). |
+| `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. `jev`: Jev's rating (`logRating`), or `"unavailable"`, for a command Jev was asked about (#205). |
+| `logRating` | A rating to 3 decimals for the gate log, never rounded across `JEV_THRESHOLD` (0.2996 is 0.299). |
+| `jevMac` | HMAC-SHA256 under the step's token of `nonce`, the command and the answer: the broker signs each answer, the hook checks it. |
 | `jevChannelFromEnv` | The step's Jev broker from `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`, or undefined (#205). |
-| `askJevBroker` | Jev's rating from the broker over `node:net`: one command (cut to `JEV_MAX_CHARS`) and the token on one line, one reply. Undefined for no channel, a refusal, an error, a reply that is no probability, or no reply in 5 s. |
+| `askJevBroker` | Jev's rating from the broker over `node:net`: one command (cut to `JEV_MAX_CHARS`), the token and a random nonce on one line, one reply. Undefined for no channel, a refusal, an error, a reply that is no probability, a missing or wrong MAC (`jevMac`), or no reply in 5 s. |
 | `withJev` | The Pi gate's last rule in the hook: a `Bash` command `claudeDecision` refused as unchecked (`needsJev`) goes to the broker, and `jevDecision` gives the answer. Every other refusal, and a step with no broker, stays as it is. |
 
 ## src/engines/claude-gate-hook.ts
@@ -355,6 +358,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 
 | Name | Purpose |
 | --- | --- |
+| `durableStepEnv` | A durable step's command environment (#206): `stepEnv` without any `*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_SECRET_ACCESS_KEY` or `*_PASSWORD`. Every command runs in it alone, never inheriting crew's process environment. |
 | `DurableEngine` | Experimental engine on Pi Durable, for local jobs. See `docs/adr/0003-durable-engine.md`. It refuses to start a step when the northernaut-pi gate rules are older than ab2a368 (any name in `GATE_RULE_NAMES`, or `FS_BUDGET`, missing), or not found. A command the rules leave unchecked goes to Jev in-process (`askJev`, `jevDecision`, #205). |
 
 ## src/engines/durable-gate.ts
@@ -371,7 +375,8 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
 | `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, or a hidden character ("one word" and "ends with an option" only in job files saved before #158). `grantableAsk` is one with no `why`. |
 | `JEV_THRESHOLD`, `JEV_MAX_CHARS` | The Pi gate's Jev threshold (0.3) and how much of a command Jev gets (4000 characters), #205. |
-| `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. |
+| `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`. |
+| `readsEnv` | Whether a command reads the process environment (`env`, `printenv`, `set` alone, `export` alone or `-p`, `declare`/`typeset` `-x`/`-p`, `compgen -e`, `environ`, `process.env`, `getenv`, `%ENV`, `ENV[`, `Deno.env`, a `$` expansion, a backtick): Jev's question is about damage only, so such a command is not sent to Jev. |
 | `jevProbability` | Jev's answer as a number from 0 to 1, else undefined (NaN too): no answer. |
 | `jevDecision` | The Pi gate's answer from Jev's rating: below `JEV_THRESHOLD` none; at or above `Jev: possibly destructive (N%)`; with no rating `Unchecked command (Jev unavailable)`. |
 | `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |
@@ -387,8 +392,9 @@ Jev in crew's own process (#205, ADR 0022). It loads `@earendil-works/pi-ai` onl
 | `jevQuestion` | The Pi gate's question, word for word: the command cut to 4000 characters, the shell (`bash`, or `git-bash on Windows`), and the `destructive` bool question. A test compares it with northernaut-pi's `permission-gate.ts` when `CREW_PI_REPO` has a checkout. |
 | `jevClassifier` | `typesafe/jev-latest` on pi-ai's TypeSafe provider with the given key only: no ambient variable or file. |
 | `askJev` | Jev's rating, or undefined for an error, a rating that is no probability, or no answer in time (the request is aborted). Never throws. |
-| `RunPi`, `jevKey` | The key: `TYPESAFE_API_KEY`, else `pi auth print-api-key --provider typesafe` (`CREW_PI`, else `pi`, `pi.cmd` on Windows), once per Pi command and process, in memory only. A reason never holds Pi's output. |
-| `jevAccess` | `jevKey` and `jevClassifier` for a step, or why there is no Jev. The engines' default. |
+| `RunPi`, `jevKey` | The key: `TYPESAFE_API_KEY`, else `pi auth print-api-key --provider typesafe` (`CREW_PI`, else `defaultPiCommand`), in memory only: a key found is kept for the process, a failure is asked again after `PI_RETRY_MS`. A reason never holds Pi's output. |
+| `jevAccess` | `jevKey` and `jevClassifier` for a step, or why there is no Jev (it says when Pi's `auth.json` names a TypeSafe login, so the panel's Jev key row may still show one). The engines' default. |
+| `PI_RETRY_MS`, `knownJevKey` | A failed `pi auth` lookup is asked again after a minute. `knownJevKey`: whether the engines have Jev, as far as this process knows (`TYPESAFE_API_KEY`, or their lookup's result for the same `CREW_PI`; undefined before it ran). The #69 warning uses it, else `hasJevKey`. |
 | `withJevNote` | The line "Jev is not available to <engine> steps: <reason>" at the end of a step's text, once, when there was no Jev and a command was refused for it. |
 
 ## src/engines/jev-broker.ts
@@ -399,7 +405,9 @@ The Claude Code step's Jev broker in crew's process (#205, ADR 0022). Only `node
 | --- | --- |
 | `jevChannelPath` | The channel: on Windows a named pipe `\\.\pipe\crew-jev-<random>`; elsewhere a Unix socket `jev-<random>.sock` in the step's folder, or in the temp folder when that path is over 100 bytes. Never a TCP port. |
 | `MAX_JEV_REQUEST` | 32 KiB: a request over this is refused. |
-| `JevBroker`, `startJevBroker` | Starts a broker: a random 32-byte token, one command per connection, `{ probability }` or `{ error }` back, never the key. A wrong or missing token, a bad line, an oversized request or a command over 4000 characters is refused, and Jev is not asked. Rejects when the channel is in use. |
+| `JevBroker`, `startJevBroker` | Starts a broker: a random 32-byte token, one command per connection, `{ probability }` or `{ error }` back with a `mac` (`jevMac`), never the key. A wrong or missing token, a bad line, a missing nonce, an oversized request or a command over 4000 characters is refused, and Jev is not asked. Each connection has a fixed deadline from its accept (5 s). `requests()`: the requests with the token so far. Rejects when the channel is in use. |
+| `JEV_CONNECTIONS`, `JEV_IN_FLIGHT`, `JEV_MAX_REQUESTS` | Per step: 4 open connections, 2 Jev calls at a time (the rest wait), 200 requests rated (then `{ error: "limit" }`). |
+| `brokerNote` | A line for the step's text when the broker got more requests than the gate log shows, or hit its limit. |
 | `stepBroker` | The step's broker when Jev has a key, or why the step has none (no key, or a channel crew could not open). |
 
 ## src/sandbox.ts
@@ -907,7 +915,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `mayDrive` | True if a run may be working on a job. |
 | `prBases` | Origin's branches for a PR. It reads only the URL from the repo, and runs nothing from the repo's config. |
 | `missingGitDir` | A `--git-dir` path that does not exist, so git looks for no repository. |
-| `piCommand` | Pi's command name: `.cmd` on Windows. |
+| `piCommand` | Pi's command name: `defaultPiCommand`. |
 | `timeline` | All steps as one list. |
 | `runningSteps` | Steps with status `running`. |
 | `listImprove`, `boardState`, `listWorktrees` | Other read views. `boardState` reads one repo's board lock, or the oldest of all. |
