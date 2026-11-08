@@ -240,6 +240,14 @@ describe("ClaudeEngine (#172)", () => {
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_IN_USE: "1", TYPESAFE_API_KEY: KEY }), { jev }).runStep(req()), (e: Error) => /already in use/.test(e.message) && !e.message.includes(KEY), "no key in an error");
 	});
 
+	test("#205: after the in-use retry, the broker's note compares only that attempt's requests with its gate log", async () => {
+		const jev = async (): Promise<JevAccess> => ({ from: "TYPESAFE_API_KEY", classify: async () => 0.1 });
+		rmSync(`${s.out}.calls.jsonl`, { force: true });
+		const result = await engine(fakeEnv({ FAKE_CLAUDE_IN_USE: "late" }), { jev }).runStep(req({ resume: true, prompt: "go on", startPrompt: "the whole prompt" }));
+		assert.equal(readFileSync(`${s.out}.calls.jsonl`, "utf8").trim().split("\n").length, 2, "two attempts, both asked Jev for npm test");
+		assert.doesNotMatch(result.text, /Jev's broker got/);
+	});
+
 	test("#205: the key from Pi's login through a fake CREW_PI reaches only crew's classifier, never the step", async () => {
 		const KEY = "ts-KNOWN-KEY-205-pi";
 		const pi = join(s.dir, process.platform === "win32" ? "fake-pi.cmd" : "fake-pi");
@@ -261,6 +269,19 @@ describe("ClaudeEngine (#172)", () => {
 		assert.equal(result.asks, undefined, "npm test ran on Jev's 0.2");
 		const seen = [JSON.stringify(ran().env), readFileSync(join(s.home, "claude-steps", r.sessionId, "gate-log.jsonl"), "utf8"), JSON.stringify(result)];
 		for (const text of seen) assert.ok(!text.includes(KEY));
+	});
+
+	test("#205: no secret reaches a Claude Code step's environment but ANTHROPIC_API_KEY, Claude Code's login", async () => {
+		const fakes: Record<string, string> = { OPENAI_API_KEY: "F-key-1", NPM_TOKEN: "F-token-2", MY_SECRET: "F-secret-3", PGPASSWORD: "F-password-4", MYSQL_PASSWD: "F-passwd-5", AZURE_CREDENTIALS: "F-credential-6", SSH_PRIVATE: "F-private-7", AWS_BEARER_TOKEN_BEDROCK: "F-bedrock-8", GOOGLE_APPLICATION_CREDENTIALS: "/F-google-9.json", DATABASE_URL: "postgres://u:F-url-10@db/x", TYPESAFE_KEY: "F-ts-11", typesafe_api_key: "F-ts-12" };
+		await engine(fakeEnv({ ...fakes, ANTHROPIC_API_KEY: "sk-ant-login", HOME: "/home/x", REDIS_URL: "redis://cache:6379" })).runStep(req());
+		const { env } = ran();
+		const text = JSON.stringify(env);
+		for (const [k, v] of Object.entries(fakes)) assert.ok(!text.includes(v), `${k}: not in the step's environment`);
+		assert.equal(env.ANTHROPIC_API_KEY, "sk-ant-login");
+		assert.equal(env.HOME, "/home/x");
+		assert.equal(env.REDIS_URL, "redis://cache:6379", "a URL with no password stays");
+		assert.ok(env.PATH ?? env.Path);
+		assert.ok(env.CREW_CLAUDE_GATE_LOG && env.CREW_ROLE, "crew's own step variables stay");
 	});
 
 	test("ANTHROPIC_BASE_URL and the other endpoint or vendor variables refuse the step", async () => {

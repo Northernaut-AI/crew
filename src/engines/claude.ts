@@ -10,6 +10,7 @@ import { ClaudeJsonCollector, parseGateLog } from "./claude-json.ts";
 import { loadGateRules } from "./durable-gate.ts";
 import { type JevAccess, jevAccess, withJevNote } from "./jev.ts";
 import { brokerNote, stepBroker } from "./jev-broker.ts";
+import { withoutSecrets } from "./secrets.ts";
 
 /**
  * The Claude Code engine (#172, ADR 0021), opt-in with CREW_ENGINE=claude, local jobs only: RouterEngine runs `anthropic/*` steps here
@@ -128,7 +129,7 @@ export const hasClaudeLogin = (configDir: string, platform: NodeJS.Platform = pr
  * The step's environment: `stepEnv` (every CREW_* job variable as it is), with every CLAUDE_* variable of crew's own environment dropped
  * (CLAUDE_CODE_*, CLAUDE_CONFIG_DIR, and the rest: a Claude Code session that runs crew sets dozens, some of which add folders or
  * change the effort) but CLAUDE_CODE_GIT_BASH_PATH, every ANTHROPIC_* but ANTHROPIC_API_KEY (models, headers, beta switches),
- * CLAUDECODE and CREW_CLAUDE_*, and TYPESAFE_API_KEY (Jev's key stays in crew's process, #205); then crew's Claude Code folder, the reductions, and what the hook reads. Throws when a variable points Claude Code at another endpoint or vendor (REFUSED_ENV).
+ * CLAUDECODE and CREW_CLAUDE_*, and every secret but ANTHROPIC_API_KEY (`withoutSecrets`: Jev's key stays in crew's process, #205); then crew's Claude Code folder, the reductions, and what the hook reads. Throws when a variable points Claude Code at another endpoint or vendor (REFUSED_ENV).
  */
 export function claudeEnv(req: StepRequest, base: NodeJS.ProcessEnv, hook: Record<string, string>, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
 	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
@@ -137,8 +138,8 @@ export function claudeEnv(req: StepRequest, base: NodeJS.ProcessEnv, hook: Recor
 	const env = stepEnv(req, base, [], platform);
 	// Kept: the API key (Anthropic's own service), and Git Bash's path, which Claude Code needs on Windows.
 	const kept = (k: string) => name(k) === "ANTHROPIC_API_KEY" || name(k) === "CLAUDE_CODE_GIT_BASH_PATH";
-	const dropped = (k: string) => !kept(k) && (/^(CLAUDE_|CREW_CLAUDE_|ANTHROPIC_)/.test(name(k)) || name(k) === "CLAUDECODE" || name(k) === "TYPESAFE_API_KEY");
-	return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !dropped(k))), ...STEP_ENV, ...hook };
+	const dropped = (k: string) => !kept(k) && (/^(CLAUDE_|CREW_CLAUDE_|ANTHROPIC_)/.test(name(k)) || name(k) === "CLAUDECODE");
+	return { ...withoutSecrets(Object.fromEntries(Object.entries(env).filter(([k]) => !dropped(k))), (k) => name(k) === "ANTHROPIC_API_KEY"), ...STEP_ENV, ...hook };
 }
 
 /** The skills of a plugin source folder: each `<name>/SKILL.md`, but `release` (it tags and publishes). */
@@ -222,7 +223,7 @@ export class ClaudeEngine implements Engine {
 	private readonly env: NodeJS.ProcessEnv;
 	private readonly jevAccess: () => Promise<JevAccess>;
 
-	/** `command`: CREW_CLAUDE, else `defaultClaudeCommand()` (a `.cmd` runs through cmd.exe). `env`: crew's own. `jev`: default `jevAccess(env)`. `spawnClaude`: tests. */
+	/** `command`: CREW_CLAUDE, else `defaultClaudeCommand()` (a `.cmd` via cmd.exe). `env`: crew's own. `jev`: default `jevAccess(env)`. */
 	constructor(o: { command?: string; home?: string; piRepo?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; jev?: () => Promise<JevAccess>; spawnClaude?: typeof spawn } = {}) {
 		this.command = o.command ?? process.env.CREW_CLAUDE ?? defaultClaudeCommand();
 		if (/["%!^&|<>]/.test(this.command)) throw new Error(`Unsafe CREW_CLAUDE path: ${this.command}`);
@@ -268,17 +269,19 @@ export class ClaudeEngine implements Engine {
 		const { broker, unavailable } = await stepBroker(dir, await this.jevAccess());
 		const jevEnv = broker ? { ...env, CREW_JEV_CHANNEL: broker.channel, CREW_JEV_TOKEN: broker.token } : env;
 		let result: StepResult;
+		let since = 0; // the broker's requests before this attempt: its gate log starts empty
 		try {
 			result = await this.spawnStep({ ...req, prompt }, args, jevEnv, files);
 		} catch (e) {
 			// The session did start, but its mark was not written (cut off right after init): once more, as a resume.
 			if (!req.resume || resume || !(e as { sessionInUse?: boolean }).sessionInUse) throw e;
 			writeFileSync(log, "");
+			since = broker?.requests() ?? 0;
 			result = await this.spawnStep(req, argsFor(true), jevEnv, files);
 		} finally {
 			await broker?.close();
 		}
-		result = withJevNote(result, "Claude Code", unavailable, brokerNote(broker, readFileSync(log, "utf8")));
+		result = withJevNote(result, "Claude Code", unavailable, brokerNote(broker, readFileSync(log, "utf8"), since));
 		// Not in the spec's tool map (ADR 0021): Arc's MCP tools are left out, and the step's output says so for the person who reads it.
 		const arc = req.tools.filter((t) => (ARC_TOOLS as readonly string[]).includes(t));
 		return arc.length ? { ...result, text: `${result.text}\n\nClaude Code steps have no Arc tools; left out: ${arc.join(", ")}` } : result;

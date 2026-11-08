@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { posix } from "node:path";
 import { JEV_MAX_CHARS } from "./durable-gate.ts";
 import { jevMac } from "./claude-gate.ts";
 import { askJev, type Classify, type JevAccess, JEV_TIMEOUT_MS } from "./jev.ts";
@@ -22,8 +22,8 @@ export const MAX_JEV_REQUEST = 32 * 1024;
  */
 export function jevChannelPath(dir: string, platform: NodeJS.Platform = process.platform, id = randomBytes(8).toString("hex")): string {
 	if (platform === "win32") return `\\\\.\\pipe\\crew-jev-${id}`;
-	const socket = join(dir, `jev-${id}.sock`);
-	return Buffer.byteLength(socket) <= 100 ? socket : join(tmpdir(), `crew-jev-${id}.sock`);
+	const socket = posix.join(dir, `jev-${id}.sock`);
+	return Buffer.byteLength(socket) <= 100 ? socket : posix.join(tmpdir(), `crew-jev-${id}.sock`);
 }
 
 export interface JevBroker {
@@ -35,21 +35,27 @@ export interface JevBroker {
 	close(): Promise<void>;
 }
 
-/** Per step: at most this many requests are rated (then `limit`), at most JEV_IN_FLIGHT at a time (the rest wait), and JEV_CONNECTIONS open. */
+/**
+ * Per step: at most this many requests are rated (then `limit`), at most JEV_IN_FLIGHT at a time (the rest wait in turn: parallel tool
+ * calls must not park for nothing), and JEV_CONNECTIONS open. A connection must send its request within JEV_ACCEPT_MS of its accept, and
+ * closes at JEV_CONNECTION_MS whatever it waits for (the hook gives up at JEV_HOOK_TIMEOUT_MS, claude-gate.ts).
+ */
 export const JEV_MAX_REQUESTS = 200;
-export const JEV_IN_FLIGHT = 2;
-export const JEV_CONNECTIONS = 4;
+export const JEV_IN_FLIGHT = 4;
+export const JEV_CONNECTIONS = 16;
+export const JEV_ACCEPT_MS = 5000;
+export const JEV_CONNECTION_MS = 30_000;
 
 /**
- * Starts the step's broker on a new channel (`channel`: tests only). Rejects when the channel cannot be opened (one in use, too). Each
- * connection has a fixed deadline from its accept (`timeoutMs` for Jev, plus 1 s: 5 s), not an idle timer. An answer to a request with a
- * nonce carries `mac` (`jevMac`), so the hook knows it came from this broker.
+ * Starts the step's broker on a new channel (`channel`: tests only). Rejects when the channel cannot be opened (one in use, too). Jev gets
+ * its whole `timeoutMs` (JEV_TIMEOUT_MS, as in the durable engine and the Pi gate) from when the request is sent to it, not from the accept.
+ * An answer to a request with a nonce carries `mac` (`jevMac`), so the hook knows it came from this broker.
  */
-export function startJevBroker(dir: string, classify: Classify, o: { channel?: string; timeoutMs?: number } = {}): Promise<JevBroker> {
+export function startJevBroker(dir: string, classify: Classify, o: { channel?: string; timeoutMs?: number; acceptMs?: number } = {}): Promise<JevBroker> {
 	const channel = o.channel ?? jevChannelPath(dir);
 	const token = randomBytes(32).toString("hex");
 	const want = Buffer.from(token);
-	const timeoutMs = o.timeoutMs ?? JEV_TIMEOUT_MS - 1000;
+	const timeoutMs = o.timeoutMs ?? JEV_TIMEOUT_MS;
 	const open = new Set<Socket>();
 	let requests = 0;
 	let inFlight = 0;
@@ -58,8 +64,9 @@ export function startJevBroker(dir: string, classify: Classify, o: { channel?: s
 	const release = () => (waiting.length ? waiting.shift()!() : inFlight--);
 	const server = createServer((socket) => {
 		open.add(socket);
-		const deadline = setTimeout(() => socket.destroy(), timeoutMs + 1000);
-		socket.on("close", () => (clearTimeout(deadline), open.delete(socket)));
+		const accept = setTimeout(() => socket.destroy(), o.acceptMs ?? JEV_ACCEPT_MS);
+		const cap = setTimeout(() => socket.destroy(), JEV_CONNECTION_MS);
+		socket.on("close", () => (clearTimeout(accept), clearTimeout(cap), open.delete(socket)));
 		socket.on("error", () => socket.destroy());
 		socket.setEncoding("utf8");
 		let buf = "";
@@ -79,6 +86,7 @@ export function startJevBroker(dir: string, classify: Classify, o: { channel?: s
 			const nl = buf.indexOf("\n");
 			if (nl < 0) return;
 			asked = true;
+			clearTimeout(accept);
 			let req: { token?: unknown; nonce?: unknown; command?: unknown };
 			try {
 				req = JSON.parse(buf.slice(0, nl));
@@ -116,11 +124,11 @@ export function startJevBroker(dir: string, classify: Classify, o: { channel?: s
 
 /**
  * A line for the step's text when the broker got more requests than the gate log shows (a command in the step used the token), or hit
- * its limit. `log`: the gate log's text (one `"jev"` per request the hook made).
+ * its limit. `log`: the gate log's text of this attempt (one `"jev"` per request the hook made); `since`: the requests before it.
  */
-export function brokerNote(broker: JevBroker | undefined, log: string): string | undefined {
+export function brokerNote(broker: JevBroker | undefined, log: string, since = 0): string | undefined {
 	const asked = (log.match(/"jev":/g) ?? []).length;
-	const n = broker?.requests() ?? 0;
+	const n = (broker?.requests() ?? 0) - since;
 	if (n <= asked && n <= JEV_MAX_REQUESTS) return undefined;
 	return `Jev's broker got ${n} request${n === 1 ? "" : "s"} in this step, the gate asked ${asked}${n > JEV_MAX_REQUESTS ? `, and it rated no more after ${JEV_MAX_REQUESTS}` : ""}${n > asked ? ": a command in the step used the broker's token" : ""}.`;
 }

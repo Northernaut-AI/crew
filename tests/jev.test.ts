@@ -3,12 +3,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { after, describe, test } from "node:test";
-import { askJevBroker, type ClaudeGateContext, claudeDecision, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
+import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_MS, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
+import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
 import { gateDecision, grantableAsk, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, needsJev, readsEnv } from "../src/engines/durable-gate.ts";
 import { askJev, type Classify, jevAccess, jevClassifier, jevKey, jevQuestion, knownJevKey, PI_RETRY_MS, type RunPi, withJevNote } from "../src/engines/jev.ts";
-import { brokerNote, JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS, jevChannelPath, MAX_JEV_REQUEST, startJevBroker, stepBroker } from "../src/engines/jev-broker.ts";
+import { brokerNote, JEV_ACCEPT_MS, JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS, jevChannelPath, MAX_JEV_REQUEST, startJevBroker, stepBroker } from "../src/engines/jev-broker.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 
@@ -154,7 +155,7 @@ describe("the broker (#205)", () => {
 		assert.match(jevChannelPath("C:\\x", "win32"), /^\\\\\.\\pipe\\crew-jev-[0-9a-f]{16}$/, "random by default");
 		assert.notEqual(jevChannelPath("C:\\x", "win32"), jevChannelPath("C:\\x", "win32"));
 		assert.equal(jevChannelPath("/home/a/.crew/claude-steps/j1-worker-r1", "linux", "ab"), "/home/a/.crew/claude-steps/j1-worker-r1/jev-ab.sock");
-		assert.equal(jevChannelPath(`/home/${"a".repeat(100)}`, "darwin", "ab"), join(tmpdir(), "crew-jev-ab.sock"));
+		assert.equal(jevChannelPath(`/home/${"a".repeat(100)}`, "darwin", "ab"), posix.join(tmpdir(), "crew-jev-ab.sock"));
 	});
 
 	test("the exact token gets a rating; a wrong or missing token, a bad line and an oversized request get an error, and Jev is not asked", async (t) => {
@@ -305,7 +306,16 @@ describe("the Claude Code gate asks Jev last (#205)", () => {
 
 describe("fix round 1 (#205): environment readers, limits, replies, the key cache", () => {
 	const ENV_READERS = ["env", "env FOO=1 node x.js", "/usr/bin/env", "printenv TYPESAFE_API_KEY", "printenv", "npm test && env", "set", "npm test; set", "declare -x", "declare -p", "typeset -x", "export -p", "export", "compgen -e", "cat /proc/self/environ", "cat /proc/1/environ",
-		"node -p process.env", "node -p 'process.env.X'", "node -e \"console.log(process.env)\"", "python -c 'import os; print(os.environ)'", "python3 -c \"import os;print(os.getenv('K'))\"", "perl -e 'print %ENV'", "ruby -e 'p ENV[\"K\"]'", "e'nv'", "pr\\intenv", "C:\\bin\\env.exe", "echo $HOME", "echo `id`"];
+		"node -p process.env", "node -p 'process.env.X'", "node -e \"console.log(process.env)\"", "python -c 'import os; print(os.environ)'", "python3 -c \"import os;print(os.getenv('K'))\"", "perl -e 'print %ENV'", "ruby -e 'p ENV[\"K\"]'", "e'nv'", "pr\\intenv", "C:\\bin\\env.exe",
+		// Fix round 2: a word anywhere, ps, a shell on stdin, jq, PowerShell, /proc globs.
+		"set > f", "set>f", "{ set; }", "(set)", "set | grep KEY", "set -o posix; set", "bash -c set", "bash -c \"set\"", "sh -c 'export'", "bash -c export", "bash -lc 'declare -px'", "zsh -c 'typeset -x'", "declare", "typeset", "cmd /c set", "bash -c 'compgen -v'",
+		"ps axeww", "ps eww", "ps auxe", "ps axe -o args", "ps e -p 1", "ps -E", "ps -eww -o command",
+		"echo set | sh", "echo env | bash", "printf 'set\\n' | sh", "sh -s <<< set", "sh <<< set", "bash -s < cmds.txt", "bash <<EOF", "zsh <<< \"$CMD\"", "tclsh <<< 'puts [array get env]'", "cat x | pwsh",
+		"jq -n env", "jq -n 'env.HOME'", "jq -n env.ANTHROPIC_API_KEY", "jq -n '$ENV'", "pwsh -c 'gci env:'", "Get-ChildItem Env:", "powershell -c \"Get-ChildItem Env:\"",
+		"cat /proc/self/env?ron", "xargs -0 -n1 < /proc/self/env*", "cat /proc/self/e[n]viron", "strings /proc/1/envir*", "cat /proc/$$/environ",
+		"node -p 'require(\"process\").env'", "node -e 'const {env}=process;console.log(env)'", "node -e 'const {env:e}=process;console.log(e)'", "node -p 'process[\"env\"]'", "ruby -e 'puts ENV.to_h'", "ruby -e 'p ENV'",
+		"awk 'BEGIN{for(k in ENVIRON)print k}'", "python3 -c 'import os; print(os.environb)'", "python3 -c 'import posix;print(posix.environ)'", "php -r 'print_r($_ENV);'", "php -r 'var_dump($_SERVER);'", "php -r 'print_r(getenv());'",
+		"deno eval 'console.log(Deno.env.toObject())'", "busybox env", "command env", "nice env", "timeout 5 env", "sudo -E env", "go env", "npm run env", "env -0", "cmake -E environment", "Rscript -e 'Sys.getenv()'"];
 	test("a command that reads the environment never reaches Jev, in the Claude Code gate: the plain unchecked refusal, grantable", async (t) => {
 		const asked: string[] = [];
 		const b = await startJevBroker(tmp, async (c) => (asked.push(c), 0));
@@ -321,7 +331,15 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 			}
 		}
 		assert.deepEqual(asked, [], "Jev was never asked");
-		for (const c of ["npm test", "node --env-file=.env x.js", "set -e; npm test", "export FOO=1", "declare FOO=1", "cd venv && pytest", "git diff a...b"]) assert.equal(readsEnv(c), false, c);
+		// The real Windows run's commands (Jev allowed them through the broker) and others that are no environment reader.
+		for (const c of ["npm test", "node --test 2>&1 | tail -15", "node --test 2>&1 | tail -15 ; git status --short", "node --env-file=.env x.js", "set -e; npm test", "export FOO=1", "declare FOO=1", "cd venv && pytest", "git diff a...b", "cat environment.md", "echo $HOME", "echo `date`", "ps", "ps -p 1", "node x.js", "bash x.sh"]) assert.equal(readsEnv(c), false, c);
+	});
+
+	test("isSecret and withoutSecrets: every kind of secret name, a URL with a password; the rest stays", () => {
+		for (const k of ["OPENAI_API_KEY", "NPM_TOKEN", "MY_SECRET", "PGPASSWORD", "MYSQL_PASSWD", "AZURE_CREDENTIALS", "SSH_PRIVATE", "AWS_BEARER_TOKEN_BEDROCK", "GOOGLE_APPLICATION_CREDENTIALS", "typesafe_key", "CREW_JEV_TOKEN"]) assert.ok(isSecret(k, "x"), k);
+		assert.ok(isSecret("DATABASE_URL", "postgres://u:p@h/db"));
+		for (const [k, v] of [["PATH", "/usr/bin"], ["HOME", "/home/x"], ["REDIS_URL", "redis://cache:6379"], ["CLAUDE_CODE_GIT_BASH_PATH", "C:\\Git\\bin\\bash.exe"], ["CREW_ROLE", "worker"], ["CREW_JEV_CHANNEL", "/s.sock"]]) assert.ok(!isSecret(k, v), k);
+		assert.deepEqual(withoutSecrets({ PATH: "/b", NPM_TOKEN: "t", ANTHROPIC_API_KEY: "k", UNSET: undefined }, (k) => k === "ANTHROPIC_API_KEY"), { PATH: "/b", ANTHROPIC_API_KEY: "k" });
 	});
 
 	test("logRating: 3 decimals, never across the threshold", () => {
@@ -339,43 +357,55 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		const { unlinkSync } = await import("node:fs");
 		unlinkSync(b.channel);
 		const fake = createServer((s) => s.end(`${JSON.stringify({ probability: 0, mac: "00".repeat(32) })}\n`));
-		await new Promise<void>((r) => fake.listen(b.channel, r));
-		const noMac = await startJevBroker(tmp, async () => 0); // an impostor with its own token
-		assert.equal(await askJevBroker(b, "rm -r build"), undefined, "a forged MAC");
-		assert.equal(await askJevBroker({ channel: noMac.channel, token: b.token }, "rm -r build"), undefined, "the impostor does not know the token: refused");
-		fake.close();
-		await noMac.close();
-		await b.close();
+		const other = await startJevBroker(tmp, async () => 0); // a broker with its own token
+		try {
+			await new Promise<void>((r) => fake.listen(b.channel, r));
+			assert.equal(await askJevBroker(b, "rm -r build"), undefined, "a forged MAC");
+			assert.equal(await askJevBroker({ channel: other.channel, token: b.token }, "rm -r build"), undefined, "another broker does not know the token: refused");
+		} finally {
+			fake.close();
+			await other.close();
+			await b.close();
+		}
 	});
 
-	test("the broker's limits: 4 connections, a fixed 5 s deadline from accept, 2 Jev calls at a time, 200 requests a step", async (t) => {
-		assert.deepEqual([JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS], [4, 2, 200]);
+	test("the broker's limits: 16 connections, a 5 s accept deadline to send the request, 4 Jev calls at a time, 200 requests a step", async (t) => {
+		assert.deepEqual([JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS, JEV_ACCEPT_MS, JEV_HOOK_TIMEOUT_MS], [16, 4, 200, 5000, 12_000]);
 		let inFlight = 0;
 		let peak = 0;
+		// Jev takes 300 ms and may take 400: a request that waited a turn still gets its whole 400 ms, from when it reaches Jev.
 		const b = await startJevBroker(tmp, async () => {
 			peak = Math.max(peak, ++inFlight);
-			await new Promise((r) => setTimeout(r, 50));
+			await new Promise((r) => setTimeout(r, 300));
 			inFlight--;
 			return 0.1;
-		}, { timeoutMs: 1000 });
+		}, { timeoutMs: 400, acceptMs: 1000 });
 		t.after(() => b.close());
-		assert.deepEqual(await Promise.all([1, 2, 3, 4].map(() => askJevBroker(b, "npm test"))), [0.1, 0.1, 0.1, 0.1], "the third and fourth wait for a slot");
-		assert.equal(peak, 2);
-		// Idle connections: the fifth is dropped at once.
-		const idle = await Promise.all([1, 2, 3, 4, 5, 6].map(() => new Promise<{ s: Socket; closedAt?: number }>((r) => {
+		assert.deepEqual(await Promise.all(Array.from({ length: 10 }, () => askJevBroker(b, "npm test"))), Array(10).fill(0.1), "parallel calls wait their turn and all get an answer");
+		assert.equal(peak, 4);
+		// The accept deadline is for sending the request only: a Jev answer after it still arrives.
+		const slow = await startJevBroker(tmp, async () => (await new Promise((r) => setTimeout(r, 300)), 0.2), { acceptMs: 100 });
+		t.after(() => slow.close());
+		assert.equal(await askJevBroker(slow, "npm test"), 0.2);
+		// Jev's own time is JEV_TIMEOUT_MS (5 s) by default, as in the durable engine and the Pi gate: 1.5 s is in time.
+		const usual = await startJevBroker(tmp, async () => (await new Promise((r) => setTimeout(r, 1500)), 0.25));
+		t.after(() => usual.close());
+		assert.equal(await askJevBroker(usual, "npm test"), 0.25);
+		// Idle connections: those over 16 are dropped at once.
+		const idle = await Promise.all(Array.from({ length: 18 }, () => new Promise<{ s: Socket; closedAt?: number }>((r) => {
 			const o: { s: Socket; closedAt?: number } = { s: connect(b.channel, () => r(o)) };
 			o.s.on("close", () => (o.closedAt = Date.now()));
 			o.s.on("error", () => undefined);
 		})));
 		const started = Date.now();
 		await new Promise((r) => setTimeout(r, 300));
-		assert.equal(idle.filter((o) => o.closedAt !== undefined).length, 2, "two over the limit of 4");
-		// A drip of bytes does not keep a connection: its deadline is from accept (here timeoutMs 1 s + 1 s).
+		assert.equal(idle.filter((o) => o.closedAt !== undefined).length, 2, "two over the limit of 16");
+		// A drip of bytes does not keep a connection: it must send its request within the accept deadline (here 1 s).
 		const iv = setInterval(() => idle.forEach((o) => o.s.writable && o.s.write("x")), 200);
-		await new Promise((r) => setTimeout(r, 2500));
+		await new Promise((r) => setTimeout(r, 1800));
 		clearInterval(iv);
 		assert.equal(idle.filter((o) => o.closedAt === undefined).length, 0);
-		assert.ok(Math.max(...idle.map((o) => o.closedAt!)) - started < 2500);
+		assert.ok(Math.max(...idle.map((o) => o.closedAt!)) - started < 1800);
 		const many = await startJevBroker(tmp, async () => 0.1);
 		t.after(() => many.close());
 		for (let i = 0; i < JEV_MAX_REQUESTS; i++) assert.equal(await askJevBroker(many, "npm test"), 0.1);
@@ -389,8 +419,10 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		assert.deepEqual(JSON.parse(over), { error: "limit", mac: jevMac(many.token, nonce, "npm test", "limit") });
 		assert.equal(many.requests(), JEV_MAX_REQUESTS + 1);
 		assert.match(brokerNote(many, '{"jev":0.1}\n'.repeat(JEV_MAX_REQUESTS)) ?? "", /got 201 requests in this step, the gate asked 200, and it rated no more after 200: a command in the step used the broker's token/);
-		assert.equal(brokerNote(b, '{"jev":0.1}\n'.repeat(4)), undefined, "as many as the gate asked: no line");
+		assert.equal(brokerNote(b, '{"jev":0.1}\n'.repeat(10)), undefined, "as many as the gate asked: no line");
 		assert.equal(brokerNote(undefined, ""), undefined);
+		assert.equal(brokerNote(many, '{"jev":0.1}\n', JEV_MAX_REQUESTS), undefined, "the in-use retry: only this attempt's requests count");
+		assert.match(brokerNote(many, "", JEV_MAX_REQUESTS) ?? "", /got 1 request in this step, the gate asked 0/);
 	});
 
 	test("a failed key lookup is asked again at most once a minute; a key found is kept", async (t) => {
@@ -422,7 +454,7 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		assert.match("unavailable" in r ? r.unavailable : "", /exited 1 \(Pi lists a TypeSafe login, so the panel's Jev key row may still show one\)$/);
 	});
 
-	test("no engine test runs a real `pi auth` (a logging pi first on PATH, no CREW_PI)", (t) => {
+	test("no engine test runs a real `pi auth` (a logging pi first on PATH, no CREW_PI, also for an engine built with no env)", (t) => {
 		const dir = mkdtempSync(join(tmp, "path-pi-"));
 		const log = join(dir, "calls.log");
 		writeFileSync(join(dir, "pi.cjs"), `require("node:fs").appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + "\\n"); process.exit(1);\n`);
@@ -431,7 +463,8 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		// NODE_TEST_CONTEXT would make the child's runner report to this one instead of printing.
 		const { CREW_PI: _pi, CREW_HOME: _home, NODE_TEST_CONTEXT: _ctx, ...env } = process.env;
 		const path = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-		const r = spawnSyncNode(["--import", "./tests/setup.ts", "--test", "tests/durable-engine.test.ts", "tests/claude-engine.test.ts"], { ...env, [path]: `${dir}${process.platform === "win32" ? ";" : ":"}${env[path] ?? ""}` });
+		// CREW_TEST_NO_PI_GUARD: setup leaves CREW_PI unset, so an engine on process.env would reach this pi too.
+		const r = spawnSyncNode(["--import", "./tests/setup.ts", "--test", "--test-reporter=tap", "--test-timeout=120000", "tests/durable-engine.test.ts", "tests/claude-engine.test.ts"], { ...env, CREW_TEST_NO_PI_GUARD: "1", [path]: `${dir}${process.platform === "win32" ? ";" : ":"}${env[path] ?? ""}` });
 		assert.match(r.stdout, /# pass [1-9]/, "the engine tests ran");
 		assert.equal(r.status, 0, r.stdout.slice(-2000));
 		assert.ok(!existsSync(log) || !readFileSync(log, "utf8").includes("auth"), existsSync(log) ? readFileSync(log, "utf8") : "");

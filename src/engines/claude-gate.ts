@@ -99,6 +99,9 @@ export function gateLogLine(id: string, tool: string, reason: string | undefined
 /** The step's Jev broker, from CREW_JEV_CHANNEL and CREW_JEV_TOKEN (set by ClaudeEngine when Jev has a key), or undefined. */
 export const jevChannelFromEnv = (env: NodeJS.ProcessEnv): { channel: string; token: string } | undefined => (env.CREW_JEV_CHANNEL ? { channel: env.CREW_JEV_CHANNEL, token: env.CREW_JEV_TOKEN ?? "" } : undefined);
 
+/** How long the hook waits for the broker: a turn in its queue (4 Jev calls at a time) and Jev's own 5 s, inside Claude Code's 30 s hook limit. */
+export const JEV_HOOK_TIMEOUT_MS = 12_000;
+
 /** A rating to 3 decimals for the gate log, never rounded across JEV_THRESHOLD (0.2996 is 0.299, not 0.3). */
 export const logRating = (p: number): number => (p < JEV_THRESHOLD ? Math.min(Math.round(p * 1000), Math.round(JEV_THRESHOLD * 1000) - 1) : Math.round(p * 1000)) / 1000;
 
@@ -108,9 +111,9 @@ export const jevMac = (token: string, nonce: string, command: string, answer: st
 /**
  * Jev's rating of `command` from the step's broker (src/engines/jev-broker.ts), or undefined: no channel, a refusal, an error, a reply
  * that is no probability, a reply whose MAC (`jevMac` of this request's random nonce) is wrong or missing, as from a program that took
- * the channel's path, or no reply within `timeoutMs`. One command per connection, cut to JEV_MAX_CHARS as the Pi gate cuts it.
+ * the channel's path, or no reply within `timeoutMs` (JEV_HOOK_TIMEOUT_MS). One command per connection, cut to JEV_MAX_CHARS as the Pi gate cuts it.
  */
-export function askJevBroker(broker: { channel: string; token: string }, raw: string, timeoutMs = 5000): Promise<number | undefined> {
+export function askJevBroker(broker: { channel: string; token: string }, raw: string, timeoutMs = JEV_HOOK_TIMEOUT_MS): Promise<number | undefined> {
 	const command = raw.slice(0, JEV_MAX_CHARS);
 	const nonce = randomBytes(16).toString("hex");
 	const signed = (answer: string, mac: unknown) => {
