@@ -273,7 +273,7 @@ Do not set these by hand.
 
 **What a step gets.**
 
-- Only its role's tools: `read` is Read, Glob and Grep; `grep` is Grep; `find` and `ls` are Glob; `bash`, `edit` and `write` are Bash, Edit and Write. Plus Skill, for crew's skills only (northernaut-pi's `skills/` without `release`, as `crew-roles:<name>`). Never Agent, WebFetch, WebSearch, Config, PowerShell or an MCP tool. Arc's tools are left out: there is no MCP.
+- Only its role's tools: `read` is Read, Glob and Grep; `grep` is Grep; `find` and `ls` are Glob; `bash`, `edit` and `write` are Bash, Edit and Write. Plus Skill, for crew's skills only (northernaut-pi's `skills/` without `release`, as `crew-roles:<name>`). Never Agent, WebFetch, WebSearch, Config, PowerShell or an MCP tool. Arc's tools are left out: there is no MCP. The step's output then ends with the line "Claude Code steps have no Arc tools; left out: ..." with their names, so a UI step's reader knows Arc was not there.
 - No user, project or local settings, no plugins of yours, no MCP servers (`--restricted`, `--strict-mcp-config`), and crew's own config folder, not `~/.claude`.
 - Crew's permission gate as a PreToolUse hook on every tool call, from a copy crew takes at the step's start into `<CREW_HOME>/claude-steps/<session>/gate/`. It blocks on any failure (`onFailure: "block"`); a step whose stream has a tool call the hook did not log fails. The gate is the durable engine's: no Jev, so a command the gate cannot check is refused, and can park the job (#101).
 - A budget: `--max-budget-usd` is what the job's cost cap and crew's spending cap leave. A step that is killed reports no cost: crew counts $0 for it.

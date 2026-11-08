@@ -204,14 +204,18 @@ export class ClaudeEngine implements Engine {
 		});
 		await this.prepare(req, dir, source, names);
 		const files = { log, marker, login };
+		let result: StepResult;
 		try {
-			return await this.spawnStep({ ...req, prompt }, args, env, files);
+			result = await this.spawnStep({ ...req, prompt }, args, env, files);
 		} catch (e) {
 			// The session did start, but its mark was not written (cut off right after init): once more, as a resume.
 			if (!req.resume || resume || !(e as { sessionInUse?: boolean }).sessionInUse) throw e;
 			writeFileSync(log, "");
-			return this.spawnStep(req, argsFor(true), env, files);
+			result = await this.spawnStep(req, argsFor(true), env, files);
 		}
+		// Not in the spec's tool map (ADR 0021): Arc's MCP tools are left out, and the step's output says so for the person who reads it.
+		const arc = req.tools.filter((t) => (ARC_TOOLS as readonly string[]).includes(t));
+		return arc.length ? { ...result, text: `${result.text}\n\nClaude Code steps have no Arc tools; left out: ${arc.join(", ")}` } : result;
 	}
 
 	/**

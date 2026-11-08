@@ -35,7 +35,8 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 	test("a step's result: the final text, the cost, the tool calls (a subagent's too) and the refusals from the gate log", async () => {
 		const r = req();
 		const result = await engine().runStep(r);
-		assert.equal(result.text, "Done: the readme says demo. The permission gate refused the push and npm test.");
+		assert.equal(result.text, "Done: the readme says demo. The permission gate refused the push and npm test.\n\nClaude Code steps have no Arc tools; left out: mcp__arc__get_component");
+		assert.equal((await engine().runStep(req({ tools: ["read"] }))).text, "Done: the readme says demo. The permission gate refused the push and npm test.", "no Arc tool asked for: no line");
 		assert.equal(result.cost, 0.0421);
 		assert.equal(result.toolCalls, 4);
 		assert.deepEqual(result.blocked, ["git push origin main", "npm test"]);
