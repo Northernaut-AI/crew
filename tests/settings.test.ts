@@ -299,22 +299,22 @@ describe("tier2Paths", () => {
 		for (const g of ["src/payments/**", "**/*.sql", " a/** ", "a..b"]) assert.equal(globProblem(g), undefined, g);
 	});
 
-	test("a folder's list and the global one together hold at most 79 globs: the gate uses only the first 100 of CREW_TIER2_GLOBS (#145), and the built-in and always lists take 21 (#193)", () => {
+	test("a folder's list and the global one together hold at most 77 globs: the gate uses only the first 100 of CREW_TIER2_GLOBS (#145), and the built-in and always lists take 23 (#193, and .npmrc from northernaut-pi bfd6f12)", () => {
 		assert.equal(MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS - new Set([...DEFAULT_TIER2, ...ALWAYS_TIER2, ...CREW_ALWAYS_TIER2]).size);
-		assert.equal(MAX_SETTINGS_TIER2_GLOBS, 79);
+		assert.equal(MAX_SETTINGS_TIER2_GLOBS, 77);
 		const globs = (from: number, n: number) => Array.from({ length: n }, (_, i) => `d${from + i}/**`);
-		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 60), repos: { "/r": { tier2Paths: globs(0, 79) } } }), "a glob in both counts once");
-		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 39) } } }));
-		assert.throws(() => checkSettings({ tier2Paths: globs(0, 80) }), /tier2Paths: at most 79 globs \(the gate takes 100, and 21 go to the built-in and always-Tier-2 files\): remove 1$/);
-		assert.throws(() => checkSettings({ tier2Paths: globs(0, 89) }), /: remove 10$/, "says how many to remove");
-		assert.throws(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 40) } } }), /repos: \/r: tier2Paths: with the global tier2Paths, at most 79 globs \(80\): remove 1/);
-		assert.throws(() => updateSettings({ repos: { "/r": { tier2Paths: globs(0, 60) } } }, { tier2Paths: globs(60, 20) }), /at most 79 globs/, "a panel save of the global list too");
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 60), repos: { "/r": { tier2Paths: globs(0, 77) } } }), "a glob in both counts once");
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 37) } } }));
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 78) }), /tier2Paths: at most 77 globs \(the gate takes 100, and 23 go to the built-in and always-Tier-2 files\): remove 1$/);
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 87) }), /: remove 10$/, "says how many to remove");
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 38) } } }), /repos: \/r: tier2Paths: with the global tier2Paths, at most 77 globs \(78\): remove 1/);
+		assert.throws(() => updateSettings({ repos: { "/r": { tier2Paths: globs(0, 60) } } }, { tier2Paths: globs(60, 20) }), /at most 77 globs/, "a panel save of the global list too");
 		const repo = mkdtempSync(join(tmpdir(), "crew-limit-"));
 		const home = mkdtempSync(join(tmpdir(), "crew-limit-home-"));
-		saveSettings(home, { tier2Paths: globs(0, 79) });
+		saveSettings(home, { tier2Paths: globs(0, 77) });
 		assert.equal(gateTier2Globs({ repo, riskMap: {} }, home).length, 100, "no risk-map.yml: the most the settings take still fits the gate, with the built-in and always lists");
 		writeFileSync(join(repo, "risk-map.yml"), "tier2:\n");
-		assert.equal(gateTier2Globs({ repo, riskMap: { globs: [] } }, home).length, 90, "an empty map: the always lists and the settings");
+		assert.equal(gateTier2Globs({ repo, riskMap: { globs: [] } }, home).length, 88, "an empty map: the always lists and the settings");
 	});
 
 	test("the panel sets the global list, trimmed; an empty list clears the key", () => {

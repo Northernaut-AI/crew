@@ -1,6 +1,6 @@
 /**
  * Commands that read the process environment (#205), for both engines' gate (`needsJev` in durable-gate.ts): such a command never goes
- * to Jev. Imports nothing: the Claude Code step's gate snapshot copies this file next to durable-gate.ts (src/engines/claude.ts).
+ * to Jev. northernaut-pi bfd6f12 ports it as `readsEnvironment`, which `needsJev` asks too; this copy stays for older pins. Imports nothing: the Claude Code step's gate snapshot copies this file next to durable-gate.ts (src/engines/claude.ts).
  */
 
 /** Shells, and interpreters that run a here-string or here-document (`tclsh <<< ...`, `python3 <<EOF`). */

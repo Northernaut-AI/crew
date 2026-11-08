@@ -20,6 +20,8 @@ export const BUILTIN_REASONS = {
 	".github/**": "CI and workflows",
 	"package.json": "dependencies and scripts",
 	"**/package.json": "dependencies and scripts",
+	".npmrc": "npm's registry and its tokens",
+	"**/.npmrc": "npm's registry and its tokens",
 	"migrations/**": "database migrations",
 	"supabase/migrations/**": "database migrations",
 	"**/auth/**": "sign-in and access",
@@ -29,14 +31,15 @@ export const BUILTIN_REASONS = {
 
 /**
  * Built-in entries that are removed and put back together (#143): the double-star form also matches no folder, so it protects the
- * root package.json (or .env) too, and removing one entry of a pair alone frees nothing there. One row each, so a half removal cannot be saved here.
+ * root package.json (or .env, or .npmrc) too, and removing one entry of a pair alone frees nothing there. One row each, so a half removal cannot be saved here.
  */
-export const BUILTIN_PAIRS = [[".env*", "**/.env*"], ["package.json", "**/package.json"]];
+export const BUILTIN_PAIRS = [[".env*", "**/.env*"], ["package.json", "**/package.json"], [".npmrc", "**/.npmrc"]];
 
 /** What a removal of these entries risks most, beyond the confirm sheet's first sentence (northernaut-pi ADR 0004). */
 const EXCLUDE_RISKS = {
 	".env*": "These files hold secrets.",
 	".github/**": "A changed workflow runs with the repo's secrets once a person pushes the branch.",
+	".npmrc": "A changed registry with a token line such as _authToken=${VAR} sends that variable's value to another server at the next npm call.",
 };
 
 /** The built-in list as rows: an Always entry alone, a pair together, any other entry alone. */

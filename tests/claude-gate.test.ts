@@ -41,6 +41,17 @@ describe("claudeDecision: the tool map (#172)", () => {
 		assert.equal(bash("npm test", { allowedCommands: ["npm test"] }), undefined, "an allowed command");
 	});
 
+	test("Claude Code's `cd \"<project>\" &&` prefix: a read-only compound command runs, a `cd` elsewhere is no read, a quoted writing option is Tier 2 (northernaut-pi bfd6f12)", () => {
+		const cd = `cd "${root.replaceAll("\\", "/")}" &&`; // as Claude Code writes it on Windows too: forward slashes
+		assert.equal(bash(`${cd} ls && cat package.json`), undefined, "no Tier 2 refusal for a read");
+		assert.equal(bash(`${cd} cat pi`), undefined, "a read-only compound command starts no agent");
+		assert.equal(startsAgent(`${cd} cat pi`, rules), "names a nested agent (claude or pi)", "with no root: the single-command reading, as before");
+		assert.equal(startsAgent(`${cd} cat pi`, rules, root), undefined);
+		assert.match(bash(`${cd} pi --print x`) ?? "", /names a nested agent/, "not read-only: the agent check runs");
+		assert.equal(bash("cd sub && git status"), "Unchecked command (blocked: no UI to confirm): cd sub && git status");
+		assert.match(bash("git diff '--output=package.json'") ?? "", /^Command touches Tier 2 or unchecked path\(s\): package\.json /);
+	});
+
 	test("a grant allows only the exact command", () => {
 		const granted = { grantedCommands: ["npm run build"] };
 		assert.equal(bash("npm run build", granted), undefined);

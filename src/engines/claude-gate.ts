@@ -17,7 +17,7 @@ import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { gateDecision, type GateInput, type GateRules, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, MAX_ASK_CHARS, needsJev } from "./durable-gate.ts";
+import { gateDecision, type GateInput, type GateRules, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, MAX_ASK_CHARS, needsJev, readOnlyCommand } from "./durable-gate.ts";
 
 /** What the hook reads from the step's environment (set by ClaudeEngine, never from crew's own shell). */
 export interface ClaudeGateContext {
@@ -151,11 +151,12 @@ export function askJevBroker(broker: { channel: string; token: string }, raw: st
 
 /**
  * The Pi gate's last rule for a Bash command `reason` refused as unchecked (`needsJev`): Jev's rating through the broker decides
- * (`jevDecision`), and `jev` is what the gate log records. Every other refusal, and every call with no broker, stays as it is.
+ * (`jevDecision`), and `jev` is what the gate log records. Every other refusal, and every call with no broker, stays as it is. `rules`:
+ * the step's gate rules, whose `readsEnvironment` `needsJev` asks too.
  */
-export async function withJev(tool: string, input: unknown, reason: string | undefined, broker: { channel: string; token: string } | undefined, timeoutMs?: number): Promise<{ reason: string | undefined; jev?: number | "unavailable" }> {
+export async function withJev(tool: string, input: unknown, reason: string | undefined, broker: { channel: string; token: string } | undefined, rules?: Pick<GateRules, "readsEnvironment">, timeoutMs?: number): Promise<{ reason: string | undefined; jev?: number | "unavailable" }> {
 	const command = tool === "Bash" ? (input as { command?: unknown } | undefined)?.command : undefined;
-	if (!broker || typeof command !== "string" || !needsJev(reason, command)) return { reason };
+	if (!broker || typeof command !== "string" || !needsJev(reason, command, rules)) return { reason };
 	const p = await askJevBroker(broker, command, timeoutMs);
 	return { reason: jevDecision(p, command), jev: p === undefined ? "unavailable" : logRating(p) };
 }
@@ -225,11 +226,12 @@ const NAMES_AGENT = "names a nested agent (claude or pi)";
  * dropped, as the shell drops them (`c\laude`), and as path separators (`C:\tools\claude.exe`). Any position counts, which is wider
  * than "as a command name" on purpose (`cd pi && npm test` is refused too): it fails closed. A line continuation (`cla\` and a
  * newline, then `ude`) is joined first, as the shell joins it, and a glob word counts when it matches an agent's name (`./bin/cl*de`).
- * A plainly read-only command (`grep -rn claude src`) is not refused: it cannot start anything.
+ * A plainly read-only command (`grep -rn claude src`) is not refused: it cannot start anything; with `root`, also a read-only compound
+ * one (`cd "<root>" && cat pi`), as the gate reads it for the Bash tool.
  */
-export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords">): string | undefined {
+export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords">, root?: string): string | undefined {
 	const command = raw.replace(/\\\r?\n/g, "");
-	if (rules.isReadOnly(command)) return undefined;
+	if (root === undefined ? rules.isReadOnly(command) : readOnlyCommand(rules, command, root, true)) return undefined;
 	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return NAMES_AGENT;
 	const words = rules.shellWords(command);
 	const syntax = uncheckable(command, words);
@@ -321,7 +323,7 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 	};
 	if (tool === "Bash") {
 		if (typeof input.command !== "string") return "Bash call with no command";
-		const agent = startsAgent(input.command, rules);
+		const agent = startsAgent(input.command, rules, ctx.root);
 		if (agent) return `crew ${ctx.role} may not run a command that ${agent}: an agent would run with no crew gate: ${input.command}`;
 		return gateDecision({ ...base, tool: "bash", command: input.command }, rules)?.reason;
 	}

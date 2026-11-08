@@ -348,6 +348,24 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		assert.equal(needsJev("Unchecked command (blocked: no UI to confirm): undefined", undefined as unknown as string), false);
 	});
 
+	test("the gate rules' readsEnvironment (northernaut-pi bfd6f12) refuses with crew's readsEnv: either one keeps a command from Jev", async (t) => {
+		for (const c of ENV_READERS) assert.equal(rules.readsEnvironment(c), true, `the gate's copy knows ${c}`);
+		for (const c of ["npm test", "git status", "cd venv && pytest", "go env"]) assert.equal(rules.readsEnvironment(c), false, c);
+		const onlyGate = { readsEnvironment: (c: string) => c === "npm run show" };
+		const reason = "Unchecked command (blocked: no UI to confirm): npm run show";
+		assert.equal(readsEnv("npm run show"), false);
+		assert.equal(needsJev(reason, "npm run show"), true, "crew's copy alone: Jev");
+		assert.equal(needsJev(reason, "npm run show", onlyGate), false, "the gate's reader says yes: refused");
+		assert.equal(needsJev("Unchecked command (blocked: no UI to confirm): printenv", "printenv", { readsEnvironment: () => false }), false, "crew's reader says yes: refused");
+		assert.equal(needsJev(reason, "npm run show", {}), true, "rules with no readsEnvironment (older pins): crew's copy");
+		assert.equal(needsJev(reason, "npm run show", { readsEnvironment: () => { throw new Error("boom"); } }), false, "a reader that throws: refused");
+		const asked: string[] = [];
+		const b = await startJevBroker(tmp, async (c) => (asked.push(c), 0));
+		t.after(() => b.close());
+		assert.deepEqual(await withJev("Bash", { command: "npm run show" }, reason, b, onlyGate), { reason });
+		assert.deepEqual(asked, [], "the hook passes its rules: Jev was never asked");
+	});
+
 	test("isSecret and withoutSecrets: every kind of secret name, a URL with a password; the rest stays", () => {
 		for (const k of ["OPENAI_API_KEY", "NPM_TOKEN", "MY_SECRET", "PGPASSWORD", "MYSQL_PASSWD", "AZURE_CREDENTIALS", "SSH_PRIVATE", "AWS_BEARER_TOKEN_BEDROCK", "GOOGLE_APPLICATION_CREDENTIALS", "typesafe_key", "CREW_JEV_TOKEN"]) assert.ok(isSecret(k, "x"), k);
 		assert.ok(isSecret("DATABASE_URL", "postgres://u:p@h/db"));

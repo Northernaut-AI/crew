@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, type SpawnOptions, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { remainingUsd } from "../src/budget.ts";
 import { checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
 import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
@@ -35,6 +36,15 @@ const ran = () => JSON.parse(readFileSync(`${s.out}.json`, "utf8")) as { args: s
 /** The value after `flag`, which must be there; `valueOf`: null when it is not. */
 const valueOf = (args: string[], flag: string): string | null => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
 const value = (args: string[], flag: string): string => valueOf(args, flag) ?? assert.fail(`no ${flag} in ${args.join(" ")}`);
+/** A stream of the fixture's init, one Bash call per command (each with its result) and the fixture's end: `<dir>/<name>.jsonl`. */
+function bashStream(name: string, commands: string[]): string {
+	const lines = readFileSync(STEP_STREAM, "utf8").split("\n").filter(Boolean);
+	const esc = (c: string) => JSON.stringify(c).slice(1, -1);
+	const calls = commands.flatMap((c, i) => [lines[3].replaceAll("git push origin main", esc(c)).replaceAll("toolu_02push", `toolu_0${i}${name}`), lines[4].replaceAll("toolu_02push", `toolu_0${i}${name}`)]);
+	const file = join(s.dir, `${name}.jsonl`);
+	writeFileSync(file, [lines[0], ...calls, ...lines.slice(-2)].join("\n") + "\n");
+	return file;
+}
 
 test("the default command: claude; on Windows the first claude.exe or claude.cmd on PATH (npm puts only claude.cmd there)", () => {
 	assert.equal(defaultClaudeCommand({ PATH: "/usr/bin" }, "linux", () => true), "claude");
@@ -248,6 +258,32 @@ describe("ClaudeEngine (#172)", () => {
 		assert.deepEqual(none.asks, [{ command: "npm test", reason: "Unchecked command" }], "no key: as before #205");
 		assert.equal(ran().env.CREW_JEV_CHANNEL, undefined);
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_IN_USE: "1", TYPESAFE_API_KEY: KEY }), { jev }).runStep(req()), (e: Error) => /already in use/.test(e.message) && !e.message.includes(KEY), "no key in an error");
+	});
+
+	test("the hook asks the step's gate rules' readsEnvironment too: a reader only the gate knows never reaches Jev (northernaut-pi bfd6f12)", async () => {
+		const piRepo = join(s.dir, "npi-reader");
+		cpSync(s.piRepo, piRepo, { recursive: true });
+		const fixture = JSON.stringify(pathToFileURL(join(import.meta.dirname, "fixtures", "gate-rules.ts")).href);
+		writeFileSync(join(piRepo, "extensions", "lib", "gate-rules.ts"), `import { readsEnvironment as r } from ${fixture};\nexport * from ${fixture};\nexport const readsEnvironment = (c) => c === "npm run show" || r(c);\n`);
+		const asked: string[] = [];
+		const jev = async (): Promise<JevAccess> => ({ from: "TYPESAFE_API_KEY", classify: async (c) => (asked.push(c), 0) });
+		const step = await new ClaudeEngine({ command: s.claude, home: s.home, piRepo, env: fakeEnv({ FAKE_CLAUDE_STREAM: bashStream("reader", ["npm run show", "npm test"]) }), jev }).runStep(req());
+		assert.deepEqual(asked, ["npm test"]);
+		assert.deepEqual(step.asks, [{ command: "npm run show", reason: "Unchecked command" }]);
+	});
+
+	test("northernaut-pi bfd6f12: `cd \"<project>\" && cat package.json` is allowed with no Jev; `cd sub && git status` is no read; a quoted writing option is Tier 2", async () => {
+		const commands = [`cd "${s.project.replaceAll("\\", "/")}" && cat package.json`, "cd sub && git status", "git diff '--output=package.json'"];
+		const stream = bashStream("bfd6f12", commands);
+		const asked: string[] = [];
+		const jev = async (): Promise<JevAccess> => ({ from: "TYPESAFE_API_KEY", classify: async (c) => (asked.push(c), 0.9) });
+		const r = req();
+		const step = await engine(fakeEnv({ FAKE_CLAUDE_STREAM: stream }), { jev }).runStep(r);
+		const log = parseGateLog(readFileSync(join(s.home, "claude-steps", r.sessionId, "gate-log.jsonl"), "utf8"));
+		assert.deepEqual(log.map((l) => [l.command, l.decision, l.jev]), [[commands[0], "allow", undefined], [commands[1], "deny", 0.9], [commands[2], "deny", undefined]]);
+		assert.deepEqual(asked, ["cd sub && git status"], "only the cd elsewhere reaches Jev");
+		assert.deepEqual(step.asks, [{ command: "cd sub && git status", reason: "Jev: possibly destructive (90%)", jev: 0.9 }]);
+		assert.deepEqual(step.tier2Blocked, ["package.json"]);
 	});
 
 	test("#205: after the in-use retry, the broker's note compares only that attempt's requests with its gate log", async () => {
