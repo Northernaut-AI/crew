@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, type SpawnOptions, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -33,12 +33,13 @@ const value = (args: string[], flag: string): string => valueOf(args, flag) ?? a
 describe("ClaudeEngine (#172)", () => {
 	test("a claude.cmd runs through cmd.exe /d /s /c with every argument quoted, and the line reads back as the same arguments", async () => {
 		let seen: { cmd: string; args: readonly string[]; verbatim?: boolean } | undefined;
-		const spawnClaude = ((cmd: string, args: readonly string[], o: { windowsVerbatimArguments?: boolean }) => {
+		const spawnClaude = ((cmd: string, args: readonly string[], o: SpawnOptions) => {
 			seen = { cmd, args, verbatim: o.windowsVerbatimArguments };
-			// What cmd.exe /s /c does with the line: drop the outer quotes, then run the quoted words. Here: Node runs the fake with them.
+			// What cmd.exe /s /c does with the line: drop the outer quotes, then run the quoted words. Here: Node runs the fake with them,
+			// quoted by Node again (not verbatim, or a script path with a space breaks on Windows).
 			const words = [...args[3].slice(1, -1).matchAll(/"([^"]*)"/g)].map((m) => m[1]);
-			return spawn(process.execPath, [s.script, ...words.slice(1)], o as never);
-		}) as unknown as typeof spawn;
+			return spawn(process.execPath, [s.script, ...words.slice(1)], { ...o, windowsVerbatimArguments: false });
+		}) as typeof spawn;
 		const cmd = join(s.dir, "Program Files", "claude.cmd");
 		const result = await new ClaudeEngine({ command: cmd, home: s.home, piRepo: s.piRepo, env: fakeEnv(), spawnClaude }).runStep(req());
 		assert.equal(result.toolCalls, 4);
