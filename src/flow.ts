@@ -4,7 +4,7 @@ import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from "./budget.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from "./flow-asks.ts";
-import { addWorktreeMap, afterBranch, newJob, type StartOptions } from "./flow-new-job.ts";
+import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
@@ -96,22 +96,8 @@ export class Crew {
 	/** The branch or worktree, then the loop. Also once a person approved a triage stop (#114), from what the job saved. */
 	private async setUp(job: Job, repo: string, opts: StartOptions): Promise<Job> {
 		if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) { job.pushUrlWas = pushUrlChange(this.store.dir, repo, job.pushUrl); this.store.save(job); } // before any step; CI pushes with its checkout's credentials (#80)
-		if (opts.worktree) {
-			try {
-				// The worktree's own risk-map.yml too (#159), checked before the add (#163); over the gate's limits: cancelled, no worktree or branch left.
-				job.repo = await this.actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined, (globs, afterSetup) => addWorktreeMap(job, dirname(this.store.dir), globs, afterSetup));
-			} catch (err) {
-				return this.stop(job, "cancelled", `worktree setup failed: ${err instanceof Error ? err.message : err}`); // cancelled, not failed: a resume must never fall back to your checkout
-			}
-			this.store.save(job);
-		} else {
-			try {
-				await this.actions.prepareBranch(repo, job.branch, opts.base);
-			} catch (err) {
-				this.stop(job, "cancelled", `branch setup failed: ${err instanceof Error ? err.message : err}`); // not left in planning, where a resume would plan on whatever is checked out
-				throw err;
-			}
-		}
+		const cancel = await prepareTree(this.actions, job, repo, opts, dirname(this.store.dir), () => this.store.save(job), (note) => this.stop(job, "cancelled", note));
+		if (cancel) return this.stop(job, "cancelled", cancel); // cancelled, not failed: a resume must never fall back to your checkout
 		const ciStop = await afterBranch(this.actions, job, dirname(this.store.dir)); // the start commit's scripts (#176), a conflict fix's merge (#94), CI's base
 		return ciStop ? this.stop(job, "needs_human", ciStop) : this.advance(job);
 	}

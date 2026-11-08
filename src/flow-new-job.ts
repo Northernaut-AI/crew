@@ -68,6 +68,31 @@ export async function saveRepoCommands(job: Job, sha: string, home: string): Pro
 }
 
 /**
+ * The job's own branch in `repo`, or its worktree (`opts.worktree`, crew board), moved from `Crew.setUp` (src/flow.ts) for its file limit.
+ * A worktree that cannot be made: the note to cancel the job with (no worktree or branch is left). A branch that cannot be made: `cancel`
+ * runs, then the error goes on, so the job is never left in planning, where a resume would plan on whatever is checked out.
+ */
+export async function prepareTree(actions: Actions, job: Job, repo: string, opts: StartOptions, home: string, save: () => void, cancel: (note: string) => void): Promise<string | undefined> {
+	if (opts.worktree) {
+		try {
+			// The worktree's own risk-map.yml too (#159), checked before the add (#163); over the gate's limits: cancelled, no worktree or branch left.
+			job.repo = await actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined, (globs, afterSetup) => addWorktreeMap(job, home, globs, afterSetup));
+		} catch (err) {
+			return `worktree setup failed: ${err instanceof Error ? err.message : err}`;
+		}
+		save();
+		return undefined;
+	}
+	try {
+		await actions.prepareBranch(repo, job.branch, opts.base);
+	} catch (err) {
+		cancel(`branch setup failed: ${err instanceof Error ? err.message : err}`);
+		throw err;
+	}
+	return undefined;
+}
+
+/**
  * The setup once the job's branch or worktree exists, moved from `Crew.setUp` (src/flow.ts) for its file limit: the start commit's
  * scripts (#176), a conflict fix's merge, which starts in the loop before its plan (#94), and a CI job's PR base and base commit. The
  * note of a CI job that cannot run (no test command), else undefined.
