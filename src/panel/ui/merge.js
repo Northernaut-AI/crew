@@ -11,6 +11,7 @@ export const settingsSkips = (s, proven = false) => ({ plan: s.skipPlanApproval 
 /** The stop list (`localStops` in src/list-stops.ts), in the words a person reads. Fixed text. */
 export const STOP_LIST = [
 	"a Tier 2 file: the risk-map.yml list, or crew's built-in list with .env files, .github, package.json, .npmrc and migrations (Files that need a person, below)",
+	"a file that changes how crew or your tools run: .crew.json, risk-map.yml, .pi, Claude Code config, git hooks (.githooks, .husky, the core.hooksPath folder), package manager config (.npmrc, .yarnrc, .yarn, .pnpmfile.cjs, bunfig.toml, pnpm-workspace.yaml), .gitmodules or a nested git repository. Crew always stops for these, with or without a risk map",
 	"a tracked file deleted that the plan does not name (one the plan names stops at the plan instead)",
 	"a file that looks like a secret: a .env file, a key, a certificate, a keystore, a vault or credentials file",
 ];

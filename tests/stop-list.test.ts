@@ -8,7 +8,7 @@ import { type FileChange, needsPerson } from "../src/list-stops.ts";
 import { boardJobOptions } from "../src/board-cli.ts";
 import { checkSettings, resolveRunOptions } from "../src/settings.ts";
 import { gateProven } from "../src/engine.ts";
-import { ignoredPaths } from "../src/git-base.ts";
+import { hooksGlob, ignoredPaths } from "../src/git-base.ts";
 import { execFileSync } from "node:child_process";
 import type { Actions, Job } from "../src/types.ts";
 
@@ -59,9 +59,9 @@ describe("the stop list: each entry stops an unattended push, with its reason (#
 		assert.equal(await push([f("src/a.ts", { removed: 10 }), f("docs/a.md", { status: "added" })]), undefined);
 	});
 
-	test("only Tier 2, deletions and secrets: lockfiles, manifests, migrations and CI config off the repo's Tier 2 list pass (owner's ruling)", async () => {
+	test("only Tier 2, crew's always list, deletions and secrets: lockfiles, manifests, migrations and CI config off the repo's Tier 2 list pass (owner's ruling)", async () => {
 		const mapped = job({ riskMap: { globs: ["src/payments/**"] } });
-		const others = [".github/workflows/ci.yml", "package.json", "pnpm-lock.yaml", "Cargo.toml", "go.sum", "db/migrations/1.sql", ".husky/pre-commit", ".crew.json"].map((p) => f(p));
+		const others = [".github/workflows/ci.yml", "package.json", "pnpm-lock.yaml", "Cargo.toml", "go.sum", "db/migrations/1.sql", "src/big.ts"].map((p) => f(p));
 		assert.equal(await push(others, mapped), undefined);
 		assert.match((await push([f("src/payments/pay.ts")], mapped)) ?? "", /a Tier 2 path from risk-map\.yml \(src\/payments\/pay\.ts\)/);
 		assert.match((await push([f(".env.production")], mapped)) ?? "", /looks like a secret/, "a .env file stops also when the risk map leaves .env out");
@@ -140,5 +140,43 @@ describe("a force-added git-ignored file stops the push (#188 fix round 1)", { s
 		const actions = { diffChanges: async () => [f("config/local.json", { status: "added" }), f("src/a.ts")], ignoredPaths } as unknown as Actions;
 		const stop = await unattendedPushStop(actions, job({ repo }), "b".repeat(40), false, home());
 		assert.match(stop ?? "", /looks like a secret \(.*git-ignored file\) \(config\/local\.json\)/);
+	});
+});
+
+describe("crew always stops: files that change how crew or your tools run (fix round 2)", () => {
+	const ALWAYS = [".crew.json", ".githooks/pre-push", ".husky/pre-commit", ".gitmodules", "web/.npmrc", ".yarnrc", ".yarnrc.yml", ".yarn/releases/yarn.cjs", ".pnpmfile.cjs", "bunfig.toml", "pnpm-workspace.yaml", "risk-map.yml", ".pi/settings.json", "product-pack.yml", ".claude/settings.json", ".mcp.json", "CLAUDE.md"];
+	for (const map of [{}, { globs: ["src/payments/**"] }]) {
+		for (const path of ALWAYS) {
+			test(`${path}, ${map.globs ? "with" : "without"} a risk map`, async () => {
+				const stop = await push([f(path)], job({ riskMap: map }));
+				assert.match(stop ?? "", new RegExp(`(changes how crew or your tools run|Tier 2 path).*\\(${path.replaceAll(".", "\\.").replaceAll("/", "\\/")}\\)`));
+			});
+		}
+		test(`a nested git repository, ${map.globs ? "with" : "without"} a risk map`, async () => {
+			assert.match((await push([f("vendor/lib", { status: "added", gitlink: true })], job({ riskMap: map }))) ?? "", /changes how crew or your tools run .*\(vendor\/lib\)/);
+		});
+	}
+
+	test("the folder core.hooksPath names stops too", async () => {
+		const actions = { diffChanges: async () => [f("scripts/hooks/pre-commit")], hooksGlob: async () => ["scripts/hooks/**"] } as unknown as Actions;
+		assert.match((await unattendedPushStop(actions, job({ riskMap: { globs: [] } }), "b".repeat(40), false, home())) ?? "", /changes how crew or your tools run .*\(scripts\/hooks\/pre-commit\)/);
+	});
+
+	test("no setting removes them: tier2Exclude and tier2Paths only touch the Tier 2 row", async () => {
+		const h = home({ tier2Exclude: [".npmrc", "**/.npmrc", "package.json", "**/package.json"] });
+		assert.match((await push([f(".npmrc")], job(), h)) ?? "", /changes how crew or your tools run/);
+	});
+});
+
+describe("hooksGlob reads core.hooksPath (fix round 2)", { skip: process.platform === "win32" }, () => {
+	test("a folder in the repo is a glob; unset, absolute or outside is none", async () => {
+		const repo = join(tmp, `hooks${n++}`);
+		mkdirSync(repo);
+		execFileSync("git", ["init", "-q"], { cwd: repo });
+		assert.deepEqual(await hooksGlob(repo), []);
+		for (const [value, want] of [["./scripts/hooks/", ["scripts/hooks/**"]], [".husky/_", [".husky/_/**"]], ["/etc/hooks", []], ["../elsewhere", []]] as const) {
+			execFileSync("git", ["config", "core.hooksPath", value], { cwd: repo });
+			assert.deepEqual(await hooksGlob(repo), [...want], value);
+		}
 	});
 });

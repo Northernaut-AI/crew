@@ -1088,7 +1088,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("the stop list in plain words: one line for each row crew checks", () => {
 		assert.equal(STOP_LIST.length, localStops([]).length, "one line per row");
 		const note = stopListNote();
-		for (const words of ["Tier 2", ".env", "secret", "deleted", "risk-map.yml"]) assert.ok(note.includes(words), words);
+		for (const words of ["Tier 2", ".env", "secret", "deleted", "risk-map.yml", "changes how crew or your tools run", ".crew.json", "git hooks"]) assert.ok(note.includes(words), words);
 		assert.doesNotMatch(note, /lines changed|lines removed|binary/, "a big change alone never stops a local job");
 		assert.match(ui("settings.js"), /\$\{stopListNote\(\)\}/);
 	});

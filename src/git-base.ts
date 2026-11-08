@@ -49,6 +49,13 @@ export async function mergeHead(repo: string): Promise<string | undefined> {
 
 const STATUS: Record<string, FileChange["status"]> = { A: "added", D: "deleted" };
 
+/** The folder the checkout's `core.hooksPath` names inside the repo, as a glob (`.husky/_/**`), or none (unset, or outside the repo). */
+export async function hooksGlob(repo: string): Promise<string[]> {
+	const dir = await run("git", ["config", "--get", "core.hooksPath"], repo).catch((e: Error & { exitCode?: number | null }) => (e.exitCode === 1 ? "" : Promise.reject(e))); // 1: unset
+	const rel = dir.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+	return rel && !rel.startsWith("/") && !/^[A-Za-z]:/.test(rel) && !rel.startsWith("~") && !rel.split("/").includes("..") ? [`${rel}/**`] : [];
+}
+
 /** Which of `paths` the checkout's ignore rules ignore (#188): a git-ignored file a step force-added. `--no-index`: tracked files too. */
 export async function ignoredPaths(repo: string, paths: string[]): Promise<string[]> {
 	if (!paths.length) return [];

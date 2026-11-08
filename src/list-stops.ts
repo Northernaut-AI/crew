@@ -87,8 +87,11 @@ export const LIST_STOPS: ListStopRow[] = [
 const SECRET = /(^|\/)(\.env(?!\.example$)[^/]*|id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.pgpass|\.htpasswd|(credentials|secrets?)(\.[\w.-]+)?|[^/]*service[-_]?account[^/]*\.json)$|\.(pem|key|crt|cer|der|p12|pfx|jks|keystore|ppk|asc|gpg|pgp|kdbx|age|vault|tfvars|tfstate(\.backup)?)$/i;
 
 /** A local job's stop list (#188): `planned` is the deletions its plan names, which stopped at the plan, so a person saw them. */
-export const localStops = (planned: string[], ignored: string[] = []): ListStopRow[] => [
+export const localStops = (planned: string[], ignored: string[] = [], hooks: string[] = []): ListStopRow[] => [
 	{ id: "tier2", rule: "a Tier 2 path (risk-map.yml or settings)", ruleFor: tier2Rule, stops: true, hits: (f, tier2) => tier2Hits(paths(f), tier2.map(globOf)) },
+	// Crew always stops (fix round 2, main's rules and git rows): files that change how crew or your tools run, with or without a risk
+	// map, and no setting or .crew.json takes them out. `hooks`: the folder the main checkout's core.hooksPath names, as a glob.
+	{ id: "crew-always", rule: "a file that changes how crew or your tools run (crew's or the gate's rules, .crew.json, Claude Code config, git hooks, package manager config, a nested git repository or .gitmodules)", stops: true, hits: (f) => [...tier2Hits(paths(f), [...RULES_GLOBS, ...hooks]), ...paths(f.filter((c) => c.gitlink || GIT_FILES.test(c.path)))] },
 	{ id: "deleted", rule: "a tracked file deleted that the plan does not name", stops: true, hits: (f) => paths(f.filter((c) => c.status === "deleted" && !planned.includes(c.path))) },
 	// `ignored`: added files the main checkout's ignore rules ignore, force-added (a local config, a file worktreeCopy copied in).
 	{ id: "secrets", rule: "a file that looks like a secret (.env, a key, a certificate, a keystore, a vault or credentials file, a git-ignored file)", stops: true, hits: (f) => paths(f).filter((p) => SECRET.test(p) || ignored.includes(p)) },
@@ -117,9 +120,9 @@ export function listStopNote(files: FileChange[], tier2: Tier2Glob[], rows = LIS
  * as it was. A local job: the stop list; on a plan's paths (no `plan`) a planned deletion stops, and on the real diff the deletions `plan`
  * names (the job's plan, which stopped for them) do not stop again. A big change alone never calls the person.
  */
-export function needsPerson(job: Job, files: FileChange[], home: string, plan = "", ignored: string[] = []): string | undefined {
+export function needsPerson(job: Job, files: FileChange[], home: string, plan = "", ignored: string[] = [], hooks: string[] = []): string | undefined {
 	if (job.listRun) return listStopNote(files, jobTier2Sources(job, home));
-	return listStopNote(files, jobTier2Sources(job, home), localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored), "stop list");
+	return listStopNote(files, jobTier2Sources(job, home), localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored, hooks), "stop list");
 }
 
 /**
@@ -145,15 +148,17 @@ export const listPlanStop = (job: Job, plan: string, home: string, skipped = !!j
 export async function stopListPush(actions: Actions, job: Job, base: string | undefined, head: string, home: string, plan: string): Promise<string | undefined> {
 	let files: FileChange[];
 	let ignored: string[] = [];
+	let hooks: string[] = [];
 	try {
 		if (!base || !actions.diffChanges) throw new Error("these actions cannot list a diff");
 		files = await actions.diffChanges(job.repo, base, head);
 		const added = files.filter((f) => f.status === "added").map((f) => f.path);
 		if (!job.listRun && actions.ignoredPaths) ignored = await actions.ignoredPaths(job.baseRepo ?? job.repo, added); // the main checkout's rules
+		if (!job.listRun && actions.hooksGlob) hooks = await actions.hooksGlob(job.baseRepo ?? job.repo);
 	} catch (e) {
 		return `${job.listRun ? "list run stop" : "stop list"}: crew could not list the change (${e instanceof Error ? e.message : e}): a person decides`;
 	}
-	return needsPerson(job, files, home, plan, ignored);
+	return needsPerson(job, files, home, plan, ignored, hooks);
 }
 
 /** The job checks before crew merges the PR of a list job: the verdict, the cost, and that the PR's head is the commit crew reviewed and pushed. */
