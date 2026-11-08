@@ -3,17 +3,18 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, groupJobs, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
+import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
+import { inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 /** Every stylesheet of the panel, in the order the pages load them. */
-const allCss = () => ["app.css", "board.css", "settings.css", "docs.css"].map(ui).join("\n");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js"].map(ui).join("\n");
+const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "docs.css"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "inbox.js", "jobs.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -189,16 +190,60 @@ describe("panel UI helpers", () => {
 		assert.equal(formatElapsed(3_900_000), "1h 5m");
 	});
 
-	test("the job list puts what waits for you first, then what runs, and keeps the server's order in each group", () => {
-		const j = (id: string, next: string) => ({ id, next });
-		const groups = groupJobs([j("old-done", "none"), j("a", "approve"), j("run", "watch"), j("b", "resume"), j("c", "reject"), j("new-done", "none")]);
-		assert.deepEqual(groups.map((g: { title: string }) => g.title), ["Waiting for you", "Running", "Finished"]);
-		assert.deepEqual(groups[0].jobs.map((x: { id: string }) => x.id), ["a", "b", "c"]);
-		assert.deepEqual(groups[1].jobs.map((x: { id: string }) => x.id), ["run"]);
-		assert.deepEqual(groups[2].jobs.map((x: { id: string }) => x.id), ["old-done", "new-done"]);
-		assert.deepEqual(groupJobs([j("x", "none")]).map((g: { title: string }) => g.title), ["Finished"], "an empty group is not shown");
-		assert.deepEqual(groupJobs([]), []);
+	test("the inbox: Needs you first (also when empty), held push approvals apart, then Running, then Finished today and earlier, folded", () => {
+		const now = Date.parse("2026-11-08T15:00:00");
+		const today = new Date(now - 3_600_000).toISOString();
+		const before = new Date(now - 3 * 86_400_000).toISOString();
+		const j = (id: string, next: string, updatedAt = today) => ({ id, next, updatedAt });
+		const jobs = [j("old-done", "none", before), j("a", "approve"), j("run", "watch"), j("b", "resume"), j("held", "approve"), j("c", "reject"), j("new-done", "none")];
+		const groups = inboxGroups(jobs, ["held"], now);
+		assert.deepEqual(groups.map((g: { key: string }) => g.key), ["needs", "held", "running", "today", "earlier"]);
+		assert.deepEqual(groups.map((g: { jobs: { id: string }[] }) => g.jobs.map((x) => x.id)), [["a", "b", "c"], ["held"], ["run"], ["new-done"], ["old-done"]]);
+		assert.deepEqual(groups.map((g: { collapsed?: boolean }) => !!g.collapsed), [false, true, false, true, true], "Needs you and Running are open; the rest fold");
+		assert.deepEqual(inboxGroups([j("x", "watch")], [], now).map((g: { key: string }) => g.key), ["needs", "running"], "Needs you shows even when empty; other empty groups do not");
+		assert.deepEqual(inboxGroups([], [], now).map((g: { jobs: unknown[] }) => g.jobs.length), [0]);
 		assert.deepEqual(["approve", "resume", "reject", "watch", "none"].map((next) => isWaiting({ next })), [true, true, true, false, false]);
+	});
+
+	test("a card's one action follows the job's state, and opens the same confirm sheet as the job page", () => {
+		const parked = (cmds: object[]) => ({ status: "needs_human", pendingCommands: cmds });
+		assert.deepEqual(primaryAction({ status: "awaiting_plan_approval" }), { action: "approve", label: "Approve plan" });
+		assert.deepEqual(primaryAction({ status: "awaiting_push_approval" }), { action: "accept", label: "Approve push" });
+		assert.deepEqual(primaryAction(parked([{ command: "npm run build", reason: "r", role: "worker", round: 1 }])), { action: "approve", label: "Grant for this repo" });
+		assert.equal(primaryAction(parked([{ command: "rm -rf x", why: "a deletion", role: "worker", round: 1 }])), null, "nothing to grant: the job page says what to do by hand");
+		for (const status of ["needs_human", "failed", "over_budget", "planning", "working", "done", "cancelled", "proposal"]) assert.equal(primaryAction({ status }), null, status);
+		assert.match(waitReason(parked([{ command: "npm run build", reason: "r", role: "worker", round: 1 }])), /^Asks to run 1 command: npm run build/);
+		assert.equal(waitReason({ status: "awaiting_push_approval", verdict: "APPROVE" }), "The review says APPROVE. Ready to push.");
+		assert.equal(waitReason({ status: "failed", note: "boom\nsecond line" }), "Failed: boom");
+		assert.equal(waitReason({ status: "working" }), "No process runs it. Resume or reject it on the job page.");
+		const jobs = ui("jobs.js");
+		assert.match(jobs, /data-confirm="\$\{act\.action\}" data-id="\$\{esc\(j\.id\)\}"/, "the card's button is the job page's confirm button");
+		assert.doesNotMatch(jobs, /data-confirm="(reject|delete)"/, "Reject and Delete stay on the job page");
+		assert.match(ui("screens.js"), /const base = state\.bases\?\.jobId === job\.id \? state\.prBase : "";/, "a branch chosen on another job's page does not go with a card's Approve push");
+	});
+
+	test("the stage bar: Plan, Work, Review, Push, the mark on the stage where the job is, said in words", () => {
+		const at = (status: string, extra = {}) => stageOf({ status, ...extra });
+		assert.deepEqual(STAGES, ["Plan", "Work", "Review", "Push"]);
+		assert.deepEqual(at("planning", { liveRun: "r1" }), { index: 0, mark: "current" });
+		assert.deepEqual(at("awaiting_plan_approval"), { index: 0, mark: "waits" });
+		assert.deepEqual(at("working", { runner: 42 }), { index: 1, mark: "current" });
+		assert.deepEqual(at("working"), { index: 1, mark: "waits" }, "nothing drives it: it waits for you");
+		assert.deepEqual(at("reproducing", { liveRun: "r1" }), { index: 1, mark: "current" });
+		assert.deepEqual(at("reviewing", { liveRun: "r1" }), { index: 2, mark: "current" });
+		assert.deepEqual(at("awaiting_push_approval"), { index: 3, mark: "waits" });
+		assert.deepEqual(at("pushing", { liveRun: "r1" }), { index: 3, mark: "current" });
+		assert.deepEqual(at("done"), { index: 4, mark: "done" });
+		assert.deepEqual(at("needs_human", { pendingCommands: [{ command: "x", role: "worker", round: 1 }], steps: [{ role: "reviewer" }] }), { index: 1, mark: "waits" }, "parked: the stage of the role that asked");
+		assert.deepEqual(at("needs_human", { steps: [{ role: "worker" }, { role: "reviewer" }] }), { index: 2, mark: "waits" });
+		assert.deepEqual(at("failed", { steps: [{ role: "planner" }, { role: "worker" }] }), { index: 1, mark: "stopped" });
+		assert.deepEqual(at("failed"), { index: 0, mark: "stopped" }, "failed at setup");
+		const bar = stageBar({ status: "awaiting_push_approval" });
+		assert.equal((bar.match(/<li /g) ?? []).length, 4);
+		assert.match(bar, /Plan<span class="sr">: done<\/span>[^]*Review<span class="sr">: done<\/span>[^]*<li class="st waits" aria-current="step">[^]*Push<span class="sr">: needs you<\/span>/);
+		assert.match(stageBar({ status: "failed", steps: [{ role: "worker" }] }), /Work<span class="sr">: failed<\/span>[^]*Review<span class="sr">: not yet<\/span>/);
+		assert.match(stageBar({ status: "done" }), /Push<span class="sr">: done<\/span>/);
+		assert.doesNotMatch(stageBar({ status: "done" }), /aria-current/, "nothing left to mark");
 	});
 
 	test("relative time reads as an age, and bad input never prints Invalid Date", () => {
@@ -215,7 +260,7 @@ describe("panel UI helpers", () => {
 	});
 
 	test("the address is the screen: tabs and jobs round-trip, and anything else is the job list", () => {
-		for (const tab of ["jobs", "board", "logs", "improve", "system", "settings"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
+		for (const tab of ["jobs", "board", "logs", "improve", "system", "settings", "more"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
 		assert.deepEqual(parseRoute(`#job/${ID}`), { tab: "jobs", jobId: ID });
 		assert.equal(routeFor({ tab: "logs", jobId: null }), "#logs");
 		assert.equal(routeFor({ tab: "jobs", jobId: ID }), `#job/${ID}`);
@@ -235,7 +280,17 @@ describe("panel UI files", () => {
 		assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/);
 		assert.match(html, /rel="manifest" href="\/manifest\.webmanifest"/);
 		assert.match(html, /color-scheme/);
-		for (const tab of ["jobs", "board", "logs", "improve", "system", "settings"]) assert.match(html, new RegExp(`data-tab="${tab}"`));
+		assert.deepEqual([...html.matchAll(/data-tab="(\w+)"/g)].map((m) => m[1]), NAV, "the navigation is NAV, in order");
+	});
+
+	test("the navigation has at most five items; More holds Improve, System and Docs, and is marked on their screens", () => {
+		assert.deepEqual(NAV, ["jobs", "board", "logs", "settings", "more"]);
+		assert.ok(NAV.length <= 5);
+		assert.deepEqual(MORE.map((m: { title: string }) => m.title), ["Improve", "System", "Docs"]);
+		for (const m of MORE) assert.match(moreScreen(), new RegExp(`href="${m.href}"`));
+		assert.deepEqual(["jobs", "board", "logs", "settings", "more", "improve", "system"].map(navTab), ["jobs", "board", "logs", "settings", "more", "more", "more"]);
+		for (const tab of NAV) assert.equal(parseRoute(`#${tab}`).tab, tab, "every item is a screen");
+		assert.match(ui("app.js"), /b\.dataset\.tab === navTab\(tab\)/);
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
@@ -349,13 +404,15 @@ describe("panel UI files", () => {
 	});
 
 	test("jobs are real links, nav icons are SVG, and the wide layout drops the phone tab bar", () => {
-		assert.match(uiCode(), /<a class="card[^"]*" href="\$\{esc\(routeFor/);
+		assert.match(uiCode(), /<a class="card-link" href="\$\{href\}"/);
+		assert.match(ui("jobs.js"), /const href = esc\(routeFor\(/);
 		const html = ui("index.html");
-		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, 6);
+		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, 5);
 		assert.doesNotMatch(html, /[▤◫≡⚙]/);
 		const css = allCss();
 		assert.match(css, /@media \(min-width: 960px\)[^]*--rail/);
-		assert.match(css, /@media \(min-width: 1100px\)[^]*\.split/);
+		assert.match(css, /@media \(min-width: 768px\) \{\n\t\.split \{/, "two panes from 768 px up");
+		assert.match(ui("core.js"), /const SPLIT = "\(min-width: 768px\)";/, "the script splits at the same width");
 		assert.match(css, /--bar: 0px/);
 	});
 

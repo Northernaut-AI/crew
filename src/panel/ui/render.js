@@ -244,15 +244,6 @@ export function formatElapsed(ms) {
 /** The server's `next` says a person must act. */
 export const isWaiting = (j) => j.next === "approve" || j.next === "resume" || j.next === "reject";
 
-/** The job list by what you do next. Each group keeps the server's order; an empty one is left out. */
-export function groupJobs(jobs) {
-	return [
-		{ title: "Waiting for you", jobs: jobs.filter(isWaiting) },
-		{ title: "Running", jobs: jobs.filter((j) => j.next === "watch") },
-		{ title: "Finished", jobs: jobs.filter((j) => !isWaiting(j) && j.next !== "watch") },
-	].filter((g) => g.jobs.length);
-}
-
 /** The folder a job works for: a Board job runs in a worktree, but it belongs to the checkout it came from. */
 export const jobFolder = (job) => job.baseRepo ?? job.repo;
 
@@ -356,7 +347,7 @@ export function relTime(t, now = Date.now()) {
 	return at.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-const TABS = ["jobs", "board", "logs", "improve", "system", "settings"];
+const TABS = ["jobs", "board", "logs", "improve", "system", "settings", "more"];
 
 /** The screen an address names. The address is untrusted and the job id goes into an API path, so it must look like an id. */
 export function parseRoute(hash) {

@@ -1,0 +1,69 @@
+// The job list (the inbox): Needs you first, each card with its one action; then Running, then what finished, folded. Moved out of screens.js for its file limit.
+import { inboxGroups, primaryAction, stageBar, waitReason } from "/inbox.js";
+import { summaryHtml } from "/layers.js";
+import { esc, folderName, groupByFolder, isWaiting, jobFolder, relTime, routeFor, STATUSES, statusChip } from "/render.js";
+import { taskParts } from "/markdown.js";
+import { api, chip, state, stuckChip, time } from "/core.js";
+
+/** A number from a job file, which a step can write: never markup on the page (#36). */
+const num = (v) => esc(String(Number(v)));
+const money = (v, digits) => esc(Number(v).toFixed(digits));
+
+/** The card's head and its title. The title is the link, and it covers the whole card, so a tap anywhere opens the job. */
+function cardHead(j) {
+	const href = esc(routeFor({ tab: "jobs", jobId: j.id }));
+	return `<div class="row"><span class="chip folder" title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
+		<h3 class="title"><a class="card-link" href="${href}" ${state.jobId === j.id ? `aria-current="true"` : ""}>${esc(taskParts(j.task).title)}</a></h3>`;
+}
+
+/**
+ * A job that waits for you: why, in one line, and its action as a real button, which opens the same confirm sheet as the job page.
+ * The Open button is for the eye only: the title is already the link for a keyboard and a screen reader.
+ */
+function needsCard(j) {
+	const act = primaryAction(j);
+	const href = esc(routeFor({ tab: "jobs", jobId: j.id }));
+	return `<article class="card job-card tone-${statusChip(j.status).tone}">${cardHead(j)}
+		<p class="why">${esc(waitReason(j))}</p>
+		${stageBar(j)}
+		<div class="row card-do">${act ? `<button class="btn primary" data-confirm="${act.action}" data-id="${esc(j.id)}">${esc(act.label)}</button>` : ""}<a class="btn" href="${href}" tabindex="-1" aria-hidden="true">Open</a><span class="meta num">$${money(j.costTotal, 2)} of $${num(j.costCap)} · round ${num(j.round)}</span></div>
+	</article>`;
+}
+
+/** A job that runs or finished: one compact row with its stage bar. */
+const jobRow = (j) => `<article class="card job-row tone-${statusChip(j.status).tone}">${cardHead(j)}${stageBar(j)}</article>`;
+
+const jobCard = (j) => (isWaiting(j) ? needsCard(j) : jobRow(j));
+
+const groupHead = (g) => `<h2 class="group-title" id="g-${g.key}">${esc(g.title)} <span class="count">${g.jobs.length}<span class="sr"> ${g.jobs.length === 1 ? "job" : "jobs"}</span></span>${g.path ? ` <span class="mono meta" title="${esc(g.path)}">${esc(g.path)}</span>` : ""}</h2>`;
+
+/** A folded group keeps your choice across the refresh that rebuilds the page (the toggle handler saves it under data-step). */
+function groupHtml(g) {
+	const cards = g.jobs.map(jobCard).join("");
+	if (!g.collapsed) return `<section class="group-sec" aria-labelledby="g-${g.key}">${groupHead(g)}${cards || `<p class="none">Nothing needs you.</p>`}</section>`;
+	const key = `group:${g.key}`;
+	return `<details class="group-sec" data-step="${key}" ${state.openSteps[key] ? "open" : ""}><summary>${groupHead(g)}</summary>${cards}</details>`;
+}
+
+export async function jobList() {
+	const { status, q, folder } = state.filters;
+	// Unfiltered, the list is the one render() already fetches for the waiting count (#36).
+	const jobs = await (status || q ? api(`/api/jobs?${new URLSearchParams({ ...(status && { status }), ...(q && { q }) })}`) : state.allJobs ?? api("/api/jobs"));
+	const byFolder = state.jobsView === "folder";
+	const folders = [...new Set(jobs.map(jobFolder))];
+	const shown = folder && !byFolder ? jobs.filter((j) => jobFolder(j) === folder) : jobs;
+	const report = await (state.summary ?? Promise.resolve(undefined)).catch(() => undefined); // the calls that can wait (#182)
+	const digest = summaryHtml(report, !!state.openSteps.digest);
+	const groups = byFolder ? groupByFolder(shown) : inboxGroups(shown, report?.held ?? []);
+	const viewBtn = (id, label) => `<button class="seg-btn" data-jobs-view="${id}" aria-pressed="${state.jobsView === id}">${label}</button>`;
+	const pill = (path, label) => `<button class="pill" data-folder="${esc(path)}" aria-pressed="${folder === path}" ${path ? `title="${esc(path)}"` : ""}>${esc(label)}</button>`;
+	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : `<p class="empty">No jobs yet. Start one with New job.</p>`;
+	// The summary row comes right after what needs you: it is what crew did without you.
+	const body = byFolder ? groups.map((g) => `${groupHead(g)}${g.jobs.map(jobCard).join("")}`).join("") : groups.map((g) => `${groupHtml(g)}${g.key === "needs" ? digest : ""}`).join("");
+	return `<div class="stack">
+		<div class="row toolbar"><input class="field grow" id="f-q" type="search" placeholder="Search" value="${esc(q)}" aria-label="Search jobs"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select><button class="fab" data-new-job>+ New job</button></div>
+		<div class="row"><div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>
+		${!byFolder && folders.length > 1 ? `<div class="pills" role="group" aria-label="Folder">${pill("", "All folders")}${folders.map((p) => pill(p, folderName(p))).join("")}</div>` : ""}</div>
+		<div class="stack jobs-list" data-results>${shown.length ? body : none}</div>
+	</div>`;
+}

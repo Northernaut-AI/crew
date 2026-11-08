@@ -58,7 +58,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, inbox.js, jobs.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -1084,7 +1084,6 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `nextHint` | The next-step sentence. |
 | `explainStop` | Why a failed or needs-you job stopped, and what to do: provider error, commands the gate blocked, failing tests. |
 | `isWaiting` | True when the job's `next` says that a person must act. |
-| `groupJobs` | Sorts the job list into Waiting for you, Running and Finished. |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
 | `pathArg` | A path from a job file, ready to paste into a shell, or nothing if it holds shell characters. |
 | `STATUSES` | Every job status, for the status filter. A test keeps it equal to `JobStatus`. |
@@ -1148,7 +1147,9 @@ What the other page files share.
 | `api` | Calls the API with the token. |
 | `banner`, `showBanner` | The top warning. |
 | `notify` | The message at the bottom: results and errors. |
-| `chip`, `stuckChip`, `short`, `time`, `isSplit` | Small render helpers. |
+| `chip`, `stuckChip`, `short`, `time` | Small render helpers. |
+| `isSplit`, `SPLIT` | Two panes (the inbox and the job) from 768 px up. |
+| `showWaiting` | The tab's waiting count and the page title; a change of the count is said once in the `#live` region. |
 | `sheet`, `closeSheet` | The sheets: native `<dialog>` elements. |
 | `perform` | Starts an action. |
 
@@ -1192,7 +1193,25 @@ The layers before a person on the page (#208, #180, #182). No DOM access: the te
 | `precedentsSection` | **Your earlier answers**: the precedents per folder, each with **Remove** (`removePrecedent` in `settings.js` posts it). A reverted job's answer says crew does not use it. |
 | `answersHtml` | The job page's **Answered without you**: the answers and the judge's checkpoints. |
 | `grantScope` | The park sheet's choice: **This repo from now on** (the default) or **Only this job** (`once`). |
-| `summaryHtml` | The Jobs page: the newest summary that is due, with links, and when the next is. The waiting count (`showWaiting` in `core.js`) leaves out held push approvals. |
+| `summaryHtml` | The Jobs page: one row that folds out (**crew answered N things for you since HH:MM UTC · Show**) to the newest summary that is due, with links, and when the next is. The waiting count (`showWaiting` in `core.js`) leaves out held push approvals. |
+
+## src/panel/ui/inbox.js
+
+The Jobs page as an inbox, the stage bar and the navigation. No DOM access: the tests import it. Job text goes through `esc`.
+
+| Name | Purpose |
+| --- | --- |
+| `inboxGroups` | The groups in order: **Needs you** (shown also when empty), the push approvals held for the summary, **Running**, **Finished today** and **Finished earlier** (folded). |
+| `primaryAction` | The card's one button: **Approve plan**, **Grant for this repo** (a parked job with a grantable command) or **Approve push**, or none. It opens the job page's confirm sheet. |
+| `waitReason` | Why a job waits for you, in one line. |
+| `STAGES`, `stageOf`, `stageBar` | The stage bar: Plan, Work, Review, Push. `stageOf` gives the stage and its mark (current, waits, stopped, done); `stageBar` draws it with each stage's state in words for a screen reader. |
+| `NAV`, `MORE`, `navTab`, `moreScreen` | The five navigation items; More holds Improve, System and Docs, and is marked on their screens. A test keeps `index.html` equal to `NAV`. |
+
+## src/panel/ui/jobs.js
+
+| Name | Purpose |
+| --- | --- |
+| `jobList` | The inbox: the search, status, group and folder filters, then the groups of `inboxGroups`, with the summary row after **Needs you**. A waiting job is a card with its reason, stage bar and action; the others are compact rows. The title is the link and covers the card. |
 
 ## src/panel/ui/budget.js
 
@@ -1256,8 +1275,8 @@ The rows of that section: **Add path** (the button or Enter), **Remove**, the **
 | `confirm` | The sheet that asks before an action. |
 | `prBasePicker` | The branch choice for a reviewed job. |
 | `newJobSheet`, `updateJobNotice` | The New job dialog. |
-| `jobsScreen`, `jobList`, `jobCard`, `jobDetail`, `stepBlock` | The Jobs tab. |
-| `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen`, `SCREENS` | The other tabs, and the list of all tabs. |
+| `jobsScreen`, `jobDetail`, `stepBlock` | The Jobs tab: one pane on a phone, the inbox beside the job from 768 px. The job page puts its decision box after the plan, the review, or a parked job's commands. |
+| `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen`, `SCREENS` | The other tabs (More is `moreScreen` in `inbox.js`), and the list of all screens. |
 
 ## src/panel/ui/app.js
 
@@ -1291,7 +1310,7 @@ The handbook page.
 | `index.html` | The panel page. |
 | `docs.html` | The handbook page. |
 | `app.css` | The shared styles: colours (light and dark), layout, cards, sheets, navigation. |
-| `board.css`, `settings.css`, `docs.css` | The Board and the folder picker, the Settings tab, and the handbook page. Loaded after `app.css`; each file stays under 400 lines. |
+| `board.css`, `settings.css`, `jobs.css`, `docs.css` | The Board and the folder picker, the Settings tab, the Jobs inbox with the stage bar and the decision box, and the handbook page. Loaded after `app.css`; each file stays under 400 lines. |
 | `sw.js` | Service worker: network first, cache as the fallback. |
 | `manifest.webmanifest`, `icon.svg` | Install data. |
 

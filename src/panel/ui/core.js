@@ -78,7 +78,9 @@ const skipChip = (j) => {
 const stuckChip = (j) => (stalled(j) ? `<span class="chip attention">Stuck?</span>` : "");
 const short = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 const time = (t) => (t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
-const isSplit = () => matchMedia("(min-width: 1100px)").matches;
+/** The list and the job side by side, from a small tablet up. app.js re-renders when this changes. */
+const SPLIT = "(min-width: 768px)";
+const isSplit = () => matchMedia(SPLIT).matches;
 
 // ---- actions and the confirm sheet ----
 function sheet(html, wide = false) {
@@ -117,6 +119,10 @@ function showWaiting(jobs, held = []) {
 	badge.hidden = !n;
 	badge.innerHTML = `${n}<span class="sr"> waiting</span>`;
 	document.title = n ? `(${n}) crew panel` : "crew panel";
+	// Said once when the count changes, not at every refresh, and never on the first paint.
+	const live = $("#live");
+	if (live.dataset.n !== undefined && live.dataset.n !== String(n)) live.textContent = n ? `${n} ${n === 1 ? "job needs" : "jobs need"} you.` : "Nothing needs you now.";
+	live.dataset.n = String(n);
 }
 
-export { $, api, banner, chip, closeSheet, isSplit, notify, perform, pref, setPref, sheet, short, showBanner, showWaiting, skipChip, state, stuckChip, time, token, view };
+export { $, api, banner, chip, closeSheet, isSplit, SPLIT, notify, perform, pref, setPref, sheet, short, showBanner, showWaiting, skipChip, state, stuckChip, time, token, view };

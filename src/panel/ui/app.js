@@ -1,6 +1,7 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, linkify, parseRoute, routeFor } from "/render.js";
-import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, state, token, view } from "/core.js";
+import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view } from "/core.js";
+import { navTab } from "/inbox.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
@@ -11,7 +12,9 @@ let painted = null;
 function focusKey(el) {
 	if (el.id) return `#${CSS.escape(el.id)}`;
 	if (el.matches("a[href]")) return `a[href="${CSS.escape(el.getAttribute("href"))}"]`;
-	for (const attr of ["data-confirm", "data-run", "data-jobs-view", "data-folder", "data-pick-folder", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+	// Every inbox card has the same action: the job id tells them apart.
+	if (el.dataset.confirm) return `[data-confirm="${CSS.escape(el.dataset.confirm)}"][data-id="${CSS.escape(el.dataset.id ?? "")}"]`;
+	for (const attr of ["data-run", "data-jobs-view", "data-folder", "data-pick-folder", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
 	return null;
 }
 
@@ -83,7 +86,7 @@ async function render() {
 
 function markTab(tab) {
 	for (const b of document.querySelectorAll("[data-tab]")) {
-		if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
+		if (b.dataset.tab === navTab(tab)) b.setAttribute("aria-current", "page");
 		else b.removeAttribute("aria-current");
 	}
 }
@@ -350,7 +353,7 @@ document.addEventListener("toggle", (ev) => {
 	if (key) state.openSteps[key] = ev.target.open;
 }, true);
 addEventListener("hashchange", showRoute);
-matchMedia("(min-width: 1100px)").addEventListener("change", () => render());
+matchMedia(SPLIT).addEventListener("change", () => render());
 
 // ---- live updates (Server-Sent Events), with a slow poll as the fallback ----
 function live() {
