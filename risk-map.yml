@@ -41,6 +41,7 @@ tier2:
   - "src/merge-gh.ts"
   - "src/revert-net.ts"
   - "src/gate-proof.ts"
+  - "src/ci-refs.ts"
   - "src/engines/**"
   - "package.json"
   - "tsconfig.json"

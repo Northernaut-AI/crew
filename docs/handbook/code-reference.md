@@ -824,7 +824,7 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | Name | Purpose |
 | --- | --- |
 | `LIST_STOPS`, `ListStopRow` | A list run's table (ADR 0012). Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (any letter case, not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, Claude Code config, git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. `listStopNote` takes another table (`localStops`) and prefix too. |
-| `CI_GLOBS` | CI config (`.github/workflows/**`, `.github/actions/**`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, Woodpecker, Jenkinsfile, Semaphore, AppVeyor, Cloud Build, CodeBuild, Tekton): auto merge never merges a PR that changes it. |
+| `CI_GLOBS` | CI config (`.github` and the CI folders as paths of their own, `.github/workflows/**`, `.github/actions/**`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, Woodpecker, Jenkinsfile, Semaphore, AppVeyor, Cloud Build, CodeBuild, Tekton): auto merge never merges a PR that changes it. |
 | `localStops` | A local job's stop list: a Tier 2 path; crew always stops (files that change how crew or your tools run: the rules row's globs, `.crew.json`, git hooks and the `core.hooksPath` folder, package manager config, `TOOL_RUN_GLOBS`, gitlinks and `.gitmodules`); a tracked file deleted that the plan does not name; a file that looks like a secret. |
 | `needsPerson` | The one check of whether an unattended change needs a person (#188): a list job's table, or a local job's `localStops`, on the job's Tier 2 globs; on a plan's paths a planned deletion stops, on the diff (with the job's plan) it does not stop again, and the added files the main checkout ignores count as secrets. The note starts `stop list:` (`list run stop:` for a list job). |
 | `TOOL_RUN_GLOBS` | Also always a stop in a local job: agent context files Pi loads into every step (`AGENTS.md`, `AGENTS.override.md`, in any folder), hook managers (`lefthook.yml`, `lefthook.yaml`, `.lefthook.yml`, `.lefthook.yaml`, `lefthook-local.yml`, `lefthook-local.yaml`, `.lefthook-local.yml`, `.pre-commit-config.yaml`, `.overcommit.yml`, `.huskyrc*`, `.lintstagedrc*`, `lint-staged.config.*`, `simple-git-hooks*`, `.simple-git-hooks*`), editor and dev-environment runners (`.vscode/tasks.json`, `.vscode/launch.json`, `.devcontainer/**`, `.devcontainer.json`, `mise.toml`, `.mise.toml`, `.tool-versions`, `.envrc`). Not in a list run's table. |
@@ -882,7 +882,14 @@ What auto merge and the revert net read on GitHub, through gh from crew's home. 
 | `rerun` | One re-run of a red check before a revert: an Actions job by its job id, any other check run by GitHub's rerequest. |
 | `CheckRun`, `checkRuns`, `red`, `green` | The check runs on a commit, the newest of each name; a run that finished red (failure, timed out, startup failure; not cancelled) or green (success). |
 
-## src/revert-net.ts
+## src/ci-refs.ts
+
+CI config outside the known CI paths: the files that the CI config at a PR's head names as local. Auto merge refuses a PR that changes them.
+
+| Name | Purpose |
+| --- | --- |
+| `localRefs` | The globs one CI file names as local, read wide on purpose: GitHub's `uses: ./dir` (the folder; `./` alone is every file), GitLab's `include` (`local:` and any .yml path that is not a URL), Azure's `template:` (from the repo's top and from the file's folder; not `x.yml@repo`), a Jenkinsfile's `load`. |
+| `ciGlobsAt`, `MAX_CI_FILES` | `CI_GLOBS` plus every file the CI config at a commit names as local, and what those name in turn, read from GitHub's tree and blobs. Throws when the tree is cut short, a file cannot be read, or there are more than `MAX_CI_FILES` (200) to read. |
 
 | Name | Purpose |
 | --- | --- |

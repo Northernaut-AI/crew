@@ -10,6 +10,7 @@ import { callsFile } from "../src/calls.ts";
 import { listPrecedents, precedentsFor, recordDecisions, recordOutcome } from "../src/decisions.ts";
 import { Crew } from "../src/flow.ts";
 import { type RequiredCheck, requiredChecks } from "../src/merge-gh.ts";
+import { localRefs } from "../src/ci-refs.ts";
 import { type GhExec, jsonValue, oneLine } from "../src/pr.ts";
 import { autoMergeFor, checkSettings, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
@@ -46,6 +47,10 @@ interface Gh {
 	changedFiles?: number | null;
 	/** The merge commit's parent is on the base branch (REST compare). */
 	parentOnBase?: boolean;
+	/** The files at the PR's head, path to text (GitHub's tree and blobs); `tree: "truncated"` or `"fails"`: GitHub cuts it short or fails. */
+	tree: Record<string, string> | "truncated" | "fails";
+	/** A blob read fails. */
+	blobFails?: boolean;
 	/** The PR's files, as GitHub lists them. */
 	files: { filename: string; status: string; deletions: number }[];
 	reruns: string[];
@@ -62,7 +67,7 @@ interface Gh {
 function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 	const gh: Gh = {
 		pr: { state: "OPEN", head: HEAD, base: "main", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", rollup: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] },
-		required: [{ name: "ci", bucket: "pass" }], reviews: [], reruns: [], ci: { workflows: 1, suites: 1, baseRuns: 1, baseStatuses: 0 }, files: [{ filename: "src/a.ts", status: "modified", deletions: 0 }], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
+		required: [{ name: "ci", bucket: "pass" }], reviews: [], reruns: [], ci: { workflows: 1, suites: 1, baseRuns: 1, baseStatuses: 0 }, tree: { ".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n      - uses: actions/checkout@v4\n", "src/a.ts": "" }, files: [{ filename: "src/a.ts", status: "modified", deletions: 0 }], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
 	};
 	const ok = (out: string) => ({ code: 0, out });
 	const answer: GhExec = async (cmd, args) => {
@@ -87,6 +92,15 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		if (a === "pr" && b === "merge") return gh.mergeFails ? { code: 1, out: gh.mergeFails } : ((gh.pr.state = "MERGED"), ok(""));
 		if (a === "api" && b === "graphql") return ok("1\n".repeat(gh.threads));
 		if (a === "api" && b === "-X") return gh.rerunOk ? (gh.reruns.push(args[3]), ok("")) : { code: 1, out: "HTTP 403: cannot re-run" };
+		if (a === "api" && /git\/trees\//.test(b)) {
+			if (gh.tree === "fails") return { code: 1, out: "HTTP 502" };
+			const tree = gh.tree;
+			return ok(tree === "truncated" ? "true\n" : ["false", ...Object.keys(tree).map((path, i) => JSON.stringify({ path, sha: `blob${i}` }))].join("\n"));
+		}
+		if (a === "api" && /git\/blobs\/blob\d+$/.test(b)) {
+			const tree = gh.tree as Record<string, string>;
+			return gh.blobFails ? { code: 1, out: "HTTP 404" } : ok(Object.values(tree)[Number(/blob(\d+)$/.exec(b)![1])]);
+		}
 		if (a === "api" && /pulls\/7\/files/.test(b)) return ok(gh.files.map((x) => JSON.stringify(x)).join("\n"));
 		if (a === "api" && /pulls\/7\/reviews$/.test(b)) return ok(gh.reviews.map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /actions\/workflows|check-suites|commits\?sha=|\/status$|check-runs\?per_page=1$/.test(b)) {
@@ -782,6 +796,46 @@ describe("auto merge never merges a PR that changes CI (fix round 2)", () => {
 		assert.equal(job.status, "done");
 		assert.match(s.calls(), /crew left PR #7 open: it changes CI \(\.circleci\/config\.yml\), so its own checks cannot be trusted/);
 	});
+
+	// fix round 3: a symlink in place of the folder, and what the CI config at the head names as local
+	const file = (filename: string, status = "modified") => ({ filename, status, deletions: 0 });
+	const WF = ".github/workflows/ci.yml";
+	const refused: [string, Partial<Gh>, RegExp][] = [
+		["a symlink in place of .github/workflows", { files: [file(".github/workflows", "added")] }, /changes CI \(\.github\/workflows\)/],
+		["a symlink in place of .github/actions", { files: [file(".github/actions", "added")] }, /changes CI \(\.github\/actions\)/],
+		["a symlink in place of .github", { files: [file(".github", "added")] }, /changes CI \(\.github\)/],
+		["a local action a workflow uses", { tree: { [WF]: "steps:\n  - uses: ./tools/ci/setup\n", "tools/ci/setup/action.yml": "runs: {}\n" }, files: [file("tools/ci/setup/action.yml")] }, /changes CI \(tools\/ci\/setup\/action\.yml\)/],
+		["a script inside an action that a local action uses", { tree: { [WF]: "steps:\n  - uses: './a'\n", "a/action.yml": "runs:\n  steps:\n    - uses: ./b\n", "b/action.yml": "runs: {}\n", "b/run.sh": "" }, files: [file("b/run.sh")] }, /changes CI \(b\/run\.sh\)/],
+		["a GitLab include: local file", { tree: { ".gitlab-ci.yml": "include:\n  - local: '/ci/build.yml'\n  - remote: 'https://example.com/x.yml'\n", "ci/build.yml": "" }, files: [file("ci/build.yml")] }, /changes CI \(ci\/build\.yml\)/],
+		["a GitLab include as a plain path, included by an include", { tree: { ".gitlab-ci.yml": "include: 'ci/a.yml'\n", "ci/a.yml": "include:\n  - local: ci/b.yml\n", "ci/b.yml": "" }, files: [file("ci/b.yml")] }, /changes CI \(ci\/b\.yml\)/],
+		["an Azure template from the pipeline's own folder", { tree: { ".azure-pipelines/main.yml": "steps:\n- template: ../ci/build.yml\n", "ci/build.yml": "" }, files: [file("ci/build.yml")] }, /changes CI \(ci\/build\.yml\)/],
+		["an Azure template from the repo's top", { tree: { "azure-pipelines.yml": "steps:\n- template: ci/steps.yml\n- template: other.yml@templates\n", "ci/steps.yml": "" }, files: [file("ci/steps.yml")] }, /changes CI \(ci\/steps\.yml\)/],
+		["a Groovy file a Jenkinsfile loads", { tree: { Jenkinsfile: "def lib = load 'ci/lib.groovy'\n", "ci/lib.groovy": "" }, files: [file("ci/lib.groovy")] }, /changes CI \(ci\/lib\.groovy\)/],
+	];
+	for (const [what, gh, note] of refused) {
+		test(`never merges, left open at once: ${what}`, async () => {
+			const s = setup({ gh });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(s.merges().length, 0);
+			assert.match(job.autoMerge?.result ?? "", note);
+			assert.match(job.autoMerge?.result ?? "", /so its own checks cannot be trusted: a person merges it/);
+		});
+	}
+
+	for (const [what, gh] of [["GitHub cuts the head's tree short", { tree: "truncated" }], ["the tree read fails", { tree: "fails" }], ["a workflow cannot be read", { blobFails: true }]] as const) {
+		test(`crew cannot read the CI config at the head, so it does not merge: ${what}`, async () => {
+			const s = setup({ gh });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(s.merges().length, 0);
+			assert.match(job.autoMerge?.result ?? "", /left PR #7 open: 30 minutes passed \(last look: a GitHub read failed/);
+		});
+	}
+
+	test("a file the CI config does not name still merges; remote and other-repo references are not local", async () => {
+		const s = setup({ gh: { tree: { [WF]: "steps:\n  - uses: actions/checkout@v4\n  - uses: docker://alpine\n  - uses: ./tools/ci/setup\n", "tools/ci/setup/action.yml": "", "src/a.ts": "" } } });
+		await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 1);
+	});
 });
 
 describe("the gh-error path checks the merge commit (fix round 2)", () => {
@@ -845,5 +899,15 @@ describe("gh as it answers on the owner's PC (gh 2.102.0, fix round 3)", () => {
 		const job = await driveAutoMerge(s.d, s.job.id);
 		assert.equal(s.merges().length, 1, job.autoMerge?.result);
 		assert.match(job.autoMerge?.result ?? "", /crew merged PR #7 \(squash, aaaaaaa\); main stayed green after crew's merge \(ccccccc\)/);
+	});
+});
+
+describe("what CI config names as local (fix round 3)", () => {
+	test("each CI system's local references, and what is not local", () => {
+		assert.deepEqual(localRefs(".github/workflows/x.yml", "github", "- uses: ./x/y/\n- uses: \"./.github/workflows/r.yml\"\n- uses: o/a@v1\n"), ["x/y", "x/y/**", ".github/workflows/r.yml", ".github/workflows/r.yml/**"]);
+		assert.deepEqual(localRefs(".github/workflows/x.yml", "github", "- uses: ./\n"), ["**"], "the repo's own top folder is the action: every file");
+		assert.deepEqual(localRefs(".gitlab-ci.yml", "gitlab", "include: [ 'a.yml', '/b/c.yaml' ]\ninclude:\n  remote: https://h/x.yml\n  local: ../out.yml\n"), ["a.yml", "b/c.yaml"]);
+		assert.deepEqual(localRefs(".azure-pipelines/p.yml", "azure", "- template: t.yml\n- template: t.yml@other\n"), ["t.yml", ".azure-pipelines/t.yml"]);
+		assert.deepEqual(localRefs("Jenkinsfile", "jenkins", "load('a.groovy')\nload \"b/c.groovy\"\n"), ["a.groovy", "b/c.groovy"]);
 	});
 });

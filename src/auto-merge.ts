@@ -18,6 +18,7 @@ import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
 import { defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { CI_GLOBS } from "./list-stops.ts";
 import { tier2Hits } from "./ci-checks.ts";
+import { ciGlobsAt } from "./ci-refs.ts";
 import { changeRequested, checkRuns, green, mergeCommit, noCiNow, onBranch, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
 import { FULL_SHA, type GhExec, type GitHubRepo, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
@@ -136,7 +137,10 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 	if (pr.state !== "OPEN") return { leave: `PR #${s.pr} is ${pr.state.toLowerCase()}, not by crew` };
 	if (pr.head !== job.pushedSha) return { leave: `PR #${s.pr}'s head ${short(pr.head)} is not the commit crew pushed (${short(job.pushedSha)}): someone pushed to it` };
 	if (pr.changedFiles === undefined) return { wait: "GitHub gave no count of the PR's files" }; // unknown: never a CI check on part of the list
-	const ci = tier2Hits((await prFiles(origin, s.pr, d.exec, d.cwd, pr.changedFiles)).map((f) => f.path), CI_GLOBS); // GitHub's list: what would merge
+	const files = (await prFiles(origin, s.pr, d.exec, d.cwd, pr.changedFiles)).map((f) => f.path); // GitHub's list: what would merge
+	// CI config, then what the CI config at the head names as local (fix round 3): a read that fails throws, so no merge
+	const known = tier2Hits(files, CI_GLOBS);
+	const ci = known.length ? known : tier2Hits(files, await ciGlobsAt(origin, pr.head, d.exec, d.cwd));
 	if (ci.length) return { leave: `it changes CI (${few(ci)}), so its own checks cannot be trusted: a person merges it` };
 	s.base ??= job.prBase ?? (await defaultBranch(origin, d.exec, d.cwd)); // where crew opened it
 	const why = await notYet(d, job, s, pr, origin);
