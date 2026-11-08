@@ -415,7 +415,7 @@ Open it from **More**. The tab is read-only. It shows names and yes or no, never
 | Claude Code gate rules | `CREW_PI_REPO` has `extensions/lib/gate-rules.ts`, northernaut-pi ab2a368 or later: Claude Code steps copy it | fail when missing, warn when older |
 | Claude Code Jev | Shown with the other Claude Code rows (#205). "Jev: from TYPESAFE_API_KEY", or "Jev: from Pi's login" when `pi auth check --provider typesafe --json` says `ready` (never with `--credentials`; its output is not shown) | warn: "Jev: not available (steps park on unchecked commands)" |
 | Jev key | "from TYPESAFE_API_KEY", or "from Pi's login" by the same `pi auth check` (#207). Crew never reads Pi's `auth.json`, so there is no Provider logins row any more | warn: "missing" |
-| `CREW_*` variables | Always ok. Shows the names only. | |
+| `CREW_*` variables | Shows the names only. ok unless a variable crew gives a step (`CREW_ROLE`, `CREW_ALLOWED_COMMANDS`, ...) is set, even empty | warn: crew would take the panel for a crew step and refuse every action for you; start `crew panel` from a shell without it |
 | Board lock | Free, or held for at most 1 hour | warn |
 | Worktrees | Each belongs to a job | warn |
 
