@@ -93,6 +93,7 @@ The answer is `200` with `{ "settings": <the new settings>, "excluded": { "globa
 | `spendWindow` | `day`, `month` or `total`. Only with a cap. |
 | `autoAnswer` | `true` or `false` (#208): for all folders, or with `repo` that folder's own value. |
 | `summaryMinutes` | A whole number from 0 to 1440 (#182). |
+| `engine` | `pi` or `claude` (#195). Global only. `pi` removes the key from `settings.json`. `claude.skills`, `claude.pluginDirs` and `claude.skillDirs` are hand-edited only: the API refuses `claude`. |
 | `repo` | Absolute path, no `..`. The folder that `models`, `tier2Paths`, `tier2Exclude` or `autoAnswer` is for. It needs one of them. Without it, they are for all folders. A save for one of them keeps the other one of the folder. |
 
 Crew refuses a field that it does not know, a role that it does not know, a model name that is not safe, and a fallback equal to its own model.
@@ -116,7 +117,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Action | Fields | CLI command |
 | --- | --- | --- |
-| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `skipPlanApproval`, `skipPushApproval`, `models`, `costCap` | `crew run [--ci] <task> --repo <repo> [flags]` |
+| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `skipPlanApproval`, `skipPushApproval`, `models`, `costCap`, `engine` | `crew run [--ci] <task> --repo <repo> [flags]` |
 | `issues` | `jobId` | `crew issues <job> --file` |
 | `approve` | `jobId`, `base` (optional), `once` (optional, a parked job: only this job, #180) | `crew approve <job> [--base <base>] [--once]` |
 | `merge` | `repo`, `pr`, `sha`, `method` (optional) | `crew merge --repo <repo> --pr <n> --sha <commit> [--method <m>]`. Not with `crew-plain`. |
@@ -156,6 +157,7 @@ Body: `{ "globs": ["src/**", "/abs"] }`, at most 100 strings (400 otherwise). An
 | `skipPlanApproval`, `skipPushApproval` | `true` or `false`. Only for `run`, and not with `ci`. `true` is refused with `crew-plain`. Not set: the job follows the global setting. |
 | `autoApprove` | Both of the two above. A flag for one approval beats it. Same rules. |
 | `models` | Object of role (`planner`, `reproducer`, `worker`, `reviewer`) to model name. Only for `run`. |
+| `engine` | `pi` or `claude` (#195). Only for `run`, not with `ci`, and `claude` is refused with `crew-plain`. |
 | `issue` | `owner/repo#N`. Only for `run`. It needs `ci`, and no `task`. |
 | `costCap` | Number above 0, at most 50. Only for `run` and `resume`. A `resume` with `costCap` is started even while another run drives the job, when a crew process holds the job's lock or the job waits for a person: the panel then adds `--cap-only`, so crew only saves the cap and never runs the job (#113). Otherwise the busy checks apply as for any resume. |
 

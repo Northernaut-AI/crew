@@ -261,6 +261,7 @@ document.addEventListener("click", async (ev) => {
 			...filingFlags(ci, $("#nj-issues").checked),
 			...(ci ? {} : { ...changedSwitch("nj-skip-plan", "skipPlanApproval"), ...changedSwitch("nj-skip-push", "skipPushApproval") }), // a default stays the CLI's, with its own gate proof
 			...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
+			...(!ci && $("#nj-engine")?.value ? { engine: $("#nj-engine").value } : {}), // "": Default, no --engine
 			...(models && Object.keys(models).length ? { models } : {}),
 			...(cap ? { costCap: Number(cap) } : {}),
 		};

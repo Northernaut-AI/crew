@@ -80,11 +80,17 @@ describe("panel server", () => {
 		assert.equal((await fetch(`${base}/api/settings`)).status, 401);
 		assert.equal((await post(base, { autoApprove: true }, {})).status, 401);
 		assert.equal((await post(base, { autoApprove: true }, { ...auth, origin: "https://evil.example" })).status, 403);
-		for (const bad of [{ autoApprove: "yes" }, { nope: 1 }, { models: { worker: "--x" } }, { repo: "relative", models: {} }, { models: { worker: { model: "a/b", fallback: "a/b" } } }]) {
+		for (const bad of [{ autoApprove: "yes" }, { nope: 1 }, { models: { worker: "--x" } }, { repo: "relative", models: {} }, { models: { worker: { model: "a/b", fallback: "a/b" } } }, { engine: "durable" }, { claude: { pluginDirs: ["/opt/p"] } }]) {
 			const r = await post(base, bad, auth);
 			assert.equal(r.status, 400, JSON.stringify(bad));
 			assert.ok((await settingsOf(r)).error);
 		}
+		assert.deepEqual(readSettings(home), {});
+		const eng = await post(base, { engine: "claude" }, auth);
+		assert.equal(eng.status, 200);
+		assert.deepEqual(readSettings(home), { engine: "claude" });
+		const clearEng = await post(base, { engine: "pi" }, auth);
+		assert.equal(clearEng.status, 200);
 		assert.deepEqual(readSettings(home), {});
 	});
 

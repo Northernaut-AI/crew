@@ -12,7 +12,7 @@
  * repo cannot change what checks it.
  */
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
@@ -26,7 +26,7 @@ export interface ClaudeGateContext {
 	root: string;
 	/** Crew's skills plugin for this step (CREW_CLAUDE_PLUGIN): readable, nothing else of the crew home is. */
 	pluginDir: string;
-	/** The skills the Skill tool may load (CREW_CLAUDE_SKILLS), as `crew-roles:<name>`. */
+	/** The skills the Skill tool may load (CREW_CLAUDE_SKILLS), as `crew-roles:<name>`: crew's role skills and the copies of your allowlisted ones (#195). */
 	skills: string[];
 	crewHome: string;
 	allowedCommands: string[];
@@ -67,6 +67,21 @@ export interface GateLogLine {
 	tooLong?: boolean;
 	/** Jev's rating of a command it was asked about (`logRating`), or "unavailable" for no answer (#205, the #190 park-rate data). */
 	jev?: number | "unavailable";
+	/** The input the gate decided on (`inputDigest`): the collector checks that the stream's call is the same (#195). */
+	input?: Record<string, string>;
+}
+
+/** JSON with sorted keys, so two inputs with the same content give the same text. */
+const canonical = (v: unknown): string =>
+	Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
+		: v !== null && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`
+			: (JSON.stringify(v) ?? "null");
+
+/** A tool call's input as the SHA-256 of each top-level value (`""`: an input that is not an object): small enough for every log line. */
+export function inputDigest(input: unknown): Record<string, string> {
+	const hash = (v: unknown) => createHash("sha256").update(canonical(v)).digest("hex");
+	if (input === null || typeof input !== "object" || Array.isArray(input)) return { "": hash(input) };
+	return Object.fromEntries(Object.entries(input).map(([k, v]) => [k, hash(v)]));
 }
 
 /**
@@ -92,7 +107,7 @@ export function gateLogLine(id: string, tool: string, reason: string | undefined
 	return {
 		tool_use_id: id, tool, decision: reason === undefined ? "allow" : "deny", ...(reason !== undefined ? { reason } : {}),
 		...(command !== undefined ? { command: command.slice(0, MAX_ASK_CHARS + 1), tooLong: command.length > MAX_ASK_CHARS } : {}),
-		...(jev !== undefined ? { jev } : {}),
+		...(jev !== undefined ? { jev } : {}), input: inputDigest(input),
 	};
 }
 

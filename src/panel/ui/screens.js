@@ -10,7 +10,7 @@ import { jobList } from "/jobs.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { fallbackNotes, modelRows, ROLE_INFO } from "/models.js";
 import { $, api, chip, isSplit, notify, pref, sheet, short, skipChip, state, stuckChip, time } from "/core.js";
-import { JOB_ROLES, jobDefaults, modelChoicesList, settingsScreen } from "/settings.js";
+import { ENGINE_OPTIONS, JOB_ROLES, jobDefaults, modelChoicesList, settingsScreen } from "/settings.js";
 
 /** A CI proposal, or for a local or board job that ended as one (#100), its plan. */
 const proposalOf = (j) => j.ci?.proposal ?? (j.status === "proposal" ? j.steps?.filter((s) => s.role === "planner").at(-1)?.output : undefined);
@@ -80,6 +80,9 @@ async function newJobSheet() {
 			<input id="nj-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}"></div>
 			<div><label for="nj-base">Start from branch (optional, not for CI mode)</label>
 			<input id="nj-base" class="field" autocapitalize="off" autocorrect="off" placeholder="origin's default branch" aria-describedby="nj-base-help"><p id="nj-base-help" class="muted">The review and the PR go against this branch.</p></div>
+			<div id="nj-engine-wrap"><label for="nj-engine">Agent engine (not for CI mode)</label>
+			<select id="nj-engine" class="field" aria-describedby="nj-engine-help"><option value="" selected>Default (crew's CREW_ENGINE, else Settings: ${esc(ENGINE_OPTIONS.find(([v]) => v === (defaults.engine ?? "pi"))?.[1] ?? "northernaut-pi")})</option>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>
+			<p id="nj-engine-help" class="muted">The job keeps this engine for Approve and Resume. Default sends no engine, so the crew process decides as for crew run.</p></div>
 		</div>
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-ci" aria-describedby="nj-ci-help"><label for="nj-ci">Run in CI mode (crew run --ci)</label></div>
 		<div id="nj-ci-help" class="flag-help">
@@ -137,6 +140,7 @@ function updateJobNotice() {
 	const ci = $("#nj-ci").checked;
 	$("#nj-ci-opts").hidden = !ci;
 	$("#nj-auto-wrap").hidden = ci;
+	if ($("#nj-engine-wrap")) $("#nj-engine-wrap").hidden = ci;
 	const n = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked, ...filingFlags(ci, $("#nj-issues").checked) });
 	const el = $("#nj-notice");
 	el.className = n.danger ? "bad-text" : "muted";

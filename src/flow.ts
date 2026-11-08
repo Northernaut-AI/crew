@@ -64,13 +64,14 @@ const MAX_TEST_FIXES = 2;
  */
 export class Crew {
 	readonly store: Store; // public: `crew run --ci` checks crew's spending cap with it before it assigns the issue (#112)
-	private readonly engine: Engine;
+	/** An engine for every job, or each job's own (`createEngine` from its saved `engine`, #194, #195): never one per process. */
+	private readonly engine: Engine | ((job: Job) => Promise<Engine>);
 	private readonly actions: Actions;
 	private readonly configFor: (repo: string, base?: string) => CrewConfig;
 	private readonly runTests: TestRunner;
 	private readonly docker: DockerCli;
 
-	constructor(store: Store, engine: Engine, actions: Actions, configFor: (repo: string, base?: string) => CrewConfig = (repo) => loadConfig(repo), runTests: TestRunner = shellTestRunner, docker: DockerCli = dockerCli) {
+	constructor(store: Store, engine: Engine | ((job: Job) => Promise<Engine>), actions: Actions, configFor: (repo: string, base?: string) => CrewConfig = (repo) => loadConfig(repo), runTests: TestRunner = shellTestRunner, docker: DockerCli = dockerCli) {
 		this.store = store;
 		this.engine = engine;
 		this.actions = actions;
@@ -234,8 +235,9 @@ export class Crew {
 		}
 		const cfg = withJobModels(this.configFor(job.repo, job.baseRepo ?? job.repo), job.models);
 		const [home, save] = [dirname(this.store.dir), () => this.store.save(job)];
-		const ctx = (): LayerCtx => ({ actions: this.actions, engine: this.engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }); // the judge (#208)
+		const ctx = (engine: Engine): LayerCtx => ({ actions: this.actions, engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }); // the judge (#208)
 		try {
+			const engine = await this.engineOf(job);
 			while (true) {
 				if (cancelRequested(this.store.dir, job.id)) return job; // rejected from another process: it sets the status
 				const over = budgetStop(job, this.store); // this job's cap, then crew's spending cap (#112); never at pushing, which spends nothing
@@ -288,11 +290,11 @@ export class Crew {
 						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`);
 						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : (mergeRoundMessage(job) ?? (job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`)); // one commit: its message becomes the squash title (#90)
 						if (await commitStep(this.actions, job, message)) head = await this.actions.head(job.repo);
-						const undone = (await checkJudged(ctx(), job, step)) ?? tier2BlockNote(step); // a judge's grant broke the tests: tree restored (#208)
+						const undone = (await checkJudged(ctx(engine), job, step)) ?? tier2BlockNote(step); // a judge's grant broke the tests: tree restored (#208)
 						if (undone) return this.stop(job, "needs_human", undone);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						const held = workerStop(job, step, await workerRoundStop(this.actions, job, step, head.sha, advanced), head.sha, advanced);
-						if (held && ((await judgeGrant(ctx(), job, step)) || workerAgain(home, job, held, advanced, !!mergeRoundMessage(job), save))) break; // before a person (#208, #179)
+						if (held && ((await judgeGrant(ctx(engine), job, step)) || workerAgain(home, job, held, advanced, !!mergeRoundMessage(job), save))) break; // before a person (#208, #179)
 						if (held) return this.stop(job, "needs_human", held);
 						step.headAfter = head.sha;
 						job.status = "reviewing";
@@ -323,8 +325,8 @@ export class Crew {
 						const verdict = reviewVerdict(report);
 						job.verdict = verdict;
 						job.note = verdict === parseVerdict(report) ? undefined : "the reviewer asked for changes but listed no [must] item: crew counts this as APPROVE";
-						const parked = (await checkJudged(ctx(), job, step)) ?? parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
-						if (parked && (await judgeGrant(ctx(), job, step))) break; // or the judge (#208)
+						const parked = (await checkJudged(ctx(engine), job, step)) ?? parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
+						if (parked && (await judgeGrant(ctx(engine), job, step))) break; // or the judge (#208)
 						if (parked) return this.stop(job, "needs_human", parked);
 						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, ciProposal(job, []), "reviewer: needs human (Tier 2)");
 						if (job.ci && verdict === "APPROVE") {
@@ -377,8 +379,12 @@ export class Crew {
 	}
 
 	/** Runs one role step, or continues it if the logbook shows it was cut off (src/flow-role-step.ts). */
-	private step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
-		return roleStep({ engine: this.engine, store: this.store, actions: this.actions, docker: this.docker }, job, role, cfg, prompt);
+	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
+		return roleStep({ engine: await this.engineOf(job), store: this.store, actions: this.actions, docker: this.docker }, job, role, cfg, prompt);
+	}
+
+	private engineOf(job: Job): Promise<Engine> {
+		return typeof this.engine === "function" ? this.engine(job) : Promise.resolve(this.engine);
 	}
 
 	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */

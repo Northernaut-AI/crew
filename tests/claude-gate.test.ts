@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { type ClaudeGateContext, claudeDecision, contextFromEnv, gateLogLine, startsAgent } from "../src/engines/claude-gate.ts";
+import { type ClaudeGateContext, claudeDecision, contextFromEnv, gateLogLine, inputDigest, startsAgent } from "../src/engines/claude-gate.ts";
 import { MAX_ASK_CHARS } from "../src/engines/durable-gate.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
@@ -94,13 +94,19 @@ describe("claudeDecision: the tool map (#172)", () => {
 		assert.match(decide("Write", { file_path: join(root, "CLAUDE.md"), content: "x" }) ?? "", /^Tier 2 file .*CLAUDE\.md/);
 	});
 
-	test("Read, Glob and Grep stay inside the project and crew's skills", () => {
+	test("Read, Glob and Grep stay inside the project and crew's skills; your skill folders are not readable, only their copies (#195)", () => {
+		const yours = join(tmp, "allowlisted-plugin");
+		mkdirSync(join(yours, "skills", "helper"), { recursive: true });
+		writeFileSync(join(yours, "skills", "helper", "SKILL.md"), "---\nname: helper\n---\n");
 		assert.equal(decide("Read", { file_path: join(root, "README.md") }), undefined);
 		assert.equal(decide("Glob", { pattern: "**/*.ts" }), undefined, "no path: the project");
 		assert.equal(decide("Glob", { pattern: `${root}/src/**/*.ts` }), undefined, "an absolute pattern inside the project");
 		assert.equal(decide("Grep", { pattern: "demo", path: root, glob: "*.md" }), undefined);
 		assert.equal(decide("Read", { file_path: join(plugin, "skills", "planner", "SKILL.md") }), undefined, "crew's own copy of the skills");
 		assert.equal(decide("Glob", { pattern: "**/SKILL.md", path: plugin }), undefined);
+		assert.match(decide("Read", { file_path: join(yours, "skills", "helper", "SKILL.md") }) ?? "", /may read only inside the project/, "the source of an allowlisted skill: refused");
+		assert.match(decide("Glob", { pattern: "**/SKILL.md", path: join(homedir(), ".claude") }) ?? "", /may read only inside the project/, "~/.claude: refused");
+		assert.match(decide("Read", { file_path: join(homedir(), ".claude", "skills", "x", "SKILL.md") }) ?? "", /may read only inside the project/, "~/.claude/skills: refused");
 	});
 
 	test("a Read of ~/.claude/.credentials.json, of ../../panel/token and of the rest of the crew home is refused", () => {
@@ -156,11 +162,15 @@ describe("claudeDecision: the tool map (#172)", () => {
 	});
 
 	test("a log line keeps a Bash command as the gate compares it, cut to MAX_ASK_CHARS + 1", () => {
-		assert.deepEqual(gateLogLine("t1", "Bash", undefined, { command: " ls " }), { tool_use_id: "t1", tool: "Bash", decision: "allow", command: "ls", tooLong: false });
+		assert.deepEqual(gateLogLine("t1", "Bash", undefined, { command: " ls " }), { tool_use_id: "t1", tool: "Bash", decision: "allow", command: "ls", tooLong: false, input: inputDigest({ command: " ls " }) });
 		const long = gateLogLine("t2", "Bash", "no", { command: "x".repeat(MAX_ASK_CHARS + 5) });
 		assert.equal(long.command?.length, MAX_ASK_CHARS + 1);
 		assert.equal(long.tooLong, true);
-		assert.deepEqual(gateLogLine("t3", "Read", "no", { file_path: "/x" }), { tool_use_id: "t3", tool: "Read", decision: "deny", reason: "no" });
+		assert.deepEqual(gateLogLine("t3", "Read", "no", { file_path: "/x" }), { tool_use_id: "t3", tool: "Read", decision: "deny", reason: "no", input: inputDigest({ file_path: "/x" }) });
+		// The input as the gate saw it, per key, whatever the order of nested keys (#195).
+		assert.deepEqual(inputDigest({ a: { x: 1, y: [2, { p: 1, q: 2 }] } }), inputDigest({ a: { y: [2, { q: 2, p: 1 }], x: 1 } }));
+		assert.notDeepEqual(inputDigest({ command: "ls" }), inputDigest({ command: "ls -a" }));
+		assert.deepEqual(Object.keys(inputDigest("text")), [""], "an input that is not an object");
 	});
 });
 

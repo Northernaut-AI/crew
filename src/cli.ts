@@ -20,13 +20,13 @@ import { fallbackNotes } from "./flow-fallback.ts";
 import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels } from "./config.ts";
-import { createEngine } from "./engines/select.ts";
+import { createEngine, jobEngine } from "./engines/select.ts";
 import { gateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
-import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
+import { readSettings, resolveRunOptions, SETTINGS_ENGINES, type SettingsEngine, settingsConfigFor } from "./settings.ts";
 import { proofOnlySkips } from "./run-options.ts";
 import { benchMain, realBench, statsMain } from "./stats-cli.ts";
 import { dropSentCap, withJobLock } from "./job-lock.ts";
@@ -40,13 +40,13 @@ import { approveArgs, need, positional, prArgs, rejectArgs } from "./cli-args.ts
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
   crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--run-tests]
-                 [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]
+                 [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--engine <pi|claude>] [--model <role>=<model>]
                                       start a job; with the permission gate it skips the plan and push approvals by default and stops for you on the stop list
                                       (--no-skip-plan-approval / --no-skip-push-approval: ask); autoMerge in settings.json merges its PR; --triage: a triager first checks the repo's issues and PRs
                                       for the same work, then the task becomes an issue assigned to you (or the job stops and names it); --file-enhancements: ideas are filed
                                       after each step, not when the job stops; --skip-plan-approval: no person approves the plan;
                                       --skip-push-approval: no person approves an approving review; --auto-approve: both;
-                                      --model picks one role's model and reasoning for this job, and can repeat; each flag beats crew's settings
+                                      --engine picks the agent engine (pi or claude) for this job; --model picks one role's model and reasoning for this job, and can repeat; each flag beats crew's settings
   crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]
                                       headless: reproduce, fix, review, draft PR (--handoff: bundle + handoff.json instead, no token);
                                       --confirm-pr waits for crew approve before pushing; --run-hooks runs repo hooks on crew's commits;
@@ -116,11 +116,11 @@ function summary(job: Job): string {
 	return lines.join("\n");
 }
 
-const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model", "--base"];
+const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model", "--base", "--engine"];
 const RUN_FLAGS = ["--no-issues", "--file-issues", "--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval", "--run-tests", "--no-run-tests", "--triage", "--no-triage", "--file-enhancements", "--no-file-enhancements"];
 
 /** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
-export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; base?: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; runTests?: boolean; triage?: boolean; fileEnhancements?: boolean; models?: RoleModels; costCap?: number } {
+export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; base?: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; runTests?: boolean; triage?: boolean; fileEnhancements?: boolean; engine?: SettingsEngine; models?: RoleModels; costCap?: number } {
 	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
 	// A typo in an opt-out (`--no-auto-aprove`) must not leave the global skip on (#77).
 	for (let i = 0; i < args.length; i++) {
@@ -132,7 +132,7 @@ export function runArgs(args: string[], cwd = process.cwd()): { task: string; re
 		return args.includes(on) ? true : args.includes(off) ? false : undefined;
 	};
 	const task = positional(args, RUN_VALUE_OPTIONS).join(" ").trim();
-	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--run-tests | --no-run-tests] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]');
+	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--run-tests | --no-run-tests] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--engine <pi|claude>] [--model <role>=<model>]');
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
 	const noIssues = choice("--no-issues", "--file-issues");
 	const autoApprove = choice("--auto-approve", "--no-auto-approve");
@@ -144,7 +144,9 @@ export function runArgs(args: string[], cwd = process.cwd()): { task: string; re
 	const models = parseModelArgs(args);
 	const base = optionValue(args, "--base");
 	if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error("--base must be a branch name");
-	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(base ? { base } : {}), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(skipPlanApproval !== undefined ? { skipPlanApproval } : {}), ...(skipPushApproval !== undefined ? { skipPushApproval } : {}), ...(runTests !== undefined ? { runTests } : {}), ...(triage !== undefined ? { triage } : {}), ...(fileEnhancements !== undefined ? { fileEnhancements } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}) };
+	const engine = optionValue(args, "--engine");
+	if (engine !== undefined && !SETTINGS_ENGINES.includes(engine as SettingsEngine)) throw new Error(`--engine must be one of ${SETTINGS_ENGINES.join(", ")}`);
+	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(base ? { base } : {}), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(skipPlanApproval !== undefined ? { skipPlanApproval } : {}), ...(skipPushApproval !== undefined ? { skipPushApproval } : {}), ...(runTests !== undefined ? { runTests } : {}), ...(triage !== undefined ? { triage } : {}), ...(fileEnhancements !== undefined ? { fileEnhancements } : {}), ...(engine ? { engine: engine as SettingsEngine } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}) };
 }
 
 /** A CI job keeps its rules in whichever process approves or resumes it: no tokens for Pi, plain push, draft PR, its own base. */
@@ -214,14 +216,13 @@ async function main(argv: string[]) {
 	if (refused) throw new Error(refused);
 	const store = new Store();
 	const home = dirname(store.dir);
-	// The engine is built on first use, so `crew status` and friends never need CREW_ENGINE to be valid.
-	let crewOnce: Crew | undefined;
-	const getCrew = async () => (crewOnce ??= new Crew(store, await createEngine({ ci: false }), new GitActions(), settingsConfigFor(home)));
+	// Each job's engine is built when its step runs (#195), so `crew status` and friends never need CREW_ENGINE to be valid.
+	const getCrew = async () => new Crew(store, jobEngine(home), new GitActions(), settingsConfigFor(home));
 	const merges = () => mergeDeps(home); // auto merge and the revert net (#116, #189): gh from crew's home, after the job's last step
 	const crewFor = async (id: string) => {
 		const job = store.load(id);
 		const { actions, dropEnv } = partsFor(job);
-		return new Crew(store, await createEngine({ ci: !!job.ci, dropEnv, job }), actions, job.ci ? ciConfig(home) : settingsConfigFor(home)); // the job's own engine (#194)
+		return new Crew(store, await createEngine({ ci: !!job.ci, dropEnv, job, home }), actions, job.ci ? ciConfig(home) : settingsConfigFor(home)); // the job's own engine (#194)
 	};
 	switch (cmd) {
 		case "run": {
@@ -230,8 +231,8 @@ async function main(argv: string[]) {
 				process.exitCode = await ciMain(rest, async () => new Crew(store, await createEngine({ ci: true, dropEnv: CI_DROP_ENV }), new CiGitActions(), ciConfig(home)));
 				return;
 			}
-			const { task, repo, autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements, ...opts } = runArgs(rest);
-			const flags = { autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements };
+			const { task, repo, autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements, engine, ...opts } = runArgs(rest);
+			const flags = { autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements, engine };
 			const plain = process.env.CREW_PI_NO_EXTENSIONS === "1";
 			const chosen = resolveRunOptions(readSettings(home), flags, plain, gateProven(process.env, repo));
 			const skipsByProof = proofOnlySkips(readSettings(home), flags, plain, chosen); // proven again in the job's own tree (`afterBranch`)

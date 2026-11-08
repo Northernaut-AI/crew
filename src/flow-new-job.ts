@@ -7,7 +7,7 @@ import { engineKind } from "./engines/select.ts";
 import { gateProven } from "./gate-proof.ts";
 import { readSettings } from "./settings.ts";
 import { newJobId } from "./store.ts";
-import type { Actions, Job, ReviewComment } from "./types.ts";
+import type { Actions, EngineKind, Job, ReviewComment } from "./types.ts";
 
 /** The start options a New job's setup needs after its triage (#114): `Crew.start`'s, without the ones newJob already saved. */
 export interface StartSetup {
@@ -18,19 +18,21 @@ export interface StartSetup {
 }
 
 /** `crew run` and the board's options for a new job; see `Crew.start`. */
-export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
+export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; engine?: EngineKind; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
 
 /**
  * A new job's file, before any setup. The test command, the allowed list, the budget and the Tier 2 globs (the repo's risk map and
  * the settings in `home`, ADR 0013) are read from the main checkout now, before any step: the worker can write the job's copy later. Moved here from src/flow.ts for its file limit.
  * A local job saves its risk-map.yml globs (#159). Throws, before any job file exists, when the permission gate could not take
- * every Tier 2 glob crew checks (`gateTier2Globs`).
+ * every Tier 2 glob crew checks (`gateTier2Globs`), or when its engine is Claude Code and `.crew.json` sets a sandbox (#195).
  */
 export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartOptions, home: string): Job {
 	const id = newJobId();
 	const now = new Date().toISOString();
 	const testCommand = resolveTestCommand(repo);
 	const globs = opts.ci ? undefined : riskMapGlobs(repo);
+	const engine = opts.engine ?? engineKind(process.env, opts.ci ? undefined : readSettings(home).engine); // #194, #195: its approve and resume run on it
+	if (engine === "claude" && cfg.sandbox && !opts.ci) throw new Error("the Claude Code engine does not support the sandbox; remove `sandbox` from .crew.json, or start this job on another engine");
 	const job: Job = {
 		id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
 		steps: [], events: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
@@ -43,7 +45,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
 		...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
 		...(opts.skipsByProof?.length && !opts.ci ? { skipsByProof: opts.skipsByProof } : {}),
-		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}), engine: engineKind(), // #194: its approve and resume run on it
+		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}), engine,
 		// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 		...(opts.worktree ? { baseRepo: repo } : {}),
 		...(opts.triage ? { startOptions: { ...(opts.worktree ? { worktree: true } : {}), ...(opts.fixBranch ? { fixBranch: opts.fixBranch } : {}), ...(opts.fixSha ? { fixSha: opts.fixSha } : {}), ...(opts.base ? { base: opts.base } : {}) } } : {}),

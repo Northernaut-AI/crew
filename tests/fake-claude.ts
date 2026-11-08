@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,16 +15,21 @@ import { join } from "node:path";
  * - FAKE_CLAUDE_IN_USE: with --session-id it fails as 2.1.319 does for a session that exists ("Session ID ... is already in use");
  *   `late`: it first replays the stream (hooks too) but its result event, then fails so;
  * - FAKE_CLAUDE_EXIT: its exit code.
- * Every call's argv, env and stdin are also appended to `<FAKE_CLAUDE_OUT>.calls.jsonl`.
+ * Every call's argv, env and stdin are also appended to `<FAKE_CLAUDE_OUT>.calls.jsonl`. `plugin`: the files of its `--plugin-dir` as it
+ * started, by path inside it, with their text (crew deletes the folder when the step ends, #195).
  * `$CWD`, `$SESSION` and `$PLUGIN` in the stream become the step's folder, its `--session-id`/`--resume` value and its `--plugin-dir`.
  */
 const SCRIPT = `
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 const args = process.argv.slice(2);
 const out = process.env.FAKE_CLAUDE_OUT;
 const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
-const call = JSON.stringify({ args, env: process.env, stdin: readFileSync(0, "utf8"), cwd: process.cwd() });
+const files = (dir) => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).map((d) => {
+	const p = d.parentPath + "/" + d.name;
+	return [p.slice(dir.length + 1).replaceAll("\\\\", "/"), readFileSync(p, "utf8")];
+}));
+const call = JSON.stringify({ args, env: process.env, stdin: readFileSync(0, "utf8"), cwd: process.cwd(), plugin: value("--plugin-dir") ? files(value("--plugin-dir")) : {} });
 writeFileSync(out + ".json", call);
 appendFileSync(out + ".calls.jsonl", call + "\\n");
 const late = process.env.FAKE_CLAUDE_IN_USE === "late" && value("--session-id");
@@ -70,7 +75,7 @@ export const STEP_STREAM = join(import.meta.dirname, "fixtures", "claude-2.1.319
  * script with a #! line. `script`: the script itself, for a test that starts it with Node.
  */
 export function fakeClaudeSetup(): { dir: string; claude: string; script: string; piRepo: string; project: string; home: string; out: string } {
-	const dir = mkdtempSync(join(tmpdir(), "crew-fake-claude-"));
+	const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "crew-fake-claude-")));
 	const script = join(dir, "claude.mjs");
 	writeFileSync(script, SCRIPT);
 	const claude = join(dir, process.platform === "win32" ? "claude.cmd" : "claude");

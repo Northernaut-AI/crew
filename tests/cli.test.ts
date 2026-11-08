@@ -30,10 +30,15 @@ test("runArgs: refuses what it cannot honour, instead of ignoring it", () => {
 	for (const typo of ["--no-auto-aprove", "--skip-plan", "--no-skip-push", "--dry-run"]) assert.throws(() => runArgs(["x", typo], "/cwd"), new RegExp(`unknown option ${typo}`), typo);
 });
 
-test("runArgs: --base is the branch the job starts from; it must be a branch name (#41)", () => {
+test("runArgs: --base is the branch the job starts from; it must be a branch name (#41); --engine picks pi or claude (#195)", () => {
 	assert.deepEqual(runArgs(["fix", "--base", "develop"], "/cwd"), { task: "fix", repo: resolve("/cwd"), base: "develop" });
 	assert.throws(() => runArgs(["fix", "--base", "a b"], "/cwd"), /--base must be a branch name/);
 	assert.throws(() => runArgs(["fix", "--base"], "/cwd"), /--base needs a value/);
+	assert.deepEqual(runArgs(["fix", "--engine", "claude"], "/cwd"), { task: "fix", repo: resolve("/cwd"), engine: "claude" });
+	assert.deepEqual(runArgs(["--engine", "pi", "fix"], "/cwd"), { task: "fix", repo: resolve("/cwd"), engine: "pi" });
+	for (const bad of [["fix", "--engine"], ["fix", "--engine", "durable"], ["fix", "--engine", "--repo"]]) {
+		assert.throws(() => runArgs(bad, "/cwd"), /--engine/, bad.join(" "));
+	}
 });
 
 test("runArgs: each skip has its own choice, and a conflict is an error (#77)", () => {
