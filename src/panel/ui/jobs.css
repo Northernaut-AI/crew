@@ -1,7 +1,7 @@
 /* ---- the Jobs inbox, the stage bar and the decision box. Loaded after app.css. ---- */
 
 /* Groups: Needs you and Running stay open; the rest fold. */
-.group-sec > .group-title, .group-sec > .group-head, .group-sec > summary > .group-title { margin: 0 0 0.5rem; }
+.group-sec > .group-title, .group-sec > .group-head { margin: 0 0 0.5rem; }
 .group-head { display: flex; align-items: center; gap: 0.5rem; }
 .group-head > .group-title { flex: 1; min-width: 0; margin: 0; }
 .group-head > .filter-toggle { margin-left: auto; }
@@ -11,13 +11,12 @@
 .filter-body > * + * { margin-top: 0.75rem; }
 .filter-body:not(.open) + .fab + .jobs-list { margin-top: 0; }
 .jobs-list > .group-sec + * { margin-top: 1.25rem; }
-.group-sec > .card + .card { margin-top: 0.5rem; }
-.group-sec > summary { display: flex; align-items: center; gap: 0.5rem; min-height: var(--tap); list-style: none; cursor: pointer; }
-.group-sec > summary::-webkit-details-marker { display: none; }
-.group-sec > summary::before { content: "▸"; color: var(--muted); }
-.group-sec[open] > summary::before { content: "▾"; }
-.group-sec > summary > .group-title { margin: 0; }
-.group-sec[open] > summary { margin-bottom: 0.5rem; }
+.group-sec > .card + .card, .group-body > .card + .card { margin-top: 0.5rem; }
+.group-toggle { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: var(--tap); padding: 0; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.group-toggle::before { content: "▸"; color: var(--muted); }
+.group-toggle[aria-expanded="true"]::before { content: "▾"; }
+.group-title:has(> .group-toggle) { margin: 0; }
+.group-title:has(> .group-toggle[aria-expanded="false"]) { margin-bottom: 0; }
 .none { margin: 0; padding: 0.9rem; color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); }
 
 /* A card: the title is the link, stretched over the whole card; its buttons sit above that link. */

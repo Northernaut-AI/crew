@@ -255,6 +255,14 @@ describe("panel UI helpers", () => {
 		assert.match(ui("screens.js"), /const base = state\.bases\?\.jobId === job\.id \? state\.prBase : "";/, "a branch chosen on another job's page does not go with a card's Approve push");
 	});
 
+	test("a folded group is a heading with a disclosure button, not a heading inside <summary>", () => {
+		const jobs = ui("jobs.js");
+		assert.doesNotMatch(jobs, /<summary>/);
+		assert.match(jobs, /groupHead\(g, `<button type="button" class="group-toggle" id="gt-\$\{g\.key\}" aria-expanded="\$\{open\}" aria-controls="gb-\$\{g\.key\}" data-group="\$\{key\}">/);
+		assert.match(jobs, /<div class="group-body" id="gb-\$\{g\.key\}" \$\{open \? "" : "hidden"\}>/);
+		assert.match(jobs, /state\.openSteps\[t\.dataset\.group\] = open;\n\t\tt\.setAttribute\("aria-expanded", String\(open\)\);/, "the choice outlives a refresh, and the button says it");
+	});
+
 	test("the job page shows the plan or the review once: next to the buttons, and one line in Steps that jumps there", () => {
 		const screens = ui("screens.js");
 		assert.match(screens, /s === aboutStep \? shownAbove\(j, s\) : stepBlock\(j, s, i\)/);

@@ -35,17 +35,22 @@ const jobRow = (j) => `<article class="card job-row tone-${statusChip(j.status).
 
 const jobCard = (j) => (isWaiting(j) ? needsCard(j) : jobRow(j));
 
-const groupHead = (g) => `<h2 class="group-title" id="g-${g.key}" tabindex="-1">${esc(g.title)} <span class="count">${g.jobs.length}<span class="sr"> ${g.jobs.length === 1 ? "job" : "jobs"}</span></span>${g.path ? ` <span class="mono meta" title="${esc(g.path)}">${esc(g.path)}</span>` : ""}</h2>`;
+const groupLabel = (g) => `${esc(g.title)} <span class="count">${g.jobs.length}<span class="sr"> ${g.jobs.length === 1 ? "job" : "jobs"}</span></span>${g.path ? ` <span class="mono meta" title="${esc(g.path)}">${esc(g.path)}</span>` : ""}`;
+const groupHead = (g, inner = groupLabel(g)) => `<h2 class="group-title" id="g-${g.key}" tabindex="-1">${inner}</h2>`;
 
 /** The first heading carries the phone's Filter button, so Needs you is the first thing under the header. */
 const headRow = (g, extra) => (extra ? `<div class="group-head">${groupHead(g)}${extra}</div>` : groupHead(g));
 
-/** A folded group keeps your choice across the refresh that rebuilds the page (the toggle handler saves it under data-step). */
+/**
+ * A folded group is a heading with a disclosure button in it (not a heading inside a summary element, which some screen readers do not read as
+ * a heading). Your choice outlives the refresh that rebuilds the page.
+ */
 function groupHtml(g, extra) {
 	const cards = g.jobs.map(jobCard).join("");
 	if (!g.collapsed) return `<section class="group-sec" aria-labelledby="g-${g.key}">${headRow(g, extra)}${cards || `<p class="none">Nothing needs you.</p>`}</section>`;
 	const key = `group:${g.key}`;
-	return `<details class="group-sec" data-step="${key}" ${state.openSteps[key] ? "open" : ""}><summary>${groupHead(g)}</summary>${cards}</details>`;
+	const open = !!state.openSteps[key];
+	return `<section class="group-sec" aria-labelledby="g-${g.key}">${groupHead(g, `<button type="button" class="group-toggle" id="gt-${g.key}" aria-expanded="${open}" aria-controls="gb-${g.key}" data-group="${key}">${groupLabel(g)}</button>`)}<div class="group-body" id="gb-${g.key}" ${open ? "" : "hidden"}>${cards}</div></section>`;
 }
 
 export async function jobList() {
@@ -81,6 +86,12 @@ document.addEventListener("click", (ev) => {
 	const t = ev.target.closest?.("button");
 	// A link inside the page: a #hash would change the screen, so the button moves the view and the focus.
 	if (t?.dataset.jump) document.getElementById(t.dataset.jump)?.focus();
+	if (t?.dataset.group) {
+		const open = t.getAttribute("aria-expanded") !== "true";
+		state.openSteps[t.dataset.group] = open;
+		t.setAttribute("aria-expanded", String(open));
+		document.getElementById(t.getAttribute("aria-controls")).hidden = !open;
+	}
 	if (t?.id === "filter-toggle") {
 		state.filtersOpen = !state.filtersOpen;
 		t.setAttribute("aria-expanded", String(state.filtersOpen));
