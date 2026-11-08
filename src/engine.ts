@@ -219,15 +219,17 @@ function noGitHubLogin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * The step's environment: crew's own minus `dropEnv`, plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
  * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE and CREW_SANDBOX/CREW_SANDBOX_ROOT come only from the job,
  * never from crew's own environment (a value in your shell would reach every step). A step with repo scripts (#176, `scriptShell`) gets
- * npm_config_script_shell set to the platform's default shell, so a `.npmrc` in the worktree cannot point `npm run` at another program.
+ * npm_config_script_shell set to npm's default shell (`npmScriptShell`), so no `.npmrc`, the worktree's or yours, can point `npm run` at another
+ * program. This is the Pi engine only: DurableEngine does not set it. A `.npmrc` `node-options` can still run worker code (the trust of #69).
  */
 export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[], platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
 	const fromJob = ["CREW_ROLE", "CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_SANDBOX", "CREW_SANDBOX_ROOT"];
 	// Windows reads `crew_tier2_exclude` as CREW_TIER2_EXCLUDE: there a name in any letter case is the same variable (#82).
 	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
 	const dropped = new Set([...dropEnv, ...fromJob].map(name));
-	// With repo scripts (#176) npm's script shell is crew's: env beats a project .npmrc, and npm reads any letter case of the name.
-	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropped.has(name(k)) && !(req.scriptShell && k.toLowerCase() === "npm_config_script_shell")));
+	// With repo scripts (#176) npm's script shell is crew's: env beats a .npmrc, and npm reads any letter case of the name, with `_` or `-`.
+	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropped.has(name(k)) && !(req.scriptShell && /^npm_config_script[-_]shell$/i.test(k))));
+	const comSpec = Object.entries(base).find(([k]) => k.toLowerCase() === "comspec")?.[1];
 	return {
 		...(dropEnv.length ? noGitHubLogin(kept) : kept),
 		CREW_ROLE: req.role,
@@ -236,7 +238,7 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
 		...(req.tier2Exclude?.length ? { CREW_TIER2_EXCLUDE: JSON.stringify(req.tier2Exclude) } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
-		...(req.scriptShell ? { npm_config_script_shell: npmScriptShell(platform) } : {}),
+		...(req.scriptShell ? { npm_config_script_shell: npmScriptShell(platform, comSpec) } : {}),
 	};
 }
 

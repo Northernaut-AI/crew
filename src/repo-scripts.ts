@@ -26,8 +26,25 @@ export const TOOL_HEADS: readonly string[] = [
 ];
 /** Shell syntax that can hide or add a command: `$`, a backtick, a pipe, `;`, a redirect, a newline; a lone `&` is checked apart (`&&` is split on). */
 const SHELL = /[$`|;<>\r\n]/;
-const INTERPRETER = /^(node|nodejs|python3?|sh|bash|zsh|deno|bun|perl|ruby|pwsh|powershell|cmd(\.exe)?)$/i;
-const EVAL = /^(-e|-c|--eval|-p|--print|\/c|-Command)$/i;
+/**
+ * An interpreter, and the flags after it that run code given on the command line, also combined (`-pe`, `-xc`) and in `=` form
+ * (`--eval=...`): node's `-e`, `-p` and `-c` in any short cluster, python's and a shell's `-c`, perl's and ruby's `-e`, PowerShell's
+ * `-c`/`-e` (`-Command`, `-EncodedCommand`), cmd's `/c` and `/k`.
+ */
+const INTERPRETERS: readonly [RegExp, RegExp][] = [
+	[/^(node|nodejs|deno|bun)(\.exe)?$/i, /^-[a-z]*[ecp]|^--(eval|print)(=|$)/i],
+	[/^python[0-9.]*(\.exe)?$/i, /^-[a-z]*c|^--command(=|$)/i],
+	[/^(sh|bash|zsh|dash|ksh)(\.exe)?$/i, /^-[a-z]*c|^--command(=|$)/i],
+	[/^(perl|ruby)(\.exe)?$/i, /^-[a-z]*e/i],
+	[/^(pwsh|powershell)(\.exe)?$/i, /^-[a-z]*[ce]/i],
+	[/^cmd(\.exe)?$/i, /^\/[ck]$/i],
+];
+/** A word of `words` is an interpreter, and a later word is one of its code flags. */
+const runsGivenCode = (words: string[]): boolean =>
+	words.some((w, i) => {
+		const flags = INTERPRETERS.find(([name]) => name.test(w.split(/[\\/]/).pop() ?? ""))?.[1];
+		return !!flags && words.slice(i + 1).some((f) => flags.test(f));
+	});
 
 type Rules = Pick<GateRules, "isOutbound" | "isDangerous">;
 /** One command of a body: a tool call, or the script it runs (`npm run x`, `npm test`). Undefined: not allowed. */
@@ -36,8 +53,7 @@ type Part = { tool: true } | { script: string };
 function part(command: string): Part | undefined {
 	const words = command.trim().split(/\s+/).filter(Boolean);
 	if (!words.length || words.includes("npx")) return undefined;
-	const interpreter = words.findIndex((w) => INTERPRETER.test(w));
-	if (interpreter >= 0 && words.slice(interpreter + 1).some((w) => EVAL.test(w))) return undefined;
+	if (runsGivenCode(words)) return undefined;
 	if (words.length === 2 && words[0] === "npm" && words[1] === "test") return { script: "test" };
 	if (words.length === 3 && words[0] === "npm" && words[1] === "run") return allowedScriptName(words[2]) ? { script: words[2] } : undefined;
 	const line = words.join(" ");
@@ -109,5 +125,8 @@ export async function repoCommandsAt(repo: string, sha: string, piRepo = piRepoD
 	}
 }
 
-/** The platform's default shell for npm scripts, set as npm_config_script_shell for a step with repo commands: env beats a project `.npmrc`. */
-export const npmScriptShell = (platform: NodeJS.Platform = process.platform): string => (platform === "win32" ? "cmd.exe" : "sh");
+/**
+ * npm's own default shell for scripts (`sh`; on Windows `ComSpec`, else `cmd.exe`), set as npm_config_script_shell for a Pi engine step with
+ * repo commands: env beats a project and a user `.npmrc` `script-shell`.
+ */
+export const npmScriptShell = (platform: NodeJS.Platform = process.platform, comSpec?: string): string => (platform === "win32" ? comSpec || "cmd.exe" : "sh");

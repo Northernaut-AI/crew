@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { checkModelSetting, type CrewConfig, DEFAULTS, layerModels, loadConfig, validateConfig, withJobModels } from "../src/config.ts";
 import { parsePiJson, type StepError } from "../src/engine.ts";
@@ -93,7 +93,7 @@ describe("the fallback setting (#117)", () => {
 		const ok = updateSettings({}, { models: { worker: { model: "anthropic/claude-sonnet-5-5", fallback: "openai/gpt-6-sol" }, reviewer: { model: "anthropic/claude-sonnet-5-5", fallback: "anthropic/claude-opus-5-5" } } });
 		assert.deepEqual(ok.models, { worker: { model: "anthropic/claude-sonnet-5-5", fallback: "openai/gpt-6-sol" }, reviewer: { model: "anthropic/claude-sonnet-5-5", fallback: "anthropic/claude-opus-5-5" } });
 		const folder = updateSettings({}, { repo: "/r", models: { worker: { model: "zai/glm-5.3", fallback: "openai/gpt-6.1" }, reviewer: "openai/gpt-6.1" } });
-		assert.deepEqual(folder.repos?.["/r"]?.models, { worker: { model: "zai/glm-5.3", fallback: "openai/gpt-6.1" }, reviewer: "openai/gpt-6.1" });
+		assert.deepEqual(folder.repos?.[resolve("/r")]?.models, { worker: { model: "zai/glm-5.3", fallback: "openai/gpt-6.1" }, reviewer: "openai/gpt-6.1" });
 	});
 
 	test("layers: a later layer that names a role replaces its model and fallback; one job's --model drops it", () => {

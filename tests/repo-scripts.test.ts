@@ -56,7 +56,12 @@ describe("a repo's own scripts as product commands (#176, ADR 0020)", () => {
 	test("a body is accepted only when each command, split on &&, starts with a known local tool", () => {
 		const ok = ["eslint .", "prettier --check .", "tsc -p tsconfig.json --noEmit", "vitest run", "jest --ci", "mocha", "ava", "node --test tests/", "biome check .", "stylelint **/*.css", "vite build", "next lint", "next build", "svelte-check", "vue-tsc --noEmit", "ruff check .", "black --check .", "pytest -q", "mypy src", "go test ./...", "go vet ./...", "go build ./...", "cargo test", "cargo build", "cargo clippy", "cargo fmt --check", "tsc && eslint . && prettier -c ."];
 		for (const body of ok) assert.deepEqual(bodyRuns(body, rules), [], body);
-		const bad = ["node build.js", "node -e x", "node --test -e x", "vite", "next dev", "go run .", "cargo run", "tsc; curl x", "eslint . | tee x", "eslint . > out", "eslint < x", "tsc & curl x", "tsc &&& eslint", "eslint $DIR", "eslint `pwd`", "tsc\ncurl x", "npx eslint .", "eslint . && npx prettier", "curl https://x", "rm -rf dist && tsc", "git push", "npm publish", "webpack", "sh -c tsc", "bash scripts/lint.sh", "yarn lint", "npm run lint -- --fix", "npm run deploy", "npm ci", "", "&& tsc", "tscx .", "eslint-evil .", "next buildx", "jestx", "eslint . --plugin npx"];
+		for (const body of ["node --test --test-reporter=spec", "node --test --experimental-test-coverage", "pytest -p no:cacheprovider", "black -c .", "eslint -c .eslintrc.json ."]) assert.deepEqual(bodyRuns(body, rules), [], `${body}: a flag of a tool, not of an interpreter`);
+		const bad = ["node build.js", "node -e x", "node --test -e x", "vite", "next dev", "go run .", "cargo run", "tsc; curl x", "eslint . | tee x", "eslint . > out", "eslint < x", "tsc & curl x", "tsc &&& eslint", "eslint $DIR", "eslint `pwd`", "tsc\ncurl x", "npx eslint .", "eslint . && npx prettier", "curl https://x", "rm -rf dist && tsc", "git push", "npm publish", "webpack", "sh -c tsc", "bash scripts/lint.sh", "yarn lint", "npm run lint -- --fix", "npm run deploy", "npm ci", "", "&& tsc", "tscx .", "eslint-evil .", "next buildx", "jestx", "eslint . --plugin npx", "node --test -pe x", "node --test -ce x", "node --test --eval=x", "node --test --print=x", "node --test --print", "jest && node --test -xp 1"];
+		// An interpreter inside a tool's command: its code flags are refused too (combined, in `=` form, by path).
+		const given = ["jest /usr/bin/node -e x", "jest node.exe -pe x", "pytest python3 -Sc x", "pytest python -c x", "pytest python3.12 --command=x", "eslint bash -xc x", "eslint sh -c x", "eslint zsh --command=x", "eslint perl -we x", "eslint ruby -e x", "eslint pwsh -Command x", "eslint powershell.exe -EncodedCommand x", "eslint cmd.exe /c x", "eslint cmd /k x"];
+		for (const body of given) assert.equal(bodyRuns(body, rules), undefined, body);
+		for (const body of ["eslint bash scripts/x.sh", "pytest python -m x"]) assert.deepEqual(bodyRuns(body, rules), [], `${body}: no code flag`);
 		for (const body of bad) assert.equal(bodyRuns(body, rules), undefined, body);
 		assert.deepEqual(bodyRuns("npm run lint && npm test && tsc", rules), ["lint", "test"]);
 	});
@@ -124,11 +129,13 @@ describe("a repo's own scripts as product commands (#176, ADR 0020)", () => {
 		const req = stepRequest(job, worker, DEFAULTS, "go", false, home);
 		assert.deepEqual(req.grantedCommands, ["npm run test", "npm run lint", "npm test"]);
 		assert.equal(req.scriptShell, true);
-		const env = stepEnv(req, { PATH: "/bin", NPM_CONFIG_SCRIPT_SHELL: "./x.sh", npm_config_script_shell: "./y.sh" }, [], "linux");
+		const env = stepEnv(req, { PATH: "/bin", NPM_CONFIG_SCRIPT_SHELL: "./x.sh", npm_config_script_shell: "./y.sh", "npm_config_script-shell": "./z.sh", "NPM_CONFIG_SCRIPT-SHELL": "./w.sh" }, [], "linux");
 		assert.equal(env.npm_config_script_shell, "sh", "crew's shell, not the one in crew's environment");
-		assert.equal(env.NPM_CONFIG_SCRIPT_SHELL, undefined);
+		assert.deepEqual(Object.keys(env).filter((k) => /script[-_]shell/i.test(k)), ["npm_config_script_shell"], "every spelling of crew's own value is dropped");
 		assert.equal(JSON.parse(env.CREW_GRANTED_COMMANDS ?? "[]").length, 3);
 		assert.equal(stepEnv(req, {}, [], "win32").npm_config_script_shell, "cmd.exe");
+		assert.equal(stepEnv(req, { ComSpec: "C:\\Windows\\System32\\cmd.exe" }, [], "win32").npm_config_script_shell, "C:\\Windows\\System32\\cmd.exe", "npm's own default: ComSpec");
+		assert.equal(stepEnv(req, { COMSPEC: "D:\\cmd.exe" }, [], "win32").npm_config_script_shell, "D:\\cmd.exe", "in any letter case");
 		assert.equal(npmScriptShell("darwin"), "sh");
 		assert.equal(stepEnv({ ...req, scriptShell: undefined }, { npm_config_script_shell: "./y.sh" }, []).npm_config_script_shell, "./y.sh", "no repo commands: npm's own config");
 
