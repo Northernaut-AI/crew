@@ -62,7 +62,7 @@ function fallbackFailed(step: Step, e: unknown, save: () => void): Error {
 export async function runWithFallback(engine: Engine, store: Store, job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean): Promise<void> {
 	const save = () => store.save(job);
 	try {
-		return await runCounted(engine, store.dir, job, step, { ...stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume, dirname(store.dir)), budgetUsd: remainingUsd(job, store) }, save);
+		return await runCounted(engine, store.dir, job, step, { ...stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume, dirname(store.dir)), budgetUsd: remainingUsd(job, store), ...(resume ? { startPrompt: prompt } : {}) }, save);
 	} catch (e) {
 		if (step.fallbackFrom && !cancelRequested(store.dir, job.id)) throw fallbackFailed(step, e, save); // it already ran on its fallback (a resume)
 		const why = fallbackReason(e);

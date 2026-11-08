@@ -274,8 +274,8 @@ export interface StepRequest {
 	tier2Exclude?: string[];
 	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */
 	sandbox?: { name: string; root: string };
-	/** What the step may still spend (`remainingUsd`): Claude Code's --max-budget-usd (#172). */
-	budgetUsd?: number;
+	/** What the step may still spend (`remainingUsd`): Claude Code's --max-budget-usd (#172). */ budgetUsd?: number;
+	/** With `resume`: the step's whole prompt, for an engine that has no session to resume and starts it again (ClaudeEngine, #172). */ startPrompt?: string;
 }
 
 export interface StepResult {

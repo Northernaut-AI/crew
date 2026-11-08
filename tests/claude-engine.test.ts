@@ -27,7 +27,9 @@ const engine = (env: NodeJS.ProcessEnv = fakeEnv(), o: { spawnClaude?: typeof sp
 let n = 0;
 const req = (over: Partial<StepRequest> = {}): StepRequest => ({ role: "worker", sessionId: `j1-worker-r${++n}`, model: "anthropic/claude-sonnet-5-5", tools: ["read", "grep", "find", "ls", "bash", "edit", "write", "mcp__arc__get_component"], prompt: "do the work", cwd: s.project, resume: false, budgetUsd: 4.567, ...over });
 const ran = () => JSON.parse(readFileSync(`${s.out}.json`, "utf8")) as { args: string[]; env: Record<string, string>; stdin: string; cwd: string };
-const value = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+/** The value after `flag`, which must be there; `valueOf`: null when it is not. */
+const valueOf = (args: string[], flag: string): string | null => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
+const value = (args: string[], flag: string): string => valueOf(args, flag) ?? assert.fail(`no ${flag} in ${args.join(" ")}`);
 
 describe("ClaudeEngine (#172)", { skip: win }, () => {
 	test("a step's result: the final text, the cost, the tool calls (a subagent's too) and the refusals from the gate log", async () => {
@@ -78,13 +80,12 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 		assert.equal(JSON.parse(readFileSync(join(plugin, ".claude-plugin", "plugin.json"), "utf8")).name, "crew-roles");
 	});
 
-	test("the first attempt uses --session-id and marks the session; a resume uses --resume; a resume with no session is refused", async () => {
+	test("the first attempt uses --session-id and marks the session; a resume uses --resume", async () => {
 		const r = req();
 		const uuid = claudeSessionId(r.sessionId);
 		assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "laid out as a version 5 UUID");
 		assert.equal(claudeSessionId(r.sessionId), uuid, "stable");
 		assert.notEqual(claudeSessionId(`${r.sessionId}-fallback`), uuid);
-		await assert.rejects(engine().runStep({ ...r, resume: true }), /no Claude Code session to resume for j1-worker-r\d+/);
 		await engine().runStep(r);
 		assert.equal(value(ran().args, "--session-id"), uuid);
 		assert.ok(!ran().args.includes("--resume"));
@@ -92,6 +93,22 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 		await engine().runStep({ ...r, resume: true, prompt: "go on" });
 		assert.equal(value(ran().args, "--resume"), uuid);
 		assert.ok(!ran().args.includes("--session-id"));
+	});
+
+	test("a resume with no session mark starts again with the whole prompt; one Claude Code says is in use resumes, once", async () => {
+		const calls = () => readFileSync(`${s.out}.calls.jsonl`, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args: string[]; stdin: string });
+		const r = req({ resume: true, prompt: "You were interrupted. Continue.", startPrompt: "the whole prompt" });
+		rmSync(`${s.out}.calls.jsonl`, { force: true });
+		await engine().runStep(r);
+		assert.deepEqual(calls().map((c) => [valueOf(c.args, "--session-id"), c.args.includes("--resume"), c.stdin]), [[claudeSessionId(r.sessionId), false, "the whole prompt"]], "the cut-off attempt never reached init: no deadlock");
+		const lost = req({ resume: true, prompt: "You were interrupted. Continue.", startPrompt: "the whole prompt" });
+		rmSync(`${s.out}.calls.jsonl`, { force: true });
+		await engine(fakeEnv({ FAKE_CLAUDE_IN_USE: "1" })).runStep(lost);
+		assert.deepEqual(calls().map((c) => [c.args.includes("--session-id"), valueOf(c.args, "--resume"), c.stdin]), [[true, null, "the whole prompt"], [false, claudeSessionId(lost.sessionId), "You were interrupted. Continue."]], "the session started but was not marked: once more as a resume");
+		rmSync(`${s.out}.calls.jsonl`, { force: true });
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_IN_USE: "1" })).runStep(req()), /already in use/, "a first attempt is never turned into a resume");
+		assert.equal(calls().length, 1);
+		await assert.rejects(engine().runStep(req({ resume: true })), /no Claude Code session to resume for .*, and no prompt to start one with/);
 	});
 
 	test("a tool that runs with no hook answer stops the step while it runs, before its next tool", async () => {

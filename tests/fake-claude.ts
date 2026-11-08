@@ -12,7 +12,9 @@ import { join } from "node:path";
  * - FAKE_CLAUDE_NO_HOOK_EVENTS: it runs the hook but prints no hook events;
  * - FAKE_CLAUDE_HANG: after the init event it waits forever (a step that is killed);
  * - FAKE_CLAUDE_BIG: it prints one line of this many bytes first;
+ * - FAKE_CLAUDE_IN_USE: with --session-id it fails as 2.1.319 does for a session that exists ("Session ID ... is already in use");
  * - FAKE_CLAUDE_EXIT: its exit code.
+ * Every call's argv, env and stdin are also appended to `<FAKE_CLAUDE_OUT>.calls.jsonl`.
  * `$CWD`, `$SESSION` and `$PLUGIN` in the stream become the step's folder, its `--session-id`/`--resume` value and its `--plugin-dir`.
  */
 const SCRIPT = `
@@ -21,7 +23,13 @@ import { spawnSync } from "node:child_process";
 const args = process.argv.slice(2);
 const out = process.env.FAKE_CLAUDE_OUT;
 const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
-writeFileSync(out + ".json", JSON.stringify({ args, env: process.env, stdin: readFileSync(0, "utf8"), cwd: process.cwd() }));
+const call = JSON.stringify({ args, env: process.env, stdin: readFileSync(0, "utf8"), cwd: process.cwd() });
+writeFileSync(out + ".json", call);
+appendFileSync(out + ".calls.jsonl", call + "\\n");
+if (process.env.FAKE_CLAUDE_IN_USE && value("--session-id")) {
+	process.stderr.write("Error: Session ID " + value("--session-id") + " is already in use.\\n");
+	process.exit(1);
+}
 const hook = JSON.parse(readFileSync(value("--settings"), "utf8")).hooks.PreToolUse[0].hooks[0];
 const esc = (s) => JSON.stringify(s).slice(1, -1);
 if (process.env.FAKE_CLAUDE_BIG) process.stdout.write("x".repeat(Number(process.env.FAKE_CLAUDE_BIG)) + "\\n");

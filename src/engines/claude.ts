@@ -182,7 +182,10 @@ export class ClaudeEngine implements Engine {
 		if (req.budgetUsd === undefined) throw new Error("crew gave this step no budget, and a Claude Code step needs one (--max-budget-usd)");
 		const dir = join(this.home, "claude-steps", req.sessionId);
 		const marker = join(dir, "session");
-		if (req.resume && !existsSync(marker)) throw new Error(`no Claude Code session to resume for ${req.sessionId}: the attempt that was cut off never started one`);
+		// A resume whose cut-off attempt never got to Claude Code's init event (no login, a refused variable, a crash) has no session: it starts again, with the whole prompt.
+		const resume = req.resume && existsSync(marker);
+		const prompt = req.resume && !resume ? req.startPrompt : req.prompt;
+		if (prompt === undefined) throw new Error(`no Claude Code session to resume for ${req.sessionId}, and no prompt to start one with`);
 		const login = claudeLoginHint(this.configDir);
 		if (!this.env.ANTHROPIC_API_KEY && hasClaudeLogin(this.configDir) === false) throw new Error(login);
 		const source = req.skillsDir ?? join(this.piRepo, "skills");
@@ -190,13 +193,22 @@ export class ClaudeEngine implements Engine {
 		checkSkills(source, names, req.cwd);
 		const log = join(dir, "gate-log.jsonl");
 		// Checked before anything is written: the arguments, and the environment's refusals.
-		const args = claudeArgs({ session: req.sessionId, resume: req.resume, model: req.model, tools: req.tools, dir, budgetUsd: req.budgetUsd });
+		const argsFor = (again: boolean) => claudeArgs({ session: req.sessionId, resume: again, model: req.model, tools: req.tools, dir, budgetUsd: req.budgetUsd! });
+		const args = argsFor(resume);
 		const env = claudeEnv(req, this.env, {
 			CLAUDE_CONFIG_DIR: this.configDir, CREW_HOME: this.home, CREW_CLAUDE_GATE_LOG: log, CREW_CLAUDE_ROOT: req.cwd,
 			CREW_CLAUDE_PLUGIN: join(dir, `${PLUGIN}-plugin`), CREW_CLAUDE_SKILLS: JSON.stringify(names.map((n) => `${PLUGIN}:${n}`)),
 		});
 		await this.prepare(req, dir, source, names);
-		return this.spawnStep(req, args, env, { log, marker, login });
+		const files = { log, marker, login };
+		try {
+			return await this.spawnStep({ ...req, prompt }, args, env, files);
+		} catch (e) {
+			// The session did start, but its mark was not written (cut off right after init): once more, as a resume.
+			if (!req.resume || resume || !(e as { sessionInUse?: boolean }).sessionInUse) throw e;
+			writeFileSync(log, "");
+			return this.spawnStep(req, argsFor(true), env, files);
+		}
 	}
 
 	/**
@@ -276,7 +288,7 @@ export class ClaudeEngine implements Engine {
 			child.on("close", (code) => {
 				clearTimeout(timer);
 				try {
-					if (!collector.finished) return fail(new Error(`claude exited ${code} with no result (${err.slice(-500).trim() || collector.tail || "no output"}); its spend is unknown, and crew counts $0 for it`));
+					if (!collector.finished) return fail(Object.assign(new Error(`claude exited ${code} with no result (${err.slice(-500).trim() || collector.tail || "no output"}); its spend is unknown, and crew counts $0 for it`), /session id \S+ is already in use/i.test(err) ? { sessionInUse: true } : {}));
 					resolve(collector.result(parseGateLog(readFileSync(files.log, "utf8")), files.login));
 				} catch (e) {
 					reject(e);
