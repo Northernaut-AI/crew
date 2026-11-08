@@ -312,10 +312,26 @@ and role tools can only narrow crew's allowlist. In CI, `CREW_MODELS` and `--cos
 ## Engine
 
 `src/types.ts` defines `Engine` (`runStep`). `CREW_ENGINE` picks it: unset or `pi` runs
-`PiEngine` (`pi --mode json --session-id ...`), the default. `CREW_ENGINE=durable` runs the
-experimental `DurableEngine` on Pi Durable 1.5.0. The Pi Durable packages are pinned and loaded only
+`PiEngine` (`pi --mode json --session-id ...`), the default. `CREW_ENGINE=claude` runs the steps whose
+model is `anthropic/*` on Claude Code (`claude -p`) and every other model on Pi (see below).
+`CREW_ENGINE=durable` runs the experimental `DurableEngine` on Pi Durable 1.5.0. The Pi Durable packages are pinned and loaded only
 when you choose it, so a checkout without `npm install` still runs. See
 `docs/adr/0001-pi-as-engine.md` and `docs/adr/0003-durable-engine.md`.
+
+### Claude Code for Anthropic steps
+
+```sh
+CLAUDE_CONFIG_DIR=~/.crew/claude claude   # once, then /login: crew's own config folder, not ~/.claude
+CREW_ENGINE=claude crew run "add a health check" --repo ~/dev/app
+```
+
+Local jobs only, on the `crew` profile: crew refuses it with `--ci`, `crew-plain`, a `sandbox` and
+`crew improve`. Each Claude Code step gets only its role's tools, no MCP, none of your settings, and
+crew's permission gate as a hook that blocks the call when it fails, run from a copy crew takes at the
+step's start; a tool call the hook did not see fails the step. There is no Jev, so steps park more. See
+[Claude Code engine](docs/handbook/configuration.md#claude-code-engine) and
+`docs/adr/0021-claude-code-engine.md`. Measure a real step's cost before you use it for real jobs:
+Claude Code's own setup is large.
 
 ### Trying DurableEngine
 
