@@ -3,7 +3,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { type BoardIssue, type GhBoard, runBoard, startIssue } from "../src/board.ts";
 import { askCostCap, capHandedOver, capReached, checkCostCap, openReservations, remainingUsd, RESERVATION_MAX_AGE_MS, reservationsFile, reservedUsd, reserveBudget, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, windowStart } from "../src/budget.ts";
@@ -458,8 +458,8 @@ describe("spending reservations: concurrent steps and the spending cap (#200)", 
 		m.store.save(spent("j202611080000sp06", 7));
 		const script = join(m.home, "reserve.ts");
 		// Each holds its reservation for 2 s, so they overlap; one with nothing left after the others says so at once (waitMs 0).
-		writeFileSync(script, `import { reserveBudget } from ${JSON.stringify(join(import.meta.dirname, "..", "src", "budget.ts"))};
-import { Store } from ${JSON.stringify(join(import.meta.dirname, "..", "src", "store.ts"))};
+		writeFileSync(script, `import { reserveBudget } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "budget.ts")).href)};
+import { Store } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "store.ts")).href)};
 const id = process.argv[2];
 const job = { id, task: "x", repo: "/repo", branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 50, createdAt: "", updatedAt: "" };
 try {
