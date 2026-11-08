@@ -11,7 +11,8 @@ import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
 import { autoSelect, cardStale, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
 
-const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
+/** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
+const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 /** Every stylesheet of the panel, in the order the pages load them. */
 const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "docs.css"].map(ui).join("\n");
 const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "inbox.js", "jobs.js"].map(ui).join("\n");
