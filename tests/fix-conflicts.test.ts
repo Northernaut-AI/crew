@@ -82,7 +82,10 @@ describe("the panel's Fix conflicts (#94)", () => {
 		assert.match(app, /\.\.\.\(d\.doFixConflicts && \{ conflicts: true \}\)/);
 		assert.match(board, /Crew tells the worker to keep what both sides meant, and stops for you when a file keeps only one side\./);
 		assert.doesNotMatch(board, /never drops a change/i, "crew cannot promise that; it checks and asks");
-		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /crew-panel-v25/, "the cache name moved with the UI");
+		// The cache name comes from sw.js itself, so a later bump does not break this test; the files it checks must be in the cached shell.
+		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
+		assert.match(sw, /^const CACHE = "crew-panel-v\d+";$/m, "sw.js names a versioned cache");
+		for (const f of ["/board.js", "/app.js"]) assert.ok(sw.includes(`"${f}"`), `${f} is in the cached shell`);
 	});
 
 	test("one fix job per PR: Fix conflicts goes through the same start and guard as Fix checks", () => {
