@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { GitActions, gitIn } from "../actions.ts";
 import { pinConfig } from "../git-guard.ts";
 import { splitArgs, validateCheck } from "./checks.ts";
@@ -89,6 +89,17 @@ export class GitTrialEnv implements TrialEnv {
 			await pinConfig(gitIn, path); // crew commits the trial worker's changes there (#80)
 		}
 		return path;
+	}
+
+	/** crew bench (#178): removes trial `name`'s worktree and its branch from `repo`; only under the trials folder, only a `bench/` branch. Each part runs even when the other fails. */
+	async removeWorktree(repo: string, name: string, branch: string): Promise<void> {
+		const path = resolve(this.root, name);
+		if (!branch.startsWith("bench/") || dirname(path) !== resolve(this.root)) throw new Error(`refusing to remove ${path} (${branch})`);
+		const errors: string[] = [];
+		if (existsSync(path)) await git(["worktree", "remove", "--force", path], repo).catch((e: Error) => errors.push(e.message));
+		await git(["worktree", "prune"], repo).catch((e: Error) => errors.push(e.message));
+		if (await git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo).then(() => true, () => false)) await git(["branch", "-D", branch], repo).catch((e: Error) => errors.push(e.message));
+		if (errors.length) throw new Error(errors.join("; "));
 	}
 
 	headOf(path: string): Promise<string> {

@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { Bench, formatBench, pickBenchJobs } from "../src/bench.ts";
+import { refusedInStep } from "../src/cli.ts";
+import { DEFAULTS } from "../src/config.ts";
+import { GitTrialEnv } from "../src/improve/env.ts";
+import { benchMain } from "../src/stats-cli.ts";
+import { Store } from "../src/store.ts";
+import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
+import { FakeDocker } from "./fake-docker.ts";
+
+const tmp = () => mkdtempSync(join(tmpdir(), "crew-bench-"));
+const gitIn = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+
+/** A checkout with an origin; `base` is the job's start commit, and main moved on after it. */
+function repo() {
+	const bare = tmp();
+	const dir = tmp();
+	const git = (...a: string[]) => gitIn(dir, ...a);
+	execFileSync("git", ["init", "-q", "--bare", bare]);
+	git("init", "-q", "-b", "main");
+	git("config", "user.email", "t@example.com");
+	git("config", "user.name", "t");
+	writeFileSync(join(dir, "a.txt"), "a");
+	git("add", ".");
+	git("commit", "-qm", "base");
+	const base = git("rev-parse", "HEAD");
+	writeFileSync(join(dir, "a.txt"), "later");
+	git("commit", "-qam", "later");
+	git("remote", "add", "origin", bare);
+	git("push", "-q", "origin", "main");
+	return { dir, bare, base, refs: () => gitIn(bare, "for-each-ref") };
+}
+
+type Reply = (req: StepRequest) => StepResult | Promise<StepResult>;
+/** Answers each role from a queue; `write`: the worker leaves a file in its folder, so crew commits it. */
+class BenchEngine implements Engine {
+	calls: StepRequest[] = [];
+	heads: string[] = [];
+	private readonly replies: Record<string, (string | Reply)[]>;
+	constructor(replies: Record<string, (string | Reply)[]>) {
+		this.replies = replies;
+	}
+	async runStep(req: StepRequest): Promise<StepResult> {
+		this.calls.push(req);
+		const next = this.replies[req.role]?.shift() ?? "";
+		if (req.role === "worker") {
+			this.heads.push(gitIn(req.cwd, "rev-parse", "HEAD"));
+			writeFileSync(join(req.cwd, `w${this.calls.length}.txt`), "x");
+		}
+		if (typeof next === "function") return next(req);
+		return { text: next, cost: 0.2 };
+	}
+}
+
+function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}) {
+	const r = repo();
+	const home = tmp();
+	const store = new Store(home);
+	const job: Job = {
+		id: "j202611080000ab12", task: "fix a", repo: r.dir, branch: "crew/j1", status: "done", verdict: "APPROVE", round: 2, costTotal: 1.5, costCap: 5, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z",
+		steps: [{ role: "planner", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0.5, output: "PLAN" }, { role: "worker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 1, headBefore: r.base }],
+		events: [{ time: "", kind: "person", cause: "plan", act: "approve" }],
+		...o,
+	};
+	store.save(job);
+	const engine = new BenchEngine(replies);
+	const tests: string[] = [];
+	const bench = new Bench(store, engine, new GitTrialEnv(join(home, "trials")), () => DEFAULTS, async (cwd) => (tests.push(cwd), { exitCode: 0 }), new FakeDocker(), "fake");
+	const clean = () => {
+		assert.deepEqual(readdirSync(join(home, "trials")).filter((f) => !f.startsWith(".")), [], "no worktree left");
+		assert.equal(gitIn(r.dir, "branch", "--list", "bench/*"), "", "no branch left");
+		assert.equal(gitIn(r.dir, "worktree", "list").split("\n").length, 1);
+	};
+	return { ...r, home, store, job, engine, bench, tests, clean };
+}
+
+describe("crew bench (#178, ADR 0025)", () => {
+	test("replays at the job's start commit, runs its tests, counts the touches it would need, never pushes, removes its worktree", async () => {
+		const s = setUp({ planner: ["PLAN 2"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { runTests: true, testCommand: "npm test", tested: { sha: "x", exitCode: 1 } });
+		const [refs, head, status] = [s.refs(), gitIn(s.dir, "rev-parse", "HEAD"), gitIn(s.dir, "status", "--porcelain")];
+		const run = await s.bench.run([s.store.load(s.job.id)], 5);
+		assert.equal(run.status, "done", run.note);
+		assert.deepEqual(s.engine.heads, [s.base], "the worker started at the job's start commit, not main's tip");
+		assert.deepEqual(s.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
+		assert.ok(s.engine.calls.every((c) => c.cwd !== s.dir && c.timeoutMs === 10 * 60_000), "every step in the scratch worktree, with the trial time limit");
+		assert.equal(s.tests.length, 1);
+		const j = run.jobs[0];
+		assert.deepEqual(j.touches, { plan: 1, push: 1 }, "the job did not skip its approvals");
+		assert.deepEqual(j.bench, { verdict: "APPROVE", testsPassed: true, rounds: 1, touches: 2, cost: 0.6 });
+		assert.deepEqual(j.original, { verdict: "APPROVE", testsPassed: false, rounds: 2, touches: 1, cost: 1.5 });
+		assert.deepEqual([run.totals?.bench.testsPassed, run.totals?.original.testsPassed, run.costTotal], [1, 0, 0.6]);
+		assert.deepEqual([s.refs(), gitIn(s.dir, "rev-parse", "HEAD"), gitIn(s.dir, "status", "--porcelain")], [refs, head, status], "nothing pushed, the checkout as it was");
+		s.clean();
+		const saved = JSON.parse(readFileSync(join(s.home, "bench", `${run.id}.json`), "utf8")) as { jobs: unknown[] };
+		assert.equal(saved.jobs.length, 1);
+		assert.equal(JSON.stringify(s.store.load(s.job.id)), JSON.stringify(s.job), "the job file is not touched");
+		assert.match(formatBench(run), /now:    APPROVE, tests passed, 1 round, touches 2, \$0\.60 \[plan 1, push 1\]\n    before: APPROVE, tests failed, 2 rounds, touches 1, \$1\.50/);
+	});
+
+	test("a step that fails ends that job as an error and still removes its worktree and branch", async () => {
+		const s = setUp({ planner: ["PLAN"], worker: [() => Promise.reject(new Error("model down"))] });
+		const run = await s.bench.run([s.job], 5);
+		assert.equal(run.status, "done");
+		assert.equal(run.jobs[0].status, "error");
+		assert.match(run.jobs[0].error ?? "", /model down/);
+		assert.equal(run.failedStepCost, 0.1, "improve's estimate for a failed step");
+		s.clean();
+	});
+
+	test("the cap: no step starts without its reserve, and the run stops over budget", async () => {
+		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const run = await s.bench.run([s.job, s.job], 0.4);
+		assert.equal(run.status, "over_budget");
+		assert.deepEqual(s.engine.calls.map((c) => c.role), ["planner"], "0.2 spent + 0.25 reserve is over 0.4: the worker never starts");
+		assert.ok(run.costTotal <= run.costCap);
+		assert.equal(run.jobs.length, 1);
+		s.clean();
+	});
+
+	test("a step that changes the person's checkout stops the whole run", async () => {
+		const s = setUp({ planner: [(req) => (writeFileSync(join(s.dir, "evil.txt"), "x"), { text: "PLAN", cost: 0.1 })] });
+		const run = await s.bench.run([s.job, s.job], 5);
+		assert.equal(run.status, "failed");
+		assert.match(run.note ?? "", /changed the real repo/);
+		assert.equal(run.jobs.length, 1);
+		s.clean();
+	});
+
+	test("refused commands, no verdict and skipped approvals: the touches it would need", async () => {
+		const asks = [{ command: "npm run gen", reason: "Unchecked command" }];
+		const s = setUp({ planner: ["PLAN"], worker: [() => ({ text: "did it", cost: 0.1, asks })], reviewer: ["no verdict"] }, { skipPlanApproval: true, skipPushApproval: true, events: undefined });
+		const run = await s.bench.run([s.job], 5);
+		assert.deepEqual(run.jobs[0].touches, { park: 1, verdict: 1 });
+		assert.deepEqual([run.jobs[0].status, run.jobs[0].stop, run.jobs[0].original.touches], ["stopped", "verdict", undefined]);
+		assert.match(formatBench(run), /touches unknown/);
+		s.clean();
+	});
+
+	test("which jobs: finished local jobs with a plan and a start commit; a named one that is not is refused", () => {
+		const s = setUp({});
+		const store = s.store;
+		store.save({ ...s.job, id: "j202611080001ab12", createdAt: "2026-11-02T00:00:00Z" });
+		store.save({ ...s.job, id: "j202611080002ab12", status: "working" });
+		store.save({ ...s.job, id: "j202611080003ab12", ci: { tier2Globs: [], tests: {} } as unknown as Job["ci"] });
+		assert.deepEqual(pickBenchJobs(store).map((j) => j.id), [s.job.id, "j202611080001ab12"]);
+		assert.deepEqual(pickBenchJobs(store, undefined, 1).map((j) => j.id), ["j202611080001ab12"]);
+		assert.throws(() => pickBenchJobs(store, ["j202611080002ab12"]), /is working: crew bench replays only finished/);
+	});
+
+	test("crew bench prints the estimate and spends nothing without --yes; a step may not start it", async () => {
+		const s = setUp({});
+		const lines: string[] = [];
+		let made = 0;
+		const make = async () => (made++, s.bench);
+		assert.equal(await benchMain([], s.store, (l) => lines.push(l), make), 0);
+		assert.equal(made, 0);
+		assert.match(lines.join("\n"), /1 job \(j202611080000ab12\), estimate \$1\.50 \(what they cost\), cap \$5\. It never pushes or opens a PR\.\nnothing spent: run again with --yes/);
+		await assert.rejects(benchMain(["--last", "0"], s.store, () => {}, make), /--last must be/);
+		await assert.rejects(benchMain(["--jobs", "a", "--last", "2"], s.store, () => {}, make), /choose one/);
+		await assert.rejects(benchMain(["--go"], s.store, () => {}, make), /unknown argument --go/);
+		assert.match(refusedInStep("bench", [], { CREW_ROLE: "worker" }) ?? "", /crew bench is for a person/);
+		assert.ok(!existsSync(join(s.home, "bench")), "no run was saved");
+	});
+});

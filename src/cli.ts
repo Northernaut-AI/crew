@@ -23,7 +23,7 @@ import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
-import { statsMain } from "./stats-cli.ts";
+import { benchMain, realBench, statsMain } from "./stats-cli.ts";
 import { dropSentCap, withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
@@ -63,6 +63,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       --cap-only: only save the cap, never run the job (the panel's Change cost cap)
   crew log <job> [planner|reproducer|worker|reviewer|coach|triager]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
+  crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
+                                      models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
@@ -255,6 +257,9 @@ async function main(argv: string[]) {
 			return;
 		case "stats": // and the outcome metrics (#177)
 			return void console.log(statsMain(rest, store, home));
+		case "bench": // past jobs again with today's skills, prompts, models and engine (#178)
+			process.exitCode = await benchMain(rest, store, console.log, () => realBench(store, home));
+			return;
 		case "approve":
 			{
 				const { id, base, asks, result, post, once } = approveArgs(rest);

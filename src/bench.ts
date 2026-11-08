@@ -1,0 +1,274 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { settingsTier2Globs } from "./ci-checks.ts";
+import type { CrewConfig } from "./config.ts";
+import { jobRepo, precedentsFor } from "./decisions.ts";
+import { skipsPlan, skipsPush } from "./flow-steps.ts";
+import { isFinished, RealRepoTouched } from "./improve/index.ts";
+import { BudgetExceeded, STEP_RESERVE_USD, TrialRunner, type TrialSpend } from "./improve/trial.ts";
+import type { TrialEnv } from "./improve/types.ts";
+import { withoutFindings } from "./issues.ts";
+import type { TouchCause } from "./job-events.ts";
+import { jobMetrics } from "./metrics.ts";
+import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
+import type { DockerCli } from "./sandbox.ts";
+import { newJobId, type Store } from "./store.ts";
+import type { Engine, Job, Role, StepResult, TestRunner } from "./types.ts";
+
+/**
+ * `crew bench` (#178, ADR 0025): past finished jobs again, with today's skills, prompts, models and engine, to measure a change before it
+ * ships. Each job runs in a scratch worktree at its start commit (crew improve's trial worktrees, in `<CREW_HOME>/trials`): planner,
+ * worker, crew's commit, the job's tests when it ran them, reviewer, up to `maxReviewRounds`. Under crew improve's cap rules
+ * (src/improve/trial.ts). It never pushes or opens a PR (it has no git or GitHub actions but the trial's), never writes a job file or
+ * `decisions.jsonl`, stops when the person's checkout changed, and removes its worktrees and branches, also after a failure.
+ */
+
+export const BENCH_LAST = 5;
+/** As src/flow.ts: worker rounds in a row for a failing test before a person decides. */
+const MAX_TEST_FIXES = 2;
+
+/** The trial work crew bench needs: improve's, and the removal of a trial's worktree and branch. */
+export type BenchEnv = Pick<TrialEnv, "worktree" | "headOf" | "fingerprint" | "branchOf" | "commitAll"> & { removeWorktree(repo: string, name: string, branch: string): Promise<void> };
+
+/** One side of a comparison: the job as it ran, or its replay. `testsPassed` absent: no tests ran. `touches` absent: unknown. */
+export interface BenchSide {
+	verdict?: string;
+	testsPassed?: boolean;
+	rounds: number;
+	touches?: number;
+	cost: number;
+}
+
+export interface BenchJob {
+	jobId: string;
+	task: string;
+	base: string;
+	models: Partial<Record<Role, string>>;
+	/** `stopped`: the replay stopped where a job would wait for a person (`stop`); `error`: a step or git failed. */
+	status: "ok" | "stopped" | "error";
+	stop?: TouchCause;
+	/** The person touches the replay would have needed, by cause (the judge is not asked: every park counts). */
+	touches: Partial<Record<TouchCause, number>>;
+	bench: BenchSide;
+	original: BenchSide;
+	error?: string;
+	/** Why its worktree or branch could not be removed. */
+	cleanup?: string;
+}
+
+export interface BenchTotals {
+	jobs: number;
+	approved: number;
+	testsRun: number;
+	testsPassed: number;
+	rounds: number;
+	/** Over the jobs whose touches are known (`touchesKnown`). */
+	touches: number;
+	touchesKnown: number;
+	cost: number;
+}
+
+export interface BenchRun extends TrialSpend {
+	id: string;
+	createdAt: string;
+	status: "running" | "done" | "over_budget" | "failed";
+	engine: string;
+	/** The jobs' own cost, printed before the run. */
+	estimateUsd: number;
+	jobs: BenchJob[];
+	totals?: { bench: BenchTotals; original: BenchTotals };
+	note?: string;
+}
+
+const plan = (j: Job) => j.steps.find((s) => s.role === "planner" && s.status === "done")?.output;
+/** The commit a job started from, as crew improve takes it. */
+export const startCommit = (j: Job): string | undefined => j.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+const benchable = (j: Job) => isFinished(j) && !j.ci && !!plan(j) && !!startCommit(j);
+
+/** The jobs to replay: `ids` in that order, each a finished local job with a plan and a start commit, or the newest `last` of them. */
+export function pickBenchJobs(store: Store, ids?: string[], last = BENCH_LAST): Job[] {
+	if (ids?.length) {
+		return ids.map((id) => {
+			const j = store.load(id);
+			if (!benchable(j)) throw new Error(`job ${id} is ${j.status}: crew bench replays only finished, approved local jobs with a plan and a start commit`);
+			return j;
+		});
+	}
+	return store.list().filter(benchable).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-last);
+}
+
+const spent = (run: BenchRun) => Math.round((run.jobs.reduce((a, j) => a + j.bench.cost, 0) + run.failedStepCost) * 10_000) / 10_000;
+const sum = (xs: BenchSide[], f: (s: BenchSide) => number) => xs.reduce((a, s) => a + f(s), 0);
+
+export function benchTotals(sides: BenchSide[]): BenchTotals {
+	const known = sides.filter((s) => s.touches !== undefined);
+	return {
+		jobs: sides.length, approved: sides.filter((s) => s.verdict === "APPROVE").length, testsRun: sides.filter((s) => s.testsPassed !== undefined).length,
+		testsPassed: sides.filter((s) => s.testsPassed).length, rounds: sum(sides, (s) => s.rounds), touches: sum(known, (s) => s.touches!), touchesKnown: known.length,
+		cost: Math.round(sum(sides, (s) => s.cost) * 10_000) / 10_000,
+	};
+}
+
+/** The job as it ran: the facts its file holds. */
+function originalSide(j: Job): BenchSide {
+	const touches = jobMetrics(j).touchTotal;
+	return { ...(j.verdict ? { verdict: j.verdict } : {}), ...(j.tested ? { testsPassed: j.tested.exitCode === 0 } : {}), rounds: j.round, ...(touches !== undefined ? { touches } : {}), cost: j.costTotal };
+}
+
+/** A new job record for the replay's prompts: the task and what crew read at the job's start, none of the person's later answers. */
+function replayJob(j: Job, cwd: string, branch: string, base: string, cap: number, cfg: CrewConfig, tests: boolean): Job {
+	return {
+		id: j.id, task: j.task, repo: cwd, branch, status: "working", round: 1, steps: [], costTotal: 0, costCap: cap, createdAt: j.createdAt, updatedAt: j.updatedAt, syncedSha: base,
+		...(tests ? { testCommand: j.testCommand, runTests: true } : {}), ...(j.allowedCommands ? { allowedCommands: j.allowedCommands } : {}), ...(j.repoCommands ? { repoCommands: j.repoCommands } : {}),
+		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(cfg.sandbox ? { sandboxCfg: cfg.sandbox } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
+	};
+}
+
+export class Bench {
+	private readonly store: Store;
+	private readonly env: BenchEnv;
+	private readonly configFor: (repo: string, base?: string) => CrewConfig;
+	private readonly runTests: TestRunner;
+	private readonly trials: TrialRunner;
+	private readonly engineName: string;
+	private readonly dir: string;
+
+	constructor(store: Store, engine: Engine, env: BenchEnv, configFor: (repo: string, base?: string) => CrewConfig, runTests: TestRunner, docker: DockerCli, engineName = "pi") {
+		this.store = store;
+		this.env = env;
+		this.configFor = configFor;
+		this.runTests = runTests;
+		this.trials = new TrialRunner(engine, docker);
+		this.engineName = engineName;
+		this.dir = join(store.dir, "..", "bench");
+	}
+
+	/** Replays `jobs` under `cap`; the run is saved after each job, in `<CREW_HOME>/bench/<id>.json`. */
+	async run(jobs: Job[], cap: number): Promise<BenchRun> {
+		const run: BenchRun = { id: `b${newJobId().slice(1)}`, createdAt: new Date().toISOString(), status: "running", engine: this.engineName, estimateUsd: sum(jobs.map(originalSide), (s) => s.cost), jobs: [], costTotal: 0, costCap: cap, failedStepCost: 0 };
+		this.save(run);
+		try {
+			for (const job of jobs) {
+				if (run.costTotal + STEP_RESERVE_USD > run.costCap) throw new BudgetExceeded(run);
+				await this.replay(run, job);
+				this.save(run);
+			}
+			run.status = "done";
+		} catch (e) {
+			run.status = e instanceof BudgetExceeded ? "over_budget" : "failed";
+			run.note = e instanceof Error ? e.message : String(e);
+		} finally {
+			await this.trials.removeContainers().catch((e) => (run.note = `${run.note ? `${run.note}; ` : ""}${e instanceof Error ? e.message : e}`));
+			run.costTotal = spent(run);
+			run.totals = { bench: benchTotals(run.jobs.map((j) => j.bench)), original: benchTotals(run.jobs.map((j) => j.original)) };
+			this.save(run);
+		}
+		return run;
+	}
+
+	/** One job's replay, pushed to `run.jobs` before its first step. A cap or a changed checkout ends the whole run (thrown, after the cleanup). */
+	private async replay(run: BenchRun, job: Job): Promise<void> {
+		const repo = jobRepo(job);
+		const base = startCommit(job)!;
+		const cfg = this.configFor(repo, repo);
+		const r: BenchJob = { jobId: job.id, task: job.task.split("\n")[0].slice(0, 120), base, models: { planner: cfg.models.planner, worker: cfg.models.worker, reviewer: cfg.models.reviewer }, status: "ok", touches: {}, bench: { rounds: 0, cost: 0 }, original: originalSide(job) };
+		run.jobs.push(r);
+		const name = `${run.id}-${job.id}`;
+		const branch = `bench/${name}`;
+		const touch = (c: TouchCause) => (r.touches[c] = (r.touches[c] ?? 0) + 1);
+		const before = await this.env.fingerprint(repo);
+		const verify = async () => {
+			if ((await this.env.fingerprint(repo)) !== before) throw new RealRepoTouched(repo);
+		};
+		try {
+			const cwd = await this.env.worktree(repo, base, branch, name);
+			const tests = !!(job.runTests && job.testCommand && !cfg.sandbox); // only where a person let this job run them, never on the host for a sandbox job
+			const t = replayJob(job, cwd, branch, base, run.costCap, cfg, tests);
+			const home = dirname(this.store.dir);
+			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job).granted]; // what a job of this repo gets today
+			const tier2 = settingsTier2Globs(repo, home);
+			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
+				const res = await this.trials.step(run, () => spent(run), {
+					role, sessionId: `${name}-${role}-r${t.round}`, model: cfg.models[role], tools: cfg.tools[role], prompt, cwd, resume: false,
+					...(job.allowedCommands ? { allowedCommands: job.allowedCommands } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}),
+				}, cfg.sandbox);
+				r.bench.cost += res.cost;
+				run.costTotal = spent(run);
+				if (res.asks?.length || res.ungrantable?.length) touch("park");
+				await verify();
+				return res;
+			};
+			const stop = (c: TouchCause) => ((r.status = "stopped"), (r.stop = c), touch(c));
+			const thePlan = (await step("planner", plannerPrompt(t))).text;
+			if (!skipsPlan(job)) touch("plan");
+			let feedback: string | undefined;
+			let [fixes, reviews] = [0, 0];
+			while (true) {
+				const head0 = await this.env.headOf(cwd);
+				await step("worker", workerPrompt(t, thePlan, feedback, true));
+				await this.env.commitAll(cwd, `bench: worker round ${t.round} (crew)`);
+				r.bench.rounds = t.round;
+				if ((await this.env.branchOf(cwd)) !== branch) return void stop("branch");
+				const head = await this.env.headOf(cwd);
+				if (head === head0) return void stop("commit");
+				if (tests) {
+					const res = await this.runTests(cwd, t.testCommand!);
+					t.tested = { sha: head, exitCode: res.exitCode, ...(res.exitCode && res.output ? { output: res.output.slice(-4000) } : {}) };
+					r.bench.testsPassed = res.exitCode === 0;
+					await verify();
+					if (res.exitCode !== 0) {
+						if (fixes >= MAX_TEST_FIXES) return void stop("tests");
+						[fixes, feedback] = [fixes + 1, undefined];
+						t.round++;
+						continue;
+					}
+					fixes = 0;
+				}
+				const report = withoutFindings((await step("reviewer", reviewerPrompt(t, thePlan))).text);
+				reviews++;
+				const verdict = reviewVerdict(report);
+				if (verdict) r.bench.verdict = verdict;
+				if (verdict === "APPROVE") {
+					if (!skipsPush(job)) touch("push");
+					return;
+				}
+				if (verdict === "NEEDS HUMAN") return void stop("tier2");
+				if (verdict === undefined) return void stop("verdict");
+				if (reviews >= cfg.maxReviewRounds) return void stop("rounds");
+				feedback = report;
+				t.round++;
+			}
+		} catch (e) {
+			if (e instanceof BudgetExceeded || e instanceof RealRepoTouched) throw e;
+			r.status = "error";
+			r.error = e instanceof Error ? e.message.slice(0, 500) : String(e);
+		} finally {
+			r.bench.touches = Object.values(r.touches).reduce((a, n) => a + (n ?? 0), 0);
+			r.bench.cost = Math.round(r.bench.cost * 10_000) / 10_000;
+			await this.env.removeWorktree(repo, name, branch).catch((e: Error) => (r.cleanup = e.message.slice(0, 300)));
+		}
+	}
+
+	private save(run: BenchRun): void {
+		mkdirSync(this.dir, { recursive: true });
+		writeFileSync(join(this.dir, `${run.id}.json`), JSON.stringify(run, null, 2), { mode: 0o600 });
+	}
+}
+
+const side = (s: BenchSide) => `${s.verdict ?? "no verdict"}, tests ${s.testsPassed === undefined ? "not run" : s.testsPassed ? "passed" : "failed"}, ${s.rounds} round${s.rounds === 1 ? "" : "s"}, touches ${s.touches ?? "unknown"}, $${s.cost.toFixed(2)}`;
+const totalLine = (t: BenchTotals) => `${t.approved}/${t.jobs} approved, tests passed ${t.testsPassed}/${t.testsRun}, ${t.rounds} rounds, ${t.touches} touches (${t.touchesKnown} jobs known), $${t.cost.toFixed(2)}`;
+
+/** What `crew bench` prints at the end. */
+export function formatBench(run: BenchRun): string {
+	return [
+		`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}  engine ${run.engine}${run.note ? `  (${run.note})` : ""}`,
+		...run.jobs.flatMap((j) => [
+			`  ${j.jobId}  ${j.status}${j.stop ? ` (${j.stop})` : ""}${j.error ? `: ${j.error}` : ""}  ${j.task}`,
+			`    now:    ${side(j.bench)}${Object.keys(j.touches).length ? ` [${Object.entries(j.touches).map(([c, n]) => `${c} ${n}`).join(", ")}]` : ""}`,
+			`    before: ${side(j.original)}`,
+			...(j.cleanup ? [`    cleanup failed: ${j.cleanup}`] : []),
+		]),
+		...(run.totals ? [`  total now:    ${totalLine(run.totals.bench)}`, `  total before: ${totalLine(run.totals.original)}`] : []),
+		`  saved: ${run.id}.json in crew's bench folder`,
+	].join("\n");
+}

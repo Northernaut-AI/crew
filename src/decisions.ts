@@ -47,7 +47,7 @@ const MAX_PRECEDENT_CHARS = 32_000;
  * agent steered by issue text cannot merge a PR or approve its own job (#78). Not a boundary on its own: a step can unset the
  * variable, so the permission gate blocks these commands too. Here, so the CLI and the grant rules share one list.
  */
-export const PERSON_ONLY = new Set(["run", "approve", "reject", "resume", "delete", "publish", "merge", "pr-ready", "board", "fix-pr", "improve", "panel", "precedents"]);
+export const PERSON_ONLY = new Set(["run", "approve", "reject", "resume", "delete", "publish", "merge", "pr-ready", "board", "fix-pr", "improve", "bench", "panel", "precedents"]);
 
 /** A crew command that acts for a person (`crew approve`, `node src/cli.ts merge`): never kept, whatever was granted. */
 function personOnly(command: string): boolean {
