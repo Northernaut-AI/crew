@@ -17,7 +17,7 @@ const fakeExec = (table: Record<string, { code: number; out: string }>): Exec =>
 const byId = (r: Awaited<ReturnType<typeof checkHealth>>, id: string) => r.find((c) => c.id === id)!;
 
 describe("panel health", () => {
-	test("healthy setup: everything ok, provider names only", async () => {
+	test("healthy setup: everything ok, and no secret shown", async () => {
 		const { home, piDir } = fixture();
 		writeFileSync(join(piDir, "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "SECRET-ACCESS-VALUE" }, openai: { key: "SECRET-KEY-VALUE" } }));
 		writeFileSync(join(piDir, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
@@ -32,9 +32,7 @@ describe("panel health", () => {
 		assert.equal(byId(r, "gate").status, "ok");
 		assert.equal(byId(r, "gh").status, "ok");
 		assert.equal(r.find((c) => c.id === "spush"), undefined, "crew no longer checks for a Sphinx alias");
-		assert.equal(byId(r, "jev").status, "ok");
-		assert.match(byId(r, "providers").detail, /anthropic/);
-		assert.match(byId(r, "providers").detail, /openai/);
+		assert.deepEqual([byId(r, "jev").status, byId(r, "jev").detail], ["ok", "from TYPESAFE_API_KEY"]);
 		assert.match(byId(r, "mcp").detail, /arc/);
 		assert.match(byId(r, "env").detail, /CREW_PI/);
 		assert.doesNotMatch(byId(r, "env").detail, /northernaut-pi/);
@@ -103,18 +101,28 @@ describe("panel health", () => {
 			assert.equal(byId(r, id).status, "fail", id);
 			assert.ok(byId(r, id).hint, `${id} hint`);
 		}
-		assert.equal(byId(r, "providers").status, "fail");
 		assert.equal(byId(r, "mcp").status, "warn");
 		assert.equal(byId(r, "jev").status, "warn");
 		assert.equal(byId(r, "jev").detail, "missing");
 	});
 
-	test("broken auth.json does not crash and leaks nothing", async () => {
+	test("#207: crew never reads Pi's auth.json: a TypeSafe entry there is no Jev key; Pi's `auth check --json` decides, never with --credentials", { skip: process.platform === "win32" ? "the .cmd form is checked by the Claude Code Jev test" : false }, async () => {
 		const { home, piDir } = fixture();
-		writeFileSync(join(piDir, "auth.json"), "{ SECRET-broken");
-		const r = await checkHealth({ home, piDir, exec: fakeExec({}), env: {} });
-		assert.equal(byId(r, "providers").status, "fail");
-		assert.doesNotMatch(JSON.stringify(r), /SECRET/);
+		writeFileSync(join(piDir, "auth.json"), JSON.stringify({ typesafe: { type: "api_key", key: "SECRET-IN-FILE" } }));
+		const seen: string[] = [];
+		const check = "pi-fake auth check --provider typesafe --json";
+		const run = async (out: { code: number; out: string } | undefined) => {
+			const exec: Exec = async (cmd, args) => (seen.push(`${cmd} ${args.join(" ")}`), (out && `${cmd} ${args.join(" ")}` === check ? out : { code: -1, out: "not found" }));
+			return byId(await checkHealth({ home, piDir, exec, env: { CREW_PI: "pi-fake" } }), "jev");
+		};
+		assert.deepEqual([(await run(undefined)).status, (await run(undefined)).detail], ["warn", "missing"], "no Pi: missing, whatever auth.json says");
+		assert.equal((await run({ code: 1, out: '{"status":"not_ready","provider":"typesafe","reason":"credentials_not_configured"}' })).status, "warn");
+		assert.equal((await run({ code: 0, out: "warning: on stderr\n" })).status, "warn", "exit 0 without a ready line is no key");
+		const ok = await run({ code: 0, out: 'note: on stderr\n{"status":"ready","provider":"typesafe","authType":"api_key"}\n' });
+		assert.deepEqual([ok.status, ok.detail], ["ok", "from Pi's login"]);
+		assert.ok(seen.includes(check), seen.join("; "));
+		assert.ok(!seen.some((c) => /--credentials|print-api-key/.test(c)), "never a command that prints the key");
+		assert.doesNotMatch(JSON.stringify(ok), /SECRET/);
 	});
 
 	test("a command that hangs is cut off by the exec timeout, not by the check", async () => {
@@ -193,8 +201,8 @@ describe("panel health: the Claude Code engine (#172)", () => {
 		const key = await checkHealth({ home, piDir, exec: exec({}), env: { TYPESAFE_API_KEY: "SECRET-JEV" }, piRepo: join(home, "npi") });
 		assert.deepEqual([byId(key, "claude-jev").status, byId(key, "claude-jev").detail], ["ok", "Jev: from TYPESAFE_API_KEY"]);
 		assert.doesNotMatch(JSON.stringify(key), /SECRET/);
-		const check = process.platform === "win32" ? `cmd.exe /d /s /c ${pi} auth check --provider typesafe` : `${pi} auth check --provider typesafe`;
-		const login = await checkHealth({ home, piDir, exec: exec({ [check]: { code: 0, out: "ready SECRET-PRINTED" } }), env: {}, piRepo: join(home, "npi") });
+		const check = process.platform === "win32" ? `cmd.exe /d /s /c ${pi} auth check --provider typesafe --json` : `${pi} auth check --provider typesafe --json`;
+		const login = await checkHealth({ home, piDir, exec: exec({ [check]: { code: 0, out: '{"status":"ready","provider":"typesafe","authType":"SECRET-PRINTED"}' } }), env: {}, piRepo: join(home, "npi") });
 		assert.deepEqual([byId(login, "claude-jev").status, byId(login, "claude-jev").detail], ["ok", "Jev: from Pi's login"]);
 		assert.doesNotMatch(JSON.stringify(login), /SECRET/, "Pi's output is never shown");
 		const none = await checkHealth({ home, piDir, exec: exec({ [check]: { code: 1, out: "not_ready" } }), env: {}, piRepo: join(home, "npi") });

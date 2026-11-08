@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { budgetStop, remainingUsd } from "./budget.ts";
+import { budgetStop, remainingUsd, reserveBudget } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
@@ -7,7 +7,7 @@ import { runCounted, stepRequest } from "./flow-steps.ts";
 import { cancelRequested } from "./job-lock.ts";
 import { RESUME_PROMPT } from "./prompts.ts";
 import type { Store } from "./store.ts";
-import type { Engine, Job, Step } from "./types.ts";
+import type { Engine, Job, Step, StepRequest } from "./types.ts";
 
 /**
  * A fallback model per role (#117). When a step's model cannot serve it, crew runs that step once more, at once, on the role's
@@ -54,6 +54,22 @@ function fallbackFailed(step: Step, e: unknown, save: () => void): Error {
 }
 
 /**
+ * `runCounted` with the step's budget: for an engine that holds a step to it (Claude Code), reserved against crew's spending cap while the
+ * step runs and released once its real cost is saved (#200); else what is left (`remainingUsd`). A Pi or durable step reserves nothing:
+ * crew has no estimate of its cost before it runs. A release that fails leaves the reservation to expire (RESERVATION_MAX_AGE_MS), never the step's error.
+ */
+async function runBudgeted(engine: Engine, store: Store, job: Job, step: Step, req: StepRequest, save: () => void): Promise<void> {
+	if (!engine.holdsBudget?.(req.model)) return runCounted(engine, store.dir, job, step, { ...req, budgetUsd: remainingUsd(job, store) }, save);
+	const { usd, release } = await reserveBudget(job, step, store);
+	try {
+		await runCounted(engine, store.dir, job, step, { ...req, budgetUsd: usd }, save);
+	} finally {
+		save();
+		await release().catch((e) => console.error(`crew: could not release the spending reservation of ${step.sessionId}; it expires within an hour: ${e instanceof Error ? e.message : e}`));
+	}
+}
+
+/**
  * Runs a step (`runCounted`: the cost of every attempt counts), and once more on the role's fallback when its model cannot serve it.
  * The step then records the model it used (`model`), and what it fell back from and why (`fallbackFrom`), and runs in a new session
  * with the whole prompt. A resume after a crash goes on with the fallback. Crew does not fall back when the job is over its cap or
@@ -62,7 +78,7 @@ function fallbackFailed(step: Step, e: unknown, save: () => void): Error {
 export async function runWithFallback(engine: Engine, store: Store, job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean): Promise<void> {
 	const save = () => store.save(job);
 	try {
-		return await runCounted(engine, store.dir, job, step, { ...stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume, dirname(store.dir)), budgetUsd: remainingUsd(job, store), ...(resume ? { startPrompt: prompt } : {}) }, save);
+		return await runBudgeted(engine, store, job, step, { ...stepRequest(job, step, cfg, resume ? RESUME_PROMPT : prompt, resume, dirname(store.dir)), ...(resume ? { startPrompt: prompt } : {}) }, save);
 	} catch (e) {
 		if (step.fallbackFrom && !cancelRequested(store.dir, job.id)) throw fallbackFailed(step, e, save); // it already ran on its fallback (a resume)
 		const why = fallbackReason(e);
@@ -77,7 +93,7 @@ export async function runWithFallback(engine: Engine, store: Store, job: Job, st
 		save();
 	}
 	try {
-		await runCounted(engine, store.dir, job, step, { ...stepRequest(job, step, cfg, prompt, false, dirname(store.dir)), budgetUsd: remainingUsd(job, store) }, save);
+		await runBudgeted(engine, store, job, step, stepRequest(job, step, cfg, prompt, false, dirname(store.dir)), save);
 	} catch (e) {
 		throw cancelRequested(store.dir, job.id) ? e : fallbackFailed(step, e, save);
 	}

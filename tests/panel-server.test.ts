@@ -67,6 +67,14 @@ describe("panel server", () => {
 		assert.deepEqual(readSettings(home), { autoApprove: true, models: { planner: "zai/glm-5.3:high", worker: "anthropic/claude-opus-5-5", reviewer: "anthropic/claude-opus-5-5" } });
 	});
 
+	test("settings: the spend has running Claude Code steps' reservations apart, never in the spend (#200)", async () => {
+		const { home, base, auth } = await boot();
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ spendCapUsd: 10, spendWindow: "total" }));
+		writeFileSync(join(home, "spend-reservations.json"), JSON.stringify([{ job: "j202611080000aaaa", step: "s", usd: 2, at: new Date().toISOString(), pid: process.pid }]));
+		const { spend } = (await (await fetch(`${base}/api/settings`, { headers: auth })).json()) as { spend: { spentUsd: number; reservedUsd?: number } };
+		assert.deepEqual([spend.spentUsd, spend.reservedUsd], [0, 2]);
+	});
+
 	test("settings: no token, another site, or a bad value changes nothing", async () => {
 		const { home, base, auth } = await boot();
 		assert.equal((await fetch(`${base}/api/settings`)).status, 401);

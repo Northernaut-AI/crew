@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { afterSyncStop, conflictFixMerge, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
-import { hasJevKey } from "./engine.ts";
-import { knownJevKey } from "./engines/jev.ts";
+import { hasJevKey, knownJevKey } from "./engines/jev.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { recordDecisions } from "./decisions.ts";
 import { personAnswered } from "./flow-auto.ts";

@@ -12,7 +12,9 @@ export function spendNow(spend) {
 	const where = spend.window === "total" ? "in total" : `${spend.window === "day" ? "today" : "this month"} (UTC, since ${String(spend.since ?? "").slice(0, 10)})`;
 	const spent = `$${Number(spend.spentUsd).toFixed(2)}`;
 	if (spend.capUsd === undefined) return `No cap is set. All jobs spent ${spent} ${where}.`;
-	return `${spent} of $${spend.capUsd} spent ${where}.${spend.spentUsd >= spend.capUsd ? " The cap is reached: no new job or step starts." : ""}`;
+	// Same words as spendText in src/budget.ts (#200): a reservation is not spent and stops no job.
+	const reserved = spend.reservedUsd ? ` (and $${Number(spend.reservedUsd).toFixed(2)} reserved by Claude Code steps that run now)` : "";
+	return `${spent} of $${spend.capUsd} spent ${where}${reserved}.${spend.spentUsd >= spend.capUsd ? " The cap is reached: no new job or step starts." : ""}`;
 }
 
 /** The Settings section: the cap, its window and the spend now. */

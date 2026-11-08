@@ -1,27 +1,38 @@
 name: Upstream watch
-# Daily: is there a newer pi-coding-agent, pi-durable or pi-ai than we pin? If so, run crew's tests and northernaut-pi's
+# Daily: is there a newer pi-coding-agent, pi-durable, pi-ai or Claude Code than we pin? If so, run crew's tests and northernaut-pi's
 # (the gate CI pins) on it, read upstream's CHANGELOG for what touches our code, and open one issue per set of versions.
 # It never changes a pin or pushes code; adopting goes through a person (docs/upstream-watch.md).
+# Three jobs (#198): the code of the newest upstream release runs only in `test`, whose token can read the repo and nothing else; only
+# `report`, which runs none of it, can write issues. No checkout keeps a token in .git/config (persist-credentials: false).
 on:
   schedule:
     - cron: "23 12 * * *" # 07:23 Toronto (EST), 08:23 in summer
   workflow_dispatch:
 permissions:
   contents: read
-  issues: write
 concurrency:
   group: upstream-watch
   cancel-in-progress: false
 jobs:
-  watch:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    # Reads the issues (the repo is private) to report each set of versions once. Runs crew's own script and npm view only.
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      new: ${{ steps.check.outputs.new }}
+      check: ${{ steps.check.outputs.check }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - name: Any newer Pi release?
+          package-manager-cache: false
+      - name: Any newer Pi or Claude Code release?
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,9 +51,31 @@ jobs:
             exit 0
           fi
           echo "new=true" >> "$GITHUB_OUTPUT"
+          echo "check=$(node -p "JSON.stringify(require('$RUNNER_TEMP/check.json'))")" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Installs and runs the newest upstream releases: this token can read the repo and nothing else, and no step here can write an issue.
+    permissions:
+      contents: read
+    outputs:
+      tests: ${{ steps.tests.outcome }}
+      pin: ${{ steps.pin.outcome }}
+      gate: ${{ steps.gate.outcome }}
+      npi: ${{ steps.npi-counts.outputs.counts }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - name: The northernaut-pi commit CI pins
         id: pin
-        if: steps.check.outputs.new == 'true'
         continue-on-error: true
         run: |
           ref="$(node scripts/upstream-watch.mjs pin)"
@@ -50,7 +83,7 @@ jobs:
       # Only at the pinned commit: with no ref, checkout would take northernaut-pi's default branch. Not checked out: the issue says the gate's tests did not run.
       - name: Check out the permission gate (northernaut-pi, private, read-only token)
         id: gate
-        if: steps.check.outputs.new == 'true' && steps.pin.outputs.ref != ''
+        if: steps.pin.outputs.ref != ''
         continue-on-error: true
         uses: actions/checkout@v7
         with:
@@ -61,43 +94,78 @@ jobs:
           persist-credentials: false
       - name: crew's tests on the new versions
         id: tests
-        if: steps.check.outputs.new == 'true'
         continue-on-error: true
+        env:
+          CHECK: ${{ needs.check.outputs.check }}
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
           f="$RUNNER_TEMP/check.json"
+          printf '%s' "$CHECK" > "$f"
+          npm ci --ignore-scripts --no-audit --no-fund
           cli="$(node -p "(require('$f').updates.find(u => u.name.endsWith('/pi-coding-agent')) || {}).latest || ''")"
           [ -n "$cli" ] || cli="$(grep -oE 'pi-coding-agent@[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/ci.yml | head -1 | cut -d@ -f2)"
-          libs="$(node -p "require('$f').updates.filter(u => !u.name.endsWith('/pi-coding-agent')).map(u => u.name + '@' + u.latest).join(' ')")"
+          cc="$(node -p "(require('$f').updates.find(u => u.name === '@anthropic-ai/claude-code') || {}).latest || ''")"
+          [ -n "$cc" ] || cc="$(grep -oE 'claude-code@[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/ci.yml | head -1 | cut -d@ -f2)"
+          libs="$(node -p "require('$f').updates.filter(u => u.name.startsWith('@earendil-works/') && !u.name.endsWith('/pi-coding-agent')).map(u => u.name + '@' + u.latest).join(' ')")"
           if [ -n "$libs" ]; then npm install --no-save --ignore-scripts --no-audit --no-fund $libs; fi
           npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" "@earendil-works/pi-coding-agent@$cli"
-          CREW_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 CREW_PI_REPO="$GITHUB_WORKSPACE/northernaut-pi" npm test
+          # As in ci.yml (#202): no install script; the flag contract test runs the native binary's --help only.
+          npm install --prefix "$RUNNER_TEMP/cc" "@anthropic-ai/claude-code@$cc" --ignore-scripts --no-audit --no-fund
+          CREW_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 CREW_PI_REPO="$GITHUB_WORKSPACE/northernaut-pi" CREW_CLAUDE="$RUNNER_TEMP/cc/node_modules/@anthropic-ai/claude-code-linux-x64/claude" npm test
       - name: northernaut-pi's tests on the new Pi
-        if: steps.check.outputs.new == 'true'
         continue-on-error: true
         working-directory: northernaut-pi
         run: |
           set -o pipefail
           NPI_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 node --test tests/*.test.ts 2>&1 | tee "$RUNNER_TEMP/npi-tests.txt"
+      # Only the summary lines go to `report`, on one line: `# tests 455;# pass 454;...`. None: the gate's tests did not run.
+      - name: northernaut-pi's test counts
+        id: npi-counts
+        if: always()
+        run: |
+          counts="$(grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$' "$RUNNER_TEMP/npi-tests.txt" 2>/dev/null | tr '\n' ';' || true)"
+          echo "counts=$counts" >> "$GITHUB_OUTPUT"
+
+  report:
+    needs: [check, test]
+    if: always() && needs.check.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Opens the issue. Runs crew's own script only, on the test job's outcomes and counts; never upstream's code.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - name: Open the issue
-        if: steps.check.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          OUTCOME: ${{ steps.tests.outcome }}
-          PIN: ${{ steps.pin.outcome }}
-          GATE: ${{ steps.gate.outcome }}
+          CHECK: ${{ needs.check.outputs.check }}
+          NPI: ${{ needs.test.outputs.npi }}
+          OUTCOME: ${{ needs.test.outputs.tests }}
+          PIN: ${{ needs.test.outputs.pin }}
+          GATE: ${{ needs.test.outputs.gate }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          printf '%s' "$CHECK" > "$RUNNER_TEMP/check.json"
+          npi=""
+          if [ -n "$NPI" ]; then npi="$RUNNER_TEMP/npi-tests.txt"; printf '%s' "$NPI" | tr ';' '\n' > "$npi"; fi
           cl="$RUNNER_TEMP/changelogs"
           mkdir -p "$cl"
           for d in coding-agent durable ai; do
             curl -fsSL "https://raw.githubusercontent.com/earendil-works/pi/main/packages/$d/CHANGELOG.md" -o "$cl/$d.md" || echo "::warning::no CHANGELOG for $d"
           done
+          curl -fsSL "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md" -o "$cl/claude-code.md" || echo "::warning::no CHANGELOG for claude-code"
           result=fail
           [ "$OUTCOME" = success ] && result=pass
           # No gate to test with: say that, not that crew's tests fail on the new versions.
           if [ "$PIN" != success ] || [ "$GATE" != success ]; then result=nogate; fi
-          node scripts/upstream-watch.mjs report "$RUNNER_TEMP/check.json" "$result" "$cl" "$RUNNER_TEMP/npi-tests.txt" > "$RUNNER_TEMP/report.json"
+          node scripts/upstream-watch.mjs report "$RUNNER_TEMP/check.json" "$result" "$cl" "$npi" > "$RUNNER_TEMP/report.json"
           node -e '
             const r = require(process.argv[1]);
             require("fs").writeFileSync(process.argv[2], r.body + "\n\nWorkflow run: " + process.env.RUN_URL + "\n");
