@@ -165,6 +165,9 @@ function stepBlock(j, s, i) {
 	return `<details class="entry ${esc(s.status)}" data-step="${esc(key)}" ${open ? "open" : ""}><summary>${head}</summary>${s.output ? `<div class="doc md" data-scroll="step-${i}">${agentMarkdown(s.output)}</div>` : `<pre data-scroll="step-${i}">${esc(s.error)}</pre>`}</details>`;
 }
 
+/** The step whose output is next to the buttons: one line here, so the plan or the review is not on the page twice. */
+const shownAbove = (j, s) => `<div class="entry ${esc(s.status)}"><h3>${esc(s.role)} · round ${num(s.round)}</h3> <button type="button" class="link" data-jump="decide-title">Shown above, next to the buttons</button></div>`;
+
 async function jobDetail(id) {
 	const j = await api(`/api/jobs/${id}`);
 	const picker = j.status === "awaiting_push_approval" ? await prBasePicker(j) : "";
@@ -184,7 +187,7 @@ async function jobDetail(id) {
 	// The decision box sits next to what it decides on: the plan, the review, or a parked job's commands under What happened.
 	const about = { awaiting_plan_approval: ["The plan", "planner"], awaiting_push_approval: ["The review", "reviewer"] }[j.status];
 	const aboutStep = about && j.steps.findLast((s) => s.role === about[1] && s.output);
-	const decision = aboutStep ? `<section class="decision" aria-labelledby="decide-title"><div class="decision-doc"><h2 id="decide-title">${about[0]}</h2><div class="doc md" data-scroll="decide">${agentMarkdown(aboutStep.output)}</div></div>${bar}</section>` : parkedOn(j) ? bar : "";
+	const decision = aboutStep ? `<section class="decision" aria-labelledby="decide-title"><div class="decision-doc"><h2 id="decide-title" tabindex="-1">${about[0]}</h2><div class="doc md" data-scroll="decide">${agentMarkdown(aboutStep.output)}</div></div>${bar}</section>` : parkedOn(j) ? bar : "";
 	return `<article class="stack job">
 		<button class="btn" data-back>← Jobs</button>
 		<div class="row">${chip(j.status)}${stuckChip(j)}${j.verdict ? `<span class="chip">${esc(j.verdict)}</span>` : ""}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${skipChip(j)}</div>
@@ -202,7 +205,7 @@ async function jobDetail(id) {
 		${answersHtml(j)}
 		${proposalOf(j) ? `<h2>Proposal</h2><div class="doc md">${agentMarkdown(proposalOf(j))}</div>` : ""}
 		<h2>Steps</h2>
-		${j.steps.length ? j.steps.map((s, i) => stepBlock(j, s, i)).reverse().join("") : `<p class="muted">No steps yet.</p>`}
+		${j.steps.length ? j.steps.map((s, i) => (s === aboutStep ? shownAbove(j, s) : stepBlock(j, s, i))).reverse().join("") : `<p class="muted">No steps yet.</p>`}
 		${decision ? "" : bar}
 	</article>`;
 }

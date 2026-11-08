@@ -55,7 +55,7 @@
 .more-list .meta { display: block; }
 
 .decision > * + * { margin-top: 0.75rem; }
-.decision h2 { margin-top: 0; }
+.decision h2 { margin-top: 0; scroll-margin-top: calc(var(--top) + 1rem); }
 
 @media (prefers-reduced-motion: no-preference) {
 	.st .seg, .digest-toggle, .card:has(.card-link) { transition: background-color 0.2s ease, border-color 0.2s ease; }

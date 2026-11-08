@@ -222,6 +222,15 @@ describe("panel UI helpers", () => {
 		assert.match(ui("screens.js"), /const base = state\.bases\?\.jobId === job\.id \? state\.prBase : "";/, "a branch chosen on another job's page does not go with a card's Approve push");
 	});
 
+	test("the job page shows the plan or the review once: next to the buttons, and one line in Steps that jumps there", () => {
+		const screens = ui("screens.js");
+		assert.match(screens, /s === aboutStep \? shownAbove\(j, s\) : stepBlock\(j, s, i\)/);
+		assert.match(screens, /<h2 id="decide-title" tabindex="-1">/);
+		assert.match(screens, /data-jump="decide-title"/);
+		assert.doesNotMatch(screens, /href="#decide-title"/, "a #hash would change the screen");
+		assert.match(ui("jobs.js"), /if \(t\?\.dataset\.jump\) document\.getElementById\(t\.dataset\.jump\)\?\.focus\(\);/);
+	});
+
 	test("the stage bar: Plan, Work, Review, Push, the mark on the stage where the job is, said in words", () => {
 		const at = (status: string, extra = {}) => stageOf({ status, ...extra });
 		assert.deepEqual(STAGES, ["Plan", "Work", "Review", "Push"]);

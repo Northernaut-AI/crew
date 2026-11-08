@@ -67,3 +67,9 @@ export async function jobList() {
 		<div class="stack jobs-list" data-results>${shown.length ? body : none}</div>
 	</div>`;
 }
+
+document.addEventListener("click", (ev) => {
+	const t = ev.target.closest?.("button");
+	// A link inside the page: a #hash would change the screen, so the button moves the view and the focus.
+	if (t?.dataset.jump) document.getElementById(t.dataset.jump)?.focus();
+});
