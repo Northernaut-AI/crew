@@ -550,7 +550,7 @@ The base branch (#131), for `src/actions.ts`.
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). In `src/fix-review.ts` since #176, for the file limit of `src/types.ts`; `src/types.ts` re-exports it. |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
-| `StepRequest`, `StepResult`, `Engine` | The engine interface. |
+| `StepRequest`, `StepResult`, `Engine` | The engine interface, in `src/engine-types.ts` (moved for the file limit; `src/types.ts` still exports them). `StepRequest.budgetUsd` is what the step may still spend, and `startPrompt` the whole prompt on a resume (#172). |
 | `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists the issues or PRs of origin or a given repo (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you, `prRepo` gives the repo `gh pr create` targets (#114). `createIssue` takes no label or one, and a repo. `firstMerge` finds the merge of a commit (#94). |
 
 ## src/board.ts
