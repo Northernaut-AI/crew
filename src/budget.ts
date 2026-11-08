@@ -83,6 +83,18 @@ export function storeCapReached(store: Store, job?: Job, now = new Date()): stri
 	return capReached(settings, readableJobs(store.dir).map((j) => (j.id === job?.id ? job : j)), now);
 }
 
+/**
+ * What a job's next step may still spend (#172, Claude Code's --max-budget-usd): its own cap less its spend, or crew's spending cap less
+ * the spend in the cap's window, whichever is less. The jobs are read only when a cap is set. Below 0 when one is passed.
+ */
+export function remainingUsd(job: Job, store: Store, now = new Date()): number {
+	const own = job.costCap - job.costTotal;
+	const settings = readSettings(dirname(store.dir));
+	if (settings.spendCapUsd === undefined) return own;
+	const { spentUsd } = spendReport(settings, readableJobs(store.dir).map((j) => (j.id === job.id ? job : j)), now);
+	return Math.min(own, settings.spendCapUsd - spentUsd);
+}
+
 /** A new job (run, board, Auto-pick, list run, fix, CI, crew improve) is refused while the spending cap is reached, before anything is created or assigned. */
 export function refuseNewJob(store: Store): void {
 	const note = storeCapReached(store);

@@ -1,0 +1,64 @@
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/**
+ * A fake `claude` for the Claude Code engine's tests (#172), no real Claude Code needed. It writes its argv, env and stdin to
+ * `<FAKE_CLAUDE_OUT>.json`, then replays the NDJSON in FAKE_CLAUDE_STREAM (by default tests/fixtures/claude-2.1.319-step.jsonl, hand-made
+ * from the shapes of the phase 0 runs on 2.1.319). As Claude Code does, it runs the PreToolUse hook from the `--settings` file (exec form)
+ * for each `tool_use` before it prints it, and records each answer in `<FAKE_CLAUDE_OUT>.hooks.jsonl`.
+ * - FAKE_CLAUDE_SKIP: a tool_use id whose hook it does not run (a call the gate never saw);
+ * - FAKE_CLAUDE_HANG: after the init event it waits forever (a step that is killed);
+ * - FAKE_CLAUDE_BIG: it prints one line of this many bytes first;
+ * - FAKE_CLAUDE_EXIT: its exit code.
+ * `$CWD`, `$SESSION` and `$PLUGIN` in the stream become the step's folder, its `--session-id`/`--resume` value and its `--plugin-dir`.
+ */
+const SCRIPT = `
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+const args = process.argv.slice(2);
+const out = process.env.FAKE_CLAUDE_OUT;
+const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+writeFileSync(out + ".json", JSON.stringify({ args, env: process.env, stdin: readFileSync(0, "utf8"), cwd: process.cwd() }));
+const hook = JSON.parse(readFileSync(value("--settings"), "utf8")).hooks.PreToolUse[0].hooks[0];
+const esc = (s) => JSON.stringify(s).slice(1, -1);
+if (process.env.FAKE_CLAUDE_BIG) process.stdout.write("x".repeat(Number(process.env.FAKE_CLAUDE_BIG)) + "\\n");
+const lines = readFileSync(process.env.FAKE_CLAUDE_STREAM, "utf8").replaceAll("$CWD", esc(process.cwd())).replaceAll("$SESSION", value("--session-id") ?? value("--resume")).replaceAll("$PLUGIN", esc(value("--plugin-dir"))).split("\\n").filter(Boolean);
+for (const l of lines) {
+	const ev = JSON.parse(l);
+	for (const b of ev.type === "assistant" ? ev.message.content : []) {
+		if (b.type !== "tool_use" || b.id === process.env.FAKE_CLAUDE_SKIP) continue;
+		const r = spawnSync(hook.command, hook.args, { input: JSON.stringify({ session_id: "s", transcript_path: "/t", cwd: process.cwd(), permission_mode: "dontAsk", hook_event_name: "PreToolUse", tool_name: b.name, tool_input: b.input, tool_use_id: b.id }), encoding: "utf8", env: process.env, timeout: hook.timeout * 1000 });
+		appendFileSync(out + ".hooks.jsonl", JSON.stringify({ id: b.id, status: r.status, stdout: r.stdout, stderr: r.stderr }) + "\\n");
+	}
+	process.stdout.write(l + "\\n");
+	if (ev.type === "system" && process.env.FAKE_CLAUDE_HANG) {
+		setInterval(() => undefined, 1000);
+		break;
+	}
+}
+if (!process.env.FAKE_CLAUDE_HANG) process.exitCode = Number(process.env.FAKE_CLAUDE_EXIT ?? 0);
+`;
+
+export const STEP_STREAM = join(import.meta.dirname, "fixtures", "claude-2.1.319-step.jsonl");
+
+/** A folder with the fake `claude`, a northernaut-pi checkout (the gate fixture as its rules, two skills and `release`), and a project. */
+export function fakeClaudeSetup(): { dir: string; claude: string; piRepo: string; project: string; home: string; out: string } {
+	const dir = mkdtempSync(join(tmpdir(), "crew-fake-claude-"));
+	const claude = join(dir, "claude");
+	writeFileSync(claude, `#!${process.execPath}\n${SCRIPT}`, { mode: 0o755 });
+	const piRepo = join(dir, "npi");
+	mkdirSync(join(piRepo, "extensions", "lib"), { recursive: true });
+	copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(piRepo, "extensions", "lib", "gate-rules.ts"));
+	for (const s of ["planner", "reviewer", "release"]) {
+		mkdirSync(join(piRepo, "skills", s), { recursive: true });
+		writeFileSync(join(piRepo, "skills", s, "SKILL.md"), `---\nname: ${s}\ndescription: The ${s} skill.\n---\n\n# ${s}\n`);
+	}
+	const project = join(dir, "project");
+	mkdirSync(project);
+	writeFileSync(join(project, "README.md"), "# demo\n");
+	const home = join(dir, "home");
+	mkdirSync(join(home, "claude"), { recursive: true });
+	writeFileSync(join(home, "claude", ".credentials.json"), "{}"); // a login, by its file
+	return { dir, claude, piRepo, project, home, out: join(dir, "out") };
+}

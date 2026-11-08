@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, describe, test } from "node:test";
+import { remainingUsd } from "../src/budget.ts";
+import { ClaudeEngine, claudeArgs, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine } from "../src/engines/claude.ts";
+import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
+import { FALLBACK_PATTERNS, fallbackReason } from "../src/flow-fallback.ts";
+import { Store } from "../src/store.ts";
+import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
+import { fakeClaudeSetup, STEP_STREAM } from "./fake-claude.ts";
+
+/**
+ * #172: the Claude Code engine against a fake `claude` (tests/fake-claude.ts) that replays tests/fixtures/claude-2.1.319-step.jsonl, a
+ * stream hand-made from the shapes of the phase 0 runs of Claude Code 2.1.319, and runs crew's hook as Claude Code does. No real Claude
+ * Code and no login: the flag contract test reads `claude --help` only.
+ */
+const win = process.platform === "win32" ? "the fake claude is a script with a #! line" : false;
+const s = fakeClaudeSetup();
+after(() => rmSync(s.dir, { recursive: true, force: true }));
+/** Crew's environment for the tests: none of this machine's Claude Code or Anthropic settings. */
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|CREW_)/.test(k)));
+const fakeEnv = (over: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ ...cleanEnv, FAKE_CLAUDE_OUT: s.out, FAKE_CLAUDE_STREAM: STEP_STREAM, ...over });
+const engine = (env: NodeJS.ProcessEnv = fakeEnv(), o: { spawnClaude?: typeof spawn; timeoutMs?: number } = {}) => new ClaudeEngine({ command: s.claude, home: s.home, piRepo: s.piRepo, env, ...o });
+let n = 0;
+const req = (over: Partial<StepRequest> = {}): StepRequest => ({ role: "worker", sessionId: `j1-worker-r${++n}`, model: "anthropic/claude-sonnet-5-5", tools: ["read", "grep", "find", "ls", "bash", "edit", "write", "mcp__arc__get_component"], prompt: "do the work", cwd: s.project, resume: false, budgetUsd: 4.567, ...over });
+const ran = () => JSON.parse(readFileSync(`${s.out}.json`, "utf8")) as { args: string[]; env: Record<string, string>; stdin: string; cwd: string };
+const value = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+describe("ClaudeEngine (#172)", { skip: win }, () => {
+	test("a step's result: the final text, the cost, the tool calls (a subagent's too) and the refusals from the gate log", async () => {
+		const r = req();
+		const result = await engine().runStep(r);
+		assert.equal(result.text, "Done: the readme says demo. The permission gate refused the push and npm test.");
+		assert.equal(result.cost, 0.0421);
+		assert.equal(result.toolCalls, 4);
+		assert.deepEqual(result.blocked, ["git push origin main", "npm test"]);
+		assert.deepEqual(result.asks, [{ command: "npm test", reason: "Unchecked command" }], "a Jev ask a person may grant (#101)");
+		assert.equal(ran().stdin, "do the work", "the prompt goes on stdin");
+		assert.equal(ran().cwd, s.project);
+		const log = parseGateLog(readFileSync(join(s.home, "claude-steps", r.sessionId, "gate-log.jsonl"), "utf8"));
+		assert.deepEqual(log.map((l) => [l.tool_use_id, l.decision]), [["toolu_01read", "allow"], ["toolu_02push", "deny"], ["toolu_03test", "deny"], ["toolu_04sub", "allow"]]);
+	});
+
+	test("the argv has every flag crew needs and none it must never pass", async () => {
+		await engine().runStep(req({ model: "anthropic/claude-opus-5-5:xhigh" }));
+		const { args } = ran();
+		for (const f of ["-p", "--verbose", "--restricted", "--no-chrome", "--strict-mcp-config", "--exclude-dynamic-system-prompt-sections"]) assert.ok(args.includes(f), f);
+		assert.equal(value(args, "--output-format"), "stream-json");
+		assert.equal(value(args, "--model"), "claude-opus-5-5");
+		assert.equal(value(args, "--effort"), "xhigh");
+		assert.equal(value(args, "--permission-mode"), "dontAsk");
+		assert.equal(value(args, "--permission-prompts"), "none");
+		assert.equal(value(args, "--tools"), "Read,Glob,Grep,Bash,Edit,Write,Skill", "Arc's MCP tools left out: no MCP");
+		assert.equal(value(args, "--max-budget-usd"), "4.56", "rounded down to the cent");
+		assert.deepEqual(JSON.parse(readFileSync(value(args, "--mcp-config"), "utf8")), { mcpServers: {} });
+		assert.match(value(args, "--plugin-dir"), /claude-steps.*crew-roles-plugin$/);
+		assert.match(readFileSync(value(args, "--append-system-prompt-file"), "utf8"), /crew-roles:planner, crew-roles:reviewer/);
+		for (const f of ["--allowedTools", "--allowed-tools", "--fallback-model", "--bare", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--setting-sources", "--add-dir", "--disable-slash-commands"]) assert.ok(!args.includes(f), f);
+		for (const t of ["Agent", "Task", "WebFetch", "WebSearch", "Config", "PowerShell", "mcp__"]) assert.ok(!value(args, "--tools").includes(t), t);
+	});
+
+	test("the settings: the hook in exec form from the step's snapshot, onFailure block, on every tool", async () => {
+		const r = req();
+		await engine().runStep(r);
+		const settings = JSON.parse(readFileSync(value(ran().args, "--settings"), "utf8"));
+		const gate = join(s.home, "claude-steps", r.sessionId, "gate");
+		assert.deepEqual(settings.hooks, { PreToolUse: [{ matcher: "", hooks: [{ type: "command", command: process.execPath, args: [join(gate, "claude-gate-hook.ts")], timeout: 30, onFailure: "block" }] }] });
+		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts"]) assert.equal(readFileSync(join(gate, f), "utf8"), readFileSync(join(import.meta.dirname, "..", "src", "engines", f), "utf8"), `${f} is the snapshot`);
+		assert.equal(readFileSync(join(gate, "gate-rules.ts"), "utf8"), readFileSync(join(s.piRepo, "extensions", "lib", "gate-rules.ts"), "utf8"), "the gate rules from the northernaut-pi checkout");
+		assert.equal(settings.disableBundledSkills, true);
+		assert.equal(settings.enabledPlugins["cc-plugin-tips@builtin"], false);
+		const plugin = value(ran().args, "--plugin-dir");
+		assert.ok(existsSync(join(plugin, "skills", "planner", "SKILL.md")) && !existsSync(join(plugin, "skills", "release")), "northernaut-pi's skills, without release");
+		assert.equal(JSON.parse(readFileSync(join(plugin, ".claude-plugin", "plugin.json"), "utf8")).name, "crew-roles");
+	});
+
+	test("the first attempt uses --session-id and marks the session; a resume uses --resume; a resume with no session is refused", async () => {
+		const r = req();
+		const uuid = claudeSessionId(r.sessionId);
+		assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "laid out as a version 5 UUID");
+		assert.equal(claudeSessionId(r.sessionId), uuid, "stable");
+		assert.notEqual(claudeSessionId(`${r.sessionId}-fallback`), uuid);
+		await assert.rejects(engine().runStep({ ...r, resume: true }), /no Claude Code session to resume for j1-worker-r\d+/);
+		await engine().runStep(r);
+		assert.equal(value(ran().args, "--session-id"), uuid);
+		assert.ok(!ran().args.includes("--resume"));
+		assert.equal(readFileSync(join(s.home, "claude-steps", r.sessionId, "session"), "utf8").trim(), uuid);
+		await engine().runStep({ ...r, resume: true, prompt: "go on" });
+		assert.equal(value(ran().args, "--resume"), uuid);
+		assert.ok(!ran().args.includes("--session-id"));
+	});
+
+	test("a tool call the gate never saw fails the step", async () => {
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_SKIP: "toolu_03test" })).runStep(req()), (e: Error & { cost?: number }) => /the permission gate did not see 1 tool call \(toolu_03test\)/.test(e.message) && e.cost === 0.0421);
+	});
+
+	test("a killed step: killTree on abort, no result, its spend unknown and counted $0", async (t) => {
+		let child: ChildProcess | undefined;
+		t.after(() => {
+			try {
+				process.kill(-child!.pid!, "SIGKILL"); // only when the engine did not: the test then fails, and does not hang
+			} catch {
+				// gone, as it should be
+			}
+		});
+		const spawnClaude = ((...a: Parameters<typeof spawn>) => (child = spawn(...a))) as typeof spawn;
+		const abort = new AbortController();
+		rmSync(`${s.out}.json`, { force: true });
+		const step = engine(fakeEnv({ FAKE_CLAUDE_HANG: "1" }), { spawnClaude }).runStep(req({ signal: abort.signal }));
+		for (let i = 0; i < 100 && !existsSync(`${s.out}.json`); i++) await new Promise((r) => setTimeout(r, 50));
+		await new Promise((r) => setTimeout(r, 300));
+		abort.abort(new Error("rejected from another process"));
+		await assert.rejects(step, (e: Error & { cost?: number }) => /rejected from another process/.test(e.message) && !e.cost);
+		await new Promise((r) => setTimeout(r, 300));
+		assert.throws(() => process.kill(child!.pid!, 0), /ESRCH/, "the process is gone");
+		const timedOut = engine(fakeEnv({ FAKE_CLAUDE_HANG: "1" }), { timeoutMs: 1500 }).runStep(req());
+		await assert.rejects(timedOut, /timed out after .* its spend is unknown, and crew counts \$0/);
+	});
+
+	test("the env: CREW_* job variables from the job only, crew's Claude Code folder, every CLAUDE_* of crew's own dropped", async () => {
+		const shell = fakeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "x", CLAUDE_CONFIG_DIR: "/mine", CLAUDECODE: "1", CLAUDE_ADDITIONAL_DIRECTORIES: "/etc", CREW_CLAUDE_ROOT: "/evil", CREW_ALLOWED_COMMANDS: '["rm -rf /"]', CREW_HOME: "/elsewhere", KEEP_ME: "yes" });
+		await engine(shell).runStep(req({ grantedCommands: ["npm test"], tier2Globs: [".claude/**"] }));
+		const { env } = ran();
+		assert.equal(env.CLAUDE_CONFIG_DIR, join(s.home, "claude"));
+		assert.equal(env.CREW_HOME, s.home);
+		assert.equal(env.CREW_CLAUDE_ROOT, s.project);
+		assert.equal(env.CREW_ROLE, "worker");
+		assert.equal(env.CREW_ALLOWED_COMMANDS, undefined, "never from crew's shell");
+		assert.equal(env.CREW_GRANTED_COMMANDS, '["npm test"]');
+		assert.equal(env.CREW_TIER2_GLOBS, '[".claude/**"]');
+		for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "CLAUDE_ADDITIONAL_DIRECTORIES"]) assert.equal(env[k], undefined, k);
+		for (const k of ["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"]) assert.equal(env[k], "1", k);
+		assert.equal(env.KEEP_ME, "yes");
+	});
+
+	test("ANTHROPIC_BASE_URL and the other endpoint or vendor variables refuse the step", async () => {
+		await assert.rejects(engine(fakeEnv({ ANTHROPIC_BASE_URL: "https://proxy.example" })).runStep(req()), /ANTHROPIC_BASE_URL is set: crew's Claude Code engine runs only on Anthropic's own service/);
+		for (const k of ["ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) assert.throws(() => claudeEnv(req(), { [k]: "1" }, {}), new RegExp(`${k} is set`), k);
+		assert.throws(() => claudeEnv(req(), { anthropic_base_url: "x" }, {}, "win32"), /ANTHROPIC_BASE_URL is set/, "any letter case on Windows");
+		assert.doesNotThrow(() => claudeEnv(req(), { ANTHROPIC_BASE_URL: "" }, {}), "an empty value is not set");
+	});
+
+	test("no login in crew's Claude Code folder refuses the step with the instruction; an API key is a login", async () => {
+		const login = join(s.home, "claude", ".credentials.json");
+		rmSync(login);
+		try {
+			if (process.platform !== "darwin") await assert.rejects(engine().runStep(req()), /Run `CLAUDE_CONFIG_DIR=.*claude claude` once in a terminal, then \/login/);
+			await engine(fakeEnv({ ANTHROPIC_API_KEY: "k" })).runStep(req());
+		} finally {
+			writeFileSync(login, "{}");
+		}
+	});
+
+	test("a step with no budget, or none left, does not start; nor one with a sandbox", async () => {
+		await assert.rejects(engine().runStep(req({ budgetUsd: undefined })), /gave this step no budget/);
+		await assert.rejects(engine().runStep(req({ budgetUsd: 0.004 })), /over budget/);
+		await assert.rejects(engine().runStep(req({ sandbox: { name: "c", root: "/r" } })), /does not support the sandbox/);
+	});
+});
+
+describe("Claude Code's stream and its errors (#172)", () => {
+	const result = (r: object) => `${JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok", total_cost_usd: 0.5, ...r })}\n`;
+	const finish = (stream: string, log: string[] = []) => {
+		const c = new ClaudeJsonCollector();
+		c.push(stream);
+		return c.result(log.map((id) => ({ tool_use_id: id, tool: "Read", decision: "allow" as const })), "LOGIN HINT");
+	};
+	const error = (stream: string) => {
+		try {
+			finish(stream);
+		} catch (e) {
+			return e as Error & { cost?: number; stopReason?: string; modelError?: string };
+		}
+		throw new Error("expected an error");
+	};
+
+	test("a model, quota, auth or billing error is a StepError that fallback reads, for every FALLBACK_PATTERNS kind", () => {
+		const said: Record<string, string> = {
+			quota: "API Error: 429 resource_exhausted: quota exceeded",
+			"credit or billing": "Credit balance is too low",
+			"rate limit": 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}',
+			"model not found": 'API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-x"}}',
+			auth: 'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+		};
+		assert.deepEqual(Object.keys(said), FALLBACK_PATTERNS.map(([why]) => why), "one case per pattern");
+		for (const [why, text] of Object.entries(said)) {
+			const e = error(result({ is_error: true, result: text }));
+			assert.equal(e.stopReason, "error", why);
+			assert.equal(fallbackReason(e), why, text);
+			assert.equal(e.cost, 0.5, "what it spent counts");
+		}
+		const listed = error(result({ is_error: true, subtype: "error_during_execution", result: undefined, errors: ["API Error: 529 overloaded"] }));
+		assert.match(listed.message, /did not finish cleanly \(error_during_execution: API Error: 529 overloaded\)/);
+		assert.equal(fallbackReason(listed), undefined, "an error crew cannot classify does not fall back");
+	});
+
+	test("the budget error is over budget, never a fallback case; no login is the instruction", () => {
+		const budget = error(result({ is_error: true, subtype: "error_max_budget_usd", errors: ["Reached maximum budget ($1)"], result: undefined }));
+		assert.match(budget.message, /^over budget: Claude Code stopped at the step's budget/);
+		assert.equal(fallbackReason(budget), undefined);
+		assert.equal(budget.stopReason, undefined);
+		assert.equal(error(result({ is_error: true, result: "Not logged in · Please run /login" })).message, "LOGIN HINT");
+	});
+
+	test("no result event: spend unknown; a final message with no text fails", () => {
+		assert.match(error('{"type":"system","subtype":"init"}\n').message, /ended with no result: its spend is unknown, and crew counts \$0/);
+		assert.match(error(result({ result: " " })).message, /final message has no text/);
+	});
+
+	test("a line over 5 MB fails the step, also split over chunks; smaller lines around it do not matter", () => {
+		const c = new ClaudeJsonCollector();
+		const big = "x".repeat(5_000_001);
+		c.push(`{"type":"system","subtype":"init"}\n${big.slice(0, 3_000_000)}`);
+		c.push(`${big.slice(3_000_000)}\n${result({})}`);
+		assert.throws(() => c.result([], ""), /larger than 5 MB/);
+		assert.throws(() => finish(`${"y".repeat(5_000_001)}\n${result({})}`), /larger than 5 MB/);
+		assert.equal(finish(`${"z".repeat(4_000_000)}\n${result({})}`).text, "ok", "a big line that is no event is skipped");
+	});
+
+	test("every tool_use id needs a gate log line; the fixture's ids, the subagent's included", () => {
+		const stream = readFileSync(STEP_STREAM, "utf8");
+		assert.throws(() => finish(stream, ["toolu_01read", "toolu_02push", "toolu_03test"]), /did not see 1 tool call \(toolu_04sub\)/);
+		assert.equal(finish(stream, ["toolu_01read", "toolu_02push", "toolu_03test", "toolu_04sub"]).toolCalls, 4);
+		assert.deepEqual(parseGateLog('{"tool_use_id":"a","tool":"Read","decision":"allow"}\nnot json\n{"tool":"Read","decision":"allow"}\n{"tool_use_id":"b","tool":"Bash","decision":"maybe"}\n').map((l) => l.tool_use_id), ["a"]);
+	});
+});
+
+describe("the Claude Code engine's arguments and the router (#172)", () => {
+	test("models: anthropic/<name> and an effort level; :off and :minimal are refused", () => {
+		assert.deepEqual(claudeModel("anthropic/claude-sonnet-5-5"), { name: "claude-sonnet-5-5" });
+		assert.deepEqual(claudeModel("anthropic/claude-sonnet-5-5:low"), { name: "claude-sonnet-5-5", effort: "low" });
+		for (const m of ["anthropic/claude-sonnet-5-5:off", "anthropic/claude-sonnet-5-5:minimal"]) assert.throws(() => claudeModel(m), /no thinking level "(off|minimal)"/);
+		for (const m of ["openai/gpt-6", "anthropic/-x", "anthropic/a b"]) assert.throws(() => claudeModel(m), /only anthropic\/<model>/, m);
+	});
+
+	test("tools: crew's names mapped, Skill added, Arc's MCP tools left out, anything else refused", () => {
+		assert.deepEqual(claudeTools(["read", "grep", "find", "ls"]), ["Read", "Glob", "Grep", "Skill"]);
+		assert.deepEqual(claudeTools(["bash", "mcp__arc__search_components"]), ["Bash", "Skill"]);
+		for (const t of ["mcp__other__x", "webfetch", "Agent"]) assert.throws(() => claudeTools([t]), /no crew mapping/, t);
+	});
+
+	test("a path with a quote, or a budget that is no number, is refused before anything runs", () => {
+		assert.throws(() => claudeArgs({ session: "s", resume: false, model: "anthropic/m", tools: ["read"], dir: '/x"y', budgetUsd: 1 }), /unsafe argument/);
+		for (const budgetUsd of [Number.NaN, Number.POSITIVE_INFINITY, -1, 0]) assert.throws(() => claudeArgs({ session: "s", resume: false, model: "anthropic/m", tools: ["read"], dir: "/x", budgetUsd }), /over budget, or no budget/, String(budgetUsd));
+	});
+
+	test("the router sends anthropic/* to Claude Code and every other model to Pi", async () => {
+		const seen: string[] = [];
+		const fake = (name: string): Engine => ({ runStep: async (r: StepRequest): Promise<StepResult> => (seen.push(`${name}:${r.model}`), { text: name, cost: 0 }) });
+		const router = new RouterEngine(fake("claude"), fake("pi"));
+		for (const model of ["anthropic/claude-sonnet-5-5", "openai/gpt-6-sol", "google/gemini-3", "anthropic-proxy/x"]) await router.runStep(req({ model }));
+		assert.deepEqual(seen, ["claude:anthropic/claude-sonnet-5-5", "pi:openai/gpt-6-sol", "pi:google/gemini-3", "pi:anthropic-proxy/x"]);
+		assert.equal(router.sandbox, false);
+		assert.equal(router.jev, false);
+	});
+
+	test("remainingUsd: the job's cap less its spend, or crew's spending cap less the window's spend, whichever is less", () => {
+		const home = join(s.dir, "budget-home");
+		mkdirSync(home, { recursive: true });
+		const store = new Store(home);
+		const now = new Date("2026-11-07T12:00:00Z");
+		const job = { id: "j202611070000abcd", task: "t", repo: "/r", branch: "b", status: "working", round: 1, steps: [{ role: "worker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "2026-11-07T10:00:00Z", endedAt: "2026-11-07T10:00:00Z", cost: 1.25 }], costTotal: 1.25, costCap: 5, createdAt: "", updatedAt: "" } as Job;
+		store.save(job);
+		assert.equal(remainingUsd(job, store, now), 3.75);
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ spendCapUsd: 2, spendWindow: "day" }));
+		assert.equal(remainingUsd(job, store, now), 0.75);
+	});
+});
+
+describe("flag contract with the installed Claude Code (#172)", () => {
+	/** Flags crew passes that `claude --help` does not list: Claude Code 2.1.319 hides it, but has it (and --append-system-prompt). */
+	const HIDDEN = ["--append-system-prompt-file"];
+	test("every flag crew passes is in `claude --help`, or on the hidden list", (t) => {
+		const command = process.env.CREW_CLAUDE ?? "claude";
+		const help = spawnSync(command, ["--help"], { encoding: "utf8", timeout: 30_000, env: { ...cleanEnv, CLAUDE_CONFIG_DIR: join(s.dir, "help-config") }, shell: process.platform === "win32" && command.endsWith(".cmd") });
+		if (help.error || help.status !== 0) {
+			if (process.env.CREW_E2E_REQUIRED === "1") assert.fail(`claude --help failed: ${help.error?.message ?? help.stderr}`);
+			return t.skip("Claude Code is not installed (set CREW_CLAUDE)");
+		}
+		const flags = claudeArgs({ session: "s", resume: false, model: "anthropic/m:high", tools: ["read", "bash", "edit", "write"], dir: "/x", budgetUsd: 1 }).filter((a) => a.startsWith("-"));
+		const resume = claudeArgs({ session: "s", resume: true, model: "anthropic/m", tools: ["read"], dir: "/x", budgetUsd: 1 }).filter((a) => a.startsWith("-"));
+		const listed = (f: string) => new RegExp(`(^|[\\s,])${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[\\s,=<\\[]|$)`, "m").test(help.stdout);
+		const missing = [...new Set([...flags, ...resume])].filter((f) => !listed(f));
+		assert.deepEqual(missing, HIDDEN, "only the known hidden flag is missing from the help");
+	});
+});

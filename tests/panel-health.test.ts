@@ -156,3 +156,32 @@ describe("panel health", () => {
 		assert.ok(calls > first);
 	});
 });
+
+describe("panel health: the Claude Code engine (#172)", () => {
+	const claude = process.platform === "win32" ? "claude.exe" : "claude";
+	test("CREW_ENGINE=claude or claude on PATH: its version, crew's login by the file only, and the gate rules it copies", async () => {
+		const { home, piDir } = fixture();
+		const piRepo = join(home, "npi");
+		mkdirSync(join(piRepo, "extensions", "lib"), { recursive: true });
+		copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(piRepo, "extensions", "lib", "gate-rules.ts"));
+		const exec = fakeExec({ [`${claude} --version`]: { code: 0, out: "2.1.319 (Claude Code)" } });
+		const none = await checkHealth({ home, piDir, exec: fakeExec({}), env: {}, piRepo });
+		assert.equal(none.find((c) => c.id.startsWith("claude")), undefined, "not on PATH and not chosen: no Claude Code checks");
+		const r = await checkHealth({ home, piDir, exec, env: {}, piRepo });
+		assert.match(byId(r, "claude").detail, /2\.1\.319/);
+		if (process.platform !== "darwin") {
+			assert.equal(byId(r, "claude-login").status, "fail");
+			assert.match(byId(r, "claude-login").hint ?? "", /CLAUDE_CONFIG_DIR=.*claude claude` once in a terminal, then \/login/);
+			mkdirSync(join(home, "claude"), { recursive: true });
+			writeFileSync(join(home, "claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "SECRET-TOKEN" } }));
+			const logged = await checkHealth({ home, piDir, exec, env: {}, piRepo });
+			assert.equal(byId(logged, "claude-login").status, "ok");
+			assert.doesNotMatch(JSON.stringify(logged), /SECRET/, "the file's content is never read");
+		}
+		assert.equal(byId(r, "claude-gate").status, "ok");
+		assert.match(byId(r, "claude-gate").detail, /ab2a368 or later/);
+		const chosen = await checkHealth({ home, piDir, exec: fakeExec({}), env: { CREW_ENGINE: "claude" }, piRepo: join(home, "nowhere") });
+		assert.equal(byId(chosen, "claude").status, "fail", "chosen but not installed");
+		assert.equal(byId(chosen, "claude-gate").status, "fail", "no gate rules to copy");
+	});
+});

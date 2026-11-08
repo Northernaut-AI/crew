@@ -36,7 +36,7 @@ export type JobStatus =
 export type StepStatus = "running" | "done" | "failed";
 
 /** What CREW_ENGINE names (src/engines/select.ts). */
-export type EngineKind = "pi" | "durable";
+export type EngineKind = "pi" | "durable" | "claude";
 
 export interface Step {
 	role: Role;
@@ -274,6 +274,8 @@ export interface StepRequest {
 	tier2Exclude?: string[];
 	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */
 	sandbox?: { name: string; root: string };
+	/** What the step may still spend (`remainingUsd`): Claude Code's --max-budget-usd (#172). */
+	budgetUsd?: number;
 }
 
 export interface StepResult {

@@ -1698,6 +1698,8 @@ test("a new job saves the engine CREW_ENGINE names, so its approve and resume ru
 		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "pi", "unset: pi");
 		process.env.CREW_ENGINE = "durable";
 		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "durable");
+		process.env.CREW_ENGINE = "claude";
+		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "claude", "#172");
 		process.env.CREW_ENGINE = "bogus";
 		await assert.rejects(make({ planner: ["PLAN"] }).crew.start("t", "/repo"), /unknown CREW_ENGINE: bogus/);
 	} finally {

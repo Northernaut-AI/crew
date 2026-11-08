@@ -1,0 +1,280 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { ARC_TOOLS, piRepoDir, SAFE_ARG, SAFE_PATH, validModelName } from "../config.ts";
+import { isClosedPipe, killTree, stepEnv, withCost } from "../engine.ts";
+import type { Engine, StepRequest, StepResult } from "../types.ts";
+import { ClaudeJsonCollector, parseGateLog } from "./claude-json.ts";
+import { loadGateRules } from "./durable-gate.ts";
+
+/**
+ * The Claude Code engine (#172, ADR 0021), opt-in with CREW_ENGINE=claude, local jobs only: RouterEngine runs `anthropic/*` steps here
+ * and every other model on PiEngine. One `claude -p` process per step, with crew's tool list, no MCP, no user, project or local
+ * settings (`--restricted`), a crew-only config folder (`<CREW_HOME>/claude`), and crew's permission gate as a PreToolUse hook that
+ * fails closed (`onFailure: "block"`), run from a copy taken at the step's start. After the step, every tool call in the stream must
+ * have a line in the gate's log.
+ */
+
+/** Crew's tool names as Claude Code's. Arc's MCP tools have none: a Claude Code step runs with no MCP, so they are left out, not refused. */
+export const CLAUDE_TOOLS: Readonly<Record<string, readonly string[]>> = { read: ["Read", "Glob", "Grep"], grep: ["Grep"], find: ["Glob"], ls: ["Glob"], bash: ["Bash"], edit: ["Edit"], write: ["Write"] };
+
+/** Claude Code's `--effort` levels; crew's `:off` and `:minimal` have none. */
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+/** Crew's skills plugin: Claude Code names its skills `crew-roles:<skill>`. */
+const PLUGIN = "crew-roles";
+
+/** The files of the gate's snapshot, from this folder: the hook and what it imports. The gate rules come from northernaut-pi. */
+const GATE_FILES = ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts"];
+
+/** Phase 1 is Anthropic's own service only: these point Claude Code at another endpoint or vendor. */
+const REFUSED_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
+
+/**
+ * Less of Claude Code's own setup per step (about 380 000 tokens of cache creation in phase 0): no bundled skills or workflows, no
+ * built-in agents (there is no Agent tool either), no auto memory, background tasks, cron, advisor or artifact tools, no surveys. Plus
+ * `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`: each Bash command starts in the project folder, where the gate resolves paths.
+ */
+const STEP_ENV: Readonly<Record<string, string>> = {
+	DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1",
+	CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1", CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL: "1", CLAUDE_CODE_DISABLE_CLAUDE_CODE_SKILL: "1", CLAUDE_CODE_DISABLE_WORKFLOWS: "1",
+	CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS: "1", CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+	CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", CLAUDE_CODE_DISABLE_CRON: "1", CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1", CLAUDE_CODE_DISABLE_ARTIFACT: "1", CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "1",
+};
+
+/** Claude Code 2.1.319's built-in plugins that add text or tools to a step and that a step does not need; `agents-md`, `sec-default` and `privacy` stay on. */
+const PLUGINS_OFF = ["easel", "plugin-authoring", "mods-guide", "tips", "mermaid", "responsive-mode", "diff", "you-should-know", "claude-platform", "claude-test", "telemetry"];
+
+/** A stable Claude Code session id (a UUID) for crew's session id: SHA-1 based, laid out as a version 5 UUID. */
+export function claudeSessionId(crewSession: string): string {
+	const h = createHash("sha1").update(`crew-session:${crewSession}`).digest();
+	h[6] = (h[6] & 0x0f) | 0x50;
+	h[8] = (h[8] & 0x3f) | 0x80;
+	const x = h.toString("hex", 0, 16);
+	return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+
+/** `anthropic/<model>[:<level>]` as Claude Code's `--model` and `--effort`. */
+export function claudeModel(model: string): { name: string; effort?: string } {
+	const m = /^anthropic\/([^:]+)(?::([a-z]+))?$/.exec(model);
+	if (!m || !validModelName(m[1])) throw new Error(`Claude Code runs only anthropic/<model> with a safe name: ${model}`);
+	const level = m[2];
+	if (level && !EFFORTS.includes(level)) throw new Error(`Claude Code has no thinking level "${level}" (${model}): use ${EFFORTS.join(", ")}, or no level`);
+	return { name: m[1], ...(level ? { effort: level } : {}) };
+}
+
+/** Claude Code's `--tools` for a role's crew tools, plus `Skill`. Never Agent, WebFetch, WebSearch, Config, PowerShell or MCP. A tool with no mapping is refused. */
+export function claudeTools(tools: readonly string[]): string[] {
+	const unknown = tools.filter((t) => !CLAUDE_TOOLS[t] && !(ARC_TOOLS as readonly string[]).includes(t));
+	if (unknown.length) throw new Error(`Refusing tools Claude Code has no crew mapping for: ${unknown.join(", ")}`);
+	return [...new Set([...tools.flatMap((t) => CLAUDE_TOOLS[t] ?? []), "Skill"])];
+}
+
+/** The path flags: their value is checked as a path (SAFE_PATH), every other argument as SAFE_ARG. */
+const PATH_FLAGS = new Set(["--mcp-config", "--settings", "--plugin-dir", "--append-system-prompt-file"]);
+
+/** `claude`'s arguments for one step. `dir`: the step's folder (settings, MCP config, plugin, system prompt). The prompt goes on stdin. */
+export function claudeArgs(o: { session: string; resume: boolean; model: string; tools: readonly string[]; dir: string; budgetUsd: number }): string[] {
+	const { name, effort } = claudeModel(o.model);
+	if (!(Number.isFinite(o.budgetUsd) && o.budgetUsd >= 0.01)) throw new Error(`over budget, or no budget: $${o.budgetUsd} left for this step`);
+	const args = [
+		"-p", "--verbose", "--output-format", "stream-json", "--model", name, ...(effort ? ["--effort", effort] : []),
+		"--restricted", "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-chrome",
+		"--strict-mcp-config", "--mcp-config", join(o.dir, "mcp.json"), "--tools", claudeTools(o.tools).join(","),
+		"--settings", join(o.dir, "settings.json"), "--plugin-dir", join(o.dir, `${PLUGIN}-plugin`), "--append-system-prompt-file", join(o.dir, "system.md"),
+		"--exclude-dynamic-system-prompt-sections", "--max-budget-usd", (Math.floor(o.budgetUsd * 100) / 100).toFixed(2),
+		...(o.resume ? ["--resume", claudeSessionId(o.session)] : ["--session-id", claudeSessionId(o.session)]),
+	];
+	const bad = args.find((a, i) => !(PATH_FLAGS.has(args[i - 1]) ? SAFE_PATH.test(a) : SAFE_ARG.test(a.replace(/,/g, ""))));
+	if (bad) throw new Error(`Refusing unsafe argument for claude: ${bad}`);
+	return args;
+}
+
+/** The settings file of a step: crew's hook on every tool (exec form, no shell, blocks on any failure), and less built-in setup. */
+export function claudeSettings(node: string, hook: string): object {
+	return {
+		hooks: { PreToolUse: [{ matcher: "", hooks: [{ type: "command", command: node, args: [hook], timeout: 30, onFailure: "block" }] }] },
+		disableBundledSkills: true,
+		enabledPlugins: Object.fromEntries(PLUGINS_OFF.map((p) => [`cc-plugin-${p}@builtin`, false])),
+	};
+}
+
+/** What a person runs once so crew's Claude Code steps have a login: Claude Code with crew's own config folder, then /login. */
+export const claudeLoginHint = (configDir: string): string => `Claude Code has no login in crew's config folder ${configDir}. Run \`CLAUDE_CONFIG_DIR=${configDir} claude\` once in a terminal, then /login (on Windows: \`set CLAUDE_CONFIG_DIR=${configDir}\` first).`;
+
+/** Whether crew's Claude Code folder has a login, by the file's existence only (never its content). macOS keeps it in the Keychain: undefined. */
+export const hasClaudeLogin = (configDir: string, platform: NodeJS.Platform = process.platform): boolean | undefined => (platform === "darwin" ? undefined : existsSync(join(configDir, ".credentials.json")));
+
+/**
+ * The step's environment: `stepEnv` (every CREW_* job variable as it is), with every CLAUDE_* variable of crew's own environment dropped
+ * (CLAUDE_CODE_*, CLAUDE_CONFIG_DIR, and the rest: a Claude Code session that runs crew sets dozens, some of which add folders or
+ * change the effort), and CLAUDECODE and CREW_CLAUDE_*; then crew's Claude Code folder, the reductions, and what the hook reads. Throws when a variable points Claude Code at another endpoint or vendor (REFUSED_ENV).
+ */
+export function claudeEnv(req: StepRequest, base: NodeJS.ProcessEnv, hook: Record<string, string>, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
+	const set = REFUSED_ENV.filter((r) => Object.entries(base).some(([k, v]) => name(k) === r && v));
+	if (set.length) throw new Error(`${set.join(", ")} ${set.length === 1 ? "is" : "are"} set: crew's Claude Code engine runs only on Anthropic's own service with your Claude Code login (phase 1). Unset ${set.length === 1 ? "it" : "them"}, or use another engine.`);
+	const env = stepEnv(req, base, [], platform);
+	const dropped = (k: string) => /^(CLAUDE_|CREW_CLAUDE_)/.test(name(k)) || name(k) === "CLAUDECODE";
+	return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !dropped(k))), ...STEP_ENV, ...hook };
+}
+
+/** The skills of a plugin source folder: each `<name>/SKILL.md`, but `release` (it tags and publishes). */
+const skillNames = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name !== "release" && existsSync(join(dir, d.name, "SKILL.md"))).map((d) => d.name) : []);
+
+/** A skill's `description:` from its front matter. */
+const describe = (file: string): string => readFileSync(file, "utf8").match(/^---\r?\n[\s\S]*?^description:\s*(.+)$/m)?.[1].trim() ?? "";
+
+export class ClaudeEngine implements Engine {
+	readonly sandbox = false;
+	/** Its gate has no Jev: what Pi's gate would ask Jev about is refused, and may park the job (#101). */
+	readonly jev = false;
+	private readonly command: string;
+	private readonly home: string;
+	private readonly piRepo: string;
+	private readonly timeoutMs: number;
+	private readonly spawnClaude: typeof spawn;
+	private readonly env: NodeJS.ProcessEnv;
+
+	/** `command`: CREW_CLAUDE, else `claude` (`claude.exe` on Windows); a `.cmd` runs through cmd.exe. `env`: crew's own (tests give one). `spawnClaude`: tests only. */
+	constructor(o: { command?: string; home?: string; piRepo?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; spawnClaude?: typeof spawn } = {}) {
+		this.command = o.command ?? process.env.CREW_CLAUDE ?? (process.platform === "win32" ? "claude.exe" : "claude");
+		if (/["%!^&|<>]/.test(this.command)) throw new Error(`Unsafe CREW_CLAUDE path: ${this.command}`);
+		this.home = o.home ?? process.env.CREW_HOME ?? join(homedir(), ".crew");
+		this.piRepo = o.piRepo ?? piRepoDir();
+		this.timeoutMs = o.timeoutMs ?? 45 * 60_000;
+		this.spawnClaude = o.spawnClaude ?? spawn;
+		this.env = o.env ?? process.env;
+	}
+
+	/** Crew's own Claude Code config folder: its login, sessions and state, inside the crew home, which the gate keeps steps out of. */
+	get configDir(): string {
+		return join(this.home, "claude");
+	}
+
+	async runStep(req: StepRequest): Promise<StepResult> {
+		if (req.sandbox) throw new Error("the Claude Code engine does not support the sandbox; remove `sandbox` from .crew.json or use the default engine");
+		if (!/^[\w.-]+$/.test(req.sessionId)) throw new Error(`refusing session id ${req.sessionId}`);
+		if (req.budgetUsd === undefined) throw new Error("crew gave this step no budget, and a Claude Code step needs one (--max-budget-usd)");
+		const dir = join(this.home, "claude-steps", req.sessionId);
+		const marker = join(dir, "session");
+		if (req.resume && !existsSync(marker)) throw new Error(`no Claude Code session to resume for ${req.sessionId}: the attempt that was cut off never started one`);
+		const login = claudeLoginHint(this.configDir);
+		if (!this.env.ANTHROPIC_API_KEY && hasClaudeLogin(this.configDir) === false) throw new Error(login);
+		const source = req.skillsDir ?? join(this.piRepo, "skills");
+		const names = skillNames(source);
+		const log = join(dir, "gate-log.jsonl");
+		// Checked before anything is written: the arguments, and the environment's refusals.
+		const args = claudeArgs({ session: req.sessionId, resume: req.resume, model: req.model, tools: req.tools, dir, budgetUsd: req.budgetUsd });
+		const env = claudeEnv(req, this.env, {
+			CLAUDE_CONFIG_DIR: this.configDir, CREW_HOME: this.home, CREW_CLAUDE_GATE_LOG: log, CREW_CLAUDE_ROOT: req.cwd,
+			CREW_CLAUDE_PLUGIN: join(dir, `${PLUGIN}-plugin`), CREW_CLAUDE_SKILLS: JSON.stringify(names.map((n) => `${PLUGIN}:${n}`)),
+		});
+		await this.prepare(req, dir, source, names);
+		return this.spawnStep(req, args, env, { log, marker, login });
+	}
+
+	/**
+	 * The step's folder, written fresh for each attempt: the gate's snapshot (the hook, its imports and northernaut-pi's gate rules, ab2a368
+	 * or later, with a package.json so Node reads them as modules), the settings, an empty MCP config, crew's skills plugin and the system
+	 * prompt; the gate log starts empty. The session marker stays. `names`: the skills of `source` the plugin gets.
+	 */
+	private async prepare(req: StepRequest, dir: string, source: string, names: string[]): Promise<void> {
+		const rules = join(this.piRepo, "extensions", "lib", "gate-rules.ts");
+		await loadGateRules(rules); // the ab2a368 contract, or the step does not start
+		const gate = join(dir, "gate");
+		const plugin = join(dir, `${PLUGIN}-plugin`);
+		rmSync(gate, { recursive: true, force: true });
+		rmSync(plugin, { recursive: true, force: true });
+		mkdirSync(gate, { recursive: true });
+		for (const f of GATE_FILES) copyFileSync(join(import.meta.dirname, f), join(gate, f));
+		copyFileSync(rules, join(gate, "gate-rules.ts"));
+		writeFileSync(join(gate, "package.json"), '{ "type": "module" }\n');
+		writeFileSync(join(dir, "settings.json"), `${JSON.stringify(claudeSettings(process.execPath, join(gate, "claude-gate-hook.ts")), null, 2)}\n`);
+		writeFileSync(join(dir, "mcp.json"), '{ "mcpServers": {} }\n');
+		writeFileSync(join(dir, "gate-log.jsonl"), "");
+		mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
+		writeFileSync(join(plugin, ".claude-plugin", "plugin.json"), `${JSON.stringify({ name: PLUGIN, version: "1.0.0", description: "crew's role skills (northernaut-pi)" })}\n`);
+		for (const n of names) cpSync(join(source, n), join(plugin, "skills", n), { recursive: true });
+		const skills = names.map((n) => `${PLUGIN}:${n}`);
+		writeFileSync(join(dir, "system.md"), [
+			`You run as the ${req.role} step of a crew job, inside crew's permission gate. Your tools: ${claudeTools(req.tools).join(", ")}.`,
+			"The gate refuses other tools, commands that send work outside, crew's own files, Tier 2 files and paths outside the project. If it refuses a call, do not try variants of it: say so in your report.",
+			"Read the project's AGENTS.md first when it has one: its house rules apply.",
+			`When the task says to use a skill (\"read its SKILL.md\"), load it with the Skill tool by its full name: ${skills.join(", ") || "none"}.`,
+			...names.map((n) => `- ${PLUGIN}:${n}: ${describe(join(source, n, "SKILL.md"))}`),
+		].join("\n"));
+	}
+
+	private spawnStep(req: StepRequest, args: string[], env: NodeJS.ProcessEnv, files: { log: string; marker: string; login: string }): Promise<StepResult> {
+		const isCmd = this.command.toLowerCase().endsWith(".cmd");
+		// As PiEngine: cmd /s /c strips one outer pair of quotes; every argument is quoted, and none can hold a quote or % ! ^ (claudeArgs).
+		const line = [this.command, ...args].map((a) => `"${a}"`).join(" ");
+		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `"${line}"`]] : [this.command, args];
+		return new Promise((resolve, reject) => {
+			const child = this.spawnClaude(cmd, cmdArgs, { cwd: req.cwd, windowsHide: true, windowsVerbatimArguments: isCmd, detached: process.platform !== "win32", env });
+			const collector = new ClaudeJsonCollector();
+			// A cut-off step reported no result: its spend is unknown, and crew counts $0 (ADR 0021).
+			const fail = (e: unknown) => reject(withCost(e, 0));
+			req.signal?.addEventListener("abort", () => {
+				killTree(child.pid);
+				fail(req.signal!.reason);
+			}, { once: true });
+			let err = "";
+			let marked = existsSync(files.marker);
+			const limit = req.timeoutMs ?? this.timeoutMs;
+			const timer = setTimeout(() => {
+				killTree(child.pid);
+				fail(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min; its spend is unknown, and crew counts $0 for it`));
+			}, limit);
+			child.stdout.on("data", (d) => {
+				collector.push(String(d));
+				if (marked || !collector.sessionStarted) return;
+				marked = true;
+				try {
+					writeFileSync(files.marker, `${claudeSessionId(req.sessionId)}\n`); // a later attempt may --resume it
+				} catch (e) {
+					killTree(child.pid);
+					fail(e);
+				}
+			});
+			child.stderr.on("data", (d) => (err = (err + d).slice(-4000)));
+			child.on("error", (e) => {
+				clearTimeout(timer);
+				fail(e);
+			});
+			child.on("close", (code) => {
+				clearTimeout(timer);
+				try {
+					if (!collector.finished) return fail(new Error(`claude exited ${code} with no result (${err.slice(-500).trim() || collector.tail || "no output"}); its spend is unknown, and crew counts $0 for it`));
+					resolve(collector.result(parseGateLog(readFileSync(files.log, "utf8")), files.login));
+				} catch (e) {
+					reject(e);
+				}
+			});
+			// Claude Code may exit before it reads its prompt: the close handler reports why, so the broken pipe is no second error.
+			child.stdin.on("error", (e: NodeJS.ErrnoException) => {
+				if (!isClosedPipe(e)) fail(e);
+			});
+			child.stdin.end(req.prompt);
+		});
+	}
+}
+
+/** CREW_ENGINE=claude: `anthropic/*` steps on Claude Code, every other model on Pi, with its own gate, unchanged. No sandbox; Jev only in Pi steps. */
+export class RouterEngine implements Engine {
+	readonly sandbox = false;
+	readonly jev = false;
+	private readonly claude: Engine;
+	private readonly pi: Engine;
+	constructor(claude: Engine, pi: Engine) {
+		this.claude = claude;
+		this.pi = pi;
+	}
+
+	runStep(req: StepRequest): Promise<StepResult> {
+		return (req.model.startsWith("anthropic/") ? this.claude : this.pi).runStep(req);
+	}
+}
