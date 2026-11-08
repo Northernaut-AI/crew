@@ -9,8 +9,8 @@ import { deleteJob } from "../src/cli.ts";
 import { callsFile } from "../src/calls.ts";
 import { listPrecedents, precedentsFor, recordDecisions, recordOutcome } from "../src/decisions.ts";
 import { Crew } from "../src/flow.ts";
-import type { RequiredCheck } from "../src/merge-gh.ts";
-import type { GhExec } from "../src/pr.ts";
+import { type RequiredCheck, requiredChecks } from "../src/merge-gh.ts";
+import { type GhExec, jsonValue, oneLine } from "../src/pr.ts";
 import { autoMergeFor, checkSettings, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
 import { revertTree } from "../src/revert-net.ts";
@@ -27,6 +27,7 @@ delete process.env.CREW_PI;
 const HEAD = "a".repeat(40);
 const MERGE = "c".repeat(40);
 const PARENT = "b".repeat(40);
+const GH_NOTICE = "\n\nA new release of gh is available: 2.102.0 → 2.103.0\nhttps://github.com/cli/cli/releases/tag/v2.103.0\n\n";
 type Run = { id: number; name: string; status: string; conclusion: string | null; details_url?: string };
 const run = (name: string, conclusion: string | null, id = 1): Run => ({ id, name, status: conclusion ? "completed" : "in_progress", conclusion });
 
@@ -45,6 +46,8 @@ interface Gh {
 	reruns: string[];
 	mergeFails?: string;
 	threads: number;
+	/** gh prints a notice on stderr, which the real exec joins after stdout (fix round 3). */
+	notice?: boolean;
 	runs: Record<string, Run[]>;
 	parents: string[];
 	calls: string[][];
@@ -57,7 +60,7 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		required: [{ name: "ci", bucket: "pass" }], reviews: [], reruns: [], ci: { workflows: 1, suites: 1, baseRuns: 1, baseStatuses: 0 }, files: [{ filename: "src/a.ts", status: "modified", deletions: 0 }], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
 	};
 	const ok = (out: string) => ({ code: 0, out });
-	const exec: GhExec = async (cmd, args) => {
+	const answer: GhExec = async (cmd, args) => {
 		gh.calls.push([cmd, ...args]);
 		if (cmd === "git") return ok("https://github.com/o/r.git\n");
 		const [a, b] = args;
@@ -71,7 +74,9 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		if (a === "pr" && b === "checks") {
 			if (gh.required === "none") return { code: 1, out: "no required checks reported on the 'main' branch\n" };
 			if (gh.required === "nochecks") return { code: 1, out: "no checks reported on the 'crew/x' branch\n" };
-			return { code: gh.required.some((c) => c.bucket === "pending") ? 8 : 0, out: JSON.stringify(gh.required) };
+			// gh 2.102 (the owner's PC): exit 1 with the array when a check failed, 8 while one is pending
+			const code = gh.required.some((c) => c.bucket === "fail" || c.bucket === "cancel") ? 1 : gh.required.some((c) => c.bucket === "pending") ? 8 : 0;
+			return { code, out: `${JSON.stringify(gh.required)}\n` };
 		}
 		if (a === "pr" && b === "ready") return (gh.pr.isDraft = false), ok("");
 		if (a === "pr" && b === "merge") return gh.mergeFails ? { code: 1, out: gh.mergeFails } : ((gh.pr.state = "MERGED"), ok(""));
@@ -90,6 +95,10 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		if (a === "api" && /commits\/[0-9a-f]+$/.test(b)) return ok(gh.parents.join("\n"));
 		if (a === "api" && /compare\//.test(b)) return ok(`${gh.parentOnBase === false ? "diverged" : "behind"}\n`);
 		throw new Error(`fake gh: ${args.join(" ")}`);
+	};
+	const exec: GhExec = async (cmd, args, o) => {
+		const r = await answer(cmd, args, o);
+		return cmd === "gh" && gh.notice ? { ...r, out: `${r.out}${GH_NOTICE}` } : r;
 	};
 	return { gh, exec };
 }
@@ -775,4 +784,40 @@ describe("the gh-error path checks the merge commit (fix round 2)", () => {
 			assert.match(job.autoMerge?.result ?? "", /left PR #7 open/);
 		});
 	}
+});
+
+describe("gh as it answers on the owner's PC (gh 2.102.0, fix round 3)", () => {
+	const origin = { host: "github.com", owner: "o", name: "r", slug: "o/r" };
+	const answering = (code: number, out: string): GhExec => async () => ({ code, out });
+	test("required checks: the JSON array counts whatever the exit code, also with a gh notice after it", async () => {
+		const failed = [{ name: "ci", bucket: "fail" }, { name: "lint", bucket: "pass" }];
+		assert.deepEqual(await requiredChecks(origin, 7, answering(1, `${JSON.stringify(failed)}\n${GH_NOTICE}`), "/"), failed, "exit 1: a check failed");
+		assert.deepEqual(await requiredChecks(origin, 7, answering(8, `[{"name":"ci","bucket":"pending"}]\n${GH_NOTICE}`), "/"), [{ name: "ci", bucket: "pending" }], "exit 8: pending");
+		assert.deepEqual(await requiredChecks(origin, 7, answering(0, `${GH_NOTICE}[{"name":"ci","bucket":"pass"}]\n`), "/"), [{ name: "ci", bucket: "pass" }]);
+	});
+	test("required checks: gh's two real messages, with a notice mixed in; any other output is an error", async () => {
+		assert.equal(await requiredChecks(origin, 7, answering(1, `${GH_NOTICE}no required checks reported on the 'main' branch\n`), "/"), "none");
+		assert.deepEqual(await requiredChecks(origin, 7, answering(1, `no checks reported on the 'crew/x' branch\n${GH_NOTICE}`), "/"), []);
+		await assert.rejects(requiredChecks(origin, 7, answering(1, `HTTP 502: Bad Gateway\n${GH_NOTICE}`), "/"), /gh pr checks failed: HTTP 502/);
+		await assert.rejects(requiredChecks(origin, 7, answering(0, GH_NOTICE), "/"), /gh pr checks failed/, "no array, no known message");
+	});
+	test("gh's JSON is read past a notice, also when it is indented; a count must be the one count line", () => {
+		assert.deepEqual(jsonValue(`${JSON.stringify({ a: [1, 2] }, null, 2)}\n${GH_NOTICE}`), { a: [1, 2] });
+		assert.equal(jsonValue(GH_NOTICE), undefined);
+		assert.equal(oneLine(`3\n${GH_NOTICE}`, /^\d+$/, "count"), "3");
+		assert.throws(() => oneLine("", /^\d+$/, "count"), /no single count/);
+		assert.throws(() => oneLine("1\n2\n", /^\d+$/, "count"), /no single count/);
+	});
+	test("a failing required check (gh exits 1) is read as failed, not as a gh error", async () => {
+		const s = setup({ gh: { required: [{ name: "ci", bucket: "fail" }] } });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 0);
+		assert.match(job.autoMerge?.result ?? "", /last look: required checks failed: ci/);
+	});
+	test("with a gh notice on every gh output, crew still reads the PR, merges it and watches the base green", async () => {
+		const s = setup({ gh: { notice: true } });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 1, job.autoMerge?.result);
+		assert.match(job.autoMerge?.result ?? "", /crew merged PR #7 \(squash, aaaaaaa\); main stayed green after crew's merge \(ccccccc\)/);
+	});
 });

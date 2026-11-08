@@ -150,6 +150,41 @@ export const conflicted = (pr: Pick<PrView, "mergeable" | "mergeStateStatus">): 
 /** Never --admin, never --auto. --match-head-commit: the merge fails if the branch moved after the human looked. */
 export const mergeArgs = (n: number, slug: string, method: MergeMethod, sha: string): string[] => ["pr", "merge", String(n), "-R", slug, `--${method}`, "--match-head-commit", sha, "--delete-branch"];
 
+/**
+ * gh's output, read past a notice: the exec joins stderr after stdout, and gh can print a notice there ("A new release of gh is
+ * available", fix round 3). These read only the lines that have the shape asked for; a line of that shape that does not parse throws.
+ */
+export const lines = <T>(out: string): T[] => out.split(/\r?\n/).filter((l) => /^\s*[[{]/.test(l)).map((l) => JSON.parse(l) as T);
+export const linesLike = (out: string, shape: RegExp): string[] => out.split(/\r?\n/).map((l) => l.trim()).filter((l) => shape.test(l));
+
+/** The one JSON value in gh's output, compact or indented, with the lines around it left out; undefined when there is none. */
+export function jsonValue<T>(out: string): T | undefined {
+	const all = out.split(/\r?\n/);
+	const start = all.findIndex((l) => /^\s*[[{]/.test(l));
+	for (let end = all.length; start >= 0 && end > start; end--) {
+		try {
+			return JSON.parse(all.slice(start, end).join("\n")) as T;
+		} catch {
+			// not yet the whole value: try one line less
+		}
+	}
+	return undefined;
+}
+
+/** `jsonValue`, or an error when gh's output holds no JSON. */
+export function json<T>(out: string, what: string): T {
+	const value = jsonValue<T>(out);
+	if (value === undefined) throw new Error(`gh ${what} gave no JSON: ${out.trim().split(/\r?\n/)[0] ?? ""}`);
+	return value;
+}
+
+/** The one line of `shape` in gh's output; throws when there is not exactly one, so a count or a state is never a guess. */
+export function oneLine(out: string, shape: RegExp, what: string): string {
+	const found = linesLike(out, shape);
+	if (found.length !== 1) throw new Error(`gh gave no single ${what}: ${out.trim().split(/\r?\n/)[0] ?? ""}`);
+	return found[0];
+}
+
 /** `gh` from the neutral folder. Throws its first output line. */
 async function gh(args: string[], exec: GhExec, cwd: string): Promise<string> {
 	const r = await exec("gh", args, { cwd, timeout: 60_000 });
@@ -161,8 +196,8 @@ async function gh(args: string[], exec: GhExec, cwd: string): Promise<string> {
 export async function mergePr(repo: string | GitHubRepo, n: number, sha: string, method: MergeMethod | undefined, exec: GhExec, cwd: string): Promise<string> {
 	const { slug } = typeof repo === "string" ? await originRepo(repo, exec) : repo;
 	const [pr, info] = await Promise.all([
-		gh(["pr", "view", String(n), "-R", slug, "--json", PR_FIELDS], exec, cwd).then((o) => JSON.parse(o) as PrView),
-		gh(["repo", "view", slug, "--json", REPO_FIELDS], exec, cwd).then((o) => JSON.parse(o) as RepoInfo),
+		gh(["pr", "view", String(n), "-R", slug, "--json", PR_FIELDS], exec, cwd).then((o) => json<PrView>(o, "pr view")),
+		gh(["repo", "view", slug, "--json", REPO_FIELDS], exec, cwd).then((o) => json<RepoInfo>(o, "repo view")),
 	]);
 	if (pr.headRefOid !== sha) throw new Error(`PR #${n} moved after you looked: it is now at ${pr.headRefOid.slice(0, 7)}. Look again, then accept.`);
 	const blockers = mergeBlockers(pr, info);

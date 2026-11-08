@@ -872,7 +872,7 @@ What auto merge and the revert net read on GitHub, through gh from crew's home. 
 
 | Name | Purpose |
 | --- | --- |
-| `RequiredCheck`, `requiredChecks` | The PR's required checks (`gh pr checks --required`), or `none` when the base requires none. |
+| `RequiredCheck`, `requiredChecks` | The PR's required checks (`gh pr checks --required`), or `none` when the base requires none. The JSON array counts whatever gh's exit code (1: a check failed, 8: pending). With no array, only gh's two known messages are answers; other output is an error. |
 | `changeRequested` | Whether any reviewer's latest review asks for changes, whatever their access. |
 | `unresolvedThreads` | How many review threads are not resolved. |
 | `mergeCommit`, `parents` | The commit GitHub made for the merge, and a commit's parents. |
@@ -1455,6 +1455,7 @@ Pull request rules for the Board and for `crew merge`. Every `gh` call names the
 | `mergeBlockers` | Why a PR cannot merge now. Every check must pass, not only required ones. A state crew does not know blocks. |
 | `conflicted` | GitHub says the PR conflicts with its base (`CONFLICTING`, `DIRTY`) or is behind it (`BEHIND`), not while it is still checking (`UNKNOWN`): **Fix conflicts** can help (#94). |
 | `mergeArgs` | The `gh pr merge` arguments: never `--admin` or `--auto`, always `--match-head-commit`. |
+| `lines`, `linesLike`, `jsonValue`, `json`, `oneLine` | gh's output, read past a notice that gh prints on stderr (the exec joins it after stdout): only the lines that are JSON or have the shape asked for. `oneLine` throws unless exactly one line has the shape, so a count or a state is never a guess. |
 | `mergePr` | Checks everything again, then merges exactly the commit you saw. It takes a checkout (its origin) or the PR's repo. |
 | `prOfUrl` | The repo and number of a PR from its URL: where crew opened it, also from a fork clone. |
 | `readyPr` | Takes a PR out of draft. |
