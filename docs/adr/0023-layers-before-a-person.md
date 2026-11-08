@@ -90,3 +90,10 @@ A real Claude Code job on Windows (j202611081954g293, "Add one line at the end o
 
 Not in this change: northernaut-pi's read-only list (`od`, `hexdump`, `xxd`, literal `echo`/`printf`, pipes of read-only commands, #221's third cause) is the gate's, in its own repo.
 
+### Fix round 1 (review of #221)
+- Deny and continue reads `otherRefusals` from `Refusals`, which counts every refusal that is no whole ask: another reason, no command (a file change the gate could not check, a WebFetch refused as outbound), an ungrantable ask, or one past `MAX_ASKS`. The cut `blocked` lines are display only.
+- A quoted argument is never plain when a command word is an interpreter or a shell, matched as a program name. The stop list's path words include the shell reading's whole words, so a quoted path with a space is one path.
+- `workerSaysDone` reads only the report's last non-empty line; the no-commit review path skips a test-fix round, and a fix job's work starts at its first worker.
+- The summary holds a deny once; `crew status` keeps every open deny; `.undeny` is one append per id, taken by moving it aside, removed by `crew delete`; an undo of a waiting job is a person touch.
+- Not changed: crew's own `gateDecision` keeps the gate's step order (exact grants before the environment check) until northernaut-pi moves it.
+
