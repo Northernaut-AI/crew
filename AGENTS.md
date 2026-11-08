@@ -10,7 +10,7 @@ crew runs durable planner, worker and reviewer jobs on Pi, with human approvals.
 | Typecheck | `npm run typecheck` (needs the dev dependencies: `npm ci --include=dev`) |
 | End-to-end tests on real Pi | `CREW_E2E_PI=<path to pi> npm test` |
 | Real-gate tests | also `CREW_PI_REPO=<northernaut-pi checkout>`; `CREW_E2E_REQUIRED=1` fails a missing Pi or gate instead of skipping it |
-| Claude Code flag contract | `claude` on `PATH` (or `CREW_CLAUDE`): `tests/claude-engine.test.ts` checks every flag crew passes against `claude --help`. It never starts a model session. |
+| Claude Code flag contract | `claude` on `PATH` (or `CREW_CLAUDE`): `tests/claude-engine.test.ts` checks every flag crew passes against `claude --help`. It never starts a model session. It skips when no `claude` is found, and fails instead when `CREW_CLAUDE` is set. CI has no Claude Code, so CI skips it. |
 
 The two tests in `tests/sandbox.integration.test.ts` need Docker. There is no lint script.
 

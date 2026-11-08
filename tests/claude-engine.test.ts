@@ -468,8 +468,9 @@ describe("flag contract with the installed Claude Code (#172)", () => {
 		const command = process.env.CREW_CLAUDE ?? "claude";
 		const help = spawnSync(command, ["--help"], { encoding: "utf8", timeout: 30_000, env: { ...cleanEnv, CLAUDE_CONFIG_DIR: join(s.dir, "help-config") }, shell: process.platform === "win32" && command.endsWith(".cmd") });
 		if (help.error || help.status !== 0) {
-			if (process.env.CREW_E2E_REQUIRED === "1") assert.fail(`claude --help failed: ${help.error?.message ?? help.stderr}`);
-			return t.skip("Claude Code is not installed (set CREW_CLAUDE)");
+			// Required only when CREW_CLAUDE names a binary: CI's real-Pi run (CREW_E2E_REQUIRED) has no Claude Code installed.
+			if (process.env.CREW_CLAUDE) assert.fail(`claude --help failed: ${help.error?.message ?? help.stderr}`);
+			return t.skip("Claude Code is not installed (set CREW_CLAUDE to require this check)");
 		}
 		const flags = claudeArgs({ session: "s", resume: false, model: "anthropic/m:high", tools: ["read", "bash", "edit", "write"], dir: "/x", budgetUsd: 1 }).filter((a) => a.startsWith("-"));
 		const resume = claudeArgs({ session: "s", resume: true, model: "anthropic/m", tools: ["read"], dir: "/x", budgetUsd: 1 }).filter((a) => a.startsWith("-"));
