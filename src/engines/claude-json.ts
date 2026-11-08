@@ -145,7 +145,7 @@ export class ClaudeJsonCollector {
 }
 
 /** What a key the model left out may hold in the input the gate saw: Claude Code 2.1.319 fills in a schema's default (Edit's `replace_all: false`). */
-const DEFAULTS = new Set([false, null].map((v) => inputDigest({ v }).v));
+const SCHEMA_DEFAULTS = new Set([false, null].map((v) => inputDigest({ v }).v));
 
 /**
  * The model's call and the input the gate allowed are the same (#195): each key the model sent has the same value, and any other key
@@ -154,7 +154,7 @@ const DEFAULTS = new Set([false, null].map((v) => inputDigest({ v }).v));
 function sameInput(sent: unknown, allowed: Record<string, string> | undefined): boolean {
 	if (allowed === undefined) return false;
 	const mine = inputDigest(sent);
-	return Object.entries(mine).every(([k, h]) => allowed[k] === h) && Object.entries(allowed).every(([k, h]) => k in mine || DEFAULTS.has(h));
+	return Object.entries(mine).every(([k, h]) => allowed[k] === h) && Object.entries(allowed).every(([k, h]) => k in mine || SCHEMA_DEFAULTS.has(h));
 }
 
 /** The gate log's lines; a line that does not parse, or has no tool_use_id, counts for nothing (so its call fails the coverage check). */
