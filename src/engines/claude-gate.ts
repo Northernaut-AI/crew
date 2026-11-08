@@ -101,16 +101,36 @@ const GLOB_CHARS = /[*?[{]/;
 const AGENTS = new Set(["claude", "pi"]);
 
 /** Whether one token is `claude` or `pi`, as a path's last part too, with or without a Windows program extension. */
-const isAgent = (token: string) => AGENTS.has(basename(token).toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, ""));
+/** The program names an agent can have, with and without a Windows program extension. */
+const AGENT_NAMES = [...AGENTS].flatMap((a) => [a, ...["exe", "cmd", "bat", "ps1"].map((x) => `${a}.${x}`)]);
+
+/** A glob word as bash matches a name: `*`, `?` and `[...]` (`[!...]` too). A glob that does not compile counts as a match: fail closed. */
+function globMatches(glob: string, name: string): boolean {
+	try {
+		const re = glob.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".").replace(/\[!/g, "[^");
+		return new RegExp(`^${re}$`, "i").test(name);
+	} catch {
+		return true;
+	}
+}
+
+/** Whether one token is `claude` or `pi`, as a path's last part too, with or without a Windows program extension, or a glob that matches one (`cl*de`). */
+const isAgent = (token: string) => {
+	const name = basename(token);
+	if (/[*?[]/.test(name)) return AGENT_NAMES.some((a) => globMatches(name, a));
+	return AGENTS.has(name.toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, ""));
+};
 
 /**
  * Whether a shell command names `claude` or `pi` as a word, or Claude Code's package. The words are the shell's (`shellWords`: `cl''aude`
  * is `claude`), each split again at shell syntax (a quoted `sh -c "claude -p"`, `$(...)`, `x=pi`), and read twice: with backslashes
  * dropped, as the shell drops them (`c\laude`), and as path separators (`C:\tools\claude.exe`). Any position counts, which is wider
- * than "as a command name" on purpose (`cd pi && npm test` is refused too): it fails closed. A plainly read-only command
- * (`grep -rn claude src`) is not refused: it cannot start anything.
+ * than "as a command name" on purpose (`cd pi && npm test` is refused too): it fails closed. A line continuation (`cla\` and a
+ * newline, then `ude`) is joined first, as the shell joins it, and a glob word counts when it matches an agent's name (`./bin/cl*de`).
+ * A plainly read-only command (`grep -rn claude src`) is not refused: it cannot start anything.
  */
-export function startsAgent(command: string, rules: Pick<GateRules, "isReadOnly" | "shellWords">): boolean {
+export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords">): boolean {
+	const command = raw.replace(/\\\r?\n/g, "");
 	if (rules.isReadOnly(command)) return false;
 	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return true;
 	const tokens = rules.shellWords(command).flatMap((w) => w.split(/[\s;&|<>()`'"$={}]+/));

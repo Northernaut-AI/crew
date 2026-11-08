@@ -49,11 +49,12 @@ describe("claudeDecision: the tool map (#172)", () => {
 	});
 
 	test("a Bash command that starts claude or pi is refused, also when granted; a read-only one that names them is not", () => {
-		for (const c of ["claude -p hi", "cd src && pi --print x", "/opt/claude-code/bin/claude --resume x", "npx @anthropic-ai/claude-code -p x", "npx '@anthropic-ai/claude-code' -p x", "$(which claude) -p x", "env FOO=1 pi.cmd -p", "node -e \"spawn('claude')\"", "cl''aude -p hi", 'c""laude -p hi', "c\\laude -p hi", "'claude' -p hi", "C:\\tools\\claude.exe -p hi", "sh -c 'p\\i --print'", "cd pi && npm test"]) {
+		for (const c of ["claude -p hi", "cd src && pi --print x", "/opt/claude-code/bin/claude --resume x", "npx @anthropic-ai/claude-code -p x", "npx '@anthropic-ai/claude-code' -p x", "$(which claude) -p x", "env FOO=1 pi.cmd -p", "node -e \"spawn('claude')\"", "cl''aude -p hi", 'c""laude -p hi', "c\\laude -p hi", "'claude' -p hi", "C:\\tools\\claude.exe -p hi", "sh -c 'p\\i --print'", "cd pi && npm test", "cla\\\nude -p hi", "cla\\\r\nude -p hi", "./node_modules/.bin/cl*de -p hi", "/usr/bin/p? --print", "./cl[a]ude -p hi", "C:\\bin\\claude.e*e -p", "./[!x]i -p"]) {
 			assert.match(bash(c, { grantedCommands: [c] }) ?? "", /names a nested agent \(claude or pi\)/, `${c}: refused, also when granted`);
 		}
 		for (const c of ["grep -rn claude src", "ls", "cat README.md"]) assert.equal(bash(c), undefined, c);
 		assert.ok(!startsAgent("npm test -- --grep pipeline", rules), "a word that only contains pi is no agent");
+		assert.ok(!startsAgent("npm run build -- src/*.ts", rules), "a glob that matches no agent's name is none");
 	});
 
 	test("Edit, Write and NotebookEdit go to the gate as edit/write with their path", () => {
