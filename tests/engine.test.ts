@@ -13,6 +13,12 @@ test("piArgs keeps MCP off when a role has no Arc tools", () => {
 	assert.equal(a[a.indexOf("--tools") + 1], "read,grep");
 });
 
+test("piArgs with no tools (the judge's one call, #208): --no-tools, never an empty --tools", () => {
+	const a = piArgs("j-judge-r1-1", "m/x", []);
+	assert.ok(a.includes("--no-tools") && !a.includes("--tools") && a.includes("--no-mcp"));
+	assert.ok(a.every((x) => x.length > 0), "every argument passes the engine's SAFE_ARG check");
+});
+
 test("piArgs turns MCP on only for the exact Arc tools listed", () => {
 	const a = piArgs("j-worker-r1", "m/x", ["read", ...ARC_TOOLS]);
 	assert.ok(!a.includes("--no-mcp"));

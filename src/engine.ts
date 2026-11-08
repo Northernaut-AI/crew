@@ -11,14 +11,14 @@ import type { Engine, StepRequest, StepResult } from "./types.ts";
  * Pi's arguments for one crew step. Crew steps get only the listed tools.
  * MCP stays off (--no-mcp) unless the list names Arc tools; then Pi keeps only the
  * MCP tools named exactly in --tools, so no other server or tool can appear.
- * Any other MCP name is refused.
+ * Any other MCP name is refused. No tools at all (the judge's one call, #208): --no-tools.
  */
 export function piArgs(sessionId: string, model: string, tools: readonly string[]): string[] {
 	const mcp = tools.filter((t) => t.startsWith("mcp__"));
 	const unknown = mcp.filter((t) => !(ARC_TOOLS as readonly string[]).includes(t));
 	if (unknown.length) throw new Error(`Refusing MCP tools not on the Arc allowlist: ${unknown.join(", ")}`);
 	if (!validModelName(model)) throw new Error(`Refusing unsafe model name for pi: ${model}`); // a leading - would be read as a flag (#82)
-	return ["--mode", "json", "--session-id", sessionId, "--model", model, "--tools", tools.join(","), ...(mcp.length ? [] : ["--no-mcp"]), "--print"];
+	return ["--mode", "json", "--session-id", sessionId, "--model", model, ...(tools.length ? ["--tools", tools.join(",")] : ["--no-tools"]), ...(mcp.length ? [] : ["--no-mcp"]), "--print"];
 }
 
 /** The panel's crew-plain profile: Pi loads no package, so also not the permission gate. */
