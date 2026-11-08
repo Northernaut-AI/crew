@@ -1,0 +1,183 @@
+/**
+ * Crew's permission gate for one Claude Code tool call (#172, ADR 0021), for the PreToolUse hook in claude-gate-hook.ts. Claude Code's
+ * tool names map to the gate's: `Bash` is `bash` with its command, `Edit`, `Write` and `NotebookEdit` are `edit`/`write` with their
+ * path, `Read`, `Glob` and `Grep` get the crew-state check and must stay inside the project and crew's skills plugin, `Skill` may load
+ * only crew's skills, and every other tool is refused. Then the same rules as the durable engine (`gateDecision`), with the lists read
+ * from the environment exactly as the Pi gate reads them.
+ *
+ * Imports only `node:` modules and ./durable-gate.ts: at a step's start crew copies this file, durable-gate.ts, the hook and the gate
+ * rules into the step's folder in the crew home, and the hook runs from that copy (src/engines/claude.ts), so a worker on crew's own
+ * repo cannot change what checks it.
+ */
+
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { gateDecision, type GateInput, type GateRules, MAX_ASK_CHARS } from "./durable-gate.ts";
+
+/** What the hook reads from the step's environment (set by ClaudeEngine, never from crew's own shell). */
+export interface ClaudeGateContext {
+	role: string;
+	/** The step's working folder (CREW_CLAUDE_ROOT): the project. */
+	root: string;
+	/** Crew's skills plugin for this step (CREW_CLAUDE_PLUGIN): readable, nothing else of the crew home is. */
+	pluginDir: string;
+	/** The skills the Skill tool may load (CREW_CLAUDE_SKILLS), as `crew-roles:<name>`. */
+	skills: string[];
+	crewHome: string;
+	allowedCommands: string[];
+	grantedCommands: string[];
+	tier2Globs: string[];
+	tier2Exclude: string[];
+}
+
+/** The context from the hook's environment. Throws when a value it needs is missing, so the hook denies. */
+export function contextFromEnv(env: NodeJS.ProcessEnv, rules: GateRules): ClaudeGateContext {
+	const need = (name: string): string => {
+		const v = env[name];
+		if (!v) throw new Error(`${name} is not set`);
+		return v;
+	};
+	const root = need("CREW_CLAUDE_ROOT");
+	const pluginDir = need("CREW_CLAUDE_PLUGIN");
+	if (!isAbsolute(root) || !isAbsolute(pluginDir)) throw new Error("CREW_CLAUDE_ROOT and CREW_CLAUDE_PLUGIN must be absolute paths");
+	return {
+		role: need("CREW_ROLE"), root, pluginDir, crewHome: need("CREW_HOME"),
+		skills: rules.parseAllowedCommands(env.CREW_CLAUDE_SKILLS),
+		// As the Pi gate parses them: bad JSON or a non-string item is an empty list.
+		allowedCommands: rules.parseAllowedCommands(env.CREW_ALLOWED_COMMANDS),
+		grantedCommands: rules.parseAllowedCommands(env.CREW_GRANTED_COMMANDS),
+		tier2Globs: rules.parseTier2Globs(env.CREW_TIER2_GLOBS),
+		tier2Exclude: rules.parseTier2Globs(env.CREW_TIER2_EXCLUDE),
+	};
+}
+
+/** One line of the step's gate log (CREW_CLAUDE_GATE_LOG): the coverage check and the refusals read it. */
+export interface GateLogLine {
+	tool_use_id: string;
+	tool: string;
+	decision: "allow" | "deny";
+	reason?: string;
+	/** A Bash command, trimmed and cut to MAX_ASK_CHARS + 1; `tooLong`: measured before the cut. */
+	command?: string;
+	tooLong?: boolean;
+}
+
+/** The log line for a decision. */
+export function gateLogLine(id: string, tool: string, reason: string | undefined, input: unknown): GateLogLine {
+	const raw = tool === "Bash" ? (input as { command?: unknown } | undefined)?.command : undefined;
+	const command = typeof raw === "string" ? raw.trim() : undefined;
+	return {
+		tool_use_id: id, tool, decision: reason === undefined ? "allow" : "deny", ...(reason !== undefined ? { reason } : {}),
+		...(command !== undefined ? { command: command.slice(0, MAX_ASK_CHARS + 1), tooLong: command.length > MAX_ASK_CHARS } : {}),
+	};
+}
+
+/** File changes: the gate's tool name and the input field with the path. */
+const FILE_TOOLS: Record<string, readonly [string, string]> = { Edit: ["edit", "file_path"], Write: ["write", "file_path"], NotebookEdit: ["edit", "notebook_path"] };
+const READ_TOOLS = new Set(["Read", "Glob", "Grep"]);
+const DOTDOT = /(^|[\\/])\.\.([\\/]|$)/;
+const GLOB_CHARS = /[*?[{]/;
+
+/** Agents a step must never start (#172): one would run with crew's Claude Code login and none of this gate. */
+const AGENTS = new Set(["claude", "pi"]);
+
+/**
+ * Whether a shell command names `claude` or `pi` as a word (any position, also inside quotes, a path or `$(...)`), or Claude Code's
+ * package. Wider than "as a command name" on purpose: a command crew refuses here would be refused as unchecked anyway, unless granted.
+ * A plainly read-only command (`grep -rn claude src`) is not refused: it cannot start anything.
+ */
+export function startsAgent(command: string, rules: Pick<GateRules, "isReadOnly">): boolean {
+	if (rules.isReadOnly(command)) return false;
+	if (/@anthropic-ai[\\/]claude-code/i.test(command)) return true;
+	return command.split(/[\s;&|<>()`'"$={}]+/).some((w) => AGENTS.has(basename(w.replace(/\\/g, "/")).toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, "")));
+}
+
+/** `p` through its symlinks: the real path of the deepest folder that exists, with the rest as given. */
+function realOf(p: string): string {
+	const rest: string[] = [];
+	let cur = p;
+	for (;;) {
+		try {
+			return join(realpathSync.native(cur), ...rest.reverse());
+		} catch {
+			const up = dirname(cur);
+			if (up === cur) return p;
+			rest.push(basename(cur));
+			cur = up;
+		}
+	}
+}
+
+/** `child` is `parent` or inside it (path.relative compares as the platform does: on Windows in any case). */
+const isUnder = (child: string, parent: string) => {
+	const rel = relative(parent, child);
+	return rel === "" || !(rel === ".." || /^\.\.[\\/]/.test(rel) || isAbsolute(rel));
+};
+
+/** Where a read path lies: the project, crew's skills plugin, or neither. `~` is your home folder; `~user` cannot be checked. */
+function placeOf(raw: string, ctx: ClaudeGateContext): "root" | "plugin" | undefined {
+	if (/^~[^\\/]/.test(raw)) return undefined;
+	const abs = resolve(ctx.root, raw.startsWith("~") ? join(homedir(), raw.slice(1)) : raw);
+	const real = realOf(abs);
+	if (isUnder(abs, ctx.root) && isUnder(real, realOf(ctx.root))) return "root";
+	if (isUnder(abs, ctx.pluginDir) && isUnder(real, realOf(ctx.pluginDir))) return "plugin";
+	return undefined;
+}
+
+/** The folders a Read, Glob or Grep call reads, or why it cannot be checked. */
+function readPaths(tool: string, input: Record<string, unknown>, ctx: ClaudeGateContext): string[] | string {
+	const at = tool === "Read" ? input.file_path : (input.path ?? ctx.root);
+	if (typeof at !== "string" || !at) return `${tool} call with no path`;
+	if (tool !== "Glob") {
+		if (tool === "Grep" && typeof input.glob === "string" && DOTDOT.test(input.glob)) return `a Grep glob with .. cannot be checked: ${input.glob}`;
+		return [at];
+	}
+	const pattern = input.pattern;
+	if (typeof pattern !== "string" || !pattern) return "Glob call with no pattern";
+	if (DOTDOT.test(pattern)) return `a Glob pattern with .. cannot be checked: ${pattern}`;
+	if (pattern.startsWith("~")) return `a Glob pattern from ~ cannot be checked: ${pattern}`;
+	if (!isAbsolute(pattern)) return [at];
+	// An absolute pattern is its own folder: the part before its first wildcard.
+	const segs = pattern.split(/[\\/]/);
+	const first = segs.findIndex((s) => GLOB_CHARS.test(s));
+	return [at, (first < 0 ? segs : segs.slice(0, first)).join("/") || "/"];
+}
+
+/**
+ * Why crew refuses this Claude Code tool call, or undefined to allow it. `cwd` is the hook's: a step whose working folder moved is
+ * refused, since every rule resolves paths from the project root (ClaudeEngine sets CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, so a
+ * `cd` in one command does not carry to the next). Fails closed: an error in the rules refuses.
+ */
+export function claudeDecision(call: { tool: string; input: unknown; cwd: unknown }, ctx: ClaudeGateContext, rules: GateRules): string | undefined {
+	const { tool } = call;
+	const input = call.input && typeof call.input === "object" && !Array.isArray(call.input) ? (call.input as Record<string, unknown>) : undefined;
+	if (!input) return `${tool} call has no input to check`;
+	if (typeof call.cwd !== "string" || realOf(resolve(call.cwd)) !== realOf(resolve(ctx.root))) return `the step's working folder is ${String(call.cwd)}, not ${ctx.root}: crew checks tool calls only from the project folder`;
+	const base: Omit<GateInput, "tool"> = {
+		cwd: ctx.root, role: ctx.role, allowedCommands: ctx.allowedCommands, grantedCommands: ctx.grantedCommands,
+		tier2Globs: ctx.tier2Globs, tier2Exclude: ctx.tier2Exclude, input, crewHome: ctx.crewHome,
+	};
+	if (tool === "Bash") {
+		if (typeof input.command !== "string") return "Bash call with no command";
+		if (startsAgent(input.command, rules)) return `crew ${ctx.role} may not start another agent (claude or pi): it would run with no crew gate: ${input.command}`;
+		return gateDecision({ ...base, tool: "bash", command: input.command }, rules)?.reason;
+	}
+	const file = FILE_TOOLS[tool];
+	if (file) {
+		const path = input[file[1]];
+		return gateDecision({ ...base, tool: file[0], ...(typeof path === "string" ? { path } : {}) }, rules)?.reason;
+	}
+	if (READ_TOOLS.has(tool)) {
+		const paths = readPaths(tool, input, ctx);
+		if (typeof paths === "string") return paths;
+		const places = paths.map((p) => placeOf(p, ctx));
+		const out = paths.find((_, i) => !places[i]);
+		if (out !== undefined) return `crew ${ctx.role} may read only inside the project (${ctx.root}) and crew's skills: ${tool}: ${out}`;
+		if (places.every((p) => p === "plugin")) return undefined; // crew's own copy of the skills: none of crew's state is there
+		if (places.includes("plugin")) return `${tool} call reads the project and crew's skills at once: ${paths.join(", ")}`;
+		return gateDecision({ ...base, tool: tool.toLowerCase() }, rules)?.reason;
+	}
+	if (tool === "Skill") return typeof input.skill === "string" && ctx.skills.includes(input.skill) ? undefined : `crew ${ctx.role} may load only crew's skills (${ctx.skills.join(", ") || "none"}): ${String(input.skill)}`;
+	return `tool not allowed in a crew step: ${tool}`;
+}

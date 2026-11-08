@@ -305,8 +305,45 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 
 | Name | Purpose |
 | --- | --- |
-| `createEngine` | Picks the engine: for a job, the one it saved (`job.engine`, #194; one this crew does not know is refused), else `CREW_ENGINE`. Refuses `durable` with `--ci`. |
+| `createEngine` | Picks the engine: for a job, the one it saved (`job.engine`, #194; one this crew does not know is refused), else `CREW_ENGINE`. Refuses `durable` and `claude` with `--ci`, and `claude` with crew-plain (`CREW_PI_NO_EXTENSIONS=1`) and for `crew improve`. `claude` is a `RouterEngine` over `ClaudeEngine` and `PiEngine`. |
 | `engineKind`, `EngineKind` | The engine `CREW_ENGINE` names for a new job (unset: `pi`), which `newJob` saves as `engine`; any unknown value throws. |
+
+## src/engines/claude.ts
+
+The Claude Code engine (#172, ADR 0021), opt-in with `CREW_ENGINE=claude`, local jobs only.
+
+| Name | Purpose |
+| --- | --- |
+| `ClaudeEngine` | Runs one `anthropic/*` step as a `claude -p` process (`CREW_CLAUDE`, else `claude`; `claude.exe` on Windows, a `.cmd` through `cmd.exe /d /s /c`), the prompt on stdin. Refuses a sandbox step, a step with no budget or none left, a resume with no session marker, and a step with no login where it can see one (`hasClaudeLogin`; `ANTHROPIC_API_KEY` counts). At each attempt it writes the step's folder, `<CREW_HOME>/claude-steps/<session>/`, fresh: the gate's snapshot in `gate/` (the hook, `claude-gate.ts`, `durable-gate.ts` and northernaut-pi's `gate-rules.ts`, checked with `loadGateRules`, and a `package.json` that makes them modules), `settings.json`, `mcp.json` (no servers), the skills plugin `crew-roles-plugin/` (northernaut-pi's `skills/` without `release`, or the step's `skillsDir`), `system.md` and an empty `gate-log.jsonl`. The `session` marker is written when the stream's `init` event arrives. A timeout or a reject stops the process tree (`killTree`) and fails the step with its spend unknown, counted $0. `configDir` is `<CREW_HOME>/claude`. |
+| `RouterEngine` | `CREW_ENGINE=claude`: `anthropic/*` steps to `ClaudeEngine`, every other model to `PiEngine`. No sandbox, no Jev (`sandbox` and `jev` false). |
+| `claudeArgs` | The arguments: `-p --verbose --output-format stream-json`, `--model` and `--effort`, `--restricted --permission-mode dontAsk --permission-prompts none --no-chrome --strict-mcp-config --mcp-config`, `--tools`, `--settings`, `--plugin-dir`, `--append-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--max-budget-usd` (rounded down to the cent; under $0.01 or no number refuses), and `--session-id` or `--resume`. Path values pass `SAFE_PATH`, the rest `SAFE_ARG`. |
+| `claudeModel`, `claudeTools`, `CLAUDE_TOOLS` | `anthropic/<model>[:<level>]` as `--model` and `--effort` (`:off` and `:minimal` are refused), and crew's tools as Claude Code's (`read` is `Read,Glob,Grep`; `grep` `Grep`; `find` and `ls` `Glob`; `bash`, `edit`, `write`), plus `Skill`. Arc's MCP tools are left out; any other name is refused. |
+| `claudeSessionId` | A stable UUID for crew's session id: SHA-1 based, laid out as version 5. |
+| `claudeSettings` | The settings file: the PreToolUse hook on every tool (matcher `""`, exec form with Node and the snapshot's hook, `timeout` 30, `onFailure: "block"`), `disableBundledSkills`, and Claude Code's built-in plugins a step does not need turned off. |
+| `claudeEnv` | The step's environment: `stepEnv`, less every `CLAUDE_*`, `CLAUDECODE` and `CREW_CLAUDE_*` of crew's own, plus the setup reductions and what the hook reads. Throws when `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is set. |
+| `claudeLoginHint`, `hasClaudeLogin` | The instruction for a login in crew's folder (`CLAUDE_CONFIG_DIR=<CREW_HOME>/claude claude`, then `/login`), and whether the folder has `.credentials.json`, by its existence only (on macOS undefined: the Keychain holds it). |
+
+## src/engines/claude-gate.ts
+
+Crew's gate for one Claude Code tool call. It imports only `node:` modules and `durable-gate.ts`, so the step's snapshot runs from the crew home (a fence test checks it).
+
+| Name | Purpose |
+| --- | --- |
+| `claudeDecision` | Why crew refuses a tool call, or undefined. A working folder other than the project is refused. `Bash` goes to `gateDecision` as `bash`, after `startsAgent`; `Edit`, `Write` and `NotebookEdit` as `edit`/`write` with `file_path`/`notebook_path`; `Read`, `Glob` and `Grep` must read inside the project or crew's skills plugin (through symlinks; `~` is the home folder, `..` in a pattern or glob is refused), and get the crew-state check unless they read the plugin only; `Skill` loads only crew's skills, by full name. Every other tool: "tool not allowed in a crew step". |
+| `startsAgent` | Whether a command names `claude` or `pi` as a word (or Claude Code's package): never allowed, also not by a grant. A plainly read-only command is not refused. |
+| `contextFromEnv`, `ClaudeGateContext` | The hook's lists from the step's environment, parsed as the Pi gate parses them (`CREW_ROLE`, `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE`, `CREW_HOME`), and `CREW_CLAUDE_ROOT`, `CREW_CLAUDE_PLUGIN` and `CREW_CLAUDE_SKILLS`. A missing value throws, so the hook denies. |
+| `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. |
+
+## src/engines/claude-gate-hook.ts
+
+The PreToolUse hook as a program: the call on stdin, the decision on stdout. It loads the gate rules next to itself, so only the snapshot runs (in `src/` it denies). It writes the log line before an allow; an allow that cannot be logged is a deny. An allow exits 0; a deny or any error prints the deny, its reason also on stderr, and exits 2. No exports.
+
+## src/engines/claude-json.ts
+
+| Name | Purpose |
+| --- | --- |
+| `ClaudeJsonCollector` | Reads Claude Code's NDJSON stream line by line: `sessionStarted` (the `init` event), every `tool_use` id (a subagent's too), and the `result` event. A line over 5 MB fails the step. `result` checks the gate log: a `tool_use` with no line fails the step ("the permission gate did not see N tool calls"); `error_max_budget_usd` is over budget, never a fallback; "Not logged in" is the login instruction; any other error is a `StepError` with `stopReason` "error" and `modelError`; no `result` event means the spend is unknown. The refusals come from the log's denies, through `Refusals`, never from tool result text. |
+| `parseGateLog` | The gate log's lines; one that does not parse counts for nothing. |
 
 ## src/engines/durable.ts
 
@@ -361,6 +398,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, `crew run --ci` (before it assigns the issue), a board pass, a one-issue or list start, and `crew improve` call it first. |
 | `storeCapReached` | The cap's note for a store's home, or undefined. It reads the job files itself and skips one that cannot be read, with a count on stderr, so one bad file never stops every job. A list run checks it before a fix job. |
 | `capHandedOver` | Whether `crew resume --cost-cap` only hands the cap over (a crew process holds the job, or it waits for a person) and runs nothing. The panel runner lets only such a resume past its busy checks. Same rule as `canChangeCap` in the page. |
+| `remainingUsd` | What a job's next step may still spend: its cap less its spend, or the spending cap less the window's spend, whichever is less. `runWithFallback` puts it on the step's request (`budgetUsd`), for Claude Code's `--max-budget-usd` (#172). |
 | `budgetStop` | Why a job stops before its next model step: a cap a person sent is taken first (#113), then its own cap, then the spending cap. Undefined at pushing and for a waiting job. |
 | `checkCostCap` | Checks a person's new cap for one job (#113) before anything changes: not a CI job, not done, cancelled or failed for good; above 0 and at most $50; for an over-budget job, above what it spent. |
 | `askCostCap` | `crew resume --cost-cap` on a job another process runs: checks the cap, hands it to that process (`sendCostCap`) and starts no second runner. If that process let go meanwhile, it takes the cap itself under the job's lock. Returns the job as it will be, with a note. |
@@ -1106,6 +1144,7 @@ npm run typecheck
 | `tests/commit-hooks.test.ts` | `--run-hooks` on crew's commits |
 | `tests/sandbox.test.ts`, `tests/sandbox.integration.test.ts` | The Docker sandbox |
 | `tests/durable-engine.test.ts`, `tests/durable-gate.test.ts`, `tests/engine-select.test.ts` | `DurableEngine`, its gate, and `CREW_ENGINE` |
+| `tests/claude-gate.test.ts`, `tests/claude-engine.test.ts`, `tests/fake-claude.ts` | The Claude Code engine (#172): the tool map and the hook as a process, the fence on its imports; the argv, settings, snapshot, sessions, errors, coverage check, kill, env and router, against a fake `claude` that replays `tests/fixtures/claude-2.1.319-step.jsonl` (hand-made from the shapes of the phase 0 runs) and runs the hook; and the flag contract with an installed `claude --help`. |
 | `tests/e2e.test.ts` | Real Pi runs |
 | `tests/stats.test.ts` | `crew stats` |
 | `tests/release-notes.test.ts` | The release notes |

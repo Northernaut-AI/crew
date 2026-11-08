@@ -231,7 +231,9 @@ Crew does not load `.env` files. Set the variables in your shell. See `.env.exam
 | `CREW_PI_NO_EXTENSIONS` | not set | `1` adds `--no-extensions` to each step, so Pi loads no package and no gate. The panel sets it for `crew-plain`, and clears it for `crew`. A step on a repo with a `sandbox` is refused with it, because bash would run on the host. |
 | `CREW_PI_REPO` | `~/dev/northernaut-pi` | Your northernaut-pi checkout. The panel's System tab reads skills and branches from it, the durable engine reads the gate rules from it (it needs ab2a368 or later, with `crewStateHit`, `outsidePathsInCommand` and `parseTier2Globs`, and does not start a step without them), and `crew improve` edits its skills unless you pass `--pi`. |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi's folder. The panel reads `auth.json`, `mcp.json` and `sessions` from it, for names only. |
-| `CREW_ENGINE` | `pi` | The engine for a new job's steps. `durable` is the experimental `DurableEngine`, for local jobs only. Crew refuses `durable` with `--ci`, and any other value. The job saves it (`engine`, #194): its approve and resume run on that engine, whatever `CREW_ENGINE` is then. |
+| `CREW_ENGINE` | `pi` | The engine for a new job's steps. `durable` is the experimental `DurableEngine`, for local jobs only. `claude` runs `anthropic/*` steps on Claude Code and every other model on Pi ([Claude Code engine](#claude-code-engine), #172), for local jobs only. Crew refuses `durable` and `claude` with `--ci`, `claude` with `crew-plain`, for `crew improve` and for a job with a `sandbox`, and any other value. The job saves it (`engine`, #194): its approve and resume run on that engine, whatever `CREW_ENGINE` is then. |
+| `CREW_CLAUDE` | `claude` (`claude.exe` on Windows) | `CREW_ENGINE=claude`: the Claude Code command. A `.cmd` runs through `cmd.exe`. |
+| `ANTHROPIC_API_KEY` | not set | `CREW_ENGINE=claude`: counts as a login for Claude Code steps, instead of one in `<CREW_HOME>/claude`. |
 | `CREW_MODELS` | not set | CI only. JSON with all four CI roles. See [Operator settings](ci-mode.md#operator-settings). |
 | `GH_TOKEN` | not set | CI only. `gh` reads it. Locally, `gh auth login` is enough. |
 | `HOME`, `USERPROFILE` | from the system | Used to find `~/dev/northernaut-pi`. |
@@ -260,6 +262,26 @@ Do not set these by hand.
 | `CREW_TIER2_EXCLUDE` | JSON list of the built-in entries the settings leave out (`tier2Exclude`, #143), only for a job that saw no `risk-map.yml` at its start. Not set when the list is empty. Needs northernaut-pi c07c3f6 or later; an older gate ignores it and still refuses those files. Crew removes any value inherited from its own environment (on Windows, in any letter case). |
 | `CREW_SANDBOX`, `CREW_SANDBOX_ROOT` | Sandbox jobs only. The container, and the host folder that it mounts. |
 | `GIT_CONFIG_COUNT` | Crew adds `core.fsmonitor=false` to it when it runs `gh`, and keeps any entries that are already set. |
+| `CREW_CLAUDE_GATE_LOG`, `CREW_CLAUDE_ROOT`, `CREW_CLAUDE_PLUGIN`, `CREW_CLAUDE_SKILLS` | Claude Code steps only (#172): where the gate's hook writes its log line for each tool call, the project folder, crew's skills plugin, and the skills the Skill tool may load. Crew drops any value of these from its own environment. |
+| `CLAUDE_CONFIG_DIR` | Claude Code steps only: `<CREW_HOME>/claude`. Crew drops every other `CLAUDE_*` variable of its own environment for these steps, and sets the ones in [Claude Code engine](#claude-code-engine). |
+
+## Claude Code engine
+
+`CREW_ENGINE=claude` (#172, ADR 0021) runs the steps whose model is `anthropic/*` on Claude Code (`claude -p`), and every other model on Pi, with Pi's gate, as before. Local jobs only, on the `crew` profile.
+
+**Set up once.** Install Claude Code, then log in with crew's own config folder: `CLAUDE_CONFIG_DIR=<CREW_HOME>/claude claude` (default `~/.crew/claude`), then `/login`. On Windows, `set CLAUDE_CONFIG_DIR=...` first. The panel's System tab shows Claude Code's version, whether that folder has a login (on macOS the Keychain holds it, so crew cannot check), and whether the gate rules in your northernaut-pi checkout (`CREW_PI_REPO`) are ab2a368 or later. A step with no login fails with this instruction. `ANTHROPIC_API_KEY` counts as a login.
+
+**What a step gets.**
+
+- Only its role's tools: `read` is Read, Glob and Grep; `grep` is Grep; `find` and `ls` are Glob; `bash`, `edit` and `write` are Bash, Edit and Write. Plus Skill, for crew's skills only (northernaut-pi's `skills/` without `release`, as `crew-roles:<name>`). Never Agent, WebFetch, WebSearch, Config, PowerShell or an MCP tool. Arc's tools are left out: there is no MCP.
+- No user, project or local settings, no plugins of yours, no MCP servers (`--restricted`, `--strict-mcp-config`), and crew's own config folder, not `~/.claude`.
+- Crew's permission gate as a PreToolUse hook on every tool call, from a copy crew takes at the step's start into `<CREW_HOME>/claude-steps/<session>/gate/`. It blocks on any failure (`onFailure: "block"`); a step whose stream has a tool call the hook did not log fails. The gate is the durable engine's: no Jev, so a command the gate cannot check is refused, and can park the job (#101).
+- A budget: `--max-budget-usd` is what the job's cost cap and crew's spending cap leave. A step that is killed reports no cost: crew counts $0 for it.
+- The thinking level as `--effort` (`:low` to `:max`); `:off` and `:minimal` are refused.
+
+**Refused.** `--ci`, `crew-plain`, a job with a `sandbox`, `crew improve`, and a step while `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is set: phase 1 runs on Anthropic's own service only.
+
+**Less setup per step.** Claude Code loads about 380 000 tokens of its own setup per run even under `--restricted` (phase 0). Each step sets `disableBundledSkills`, turns off the built-in plugins it does not need, passes `--exclude-dynamic-system-prompt-sections`, and sets `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS`, `CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL`, `CLAUDE_CODE_DISABLE_CLAUDE_CODE_SKILL`, `CLAUDE_CODE_DISABLE_WORKFLOWS`, `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS`, `CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`, `CLAUDE_CODE_DISABLE_CRON`, `CLAUDE_CODE_DISABLE_ADVISOR_TOOL`, `CLAUDE_CODE_DISABLE_ARTIFACT`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_AUTOUPDATER` and `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`. `--disable-slash-commands` is not used: it also removes the plugin's skills. Measure the cost of a real step before you use this engine for real jobs.
 
 ## product-pack.yml
 
