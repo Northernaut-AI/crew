@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, mergesItself, pollMs, watchAutoMerges } from "../src/auto-merge.ts";
 import { deleteJob } from "../src/cli.ts";
@@ -427,7 +427,7 @@ describe("auto merge (#116)", () => {
 		assert.equal(autoMergeFor({ autoMerge: true }, "/r"), true);
 		assert.equal(autoMergeFor({ autoMerge: true, repos: { "/r": { autoMerge: false } } }, "/r"), false);
 		assert.deepEqual(updateSettings({}, { autoMerge: true }), { autoMerge: true });
-		assert.deepEqual(updateSettings({}, { autoMerge: true, repo: "/r" }), { repos: { [join("/r")]: { autoMerge: true } } });
+		assert.deepEqual(updateSettings({}, { autoMerge: true, repo: "/r" }), { repos: { [resolve("/r")]: { autoMerge: true } } }, "the key as crew stores folders: resolved");
 		assert.throws(() => checkSettings({ autoMerge: "yes" }), /autoMerge must be true or false/);
 		assert.throws(() => checkSettings({ repos: { "/r": { autoMerge: 1 } } }), /autoMerge must be true or false/);
 	});

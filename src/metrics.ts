@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { jobRepo, decisionsFile } from "./decisions.ts";
 import { TOUCH_CAUSES, type TouchCause } from "./job-events.ts";
 import { folderKey } from "./settings.ts";
@@ -95,12 +96,15 @@ export function revertedJobs(home: string): Set<string> {
 	return out;
 }
 
-/** A folder's key: its real path when it exists (a symlink is its target), then `folderKey`. */
+/**
+ * A folder as crew stores it everywhere else (`job.repo`, `settings.repos` keys: `resolve`d, its own letter case): its real path when it
+ * exists (a symlink is its target). Two spellings of one folder are compared with `folderKey`, never shown as its lower-case key.
+ */
 const realFolder = (p: string): string => {
 	try {
-		return folderKey(realpathSync.native(p));
+		return realpathSync.native(p);
 	} catch {
-		return folderKey(p); // a folder that is gone keeps its path
+		return resolve(p); // a folder that is gone keeps its path
 	}
 };
 
@@ -179,9 +183,10 @@ export function outcomeMetrics(jobs: Job[], home: string, o: { days?: number; fo
 	const from = new Date((o.now ?? new Date()).getTime() - days * 86_400_000).toISOString();
 	const folder = o.folder === undefined ? undefined : realFolder(o.folder);
 	const reverted = revertedJobs(home);
-	const picked = jobs.filter((j) => j.createdAt >= from).map((j) => jobMetrics(j, reverted)).filter((m) => folder === undefined || m.folder === folder);
-	const folders = [...new Set(picked.map((m) => m.folder))].sort();
-	return { days, from, ...(folder ? { folder } : {}), all: totals(picked), byFolder: Object.fromEntries(folders.map((f) => [f, totals(picked.filter((m) => m.folder === f))])), jobs: picked };
+	const same = (a: string, b: string) => folderKey(a) === folderKey(b);
+	const picked = jobs.filter((j) => j.createdAt >= from).map((j) => jobMetrics(j, reverted)).filter((m) => folder === undefined || same(m.folder, folder));
+	const folders = picked.map((m) => m.folder).filter((f, i, all) => all.findIndex((g) => same(f, g)) === i).sort(); // one per folder, its first spelling
+	return { days, from, ...(folder ? { folder } : {}), all: totals(picked), byFolder: Object.fromEntries(folders.map((f) => [f, totals(picked.filter((m) => same(m.folder, f)))])), jobs: picked };
 }
 
 const pct = (r: number | undefined) => (r === undefined ? "unknown" : `${Math.round(r * 100)}%`);

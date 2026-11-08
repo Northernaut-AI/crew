@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync, mkdtempSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { personEvent, stopCause, stopEvent, TOUCH_CAUSES, type TouchCause } from "../src/job-events.ts";
 import { formatMetrics, jobMetrics, outcomeMetrics } from "../src/metrics.ts";
@@ -134,14 +134,14 @@ describe("outcome metrics over a window", () => {
 		assert.deepEqual([t.known, t.touchTotal, t.touches.park, t.doneKnown, t.zeroTouchJobs, t.parkedJobs, t.parkRate], [4, 1, 1, 4, 3, 1, 0.25]);
 		assert.deepEqual([t.rounds, t.auto, t.judge], [6, { worked: 1, failed: 1, open: 0 }, { worked: 1, failed: 1, open: 0 }]);
 		assert.deepEqual([t.prsPushed, t.mergedByCrew, t.reverted, t.cost, t.costPerMergedPr], [3, 1, 1, 6, 6]);
-		assert.deepEqual(Object.keys(m.byFolder), ["/r/a", "/r/b"], "a worktree job counts in its main checkout");
-		assert.equal(m.byFolder["/r/b"].jobs, 2);
+		assert.deepEqual(Object.keys(m.byFolder), [resolve("/r/a"), resolve("/r/b")], "a worktree job counts in its main checkout, named as crew stores folders (never its lower-case key)");
+		assert.equal(m.byFolder[resolve("/r/b")].jobs, 2);
 		assert.equal(outcomeMetrics(jobs, home, { now: NOW, days: 60 }).all.jobs, 5);
 		const b = outcomeMetrics(jobs, home, { now: NOW, folder: "/r/b/" });
 		assert.deepEqual(b.jobs.map((j) => j.id), ["rev", "merged"]);
 		assert.throws(() => outcomeMetrics(jobs, home, { days: 0 }), /--days/);
 		assert.match(formatMetrics(m), /person touches: 1 \(park 1\), 0\.25 per job, 3 of 4 done jobs with none/);
-		assert.match(formatMetrics(m), /\/r\/b:\n/);
+		assert.ok(formatMetrics(m).includes(`${resolve("/r/b")}:\n`));
 	});
 
 	test("--folder through a symlink finds the folder's jobs (review B)", () => {
@@ -158,7 +158,7 @@ describe("outcome metrics over a window", () => {
 		const out = JSON.parse(statsMain(["--json", "--days", "60", "--folder", "/r/a"], store, home, NOW)) as Record<string, unknown>;
 		assert.deepEqual(Object.keys(out).sort(), ["byRole", "byStatus", "jobs", "outcomes", "spend", "totalCostUsd"]);
 		const o = out.outcomes as { days: number; folder: string; all: { jobs: number }; byFolder: object; jobs: { id: string; touches?: object }[] };
-		assert.deepEqual([o.days, o.folder, o.all.jobs], [60, "/r/a", 3]);
+		assert.deepEqual([o.days, o.folder, o.all.jobs], [60, resolve("/r/a"), 3]);
 		assert.deepEqual(o.jobs.map((j) => j.id).sort(), ["old", "parked", "zero"]);
 		assert.match(statsMain([], store, home, NOW), /outcomes of jobs created in the last 30 days/);
 		assert.throws(() => statsMain(["--day", "3"], store, home), /unknown argument --day/);
@@ -207,7 +207,7 @@ describe("the System page's Outcomes card", () => {
 	});
 
 	test("a total with no known job says unknown, never 0", () => {
-		const rows = Object.fromEntries(outcomeRows(m.byFolder["/r/b"]));
+		const rows = Object.fromEntries(outcomeRows(m.byFolder[resolve("/r/b")]));
 		assert.deepEqual([rows["Person touches"], rows["Done with no touch"], rows["Park rate"], rows["Stopped at the round limit"]], ["unknown", "unknown", "unknown", "unknown"]);
 		assert.match(rows.Jobs, /1 from before crew counted touches/);
 	});
