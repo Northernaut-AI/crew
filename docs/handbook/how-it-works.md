@@ -220,7 +220,8 @@ A person is asked only when crew cannot move the job itself (#208, ADR 0023). Be
 ```
   parked step (all commands grantable, none refused before by you)
         |
-        |  may the judge grant each one?  a plain shape (no quotes, $, backticks, redirects, globs, shells or wrappers);
+        |  may the judge grant each one?  a plain shape (no single quotes, $, backticks, redirects, globs, shells or wrappers;
+        |  a double-quoted argument of literal text is plain, #221);
         |  Jev below 70%, or no rating and a repo script;
         |  no deletion, install, migration, environment reader, .env, Tier 2, CI or rules file
         +-- no --> park (you decide)
@@ -237,7 +238,7 @@ A person is asked only when crew cannot move the job itself (#208, ADR 0023). Be
         +-- the tests now fail where they passed at the checkpoint --> tree put back (only while HEAD is the job branch), park with both facts
 ```
 
-The judge makes at most 3 model calls in a job, never for a CI, fix or board job or a job with no permission gate, never grants a command you rejected before, and only when the job and crew's spending cap still have money. Its grant is recorded in `decisions.jsonl` by `judge`, and it is never one of your answers.
+The judge makes at most 3 model calls in a job, never for a CI, fix or board job or a job with no permission gate, never grants a command you rejected before or one that reads the environment (crew's word rules and the gate's own, `readsEnvironment` and the on-disk check, #217; your earlier answers skip the same commands), and only when the job and crew's spending cap still have money. Its grant is recorded in `decisions.jsonl` by `judge`, and it is never one of your answers.
 
 **Automatic first answers (#179).** Each cause gets one answer before you, until you next approve the job. Each one is a step that counts toward the caps, and the job page lists it.
 
@@ -246,8 +247,17 @@ The judge makes at most 3 model calls in a job, never for a CI, fix or board job
 | A test fails after the worker's fix rounds | One more worker round with the test output | `still fails after 2 fix rounds` |
 | The base branch conflicts, or keeps moving | What your approve does: the resolve round, or one more merge. Not when a conflicted file is Tier 2, CI config, a lockfile or a rules file. | The conflict note |
 | The reviewer gave no verdict | The reviewer again, in a new round (a fresh session) | `reviewer gave no verdict` |
-| The worker made no commit | The worker again | `worker made no new commits` |
+| The worker made no commit | The worker again. When the worker's report ends with `Task: done` and the job branch already has the job's work (a diff since where the worker started) that no review read at this commit, the review is next instead (#221): no other worker round. | `worker made no new commits` |
 | A step left the job branch | Crew checks the job branch out again, only when the branch the step went to existed at the step's start with the same tip, or a detached HEAD has no commit beyond the job branch (git refuses when the checkout would overwrite changes) | `worker left branch`, `the reviewer left branch` |
+
+**Deny and continue (#221).** A worker round that parks only on checks the gate refused as unchecked, after the task is done, does not call you. Crew denies those commands for the job, as your reject does (later steps are told not to run them; nothing is kept in `decisions.jsonl`), and the review is next. All of these must hold, else the job parks as before:
+
+- every refused command of the round was refused only as unchecked: no Tier 2, outbound, dangerous or crew-state refusal, no Jev rating, no command with a hidden character or too long to grant, no environment reader (crew's and the gate's) and no crew command for a person;
+- the worker's report does not end with `Task: not done`, and the round has a commit (or the report ends with `Task: done` and the branch has the job's work);
+- the stop list needs no person on the job's diff;
+- the job is one the judge may run for (not CI, a fix job or a board job) and `autoAnswer` is on.
+
+Once per job per command. The job's answers, `crew status` and the job page show `denied without you: <command>` with the undo: `crew approve <job> --asks <id>`, also while the job runs (the running process takes it before its next step). After an undo, later steps may run the command again, and its next refusal parks for you. The metrics count it as an automatic answer, never as a touch.
 
 **A reviewer on the model that wrote the code (#181).** When the reviewer's model is the model of a worker step in this job, the review runs on the reviewer's fallback, else the planner's model or fallback, else the worker's fallback, and the step says why (`modelWhy`). With no other model, it runs on the same model at a higher reasoning level, and the PR body has one line that says so.
 

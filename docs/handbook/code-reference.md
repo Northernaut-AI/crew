@@ -238,7 +238,8 @@ Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decis
 | `recordDecisions` | Appends the keepable commands as decided for a job's repo. Never for a CI job. |
 | `recordOutcome`, `markReverted` | A job ended (`stopped`: done is `merged`, cancelled `rejected`), or was reverted: a line, only for a job that has decisions. |
 | `listPrecedents` | The person's precedents, per repo and command, the newest answer first; a Remove drops what came before it. Judge lines never count. The panel lists them. |
-| `precedentsFor` | What a new step may use: the granted commands (not from a reverted job, not one that reads the environment, at most `MAX_PRECEDENTS` and 32 000 characters) and the rejected ones. |
+| `precedentsFor` | What a new step may use: the granted commands (not from a reverted job, not one that reads the environment by the reader it is given, crew's `readsEnv` by default, at most `MAX_PRECEDENTS` and 32 000 characters) and the rejected ones. |
+| `EnvReader`, `readsEnvAny`, `envReaderFor` | Whether a command reads the environment, for a layer that allows or denies with no person (#217): crew's `readsEnv`, the gate's `readsEnvironment` and its step 6 on disk in the job's folder (`readsEnvironFiles`), as `needsJev` asks them; an error is a yes. `envReaderFor` loads the rules of the northernaut-pi checkout the engines use (`CREW_PI_REPO`); with none it is crew's own, as before. The judge, the precedents of a step and deny and continue use it. |
 | `MAX_PRECEDENTS` | 50 granted precedents to one step at most. |
 | `removePrecedent` | A person's Remove: a removal line; false when there was none. |
 
@@ -254,7 +255,10 @@ The parts of the layers before a person that need no model (#208, #179, ADR 0023
 | `usePrecedents` | At each worker or reviewer step start: the repo's precedents, read fresh, on the job (`precedents`) and the step (the granted ones, which `stepRequest` passes as exact grants). |
 | `tryAuto`, `personAnswered` | Whether crew answers a cause itself now: once per cause until a person approves from `needs_human`. A second stop for the same cause goes to the person, and the first answer is marked `failed`. |
 | `answersWorked` | At a push approval or a job's end: the open automatic answers worked, and go into the summary. |
-| `workerAgain`, `reviewAgain`, `onJobBranch`, `baseAgain` | The automatic first answers: one more worker round for no commit, the reviewer again for no verdict (a new round, so a fresh session), the job branch checked out again, and for a base-branch hold what a person's approve would do (the resolve round, or one more merge). A conflict in a stop-list file stops at once. |
+| `workerAgain`, `reviewAgain`, `onJobBranch`, `baseAgain` | The automatic first answers: one more worker round for no commit (or the review, when the worker says `Task: done` and the branch has the job's work not yet reviewed at this commit, #221), the reviewer again for no verdict (a new round, so a fresh session), the job branch checked out again, and for a base-branch hold what a person's approve would do (the resolve round, or one more merge). A conflict in a stop-list file stops at once. |
+| `workerSaysDone` | The worker's own word (#221): the last `Task: done` or `Task: not done` line of its report (markdown around it is fine), or nothing. |
+| `denyAndGo` | Deny and continue (#221, layer 2): a worker round parked only on commands refused as unchecked (every `blocked` entry one of the asks, no Tier 2, crew-state or ungrantable refusal, no Jev rating, no environment reader, no person-only command, not denied without you before), the worker not saying not done, a commit in the round (or done and work on the branch), and the stop list quiet on the diff. Only where `judgeApplies`. The commands join `deniedCommands` (no precedent), each gets an `auto` answer `denied without you` with its `command` and a summary call, and the review is next. |
+| `denyId`, `undoDeny`, `undoDenyOf`, `takeUndos` | The undo (#221): a deny's id (12 hex characters, as an asks hash); `undoDeny` takes the command out of `deniedCommands` and marks its answer failed; `undoDenyOf` is `crew approve <job> --asks <id>`, now under the lock when no process runs the job, else sent (`sendUndeny`) to the one that does, which takes it at the top of its loop (`takeUndos`). |
 | `stopped` | A job stopped: its decisions get the outcome, and a stop that can wait is a call for the summary. |
 | `filedCall` | Re-exported from `src/calls.ts`. |
 
@@ -265,7 +269,7 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | Name | Purpose |
 | --- | --- |
 | `judgeGrant` | For a parked worker or reviewer step: checks what the judge may grant, the budget and the checkpoint action, makes the call (`tools: []`, `JUDGE_TIMEOUT_MS`, the cost on the parked step; on an engine that holds a step to its budget, reserved against the spending cap while it runs, #200), and on `grant` saves a checkpoint, runs the tests there when crew runs them, records the grant (by `judge`), and sets the same role in the next round with the grant. False: the job parks as before. At most `MAX_JUDGE_CALLS` per job. |
-| `judgeRefusal` | Why the judge may not grant a command: no grant can allow it, it reads the environment, it is on the stop list (`commandStop`), Jev rated it at or above `JUDGE_MAX_JEV`, or with no rating it is not one of the repo's own commands (`repoCommands`, `allowedCommands`). |
+| `judgeRefusal` | Why the judge may not grant a command: no grant can allow it, it reads the environment (crew's and the gate's readers, `envReaderFor`, #217), it is on the stop list (`commandStop`), Jev rated it at or above `JUDGE_MAX_JEV`, or with no rating it is not one of the repo's own commands (`repoCommands`, `allowedCommands`). |
 | `judgeModel` | The reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level (`higherLevel`); with why. |
 | `judgeAnswer` | The answer, only as exactly `{ "decision": "grant" \| "ask", "reason": "..." }` (a fence around it is fine). |
 | `checkJudged` | After the granted step: when crew runs the tests and they passed at the checkpoint, it runs them again; a failure restores the checkpoint and parks on the same commands, with both facts in the note. |
@@ -407,6 +411,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
 | `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
 | `dropSentCap` | Removes a sent cap; `crew delete` calls it. |
+| `sendUndeny`, `takeUndenies` | A person's undo of a deny without them for a job another process runs (#221): `<jobs>/<id>.undeny`, a list of deny ids, as `.cap`. Taken once. |
 | `sendCostCap`, `takeSentCap` | A person's new cost cap for a job another process runs (#113): `<jobs>/<id>.cap`, as the cancel request. The runner takes it once, at its next check. Writing the job file instead would be lost, because the runner saves its own copy after each step. |
 
 ## src/engine.ts
@@ -518,6 +523,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | `gateDecision` | Runs the rules on one tool call, in the Pi gate's order for a crew role: crew's state by resolved path (`crewStateHit`) for every tool; then outbound, dangerous, read-only, outside and Tier 2 paths (`outsidePathsInCommand`, with the added globs), an exact grant and the allowed list. Returns the reason if the gate blocks it. An error in the rules blocks the call. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
 | `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
+| `blockedLine` | A refused command as `blocked` keeps it: one line, 120 characters. Deny and continue matches the asks to it (#221). |
 | `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, or a hidden character ("one word" and "ends with an option" only in job files saved before #158). `grantableAsk` is one with no `why`. |
 | `JEV_THRESHOLD`, `JEV_MAX_CHARS` | The Pi gate's Jev threshold (0.3) and how much of a command Jev gets (4000 characters), #205. |
 | `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`, or that the loaded rules' `readsEnvironment` (northernaut-pi bfd6f12, crew's reader ported) calls a reader: either one refuses. Older rules without the gate's step 6 send nothing to Jev (fails closed). Also refused before Jev: what the gate's step 6 finds in the step's folder (`readsEnvironFiles`). |
@@ -928,8 +934,8 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `planChanges`, `listPlanStop` | The paths a plan names, and the table on them, for a list job or a job that skips its plan. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
 | `stopListPush` | The table on the diff before every unattended push (was `listPushStop`, list jobs only). A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
-| `notPlain` | Why a command is not of the plain shape the judge may grant (review round 2): printable ASCII, no shell syntax, no shell or wrapper word, no path as a command word. |
-| `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first, then the stop words on every word of each part, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
+| `notPlain` | Why a command is not of the plain shape the judge may grant (review round 2): printable ASCII, no shell syntax outside double quotes, a double-quoted argument of literal text only (no `$`, backtick or backslash but `\"` and `\\`, #221), no shell or wrapper word, no path as a command word. Every word is read twice: as the shell reads the quotes, and with every quote and backslash taken out (PowerShell keeps a backslash literal). |
+| `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first, then the stop words on every word of each part in both readings, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
 
 ## src/gate-proof.ts
 
