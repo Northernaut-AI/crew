@@ -7,6 +7,7 @@ import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, validateConfig, w
 import { checkSettings, folderKey, globProblem, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS, readSettings, repoEntry, repoKey, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
 import { gateTier2Globs } from "../src/ci-checks.ts";
 import { ALWAYS_TIER2, CREW_ALWAYS_TIER2, DEFAULT_TIER2 } from "../src/tier2-lists.ts";
+import { proofOnlySkips } from "../src/run-options.ts";
 
 const root = mkdtempSync(join(tmpdir(), "crew-settings-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -216,6 +217,9 @@ describe("what a new job starts with", () => {
 	const SKIPS = { skipPlanApproval: true, skipPushApproval: true } as const;
 	test("nothing set: both approvals skipped with a gate (#188, ADR 0024), none with no gate, and issues filed", () => {
 		assert.deepEqual(resolveRunOptions({}, {}, false, true), SKIPS);
+		assert.deepEqual(proofOnlySkips({}, {}, false, resolveRunOptions({}, {}, false, true)), ["plan", "push"], "both from the proof alone (fix round 4)");
+		assert.deepEqual(proofOnlySkips({ skipPushApproval: true }, { skipPlanApproval: true }, false, SKIPS), [], "chosen by the person: kept");
+		assert.deepEqual(proofOnlySkips({ skipPushApproval: true }, {}, false, SKIPS), ["plan"]);
 		assert.deepEqual(resolveRunOptions({}, {}), {}, "no proof of the gate (unknown): both off, fail closed");
 		assert.deepEqual(resolveRunOptions({}, {}, true), {}, "no gate: a person approves both");
 	});

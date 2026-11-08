@@ -198,6 +198,8 @@ export interface Job {
 	skipPlanApproval?: boolean;
 	/** Same source: an approving review goes on to push and open a PR with no person. */
 	skipPushApproval?: boolean;
+	/** The skips that came from the proof of the gate alone (#188), proven again in the job's tree once it exists (fix round 4). */
+	skipsByProof?: ("plan" | "push")[];
 	/** Jobs saved before the two flags above: both approvals skipped. Never set on a new job. */
 	autoApprove?: boolean;
 	/** Crew went on to push with no person approving it (skipped push approval): the PR opens as a draft. */

@@ -322,7 +322,7 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); the worktree side's globs are passed in, and undefined means no file there, so the built-in list. Past the gate's limits it throws, naming the PR branch's or the base branch's map (or its worktree setup), and the job is cancelled; any other error passes through as it is. `prepareWorktree` calls it before `git worktree add` with the map of the commit it will check out, so a refused map leaves no worktree and no branch, and again on the new tree, where a refusal removes both (#163). |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 | `saveRepoCommands` | #176: the repo's script commands of the job's start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
-| `afterBranch` | The end of `Crew.setUp`, once the branch or worktree exists, moved out of `src/flow.ts` for its file limit: `saveRepoCommands` from the start commit, a conflict fix's `startSync` (#94), and a CI job's PR base and `baseSha`. Returns the note of a CI job with no test command. |
+| `afterBranch` | The end of `Crew.setUp`, once the branch or worktree exists, moved out of `src/flow.ts` for its file limit: the default skips that only the proof of the gate turned on are dropped when the proof fails in the job's tree, `saveRepoCommands` from the start commit, a conflict fix's `startSync` (#94), and a CI job's PR base and `baseSha`. Returns the note of a CI job with no test command. |
 
 ## src/flow-proposal.ts
 
@@ -667,6 +667,7 @@ The base branch (#131), for `src/actions.ts`.
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
 | `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
+| `proofOnlySkips` | The skips of a new job that only the proof of the gate turned on. The job saves them (`skipsByProof`) and drops them after its branch or worktree exists when the proof fails in that tree. |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. Both are in `src/run-options.ts` for the file limit; `src/settings.ts` re-exports them. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
 | `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else on (#116; auto merge also needs proof of the gate). |

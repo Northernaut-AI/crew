@@ -39,3 +39,9 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 		...(!noIssues && ideas ? { fileEnhancements: true } : {}),
 	};
 }
+
+/** The skips in `chosen` that only the proof of the gate turned on (fix round 4): the job proves them again in its own tree (`afterBranch`). */
+export function proofOnlySkips(settings: CrewSettings, flags: RunFlags, plain: boolean, chosen: ReturnType<typeof resolveRunOptions>): ("plan" | "push")[] {
+	const unproven = resolveRunOptions(settings, flags, plain);
+	return (["plan", "push"] as const).filter((k) => (k === "plan" ? chosen.skipPlanApproval && !unproven.skipPlanApproval : chosen.skipPushApproval && !unproven.skipPushApproval));
+}

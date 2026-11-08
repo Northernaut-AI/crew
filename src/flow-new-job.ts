@@ -4,6 +4,7 @@ import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./
 import type { CrewConfig, RoleModels } from "./config.ts";
 import { repoCommandsAt } from "./repo-scripts.ts";
 import { engineKind } from "./engines/select.ts";
+import { gateProven } from "./gate-proof.ts";
 import { readSettings } from "./settings.ts";
 import { newJobId } from "./store.ts";
 import type { Actions, Job, ReviewComment } from "./types.ts";
@@ -17,7 +18,7 @@ export interface StartSetup {
 }
 
 /** `crew run` and the board's options for a new job; see `Crew.start`. */
-export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
+export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
 
 /**
  * A new job's file, before any setup. The test command, the allowed list, the budget and the Tier 2 globs (the repo's risk map and
@@ -41,6 +42,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
 		...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
 		...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
+		...(opts.skipsByProof?.length && !opts.ci ? { skipsByProof: opts.skipsByProof } : {}),
 		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}), engine: engineKind(), // #194: its approve and resume run on it
 		// Saved before setup, so a crash mid-setup leaves repo === baseRepo, which advance() refuses to run.
 		...(opts.worktree ? { baseRepo: repo } : {}),
@@ -69,6 +71,12 @@ export async function saveRepoCommands(job: Job, sha: string, home: string): Pro
  * note of a CI job that cannot run (no test command), else undefined.
  */
 export async function afterBranch(actions: Actions, job: Job, home: string): Promise<string | undefined> {
+	if (job.skipsByProof?.length && !gateProven(process.env, job.repo)) {
+		// The default skips came from the proof for the folder crew started in; the steps run in this tree, whose .pi/settings.json may differ.
+		if (job.skipsByProof.includes("plan")) delete job.skipPlanApproval;
+		if (job.skipsByProof.includes("push")) delete job.skipPushApproval;
+		delete job.skipsByProof;
+	}
 	await saveRepoCommands(job, (await actions.head(job.repo)).sha, home);
 	await startSync(actions, job);
 	if (!job.ci) return undefined;

@@ -25,6 +25,7 @@ import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
+import { proofOnlySkips } from "./run-options.ts";
 import { formatStats, jobStats } from "./stats.ts";
 import { dropSentCap, withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
@@ -233,12 +234,15 @@ async function main(argv: string[]) {
 				return;
 			}
 			const { task, repo, autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements, ...opts } = runArgs(rest);
-			const chosen = resolveRunOptions(readSettings(home), { autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements }, process.env.CREW_PI_NO_EXTENSIONS === "1", gateProven(process.env, repo));
+			const flags = { autoApprove, skipPlanApproval, skipPushApproval, noIssues, runTests, triage, fileEnhancements };
+			const plain = process.env.CREW_PI_NO_EXTENSIONS === "1";
+			const chosen = resolveRunOptions(readSettings(home), flags, plain, gateProven(process.env, repo));
+			const skipsByProof = proofOnlySkips(readSettings(home), flags, plain, chosen); // proven again in the job's own tree (`afterBranch`)
 			console.log(chosen.triage ? `Checking ${repo}'s issues and PRs for the same work first ...` : `Planning in ${repo} ...`);
 			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
 			if (chosen.skipPushApproval) console.log("Push approval is skipped: an approving review opens the PR with no person.");
 			if (chosen.runTests) console.log("WARNING: crew runs the repo's test command on this machine, outside the permission gate. The worker can change what it runs (package.json scripts, test files). A sandbox job runs no tests on the host.");
-			const started = await (await getCrew()).start(task, repo, { ...opts, ...chosen });
+			const started = await (await getCrew()).start(task, repo, { ...opts, ...chosen, ...(skipsByProof.length ? { skipsByProof } : {}) });
 			console.log(summary(started));
 			const job = await driveAutoMerge(await merges(), started.id); // with autoMerge on: wait, merge, watch (#116, #189)
 			if (job.autoMerge?.result) console.log(`auto merge: ${job.autoMerge.result}`);

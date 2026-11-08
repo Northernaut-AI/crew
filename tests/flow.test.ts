@@ -265,6 +265,16 @@ describe("auto-approve", () => {
 		assert.doesNotMatch(actions.prBody, /Push approved automatically|Plan and push/);
 	});
 
+	test("a skip that only the proof of the gate turned on is proven again in the job's tree; one the person chose stays (fix round 4)", async () => {
+		// The tests run with no proof (CREW_PI is no `pi`): the job's tree gives none.
+		const byProof = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true, skipPushApproval: true, skipsByProof: ["plan"] });
+		assert.equal(byProof.job.status, "awaiting_plan_approval", "the plan's default skip is gone");
+		assert.equal(byProof.job.skipPlanApproval, undefined);
+		assert.equal(byProof.job.skipPushApproval, true, "the push skip came from the person");
+		const chosen = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
+		assert.equal(chosen.job.status, "awaiting_push_approval", "an explicit skip passes the plan");
+	});
+
 	test("skipPushApproval alone: a person reads the plan, then an approving review pushes", async () => {
 		const { crew, job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPushApproval: true });
 		assert.equal(job.status, "awaiting_plan_approval");
