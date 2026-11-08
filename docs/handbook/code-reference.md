@@ -274,7 +274,7 @@ One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond t
 
 | Name | Purpose |
 | --- | --- |
-| `saveCheckpoint`, `CHECKPOINT_REF` | The tree (tracked changes and untracked files, not ignored ones) as a commit on `refs/crew/checkpoints/<job>/<n>`, through a copy of the index: the branch, the index and the stash stay as they are. |
+| `saveCheckpoint`, `CHECKPOINT_REF` | The tree (tracked changes and untracked files, not ignored ones), each file's bytes as they are (no `core.autocrlf` conversion, so a restore keeps line endings on Windows), as a commit on `refs/crew/checkpoints/<job>/<n>`, through a copy of the index: the branch, the index and the stash stay as they are. |
 | `restoreCheckpoint` | The branch back to the checkpoint's parent and every file to the checkpoint; in a job worktree also removes untracked files it does not hold. |
 | `checkoutBranch` | Back on the job branch (#179). |
 | `branchTips` | Every local branch and its tip, at a worker or reviewer step's start: a left branch is put back only when the step moved nothing. |
