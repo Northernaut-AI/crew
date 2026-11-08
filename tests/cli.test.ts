@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
 import { spawnSync } from "node:child_process";
+import { personEnv } from "./fake-crew.ts";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -217,8 +218,9 @@ test("a crew step cannot run the commands that act for a person (#78)", () => {
 	assert.match(refusedInStep("issues", ["j1", "--file"], step) ?? "", /is for a person/);
 	for (const cmd of ["status", "log", "stats", "help"]) assert.equal(refusedInStep(cmd, [], step), undefined, `${cmd} only reads`);
 	assert.equal(refusedInStep("issues", ["j1"], step), undefined);
-	assert.equal(refusedInStep("merge", [], {}), undefined, "a person's shell has no CREW_ROLE");
-	assert.equal(refusedInStep("merge", [], { CREW_ROLE: "" }), undefined);
+	const person = { stepAncestor: () => undefined, tty: () => false };
+	assert.equal(refusedInStep("merge", [], {}, person), undefined, "a person's shell has no CREW_ROLE");
+	assert.match(refusedInStep("merge", [], { CREW_ROLE: "" }, person) ?? "", /CREW_ROLE is set/, "an empty CREW_ROLE is a step that cleared it (ADR 0025)");
 });
 
 test("exitCodeFor: 1 when a job ended failed; a stop that waits for a person is not a failure (#38)", () => {
@@ -245,7 +247,7 @@ test("crew run and crew resume exit 1 when the job ends failed (#38)", { skip: p
 	writeFileSync(pi, "#!/bin/sh\nexit 0\n"); // prints nothing: the planner step fails
 	chmodSync(pi, 0o755);
 	const cli = (...args: string[]) =>
-		spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), ...args], { cwd: tmp, env: { ...process.env, CREW_HOME: join(tmp, "home"), CREW_PI: pi, CREW_ENGINE: "", CREW_ROLE: "" }, encoding: "utf8" });
+		spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), ...args], { cwd: tmp, env: { ...personEnv(), CREW_HOME: join(tmp, "home"), CREW_PI: pi, CREW_ENGINE: "" }, encoding: "utf8" });
 	const run = cli("run", "fix it", "--repo", repo, "--no-issues");
 	assert.match(run.stdout, / failed /, run.stdout + run.stderr);
 	assert.equal(run.status, 1);
@@ -269,7 +271,7 @@ test("crew approve of a board proposal without --post prints the comment and the
 	const job = { id, task: "t", repo: "/wt", baseRepo: "/repo", branch: "crew/x", status: "proposal", round: 1, costTotal: 0.33, costCap: 5, createdAt: "2026-11-06T07:58:00Z", updatedAt: "", issue: 13, proposed: true, steps: [{ role: "planner", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0.33, output: "1. Change auth. TIER 2 - needs human, ping @oecer" }] };
 	const file = join(home, "jobs", `${id}.json`);
 	writeFileSync(file, JSON.stringify(job));
-	const crew = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), ...args], { cwd: home, env: { ...process.env, CREW_HOME: home, CREW_ROLE: "", CREW_ENGINE: "" }, encoding: "utf8" });
+	const crew = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), ...args], { cwd: home, env: { ...personEnv(), CREW_HOME: home, CREW_ENGINE: "" }, encoding: "utf8" });
 	const before = readFileSync(file, "utf8");
 	const shown = crew("approve", id);
 	assert.equal(shown.status, 0, shown.stderr);

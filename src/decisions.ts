@@ -49,10 +49,17 @@ const MAX_PRECEDENT_CHARS = 32_000;
  */
 export const PERSON_ONLY = new Set(["run", "approve", "reject", "resume", "delete", "publish", "merge", "pr-ready", "board", "fix-pr", "improve", "bench", "panel", "precedents"]);
 
-/** A crew command that acts for a person (`crew approve`, `node src/cli.ts merge`): never kept, whatever was granted. */
-function personOnly(command: string): boolean {
-	const words = command.split(/[\s;&|()]+/).filter(Boolean);
-	return words.some((w, i) => /(^|[\\/])(crew(\.cmd|\.ps1)?|cli\.ts)$/.test(w) && PERSON_ONLY.has(words[i + 1] ?? ""));
+/**
+ * A crew command that acts for a person, however the command spells it (`crew approve`, `X= crew bench`, `env -u X crew bench`, `npx crew
+ * bench`, `node src/cli.ts merge`, `'crew' bench`, `crew -- bench`): never kept, and never the judge's to grant, whatever was granted.
+ */
+export function personOnly(command: string): boolean {
+	const words = command.split(/[\s;&|()]+/).map((w) => w.replace(/["'`]/g, "").replace(/^\\/, "")).filter(Boolean); // quotes, and a leading backslash
+	return words.some((w, i) => {
+		if (!/(^|[\\/])(crew(\.cmd|\.ps1)?|cli\.ts)$/i.test(w)) return false;
+		const next = words.slice(i + 1).find((x) => !x.startsWith("-")); // options before the command (`crew -- bench`)
+		return next !== undefined && PERSON_ONLY.has(next);
+	});
 }
 
 /**

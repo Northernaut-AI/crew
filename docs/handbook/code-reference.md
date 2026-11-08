@@ -35,6 +35,7 @@ src/
   git-guard.ts      filter-driver pins for crew's own git commands
   stats.ts          crew stats: step time and cost per role
   stats-cli.ts      crew stats and crew bench: their arguments and output
+  step-guard.ts     no person-only command inside a crew step
   metrics.ts        the outcome metrics: person touches by cause, rounds, park rate, PRs (#177)
   job-events.ts     each stop for a person and each person's answer, on the job (#177)
   bench.ts          crew bench: past jobs again in scratch worktrees (#178)
@@ -96,7 +97,7 @@ scripts/setup.sh    hooks and tests
 | `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag or an unknown flag is an error. |
 | `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
 | `deleteJob` | `crew delete`: under the job's lock, removes the job's worktree, then the job file. |
-| `refusedInStep` | Refuses the commands that act for a person (`run`, `approve`, `reject`, `resume`, `delete`, `publish`, `merge`, `pr-ready`, `board`, `fix-pr`, `improve`, `panel`, `issues --file`) when `CREW_ROLE` is set, so a step cannot run them. |
+| `refusedInStep` | In `src/step-guard.ts`, re-exported here. |
 | `ciConfig`, `crewFor` | Build the config and the `Crew` for a job. |
 | `panelArgs` | Parses `crew panel` flags. |
 | `approveArgs`, `rejectArgs` | Parse `crew approve` and `crew reject` flags. `approveArgs` reads them in one pass, left to right, so a flag's value is never read as a flag. A missing `--base`, `--asks` or `--result` value, a bad hash, or a result over 1000 characters is an error. `rejectArgs` reads `--asks` only right after the job, and `--` ends the flags; the other words are the reason, and a bare `--asks` among them before any `--` is an error. |
@@ -203,6 +204,17 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | `endGrant` | When a step finished: the grant is cleared (the step it was for keeps it in `granted`), and a worker or reviewer step clears the person's `--result` text. |
 | `warnUnchecked` | #69, at each step start: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev), and clears it otherwise. |
 
+## src/step-guard.ts
+
+A crew step may not run a command that acts for a person (#78, ADR 0025). Tier 2: it decides permissions. Crew cannot fully tell a step from a person, so it looks for every sign it can.
+
+| Name | Purpose |
+| --- | --- |
+| `STEP_VARS` | The variables crew sets on every step (`stepEnv` uses the same list). Any of them, even empty, marks a step. |
+| `StepProbe`, `realProbe` | What the check reads about its process: a step above it, and whether stdin is a terminal. |
+| `stepAncestor` | Linux: walks `/proc` up to init, for a process whose start environment has `CREW_ROLE`. Unknown on macOS and Windows. |
+| `refusedInStep` | Refuses `PERSON_ONLY` and `issues --file` when a step variable is set or a step is above; and `crew bench --yes` with no terminal on stdin. |
+
 ## src/decisions.ts
 
 Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decisions.jsonl`, one JSON line each, only appended.
@@ -212,6 +224,7 @@ Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decis
 | `Decision`, `DecidedBy`, `Outcome`, `DecisionRow`, `Precedent` | A line: the repo (the job's main checkout), the exact command, `granted` or `rejected`, by `person`, `judge` or `precedent`, the job and the time; a job's `outcome` (`merged`, `rejected`, `reverted`) is a line of its own. A precedent is the person's latest answer on a command in a repo, with its job's outcome. |
 | `decisionsFile` | The file's path. |
 | `PERSON_ONLY` | The crew commands that act for a person (`approve`, `merge`, `run`, ...): a step gets none (`refusedInStep`), and no decision keeps one. Moved here from `src/cli.ts`. |
+| `personOnly` | A crew command that acts for a person, however it is spelled (`X= crew bench`, `env -u X crew`, `npx crew`, `node <path>/cli.ts`, quotes, `crew -- bench`): never kept, never the judge's to grant. |
 | `keepable` | A command crew may keep: the grant rules (trimmed, at most 2000 characters, no hidden character), no person-only crew command, and nothing `redact` would change (a secret). |
 | `jobRepo` | The folder a job's decisions are kept under: its main checkout. |
 | `precedentRepo` | One key per repo: git's top level, its real path, lower case on Windows and macOS; a line written before is keyed the same way when read. |

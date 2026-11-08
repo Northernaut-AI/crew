@@ -5,7 +5,7 @@ import { budgetStop, remainingUsd, reserveBudget } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
 import { jobTier2Globs } from "./ci-checks.ts";
 import { type CrewConfig, sameModel } from "./config.ts";
-import { listPrecedents, recordDecisions } from "./decisions.ts";
+import { listPrecedents, personOnly, recordDecisions } from "./decisions.ts";
 import type { StepError } from "./engine.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { readsEnv } from "./engines/env-readers.ts";
@@ -61,6 +61,7 @@ export function judgeModel(cfg: CrewConfig): { model: string; why: string } {
 export function judgeRefusal(job: Job, ask: CommandAsk & { rejectedBefore?: true }, home: string): string | undefined {
 	if (ask.why) return `no grant can allow it (${ask.why})`;
 	if (ask.rejectedBefore) return "you rejected it before in this repo";
+	if (personOnly(ask.command)) return "it is a crew command for a person"; // `X= crew bench --yes` would spend money (ADR 0025)
 	try {
 		if (readsEnv(ask.command)) return "it reads the environment";
 	} catch {

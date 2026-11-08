@@ -6,6 +6,7 @@ import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { MAX_ASK_CHARS, Refusals } from "./engines/durable-gate.ts";
 import { isLoginAccess } from "./engines/secrets.ts";
 import { npmScriptShell } from "./repo-scripts.ts";
+import { STEP_VARS } from "./step-guard.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
 /**
@@ -215,7 +216,7 @@ function noGitHubLogin(rest: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * program. The durable engine uses it too, for its commands (#206). A `.npmrc` `node-options` can still run worker code (the trust of #69).
  */
 export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: string[], platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
-	const fromJob = ["CREW_ROLE", "CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_SANDBOX", "CREW_SANDBOX_ROOT", "CREW_JEV_CHANNEL", "CREW_JEV_TOKEN"];
+	const fromJob = STEP_VARS; // also the signs of a step for the person-only commands (src/step-guard.ts)
 	// Windows reads `crew_tier2_exclude` as CREW_TIER2_EXCLUDE: there a name in any letter case is the same variable (#82).
 	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
 	const dropped = new Set([...dropEnv, ...fromJob].map(name));

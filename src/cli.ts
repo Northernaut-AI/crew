@@ -10,7 +10,9 @@ import { readReviewFix } from "./fix-review.ts";
 import { FULL_SHA, type MergeMethod, mergePr, readyPr } from "./pr.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
-import { keptLine, keptOnApprove, PERSON_ONLY } from "./decisions.ts";
+import { keptLine, keptOnApprove } from "./decisions.ts";
+import { refusedInStep } from "./step-guard.ts"; // a crew step gets no person-only command (#78, ADR 0025)
+export { refusedInStep } from "./step-guard.ts";
 import { precedentsMain } from "./precedents-cli.ts";
 import { summaryLines, summaryReport } from "./calls.ts";
 import { fallbackNotes } from "./flow-fallback.ts";
@@ -199,14 +201,6 @@ export async function deleteJob(store: Store, actions: Pick<GitActions, "removeW
 		dropSentCap(store.dir, id); // a cap sent for it (#113): nothing will take it now
 		return gone;
 	});
-}
-
-/** A crew step gets no person-only command (`PERSON_ONLY`, src/decisions.ts, #78). */
-
-export function refusedInStep(cmd: string | undefined, rest: string[], env: NodeJS.ProcessEnv = process.env): string | undefined {
-	if (!env.CREW_ROLE || !cmd) return undefined;
-	if (!PERSON_ONLY.has(cmd) && !(cmd === "issues" && rest.includes("--file"))) return undefined;
-	return `crew ${cmd} is for a person, and this runs inside a crew ${env.CREW_ROLE} step (CREW_ROLE is set)`;
 }
 
 async function main(argv: string[]) {
