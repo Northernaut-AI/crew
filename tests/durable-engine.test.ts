@@ -222,7 +222,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const cwd = fresh("repo");
 		writeFileSync(join(cwd, "package.json"), '{"name":"read-me-1"}');
 		let seen = "";
-		const commands = [`cd ${JSON.stringify(cwd)} && cat package.json`, "cd sub && git status", "git diff '--output=package.json'"];
+		const commands = [`cd "${cwd.replaceAll("\\", "/")}" && cat package.json`, "cd sub && git status", "git diff '--output=package.json'"];
 		const models = faux({ fauxa: [...commands.map(bash), (ctx) => ((seen = JSON.stringify(ctx.messages)), text("done"))] });
 		const result = await new DurableEngine({ home: fresh("home"), models, piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
 		assert.match(seen, /read-me-1/, "the read ran");

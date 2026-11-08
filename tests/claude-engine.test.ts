@@ -273,7 +273,7 @@ describe("ClaudeEngine (#172)", () => {
 	});
 
 	test("northernaut-pi bfd6f12: `cd \"<project>\" && cat package.json` is allowed with no Jev; `cd sub && git status` is no read; a quoted writing option is Tier 2", async () => {
-		const commands = [`cd ${JSON.stringify(s.project)} && cat package.json`, "cd sub && git status", "git diff '--output=package.json'"];
+		const commands = [`cd "${s.project.replaceAll("\\", "/")}" && cat package.json`, "cd sub && git status", "git diff '--output=package.json'"];
 		const stream = bashStream("bfd6f12", commands);
 		const asked: string[] = [];
 		const jev = async (): Promise<JevAccess> => ({ from: "TYPESAFE_API_KEY", classify: async (c) => (asked.push(c), 0.9) });

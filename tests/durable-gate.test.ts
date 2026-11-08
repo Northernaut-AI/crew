@@ -107,7 +107,8 @@ describe("gateDecision (permission-gate rules minus Jev)", () => {
 
 	test("a read-only compound command is read-only for bash, with `cd` only to the project root; PowerShell and older rules keep one command (northernaut-pi bfd6f12, ADR 0007)", () => {
 		assert.ok(takesCompoundReads(rules));
-		assert.equal(bash(`cd ${JSON.stringify(cwd)} && ls && cat package.json`), undefined, "Claude Code's cd prefix: no Tier 2 refusal for a read");
+		assert.equal(bash(`cd "${cwd.replaceAll("\\", "/")}" && ls && cat package.json`), undefined, "Claude Code's cd prefix (forward slashes, as it writes them on Windows): no Tier 2 refusal for a read");
+		assert.notEqual(bash(`cd "${cwd.replaceAll("/", "\\")}" && ls && cat package.json`), undefined, "backslashes in double quotes: never read-only (fails closed)");
 		assert.equal(bash("git status; git diff --stat 2>/dev/null"), undefined);
 		assert.equal(blocked(bash("cd sub && git status")), "Unchecked command (blocked: no UI to confirm): cd sub && git status", "a subfolder may hold a planted git repository");
 		assert.match(blocked(bash("git diff '--output=package.json'")), /^Command touches Tier 2 or unchecked path\(s\): package\.json /, "a quoted writing option");
