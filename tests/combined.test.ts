@@ -165,3 +165,15 @@ describe("person-only commands of the three branches never start from a step", (
 		for (const c of ["bench", "precedents", "merge", "run"]) assert.match(refusedInStep(c, [], env, none) ?? "", /inside a crew worker step/, c);
 	});
 });
+
+describe("the panel's service worker after the merge", () => {
+	test("its shell lists every panel file of the three branches (merge.js, metrics.js too), under one cache above each branch's", async () => {
+		const { readdirSync, readFileSync } = await import("node:fs");
+		const ui = new URL("../src/panel/ui/", import.meta.url);
+		const sw = readFileSync(new URL("sw.js", ui), "utf8");
+		const served = (f: string) => (f === "index.html" ? "/" : f === "docs.html" ? "/docs" : `/${f}`);
+		for (const f of readdirSync(ui).filter((f) => f !== "sw.js")) assert.ok(sw.includes(`"${served(f)}"`), `${f} is in the cached shell`);
+		const version = Number(/^const CACHE = "crew-panel-v(\d+)";$/m.exec(sw)?.[1]);
+		assert.ok(version >= 30, "F had v29, B v26, #220 v27: the merge is one above all of them");
+	});
+});
