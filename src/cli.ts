@@ -60,7 +60,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       person touches by cause, rounds, park rate, automatic answers, PRs, for jobs of the last --days (default 30)
   crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post] [--once]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands for the step that runs again
                                       (--asks: only if they are still the ones you saw), and keep them for later jobs of this repo (--once: keep none); --result: what you did or found, for the next step;
-                                      a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job
+                                      a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job;
+                                      --asks <deny id> (any status, also while it runs): undo a "denied without you" answer, approve nothing (#221)
   crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew precedents [--repo <path>] [--remove <id>[,<id>...]]   your earlier grants and rejects per repo, used before you are asked; --remove: you are asked again
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook

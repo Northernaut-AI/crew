@@ -25,6 +25,7 @@ const safeId = (id: string) => {
 const lockFile = (dir: string, id: string) => join(dir, `${safeId(id)}.lock`);
 const cancelFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cancel`);
 const capFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cap`);
+const undenyFile = (dir: string, id: string) => join(dir, `${safeId(id)}.undeny`);
 
 /** The pid in a lock that another process holds and keeps fresh (-1 if unreadable), or undefined. For messages and the panel. */
 export function lockHolder(dir: string, id: string): number | undefined {
@@ -138,6 +139,28 @@ export function takeSentCap(dir: string, id: string): unknown {
 	}
 	rmSync(capFile(dir, id), { force: true });
 	return (JSON.parse(raw) as { costCap?: unknown })?.costCap;
+}
+
+/** A person's undo of a deny without them (#221) for a job another process runs: `<jobs>/<id>.undeny`, the deny ids, as `.cap`. */
+export function sendUndeny(dir: string, id: string, denyId: string): void {
+	const file = undenyFile(dir, id);
+	writeFileSync(`${file}.tmp`, JSON.stringify([...new Set([...takeUndenies(dir, id), denyId])]));
+	renameSync(`${file}.tmp`, file);
+}
+
+/** The deny ids sent for this job, once (the file goes when read). A file that does not parse is an error. */
+export function takeUndenies(dir: string, id: string): string[] {
+	let raw: string;
+	try {
+		raw = readFileSync(undenyFile(dir, id), "utf8");
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw e;
+	}
+	rmSync(undenyFile(dir, id), { force: true });
+	const ids: unknown = JSON.parse(raw);
+	if (!Array.isArray(ids) || !ids.every((x): x is string => typeof x === "string")) throw new Error(`the undo sent for job ${id} is not a list of deny ids`);
+	return ids;
 }
 
 /** Removes a cap sent for a job that is deleted (#113): nothing will take it. */

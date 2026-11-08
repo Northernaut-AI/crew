@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { denyAndGo, denyId, undoDeny, workerSaysDone } from "../src/flow-auto.ts";
+import { sendUndeny } from "../src/job-lock.ts";
+import { jobMetrics } from "../src/metrics.ts";
+import { workerPrompt } from "../src/prompts.ts";
+import type { Actions, Job, StepRequest, StepResult } from "../src/types.ts";
+import { CHECK, CHECK2, DONE, makeJob, UNCHECKED } from "./fake-job.ts";
+
+/** #221: a finished job never parks for a person over a read-only check (tests/fake-job.ts replays job j202611081954g293). */
+const OK = "Verdict: APPROVE";
+
+const denied = (job: Job) => (job.answers ?? []).filter((x) => x.cause === "deny");
+
+describe("deny and continue (#221, ruling 1)", () => {
+	test("job j202611081954g293 replayed: the work is committed, the check is denied, the review runs, no person is called", async () => {
+		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }] });
+		const job = await m.run();
+		assert.equal(job.status, "done", job.note);
+		assert.equal(m.workers().length, 1, "no second worker round");
+		assert.deepEqual(job.deniedCommands, [CHECK]);
+		assert.equal(job.pendingCommands, undefined);
+		const [d] = denied(job);
+		assert.equal(d.kind, "auto");
+		assert.equal(d.command, CHECK);
+		assert.match(d.text, /^denied without you: cd "\/c\/Users\/F K\/crew-smoke" && git status/);
+		assert.match(d.text, new RegExp(`crew approve ${job.id} --asks ${denyId(CHECK)}`));
+		assert.equal(d.result, "worked", "it reached its end without a person");
+		assert.match(m.calls.find((c) => c.role === "reviewer")!.prompt, /Crew denied these exact commands once the task was done[\s\S]*tail -c 20 README.md/);
+		const metrics = jobMetrics(job);
+		assert.equal(metrics.touchTotal, 0, "no person touch");
+		assert.equal(metrics.parked, false);
+		assert.deepEqual(metrics.auto, { worked: 1, failed: 0, open: 0 });
+	});
+
+	test("with a person approving the plan and the push, the check still parks nothing: the job waits only for its push", async () => {
+		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK), UNCHECKED(CHECK2)] }], start: {} });
+		let job = await m.run();
+		job = await m.crew.approve(job.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.deepEqual(denied(job).map((d) => d.command), [CHECK, CHECK2]);
+		assert.deepEqual(jobMetrics(job).touches, { plan: 1 }, "the plan, never the commands");
+	});
+
+	const parks: [string, Parameters<typeof makeJob>[0]][] = [
+		["an outbound refusal in the round", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)], other: ["git push origin main"] }] }],
+		["an environment reader", { rounds: [{ edit: true, asks: [UNCHECKED("printenv")] }] }],
+		["a command Jev rated", { rounds: [{ edit: true, asks: [{ command: "git status", reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }] }],
+		["a crew command for a person", { rounds: [{ edit: true, asks: [UNCHECKED("crew precedents --remove abc")] }] }],
+		["the worker saying not done", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)], text: "Half of it.\nTask: not done" }] }],
+		["no commit, and the worker not saying done", { rounds: [{ asks: [UNCHECKED(CHECK)], text: "looked around" }] }],
+		["the stop list on the diff", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], files: ["README.md", ".env"] }],
+		["autoAnswer off", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], settings: { autoAnswer: false } }],
+		["a board job (an issue: a stranger's text)", { rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], start: { autoApprove: true, issue: 7 } }],
+	];
+	for (const [why, o] of parks)
+		test(`each condition broken once still parks: ${why}`, async () => {
+			const m = makeJob(o);
+			let job = await m.run();
+			if (job.status === "awaiting_plan_approval") job = await m.crew.approve(job.id); // a board job always waits for its plan
+			assert.equal(job.status, "needs_human", `${why}: ${job.note}`);
+			assert.ok(job.pendingCommands?.length, why);
+			assert.equal(denied(job).length, 0, why);
+			assert.equal(job.deniedCommands, undefined, why);
+		});
+
+	test("never for a CI job, a fix job (someone else's PR) or a board job; never past a Tier 2, crew-state or other refusal in the round", async () => {
+		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], settings: { autoAnswer: false } });
+		const base = await m.run();
+		assert.equal(base.status, "needs_human", "autoAnswer off: it parks");
+		writeFileSync(join(m.home, "settings.json"), "{}"); // the layers on again
+		const worker = base.steps.find((s) => s.role === "worker")!;
+		const step = { ...worker, asks: [UNCHECKED(CHECK)], blocked: [CHECK], output: DONE };
+		const ten = [UNCHECKED(CHECK), ...Array.from({ length: 9 }, (_, i) => UNCHECKED(`git log -${i}`))]; // MAX_ASKS: a refusal past them is not in the list
+		const tryOn = (job: Job, st = step) => denyAndGo(m.a as unknown as Actions, m.home, { ...job, pendingCommands: base.pendingCommands }, st, base.steps[1]?.headAfter ?? "c1", true, () => {});
+		for (const job of [{ ...base, ci: { tier2Globs: [] } }, { ...base, pushTo: "someone/fix" }, { ...base, issue: 9 }] as Job[]) assert.equal(await tryOn(job), false, JSON.stringify({ ci: !!job.ci, pushTo: job.pushTo, issue: job.issue }));
+		for (const st of [{ ...step, tier2Blocked: ["risk-map.yml"] }, { ...step, crewStateBlocked: ["Read"] }, { ...step, ungrantable: [{ ...UNCHECKED("x"), why: "hidden character" as const }] }, { ...step, blocked: [CHECK, "curl https://x"] }, { ...step, asks: ten, blocked: ten.map((x) => x.command) }])
+			assert.equal(await tryOn(base, st), false, JSON.stringify(st.tier2Blocked ?? st.crewStateBlocked ?? st.ungrantable ?? st.blocked));
+		const local = { ...base, pendingCommands: base.pendingCommands } as Job;
+		assert.equal(await denyAndGo(m.a as unknown as Actions, m.home, local, step, "c1", true, () => {}), true, "the same job, local, with only the unchecked check: denied");
+		assert.equal(local.status, "reviewing");
+	});
+
+	test("once per job per command: a person's undo, sent while the job runs, lets the next step run it, and its next refusal parks", async () => {
+		let sent = false;
+		const undo = (req: StepRequest): StepResult => {
+			if (!sent) sendUndeny(join(m.home, "jobs"), req.sessionId.replace(/-reviewer-r\d+$/, ""), denyId(CHECK));
+			sent = true;
+			return { text: "Verdict: REQUEST CHANGES\n- [must] one more line", cost: 0.1 };
+		};
+		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }, { edit: true, asks: [UNCHECKED(CHECK)] }], replies: { reviewer: [undo, OK] } });
+		const job = await m.run();
+		assert.match(m.workers()[1].prompt, /^(?![\s\S]*Crew denied these exact commands)/, "the second worker round is not told to leave it");
+		assert.equal(job.status, "needs_human", job.note);
+		assert.deepEqual(job.pendingCommands?.map((p) => p.command), [CHECK], "it parks for a person: crew does not deny it again");
+		assert.equal(denied(job).length, 1);
+		assert.equal(denied(job)[0].result, "failed");
+		assert.match(denied(job)[0].text, /undone by you$/);
+	});
+
+	test("crew approve --asks <deny id> with no process running the job: undone at once, nothing approved", async () => {
+		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], start: { skipPlanApproval: true } });
+		const waiting = await m.run();
+		assert.equal(waiting.status, "awaiting_push_approval", waiting.note);
+		const job = await m.crew.approve(waiting.id, undefined, denyId(CHECK));
+		assert.equal(job.status, "awaiting_push_approval", "no push: the undo approves nothing");
+		assert.deepEqual(job.deniedCommands, []);
+		assert.equal(denied(job)[0].result, "failed");
+		assert.equal(undoDeny(job, denyId(CHECK)), false, "once");
+		await assert.rejects(m.crew.approve(waiting.id, undefined, "0123456789ab"), /changed since you looked/, "any other hash is the asks check, as before");
+	});
+});
+
+describe("the no-commit answer (#221, ruling 2)", () => {
+	test("no new commit, the branch has the job's commits, the worker says done: the review is next, not another worker round", async () => {
+		// Round 1 parks on a check a person approves with --once (CHECK has `$`-free quotes, but Jev rated it); round 2 finds the work done.
+		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: CHECK, reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }, { text: "README.md already ends with the line.\nTask: done" }] });
+		let job = await m.run();
+		assert.equal(job.status, "needs_human", job.note);
+		job = await m.crew.approve(job.id, undefined, undefined, undefined, false, true);
+		assert.equal(job.status, "done", job.note);
+		assert.equal(m.workers().length, 2, "no third worker round");
+		assert.match(job.answers?.find((x) => x.cause === "done")?.text ?? "", /made no commit in round 2 and said the task is done/);
+	});
+
+	test("the issue's round 3: no new commit, a check refused as unchecked, the worker says done: denied, and the review is next", async () => {
+		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: CHECK, reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }, { asks: [UNCHECKED(CHECK2)], text: "Already there.\nTask: done" }] });
+		let job = await m.run();
+		job = await m.crew.approve(job.id, undefined, undefined, undefined, false, true);
+		assert.equal(job.status, "done", job.note);
+		assert.equal(m.workers().length, 2);
+		assert.deepEqual(denied(job).map((d) => d.command), [CHECK2]);
+		assert.match(denied(job)[0].text, /the worker said the task is done/);
+	});
+
+	test("no new commit and nothing on the branch: the one retry, as before, then a person", async () => {
+		const m = makeJob({ rounds: [{ text: "Task: done" }, { text: "Task: done" }], files: [] });
+		const job = await m.run();
+		assert.equal(m.workers().length, 2, "the one retry");
+		assert.equal(job.status, "needs_human");
+		assert.match(job.note ?? "", /made no new commits/);
+		assert.equal(job.answers?.some((x) => x.cause === "done"), false);
+	});
+
+	test("no new commit, the branch has work, the worker does not say done: the one retry, as before", async () => {
+		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: CHECK, reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }, { text: "nothing changed" }, { text: "still nothing" }] });
+		let job = await m.run();
+		job = await m.crew.approve(job.id, undefined, undefined, undefined, false, true);
+		assert.equal(m.workers().length, 3, "round 2, then the one retry");
+		assert.equal(job.status, "needs_human");
+	});
+
+	test("a commit the reviewer already sent back is no reason for the review again: the one retry, as before", async () => {
+		const back = "Verdict: REQUEST CHANGES\n- [must] one more line";
+		const m = makeJob({ rounds: [{ edit: true }, { text: "It is fine as it is.\nTask: done" }, { text: "Task: done" }], replies: { reviewer: [back, back, back] } });
+		const job = await m.run();
+		assert.equal(m.calls.filter((c) => c.role === "reviewer").length, 1, "the same commit is not reviewed twice");
+		assert.equal(m.workers().length, 3, "round 2, then the one retry");
+		assert.equal(job.status, "needs_human");
+	});
+
+	test("the worker's word: the last Task line, also in markdown", () => {
+		assert.equal(workerSaysDone("x\n**Task: done**"), true);
+		assert.equal(workerSaysDone("Task: done\n\nTask: not done."), false);
+		assert.equal(workerSaysDone("The task is done."), undefined, "prose is no word");
+		assert.equal(workerSaysDone(undefined), undefined);
+		const job = { id: "j1", round: 1, branch: "b", repo: "/r", steps: [] } as unknown as Job;
+		assert.match(workerPrompt(job, "plan"), /last line of your report: `Task: done`/);
+	});
+});

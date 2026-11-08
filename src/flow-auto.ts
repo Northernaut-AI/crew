@@ -1,12 +1,16 @@
-import { afterSyncStop } from "./base-sync.ts";
+import { createHash } from "node:crypto";
+import { afterSyncStop, mergeRoundMessage } from "./base-sync.ts";
 import { recordCall, stopCallText, waitingCall } from "./calls.ts";
 export { filedCall } from "./calls.ts";
 import { jobTier2Globs, tier2Hits } from "./ci-checks.ts";
-import { type EnvReader, jobRepo, precedentsFor, recordOutcome } from "./decisions.ts";
+import { envReaderFor, type EnvReader, jobRepo, personOnly, precedentsFor, recordOutcome } from "./decisions.ts";
 import { extensionArgs } from "./engine.ts";
-import { PUSH_GUARD_GLOBS } from "./list-stops.ts";
+import { blockedLine, MAX_ASKS, shownCommand } from "./engines/durable-gate.ts";
+import { lockHolder, sendUndeny, takeUndenies, withJobLock } from "./job-lock.ts";
+import { PUSH_GUARD_GLOBS, stopListPush } from "./list-stops.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
 import { closeOnStop } from "./auto-merge.ts";
+import type { Store } from "./store.ts";
 import type { Actions, AutoCause, Job, Step } from "./types.ts";
 
 /**
@@ -89,12 +93,113 @@ function again(job: Job, status: "working" | "reviewing", save: () => void): tru
 }
 
 /**
- * A worker round that stops for a person (`held`, not a park): no commit (#68) gets one more worker round. A base-branch merge round or a
- * park is never answered here. True: the job goes on.
+ * A worker round that stops for a person (`held`, not a park): no commit (#68) gets one more worker round. When the worker says the task
+ * is done and the job branch has its work since the base, not yet reviewed at this commit, the review is next instead (#221). A
+ * base-branch merge round or a park is never answered here. True: the job goes on.
  */
-export function workerAgain(home: string, job: Job, held: string, advanced: boolean, mergeRound: boolean, save: () => void): boolean {
-	if (advanced || mergeRound || job.pendingCommands?.length) return false;
+export async function workerAgain(actions: Actions, home: string, job: Job, step: Step, held: string, head: string, advanced: boolean, save: () => void): Promise<boolean> {
+	if (advanced || mergeRoundMessage(job) || job.pendingCommands?.length) return false;
+	if (autoAnswerOn(home, job) && workerSaysDone(step.output) && !job.steps.some((s) => s.role === "reviewer" && s.status === "done" && s.headAfter === head) && (await hasWork(actions, job, head))) {
+		logAnswer(home, job, "auto", `the worker made no commit in round ${job.round} and said the task is done, and ${job.branch} has the job's work: crew went on to the review`, "done");
+		return toReview(job, step, head, save);
+	}
 	return tryAuto(home, job, "commit", `the worker made no commit in round ${job.round}: crew asked it again, once (${held.slice(0, 200)})`) && again(job, "working", save);
+}
+
+/** The worker's own word on its task (#221): the last `Task: done` or `Task: not done` line of its report, or undefined with none. */
+export function workerSaysDone(output: string | undefined): boolean | undefined {
+	const said = [...(output ?? "").matchAll(/^[\s*_`>#-]*task:[\s*_`]*(not done|done)[\s*_`.!]*$/gim)].at(-1)?.[1];
+	return said === undefined ? undefined : said.toLowerCase() === "done";
+}
+
+/** Where the job's work starts: the merged base (#131), else where its first worker started, as the review and the push read it. */
+const workBase = (job: Job): string | undefined => job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+
+/** The job branch has changes since `workBase`. */
+async function hasWork(actions: Actions, job: Job, head: string): Promise<boolean> {
+	const base = workBase(job);
+	return !!base && (await actions.changedFiles(job.repo, base, head).catch(() => [])).length > 0; // a diff crew cannot read: no work, a person decides
+}
+
+/** The worker round goes to the review at `head`, saved. */
+function toReview(job: Job, step: Step, head: string, save: () => void): true {
+	step.headAfter = head;
+	job.status = "reviewing";
+	save();
+	return true;
+}
+
+/** The id of a deny without you (#221): `crew approve <job> --asks <id>` undoes it. The form of an asks hash. */
+export const denyId = (command: string): string => createHash("sha256").update(`deny\0${command}`).digest("hex").slice(0, 12);
+const UNCHECKED = ["Unchecked command", "Unchecked command (Jev unavailable)"];
+
+/**
+ * Deny and continue (#221, layer 2): a worker round parked only on commands the gate refused as unchecked (not Tier 2, outbound,
+ * dangerous, crew state, an environment reader, a crew command for a person, nor a Jev rating: UNCHECKED), the worker does not say the task is
+ * not done, the round has a commit (or the worker says done and the branch has the job's work), and the stop list needs no person on
+ * the diff. Crew then denies those commands for this job, as a person's reject does (later steps are told not to run them; no precedent),
+ * once per command, and the review is next. Only where the judge may run (ADR 0023's table). True: the job goes on.
+ */
+export async function denyAndGo(actions: Actions, home: string, job: Job, step: Step, head: string, advanced: boolean, save: () => void): Promise<boolean> {
+	const pending = job.pendingCommands ?? [];
+	if (!pending.length || step.role !== "worker" || mergeRoundMessage(job) || !judgeApplies(home, job)) return false;
+	const done = workerSaysDone(step.output);
+	if (done === false || step.tier2Blocked?.length || step.crewStateBlocked?.length || step.ungrantable?.length) return false;
+	const asks = step.asks ?? [];
+	const lines = new Set(asks.map((a) => blockedLine(a.command)));
+	// Every refusal is one of the asks, and none was left out of the asks (at most MAX_ASKS; `blocked` holds more).
+	if (asks.length >= MAX_ASKS || step.blocked?.some((b) => !lines.has(b))) return false;
+	if (pending.some((p) => p.why || !UNCHECKED.includes(p.reason) || personOnly(p.command) || job.answers?.some((a) => a.cause === "deny" && a.command === p.command))) return false;
+	if (!advanced && !(done && (await hasWork(actions, job, head)))) return false;
+	const env = await envReaderFor(job.repo);
+	if (pending.some((p) => env(p.command))) return false;
+	if (await stopListPush(actions, job, workBase(job), head, home, job.steps.findLast((s) => s.role === "planner")?.output ?? "")) return false;
+	const commands = pending.map((p) => p.command);
+	job.deniedCommands = [...new Set([...(job.deniedCommands ?? []), ...commands])];
+	delete job.pendingCommands;
+	const why = done ? "the worker said the task is done" : `round ${job.round} has a commit for the task`;
+	for (const command of commands) {
+		logAnswer(home, job, "auto", `denied without you: ${shownCommand(command)} (refused as unchecked; ${why}; undo while the job runs: crew approve ${job.id} --asks ${denyId(command)})`, "deny", true);
+		job.answers!.at(-1)!.command = command;
+	}
+	return toReview(job, step, head, save);
+}
+
+/** The undos a person sent for `job` while this process runs it (`sendUndeny`), saved. One that cannot be read is dropped and said: it never stops the job. */
+export function takeUndos(job: Job, store: Store): void {
+	try {
+		if (takeUndenies(store.dir, job.id).filter((id) => undoDeny(job, id)).length) store.save(job);
+	} catch (e) {
+		console.error(`crew: dropped the undo sent for job ${job.id}: ${e instanceof Error ? e.message : e}`);
+	}
+}
+
+/**
+ * `crew approve <job> --asks <id>` with the id of a deny without you (#221): undone now when no process runs the job, else sent to the
+ * one that does, which takes it before its next step. False: `id` names no deny of this job (approve goes on as before).
+ */
+export async function undoDenyOf(store: Store, id: string, deny: string): Promise<boolean> {
+	const job = store.load(id);
+	if (!job.answers?.some((a) => a.cause === "deny" && a.command !== undefined && denyId(a.command) === deny)) return false;
+	if (job.status === "done" || job.status === "cancelled") throw new Error(`Job ${id} is ${job.status}: no step runs again, so there is no deny to undo`);
+	sendUndeny(store.dir, id, deny);
+	if (lockHolder(store.dir, id)) return true;
+	try {
+		await withJobLock(store.dir, id, async () => takeUndos(store.load(id), store));
+	} catch (e) {
+		if (!lockHolder(store.dir, id)) throw e; // a run took the job first: it takes the undo
+	}
+	return true;
+}
+
+/** A person's undo of a deny without them (#221): the command is no longer denied for later steps, and its answer failed. True when `id` names one still denied. */
+export function undoDeny(job: Job, id: string): boolean {
+	const answer = job.answers?.find((a) => a.cause === "deny" && a.command !== undefined && denyId(a.command) === id && job.deniedCommands?.includes(a.command));
+	if (!answer) return false;
+	job.deniedCommands = job.deniedCommands!.filter((c) => c !== answer.command);
+	answer.result = "failed";
+	answer.text += "; undone by you";
+	return true;
 }
 
 /** The reviewer gave no verdict: it runs again once, in a fresh session (a new round has its own). True: the job goes on. */

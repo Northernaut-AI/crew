@@ -290,7 +290,8 @@ export const shownCommand = (command: string): string =>
 
 const MAX_BLOCKED = 20;
 const CREW_STATE = /^crew \S+ may not read or change crew's own state/;
-const oneLine = (command: string) => command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120);
+/** A refused command as a step's `blocked` list keeps it (#221's deny and continue matches the two). */
+export const blockedLine = (command: string) => command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120);
 
 /**
  * What the gate refused in one step, for both engines: the shell commands (one line, 120 chars), the Tier 2 paths (#99), the Jev
@@ -306,9 +307,9 @@ export class Refusals {
 	/** One refused tool call. `command`: a shell command, trimmed and cut to at most MAX_ASK_CHARS + 1; `tooLong`: measured before the cut; `jev`: the gate log's rating. */
 	add(tool: string, reason: string, command?: string, tooLong = false, jev?: number | "unavailable"): void {
 		for (const p of tier2Refused(reason)) if (this.tier2.size < MAX_BLOCKED) this.tier2.add(p);
-		if (CREW_STATE.test(reason) && this.crewState.size < MAX_BLOCKED) this.crewState.add(command === undefined ? tool : oneLine(command));
+		if (CREW_STATE.test(reason) && this.crewState.size < MAX_BLOCKED) this.crewState.add(command === undefined ? tool : blockedLine(command));
 		if (command === undefined) return;
-		if (this.blocked.size < MAX_BLOCKED) this.blocked.add(oneLine(command));
+		if (this.blocked.size < MAX_BLOCKED) this.blocked.add(blockedLine(command));
 		const ask = jevAsk(command, reason, tooLong, jev);
 		const into = ask?.why ? this.ungrantable : this.asks;
 		if (ask && into.size < MAX_ASKS) into.set(ask.command, ask);

@@ -2,8 +2,8 @@ import type { CommandAsk, Role } from "./types.ts";
 
 /** The data of the layers before a person (#208, #179, #181, ADR 0023), in their own file for the limit of src/types.ts. */
 
-/** A cause that stops a job for a person, with an automatic first answer (#179). */
-export type AutoCause = "tests" | "base" | "verdict" | "commit" | "branch";
+/** A cause that stops a job for a person, with an automatic first answer (#179); `deny` and `done`: a finished worker round (#221). */
+export type AutoCause = "tests" | "base" | "verdict" | "commit" | "branch" | "deny" | "done";
 
 /** What crew answered without a person, for the job page and the summary (#182). */
 export interface Answer {
@@ -15,6 +15,8 @@ export interface Answer {
 	text: string;
 	/** An automatic answer: "failed" when the job stopped for the same cause again, "worked" when it reached a push or its end without that. */
 	result?: "worked" | "failed";
+	/** A deny without you (#221): the exact command, which `crew approve <job> --asks <denyId>` undoes. */
+	command?: string;
 }
 
 /** The judge's one call for a parked step (#208): its model and why that one, its answer and its cost. */
