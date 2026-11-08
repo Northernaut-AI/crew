@@ -821,7 +821,8 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
 | `listPushStop` | The table on the diff before an unattended push. A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
-| `commandStop` | The judge's stop list for a command (#208): a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
+| `notPlain` | Why a command is not of the plain shape the judge may grant (review round 2): printable ASCII, no shell syntax, no shell or wrapper word, no path as a command word. |
+| `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first, then the stop words on every word of each part, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
 
 ## src/issues.ts
 
