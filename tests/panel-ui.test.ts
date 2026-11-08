@@ -291,6 +291,8 @@ describe("panel UI files", () => {
 		assert.deepEqual(["jobs", "board", "logs", "settings", "more", "improve", "system"].map(navTab), ["jobs", "board", "logs", "settings", "more", "more", "more"]);
 		for (const tab of NAV) assert.equal(parseRoute(`#${tab}`).tab, tab, "every item is a screen");
 		assert.match(ui("app.js"), /b\.dataset\.tab === navTab\(tab\)/);
+		assert.match(ui("index.html"), /<a class="top-link top-docs" href="\/docs">Docs<\/a>/);
+		assert.match(allCss(), /\.top-docs \{ display: none; \}\n@media \(min-width: 768px\) \{ \.top-docs \{ display: inline-flex; \} \}/, "the header's Docs link only from 768 px; on a phone it is under More");
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {

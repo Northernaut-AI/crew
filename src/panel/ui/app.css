@@ -250,6 +250,9 @@ p.warn { color: var(--attn); }
 .theme-seg svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .top-link { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 0.6rem; border-radius: 10px; color: var(--muted); font-size: 0.9rem; text-decoration: none; }
 .top-link:active { background: var(--surface-2); }
+/* On a phone Docs is under More: the header keeps room for the theme buttons. */
+.top-docs { display: none; }
+@media (min-width: 768px) { .top-docs { display: inline-flex; } }
 .top-title { display: none; font-weight: 600; }
 .top select { width: auto; flex: 0 1 60%; min-width: 0; }
 

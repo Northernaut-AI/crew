@@ -422,7 +422,7 @@ The tab also shows the northernaut-pi branch, the `improve/*` branches that wait
 
 ## Docs
 
-The **Docs** link in the header, and **Docs** under **More**, open this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.
+**Docs** under **More**, and from 768 px the **Docs** link in the header, open this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.
 
 | Width | Chapters | On this page |
 | --- | --- | --- |
