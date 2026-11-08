@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
-import { Bench, BENCH_LAST, formatBench, pickBenchJobs } from "./bench.ts";
+import { Bench, BENCH_LAST, formatBench, pickBenchJobs, testsWhere } from "./bench.ts";
+import type { CrewConfig } from "./config.ts";
+import { jobRepo } from "./decisions.ts";
 import { refuseNewJob, reservedUsd, spendLine, spendReport } from "./budget.ts";
 import { optionValue, parseCostCap, shellTestRunner } from "./ci.ts";
 import { createEngine, engineKind } from "./engines/select.ts";
@@ -31,7 +33,7 @@ const BENCH_VALUES = ["--jobs", "--last", "--cost-cap"];
  * `crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]` (#178): prints what it would replay, the estimate (the
  * jobs' own cost) and the cap; spends only with `--yes`, and not while crew's spending cap is reached. The exit code: 1 when the run did not finish.
  */
-export async function benchMain(args: string[], store: Store, log: (line: string) => void, bench: () => Promise<Bench>): Promise<number> {
+export async function benchMain(args: string[], store: Store, log: (line: string) => void, deps: { configFor: (repo: string, base?: string) => CrewConfig; bench: () => Promise<Bench> }): Promise<number> {
 	for (let i = 0; i < args.length; i++) {
 		if (BENCH_VALUES.includes(args[i])) i++;
 		else if (args[i] !== "--yes" && args[i] !== "--json") throw new Error(`unknown argument ${args[i]}: crew bench takes --jobs <id,...>, --last <n>, --cost-cap <usd>, --yes and --json`);
@@ -45,10 +47,12 @@ export async function benchMain(args: string[], store: Store, log: (line: string
 	const jobs = pickBenchJobs(store, ids, last);
 	if (!jobs.length) return (log("no finished local job to replay (crew bench needs done jobs with a plan and a start commit)"), 0);
 	const estimate = jobs.reduce((a, j) => a + j.costTotal, 0);
-	log(`crew bench: ${jobs.length} job${jobs.length === 1 ? "" : "s"} (${jobs.map((j) => j.id).join(", ")}), estimate $${estimate.toFixed(2)} (what they cost), cap $${cap}. It never pushes or opens a PR.`);
+	log(`crew bench: ${jobs.length} job${jobs.length === 1 ? "" : "s"} (${jobs.map((j) => j.id).join(", ")}), estimate $${estimate.toFixed(2)} (what they cost), cap $${cap}. crew bench itself never pushes or opens a PR.`);
+	const onHost = jobs.filter((j) => testsWhere(j, deps.configFor(jobRepo(j), jobRepo(j))) === "host").map((j) => j.id);
+	if (onHost.length) log(`WARNING: crew runs the test command of ${onHost.join(", ")} on this machine, outside the permission gate, as those jobs did (runTests). Today's worker can change what it runs (package.json scripts, test files), and it runs with your login and network.`);
 	if (!args.includes("--yes")) return (log("nothing spent: run again with --yes to start"), 0);
 	refuseNewJob(store); // crew's spending cap (#112), as crew improve
-	const run = await (await bench()).run(jobs, cap);
+	const run = await (await deps.bench()).run(jobs, cap);
 	log(args.includes("--json") ? JSON.stringify(run, null, 2) : formatBench(run));
 	return run.status === "done" ? 0 : 1;
 }

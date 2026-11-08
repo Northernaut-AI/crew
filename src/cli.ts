@@ -252,7 +252,7 @@ async function main(argv: string[]) {
 		case "stats": // and the outcome metrics (#177)
 			return void console.log(statsMain(rest, store, home));
 		case "bench": // past jobs again with today's skills, prompts, models and engine (#178)
-			process.exitCode = await benchMain(rest, store, console.log, () => realBench(store, home));
+			process.exitCode = await benchMain(rest, store, console.log, { configFor: settingsConfigFor(home), bench: () => realBench(store, home) });
 			return;
 		case "approve":
 			{

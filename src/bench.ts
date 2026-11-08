@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { settingsTier2Globs } from "./ci-checks.ts";
 import type { CrewConfig } from "./config.ts";
 import { jobRepo, precedentsFor } from "./decisions.ts";
-import { skipsPlan, skipsPush } from "./flow-steps.ts";
+import { runTestsTidy, skipsPlan, skipsPush, testsLocally } from "./flow-steps.ts";
 import { isFinished, RealRepoTouched } from "./improve/index.ts";
 import { BudgetExceeded, STEP_RESERVE_USD, TrialRunner, type TrialSpend } from "./improve/trial.ts";
 import type { TrialEnv } from "./improve/types.ts";
@@ -11,9 +11,10 @@ import { withoutFindings } from "./issues.ts";
 import type { TouchCause } from "./job-events.ts";
 import { jobMetrics } from "./metrics.ts";
 import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
-import { nestedGitDirs, type DockerCli } from "./sandbox.ts";
+import { nestedGitDirs, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
-import type { Engine, Job, Role, StepResult, TestRunner } from "./types.ts";
+import { GitActions } from "./actions.ts";
+import type { Actions, Engine, Job, Role, StepResult, TestRunner } from "./types.ts";
 
 /**
  * `crew bench` (#178, ADR 0025): past finished jobs again, with today's skills, prompts, models and engine, to measure a change before it
@@ -52,6 +53,8 @@ export interface BenchJob {
 	bench: BenchSide;
 	original: BenchSide;
 	error?: string;
+	/** Why its tests did not run though its job ran them ("tests not run: no sandbox"). */
+	testsNote?: string;
 	/** Why its worktree or branch could not be removed. */
 	cleanup?: string;
 }
@@ -115,6 +118,16 @@ function originalSide(j: Job): BenchSide {
 	return { ...(j.verdict ? { verdict: j.verdict } : {}), ...(j.tested ? { testsPassed: j.tested.exitCode === 0 } : {}), rounds: j.round, ...(touches !== undefined ? { touches } : {}), cost: j.costTotal };
 }
 
+/**
+ * Where the replay runs the job's tests: as the job flow would for that job (`testsLocally`, `testRunnerFor`). Only a job a person let run
+ * them (`runTests`); in the sandbox container when today's config has one, else on the host. A job that ran in a sandbox, replayed with no
+ * sandbox now: `none`, never on the host in its place. Undefined: no tests, as the flow.
+ */
+export function testsWhere(job: Job, cfg: Pick<CrewConfig, "sandbox">): "host" | "sandbox" | "none" | undefined {
+	if (!testsLocally(job)) return undefined;
+	return cfg.sandbox ? "sandbox" : job.sandboxCfg ? "none" : "host";
+}
+
 /** A new job record for the replay's prompts: the task and what crew read at the job's start, none of the person's later answers. */
 function replayJob(j: Job, cwd: string, branch: string, base: string, cap: number, cfg: CrewConfig, tests: boolean): Job {
 	return {
@@ -133,8 +146,13 @@ export class Bench {
 	private readonly engineName: string;
 	private readonly dir: string;
 
-	constructor(store: Store, engine: Engine, env: BenchEnv, configFor: (repo: string, base?: string) => CrewConfig, runTests: TestRunner, docker: DockerCli, engineName = "pi") {
+	private readonly docker: DockerCli;
+	private readonly tidy: Pick<Actions, "statusEntries" | "discardNew">;
+
+	constructor(store: Store, engine: Engine, env: BenchEnv, configFor: (repo: string, base?: string) => CrewConfig, runTests: TestRunner, docker: DockerCli, engineName = "pi", tidy: Pick<Actions, "statusEntries" | "discardNew"> = new GitActions()) {
 		this.store = store;
+		this.docker = docker;
+		this.tidy = tidy;
 		this.env = env;
 		this.configFor = configFor;
 		this.runTests = runTests;
@@ -182,8 +200,12 @@ export class Bench {
 		};
 		try {
 			const cwd = await this.env.worktree(repo, base, branch, name);
-			const tests = !!(job.runTests && job.testCommand && !cfg.sandbox); // only where a person let this job run them, never on the host for a sandbox job
+			const where = testsWhere(job, cfg);
+			if (where === "none") r.testsNote = "tests not run: no sandbox";
+			const tests = where === "host" || where === "sandbox";
 			const t = replayJob(job, cwd, branch, base, run.costCap, cfg, tests);
+			const box: Job = { ...t, id: name }; // the tests' own container, `crew-<trial>`, removed after each run
+			const runner = testRunnerFor(box, this.runTests, this.docker);
 			const home = dirname(this.store.dir);
 			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job).granted]; // what a job of this repo gets today
 			const tier2 = settingsTier2Globs(repo, home);
@@ -214,7 +236,7 @@ export class Bench {
 				const head = await this.env.headOf(cwd);
 				if (head === head0) return void stop("commit");
 				if (tests) {
-					const res = await this.runTests(cwd, t.testCommand!);
+					const res = await runTestsTidy(this.tidy, cwd, t.testCommand!, runner).finally(() => (box.sandbox ? removeSandbox(box.sandbox, this.docker).catch(() => undefined) : undefined));
 					t.tested = { sha: head, exitCode: res.exitCode, ...(res.exitCode && res.output ? { output: res.output.slice(-4000) } : {}) };
 					r.bench.testsPassed = res.exitCode === 0;
 					await verify();
@@ -265,7 +287,7 @@ export function formatBench(run: BenchRun): string {
 	return [
 		`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}  engine ${run.engine}${run.note ? `  (${run.note})` : ""}`,
 		...run.jobs.flatMap((j) => [
-			`  ${j.jobId}  ${j.status}${j.stop ? ` (${j.stop})` : ""}${j.error ? `: ${j.error}` : ""}  ${j.task}`,
+			`  ${j.jobId}  ${j.status}${j.stop ? ` (${j.stop})` : ""}${j.error ? `: ${j.error}` : ""}${j.testsNote ? `; ${j.testsNote}` : ""}  ${j.task}`,
 			`    now:    ${side(j.bench)}${Object.keys(j.touches).length ? ` [${Object.entries(j.touches).map(([c, n]) => `${c} ${n}`).join(", ")}]` : ""}`,
 			`    before: ${side(j.original)}`,
 			...(j.cleanup ? [`    cleanup failed: ${j.cleanup}`] : []),

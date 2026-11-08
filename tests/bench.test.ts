@@ -180,14 +180,37 @@ describe("crew bench (#178, ADR 0025)", () => {
 		assert.throws(() => pickBenchJobs(store, ["j202611080002ab12"]), /is working: crew bench replays only finished/);
 	});
 
+	test("tests run as the job flow runs them: in the sandbox container with one, never on the host for a job that had one (review B)", async () => {
+		const reply = { planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] };
+		const boxed = setUp(reply, { runTests: true, testCommand: "npm test" }, SANDBOXED);
+		const run = await boxed.bench.run([boxed.job], 5);
+		assert.equal(run.jobs[0].bench.testsPassed, true, run.jobs[0].error);
+		assert.deepEqual(boxed.tests, [], "not on the host");
+		assert.ok(boxed.docker.calls.some((c) => c[0] === "exec" && c.at(-1)?.endsWith("npm test")), "in the container");
+		assert.equal(boxed.docker.containers.size, 0, "its container removed");
+		boxed.clean();
+		const was = setUp(reply, { runTests: true, testCommand: "npm test", sandboxCfg: SANDBOXED.sandbox });
+		const r2 = await was.bench.run([was.job], 5);
+		assert.deepEqual([was.tests, r2.jobs[0].testsNote, r2.jobs[0].bench.testsPassed], [[], "tests not run: no sandbox", undefined]);
+		assert.match(formatBench(r2), /; tests not run: no sandbox/);
+		was.clean();
+		const lines: string[] = [];
+		const host = setUp(reply, { runTests: true, testCommand: "npm test" });
+		await benchMain([], host.store, (l) => lines.push(l), { configFor: () => DEFAULTS, bench: async () => host.bench });
+		assert.match(lines.join("\n"), /WARNING: crew runs the test command of j202611080000ab12 on this machine, outside the permission gate/);
+		lines.length = 0;
+		await benchMain([], host.store, (l) => lines.push(l), { configFor: () => SANDBOXED, bench: async () => host.bench });
+		assert.doesNotMatch(lines.join("\n"), /WARNING/, "in the container: nothing on the host");
+	});
+
 	test("crew bench prints the estimate and spends nothing without --yes; a step may not start it", async () => {
 		const s = setUp({});
 		const lines: string[] = [];
 		let made = 0;
-		const make = async () => (made++, s.bench);
+		const make = { configFor: () => DEFAULTS, bench: async () => (made++, s.bench) };
 		assert.equal(await benchMain([], s.store, (l) => lines.push(l), make), 0);
 		assert.equal(made, 0);
-		assert.match(lines.join("\n"), /1 job \(j202611080000ab12\), estimate \$1\.50 \(what they cost\), cap \$5\. It never pushes or opens a PR\.\nnothing spent: run again with --yes/);
+		assert.match(lines.join("\n"), /1 job \(j202611080000ab12\), estimate \$1\.50 \(what they cost\), cap \$5\. crew bench itself never pushes or opens a PR\.\nnothing spent: run again with --yes/);
 		await assert.rejects(benchMain(["--last", "0"], s.store, () => {}, make), /--last must be/);
 		await assert.rejects(benchMain(["--jobs", "a", "--last", "2"], s.store, () => {}, make), /choose one/);
 		await assert.rejects(benchMain(["--go"], s.store, () => {}, make), /unknown argument --go/);
