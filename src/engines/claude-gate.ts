@@ -137,8 +137,21 @@ export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "
 	const command = raw.replace(/\\\r?\n/g, "");
 	if (rules.isReadOnly(command)) return false;
 	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return true;
-	const tokens = rules.shellWords(command).flatMap((w) => w.split(/[\s;&|<>()`'"$={}]+/));
+	const words = rules.shellWords(command);
+	if (uncheckable(command, words)) return true;
+	const tokens = words.flatMap((w) => w.split(/[\s;&|<>()`'"$={}]+/));
 	return tokens.some((t) => isAgent(t.replace(/\\/g, "")) || isAgent(t.replace(/\\/g, "/")));
+}
+
+/**
+ * Shell syntax that can spell a program's name in ways the word checks cannot follow (#172): fail closed on it instead of chasing
+ * spellings. A backtick or an extglob opener (`@(` `*(` `+(` `?(` `!(`) anywhere; an expansion (`$name`, `${`, `$(`, `$'...'`), which
+ * can join a name from parts; in a word, a brace group (`{c,}laude`, `cl{a,}ude`) or a bracket expression the glob match does not
+ * read (`[^`, `[[:alpha:]]`, `[]`, `[=`, `[.`).
+ */
+function uncheckable(command: string, words: string[]): boolean {
+	if (command.includes("`") || /[@*+?!]\(/.test(command) || /\$[\w{('"]/.test(command)) return true;
+	return words.some((w) => /\{[^}]*\}|\{[^}]*,/.test(w) || /\[[\^\[\]:=.]/.test(w));
 }
 
 /** `p` through its symlinks: the real path of the deepest folder that exists, with the rest as given. */
@@ -208,7 +221,7 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 	};
 	if (tool === "Bash") {
 		if (typeof input.command !== "string") return "Bash call with no command";
-		if (startsAgent(input.command, rules)) return `crew ${ctx.role} may not run a command that names a nested agent (claude or pi): one would run with no crew gate: ${input.command}`;
+		if (startsAgent(input.command, rules)) return `crew ${ctx.role} may not run a command that names a nested agent (claude or pi) or uses shell syntax crew cannot check: an agent would run with no crew gate: ${input.command}`;
 		return gateDecision({ ...base, tool: "bash", command: input.command }, rules)?.reason;
 	}
 	const file = FILE_TOOLS[tool];
