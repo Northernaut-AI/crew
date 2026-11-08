@@ -33,7 +33,11 @@ src/
   engines/          select.ts, durable.ts, durable-gate.ts, claude*.ts, jev.ts, jev-broker.ts
   sandbox.ts        Docker sandbox for local jobs
   git-guard.ts      filter-driver pins for crew's own git commands
-  stats.ts          crew stats
+  stats.ts          crew stats: step time and cost per role
+  stats-cli.ts      crew stats and crew bench: their arguments and output
+  metrics.ts        the outcome metrics: person touches by cause, rounds, park rate, PRs (#177)
+  job-events.ts     each stop for a person and each person's answer, on the job (#177)
+  bench.ts          crew bench: past jobs again in scratch worktrees (#178)
   budget.ts         the spending cap for all jobs
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
@@ -579,6 +583,54 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `jobStats` | Step time and cost for each role, from all jobs. |
 | `formatStats` | The table that `crew stats` prints. |
 
+## src/stats-cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `statsMain` | `crew stats [--days N] [--folder X] [--json]`: the step table, the spending cap and the outcome metrics; `--json` has them under `outcomes`. |
+| `benchMain` | `crew bench`: picks the jobs, prints the estimate and the cap, and runs only with `--yes` (and not while crew's spending cap is reached). Returns the exit code: 1 when the run did not finish. |
+| `realBench` | The bench `--yes` runs: CREW_ENGINE's engine, `GitTrialEnv`, the settings' config, the host test runner. |
+
+## src/job-events.ts
+
+The one fact the metrics need that a job file did not keep (#177, ADR 0025). A job saved before has no `events`: its touches are unknown.
+
+| Name | Purpose |
+| --- | --- |
+| `TouchCause`, `TOUCH_CAUSES`, `JobEvent` | The causes of a person touch, and one entry: a stop (`kind: "stop"`) or a person's answer (`kind: "person"`, `act`: approve, reject or resume). |
+| `stopCause` | Why a job waits now, from its status, `pendingCommands`, `syncMerge`, `verdict`, `triage` and note. |
+| `stopEvent` | `Crew.stop`: a status that waits for a person is a stop. At most 200 entries a job. |
+| `personEvent` | Approve, reject, and the resume of a `failed` or `over_budget` job: a person touch, with the cause of the stop it answers. |
+
+## src/metrics.ts
+
+Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only; no network.
+
+| Name | Purpose |
+| --- | --- |
+| `DEFAULT_METRICS_DAYS`, `MAX_METRICS_DAYS` | The window: 30 days by default, at most 3650. |
+| `Tally`, `JobMetrics`, `MetricsTotals`, `Metrics` | Types. A field that is absent is unknown, never 0. |
+| `revertedJobs` | Jobs with a `reverted` outcome in `decisions.jsonl`. A broken line is skipped. |
+| `jobMetrics` | One job: touches by cause, park, round limit, rounds, automatic answers and judge grants (worked, failed, open), pushed, merged by crew and reverted (`job.autoMerge` when a job has it, #116, #189), cost. |
+| `totals` | The totals of some jobs, with touches per known job, park rate, rounds per job and cost per merged PR. |
+| `outcomeMetrics` | The jobs created in the last `days`, of all folders or one (its main checkout, `folderKey`), with a total per folder. |
+| `totalsLines`, `formatMetrics` | What `crew stats` prints. |
+
+## src/bench.ts
+
+`crew bench` (#178, ADR 0025). Tier 2: it spends money.
+
+| Name | Purpose |
+| --- | --- |
+| `BENCH_LAST` | How many finished jobs it replays when you name none: 5. |
+| `BenchEnv` | The trial work it needs: `TrialEnv`'s, and `removeWorktree`. |
+| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. |
+| `startCommit` | The commit a job started from (its first worker step's `headBefore`). |
+| `pickBenchJobs` | The jobs you named, each a finished local job with a plan and a start commit, or the newest of them. |
+| `benchTotals` | The totals of one side. |
+| `Bench` | The run. Methods: `run`, `replay`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
+| `formatBench` | What `crew bench` prints: each job now and before, and the totals. |
+
 ## src/git-guard.ts
 
 Crew's own `git status`, `add`, `commit` and `checkout` in a job tree run the filter drivers in the tree's git config. A step could write one, so crew pins them when a job starts (#80).
@@ -922,13 +974,24 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 
 | Name | Purpose |
 | --- | --- |
-| `Improver` | The run. Methods: `run`, `armRun`, `workSample`, `reviewSample`, `replay`, `step`, `guard`, `verify`, `budgetNote`, `save`, `finish`, `commitMessage`. |
-| `IMPROVE_CAP_USD`, `SAMPLES`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` | Limits. See [crew improve](improve.md#limits). |
-| `BudgetExceeded`, `RealRepoTouched` | Errors that stop a run. |
+| `Improver` | The run. Methods: `run`, `armRun`, `workSample`, `reviewSample`, `replay`, `step` (through `TrialRunner`), `guard`, `verify`, `budgetNote`, `save`, `finish`, `commitMessage`. |
+| `SAMPLES` | Runs per arm. `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` and `BudgetExceeded` are in `src/improve/trial.ts`, re-exported here. See [crew improve](improve.md#limits). |
+| `RealRepoTouched` | The error that stops a run when a trial changed the real repo. |
 | `isFinished` | True for jobs that improve can learn from. |
 | `knownBad`, `knownGood` | The commits for reviewer tests. |
 | `totalCost` | All money that the run spent. |
 | `judgePrompt`, `listSkillFiles` | Helpers. |
+
+## src/improve/trial.ts
+
+One trial step under a run's own cap, shared by `crew improve` and `crew bench` (#178). Tier 2: it spends money.
+
+| Name | Purpose |
+| --- | --- |
+| `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` | Limits. See [crew improve](improve.md#limits). |
+| `TrialSpend` | What a run spent and may spend. |
+| `BudgetExceeded` | The next step would go over the cap. |
+| `TrialRunner` | Methods: `step` (the reserve first, the time limit, a fresh sandbox container, the estimate for a failed step), `removeContainers`. |
 
 ## src/improve/coach.ts
 
@@ -962,7 +1025,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | --- | --- |
 | `applyEdit` | Applies one edit. Refuses symlinks. |
 | `safeGitArgs` | Turns off Git helpers and hooks. |
-| `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `headOf`, `branchOf`, `skillsCopy`, `runCheck`, `commitEdits`. |
+| `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `removeWorktree` (crew bench: only under the trials folder, only a `bench/` branch), `headOf`, `branchOf`, `skillsCopy`, `runCheck`, `commitEdits`. |
 | `run`, `git`, `resolveCommand` | Helpers. |
 
 ## src/improve/types.ts
@@ -1074,6 +1137,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `listSkills` | The skills in the northernaut-pi checkout. |
 | `piBranches` | The current branch and the `improve/*` branches. |
 | `parseModelList` | `pi --list-models` as `provider/model` names. |
+| `systemData` | `/api/system`: the checks, the sessions, the skills, the branches and the outcome metrics of the last 30 days (#177). |
 
 ## src/panel/ui/render.js
 
@@ -1298,6 +1362,16 @@ The panel page: drawing, the address, events and live updates.
 | `followRun` | Polls a run and shows its output. |
 | `live` | Live updates, from the event stream. |
 
+## src/panel/ui/metrics.js
+
+The System page's **Outcomes** card (#177). No DOM access: the tests import it. Every value goes through `esc`.
+
+| Name | Purpose |
+| --- | --- |
+| `CAUSE_LABELS` | The words for each cause of a person touch. |
+| `outcomeRows` | The rows of one total; unknown stays unknown. |
+| `outcomesHtml` | The card: a table for all folders, and a `<details>` per folder. |
+
 ## src/panel/ui/docs.js
 
 The handbook page.
@@ -1355,6 +1429,8 @@ npm run typecheck
 | `tests/claude-gate.test.ts`, `tests/claude-engine.test.ts`, `tests/fake-claude.ts` | The Claude Code engine (#172): the tool map and the hook as a process, the fence on its imports; the argv, settings, snapshot, sessions, errors, coverage check, kill, env and router, against a fake `claude` that replays `tests/fixtures/claude-2.1.319-step.jsonl` (hand-made from the shapes of the phase 0 runs) and runs the hook; and the flag contract with an installed `claude --help` (required in CI, which installs the pinned Claude Code, #202). |
 | `tests/e2e.test.ts` | Real Pi runs |
 | `tests/stats.test.ts` | `crew stats` |
+| `tests/metrics.test.ts` | Person touches by cause, unknown for old jobs, the window and folder filters, `crew stats --json`, the Outcomes card (#177) |
+| `tests/bench.test.ts` | `crew bench` with a fake engine: the start commit, cleanup on failure, the cap, no push, the touches, `--yes` (#178) |
 | `tests/release-notes.test.ts` | The release notes |
 | `tests/upstream-watch.test.ts` | The upstream watch |
 | `tests/repo-hygiene.test.ts` | README, CODEOWNERS (every rule names @furkanemirsefa), and no source file over 400 lines |

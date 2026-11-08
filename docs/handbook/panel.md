@@ -421,6 +421,8 @@ Open it from **More**. The tab is read-only. It shows names and yes or no, never
 
 The tab also shows the northernaut-pi branch, the `improve/*` branches that wait for review, the skills, and the 20 newest Pi sessions (names only).
 
+**Outcomes** (#177) shows how often crew needed you in the last 30 days, and how its jobs ended: person touches by cause (your approve, reject or resume of a job that waited for you), the done jobs with none, the park rate, rounds per job, the jobs that stopped at the round limit, automatic answers and judge grants that worked or failed, PRs pushed, merged by crew and reverted, and the cost per merged PR. One table for all folders, then one per folder in a section that opens with Enter or Space. A job from before crew counted touches shows as unknown, never 0. For another window or one folder: [`crew stats`](cli.md#crew-stats).
+
 ## Docs
 
 **Docs** under **More**, and from 768 px the **Docs** link in the header, open this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.

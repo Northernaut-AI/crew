@@ -18,6 +18,7 @@ Read this handbook here, in `docs/handbook/`, or in the panel at `/docs`.
 | Start jobs from GitHub issues | [GitHub board](board.md) |
 | Run crew with no human, on a CI machine | [CI mode](ci-mode.md) |
 | Improve the shared skills from a finished job | [crew improve](improve.md) |
+| See how often crew needed you, or measure a change on past jobs | [crew stats](cli.md#crew-stats), [crew bench](cli.md#crew-bench) |
 | Understand the GitHub issues that a job files | [Issues a job finds](issues.md) |
 | Use the web panel | [Control panel](panel.md) |
 | Call the panel from a script | [Panel HTTP API](panel-api.md) |

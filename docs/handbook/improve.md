@@ -137,6 +137,8 @@ Crew lists each refused edit or check, with the reason, in the `rejected` field 
 - After each trial, crew compares the real repo's HEAD and status with the saved fingerprint. A difference stops the whole run.
 - The winning commit is made in a separate worktree from the local `main` of northernaut-pi. Your checkout does not change.
 
+To measure a change on past jobs as a whole (planner, worker, tests and reviewer, with today's skills, prompts, models and engine), use [`crew bench`](cli.md#crew-bench). It shares the trial step and its cap with improve.
+
 ## What it leaves behind
 
 | Item | Where |

@@ -9,6 +9,7 @@ You can also set one **spending cap for all jobs** together. See [The spending c
 | Default cap | $5 |
 | Highest cap of any job | $50 (`MAX_COST_CAP_USD`) |
 | Cap of a `crew improve` run | $5, fixed |
+| Cap of a `crew bench` run | $5 by default (`--cost-cap`, at most $50) |
 
 ## How the cap works
 
@@ -243,3 +244,5 @@ Only `settings.json` holds it, never `.crew.json`: a worker can write `.crew.jso
 | `FAILED_STEP_ESTIMATE_USD` | $0.10 | Added for a step that failed or timed out, because its real cost is unknown. |
 
 The run ends with status `over_budget` when it reaches the cap. Its cost does not go on the job.
+
+`crew bench` (#178) uses the same rules (`TrialRunner` in `src/improve/trial.ts`): the cap is `IMPROVE_CAP_USD` unless you pass `--cost-cap`, a step starts only with `STEP_RESERVE_USD` left, and a failed step counts `FAILED_STEP_ESTIMATE_USD`. It prints the estimate (what the jobs cost when they ran) and the cap first, and spends only with `--yes`. Like `crew improve`, it does not start while the spending cap for all jobs is reached, and its spend is not counted in that cap.
