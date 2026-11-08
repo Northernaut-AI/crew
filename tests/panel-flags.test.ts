@@ -16,8 +16,10 @@ describe("new job flags reach the CLI", () => {
 		assert.deepEqual(run({ task: "t", noIssues: true, costCap: 3.5 }).args, ["run", "t", "--repo", repo, "--no-issues", "--cost-cap", "3.5"]);
 	});
 
-	test("a job can pick its models, and say yes or no to auto-approve and to filing", () => {
+	test("a job can pick its models, its agent engine (#195), and say yes or no to auto-approve and to filing", () => {
 		assert.deepEqual(run({ task: "t", autoApprove: true, models: { worker: "a/b:high", planner: "c/d" } }).args, ["run", "t", "--repo", repo, "--auto-approve", "--model", "worker=a/b:high", "--model", "planner=c/d"]);
+		assert.deepEqual(run({ task: "t", engine: "claude" }).args, ["run", "t", "--repo", repo, "--engine", "claude"]);
+		assert.deepEqual(run({ task: "t", engine: "pi" }).args, ["run", "t", "--repo", repo, "--engine", "pi"]);
 		assert.deepEqual(run({ task: "t", autoApprove: false }).args, ["run", "t", "--repo", repo, "--no-auto-approve"]);
 		assert.deepEqual(run({ task: "t", skipPlanApproval: true, skipPushApproval: false }).args, ["run", "t", "--repo", repo, "--skip-plan-approval", "--no-skip-push-approval"]);
 		assert.deepEqual(run({ task: "t", skipPushApproval: true }).args, ["run", "t", "--repo", repo, "--skip-push-approval"]);
@@ -25,9 +27,11 @@ describe("new job flags reach the CLI", () => {
 		assert.deepEqual(run({ task: "t", ci: true, models: { reproducer: "a/b" } }).args, ["run", "--ci", "t", "--repo", repo, "--model", "reproducer=a/b"]);
 	});
 
-	test("no gate and no approvals together are refused", () => {
+	test("no gate and no approvals (or Claude Code engine) together are refused", () => {
 		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", autoApprove: true } as never), /permission gate/);
 		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", skipPushApproval: true } as never), /permission gate/);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", engine: "claude" } as never), /permission gate/);
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", engine: "pi" } as never).args, ["run", "t", "--repo", repo, "--engine", "pi"]);
 		assert.deepEqual(buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", autoApprove: false } as never).args, ["run", "t", "--repo", repo, "--no-auto-approve"]);
 	});
 
@@ -72,12 +76,14 @@ describe("new job flags reach the CLI", () => {
 			[{ task: "t", costCap: "5" }, /costCap/],
 			[{ task: "t", costCap: null }, /costCap/],
 			[{ task: "t", costCap: 51 }, /costCap/],
+			[{ task: "t", engine: "durable" }, /engine must be pi or claude/],
+			[{ task: "t", ci: true, engine: "claude" }, /engine is for local jobs/],
 		];
 		for (const [o, why] of bad) assert.throws(() => run(o), why, JSON.stringify(o));
 	});
 
 	test("run-only flags are refused on other actions", () => {
-		for (const k of ["confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "autoApprove", "skipPlanApproval", "skipPushApproval", "models"]) {
+		for (const k of ["confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "engine"]) {
 			assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, [k]: true } as never), new RegExp(k));
 		}
 	});
@@ -280,8 +286,8 @@ describe("new job notice", () => {
 });
 
 test("the New job form has every control, with a label; the question is on by default", () => {
-	const js = ["app.js", "core.js", "screens.js"].map((f) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8")).join("\n");
-	for (const id of ["nj-issue", "nj-confirm", "nj-hooks", "nj-issues", "nj-cap"]) assert.match(js, new RegExp(`<label for="${id}">`), id);
+	const js = ["app.js", "core.js", "screens.js", "settings.js"].map((f) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8")).join("\n");
+	for (const id of ["nj-issue", "nj-confirm", "nj-hooks", "nj-issues", "nj-cap", "nj-engine", "s-engine"]) assert.match(js, new RegExp(`<label for="${id}">`), id);
 	assert.match(js, /id="nj-confirm"[^>]* checked/);
 	assert.match(js, /id="nj-issues"[^>]*\$\{defaults\.fileIssues \? "checked" : ""\}/, "filing starts from the settings");
 	assert.match(js, /<legend>Run without approval<\/legend>/, "one title over the skips");

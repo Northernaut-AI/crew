@@ -260,7 +260,7 @@ document.addEventListener("click", async (ev) => {
 			...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
 			...filingFlags(ci, $("#nj-issues").checked),
 			...(ci ? {} : { skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked }),
-			...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
+			...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}), ...(!ci && $("#nj-engine")?.value ? { engine: $("#nj-engine").value } : {}),
 			...(models && Object.keys(models).length ? { models } : {}),
 			...(cap ? { costCap: Number(cap) } : {}),
 		};

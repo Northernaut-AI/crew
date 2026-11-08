@@ -26,7 +26,9 @@ export interface ClaudeGateContext {
 	root: string;
 	/** Crew's skills plugin for this step (CREW_CLAUDE_PLUGIN): readable, nothing else of the crew home is. */
 	pluginDir: string;
-	/** The skills the Skill tool may load (CREW_CLAUDE_SKILLS), as `crew-roles:<name>`. */
+	/** User-allowlisted plugin and skill folders (CREW_CLAUDE_EXTRA_DIRS, #195): readable, outside the project and crew home. */
+	extraDirs?: string[];
+	/** The skills the Skill tool may load (CREW_CLAUDE_SKILLS), as `crew-roles:<name>` and allowlisted plugin/skill names. */
 	skills: string[];
 	crewHome: string;
 	allowedCommands: string[];
@@ -45,8 +47,10 @@ export function contextFromEnv(env: NodeJS.ProcessEnv, rules: GateRules): Claude
 	const root = need("CREW_CLAUDE_ROOT");
 	const pluginDir = need("CREW_CLAUDE_PLUGIN");
 	if (!isAbsolute(root) || !isAbsolute(pluginDir)) throw new Error("CREW_CLAUDE_ROOT and CREW_CLAUDE_PLUGIN must be absolute paths");
+	const extraDirs = rules.parseAllowedCommands(env.CREW_CLAUDE_EXTRA_DIRS);
+	if (extraDirs.some((d) => !isAbsolute(d))) throw new Error("CREW_CLAUDE_EXTRA_DIRS must be absolute paths");
 	return {
-		role: need("CREW_ROLE"), root, pluginDir, crewHome: need("CREW_HOME"),
+		role: need("CREW_ROLE"), root, pluginDir, ...(extraDirs.length ? { extraDirs } : {}), crewHome: need("CREW_HOME"),
 		skills: rules.parseAllowedCommands(env.CREW_CLAUDE_SKILLS),
 		// As the Pi gate parses them: bad JSON or a non-string item is an empty list.
 		allowedCommands: rules.parseAllowedCommands(env.CREW_ALLOWED_COMMANDS),
@@ -278,13 +282,15 @@ const isUnder = (child: string, parent: string) => {
 	return rel === "" || !(rel === ".." || /^\.\.[\\/]/.test(rel) || isAbsolute(rel));
 };
 
-/** Where a read path lies: the project, crew's skills plugin, or neither. `~` is your home folder; `~user` cannot be checked. */
+/** Where a read path lies: the project, crew's skills plugin (or an allowlisted plugin/skill folder outside the crew home), or neither. `~` is your home folder; `~user` cannot be checked. */
 function placeOf(raw: string, ctx: ClaudeGateContext): "root" | "plugin" | undefined {
 	if (/^~[^\\/]/.test(raw)) return undefined;
 	const abs = resolve(ctx.root, raw.startsWith("~") ? join(homedir(), raw.slice(1)) : raw);
 	const real = realOf(abs);
 	if (isUnder(abs, ctx.root) && isUnder(real, realOf(ctx.root))) return "root";
 	if (isUnder(abs, ctx.pluginDir) && isUnder(real, realOf(ctx.pluginDir))) return "plugin";
+	const home = resolve(ctx.crewHome);
+	if (!isUnder(abs, home) && !isUnder(real, realOf(home)) && (ctx.extraDirs ?? []).some((d) => isUnder(abs, d) && isUnder(real, realOf(d)))) return "plugin";
 	return undefined;
 }
 

@@ -94,13 +94,21 @@ describe("claudeDecision: the tool map (#172)", () => {
 		assert.match(decide("Write", { file_path: join(root, "CLAUDE.md"), content: "x" }) ?? "", /^Tier 2 file .*CLAUDE\.md/);
 	});
 
-	test("Read, Glob and Grep stay inside the project and crew's skills", () => {
+	test("Read, Glob and Grep stay inside the project, crew's skills, and allowlisted extraDirs (#195)", () => {
+		const extra = join(tmp, "allowlisted-plugin");
+		mkdirSync(join(extra, "skills", "helper"), { recursive: true });
+		writeFileSync(join(extra, "skills", "helper", "SKILL.md"), "---\nname: helper\n---\n");
 		assert.equal(decide("Read", { file_path: join(root, "README.md") }), undefined);
 		assert.equal(decide("Glob", { pattern: "**/*.ts" }), undefined, "no path: the project");
 		assert.equal(decide("Glob", { pattern: `${root}/src/**/*.ts` }), undefined, "an absolute pattern inside the project");
 		assert.equal(decide("Grep", { pattern: "demo", path: root, glob: "*.md" }), undefined);
 		assert.equal(decide("Read", { file_path: join(plugin, "skills", "planner", "SKILL.md") }), undefined, "crew's own copy of the skills");
 		assert.equal(decide("Glob", { pattern: "**/SKILL.md", path: plugin }), undefined);
+		assert.match(decide("Read", { file_path: join(extra, "skills", "helper", "SKILL.md") }) ?? "", /may read only inside the project/, "without extraDirs: refused");
+		assert.equal(decide("Read", { file_path: join(extra, "skills", "helper", "SKILL.md") }, { extraDirs: [extra] }), undefined, "with extraDirs: allowed");
+		assert.equal(decide("Glob", { pattern: "**/SKILL.md", path: extra }, { extraDirs: [extra] }), undefined);
+		assert.match(decide("Write", { file_path: join(extra, "skills", "helper", "SKILL.md"), content: "x" }, { extraDirs: [extra] }) ?? "", /outside the project/, "extraDirs are read-only");
+		assert.match(decide("Read", { file_path: join(home, "panel", "token") }, { extraDirs: [home] }) ?? "", /may read only inside the project/, "crewHome is never readable even if passed in extraDirs");
 	});
 
 	test("a Read of ~/.claude/.credentials.json, of ../../panel/token and of the rest of the crew home is refused", () => {

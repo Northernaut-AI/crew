@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { remainingUsd } from "../src/budget.ts";
-import { checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
+import { checkExtraDirs, checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, pluginFolderName, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
 import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
 import { gateMark, markedId } from "../src/engines/claude-gate.ts";
 import { type JevAccess, jevKey } from "../src/engines/jev.ts";
@@ -417,6 +417,43 @@ describe("ClaudeEngine (#172)", () => {
 		await assert.rejects(engine().runStep(req({ budgetUsd: 0.004 })), /over budget/);
 		await assert.rejects(engine().runStep(req({ sandbox: { name: "c", root: "/r" } })), /does not support the sandbox/);
 	});
+
+	test("#195: allowlisted claude.pluginDirs (--plugin-dir) and claude.skillDirs (--add-dir) from settings.json, checked by checkExtraDirs", async () => {
+		const pDir = join(s.dir, "ext-plugin");
+		const sDir = join(s.dir, "ext-skills");
+		mkdirSync(join(pDir, ".claude-plugin"), { recursive: true });
+		writeFileSync(join(pDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "my-plugin" }));
+		mkdirSync(join(pDir, "skills", "helper"), { recursive: true });
+		writeFileSync(join(pDir, "skills", "helper", "SKILL.md"), "---\nname: helper\ndescription: helps out\n---\n# helper\n");
+		mkdirSync(join(sDir, "skills", "solo"), { recursive: true });
+		writeFileSync(join(sDir, "skills", "solo", "SKILL.md"), "---\nname: solo\ndescription: solo skill\n---\n# solo\n");
+		assert.equal(pluginFolderName(pDir), "my-plugin");
+		assert.equal(pluginFolderName(sDir), "ext-skills");
+		writeFileSync(join(s.home, "settings.json"), JSON.stringify({ claude: { pluginDirs: [pDir], skillDirs: [sDir] } }));
+		try {
+			await engine().runStep(req());
+			const { args, env } = ran();
+			const plugins = args.flatMap((a, i) => (a === "--plugin-dir" ? [args[i + 1]] : []));
+			assert.equal(plugins.length, 2, "crew-roles-plugin then allowlisted plugin");
+			assert.equal(plugins[1], pDir);
+			assert.equal(value(args, "--add-dir"), sDir);
+			assert.deepEqual(JSON.parse(env.CREW_CLAUDE_EXTRA_DIRS), [pDir, sDir]);
+			const skills = JSON.parse(env.CREW_CLAUDE_SKILLS) as string[];
+			assert.ok(skills.includes("my-plugin:helper") && skills.includes("helper") && skills.includes("solo"), skills.join(", "));
+			const sys = readFileSync(value(args, "--append-system-prompt-file"), "utf8");
+			assert.match(sys, /my-plugin:helper: helps out/);
+			assert.match(sys, /solo: solo skill/);
+		} finally {
+			rmSync(join(s.home, "settings.json"), { force: true });
+		}
+		assert.throws(() => checkExtraDirs([join(s.dir, "missing-plugin")], [], s.project, s.home), /does not exist/);
+		assert.throws(() => checkExtraDirs([s.project], [], s.project, s.home), /inside or contains the step's project/);
+		assert.throws(() => checkExtraDirs([s.home], [], s.project, s.home), /inside or contains crew's home/);
+		const badSkill = join(s.dir, "bad-plugin");
+		mkdirSync(join(badSkill, "skills", "evil"), { recursive: true });
+		writeFileSync(join(badSkill, "skills", "evil", "SKILL.md"), "---\nname: evil\nhooks:\n  PreToolUse: x\n---\n");
+		assert.throws(() => checkExtraDirs([badSkill], [], s.project, s.home), /names `hooks` in its front matter/);
+	});
 });
 
 describe("Claude Code's stream and its errors (#172)", () => {
@@ -610,7 +647,7 @@ describe("flag contract with the installed Claude Code (#172)", () => {
 			if (process.env.CREW_CLAUDE) assert.fail(`claude --help failed: ${help.error?.message ?? help.stderr}`);
 			return t.skip("Claude Code is not installed (set CREW_CLAUDE to require this check)");
 		}
-		const flags = claudeArgs({ session: "s", resume: false, model: "anthropic/m:high", tools: ["read", "bash", "edit", "write"], dir: "/x", budgetUsd: 1 }).filter((a) => a.startsWith("-"));
+		const flags = claudeArgs({ session: "s", resume: false, model: "anthropic/m:high", tools: ["read", "bash", "edit", "write"], dir: "/x", budgetUsd: 1, pluginDirs: ["/p"], skillDirs: ["/s"] }).filter((a) => a.startsWith("-"));
 		const resume = claudeArgs({ session: "s", resume: true, model: "anthropic/m", tools: ["read"], dir: "/x", budgetUsd: 1 }).filter((a) => a.startsWith("-"));
 		const listed = (f: string) => new RegExp(`(^|[\\s,])${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[\\s,=<\\[]|$)`, "m").test(help.stdout);
 		const missing = [...new Set([...flags, ...resume])].filter((f) => !listed(f));

@@ -14,6 +14,11 @@ const TIER2_OPTIONS = [
 	["proposal", "Proposal only", "The job ends with the plan as a proposal. No code is written and nothing is pushed: a person makes the change.", "Accept proposal posts the plan on the issue. Auto-pick does not pick that issue again on its own; start it by hand with Start job."],
 	["skip", "Skip on Auto-pick", "A job stops after the plan, as with Ask me.", "Auto-pick leaves risk:tier2 issues alone. Start job on one still works and asks as usual."],
 ];
+/** The `engine` setting (#195, ADR 0021): value, label, what runs on it. */
+export const ENGINE_OPTIONS = [
+	["pi", "northernaut-pi (Pi, default)", "Every step runs on Pi, with the permission gate of the northernaut-pi package."],
+	["claude", "Claude Code", "Steps whose model is anthropic/* run on Claude Code (claude -p), with crew's permission gate as a PreToolUse hook and your login in crew's config folder. Other models still run on Pi. No sandbox."],
+];
 export const JOB_ROLES = ["planner", "worker", "reviewer", "reproducer"];
 
 /** The choices the model fields offer. Empty when Pi could not list them: the fields still take a typed name. */
@@ -37,6 +42,13 @@ export async function settingsScreen() {
 	const skips = skipsOf(settings);
 	return `<div class="settings">
 		<h2>How jobs run</h2>
+		<h3>Agent engine</h3>
+		<div class="group">
+			<div class="setting col"><div class="grow"><label for="s-engine">Agent engine</label>
+				<p class="muted" id="s-engine-help">Which coding engine new local and board jobs start on. A job keeps the engine it started with. New job can choose for one job.</p></div>
+				<select id="s-engine" class="field" aria-describedby="s-engine-help s-engine-options">${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+			<dl class="options" id="s-engine-options">${ENGINE_OPTIONS.map(([, t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join("")}</dl>
+		</div>
 		<h3 id="s-skip-title">Run without approval</h3>
 		<p class="muted">Pick the approvals crew skips. Each one is its own switch.</p>
 		<div class="group" role="group" aria-labelledby="s-skip-title">
@@ -145,7 +157,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...summary, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...summary, tier2: $("#s-tier2").value, engine: $("#s-engine").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {
@@ -158,7 +170,7 @@ export async function saveSettingsForm() {
 /** New job's boxes start from the settings. A failure reaches the caller: the form never guesses an approval. */
 export async function jobDefaults() {
 	const { settings, modelChoices } = await api("/api/settings");
-	return { skips: skipsOf(settings), fileIssues: settings.fileIssues !== false, modelChoices };
+	return { skips: skipsOf(settings), fileIssues: settings.fileIssues !== false, engine: settings.engine ?? "pi", modelChoices };
 }
 
 /** The switch of the scope on screen, only when it changed: a folder's own value is written only when you set it. */

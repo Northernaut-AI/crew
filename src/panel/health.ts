@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { piRepoDir } from "../config.ts";
 import { defaultPiDir, gatePackageInstalled, gatePackageSources } from "../engine.ts";
-import { claudeLoginHint, defaultClaudeCommand, hasClaudeLogin } from "../engines/claude.ts";
+import { claudeLoginHint, defaultClaudeCommand, hasClaudeLogin, pluginFolderName } from "../engines/claude.ts";
 import { missingGateRules } from "../engines/durable-gate.ts";
 import type { GhExec } from "../pr.ts";
+import { type ClaudeSettings, type CrewSettings, readSettings } from "../settings.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
 export type Exec = GhExec;
@@ -127,14 +128,32 @@ async function rulesCheck(id: string, name: string, found: string, file: string 
 	};
 }
 
+/** The plugin and skill folders configured for Claude Code (#195): `crew-roles` and each allowlisted folder by name, or `fail` when one is missing. */
+export function claudePluginsCheck(claude: ClaudeSettings | undefined): Check {
+	const plugins = claude?.pluginDirs ?? [];
+	const skills = claude?.skillDirs ?? [];
+	const missing = [...plugins, ...skills].filter((d) => !existsSync(d));
+	if (missing.length) return { id: "claude-plugins", name: "Claude Code plugins", status: "fail", detail: `missing: ${missing.join(", ")}`, hint: "Check claude.pluginDirs and claude.skillDirs in settings.json." };
+	const names = ["crew-roles", ...plugins.map(pluginFolderName)];
+	const skillNames = skills.map((d) => basename(resolve(d)));
+	return { id: "claude-plugins", name: "Claude Code plugins", status: "ok", detail: `${names.join(", ")}${skillNames.length ? `; skills: ${skillNames.join(", ")}` : ""}` };
+}
+
 /**
- * Claude Code (#172), when CREW_ENGINE=claude or `claude` runs: its version, whether crew's own config folder has a login (by the file's
- * existence only, never its content; macOS keeps it in the Keychain), and the gate rules ClaudeEngine copies from the northernaut-pi
- * checkout. ClaudeEngine refuses a step with rules older than ab2a368, or with no login where it can see one. And whether its steps get Jev.
+ * Claude Code (#172, #195), when chosen (`CREW_ENGINE=claude` or `settings.json`) or `claude` runs: its version, whether crew's own config
+ * folder has a login (by the file's existence only, never its content; macOS keeps it in the Keychain), the gate rules ClaudeEngine copies
+ * from the northernaut-pi checkout, Jev, and the plugin folders by name.
  */
 async function claudeChecks(exec: Exec, env: Record<string, string | undefined>, home: string, piRepo: string, jev: string | undefined): Promise<Check[]> {
+	let settings: CrewSettings = {};
+	try {
+		settings = readSettings(home);
+	} catch {
+		// a broken settings.json does not stop the health check
+	}
 	const r = await exec(...piVersionArgs(env.CREW_CLAUDE ?? defaultClaudeCommand(env)));
-	if (r.code !== 0 && env.CREW_ENGINE !== "claude") return [];
+	const chosen = env.CREW_ENGINE === "claude" || settings.engine === "claude" || Boolean(settings.claude?.pluginDirs?.length || settings.claude?.skillDirs?.length);
+	if (r.code !== 0 && !chosen) return [];
 	const dir = join(home, "claude");
 	const login = hasClaudeLogin(dir);
 	const rules = join(piRepo, ...RULES);
@@ -145,6 +164,7 @@ async function claudeChecks(exec: Exec, env: Record<string, string | undefined>,
 		existsSync(rules) ? await rulesCheck("claude-gate", "Claude Code gate rules", "the northernaut-pi checkout (CREW_PI_REPO)", rules)
 			: { id: "claude-gate", name: "Claude Code gate rules", status: "fail", detail: `no ${rules}`, hint: "Claude Code steps copy the gate rules from your northernaut-pi checkout: set CREW_PI_REPO to it." },
 		claudeJevCheck(jev),
+		claudePluginsCheck(settings.claude),
 	];
 }
 

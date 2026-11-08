@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -70,7 +70,7 @@ export const STEP_STREAM = join(import.meta.dirname, "fixtures", "claude-2.1.319
  * script with a #! line. `script`: the script itself, for a test that starts it with Node.
  */
 export function fakeClaudeSetup(): { dir: string; claude: string; script: string; piRepo: string; project: string; home: string; out: string } {
-	const dir = mkdtempSync(join(tmpdir(), "crew-fake-claude-"));
+	const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "crew-fake-claude-")));
 	const script = join(dir, "claude.mjs");
 	writeFileSync(script, SCRIPT);
 	const claude = join(dir, process.platform === "win32" ? "claude.cmd" : "claude");

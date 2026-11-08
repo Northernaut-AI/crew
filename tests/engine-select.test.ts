@@ -5,8 +5,12 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { PiEngine } from "../src/engine.ts";
-import { createEngine } from "../src/engines/select.ts";
+import { createEngine, engineKind } from "../src/engines/select.ts";
+import { parseCiArgs } from "../src/ci.ts";
+import { newJob } from "../src/flow-new-job.ts";
+import { DEFAULTS } from "../src/config.ts";
 import { assertSandboxEngine } from "../src/sandbox.ts";
+import { checkClaudeSettings, checkSettings, readSettings, resolveRunOptions, saveSettings, updateSettings } from "../src/settings.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const saved = process.env.CREW_ENGINE;
@@ -61,6 +65,56 @@ describe("createEngine", () => {
 		assert.equal((await createEngine({ ci: false, job: { id: "j1", engine: "claude" } })).constructor.name, "RouterEngine", "job.engine wins over CREW_ENGINE");
 		process.env.CREW_ENGINE = "claude";
 		assert.ok((await createEngine({ ci: false, job: { id: "j1", engine: "pi" } })) instanceof PiEngine, "and the other way round");
+	});
+
+	test("#195: settings.json engine, --engine flag, and precedence (job.engine > --engine > CREW_ENGINE > settings.json > pi)", async (t) => {
+		const home = mkdtempSync(join(tmpdir(), "crew-eng-home-"));
+		t.after(() => rmSync(home, { recursive: true, force: true }));
+		delete process.env.CREW_ENGINE;
+		saveSettings(home, updateSettings({}, { engine: "claude" }));
+		assert.deepEqual(readSettings(home), { engine: "claude" });
+		assert.equal((await createEngine({ ci: false, home })).constructor.name, "RouterEngine", "settings.json engine: claude");
+		assert.ok((await createEngine({ ci: false, home, engine: "pi" })) instanceof PiEngine, "--engine pi beats settings.json");
+		assert.ok((await createEngine({ ci: true, home })) instanceof PiEngine, "--ci ignores settings.json engine");
+		assert.ok((await createEngine({ ci: false, improve: true, home })) instanceof PiEngine, "crew improve ignores settings.json engine");
+		process.env.CREW_ENGINE = "pi";
+		assert.ok((await createEngine({ ci: false, home })) instanceof PiEngine, "CREW_ENGINE beats settings.json");
+		assert.equal((await createEngine({ ci: false, home, engine: "claude" })).constructor.name, "RouterEngine", "--engine claude beats CREW_ENGINE=pi");
+		assert.ok((await createEngine({ ci: false, home, engine: "claude", job: { id: "j1", engine: "pi" } })) instanceof PiEngine, "job.engine beats --engine and settings.json");
+		delete process.env.CREW_ENGINE;
+		assert.equal(newJob("t", "/r", DEFAULTS, {}, home).engine, "claude", "newJob saves settings.json engine");
+		assert.equal(newJob("t", "/r", DEFAULTS, { engine: "pi" }, home).engine, "pi", "newJob saves --engine override");
+		assert.equal(newJob("t", "/r", DEFAULTS, { ci: {} }, home).engine, "pi", "CI job ignores settings.json engine");
+		assert.equal(engineKind({}, "claude"), "claude");
+		saveSettings(home, updateSettings(readSettings(home), { engine: "pi" }));
+		assert.deepEqual(readSettings(home), {}, "saving pi removes the key from settings.json");
+	});
+
+	test("#195: checkSettings, checkClaudeSettings and resolveRunOptions for engine and claude.pluginDirs / claude.skillDirs", () => {
+		const p1 = resolve("/opt/plugins/one");
+		const s1 = resolve("/opt/skills/two");
+		assert.deepEqual(checkSettings({ engine: "claude", claude: { pluginDirs: [`${p1}/`], skillDirs: [s1] } }), {
+			engine: "claude",
+			claude: { pluginDirs: [p1], skillDirs: [s1] },
+		});
+		assert.deepEqual(checkClaudeSettings({ pluginDirs: [], skillDirs: [] }), { pluginDirs: [], skillDirs: [] });
+		for (const bad of [
+			{ engine: "durable" },
+			{ engine: 1 },
+			{ claude: "x" },
+			{ claude: { enabledPlugins: { x: true } } },
+			{ claude: { pluginDirs: ["relative/path"] } },
+			{ claude: { pluginDirs: [" /opt/plugins/one "] } },
+			{ claude: { pluginDirs: ["/opt/a/../b"] } },
+			{ claude: { skillDirs: ['/opt/"bad"'] } },
+			{ claude: { pluginDirs: [p1, `${p1}/`] } },
+		]) {
+			assert.throws(() => checkSettings(bad), /(engine|claude)/, JSON.stringify(bad));
+		}
+		assert.equal(resolveRunOptions({ engine: "claude" }, {}, false).engine, "claude");
+		assert.equal(resolveRunOptions({ engine: "claude" }, { engine: "pi" }, false).engine, "pi");
+		assert.throws(() => resolveRunOptions({}, { engine: "claude" }, true), /does not run with crew-plain/);
+		assert.throws(() => parseCiArgs(["--ci", "task", "--engine", "claude"]), /--engine is for local jobs/);
 	});
 
 	test("durable loads the engine on demand", async (t) => {

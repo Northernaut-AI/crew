@@ -49,7 +49,8 @@ j202611021906ab12  awaiting_plan_approval  round 1  $0.42/5  /path/to/repo
 ## crew run
 
 ```
-crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issues] [--run-tests | --no-run-tests]
+crew run "<task>" [--repo <path>] [--base <branch>] [--engine <pi|claude>] [--cost-cap <usd>]
+               [--no-issues | --file-issues] [--run-tests | --no-run-tests]
                [--auto-approve | --no-auto-approve]
                [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval]
                [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]
@@ -61,6 +62,7 @@ Starts a job. The command returns when the plan is ready.
 | --- | --- | --- |
 | `--repo <path>` | current folder | The repository to work in. |
 | `--base <branch>` | origin's default branch | The branch the job starts from. The reviewer reviews against it, and the PR goes into it unless `crew approve --base` names another. Not with `--ci`, which starts from its checkout. |
+| `--engine <pi\|claude>` | settings, else `CREW_ENGINE`, else `pi` | The agent engine for this job (#195): `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest). Saved on the job (`engine`), so `crew approve` and `crew resume` keep it. Refused with `--ci` and with no permission gate (`claude`). |
 | `--cost-cap <usd>` | `.crew.json`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
 | `--no-issues` | settings, else off | The push files no issues. `crew issues <job> --file` still can. |
 | `--file-issues` | settings, else on | The job files what the steps reported when it stops, except when you reject it. Beats a global off. |

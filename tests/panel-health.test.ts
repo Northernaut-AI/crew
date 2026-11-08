@@ -191,6 +191,16 @@ describe("panel health: the Claude Code engine (#172)", () => {
 		const chosen = await checkHealth({ home, piDir, exec: fakeExec({}), env: { CREW_ENGINE: "claude" }, piRepo: join(home, "nowhere") });
 		assert.equal(byId(chosen, "claude").status, "fail", "chosen but not installed");
 		assert.equal(byId(chosen, "claude-gate").status, "fail", "no gate rules to copy");
+		assert.deepEqual([byId(chosen, "claude-plugins").status, byId(chosen, "claude-plugins").detail], ["ok", "crew-roles"]);
+		const p1 = join(home, "ext-plugin");
+		mkdirSync(join(p1, ".claude-plugin"), { recursive: true });
+		writeFileSync(join(p1, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "team-skills" }));
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ engine: "claude", claude: { pluginDirs: [p1] } }));
+		const fromSettings = await checkHealth({ home, piDir, exec, env: {}, piRepo });
+		assert.deepEqual([byId(fromSettings, "claude-plugins").status, byId(fromSettings, "claude-plugins").detail], ["ok", "crew-roles, team-skills"], "#195: plugin folders shown by name when engine: claude in settings.json");
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ engine: "claude", claude: { pluginDirs: [join(home, "missing-plugin")] } }));
+		const missingPlugin = await checkHealth({ home, piDir, exec, env: {}, piRepo });
+		assert.equal(byId(missingPlugin, "claude-plugins").status, "fail");
 	});
 
 	test("#205: whether Claude Code steps get Jev: TYPESAFE_API_KEY, else Pi's login by `pi auth check`, never a key", async () => {

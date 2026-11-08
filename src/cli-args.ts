@@ -1,4 +1,7 @@
+import { resolve } from "node:path";
+import { optionValue } from "./ci.ts";
 import { asksArgs, MAX_RESULT_CHARS } from "./flow-asks.ts";
+import { FULL_SHA, type MergeMethod } from "./pr.ts";
 
 /** Argument parsers of the commands that act on one job: moved here from src/cli.ts for its file limit. */
 
@@ -56,4 +59,27 @@ export function rejectArgs(args: string[]): { id: string; reason?: string; asks?
 	if (!ended && rest.slice(i).includes("--asks")) throw new Error("put --asks right after the job (crew reject <job> --asks <hash> [--] [reason]), or `--` before a reason that says --asks");
 	const reason = rest.slice(i).join(" ");
 	return { id, ...(reason ? { reason } : {}), ...(asks ? { asks } : {}) };
+}
+
+/** `crew merge` and `crew pr-ready`. The repo is never the current folder here: a merge names what it merges. */
+export function prArgs(args: string[]): { repo: string; pr: number; sha?: string; method?: MergeMethod } {
+	const value = (name: string) => optionValue(args, name);
+	const repo = value("--repo");
+	const pr = Number(value("--pr"));
+	if (!repo || !(Number.isInteger(pr) && pr > 0)) throw new Error("usage: crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]; crew pr-ready --repo <path> --pr <n>; crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews | --conflicts]");
+	const sha = value("--sha");
+	if (sha !== undefined && !FULL_SHA.test(sha)) throw new Error("--sha must be a full commit id (40 hex characters)");
+	const method = value("--method");
+	if (method !== undefined && !["squash", "merge", "rebase"].includes(method)) throw new Error("--method must be squash, merge or rebase");
+	return { repo: resolve(repo), pr, ...(sha ? { sha } : {}), ...(method ? { method: method as MergeMethod } : {}) };
+}
+
+/** Arguments that are not options or option values (options listed take one value). */
+export function positional(args: string[], valueOptions: string[]): string[] {
+	const out: string[] = [];
+	for (let i = 0; i < args.length; i++) {
+		if (valueOptions.includes(args[i])) i++;
+		else if (!args[i].startsWith("--")) out.push(args[i]);
+	}
+	return out;
 }
