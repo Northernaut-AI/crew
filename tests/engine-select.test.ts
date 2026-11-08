@@ -95,10 +95,13 @@ describe("dependency fence", () => {
 		}
 	});
 
-	test("only src/engines/durable.ts imports @earendil-works packages", () => {
+	test("only src/engines/durable.ts imports @earendil-works packages, and src/engines/jev.ts on first use (#205)", () => {
 		const files = (readdirSync(join(root, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
-		const bad = files.filter((f) => f.split(sep).join("/") !== "engines/durable.ts").filter((f) => importsPiPackage(readFileSync(join(root, "src", f), "utf8")));
+		const allowed = ["engines/durable.ts", "engines/jev.ts"];
+		const bad = files.filter((f) => !allowed.includes(f.split(sep).join("/"))).filter((f) => importsPiPackage(readFileSync(join(root, "src", f), "utf8")));
 		assert.deepEqual(bad, []);
+		// jev.ts loads with the Claude Code engine and the panel: pi-ai only through import(), when a step first asks Jev.
+		assert.doesNotMatch(readFileSync(join(root, "src", "engines", "jev.ts"), "utf8").replace(/^\s*import\s+type\b.*$/gm, ""), /\bfrom\s*["'`]@earendil-works\//);
 	});
 
 	test("CLI starts without node_modules; a bad CREW_ENGINE fails only commands that need the engine", (t) => {
