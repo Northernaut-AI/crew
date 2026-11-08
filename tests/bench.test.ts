@@ -99,14 +99,14 @@ describe("crew bench (#178, ADR 0025)", () => {
 		const j = run.jobs[0];
 		assert.deepEqual(j.touches, { plan: 1, push: 1 }, "the job did not skip its approvals");
 		assert.deepEqual(j.bench, { verdict: "APPROVE", testsPassed: true, rounds: 1, touches: 2, cost: 0.6 });
-		assert.deepEqual(j.original, { verdict: "APPROVE", testsPassed: false, rounds: 2, touches: 1, cost: 1.5 });
+		assert.deepEqual(j.original, { verdict: "APPROVE", testsPassed: false, rounds: 1, touches: 1, cost: 1.5 }, "its worker rounds, not job.round");
 		assert.deepEqual([run.totals?.bench.testsPassed, run.totals?.original.testsPassed, run.costTotal], [1, 0, 0.6]);
 		assert.deepEqual([s.refs(), gitIn(s.dir, "rev-parse", "HEAD"), gitIn(s.dir, "status", "--porcelain")], [refs, head, status], "nothing pushed, the checkout as it was");
 		s.clean();
 		const saved = JSON.parse(readFileSync(join(s.home, "bench", `${run.id}.json`), "utf8")) as { jobs: unknown[] };
 		assert.equal(saved.jobs.length, 1);
 		assert.equal(JSON.stringify(s.store.load(s.job.id)), JSON.stringify(s.job), "the job file is not touched");
-		assert.match(formatBench(run), /now:    APPROVE, tests passed, 1 round, touches 2, \$0\.60 \[plan 1, push 1\]\n    before: APPROVE, tests failed, 2 rounds, touches 1, \$1\.50/);
+		assert.match(formatBench(run), /now:    APPROVE, tests passed, 1 round, touches 2, \$0\.60 \[plan 1, push 1\]\n    before: APPROVE, tests failed, 1 round, touches 1, \$1\.50/);
 	});
 
 	test("a step that fails ends that job as an error and still removes its worktree and branch", async () => {
@@ -169,6 +169,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		assert.deepEqual(run.jobs[0].touches, { park: 1, verdict: 1 });
 		assert.deepEqual([run.jobs[0].status, run.jobs[0].stop, run.jobs[0].original.touches], ["stopped", "verdict", undefined]);
 		assert.match(formatBench(run), /touches unknown/);
+		assert.deepEqual([run.totals?.bench.touches, run.totals?.bench.touchesKnown, run.totals?.original.touchesKnown], [0, 0, 0], "totals compare the same jobs: none is known before");
 		s.clean();
 	});
 
@@ -178,6 +179,9 @@ describe("crew bench (#178, ADR 0025)", () => {
 		store.save({ ...s.job, id: "j202611080001ab12", createdAt: "2026-11-02T00:00:00Z" });
 		store.save({ ...s.job, id: "j202611080002ab12", status: "working" });
 		store.save({ ...s.job, id: "j202611080003ab12", ci: { tier2Globs: [], tests: {} } as unknown as Job["ci"] });
+		store.save({ ...s.job, id: "j202611080004ab12", pushTo: "feature/x", fixPr: 9 });
+		store.save({ ...s.job, id: "j202611080005ab12", mergeBase: "main" });
+		assert.throws(() => pickBenchJobs(store, ["j202611080004ab12"]), /crew bench replays only finished/, "a fix job's replay would lack its PR");
 		assert.deepEqual(pickBenchJobs(store).map((j) => j.id), [s.job.id, "j202611080001ab12"]);
 		assert.deepEqual(pickBenchJobs(store, undefined, 1).map((j) => j.id), ["j202611080001ab12"]);
 		assert.throws(() => pickBenchJobs(store, ["j202611080002ab12"]), /is working: crew bench replays only finished/);

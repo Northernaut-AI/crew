@@ -48,5 +48,5 @@ A crash resume of a running job, a list run's own resume, crew's automatic answe
 ## Consequences
 - The owner can see touches per job by cause, and compare a bench run with the jobs' own result before a change ships.
 - Old jobs show as unknown until they age out of the window.
-- A bench run spends money: capped, confirmed, and counted toward no job. It does not replay the judge, so its touches are an upper bound.
+- A bench run spends money: capped, confirmed, and counted toward no job. It replays neither the judge nor crew's automatic first answers (ADR 0023), so its touches and stops are an upper bound. Its totals compare touches only over the jobs whose own touches are known, and rounds as worker rounds on both sides. A fix job (`fix-pr`, conflicts, review comments) is not replayed: its replay would lack the PR, the merge or the threads.
 - `src/bench.ts` and `src/improve/trial.ts` (the shared trial step) join Tier 2: they spend money. `src/step-guard.ts` joins Tier 2: it decides who may run the person-only commands. `src/metrics.ts` and `src/job-events.ts` decide no permission and stay out.

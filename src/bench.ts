@@ -65,7 +65,7 @@ export interface BenchTotals {
 	testsRun: number;
 	testsPassed: number;
 	rounds: number;
-	/** Over the jobs whose touches are known (`touchesKnown`). */
+	/** Over the jobs whose own touches are known, on both sides (`touchesKnown`). */
 	touches: number;
 	touchesKnown: number;
 	cost: number;
@@ -86,7 +86,8 @@ export interface BenchRun extends TrialSpend {
 const plan = (j: Job) => j.steps.find((s) => s.role === "planner" && s.status === "done")?.output;
 /** The commit a job started from, as crew improve takes it. */
 export const startCommit = (j: Job): string | undefined => j.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
-const benchable = (j: Job) => isFinished(j) && !j.ci && !!plan(j) && !!startCommit(j);
+/** A fix job (`fix-pr`, its conflicts or review comments) is left out: its replay would lack the PR, the merge or the threads. */
+const benchable = (j: Job) => isFinished(j) && !j.ci && !j.pushTo && !j.mergeBase && !j.reviewComments && j.fixPr === undefined && !!plan(j) && !!startCommit(j);
 
 /** The jobs to replay: `ids` in that order, each a finished local job with a plan and a start commit, or the newest `last` of them. */
 export function pickBenchJobs(store: Store, ids?: string[], last = BENCH_LAST): Job[] {
@@ -103,8 +104,8 @@ export function pickBenchJobs(store: Store, ids?: string[], last = BENCH_LAST): 
 const spent = (run: BenchRun) => Math.round((run.jobs.reduce((a, j) => a + j.bench.cost, 0) + run.failedStepCost) * 10_000) / 10_000;
 const sum = (xs: BenchSide[], f: (s: BenchSide) => number) => xs.reduce((a, s) => a + f(s), 0);
 
-export function benchTotals(sides: BenchSide[]): BenchTotals {
-	const known = sides.filter((s) => s.touches !== undefined);
+/** The totals of one side; the touches only over `known`, the same jobs on both sides (those whose own touches are known). */
+export function benchTotals(sides: BenchSide[], known: BenchSide[]): BenchTotals {
 	return {
 		jobs: sides.length, approved: sides.filter((s) => s.verdict === "APPROVE").length, testsRun: sides.filter((s) => s.testsPassed !== undefined).length,
 		testsPassed: sides.filter((s) => s.testsPassed).length, rounds: sum(sides, (s) => s.rounds), touches: sum(known, (s) => s.touches!), touchesKnown: known.length,
@@ -112,10 +113,10 @@ export function benchTotals(sides: BenchSide[]): BenchTotals {
 	};
 }
 
-/** The job as it ran: the facts its file holds. */
+/** The job as it ran: the facts its file holds. Rounds: its worker rounds, as the replay counts them (`round` also counts a reviewer's re-run). */
 function originalSide(j: Job): BenchSide {
 	const touches = jobMetrics(j).touchTotal;
-	return { ...(j.verdict ? { verdict: j.verdict } : {}), ...(j.tested ? { testsPassed: j.tested.exitCode === 0 } : {}), rounds: j.round, ...(touches !== undefined ? { touches } : {}), cost: j.costTotal };
+	return { ...(j.verdict ? { verdict: j.verdict } : {}), ...(j.tested ? { testsPassed: j.tested.exitCode === 0 } : {}), rounds: new Set(j.steps.filter((s) => s.role === "worker").map((s) => s.round)).size, ...(touches !== undefined ? { touches } : {}), cost: j.costTotal };
 }
 
 /**
@@ -178,7 +179,8 @@ export class Bench {
 		} finally {
 			await this.trials.removeContainers().catch((e) => (run.note = `${run.note ? `${run.note}; ` : ""}${e instanceof Error ? e.message : e}`));
 			run.costTotal = spent(run);
-			run.totals = { bench: benchTotals(run.jobs.map((j) => j.bench)), original: benchTotals(run.jobs.map((j) => j.original)) };
+			const known = run.jobs.filter((j) => j.original.touches !== undefined);
+			run.totals = { bench: benchTotals(run.jobs.map((j) => j.bench), known.map((j) => j.bench)), original: benchTotals(run.jobs.map((j) => j.original), known.map((j) => j.original)) };
 			this.save(run);
 		}
 		return run;
