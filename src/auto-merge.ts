@@ -140,7 +140,8 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 	const files = (await prFiles(origin, s.pr, d.exec, d.cwd, pr.changedFiles)).map((f) => f.path); // GitHub's list: what would merge
 	// CI config, then what the CI config at the head names as local (fix round 3): a read that fails throws, so no merge
 	const known = tier2Hits(files, CI_GLOBS);
-	const ci = known.length ? known : tier2Hits(files, await ciGlobsAt(origin, pr.head, d.exec, d.cwd));
+	if (!known.length && s.ciGlobs?.sha !== pr.head) s.ciGlobs = { sha: pr.head, globs: await ciGlobsAt(origin, pr.head, d.exec, d.cwd) }; // once per head
+	const ci = known.length ? known : tier2Hits(files, s.ciGlobs!.globs);
 	if (ci.length) return { leave: `it changes CI (${few(ci)}), so its own checks cannot be trusted: a person merges it` };
 	s.base ??= job.prBase ?? (await defaultBranch(origin, d.exec, d.cwd)); // where crew opened it
 	const why = await notYet(d, job, s, pr, origin);

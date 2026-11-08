@@ -65,6 +65,8 @@ export interface AutoMergeState {
 	pr: number;
 	/** The PR's base branch, from its first look. */
 	base?: string;
+	/** The CI globs at the PR's head (`ciGlobsAt`), read once per head commit (fix round 4). */
+	ciGlobs?: { sha: string; globs: string[] };
 	/** After crew's merge: the merge commit, its parent, and the checks that passed on the parent. */
 	merged?: { sha?: string; parent?: string; green?: string[] };
 	/** The checks that failed on the merge commit and got one re-run (#189): the red run's id, and whether GitHub took the re-run. */

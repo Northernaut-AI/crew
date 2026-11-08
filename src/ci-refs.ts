@@ -9,8 +9,12 @@ import { ghFor } from "./list-pr.ts";
 import { CI_GLOBS } from "./list-stops.ts";
 import { type GhExec, type GitHubRepo, lines } from "./pr.ts";
 
-/** More CI files than this at one head is unknown: crew does not merge. */
+/** More than this at one head is unknown, so crew does not merge (fix round 4): CI files read, lines parsed, local paths named. */
 export const MAX_CI_FILES = 200;
+export const MAX_CI_LINES = 20_000;
+export const MAX_CI_REFS = 500;
+/** Path tests between two turns of the event loop: the panel's server runs on the same loop. */
+const SLICE = 2000;
 
 type Kind = "github" | "gitlab" | "azure" | "jenkins";
 
@@ -51,8 +55,9 @@ export function localRefs(path: string, kind: Kind, text: string): string[] {
 
 /**
  * The CI globs for one PR: `CI_GLOBS`, plus every file the CI config at `sha` names as local, and what those name in turn (an action's own
- * `uses: ./`, an included or template file). Throws when GitHub cuts the tree short, a file cannot be read, or there are more than
- * `MAX_CI_FILES` to read.
+ * `uses: ./`, an included or template file). Throws when GitHub cuts the tree short, a file cannot be read, or a cap is passed
+ * (`MAX_CI_FILES`, `MAX_CI_LINES`, `MAX_CI_REFS`). It hands the event loop back every `SLICE` path tests. Auto merge keeps the answer per
+ * head commit.
  */
 export async function ciGlobsAt(origin: GitHubRepo, sha: string, exec: GhExec, cwd: string): Promise<string[]> {
 	const { api } = ghFor(origin, exec, cwd);
@@ -60,17 +65,25 @@ export async function ciGlobsAt(origin: GitHubRepo, sha: string, exec: GhExec, c
 	if (!tree.split(/\r?\n/).some((l) => l.trim() === "false")) throw new Error("GitHub gave no whole file tree of the PR's head");
 	const blobs = new Map(lines<{ path: string; sha: string }>(tree).map((b) => [b.path, b.sha]));
 	const queue = [...blobs.keys()].flatMap((p) => (kindOf(p) ? [{ path: p, kind: kindOf(p)! }] : []));
+	const yamls = [...blobs.keys()].filter((p) => /\.ya?ml$/i.test(p)); // what a reference can lead on to
 	const globs = new Set(CI_GLOBS);
 	const read = new Set<string>();
+	let lineCount = 0;
+	let tests = 0;
 	while (queue.length) {
 		const { path, kind } = queue.shift()!;
 		if (read.has(path)) continue;
 		if (read.add(path).size > MAX_CI_FILES) throw new Error(`more than ${MAX_CI_FILES} CI files to read at the PR's head`);
 		const text = await api(`git/blobs/${blobs.get(path)}`, 'if .encoding == "base64" then .content | @base64d else error("no content") end', false);
+		if ((lineCount += text.split("\n").length) > MAX_CI_LINES) throw new Error(`more than ${MAX_CI_LINES} lines of CI config at the PR's head`);
 		for (const glob of localRefs(path, kind, text).filter((g) => !globs.has(g))) {
-			globs.add(glob);
+			if (globs.add(glob).size > CI_GLOBS.length + MAX_CI_REFS) throw new Error(`more than ${MAX_CI_REFS} local paths named by the CI config at the PR's head`);
+			if (kind === "jenkins") continue;
 			const re = globToRegex(glob);
-			if (kind !== "jenkins") for (const p of blobs.keys()) if (re.test(p) && /\.ya?ml$/i.test(p)) queue.push({ path: p, kind }); // what it names, read the same way
+			for (const p of yamls) {
+				if (re.test(p)) queue.push({ path: p, kind }); // what it names, read the same way
+				if (++tests % SLICE === 0) await new Promise((next) => setImmediate(next));
+			}
 		}
 	}
 	return [...globs];

@@ -891,7 +891,7 @@ CI config outside the known CI paths: the files that the CI config at a PR's hea
 | Name | Purpose |
 | --- | --- |
 | `localRefs` | The globs one CI file names as local, read wide on purpose: GitHub's `uses: ./dir` (the folder; `./` alone is the action at the repo's top: its `action.yml`) and an `action.yml`'s own `main`, `pre`, `post` and `image` files, GitLab's `include` (`local:` and any .yml path that is not a URL), Azure's `template:` (from the repo's top and from the file's folder; not `x.yml@repo`), a Jenkinsfile's `load`. |
-| `ciGlobsAt`, `MAX_CI_FILES` | `CI_GLOBS` plus every file the CI config at a commit names as local, and what those name in turn, read from GitHub's tree and blobs. Throws when the tree is cut short, a file cannot be read, or there are more than `MAX_CI_FILES` (200) to read. |
+| `ciGlobsAt`, `MAX_CI_FILES`, `MAX_CI_LINES`, `MAX_CI_REFS` | `CI_GLOBS` plus every file the CI config at a commit names as local, and what those name in turn, read from GitHub's tree and blobs. Throws (unknown: no merge) when the tree is cut short, a file cannot be read, or a cap is passed: 200 CI files, 20000 lines, 500 local paths. It hands the event loop back every 2000 path tests. Auto merge keeps the answer per head commit (`ciGlobs` in its state). |
 
 | Name | Purpose |
 | --- | --- |

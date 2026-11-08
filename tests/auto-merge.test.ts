@@ -10,7 +10,7 @@ import { callsFile } from "../src/calls.ts";
 import { listPrecedents, precedentsFor, recordDecisions, recordOutcome } from "../src/decisions.ts";
 import { Crew } from "../src/flow.ts";
 import { type RequiredCheck, requiredChecks } from "../src/merge-gh.ts";
-import { localRefs } from "../src/ci-refs.ts";
+import { ciGlobsAt, localRefs, MAX_CI_LINES, MAX_CI_REFS } from "../src/ci-refs.ts";
 import { defaultBranch } from "../src/list-pr.ts";
 import { type GhExec, jsonValue, oneLine } from "../src/pr.ts";
 import { autoMergeFor, checkSettings, updateSettings } from "../src/settings.ts";
@@ -843,6 +843,39 @@ describe("auto merge never merges a PR that changes CI (fix round 2)", () => {
 			assert.match(job.autoMerge?.result ?? "", /left PR #7 open: 30 minutes passed \(last look: a GitHub read failed/);
 		});
 	}
+
+	test("the CI config at a head is read once per head commit, not at every look (fix round 4)", async () => {
+		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] }, onLook: (n, gh) => n === 3 && (gh.required = [{ name: "ci", bucket: "pass" }]) });
+		await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 1);
+		assert.equal(s.gh.calls.filter((c) => c.some((x) => x.includes("git/trees/"))).length, 1, "one tree read over four looks");
+	});
+
+	for (const [what, text, note] of [["too many local paths", Array.from({ length: MAX_CI_REFS + 1 }, (_, i) => `- uses: ./d${i}`).join("\n"), /more than 500 local paths/], ["too many lines", "x\n".repeat(MAX_CI_LINES + 1), /more than 20000 lines/]] as const) {
+		test(`over a cap the CI config is unknown, so crew does not merge: ${what} (fix round 4)`, async () => {
+			const s = setup({ gh: { tree: { [WF]: text, "src/a.ts": "" } } });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(s.merges().length, 0);
+			assert.match(job.autoMerge?.result ?? "", note);
+		});
+	}
+
+	test("the reference read hands the event loop back between slices (fix round 4)", async () => {
+		const tree: Record<string, string> = { [WF]: "- uses: ./tools/act\n", ".github/workflows/z.yml": "" };
+		for (let i = 0; i < 5000; i++) tree[`tools/act/f${i}.yml`] = "";
+		let turned = false;
+		let turnedBySecondRead: boolean | undefined;
+		const exec: GhExec = async (_cmd, args) => {
+			const path = args[1];
+			if (path.includes("git/trees/")) return { code: 0, out: ["false", ...Object.keys(tree).map((p, i) => JSON.stringify({ path: p, sha: `blob${i}` }))].join("\n") };
+			const i = Number(/blob(\d+)$/.exec(path)![1]);
+			if (i === 1) turnedBySecondRead ??= turned;
+			return { code: 0, out: Object.values(tree)[i] };
+		};
+		setImmediate(() => (turned = true));
+		await assert.rejects(ciGlobsAt({ host: "github.com", owner: "o", name: "r", slug: "o/r" }, HEAD, exec, "/"), /more than 200 CI files/);
+		assert.equal(turnedBySecondRead, true, "a timer ran between the first file's references and the next read");
+	});
 
 	test("uses: ./ makes CI of the root action.yml and what it names, not of the whole repo (fix round 4)", async () => {
 		const s = setup({ gh: { tree: { [WF]: "steps:\n  - uses: ./\n", "action.yml": "runs:\n  main: dist/index.js\n", "dist/index.js": "", "src/a.ts": "" } } });
