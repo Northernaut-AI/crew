@@ -11,7 +11,7 @@ import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSetting
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
-import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts";
+import { parseModelList, systemData } from "./pi.ts";
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
@@ -301,13 +301,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 					return sendJson(res, 200, { ...state, jobs, github: { error: redact(e instanceof Error ? e.message : "error") } });
 				}
 			}
-			case "/api/system":
-				return sendJson(res, 200, {
-					checks: await health.get(),
-					sessions: listPiSessions(piDir),
-					skills: listSkills(piRepo),
-					branches: await piBranches(piRepo, exec),
-				});
+			case "/api/system": // and the outcome metrics (#177)
+				return sendJson(res, 200, await systemData({ checks: health.get(), piDir, piRepo, exec, home, jobs: listJobs(home) }));
 			case "/api/runs":
 				return sendJson(res, 200, runner.list());
 			case "/api/folders":

@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { safeGitArgs } from "../improve/env.ts";
-import type { Exec } from "./health.ts";
+import { outcomeMetrics } from "../metrics.ts";
+import type { Job } from "../types.ts";
+import type { Check, Exec } from "./health.ts";
 
 /** Read-only view of Pi and northernaut-pi. Nothing here changes a file or a branch. */
 
@@ -54,4 +56,9 @@ export async function piBranches(piRepo: string, exec: Exec): Promise<{ current?
 		current: cur.code === 0 ? cur.out.trim() || undefined : undefined,
 		improve: imp.code === 0 ? imp.out.split(/\r?\n/).map((l) => l.replace(/^[*+\s]+/, "").trim()).filter(Boolean) : [],
 	};
+}
+
+/** `/api/system`: the connections, northernaut-pi's branches, skills and Pi sessions, and the outcome metrics of the last 30 days (#177). */
+export async function systemData(o: { checks: Promise<Check[]>; piDir: string; piRepo: string; exec: Exec; home: string; jobs: Job[] }) {
+	return { checks: await o.checks, sessions: listPiSessions(o.piDir), skills: listSkills(o.piRepo), branches: await piBranches(o.piRepo, o.exec), metrics: outcomeMetrics(o.jobs, o.home) };
 }

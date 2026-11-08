@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { personEvent, stopCause, stopEvent, TOUCH_CAUSES, type TouchCause } from "../src/job-events.ts";
 import { formatMetrics, jobMetrics, outcomeMetrics } from "../src/metrics.ts";
 import { statsMain } from "../src/stats-cli.ts";
+import { CAUSE_LABELS, outcomesHtml, outcomeRows } from "../src/panel/ui/metrics.js";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/types.ts";
 import { tinyCrew } from "./fake-crew.ts";
@@ -143,5 +144,35 @@ describe("the flow records stops and answers", () => {
 		assert.equal(j.status, "failed");
 		await crew.resume(j.id);
 		assert.deepEqual(jobMetrics(store.load(j.id)).touches, { failed: 1 });
+	});
+});
+
+describe("the System page's Outcomes card", () => {
+	const evil = `/r/<img src=x onerror=alert(1)>`;
+	const home = mkdtempSync(join(tmpdir(), "crew-m-"));
+	const m = outcomeMetrics([touched({ status: "awaiting_plan_approval", repo: evil }), job("b", { repo: "/r/b", events: undefined })], home, { now: NOW });
+
+	test("labels every cause, escapes folder names, folds each folder in a details the keyboard opens", () => {
+		assert.deepEqual(Object.keys(CAUSE_LABELS).sort(), [...TOUCH_CAUSES].sort());
+		const html = outcomesHtml(m);
+		assert.doesNotMatch(html, /<img/);
+		assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+		assert.match(html, /<section class="doc" aria-labelledby="outcomes-title"><h2 id="outcomes-title">Outcomes, last 30 days<\/h2>/);
+		assert.equal(html.match(/<details><summary>/g)?.length, 2);
+		assert.match(html, /<th scope="row">· Plan approval<\/th><td>1<\/td>/);
+		assert.equal(outcomesHtml(undefined), "");
+	});
+
+	test("a total with no known job says unknown, never 0", () => {
+		const rows = Object.fromEntries(outcomeRows(m.byFolder["/r/b"]));
+		assert.deepEqual([rows["Person touches"], rows["Done with no touch"], rows["Park rate"], rows["Stopped at the round limit"]], ["unknown", "unknown", "unknown", "unknown"]);
+		assert.match(rows.Jobs, /1 from before crew counted touches/);
+	});
+
+	test("the page loads it: screens.js renders it, the service worker caches it", () => {
+		const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
+		assert.match(ui("screens.js"), /\$\{outcomesHtml\(s\.metrics\)\}/);
+		assert.match(ui("sw.js"), /"\/metrics\.js"/);
+		assert.match(ui("sw.js"), /crew-panel-v26/);
 	});
 });
