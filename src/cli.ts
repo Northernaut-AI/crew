@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
-import { refuseNewJob, reservedUsd, spendLine, spendReport } from "./budget.ts";
+import { refuseNewJob } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
@@ -23,7 +23,7 @@ import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
-import { formatStats, jobStats } from "./stats.ts";
+import { statsMain } from "./stats-cli.ts";
 import { dropSentCap, withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
@@ -50,7 +50,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew publish --handoff <dir> --repo <path> [--result <file>]
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
-  crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs; crew's spending cap and the spend in its window
+  crew stats [--days <n>] [--folder <path>] [--json]   step time (p50, p95) and cost per role, from all jobs; crew's spending cap and the spend in its window;
+                                      person touches by cause, rounds, park rate, automatic answers, PRs, for jobs of the last --days (default 30)
   crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post] [--once]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands for the step that runs again
                                       (--asks: only if they are still the ones you saw), and keep them for later jobs of this repo (--once: keep none); --result: what you did or found, for the next step;
                                       a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job
@@ -252,12 +253,8 @@ async function main(argv: string[]) {
 		case "status":
 			console.log(rest[0] ? summary(store.load(rest[0])) : [store.list().map(summary).join("\n\n") || "no jobs", ...summaryLines(summaryReport(home))].join("\n\n")); // the summary of calls that can wait (#182)
 			return;
-		case "stats": {
-			const jobs = store.list();
-			const stats = { ...jobStats(jobs), spend: spendReport(readSettings(home), jobs, new Date(), reservedUsd(home)) }; // crew's spending cap and its window (#112), and running steps' reservations (#200)
-			console.log(rest.includes("--json") ? JSON.stringify(stats, null, 2) : `${formatStats(stats)}\n${spendLine(stats.spend)}`);
-			return;
-		}
+		case "stats": // and the outcome metrics (#177)
+			return void console.log(statsMain(rest, store, home));
 		case "approve":
 			{
 				const { id, base, asks, result, post, once } = approveArgs(rest);
