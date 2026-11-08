@@ -193,7 +193,7 @@ export function endGrant(job: Job, step: Step): void {
 /**
  * #69, at each step start (after the sandbox settings, and so the allowed list, are known): every command the gate cannot check
  * will park the job. Worked out again each time, so a Jev key added since clears it. With Pi, when Jev has no key and no allowed list applies. With an engine whose gate never asks Jev
- * (`asksJev` false: DurableEngine), always. A warning, not a stop; never for CI or a run with no gate. Kept in `gateWarning`, which
+ * (`asksJev` false; none of crew's since #205), always. A warning, not a stop; never for CI or a run with no gate. Kept in `gateWarning`, which
  * `crew status` and the job page show at every stop.
  */
 export function warnUnchecked(job: Job, allowed: string[] | undefined, asksJev = true, jevKey = hasJevKey()): void {

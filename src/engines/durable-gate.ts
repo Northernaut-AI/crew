@@ -1,7 +1,8 @@
 /**
  * The northernaut-pi permission gate (extensions/permission-gate.ts) as a pure decision, for DurableEngine's `beforeTool` hook.
  * Same order and the same rules as the gate for a crew role (northernaut-pi ab2a368, #22), minus Jev: anything the gate would
- * ask Jev about is blocked, since a crew step has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts).
+ * ask Jev about is refused as "Unchecked command" (`needsJev`), and the engine asks Jev after it (`jevDecision`, #205), since a
+ * crew step has no UI to confirm. Every reason matches crew's GATE_BLOCK (src/engine.ts).
  * First, for every tool, crew's own state by resolved path (the panel token, settings, job files, where a one-time grant
  * lives, ADR 0014); then, for a shell command, outbound, dangerous, read-only, Tier 2 and outside paths, the exact grants and
  * the allowed list; for a file change, Tier 2. Crew's Tier 2 globs (the job's risk map and the settings, #159) are added to the gate's list, as CREW_TIER2_GLOBS,
@@ -143,6 +144,22 @@ function decide(input: GateInput, rules: GateRules): { block: true; reason: stri
 		if (hit) return ask("Tier 2 file", hit);
 	}
 	return undefined;
+}
+
+/** northernaut-pi permission-gate.ts: Jev's rating at or above which a command is refused, and how much of a command Jev gets (#205). */
+export const JEV_THRESHOLD = 0.3;
+export const JEV_MAX_CHARS = 4000;
+
+/** The gate's refusal of a command its rules leave unchecked: the one command the Pi gate asks Jev about, after every other rule (#205). */
+export const needsJev = (reason: string | undefined, command: string): boolean => reason === ask("Unchecked command", command).reason;
+
+/** Jev's answer as a probability: a number from 0 to 1. Anything else (NaN too) is no answer, which refuses: fail closed. */
+export const jevProbability = (v: unknown): number | undefined => (typeof v === "number" && v >= 0 && v <= 1 ? v : undefined);
+
+/** The Pi gate's decision from Jev's rating (#205): below the threshold it runs; at or above, or with no answer, the gate's refusal. */
+export function jevDecision(probability: number | undefined, command: string): string | undefined {
+	if (probability === undefined) return ask("Unchecked command (Jev unavailable)", command).reason;
+	return probability >= JEV_THRESHOLD ? ask(`Jev: possibly destructive (${Math.round(probability * 100)}%)`, command).reason : undefined;
 }
 
 /**

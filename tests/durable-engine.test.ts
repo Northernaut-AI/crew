@@ -109,6 +109,31 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.doesNotMatch(seen, /SECRET-TOKEN/);
 	});
 
+	test("#205: Jev in crew's process: a safe rating runs the command, a high one or none refuses; outbound never reaches Jev", async () => {
+		const asked: string[] = [];
+		const jevOf = (p: number | Error) => async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), p instanceof Error ? Promise.reject(p) : p) });
+		const run = async (p: number | Error | undefined, command: string) => {
+			const cwd = fresh("repo");
+			const jev = p === undefined ? async () => ({ unavailable: "no key in this test" }) : jevOf(p);
+			const result = await new DurableEngine({ home: fresh("home"), models: faux({ fauxa: [bash(command), text("done")] }), piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
+			return { result, cwd };
+		};
+		const safe = await run(0.1, "echo hi > out.txt");
+		assert.ok(existsSync(join(safe.cwd, "out.txt")), "Jev rated it safe: it ran");
+		assert.deepEqual(safe.result.blocked, []);
+		assert.deepEqual((await run(0.3, "echo hi > out.txt")).result.asks, [{ command: "echo hi > out.txt", reason: "Jev: possibly destructive (30%)" }]);
+		const down = await run(new Error("down"), "echo hi > out.txt");
+		assert.deepEqual(down.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command (Jev unavailable)" }]);
+		assert.ok(!existsSync(join(down.cwd, "out.txt")));
+		assert.deepEqual(asked, ["echo hi > out.txt", "echo hi > out.txt", "echo hi > out.txt"]);
+		await run(0, "git push origin main");
+		await run(0, "rm -rf src");
+		assert.equal(asked.length, 3, "outbound and dangerous never reach Jev");
+		const none = await run(undefined, "echo hi > out.txt");
+		assert.deepEqual(none.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command" }], "no key: as before #205");
+		assert.equal(none.result.text, "done\n\nJev is not available to durable engine steps: no key in this test");
+	});
+
 	test("gate rules older than northernaut-pi ab2a368, or none, stop the step before it starts: it fails closed, never allows", async () => {
 		const gate = (body: string) => {
 			const old = fresh("old-pi");

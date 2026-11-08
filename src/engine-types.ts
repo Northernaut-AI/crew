@@ -52,6 +52,6 @@ export interface Engine {
 	runStep(request: StepRequest): Promise<StepResult>;
 	/** False when the engine cannot run steps in the sandbox (DurableEngine): crew fails a sandbox job before it starts a container. */
 	readonly sandbox?: boolean;
-	/** False when the engine's gate never asks Jev (DurableEngine): every command it cannot check is refused (#69 warning). */
+	/** False when the engine's gate never asks Jev: every command it cannot check is refused (#69 warning). Every engine of crew asks Jev since #205. */
 	readonly jev?: boolean;
 }

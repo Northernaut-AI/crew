@@ -13,7 +13,8 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
-import { gateDecision, loadGateRules, Refusals } from "./durable-gate.ts";
+import { gateDecision, jevDecision, loadGateRules, needsJev, Refusals } from "./durable-gate.ts";
+import { askJev, type JevAccess, jevAccess, withJevNote } from "./jev.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
@@ -31,24 +32,26 @@ const Sessions = defineDoc<{ ids: Record<string, number> }>({
  *   a tool it cut off is not run again: the model gets an `interrupted` error result.
  * - Tools: Pi Durable's `read`, `write`, `edit` and `bash`, as far as `req.tools` names them (no grep/find/ls, no MCP).
  * - The northernaut-pi permission gate runs as a `beforeTool` hook (src/engines/durable-gate.ts), with the rules
- *   loaded from `<piRepo>/extensions/lib/gate-rules.ts` (ab2a368 or later). There is no Jev: what would ask Jev is blocked.
+ *   loaded from `<piRepo>/extensions/lib/gate-rules.ts` (ab2a368 or later). A command the rules leave unchecked goes to Jev in
+ *   crew's process, as in the Pi gate (src/engines/jev.ts, #205); with no Jev key it is refused.
  * - Models from the environment's API keys only (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...); no Pi logins.
  */
 export class DurableEngine implements Engine {
 	readonly sandbox = false;
-	/** Its gate has no Jev: what Pi's gate would ask Jev about is refused here. */
-	readonly jev = false;
 	private readonly home: string;
 	private readonly models?: Models;
 	private readonly piRepo: string;
 	private readonly timeoutMs: number;
 	private readonly open = new Set<Harness>();
+	private readonly jevAccess: () => Promise<JevAccess>;
 
-	constructor(opts: { home?: string; models?: Models; piRepo?: string; timeoutMs?: number } = {}) {
+	/** `jev`: Jev for a step, by default `jevAccess(process.env)`. */
+	constructor(opts: { home?: string; models?: Models; piRepo?: string; timeoutMs?: number; jev?: () => Promise<JevAccess> } = {}) {
 		this.home = opts.home ?? process.env.CREW_HOME ?? join(homedir(), ".crew");
 		this.models = opts.models;
 		this.piRepo = opts.piRepo ?? piRepoDir();
 		this.timeoutMs = opts.timeoutMs ?? 45 * 60_000;
+		this.jevAccess = opts.jev ?? (() => jevAccess(process.env));
 	}
 
 	async runStep(req: StepRequest): Promise<StepResult> {
@@ -59,6 +62,8 @@ export class DurableEngine implements Engine {
 		if (slash <= 0 || !models.getModel(model.provider, model.modelId)) throw new Error(`unknown model ${req.model}`);
 		if (!(await models.getAuth(model.provider))) throw new Error(`no API key for ${model.provider}`);
 		const rules = await loadGateRules(join(this.piRepo, "extensions", "lib", "gate-rules.ts"));
+		const jev = await this.jevAccess();
+		const unavailable = "unavailable" in jev ? jev.unavailable : undefined;
 
 		let toolCalls = 0;
 		const refusals = new Refusals();
@@ -70,15 +75,17 @@ export class DurableEngine implements Engine {
 			],
 			hooks: [
 				hook(ToolTask, {
-					beforeTool: (call) => {
+					beforeTool: async (call) => {
 						toolCalls++;
 						const args = call.arguments as { command?: unknown; path?: unknown; file_path?: unknown };
 						const command = typeof args.command === "string" ? args.command : undefined;
 						const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
 						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, grantedCommands: req.grantedCommands, tier2Globs: req.tier2Globs, tier2Exclude: req.tier2Exclude, input: call.arguments, crewHome: this.home }, rules);
-						if (!decision) return undefined;
-						refusals.add(call.name, decision.reason, command?.trim());
-						return { block: decision.reason };
+						// The Pi gate's last rule, after every other (#205): Jev rates a command the rules leave unchecked.
+						const reason = "classify" in jev && needsJev(decision?.reason, command ?? "") ? jevDecision(await askJev(jev.classify, command ?? ""), command ?? "") : decision?.reason;
+						if (!reason) return undefined;
+						refusals.add(call.name, reason, command?.trim());
+						return { block: reason };
 					},
 				}),
 			],
@@ -140,7 +147,7 @@ export class DurableEngine implements Engine {
 			}
 			const text = textOf(message.content);
 			if (!text.trim()) throw new Error("durable run's final message has no text");
-			return { text, cost: (await cost(harness, conv)) - costBefore, toolCalls, ...refusals.result() };
+			return withJevNote({ text, cost: (await cost(harness, conv)) - costBefore, toolCalls, ...refusals.result() }, "durable engine", unavailable);
 		} finally {
 			clearTimeout(timer);
 			this.open.delete(harness);

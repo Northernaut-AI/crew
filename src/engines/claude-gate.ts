@@ -5,15 +5,18 @@
  * only crew's skills, and every other tool is refused. Then the same rules as the durable engine (`gateDecision`), with the lists read
  * from the environment exactly as the Pi gate reads them.
  *
+ * A command the rules leave unchecked goes to Jev through the step's broker in crew's process (`withJev`, #205), as the Pi gate asks Jev.
+ *
  * Imports only `node:` modules and ./durable-gate.ts: at a step's start crew copies this file, durable-gate.ts, the hook and the gate
  * rules into the step's folder in the crew home, and the hook runs from that copy (src/engines/claude.ts), so a worker on crew's own
  * repo cannot change what checks it.
  */
 
 import { realpathSync } from "node:fs";
+import { connect } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { gateDecision, type GateInput, type GateRules, MAX_ASK_CHARS } from "./durable-gate.ts";
+import { gateDecision, type GateInput, type GateRules, JEV_MAX_CHARS, jevDecision, jevProbability, MAX_ASK_CHARS, needsJev } from "./durable-gate.ts";
 
 /** What the hook reads from the step's environment (set by ClaudeEngine, never from crew's own shell). */
 export interface ClaudeGateContext {
@@ -61,6 +64,8 @@ export interface GateLogLine {
 	/** A Bash command, trimmed and cut to MAX_ASK_CHARS + 1; `tooLong`: measured before the cut. */
 	command?: string;
 	tooLong?: boolean;
+	/** Jev's rating of a command it was asked about, to 2 decimals, or "unavailable" for no answer (#205, the #190 park-rate data). */
+	jev?: number | "unavailable";
 }
 
 /**
@@ -80,13 +85,59 @@ export function markedId(stdout: unknown): string | undefined {
 }
 
 /** The log line for a decision. */
-export function gateLogLine(id: string, tool: string, reason: string | undefined, input: unknown): GateLogLine {
+export function gateLogLine(id: string, tool: string, reason: string | undefined, input: unknown, jev?: number | "unavailable"): GateLogLine {
 	const raw = tool === "Bash" ? (input as { command?: unknown } | undefined)?.command : undefined;
 	const command = typeof raw === "string" ? raw.trim() : undefined;
 	return {
 		tool_use_id: id, tool, decision: reason === undefined ? "allow" : "deny", ...(reason !== undefined ? { reason } : {}),
 		...(command !== undefined ? { command: command.slice(0, MAX_ASK_CHARS + 1), tooLong: command.length > MAX_ASK_CHARS } : {}),
+		...(jev !== undefined ? { jev } : {}),
 	};
+}
+
+/** The step's Jev broker, from CREW_JEV_CHANNEL and CREW_JEV_TOKEN (set by ClaudeEngine when Jev has a key), or undefined. */
+export const jevChannelFromEnv = (env: NodeJS.ProcessEnv): { channel: string; token: string } | undefined => (env.CREW_JEV_CHANNEL ? { channel: env.CREW_JEV_CHANNEL, token: env.CREW_JEV_TOKEN ?? "" } : undefined);
+
+/**
+ * Jev's rating of `command` from the step's broker (src/engines/jev-broker.ts), or undefined: no channel, a refusal, an error, a reply
+ * that is no probability, or no reply within `timeoutMs`. One command per connection, cut to JEV_MAX_CHARS as the Pi gate cuts it.
+ */
+export function askJevBroker(broker: { channel: string; token: string }, command: string, timeoutMs = 5000): Promise<number | undefined> {
+	return new Promise((done) => {
+		let buf = "";
+		const socket = connect(broker.channel);
+		const end = (p: number | undefined) => {
+			clearTimeout(timer);
+			socket.destroy();
+			done(p);
+		};
+		const timer = setTimeout(() => end(undefined), timeoutMs);
+		socket.setEncoding("utf8");
+		socket.on("error", () => end(undefined));
+		socket.on("close", () => end(undefined));
+		socket.on("connect", () => socket.write(`${JSON.stringify({ token: broker.token, command: command.slice(0, JEV_MAX_CHARS) })}\n`));
+		socket.on("data", (d) => {
+			buf = (buf + d).slice(0, 4096);
+			const nl = buf.indexOf("\n");
+			if (nl < 0) return;
+			try {
+				end(jevProbability((JSON.parse(buf.slice(0, nl)) as { probability?: unknown }).probability));
+			} catch {
+				end(undefined);
+			}
+		});
+	});
+}
+
+/**
+ * The Pi gate's last rule for a Bash command `reason` refused as unchecked (`needsJev`): Jev's rating through the broker decides
+ * (`jevDecision`), and `jev` is what the gate log records. Every other refusal, and every call with no broker, stays as it is.
+ */
+export async function withJev(tool: string, input: unknown, reason: string | undefined, broker: { channel: string; token: string } | undefined, timeoutMs?: number): Promise<{ reason: string | undefined; jev?: number | "unavailable" }> {
+	const command = tool === "Bash" ? (input as { command?: unknown } | undefined)?.command : undefined;
+	if (!broker || typeof command !== "string" || !needsJev(reason, command)) return { reason };
+	const p = await askJevBroker(broker, command, timeoutMs);
+	return { reason: jevDecision(p, command), jev: p === undefined ? "unavailable" : Math.round(p * 100) / 100 };
 }
 
 /** File changes: the gate's tool name and the input field with the path. */

@@ -1,0 +1,298 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, test } from "node:test";
+import { askJevBroker, type ClaudeGateContext, claudeDecision, withJev } from "../src/engines/claude-gate.ts";
+import { gateDecision, grantableAsk, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, needsJev } from "../src/engines/durable-gate.ts";
+import { askJev, type Classify, jevClassifier, jevKey, jevQuestion, type RunPi, withJevNote } from "../src/engines/jev.ts";
+import { jevChannelPath, MAX_JEV_REQUEST, startJevBroker, stepBroker } from "../src/engines/jev-broker.ts";
+import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
+import * as rules from "./fixtures/gate-rules.ts";
+
+/** #205: Jev for the Claude Code and durable engines: the Pi gate's decision, the key, the broker and the hook's client. No network, no real Jev. */
+const tmp = mkdtempSync(join(tmpdir(), "crew-jev-"));
+after(() => rmSync(tmp, { recursive: true, force: true }));
+const UNCHECKED = (c: string) => `Unchecked command (blocked: no UI to confirm): ${c}`;
+
+/** A fake Jev: a fixed rating, or a function of the command; counts what it was asked. */
+function fakeJev(answer: number | ((command: string) => Promise<number | undefined>)) {
+	const asked: string[] = [];
+	const classify: Classify = async (command) => {
+		asked.push(command);
+		return typeof answer === "number" ? answer : answer(command);
+	};
+	return { classify, asked };
+}
+
+describe("the Pi gate's Jev decision (#205)", () => {
+	test("below 0.3 runs; 0.3 and above, and no answer, refuse with the Pi gate's own texts, which a person may grant", () => {
+		assert.equal(JEV_THRESHOLD, 0.3);
+		assert.equal(jevDecision(0.1, "npm test"), undefined);
+		assert.equal(jevDecision(0.29, "npm test"), undefined);
+		assert.equal(jevDecision(0.3, "npm test"), "Jev: possibly destructive (30%) (blocked: no UI to confirm): npm test");
+		assert.equal(jevDecision(0.9, "npm test"), "Jev: possibly destructive (90%) (blocked: no UI to confirm): npm test");
+		assert.equal(jevDecision(undefined, "npm test"), "Unchecked command (Jev unavailable) (blocked: no UI to confirm): npm test");
+		for (const p of [0.3, 0.9, undefined]) assert.ok(grantableAsk("npm test", jevDecision(p, "npm test")!), `park and ask reads it (${p})`);
+	});
+
+	test("a rating is a number from 0 to 1; anything else is no answer", () => {
+		for (const v of [0, 0.5, 1]) assert.equal(jevProbability(v), v);
+		for (const v of [Number.NaN, -0.1, 1.1, "0.1", null, undefined, {}]) assert.equal(jevProbability(v), undefined, String(v));
+	});
+
+	test("only the unchecked refusal of that same command goes to Jev", () => {
+		const cwd = mkdtempSync(join(tmp, "gate-"));
+		const decide = (command: string) => gateDecision({ tool: "bash", command, cwd, role: "worker", input: { command } }, rules)?.reason;
+		assert.ok(needsJev(decide("echo a > f"), "echo a > f"));
+		assert.ok(!needsJev(decide("echo a > f"), "echo b > f"), "another command's refusal");
+		for (const c of ["git push origin main", "rm -rf src", "echo a > package.json", "crew approve j1"]) assert.ok(!needsJev(decide(c), c), c);
+		assert.ok(!needsJev(undefined, "ls"), "an allowed command");
+	});
+});
+
+describe("askJev and the classifier (#205)", () => {
+	test("a rating comes back; an error, a malformed answer and a hung Jev are no answer, and a hung one is told to stop", async () => {
+		assert.equal(await askJev(fakeJev(0.12).classify, "npm test"), 0.12);
+		assert.equal(await askJev(async () => Promise.reject(new Error("boom")), "npm test"), undefined);
+		assert.equal(await askJev(async () => Number.NaN, "npm test"), undefined);
+		assert.equal(await askJev((async () => "0.1") as unknown as Classify, "npm test"), undefined);
+		let stopped = false;
+		const started = Date.now();
+		assert.equal(await askJev((_, signal) => new Promise(() => signal.addEventListener("abort", () => (stopped = true))), "npm test", 100), undefined);
+		assert.ok(Date.now() - started < 2000);
+		assert.ok(stopped, "the request is aborted");
+		const long = fakeJev(0.1);
+		await askJev(long.classify, "x".repeat(JEV_MAX_CHARS + 50));
+		assert.equal(long.asked[0].length, JEV_MAX_CHARS, "cut as the Pi gate cuts it");
+	});
+
+	test("jevClassifier asks typesafe/jev-latest the Pi gate's question with the given key, and reads its rating", async () => {
+		let seen: { url: string; auth: string; body: { model?: string; state?: unknown; questions?: { destructive?: { type?: string } } } } | undefined;
+		const fetch = (async (url: string | URL, init?: RequestInit) => {
+			seen = { url: String(url), auth: new Headers(init?.headers).get("authorization") ?? "", body: JSON.parse(String(init?.body)) };
+			return new Response(JSON.stringify({ answers: { destructive: { type: "noul", noul: 0.07 } } }), { status: 200, headers: { "content-type": "application/json" } });
+		}) as typeof globalThis.fetch;
+		assert.equal(await jevClassifier("KEY-FOR-TEST", fetch)("npm test", new AbortController().signal), 0.07);
+		assert.equal(seen?.url, "https://api.typesafe.ai/v1/systemone");
+		assert.equal(seen?.auth, "Bearer KEY-FOR-TEST");
+		assert.equal(seen?.body.model, "jev-latest");
+		assert.deepEqual(seen?.body.state, jevQuestion("npm test").state);
+		assert.equal(seen?.body.questions?.destructive?.type, "noul", "the bool question on the wire");
+		const failing = (async () => new Response("no", { status: 401 })) as unknown as typeof globalThis.fetch;
+		assert.equal(await askJev(jevClassifier("KEY-FOR-TEST", failing), "npm test"), undefined, "an error result is no answer");
+	});
+
+	test("the question is the Pi gate's, word for word (northernaut-pi extensions/permission-gate.ts)", (t) => {
+		const file = join(process.env.CREW_PI_REPO ?? join(tmpdir(), "no-northernaut-pi"), "extensions", "permission-gate.ts");
+		if (!existsSync(file)) return t.skip("no northernaut-pi checkout (set CREW_PI_REPO)");
+		const gate = readFileSync(file, "utf8");
+		const q = jevQuestion("x", "win32");
+		assert.equal(q.state.shell, "git-bash on Windows");
+		assert.equal(jevQuestion("x", "linux").state.shell, "bash");
+		for (const text of [`JEV_THRESHOLD = ${JEV_THRESHOLD}`, '"classifier", "typesafe", "jev-latest"', `command.slice(0, ${JEV_MAX_CHARS})`, '"git-bash on Windows" : "bash"', q.questions.destructive.instructions, q.questions.destructive.criteria.true, q.questions.destructive.criteria.false, 'type: "bool"', "destructive: {"]) {
+			assert.ok(gate.includes(text), `permission-gate.ts has ${text}`);
+		}
+	});
+
+	test("the note on a step's text: once, only when Jev was not there and a command was refused for it", () => {
+		const r = { text: "done", cost: 0, asks: [{ command: "npm test", reason: "Unchecked command" }, { command: "make", reason: "Unchecked command" }] };
+		assert.equal(withJevNote(r, "Claude Code", "no key").text, "done\n\nJev is not available to Claude Code steps: no key");
+		assert.equal(withJevNote(r, "Claude Code", undefined).text, "done");
+		assert.equal(withJevNote({ text: "done", cost: 0 }, "Claude Code", "no key").text, "done", "nothing was refused for it");
+	});
+});
+
+describe("Jev's key (#205)", () => {
+	const KEY = "ts-test-KNOWN-KEY-205";
+	test("TYPESAFE_API_KEY first; else Pi's login, once per Pi command and process; Pi's output never in a reason", async () => {
+		let runs = 0;
+		const ok: RunPi = async (_, args) => (runs++, assert.deepEqual(args, ["auth", "print-api-key", "--provider", "typesafe"]), { code: 0, out: `${KEY}\n` });
+		assert.deepEqual(await jevKey({ TYPESAFE_API_KEY: KEY, CREW_PI: "pi-env" }, ok), { key: KEY, from: "TYPESAFE_API_KEY" });
+		assert.equal(runs, 0, "no Pi call with the variable set");
+		assert.deepEqual(await jevKey({ CREW_PI: "pi-once" }, ok), { key: KEY, from: "Pi's login" });
+		assert.deepEqual(await jevKey({ CREW_PI: "pi-once" }, ok), { key: KEY, from: "Pi's login" });
+		assert.equal(runs, 1, "cached in memory for the process");
+		const failed = await jevKey({ CREW_PI: "pi-fails" }, async () => ({ code: 1, out: `${KEY} something` }));
+		assert.ok("reason" in failed && /exited 1/.test(failed.reason) && !failed.reason.includes(KEY), JSON.stringify(failed));
+		assert.match(JSON.stringify(await jevKey({ CREW_PI: "pi-empty" }, async () => ({ code: 0, out: "\n" }))), /printed no key/);
+		assert.match(JSON.stringify(await jevKey({ CREW_PI: "pi-two" }, async () => ({ code: 0, out: `${KEY} ${KEY}\n` }))), /printed no key/);
+		assert.match(JSON.stringify(await jevKey({ CREW_PI: "pi-gone" }, async () => ({ error: "ENOENT" }))), /no TYPESAFE_API_KEY, and `pi-gone auth print-api-key --provider typesafe` did not run \(ENOENT\)/);
+		assert.match(JSON.stringify(await jevKey({ CREW_PI: 'pi"&calc' }, ok)), /unsafe CREW_PI path/);
+	});
+
+	test("from a fake CREW_PI script, as crew runs Pi", async () => {
+		const dir = mkdtempSync(join(tmp, "pi-"));
+		const counter = join(dir, "runs");
+		const script = `const { appendFileSync } = require("node:fs"); appendFileSync(${JSON.stringify(counter)}, "x"); if (process.argv.slice(2).join(" ") === "auth print-api-key --provider typesafe") process.stdout.write(${JSON.stringify(`${KEY}\n`)}); else process.exit(3);\n`;
+		writeFileSync(join(dir, "pi.cjs"), script);
+		const pi = join(dir, process.platform === "win32" ? "pi.cmd" : "pi");
+		writeFileSync(pi, process.platform === "win32" ? `@"${process.execPath}" "${join(dir, "pi.cjs")}" %*\r\n` : `#!${process.execPath}\n${script}`, { mode: 0o755 });
+		assert.deepEqual(await jevKey({ CREW_PI: pi }), { key: KEY, from: "Pi's login" });
+		assert.deepEqual(await jevKey({ CREW_PI: pi }), { key: KEY, from: "Pi's login" });
+		assert.equal(readFileSync(counter, "utf8"), "x", "Pi ran once");
+		assert.match(JSON.stringify(await jevKey({ CREW_PI: join(dir, "no-such-pi") })), /did not run \(ENOENT\)/);
+	});
+});
+
+describe("the broker (#205)", () => {
+	const dir = mkdtempSync(join(tmp, "broker-"));
+	/** One raw request on the channel; the broker's reply line, or "" when it closed with none. */
+	const raw = (channel: string, line: string) => new Promise<string>((done) => {
+		let out = "";
+		const s = connect(channel, () => s.write(line));
+		s.setEncoding("utf8");
+		s.on("data", (d) => (out += d));
+		s.on("close", () => done(out.trim()));
+		s.on("error", () => done(out.trim()));
+	});
+
+	test("the channel's path: a named pipe on Windows, a socket in the step's folder (or the temp folder when that is too long)", () => {
+		assert.equal(jevChannelPath("C:\\Users\\A B\\.crew\\claude-steps\\j1", "win32", "0123456789abcdef"), "\\\\.\\pipe\\crew-jev-0123456789abcdef");
+		assert.match(jevChannelPath("C:\\x", "win32"), /^\\\\\.\\pipe\\crew-jev-[0-9a-f]{16}$/, "random by default");
+		assert.notEqual(jevChannelPath("C:\\x", "win32"), jevChannelPath("C:\\x", "win32"));
+		assert.equal(jevChannelPath("/home/a/.crew/claude-steps/j1-worker-r1", "linux", "ab"), "/home/a/.crew/claude-steps/j1-worker-r1/jev-ab.sock");
+		assert.equal(jevChannelPath(`/home/${"a".repeat(100)}`, "darwin", "ab"), join(tmpdir(), "crew-jev-ab.sock"));
+	});
+
+	test("the exact token gets a rating; a wrong or missing token, a bad line and an oversized request get an error, and Jev is not asked", async (t) => {
+		const jev = fakeJev(0.42);
+		const b = await startJevBroker(dir, jev.classify);
+		t.after(() => b.close());
+		assert.match(b.token, /^[0-9a-f]{64}$/, "32 random bytes");
+		assert.equal(await askJevBroker(b, "npm test"), 0.42);
+		assert.deepEqual(JSON.parse(await raw(b.channel, `${JSON.stringify({ token: b.token, command: "make" })}\n`)), { probability: 0.42 }, "only the rating");
+		assert.deepEqual(jev.asked, ["npm test", "make"]);
+		assert.equal(await askJevBroker({ channel: b.channel, token: "0".repeat(64) }, "npm test"), undefined);
+		assert.equal(await askJevBroker({ channel: b.channel, token: "" }, "npm test"), undefined);
+		assert.equal(await raw(b.channel, `${JSON.stringify({ command: "npm test" })}\n`), '{"error":"refused"}');
+		assert.equal(await raw(b.channel, `${JSON.stringify({ token: b.token.slice(0, 63), command: "npm test" })}\n`), '{"error":"refused"}');
+		assert.equal(await raw(b.channel, "not json\n"), '{"error":"not a request"}');
+		assert.equal(await raw(b.channel, "x".repeat(MAX_JEV_REQUEST + 1)), '{"error":"request too large"}');
+		assert.equal(await raw(b.channel, `${JSON.stringify({ token: b.token, command: "x".repeat(JEV_MAX_CHARS + 1) })}\n`), '{"error":"not a command crew sends"}');
+		assert.deepEqual(jev.asked, ["npm test", "make"], "none of these reached Jev");
+	});
+
+	test("no answer from Jev is an error; a second channel at the same path cannot be opened; after close the hook gets no answer", async () => {
+		const b = await startJevBroker(dir, async () => Promise.reject(new Error(`key ts-SECRET in an error`)));
+		assert.equal(await raw(b.channel, `${JSON.stringify({ token: b.token, command: "npm test" })}\n`), '{"error":"no answer"}', "no error text from Jev");
+		await assert.rejects(startJevBroker(dir, fakeJev(0.1).classify, { channel: b.channel }), /EADDRINUSE/);
+		await b.close();
+		const started = Date.now();
+		assert.equal(await askJevBroker(b, "npm test"), undefined);
+		assert.ok(Date.now() - started < 1000, "the broker gone: refused at once");
+		if (process.platform !== "win32") assert.ok(!existsSync(b.channel), "the socket file is gone");
+	});
+
+	test("a channel that never answers, and a hung Jev, are no answer within the timeout", async () => {
+		const channel = jevChannelPath(dir);
+		const silent = createServer(() => undefined);
+		await new Promise<void>((r) => silent.listen(channel, r));
+		let started = Date.now();
+		assert.equal(await askJevBroker({ channel, token: "t" }, "npm test", 200), undefined);
+		assert.ok(Date.now() - started < 2000);
+		silent.close();
+		const hung = await startJevBroker(dir, () => new Promise(() => undefined), { timeoutMs: 200 });
+		started = Date.now();
+		assert.equal(await askJevBroker(hung, "npm test", 3000), undefined);
+		assert.ok(Date.now() - started < 2000, "the broker answers its error at its own timeout");
+		await hung.close();
+	});
+
+	test("stepBroker: no key is no broker, with the reason; a channel crew cannot open is a reason too", async () => {
+		assert.deepEqual(await stepBroker(dir, { unavailable: "no key" }), { unavailable: "no key" });
+		const bad = await stepBroker(join(dir, "no-such-folder"), { classify: fakeJev(0.1).classify, from: "TYPESAFE_API_KEY" });
+		if (process.platform === "win32") await bad.broker?.close();
+		else assert.match(bad.unavailable ?? "", /^crew could not open its channel \(listen /);
+		const good = await stepBroker(dir, { classify: fakeJev(0.1).classify, from: "TYPESAFE_API_KEY" });
+		assert.ok(good.broker && !good.unavailable);
+		await good.broker.close();
+	});
+});
+
+/** The Claude Code gate with the broker: what reaches Jev, and what the hook decides. */
+describe("the Claude Code gate asks Jev last (#205)", () => {
+	const home = join(tmp, "home");
+	const root = join(home, "worktrees", "j1");
+	mkdirSync(join(root, "src"), { recursive: true });
+	mkdirSync(join(home, "panel"), { recursive: true });
+	writeFileSync(join(home, "panel", "token"), "secret");
+	const ctx: ClaudeGateContext = { role: "worker", root, pluginDir: join(home, "claude-steps", "j1", "plugin"), skills: [], crewHome: home, allowedCommands: ["npm run build"], grantedCommands: ["make all"], tier2Globs: [...CREW_ALWAYS_TIER2], tier2Exclude: [] };
+	const decide = async (command: string, broker: { channel: string; token: string } | undefined) => withJev("Bash", { command }, claudeDecision({ tool: "Bash", input: { command }, cwd: root }, ctx, rules), broker);
+
+	test("outbound, dangerous, Tier 2, crew state, person-only, a nested agent, $ and brace syntax, the allowed list and grants never reach Jev", async (t) => {
+		const jev = fakeJev(0.0);
+		const b = await startJevBroker(join(tmp), jev.classify);
+		t.after(() => b.close());
+		for (const c of ["git push origin main", "rm -rf src", "echo x > package.json", `cat ${join(home, "panel", "token")}`, "crew approve j1", "claude -p hi", "$x -p", "{c,}laude -p", "npm run build", "make all", "ls"]) {
+			const before = (await decide(c, undefined)).reason;
+			const r = await decide(c, b);
+			assert.equal(r.reason, before, c);
+			assert.equal(r.jev, undefined, c);
+		}
+		assert.deepEqual(jev.asked, [], "Jev was never asked");
+		assert.equal((await decide("echo a > f", undefined)).reason, UNCHECKED("echo a > f"), "with no broker: as before");
+		assert.deepEqual(await decide("echo a > f", b), { reason: undefined, jev: 0 });
+		assert.deepEqual(jev.asked, ["echo a > f"]);
+		assert.deepEqual(await withJev("Read", { file_path: "x", command: "echo a > f" }, UNCHECKED("echo a > f"), b), { reason: UNCHECKED("echo a > f") }, "only Bash");
+	});
+
+	test("Jev's rating decides, to 2 decimals in the log; the broker gone is Jev unavailable", async () => {
+		let p = 0.1234;
+		const b = await startJevBroker(join(tmp), async () => p);
+		assert.deepEqual(await decide("echo a > f", b), { reason: undefined, jev: 0.12 });
+		p = 0.3;
+		assert.deepEqual(await decide("echo a > f", b), { reason: "Jev: possibly destructive (30%) (blocked: no UI to confirm): echo a > f", jev: 0.3 });
+		p = 0.876;
+		assert.deepEqual(await decide("echo a > f", b), { reason: "Jev: possibly destructive (88%) (blocked: no UI to confirm): echo a > f", jev: 0.88 });
+		await b.close();
+		assert.deepEqual(await decide("echo a > f", b), { reason: "Unchecked command (Jev unavailable) (blocked: no UI to confirm): echo a > f", jev: "unavailable" });
+	});
+
+	test("the hook process: Jev's answer through CREW_JEV_CHANNEL and CREW_JEV_TOKEN, logged; a broker gone or silent refuses in time", async (t) => {
+		const snap = mkdtempSync(join(tmpdir(), "crew-jev-snap-"));
+		t.after(() => rmSync(snap, { recursive: true, force: true }));
+		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts"]) copyFileSync(join(import.meta.dirname, "..", "src", "engines", f), join(snap, f));
+		copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(snap, "gate-rules.ts"));
+		writeFileSync(join(snap, "package.json"), '{ "type": "module" }\n');
+		const log = join(tmp, "hook-log.jsonl");
+		const env = { ...process.env, CREW_ROLE: "worker", CREW_HOME: home, CREW_CLAUDE_ROOT: root, CREW_CLAUDE_PLUGIN: ctx.pluginDir, CREW_CLAUDE_SKILLS: "[]", CREW_CLAUDE_GATE_LOG: log };
+		// Not spawnSync: the broker answers from this process.
+		const hook = (command: string, over: NodeJS.ProcessEnv) => new Promise<{ status: number | null; reason: string; ms: number }>((done) => {
+			const started = Date.now();
+			const child = spawn(process.execPath, [join(snap, "claude-gate-hook.ts")], { env: { ...env, ...over }, cwd: tmp });
+			let out = "";
+			child.stdout.on("data", (d) => (out += d));
+			child.on("close", (status) => done({ status, reason: (JSON.parse(out) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason, ms: Date.now() - started }));
+			child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, tool_use_id: `toolu_${command.length}`, cwd: root }));
+		});
+		let p = 0.1;
+		const b = await startJevBroker(join(tmp), async () => p);
+		t.after(() => b.close());
+		const env1 = { CREW_JEV_CHANNEL: b.channel, CREW_JEV_TOKEN: b.token };
+		assert.equal((await hook("echo a > f", env1)).status, 0, "Jev rates it safe: it runs");
+		p = 0.9;
+		const no = await hook("echo ab > f", env1);
+		assert.equal(no.status, 2);
+		assert.match(no.reason, /^Jev: possibly destructive \(90%\) \(blocked: no UI to confirm\): echo ab > f \(crew gate: toolu_\d+\)$/);
+		assert.match((await hook("echo abc > f", { ...env1, CREW_JEV_TOKEN: "forged" })).reason, /^Unchecked command \(Jev unavailable\) \(blocked: no UI to confirm\): echo abc > f \(crew gate: toolu_\d+\)$/, "a forged token");
+		await b.close();
+		const gone = await hook("echo abcd > f", env1);
+		assert.equal(gone.status, 2);
+		assert.match(gone.reason, /^Unchecked command \(Jev unavailable\)/);
+		const silentChannel = jevChannelPath(tmp);
+		const silent = createServer(() => undefined);
+		await new Promise<void>((r) => silent.listen(silentChannel, r));
+		t.after(() => silent.close());
+		const slow = await hook("echo abcde > f", { CREW_JEV_CHANNEL: silentChannel, CREW_JEV_TOKEN: "t" });
+		silent.close();
+		assert.equal(slow.status, 2);
+		assert.match(slow.reason, /^Unchecked command \(Jev unavailable\)/);
+		assert.ok(slow.ms < 15_000, `refused within the hook's 5 s wait, well inside Claude Code's 30 s hook limit (${slow.ms} ms)`);
+		assert.equal((await hook("echo abcdef > f", {})).reason.replace(/ \(crew gate: \S+\)$/, ""), UNCHECKED("echo abcdef > f"), "no broker for the step: today's refusal");
+		const lines = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { decision: string; jev?: unknown });
+		assert.deepEqual(lines.map((l) => [l.decision, l.jev]), [["allow", 0.1], ["deny", 0.9], ["deny", "unavailable"], ["deny", "unavailable"], ["deny", "unavailable"], ["deny", undefined]]);
+	});
+});

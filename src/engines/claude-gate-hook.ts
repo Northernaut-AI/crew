@@ -2,13 +2,14 @@
  * Claude Code's PreToolUse hook for a crew step (#172, ADR 0021): the hook's JSON on stdin, crew's decision on stdout. Claude Code runs
  * the copy crew made in the step's folder (exec form, `onFailure: "block"`), with the gate rules copied next to it (`gate-rules.ts`), so
  * it runs only from that copy: here in src/ it finds no rules and denies. One line per call goes to CREW_CLAUDE_GATE_LOG, which
- * ClaudeEngine checks against the stream after the step (every tool call must have one). An allow prints the allow and exits 0; every
+ * ClaudeEngine checks against the stream after the step (every tool call must have one), with Jev's rating for each command it was asked
+ * about (CREW_JEV_CHANNEL and CREW_JEV_TOKEN: the step's broker, #205). An allow prints the allow and exits 0; every
  * deny and every error prints the deny with its reason (also on stderr) and exits 2.
  */
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeDecision, contextFromEnv, gateLogLine, gateMark } from "./claude-gate.ts";
+import { claudeDecision, contextFromEnv, gateLogLine, gateMark, jevChannelFromEnv, withJev } from "./claude-gate.ts";
 import { loadGateRules } from "./durable-gate.ts";
 
 /** The answer, with the call's id marked at the end, so the engine sees this hook answered it before the tool ran. */
@@ -32,9 +33,10 @@ try {
 	id = call.tool_use_id;
 	input = call.tool_input;
 	const rules = await loadGateRules(join(import.meta.dirname, "gate-rules.ts"));
-	const reason = claudeDecision({ tool, input, cwd: call.cwd }, contextFromEnv(process.env, rules), rules);
+	// A command the rules leave unchecked goes to Jev through crew's broker, when the step has one (#205); every other refusal stands.
+	const { reason, jev } = await withJev(tool, input, claudeDecision({ tool, input, cwd: call.cwd }, contextFromEnv(process.env, rules), rules), jevChannelFromEnv(process.env));
 	// Logged before the answer: an allow that cannot be logged is a deny.
-	appendFileSync(log, `${JSON.stringify(gateLogLine(id, tool, reason, input))}\n`);
+	appendFileSync(log, `${JSON.stringify(gateLogLine(id, tool, reason, input, jev))}\n`);
 	answer(reason === undefined ? "allow" : "deny", reason ?? "crew's permission gate allows it");
 } catch (e) {
 	const reason = `crew's permission gate could not check this tool call, so it is refused: ${e instanceof Error ? e.message : String(e)}`;
