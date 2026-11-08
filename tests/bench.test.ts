@@ -139,22 +139,43 @@ describe("crew bench (#178, ADR 0025)", () => {
 		s.clean();
 	});
 
-	test("a killed run's branches and worktrees go before the next run; a live run's stay; a job whose folder is gone is its own error (review B)", async () => {
+	test("the sweep removes only the trials a killed run recorded, at their recorded tip; never a branch by its name (review B2)", async () => {
 		const s = setUp({ planner: ["PLAN", "PLAN"], worker: ["did it", "did it"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		const env = new GitTrialEnv(join(s.home, "trials"));
 		mkdirSync(join(s.home, "bench"), { recursive: true });
-		const dead = "b202601010000dead", live = "b202601010000live";
-		writeFileSync(join(s.home, "bench", `${dead}.json`), JSON.stringify({ id: dead, pid: 2 ** 22 + 7, status: "running", createdAt: new Date().toISOString() }));
-		writeFileSync(join(s.home, "bench", `${live}.json`), JSON.stringify({ id: live, pid: process.pid, status: "running", createdAt: new Date().toISOString() }));
-		await env.worktree(s.dir, s.base, `bench/${dead}-${s.job.id}`, `${dead}-${s.job.id}`);
-		await env.worktree(s.dir, s.base, `bench/${live}-${s.job.id}`, `${live}-${s.job.id}`);
+		const [dead, live, moved, unrecorded] = ["b202601010000dead", "b202601010000live", "b202601010000move", "b202601010000none"];
+		const trial = (run: string) => ({ repo: s.dir, name: `${run}-${s.job.id}`, branch: `bench/${run}-${s.job.id}`, tip: s.base });
+		const runFile = (id: string, pid: number, jobs: object[]) => writeFileSync(join(s.home, "bench", `${id}.json`), JSON.stringify({ id, pid, status: "running", createdAt: new Date().toISOString(), jobs }));
+		runFile(dead, 2 ** 22 + 7, [{ trial: trial(dead) }]);
+		runFile(live, process.pid, [{ trial: trial(live) }]);
+		runFile(moved, 2 ** 22 + 9, [{ trial: trial(moved) }]);
+		runFile(unrecorded, 2 ** 22 + 11, []); // a dead run that recorded no trial: its branch-shaped name is no reason
+		for (const id of [dead, live, moved, unrecorded]) await env.worktree(s.dir, s.base, `bench/${id}-${s.job.id}`, `${id}-${s.job.id}`);
+		gitIn(join(s.home, "trials", `${moved}-${s.job.id}`), "-c", "user.name=p", "-c", "user.email=p@p", "commit", "-q", "--allow-empty", "-m", "the person's own commit");
+		gitIn(s.dir, "branch", "bench/perf-tuning", s.base);
+		gitIn(s.dir, "-c", "user.name=p", "-c", "user.email=p@p", "commit", "-q", "--allow-empty", "-m", "keep me"); // main moves; perf-tuning is the person's
 		const gone = { ...s.job, id: "j202611080009ab12", repo: join(s.home, "no-such-folder") };
 		const run = await s.bench.run([gone, s.job], 5);
 		assert.equal(run.status, "done", run.note);
-		assert.deepEqual(run.jobs.map((j) => j.status), ["error", "ok"]);
-		assert.equal(gitIn(s.dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/bench/"), `bench/${live}-${s.job.id}`, "the killed run's branch is gone, the live run's stays");
+		assert.deepEqual(run.jobs.map((j) => j.status), ["error", "ok"], "a job whose folder is gone is its own error");
+		const branches = gitIn(s.dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/bench/").split("\n").sort();
+		assert.deepEqual(branches, [`bench/${live}-${s.job.id}`, `bench/${moved}-${s.job.id}`, `bench/${unrecorded}-${s.job.id}`, "bench/perf-tuning"].sort(), "only the dead run's recorded trial at its tip went");
+		assert.match(run.note ?? "", new RegExp(`${moved}: .*kept bench/${moved}-.*not the commit crew bench recorded`));
 		assert.equal((JSON.parse(readFileSync(join(s.home, "bench", `${dead}.json`), "utf8")) as { status: string }).status, "failed");
-		await env.removeWorktree(s.dir, `${live}-${s.job.id}`, `bench/${live}-${s.job.id}`);
+		await assert.rejects(env.removeWorktree(s.dir, "perf-tuning", "bench/perf-tuning", s.base), /not a crew bench trial/);
+		for (const id of [live, unrecorded]) await env.removeWorktree(s.dir, `${id}-${s.job.id}`, `bench/${id}-${s.job.id}`, s.base);
+		gitIn(s.dir, "branch", "-D", `bench/${moved}-${s.job.id}`); // its folder went; the branch with the person's commit stayed
+		gitIn(s.dir, "branch", "-D", "bench/perf-tuning");
+		s.clean();
+	});
+
+	test("a person's bench/perf-tuning survives a run (review B2)", async () => {
+		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		gitIn(s.dir, "branch", "bench/perf-tuning", s.base);
+		const run = await s.bench.run([s.job], 5);
+		assert.equal(run.jobs[0].trial?.removed, true);
+		assert.equal(gitIn(s.dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/bench/"), "bench/perf-tuning");
+		gitIn(s.dir, "branch", "-D", "bench/perf-tuning");
 		s.clean();
 	});
 

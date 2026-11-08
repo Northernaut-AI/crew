@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { settingsTier2Globs } from "./ci-checks.ts";
 import type { CrewConfig } from "./config.ts";
@@ -30,7 +30,17 @@ export const BENCH_LAST = 5;
 const MAX_TEST_FIXES = 2;
 
 /** The trial work crew bench needs: improve's, and the removal of a trial's worktree and branch. */
-export type BenchEnv = Pick<TrialEnv, "worktree" | "headOf" | "fingerprint" | "branchOf" | "commitAll"> & { removeWorktree(repo: string, name: string, branch: string): Promise<void>; benchBranches(repo: string): Promise<string[]> };
+export type BenchEnv = Pick<TrialEnv, "worktree" | "headOf" | "fingerprint" | "branchOf" | "commitAll"> & { removeWorktree(repo: string, name: string, branch: string, tip: string): Promise<void> };
+
+/** A job's trial as its run records it, before the worktree exists: only these are ever removed, by the run or by a later sweep. */
+export interface BenchTrial {
+	repo: string;
+	name: string;
+	branch: string;
+	/** The branch's last commit the run saw (its start commit, then after each round): the branch goes only at this tip. */
+	tip: string;
+	removed?: true;
+}
 
 /** One side of a comparison: the job as it ran, or its replay. `testsPassed` absent: no tests ran. `touches` absent: unknown. */
 export interface BenchSide {
@@ -54,6 +64,7 @@ export interface BenchJob {
 	bench: BenchSide;
 	original: BenchSide;
 	error?: string;
+	trial?: BenchTrial;
 	/** Why its tests did not run though its job ran them ("tests not run: no sandbox"). */
 	testsNote?: string;
 	/** Why its worktree or branch could not be removed. */
@@ -171,7 +182,7 @@ export class Bench {
 	async run(jobs: Job[], cap: number): Promise<BenchRun> {
 		const run: BenchRun = { id: `b${newJobId().slice(1)}`, createdAt: new Date().toISOString(), status: "running", pid: process.pid, engine: this.engineName, estimateUsd: sum(jobs.map(originalSide), (s) => s.cost), jobs: [], costTotal: 0, costCap: cap, failedStepCost: 0 };
 		this.save(run);
-		await this.sweep(jobs, run);
+		await this.sweep(run);
 		try {
 			if (jobs.some((j) => this.configFor(jobRepo(j), jobRepo(j)).sandbox)) {
 				assertSandboxEngine(this.engine); // before any step, as improve: else each step fails and counts its estimate
@@ -207,12 +218,15 @@ export class Bench {
 		const branch = `bench/${name}`;
 		const touch = (c: TouchCause) => (r.touches[c] = (r.touches[c] ?? 0) + 1);
 		let before: string | undefined;
+		let trialDir: string | undefined;
 		const verify = async () => {
 			if ((await this.env.fingerprint(repo)) !== before) throw new RealRepoTouched(repo);
 		};
 		try {
 			before = await this.env.fingerprint(repo); // a job whose folder is gone is that job's error, not the run's
-			const cwd = await this.env.worktree(repo, base, branch, name);
+			const trial: BenchTrial = (r.trial = { repo, name, branch, tip: base });
+			this.save(run); // recorded before the worktree exists: a killed run's trial is found by the next run's sweep
+			const cwd = (trialDir = await this.env.worktree(repo, base, branch, name));
 			const where = testsWhere(job, cfg);
 			if (where === "none") r.testsNote = "tests not run: no sandbox";
 			const tests = where === "host" || where === "sandbox";
@@ -246,7 +260,8 @@ export class Bench {
 				if ((await this.env.branchOf(cwd)) !== branch) throw (touch("branch"), new Error(`the worker left ${branch}: nothing committed`));
 				if (cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("the worker made a git repository inside the trial: nothing committed (its config could run commands on the host)"); // as the job flow and improve
 				await this.env.commitAll(cwd, `bench: worker round ${t.round} (crew)`);
-				const head = await this.env.headOf(cwd);
+				const head = (trial.tip = await this.env.headOf(cwd));
+				this.save(run);
 				if (head === head0) return void stop("commit");
 				if (tests) {
 					const res = await runTestsTidy(this.tidy, cwd, t.testCommand!, runner).finally(() => (box.sandbox ? removeSandbox(box.sandbox, this.docker).catch(() => undefined) : undefined));
@@ -282,25 +297,30 @@ export class Bench {
 		} finally {
 			r.bench.touches = Object.values(r.touches).reduce((a, n) => a + (n ?? 0), 0);
 			r.bench.cost = Math.round(r.bench.cost * 10_000) / 10_000;
-			await this.env.removeWorktree(repo, name, branch).catch((e: Error) => (r.cleanup = e.message.slice(0, 300)));
+			if (trialDir && r.trial && (await this.env.branchOf(trialDir).catch(() => "")) === branch) r.trial.tip = await this.env.headOf(trialDir).catch(() => r.trial!.tip); // the trial's own commits; unreadable: the last one recorded
+			if (r.trial) await this.removeTrial(r.trial).catch((e: Error) => (r.cleanup = e.message.slice(0, 300)));
 		}
 	}
 
+	private async removeTrial(t: BenchTrial): Promise<void> {
+		await this.env.removeWorktree(t.repo, t.name, t.branch, t.tip);
+		t.removed = true;
+	}
+
 	/**
-	 * A killed run (Ctrl-C, a crash) never got to its cleanup: its `bench/` branches stay in the person's repo and its file says running.
-	 * Before a run, each `bench/<run>-<job>` branch in the jobs' repos whose run is not live loses its worktree and branch, and such a run
-	 * file is marked failed. Best effort: a failure goes in the note.
+	 * A killed run (Ctrl-C, a crash) never got to its cleanup: its trials stay, and its file says running. Before a run, each trial that a
+	 * run whose process is gone recorded in its own file loses its worktree and branch (only at the tip it recorded), and that run is marked
+	 * failed. Never a branch found by its name alone. Best effort: a failure goes in the notes.
 	 */
-	private async sweep(jobs: Job[], run: BenchRun): Promise<void> {
-		for (const repo of new Set(jobs.map(jobRepo))) {
-			const branches = await this.env.benchBranches(repo).catch(() => []);
-			for (const branch of branches) {
-				const name = branch.slice("bench/".length);
-				const owner = this.load(name.split("-")[0]);
-				if (owner?.status === "running" && alive(owner.pid, owner.createdAt)) continue;
-				if (owner?.status === "running") this.save({ ...owner, status: "failed", note: "its process ended before the run did; the next run removed its worktrees" });
-				await this.env.removeWorktree(repo, name, branch).catch((e: Error) => (run.note = `${run.note ? `${run.note}; ` : ""}could not remove ${branch}: ${e.message.slice(0, 200)}`));
+	private async sweep(run: BenchRun): Promise<void> {
+		const ids = existsSync(this.dir) ? readdirSync(this.dir).filter((f) => /^b[a-z0-9]+\.json$/.test(f)).map((f) => f.slice(0, -5)) : [];
+		for (const id of ids) {
+			const dead = id === run.id ? undefined : this.load(id);
+			if (dead?.status !== "running" || alive(dead.pid, dead.createdAt)) continue;
+			for (const j of dead.jobs ?? []) {
+				if (j.trial && !j.trial.removed) await this.removeTrial(j.trial).catch((e: Error) => (j.cleanup = run.note = `${run.note ? `${run.note}; ` : ""}${dead.id}: ${e.message.slice(0, 200)}`));
 			}
+			this.save({ ...dead, status: "failed", note: "its process ended before the run did; the next run removed the trials it recorded" });
 		}
 	}
 
