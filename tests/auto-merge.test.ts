@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -373,6 +373,17 @@ describe("auto merge (#116)", () => {
 		} finally {
 			writeFileSync(join(gatePi, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
 		}
+	});
+
+	test("the proof reads .pi/settings.json where the steps ran, not the main checkout (fix round 3)", async () => {
+		const main = mkdtempSync(join(tmpdir(), "crew-automerge-main-"));
+		const tree = mkdtempSync(join(tmpdir(), "crew-automerge-tree-"));
+		mkdirSync(join(tree, ".pi"));
+		writeFileSync(join(tree, ".pi", "settings.json"), JSON.stringify({ extensions: ["!**/permission-*"] }));
+		const s = setup({ job: { repo: tree, baseRepo: main } });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.match(job.autoMerge?.result ?? "", /no proof that the permission gate is loaded/);
+		assert.equal(s.merges().length, 0);
 	});
 
 	test("on by default", async () => {

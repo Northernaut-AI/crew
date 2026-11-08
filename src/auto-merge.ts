@@ -58,7 +58,7 @@ const revertWaiting = (d: MergeDeps, job: Job): Job | undefined =>
 function personNeeded(job: Job): string | undefined {
 	if (job.personApproved) return "a person approved a step of this job";
 	if (!job.autoPushed) return "a person approved its push";
-	if (job.plain || !gateProven(process.env, jobRepo(job))) return "crew has no proof that the permission gate is loaded for this run";
+	if (job.plain || !gateProven(process.env, job.repo)) return "crew has no proof that the permission gate is loaded for this run"; // where the steps ran (fix round 3)
 	return undefined;
 }
 

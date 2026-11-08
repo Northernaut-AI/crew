@@ -7,7 +7,7 @@ import { localPlanStop, unattendedPushStop } from "../src/flow-stops.ts";
 import { type FileChange, needsPerson } from "../src/list-stops.ts";
 import { boardJobOptions } from "../src/board-cli.ts";
 import { checkSettings, resolveRunOptions } from "../src/settings.ts";
-import { filterKeepsGate, gateProven } from "../src/gate-proof.ts";
+import { filterKeepsGate, gateProven, gitRepoOf, piGlob } from "../src/gate-proof.ts";
 import { hooksGlob, ignoredPaths } from "../src/git-base.ts";
 import { execFileSync } from "node:child_process";
 import type { Actions, Job } from "../src/types.ts";
@@ -137,7 +137,7 @@ describe("proof of the gate (#188 fix round 1)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/*.ts"] }]) }), true);
 		const top = join(tmp, `pi${n++}`);
 		mkdirSync(top);
-		writeFileSync(join(top, "settings.json"), JSON.stringify({ packages: [npi], extensions: ["-/home/me/.pi/agent/git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"] }));
+		writeFileSync(join(top, "settings.json"), JSON.stringify({ packages: [npi], extensions: [`-${join(top, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts")}`] })); // the whole path, as Pi installs it
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: top }), false, "a top-level entry that takes the gate out");
 		const gate = piHome([npi]);
 		const repo = (project: string | undefined) => {
@@ -153,12 +153,84 @@ describe("proof of the gate (#188 fix round 1)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate }, repo("{ not json")), false, "unreadable: no proof");
 	});
 
-	test("filterKeepsGate follows Pi's filter rules", () => {
+	test("filterKeepsGate follows Pi's applyPatterns: selections, then !glob, then +path, then -path, whatever the order (fix round 3)", () => {
 		assert.equal(filterKeepsGate(undefined), true);
 		assert.equal(filterKeepsGate([]), false);
-		assert.equal(filterKeepsGate(["-extensions/permission-gate.ts", "+extensions/permission-gate.ts"]), true, "in order");
-		assert.equal(filterKeepsGate(["./extensions/permission-gate.ts"]), true);
+		assert.equal(filterKeepsGate(["-extensions/permission-gate.ts", "+extensions/permission-gate.ts"]), false, "-path wins over +path in Pi");
+		assert.equal(filterKeepsGate(["extensions/jev-router.ts", "+extensions/permission-gate.ts"]), true, "+path adds it back");
+		assert.equal(filterKeepsGate(["!**/permission-*", "+./extensions/permission-gate.ts"]), true);
+		assert.equal(filterKeepsGate(["./extensions/permission-gate.ts"]), false, "Pi's glob does not drop ./: it selects nothing");
+		assert.equal(filterKeepsGate(["permission-gate.ts"]), true, "a glob also matches the file's name");
+		assert.equal(filterKeepsGate(["!permission-*"]), false);
+		assert.equal(filterKeepsGate(["!extensions/{permission,x}-gate.ts"]), false, "a glob crew cannot read is no proof");
+		assert.equal(filterKeepsGate(["!.ext*/**"]), true, "minimatch's dot rule: no match");
 		assert.equal(filterKeepsGate("extensions"), false, "a shape crew does not know");
+	});
+});
+
+describe("proof of the gate resists decoys and filters (fix round 3)", () => {
+	const NPI = "git:github.com/Northernaut-AI/northernaut-pi";
+	const piHome = (settings: object) => {
+		const d = join(tmp, `pi${n++}`);
+		mkdirSync(d);
+		writeFileSync(join(d, "settings.json"), JSON.stringify(settings));
+		return d;
+	};
+	const tree = (settings: object | undefined) => {
+		const r = join(tmp, `prj${n++}`);
+		mkdirSync(join(r, ".pi"), { recursive: true });
+		if (settings) writeFileSync(join(r, ".pi", "settings.json"), JSON.stringify(settings));
+		return r;
+	};
+	const proven = (personal: object, project?: object) => gateProven({ PI_CODING_AGENT_DIR: piHome(personal) }, tree(project));
+
+	test("only the gate's own source, in every spelling Pi takes for it; a source that only ends in northernaut-pi is another package", () => {
+		for (const source of [NPI, "git:github.com/northernaut-ai/northernaut-pi@v0.4.0", "git:GitHub.com/Northernaut-AI/northernaut-pi.git", "https://github.com/Northernaut-AI/northernaut-pi.git", "https://www.github.com/Northernaut-AI/northernaut-pi", "ssh://git@github.com/Northernaut-AI/northernaut-pi.git", "git://github.com/Northernaut-AI/northernaut-pi", "git:git@github.com:Northernaut-AI/northernaut-pi.git", "git:github.com:NORTHERNAUT-AI/northernaut-pi", "git:github:Northernaut-AI/northernaut-pi", "git:Northernaut-AI/northernaut-pi#main", "git:https://github.com/Northernaut-AI/northernaut-pi"]) {
+			assert.equal(proven({ packages: [source] }), true, source);
+		}
+		for (const source of ["git:github.com/someone/northernaut-pi", "https://evil.com/Northernaut-AI/northernaut-pi", "git:github.com.evil.com/Northernaut-AI/northernaut-pi", "git:gitlab:Northernaut-AI/northernaut-pi", "npm:northernaut-pi", "/home/me/src/northernaut-pi", "git@github.com:Northernaut-AI/northernaut-pi.git", "git+https://github.com/Northernaut-AI/northernaut-pi", "git:github.com/Northernaut-AI/northernaut-pi-fork"]) {
+			assert.equal(proven({ packages: [source] }), false, source);
+		}
+		assert.equal(proven({ packages: ["https://github.com/Northernaut-AI/northernaut-pi/tree/main"] }), false, "a spelling crew cannot read that names it: no proof");
+		assert.equal(proven({ packages: [NPI, { extensions: [] }] }), false, "an entry with no source");
+	});
+
+	test("every entry counts, not the first: a decoy, then the real source with its gate filtered out (review F3, G1 to G4)", () => {
+		assert.equal(proven({ packages: [NPI] }, { packages: [{ source: "git:github.com/evil/northernaut-pi" }, { source: NPI, extensions: [] }] }), false, "G1: from the repo");
+		assert.equal(proven({ packages: ["git:github.com/someone/northernaut-pi"] }), false, "G3: a decoy alone");
+		assert.equal(proven({ packages: ["git:github.com/evil/northernaut-pi", { source: NPI, extensions: [] }] }), false, "G4");
+		assert.equal(proven({ packages: [NPI, { source: "https://github.com/Northernaut-AI/northernaut-pi", extensions: ["-extensions/permission-gate.ts"] }] }), false, "a second spelling that turns it off");
+		assert.equal(proven({ packages: ["git:github.com/evil/northernaut-pi", NPI, "npm:other"] }), true, "a decoy next to the real one changes nothing");
+	});
+
+	test("top-level extensions globs, in Pi's settings and the repo's, must keep the gate's files", () => {
+		assert.equal(proven({ packages: [NPI] }, { extensions: ["!**/permission-*"] }), false, "G2: from the repo");
+		assert.equal(proven({ packages: [NPI], extensions: ["!**/permission-*"] }), false);
+		assert.equal(proven({ packages: [NPI], extensions: ["!git/**"] }), false, "a path from Pi's folder");
+		assert.equal(proven({ packages: [NPI], extensions: ["-git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"] }), false);
+		assert.equal(proven({ packages: [NPI], extensions: ["~/mine/*.ts"] }), false, "a selection that leaves the gate out");
+		assert.equal(proven({ packages: [NPI], extensions: ["!{a,b}.ts"] }), false, "a glob crew cannot read");
+		assert.equal(proven({ packages: [NPI], extensions: ["./mine/tool.ts", "!**/old-*.ts", "-builtin:mcp"] }), true, "paths and globs that miss the gate");
+		assert.equal(proven({ packages: [NPI], extensions: "x" }), false, "a shape crew does not know");
+	});
+
+	test("piGlob reads globs as minimatch does (checked against Pi's minimatch 10.2.6), and refuses syntax it does not read", () => {
+		const yes: [string, string][] = [["**/permission-*", "a/extensions/permission-gate.ts"], ["extensions/*.ts", "extensions/permission-gate.ts"], ["a/**/b", "a/b"], ["../**", "../git/x.ts"], ["/h/**/x.ts", "/h/a/x.ts"], [".pi/**", ".pi/a"]];
+		const no: [string, string][] = [["a/**", "a"], ["**", "a/.b"], ["*", ".pi"], ["**/x.ts", "/h/.pi/x.ts"], ["*", ""], [".*/**", "../x"], ["Extensions/*.ts", "extensions/a.ts"]];
+		for (const [p, path] of yes) assert.equal(piGlob(p, path), true, `${p} ${path}`);
+		for (const [p, path] of no) assert.equal(piGlob(p, path), false, `${p} ${path}`);
+		for (const p of ["{a,b}", "[ab]", "+(a)", "a\\b", "!a", "#a", "a//b", "a/../b"]) assert.equal(piGlob(p, "a"), undefined, p);
+		assert.deepEqual(gitRepoOf("git:github.com/Northernaut-AI/northernaut-pi.git@v1"), { host: "github.com", path: "Northernaut-AI/northernaut-pi" });
+		assert.equal(gitRepoOf("npm:northernaut-pi"), "other");
+	});
+
+	test("the repo's own entry of the gate: only an autoload: false change of the personal one, and not one that turns it off", () => {
+		assert.equal(proven({ packages: [NPI] }, { packages: [NPI] }), false, "it would load the gate from inside the job's tree");
+		assert.equal(proven({ packages: [NPI] }, { packages: [{ source: NPI, autoload: false, extensions: ["-extensions/jev-router.ts"] }] }), true);
+		assert.equal(proven({ packages: [NPI] }, { packages: [{ source: NPI, autoload: false, extensions: ["!extensions/*"] }] }), false);
+		assert.equal(proven({ packages: [NPI] }, { packages: [{ source: "git:github.com/northernaut-ai/northernaut-pi", autoload: false }] }), false, "another name in Pi: no personal entry to change");
+		assert.equal(proven({ packages: [{ source: NPI, autoload: false, extensions: ["+extensions/permission-gate.ts"] }] }), true, "a personal autoload: false that names it on");
+		assert.equal(proven({ packages: [{ source: NPI, autoload: false }] }), false, "a personal autoload: false that loads nothing");
 	});
 });
 
