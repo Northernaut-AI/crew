@@ -6,7 +6,7 @@ Run `crew` with no command to see the short help.
 
 | Command | What it does |
 | --- | --- |
-| [`crew run`](#crew-run) | Starts a job. It plans, then waits for approval. |
+| [`crew run`](#crew-run) | Starts a job. With the permission gate it skips both approvals by default and stops on the stop list. |
 | [`crew run --ci`](#crew-run---ci) | Runs a job to its end with no human. |
 | [`crew publish`](#crew-publish) | Pushes a verified CI hand-off and opens its draft PR. |
 | [`crew status`](#crew-status) | Lists jobs, or shows one. |
@@ -55,7 +55,7 @@ crew run "<task>" [--repo <path>] [--cost-cap <usd>] [--no-issues | --file-issue
                [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]
 ```
 
-Starts a job. The command returns when the plan is ready.
+Starts a job. The command returns when the job stops for a person or ends. With [Auto merge](configuration.md#auto-merge) on, it then waits for the PR's checks, merges and watches the base (up to an hour), and prints `auto merge:` with the result.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -64,12 +64,12 @@ Starts a job. The command returns when the plan is ready.
 | `--cost-cap <usd>` | `.crew.json`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
 | `--no-issues` | settings, else off | The push files no issues. `crew issues <job> --file` still can. |
 | `--file-issues` | settings, else on | The job files what the steps reported when it stops, except when you reject it. Beats a global off. |
-| `--auto-approve` | settings, else off | Both skips: no person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |
+| `--auto-approve` | settings, else on with the gate (#188) | Both skips: no person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |
 | `--no-auto-approve` | | Beats a global on, for this job. |
-| `--skip-plan-approval` | settings, else off | No person approves the plan. Beats `--auto-approve`. Refused with no permission gate. |
-| `--no-skip-plan-approval` | | Beats a global on, for this job. |
-| `--skip-push-approval` | settings, else off | No person approves an approving review: crew pushes and opens a PR. Beats `--auto-approve`. Refused with no permission gate. |
-| `--no-skip-push-approval` | | Beats a global on, for this job. |
+| `--skip-plan-approval` | settings, else on with the gate | No person approves the plan. Beats `--auto-approve`. Refused with no permission gate. |
+| `--no-skip-plan-approval` | | Beats a global on and the default, for this job: a person reads the plan. |
+| `--skip-push-approval` | settings, else on with the gate | No person approves an approving review: crew pushes and opens a PR. Beats `--auto-approve`. Refused with no permission gate. |
+| `--no-skip-push-approval` | | Beats a global on and the default, for this job: a person approves the push. |
 | `--run-tests` | settings, else off | Crew runs the repo's test command on this machine before the first worker step and on each new commit, outside the permission gate. The worker can change what that command runs, so this runs agent-written code with your login. A sandbox job runs them in its container, never on the host. See [Security](security.md). |
 | `--no-run-tests` | | Beats a global on, for this job. |
 | `--triage` | settings (`triageNewJobs`), else off | Check for a duplicate first (#114): before any branch exists, a triager reads the repo's issues and PRs. A match stops the job (`cancelled`) and names it. With none, crew opens an issue for the task, assigns it to you and runs the job for it. Not sure, or a failed gh call: the job waits at `needs_human`; `crew approve` opens the issue and starts. See [New job and its issue](issues.md#new-job-and-its-issue). Refused with no permission gate. |

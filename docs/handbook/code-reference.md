@@ -54,11 +54,14 @@ src/
   list-run.ts       list runs (#96): the driver, the PR loop
   list-state.ts     list runs: the saved state
   list-pr.ts        list runs: what crew reads about the PR
-  list-stops.ts     list runs: the stop table
+  list-stops.ts     the stop list of every unattended change (#188), and a list run's table
+  auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
+  merge-gh.ts       what auto merge and the revert net read on GitHub
+  revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, inbox.js, jobs.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -100,7 +103,7 @@ scripts/setup.sh    hooks and tests
 | `boardIssueArg` | Reads `--issue <n>` for `crew board` (in `src/board-cli.ts`, exported here too). |
 | `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
 | `positional` | Returns the arguments that are not flags or flag values. |
-| `need` | Throws if the job id is missing. It, `approveArgs` and `rejectArgs` live in `src/cli-args.ts`, and `src/cli.ts` exports them too. |
+| `need` | Throws if the job id is missing. It, `approveArgs`, `rejectArgs`, `prArgs` and `positional` live in `src/cli-args.ts`, and `src/cli.ts` exports them too. |
 | `exitCodeFor` | 1 when one of the jobs ended `failed`, so `run`, `approve` and `resume` exit 1. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
 
@@ -116,7 +119,7 @@ Where a job stops, and the note it leaves.
 | `doneNote` | A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, and in a sentence of its own what it refused for touching crew's own state. |
-| `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a verdict crew rewrote, over the cap, unknown or protected changed files, and for a list run's job the stop table (`listPushStop`) in place of the file check. Moved here from `src/flow-steps.ts` for its file limit. |
+| `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a changed push URL, a verdict crew rewrote, over the cap; then the stop list on the diff (`stopListPush`, #188). Moved here from `src/flow-steps.ts` for its file limit. |
 
 ## src/flow.ts
 
@@ -663,6 +666,7 @@ The base branch (#131), for `src/actions.ts`.
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. Both are in `src/run-options.ts` for the file limit; `src/settings.ts` re-exports them. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
+| `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else off (#116). |
 
 ## src/tier2-lists.ts
 
@@ -712,6 +716,7 @@ The base branch (#131), for `src/actions.ts`.
 | `Role`, `JobStatus`, `StepStatus` | Word lists. |
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
 | `AutoCause`, `Answer`, `JudgeCall`, `Checkpoint` | The data of the layers before a person, in `src/layers-types.ts`: a cause with an automatic answer, a line of what crew answered without a person, the judge's call on a step, and a checkpoint (#208, #179). |
+| `AutoMergeState` | A job's auto merge and revert net (#116, #189), in `src/layers-types.ts`: the phase (`checks`, `watch`, `end`), when it began, the looks so far, the PR and its base, the merge commit with its parent and the checks that passed there, the revert PR, and the result. |
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason, Jev's rating (`jev`) and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
 | `IssueRef`, `StartSetup` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118), in `src/issues.ts`; a triaged job's start options, in `src/flow-new-job.ts`. Re-exported here. |
@@ -807,26 +812,59 @@ What a list run reads about its PR, through gh from a folder that is not the rep
 | `changesRequested` | The reviews that ask for changes, from people with write access (`REVIEWER_PERMISSIONS`): whether one still asks, and the newest one crew has not started a fix for. |
 | `behindBy` | How many commits of the base the PR's head lacks. |
 | `prFiles` | The PR's files as GitHub will merge them, for the stop table. A rename counts as a deleted old path. |
-| `ghFor` | The gh of one repo. |
+| `ghFor` | The gh of one repo. `src/merge-gh.ts` uses it too. |
 
 ## src/list-stops.ts
 
-The stop table of a list run (#96, ADR 0012), in one place for @oecer's decisions.
+The stop list of every unattended change (#188, ADR 0024) and a list run's table (#96, ADR 0012), in one place for @oecer's decisions.
 
 | Name | Purpose |
 | --- | --- |
-| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, Claude Code config (`.claude/`, `.mcp.json`, `CLAUDE.md`, #193), git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. |
+| `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a file that looks like a secret (#188); a deleted file the plan does not name, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, a package manifest or a lockfile of npm, Cargo, Go, pip, Poetry, uv, Bundler, Composer, Maven, Gradle, Pub, Mix or Deno (ci-deps); crew's or the gate's rules, Claude Code config (`.claude/`, `.mcp.json`, `CLAUDE.md`, #193), git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`; a database migration; more lines changed than the size limit. Rows to be decided stop. |
+| `StopContext`, `DEFAULT_MAX_CHANGED_LINES` | What a check knows beyond the files: the deletions its plan names, and the size limit (`maxChangedLines` in settings.json, default 2000). |
+| `needsPerson` | The one check of whether an unattended change needs a person (#188): the table on the job's Tier 2 globs, with the size limit; at the plan a planned deletion stops, at the push and the merge it does not stop again. The note starts `stop list:` (`list run stop:` for a list job). |
 | `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, Claude Code's config (`.claude/`, `.mcp.json`, `CLAUDE.md`), any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
 | `FileChange` | One file of a change, with `binary` when git counts no lines for it. |
 | `LIST_PAUSE_STATUSES` | The job statuses that pause a run. |
 | `listStopNote` | The note for a change: each row that stops and matches, with its files. The tier2 row names where its matching globs come from (`ruleFor`, #148): `risk-map.yml`, settings, crew's always-Tier-2 list or crew's built-in list; a bare glob, whose source crew does not know, reads "risk-map.yml or settings". |
 | `Tier2Glob` | A Tier 2 glob with its source (`Tier2Source`), or a bare glob. |
-| `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
-| `listPushStop` | The table on the diff before an unattended push. A diff crew cannot read stops it. |
+| `planChanges`, `listPlanStop` | The paths a plan names, and the table on them, for a list job or a job that skips its plan. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
+| `stopListPush` | The table on the diff before every unattended push (was `listPushStop`, list jobs only). A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
 | `notPlain` | Why a command is not of the plain shape the judge may grant (review round 2): printable ASCII, no shell syntax, no shell or wrapper word, no path as a command word. |
 | `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first, then the stop words on every word of each part, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
+
+## src/auto-merge.ts
+
+Opt-in auto merge (#116) and the revert net (#189), ADR 0024. Only crew's own process, after the job's last step.
+
+| Name | Purpose |
+| --- | --- |
+| `AUTO_MERGE_WAIT_MS`, `pollMs` | Each phase waits at most 30 minutes; the looks are 15 seconds apart, doubling to 5 minutes. |
+| `MergeDeps` | The store, crew's home, gh and git (run from crew's home), the revert's push and PR, and a clock and sleep for tests. |
+| `beginAutoMerge` | Starts the checks phase of a done local job when `autoMerge` is on for its folder. Never a CI, fix, list or board job; a job a person approved anything in, or one with no gate, gets the reason instead. |
+| `lookOnce` | One look at a job's phase, saved: the checks phase merges (`mergePr`, squash, `--match-head-commit`) or leaves the PR open with the reason; the watch phase compares the merge commit's check runs with its parent's and reverts on a new red. Past the phase's time, it ends. |
+| `driveAutoMerge` | `crew run` and `crew resume`: waits, merges and watches under the job's lock, with the backoff. |
+| `catchUpAutoMerges` | The next person-only command after a restart: one look at each open phase that no process holds. |
+
+## src/merge-gh.ts
+
+What auto merge and the revert net read on GitHub, through gh from crew's home. A gh failure throws: crew looks again later.
+
+| Name | Purpose |
+| --- | --- |
+| `RequiredCheck`, `requiredChecks` | The PR's required checks (`gh pr checks --required`), or `none` when the base requires none. |
+| `unresolvedThreads` | How many review threads are not resolved. |
+| `mergeCommit`, `parents` | The commit GitHub made for the merge, and a commit's parents. |
+| `CheckRun`, `checkRuns`, `red`, `green` | The check runs on a commit, the newest of each name; a run that finished red (failure, timed out, startup failure; not cancelled) or green (success). |
+
+## src/revert-net.ts
+
+| Name | Purpose |
+| --- | --- |
+| `openRevert` | The revert of crew's merge commit on origin's base: `git merge-tree --merge-base` and `git commit-tree` as crew in a relay repo whose object store is the checkout's (no checkout, no hooks, no repo config), pushed to `revertBranch`, with a PR. Throws when git cannot revert it cleanly. |
+| `revertBranch`, `revertBody` | `crew/revert-<job>`, and the PR body: what crew merged, which checks went red, and that a person merges it. |
 
 ## src/issues.ts
 
@@ -1200,6 +1238,17 @@ The layers before a person on the page (#208, #180, #182). No DOM access: the te
 | `answersHtml` | The job page's **Answered without you**: the answers and the judge's checkpoints. |
 | `grantScope` | The park sheet's choice: **This repo from now on** (the default) or **Only this job** (`once`). |
 | `summaryHtml` | The Jobs page: one row that folds out (**crew answered N things for you since HH:MM UTC · Show**) to the newest summary that is due, with links, and when the next is. The waiting count (`showWaiting` in `core.js`) leaves out held push approvals. |
+
+## src/panel/ui/merge.js
+
+Fewer approvals on the page (#188, #116, #189). No DOM access: the tests import it. Every result goes through `esc`.
+
+| Name | Purpose |
+| --- | --- |
+| `settingsSkips` | The skips as Settings and New job show them: on unless set off. |
+| `STOP_LIST`, `stopListNote` | The stop list in plain words, under the skips. |
+| `autoMergeSection` | The **Merge my PRs** switch of the scope on screen (`autoMerge`); `autoMergeChange` in `settings.js` sends it only when it changed. |
+| `autoMergeHtml` | The job page's **Auto merge**: the phase, the result, and the revert PR's link (https only). |
 
 ## src/panel/ui/inbox.js
 

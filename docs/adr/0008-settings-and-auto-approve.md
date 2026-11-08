@@ -36,3 +36,6 @@ A step that gets past the gate can write `settings.json`, or call `POST /api/set
 The push goes out with the user's login, and the PR can be read by anyone who can read the repo. A person still merges it.
 
 Model settings are read each time a command moves a job, like `.crew.json`, so a change reaches the next step of a running job. A job's own models do not change.
+
+## Update (2026-11-08, #188)
+ADR 0024: both skips are on by default for a local job with the permission gate, and one stop list (`needsPerson`) decides on the plan and the diff of every unattended change. With `autoMerge` on, crew also merges such a PR (no longer "It never merges").
