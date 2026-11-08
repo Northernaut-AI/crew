@@ -138,7 +138,7 @@ export function globProblem(raw: string): string | undefined {
 /** A Tier 2 glob list, trimmed and without repeats, each glob checked by `globProblem`. */
 export function cleanGlobs(v: unknown, where: string): string[] {
 	if (!Array.isArray(v)) throw new Error(`${where} must be a list of globs`);
-	if (v.length > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_SETTINGS_TIER2_GLOBS} globs (the gate takes ${MAX_TIER2_GLOBS}, and ${MAX_TIER2_GLOBS - MAX_SETTINGS_TIER2_GLOBS} go to the built-in and always-Tier-2 files)`);
+	if (v.length > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_SETTINGS_TIER2_GLOBS} globs (the gate takes ${MAX_TIER2_GLOBS}, and ${MAX_TIER2_GLOBS - MAX_SETTINGS_TIER2_GLOBS} go to the built-in and always-Tier-2 files): remove ${v.length - MAX_SETTINGS_TIER2_GLOBS}`);
 	const out: string[] = [];
 	for (const raw of v) {
 		if (typeof raw !== "string") throw new Error(`${where}: each glob must be a string`);
@@ -223,7 +223,7 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 			if (halfHere) throw new Error(`repos: ${repo}: tier2Exclude, with the global tier2Exclude: ${halfHere}`);
 			// The gate uses only the first MAX_TIER2_GLOBS of CREW_TIER2_GLOBS (#145): a folder's list and the global one together stay within the settings' share.
 			const both = new Set([...((entry.tier2Paths as string[] | undefined) ?? []), ...((v.tier2Paths as string[] | undefined) ?? [])]);
-			if (both.size > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_SETTINGS_TIER2_GLOBS} globs (${both.size})`);
+			if (both.size > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_SETTINGS_TIER2_GLOBS} globs (${both.size}): remove ${both.size - MAX_SETTINGS_TIER2_GLOBS}`);
 			const twin = seen.get(folderKey(repo, platform));
 			if (twin !== undefined) throw new Error(`repos: ${twin} and ${repo} are the same folder: keep one`);
 			seen.set(folderKey(repo, platform), repo);
