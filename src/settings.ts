@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
-import { ALWAYS_TIER2, cleanExclude, CREW_ALWAYS_TIER2, dropOrphans, pairProblem } from "./tier2-lists.ts";
+import { cleanExclude, CREW_ALWAYS_TIER2, DEFAULT_TIER2, dropOrphans, pairProblem } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
 
 /**
@@ -112,8 +112,11 @@ const checkTier2 = (v: unknown) => {
 const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
 export const MAX_TIER2_GLOBS = 100;
-/** The settings' share of the gate's MAX_TIER2_GLOBS: the always lists (the gate's and crew's, #193) go to the gate in every job's CREW_TIER2_GLOBS too. */
-export const MAX_SETTINGS_TIER2_GLOBS = MAX_TIER2_GLOBS - ALWAYS_TIER2.length - CREW_ALWAYS_TIER2.length;
+/**
+ * The settings' share of the gate's MAX_TIER2_GLOBS: a job with no risk-map.yml sends the gate the built-in list (the gate's always list in
+ * it) and crew's always list (#193) in CREW_TIER2_GLOBS too, so with the most the settings take it still fits.
+ */
+export const MAX_SETTINGS_TIER2_GLOBS = MAX_TIER2_GLOBS - new Set([...DEFAULT_TIER2, ...CREW_ALWAYS_TIER2]).size;
 export const MAX_GLOB_LENGTH = 200;
 
 /**
@@ -135,7 +138,7 @@ export function globProblem(raw: string): string | undefined {
 /** A Tier 2 glob list, trimmed and without repeats, each glob checked by `globProblem`. */
 export function cleanGlobs(v: unknown, where: string): string[] {
 	if (!Array.isArray(v)) throw new Error(`${where} must be a list of globs`);
-	if (v.length > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_SETTINGS_TIER2_GLOBS} globs (the gate takes ${MAX_TIER2_GLOBS}, and ${MAX_TIER2_GLOBS - MAX_SETTINGS_TIER2_GLOBS} go to the always-Tier-2 files)`);
+	if (v.length > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_SETTINGS_TIER2_GLOBS} globs (the gate takes ${MAX_TIER2_GLOBS}, and ${MAX_TIER2_GLOBS - MAX_SETTINGS_TIER2_GLOBS} go to the built-in and always-Tier-2 files)`);
 	const out: string[] = [];
 	for (const raw of v) {
 		if (typeof raw !== "string") throw new Error(`${where}: each glob must be a string`);

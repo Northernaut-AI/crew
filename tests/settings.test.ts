@@ -6,7 +6,7 @@ import { after, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, validateConfig, withJobModels } from "../src/config.ts";
 import { checkSettings, folderKey, globProblem, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS, readSettings, repoEntry, repoKey, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
 import { gateTier2Globs } from "../src/ci-checks.ts";
-import { ALWAYS_TIER2, CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
+import { ALWAYS_TIER2, CREW_ALWAYS_TIER2, DEFAULT_TIER2 } from "../src/tier2-lists.ts";
 
 const root = mkdtempSync(join(tmpdir(), "crew-settings-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -299,20 +299,21 @@ describe("tier2Paths", () => {
 		for (const g of ["src/payments/**", "**/*.sql", " a/** ", "a..b"]) assert.equal(globProblem(g), undefined, g);
 	});
 
-	test("a folder's list and the global one together hold at most 89 globs: the gate uses only the first 100 of CREW_TIER2_GLOBS (#145), and the always lists take 11 (#193)", () => {
-		assert.equal(MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS - ALWAYS_TIER2.length - CREW_ALWAYS_TIER2.length);
-		assert.equal(MAX_SETTINGS_TIER2_GLOBS, 89);
+	test("a folder's list and the global one together hold at most 79 globs: the gate uses only the first 100 of CREW_TIER2_GLOBS (#145), and the built-in and always lists take 21 (#193)", () => {
+		assert.equal(MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS - new Set([...DEFAULT_TIER2, ...ALWAYS_TIER2, ...CREW_ALWAYS_TIER2]).size);
+		assert.equal(MAX_SETTINGS_TIER2_GLOBS, 79);
 		const globs = (from: number, n: number) => Array.from({ length: n }, (_, i) => `d${from + i}/**`);
-		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 60), repos: { "/r": { tier2Paths: globs(0, 89) } } }), "a glob in both counts once");
-		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 45), repos: { "/r": { tier2Paths: globs(45, 44) } } }));
-		assert.throws(() => checkSettings({ tier2Paths: globs(0, 90) }), /tier2Paths: at most 89 globs \(the gate takes 100, and 11 go to the always-Tier-2 files\)/);
-		assert.throws(() => checkSettings({ tier2Paths: globs(0, 45), repos: { "/r": { tier2Paths: globs(45, 45) } } }), /repos: \/r: tier2Paths: with the global tier2Paths, at most 89 globs \(90\)/);
-		assert.throws(() => updateSettings({ repos: { "/r": { tier2Paths: globs(0, 60) } } }, { tier2Paths: globs(60, 30) }), /at most 89 globs/, "a panel save of the global list too");
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 60), repos: { "/r": { tier2Paths: globs(0, 79) } } }), "a glob in both counts once");
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 39) } } }));
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 80) }), /tier2Paths: at most 79 globs \(the gate takes 100, and 21 go to the built-in and always-Tier-2 files\)/);
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 40) } } }), /repos: \/r: tier2Paths: with the global tier2Paths, at most 79 globs \(80\)/);
+		assert.throws(() => updateSettings({ repos: { "/r": { tier2Paths: globs(0, 60) } } }, { tier2Paths: globs(60, 20) }), /at most 79 globs/, "a panel save of the global list too");
 		const repo = mkdtempSync(join(tmpdir(), "crew-limit-"));
 		const home = mkdtempSync(join(tmpdir(), "crew-limit-home-"));
+		saveSettings(home, { tier2Paths: globs(0, 79) });
+		assert.equal(gateTier2Globs({ repo, riskMap: {} }, home).length, 100, "no risk-map.yml: the most the settings take still fits the gate, with the built-in and always lists");
 		writeFileSync(join(repo, "risk-map.yml"), "tier2:\n");
-		saveSettings(home, { tier2Paths: globs(0, 89) });
-		assert.equal(gateTier2Globs({ repo, riskMap: { globs: [] } }, home).length, 100, "the most the settings take still fits the gate, with the always lists");
+		assert.equal(gateTier2Globs({ repo, riskMap: { globs: [] } }, home).length, 90, "an empty map: the always lists and the settings");
 	});
 
 	test("the panel sets the global list, trimmed; an empty list clears the key", () => {
