@@ -28,16 +28,18 @@ const inRepo = (ref: string) => (ref && ref !== "." && !ref.startsWith("../") ? 
 
 /**
  * The globs one CI file names as local, read wide on purpose (a path named too many only refuses a merge): GitHub's `uses: ./dir` (the
- * folder: an action or a reusable workflow; `./` alone is the whole repo), GitLab's `include` (`local:`, and any .yml path that is not a
- * URL), Azure's `template:` (from the repo's top and from the file's folder; `x.yml@repo` is another repo), and a Jenkinsfile's `load`.
+ * folder: an action or a reusable workflow; `./` alone is the action at the repo's top: its action.yml, fix round 4) and an action.yml's
+ * own `main`, `pre`, `post` and `image` files, GitLab's `include` (`local:`, and any .yml path that is not a URL), Azure's `template:` (from
+ * the repo's top and from the file's folder; `x.yml@repo` is another repo), and a Jenkinsfile's `load`.
  */
 export function localRefs(path: string, kind: Kind, text: string): string[] {
 	const refs: string[] = [];
 	if (kind === "github") {
 		for (const m of text.matchAll(/\buses:\s*['"]?\.\/([^\s'"#]*)/g)) {
 			const ref = clean(m[1]);
-			refs.push(...(ref && ref !== "." ? [ref, `${ref}/**`] : ["**"]));
+			refs.push(...(ref && ref !== "." ? [ref, `${ref}/**`] : ["action.yml", "action.yaml"]));
 		}
+		if (/(^|\/)action\.ya?ml$/i.test(path)) for (const m of text.matchAll(/\b(?:main|pre|post|image):\s*['"]?([^\s'"#]+)/g)) if (!m[1].includes("://")) refs.push(...inRepo(clean(posix.join(posix.dirname(path), m[1]))));
 	}
 	if (kind === "gitlab") for (const m of text.matchAll(/(?:^|['"\s[,])(\/?[\w.*/-]+\.ya?ml)(?=['"\s\],#]|$)/gm)) refs.push(...inRepo(clean(m[1])));
 	if (kind === "azure") {

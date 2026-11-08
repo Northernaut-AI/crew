@@ -822,6 +822,7 @@ describe("auto merge never merges a PR that changes CI (fix round 2)", () => {
 		["a GitLab include as a plain path, included by an include", { tree: { ".gitlab-ci.yml": "include: 'ci/a.yml'\n", "ci/a.yml": "include:\n  - local: ci/b.yml\n", "ci/b.yml": "" }, files: [file("ci/b.yml")] }, /changes CI \(ci\/b\.yml\)/],
 		["an Azure template from the pipeline's own folder", { tree: { ".azure-pipelines/main.yml": "steps:\n- template: ../ci/build.yml\n", "ci/build.yml": "" }, files: [file("ci/build.yml")] }, /changes CI \(ci\/build\.yml\)/],
 		["an Azure template from the repo's top", { tree: { "azure-pipelines.yml": "steps:\n- template: ci/steps.yml\n- template: other.yml@templates\n", "ci/steps.yml": "" }, files: [file("ci/steps.yml")] }, /changes CI \(ci\/steps\.yml\)/],
+		["the script of the action at the repo's top that a workflow uses as ./ (fix round 4)", { tree: { [WF]: "steps:\n  - uses: ./\n", "action.yml": "runs:\n  using: node20\n  main: dist/index.js\n", "dist/index.js": "", "src/a.ts": "" }, files: [file("dist/index.js")] }, /changes CI \(dist\/index\.js\)/],
 		["a Groovy file a Jenkinsfile loads", { tree: { Jenkinsfile: "def lib = load 'ci/lib.groovy'\n", "ci/lib.groovy": "" }, files: [file("ci/lib.groovy")] }, /changes CI \(ci\/lib\.groovy\)/],
 	];
 	for (const [what, gh, note] of refused) {
@@ -842,6 +843,12 @@ describe("auto merge never merges a PR that changes CI (fix round 2)", () => {
 			assert.match(job.autoMerge?.result ?? "", /left PR #7 open: 30 minutes passed \(last look: a GitHub read failed/);
 		});
 	}
+
+	test("uses: ./ makes CI of the root action.yml and what it names, not of the whole repo (fix round 4)", async () => {
+		const s = setup({ gh: { tree: { [WF]: "steps:\n  - uses: ./\n", "action.yml": "runs:\n  main: dist/index.js\n", "dist/index.js": "", "src/a.ts": "" } } });
+		await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 1);
+	});
 
 	test("a file the CI config does not name still merges; remote and other-repo references are not local", async () => {
 		const s = setup({ gh: { tree: { [WF]: "steps:\n  - uses: actions/checkout@v4\n  - uses: docker://alpine\n  - uses: ./tools/ci/setup\n", "tools/ci/setup/action.yml": "", "src/a.ts": "" } } });
@@ -921,7 +928,9 @@ describe("gh as it answers on the owner's PC (gh 2.102.0, fix round 3)", () => {
 describe("what CI config names as local (fix round 3)", () => {
 	test("each CI system's local references, and what is not local", () => {
 		assert.deepEqual(localRefs(".github/workflows/x.yml", "github", "- uses: ./x/y/\n- uses: \"./.github/workflows/r.yml\"\n- uses: o/a@v1\n"), ["x/y", "x/y/**", ".github/workflows/r.yml", ".github/workflows/r.yml/**"]);
-		assert.deepEqual(localRefs(".github/workflows/x.yml", "github", "- uses: ./\n"), ["**"], "the repo's own top folder is the action: every file");
+		assert.deepEqual(localRefs(".github/workflows/x.yml", "github", "- uses: ./\n"), ["action.yml", "action.yaml"], "the action at the repo's top: its action.yml (fix round 4)");
+		assert.deepEqual(localRefs("action.yml", "github", "runs:\n  using: node20\n  main: dist/index.js\n  post: 'dist/post.js'\n  image: docker://alpine\n"), ["dist/index.js", "dist/post.js"]);
+		assert.deepEqual(localRefs("tools/a/action.yaml", "github", "runs:\n  image: Dockerfile\n"), ["tools/a/Dockerfile"]);
 		assert.deepEqual(localRefs(".gitlab-ci.yml", "gitlab", "include: [ 'a.yml', '/b/c.yaml' ]\ninclude:\n  remote: https://h/x.yml\n  local: ../out.yml\n"), ["a.yml", "b/c.yaml"]);
 		assert.deepEqual(localRefs(".azure-pipelines/p.yml", "azure", "- template: t.yml\n- template: t.yml@other\n"), ["t.yml", ".azure-pipelines/t.yml"]);
 		assert.deepEqual(localRefs("Jenkinsfile", "jenkins", "load('a.groovy')\nload \"b/c.groovy\"\n"), ["a.groovy", "b/c.groovy"]);
