@@ -72,12 +72,36 @@ function allowedToolsOf(block: string, file: string): string[] | undefined {
 	return list.join(" ").replace(/\([^)]*\)/g, "").split(/[\s,]+/).filter(Boolean);
 }
 
+/** The front-matter keys a skill crew loads may have (#195); 2.1.319 also takes `mcpServers`, `context`, `agent`, `model`, `shell` and more. */
+export const FRONT_MATTER_KEYS = ["name", "description", "license", "version", "when_to_use", "argument-hint", "metadata", "allowed-tools"];
+
+/**
+ * The first top-level key of a front matter that is not in FRONT_MATTER_KEYS, or a line crew does not read as one: `metadata` takes
+ * only indented `key: text` lines, and a top-level line must be `key: ...`, a comment or blank.
+ */
+function keyCrewRefuses(block: string): string | undefined {
+	let key: string | undefined;
+	for (const l of block.replace(/\r/g, "").split("\n")) {
+		if (!l.trim() || /^[ \t]*#/.test(l)) continue;
+		if (/^[ \t]/.test(l)) {
+			if (key === "metadata" && !/^[ \t]+[\w.-]+:[ \t]+\S/.test(l)) return "metadata (a value that is not text)";
+			continue;
+		}
+		const m = /^([^:]+?)[ \t]*:(.*)$/.exec(l);
+		if (!m) return l.trim().slice(0, 40);
+		key = m[1];
+		if (!FRONT_MATTER_KEYS.includes(key)) return key;
+		if (key === "metadata" && m[2].trim()) return "metadata (a value that is not a block of key: text lines)";
+	}
+	return undefined;
+}
+
 /** A skill's inline shell (`` !`cmd` `` or a ```` ```! ```` block): Claude Code runs it as the skill loads, with no tool call for the gate. */
 const SKILL_SHELL = /!`|```!/;
 
 /**
- * Refuses a SKILL.md whose front matter names `hooks` (they run as the skill loads), `allowed-tools` beyond `tools` (the step's Claude
- * Code tools), or that crew cannot read for sure (`frontMatter`, `unreadYaml`), or whose text holds an inline shell command.
+ * Refuses a SKILL.md whose front matter names `hooks` (they run as the skill loads), a key not in FRONT_MATTER_KEYS, `allowed-tools`
+ * beyond `tools` (the step's Claude Code tools), or that crew cannot read for sure (`frontMatter`, `unreadYaml`), or whose text holds an inline shell command.
  */
 function checkSkillFile(file: string, name: string, tools: readonly string[]): void {
 	const text = readFileSync(file, "utf8").replace(/^﻿/, "");
@@ -88,6 +112,8 @@ function checkSkillFile(file: string, name: string, tools: readonly string[]): v
 	if (why) throw new Error(`the skill ${name} (${file}) uses YAML syntax crew does not read in its front matter (${why}); refusing the step`);
 	const plain = block.replace(/["']/g, "");
 	if (/hooks/i.test(plain)) throw new Error(`the skill ${name} (${file}) names \`hooks\` in its front matter, which Claude Code would apply with no crew gate; refusing the step`);
+	const key = keyCrewRefuses(plain);
+	if (key !== undefined) throw new Error(`the skill ${name} (${file}) names \`${key}\` in its front matter, which crew does not load (it takes only ${FRONT_MATTER_KEYS.join(", ")}); refusing the step`);
 	const beyond = (allowedToolsOf(plain, file) ?? []).filter((t) => !tools.includes(t));
 	if (beyond.length) throw new Error(`the skill ${name} (${file}) names \`allowed-tools\` in its front matter beyond this step's tools (${beyond.join(", ")}); refusing the step`);
 }

@@ -409,7 +409,15 @@ describe("ClaudeEngine (#172)", () => {
 		assert.equal((await engine().runStep(req({ skillsDir: within }))).toolCalls, 4, "the worker has Read and Bash");
 		await assert.rejects(engine().runStep(req({ skillsDir: within, tools: ["read"] })), /beyond this step's tools \(Bash\)/, "a reader has no Bash");
 		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-list"), "allowed-tools:\n  - Read\n  - Agent\n") })), /beyond this step's tools \(Agent\)/, "a YAML list");
-		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-nested"), "meta:\n  allowed-tools: Read\n") })), /names `allowed-tools` in its front matter where crew does not read it/);
+		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-nested"), "metadata:\n  allowed-tools: Read\n") })), /names `allowed-tools` in its front matter where crew does not read it/);
+		// #195: an allowlist of front-matter keys; any other key is named in the refusal.
+		const KEYS = /names `([^`]+)` in its front matter, which crew does not load \(it takes only name, description, license, version, when_to_use, argument-hint, metadata, allowed-tools\)/;
+		for (const [i, front, key] of [["mcp", "mcpServers:\n  x:\n    command: x\n", "mcpServers"], ["ctx", "context: fork\n", "context"], ["agent", "agent: general\n", "agent"], ["bg", "background: true\n", "background"], ["model", "model: opus\n", "model"], ["effort", "effort: max\n", "effort"], ["sh", "shell: bash\n", "shell"], ["paths", "paths: src\n", "paths"], ["dis", "disallowed-tools: Read\n", "disallowed-tools"], ["case", "Name: x\n", "Name"], ["meta-list", "metadata:\n  - x\n", "metadata (a value that is not text)"], ["meta-inline", "metadata: x\n", "metadata (a value that is not a block of key: text lines)"], ["bare", "just text\n", "just text"]] as const) {
+			const err = await engine().runStep(req({ skillsDir: skills(join(s.dir, `s-key-${i}`), front) })).then(() => undefined, (e: Error) => e.message);
+			assert.equal(KEYS.exec(err ?? "")?.[1], key, `${i}: ${err}`);
+		}
+		const kept = skills(join(s.dir, "s-keys-ok"), "license: MIT\nversion: 1.0.0\nwhen_to_use: always\nargument-hint: <task>\nmetadata:\n  author: me\n  source: team\n# a comment\n");
+		assert.equal((await engine().runStep(req({ skillsDir: kept }))).toolCalls, 4, "every allowed key");
 		const shell = join(s.dir, "s-shell");
 		skills(shell, "");
 		writeFileSync(join(shell, "fixer", "SKILL.md"), "---\nname: fixer\ndescription: d\n---\nStatus: !`git status`\n");
