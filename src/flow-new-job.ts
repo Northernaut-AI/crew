@@ -93,17 +93,25 @@ export async function prepareTree(actions: Actions, job: Job, repo: string, opts
 }
 
 /**
+ * Drops the skips that only the proof of the gate turned on (`skipsByProof`): the proof failed in the job's tree (`afterBranch`), or a
+ * Claude Code step failed its live check (`gateUnseen`, src/flow-fallback.ts). A skip the person chose stays. True when it dropped one.
+ */
+export function dropProofSkips(job: Job): boolean {
+	if (!job.skipsByProof?.length) return false;
+	if (job.skipsByProof.includes("plan")) delete job.skipPlanApproval;
+	if (job.skipsByProof.includes("push")) delete job.skipPushApproval;
+	delete job.skipsByProof;
+	return true;
+}
+
+/**
  * The setup once the job's branch or worktree exists, moved from `Crew.setUp` (src/flow.ts) for its file limit: the start commit's
  * scripts (#176), a conflict fix's merge, which starts in the loop before its plan (#94), and a CI job's PR base and base commit. The
  * note of a CI job that cannot run (no test command), else undefined. `models`: what the job runs on, for its engine's proof of the gate.
  */
 export async function afterBranch(actions: Actions, job: Job, home: string, models: readonly string[]): Promise<string | undefined> {
-	if (job.skipsByProof?.length && !jobGateProven(job, models, process.env, job.repo)) {
-		// The default skips came from the proof for the folder crew started in; the steps run in this tree, whose .pi/settings.json may differ.
-		if (job.skipsByProof.includes("plan")) delete job.skipPlanApproval;
-		if (job.skipsByProof.includes("push")) delete job.skipPushApproval;
-		delete job.skipsByProof;
-	}
+	// The default skips came from the proof for the folder crew started in; the steps run in this tree, whose .pi/settings.json may differ.
+	if (job.skipsByProof?.length && !jobGateProven(job, models, process.env, job.repo)) dropProofSkips(job);
 	await saveRepoCommands(job, (await actions.head(job.repo)).sha, home);
 	await startSync(actions, job);
 	if (!job.ci) return undefined;

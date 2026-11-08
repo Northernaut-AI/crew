@@ -4,6 +4,7 @@ import { redact } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
 import { runCounted, stepRequest } from "./flow-steps.ts";
+import { dropProofSkips } from "./flow-new-job.ts";
 import { LIVE_CHECK_FAILED } from "./gate-proof.ts";
 import { cancelRequested } from "./job-lock.ts";
 import { RESUME_PROMPT } from "./prompts.ts";
@@ -63,14 +64,19 @@ async function runBudgeted(engine: Engine, store: Store, job: Job, step: Step, r
 	try {
 		await runReserved(engine, store, job, step, req, save);
 	} catch (e) {
-		// Phase 1's live check refused a Claude Code step: the job keeps no proof of the gate, also after a resume (ADR 0024).
-		if (e instanceof Error && LIVE_CHECK_FAILED.test(e.message) && !job.gateUnseen) {
+		// Phase 1's live check refused a Claude Code step: the job keeps no proof of the gate, also after a resume (ADR 0024), so the skips
+		// that only the proof turned on go too, and every later plan and push waits for a person (fix-INT1 ruling 2). The note says why.
+		if (e instanceof Error && LIVE_CHECK_FAILED.test(e.message)) {
 			job.gateUnseen = true;
+			if (dropProofSkips(job)) e.message = `${e.message}; ${PROOF_SKIPS_DROPPED}`;
 			save();
 		}
 		throw e;
 	}
 }
+
+/** Why a job that skipped approvals by the proof of the gate now waits for a person at its plan and push. */
+export const PROOF_SKIPS_DROPPED = "crew turned off the approval skips that its proof of the gate had turned on: a person now approves this job's plan and push";
 
 /** The step with its budget reserved, or with what is left (above). */
 async function runReserved(engine: Engine, store: Store, job: Job, step: Step, req: StepRequest, save: () => void): Promise<void> {

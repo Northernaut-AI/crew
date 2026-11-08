@@ -255,3 +255,33 @@ describe("fix round 1: the panel's skips follow the engine you select, and the C
 		assert.match(read("settings.js"), /\$\{pre\}-skips-note`\)\.textContent = skipsNote\(proven, engine\)/);
 	});
 });
+
+describe("fix round 1: a failed live check drops the skips that only the proof turned on", () => {
+	test("a Claude Code job with the default skips: its worker fails the live check, crew resume then stops for a person before it pushes", async () => {
+		const allClaude = { ...DEFAULTS, models: Object.fromEntries(Object.keys(DEFAULTS.models).map((r) => [r, CLAUDE])) as typeof DEFAULTS.models, fallbacks: {} };
+		const unseen = () => {
+			throw new Error("the permission gate did not answer tool call t1 before it ran: crew stopped the step");
+		};
+		const t = tinyCrew({ planner: ["| # | Step | Files | Test | Risk |"], worker: [unseen, "did it"], reviewer: ["Verdict: APPROVE"] }, { cfg: allClaude });
+		const failed = await t.crew.start("task", "/repo", { engine: "claude", skipPlanApproval: true, skipPushApproval: true, skipsByProof: ["plan", "push"] });
+		assert.equal(failed.status, "failed", failed.note);
+		assert.equal(failed.steps.filter((s) => s.role === "planner").length, 1, "the plan was skipped by the proof, before the failure");
+		const saved = t.store.load(failed.id);
+		assert.deepEqual([saved.gateUnseen, saved.skipPlanApproval, saved.skipPushApproval, saved.skipsByProof], [true, undefined, undefined, undefined]);
+		assert.match(saved.note ?? "", /crew turned off the approval skips that its proof of the gate had turned on/);
+		const resumed = await t.crew.resume(failed.id);
+		assert.equal(resumed.status, "awaiting_push_approval", "the push waits for a person");
+		assert.equal(t.actions.pushes, 0);
+	});
+
+	test("a skip the person chose stays; a job with no proof-only skips gets no note", async () => {
+		const unseen = () => {
+			throw new Error("the permission gate did not see 1 tool call (t1): the step may have run a tool unchecked, so crew refuses its result");
+		};
+		const t = tinyCrew({ planner: [unseen] });
+		const failed = await t.crew.start("task", "/repo", { skipPushApproval: true });
+		const saved = t.store.load(failed.id);
+		assert.deepEqual([saved.gateUnseen, saved.skipPushApproval], [true, true]);
+		assert.doesNotMatch(saved.note ?? "", /turned off the approval skips/);
+	});
+});

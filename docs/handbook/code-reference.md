@@ -158,6 +158,7 @@ A fallback model per role (#117): when a step's model cannot serve it, the step 
 | `FALLBACK_PATTERNS` | The one list of "this model cannot serve me" errors, in order: quota, credit or billing, rate limit, model not found, auth. Matched against Pi's `errorMessage` when Pi's `stopReason` is `error`. A test per pattern. |
 | `fallbackReason` | Which kind an error is, or undefined (then crew does not fall back): a gate block, a failed test, bad output, a cancel or a timeout never is. |
 | `runWithFallback` | Runs the step (`runCounted`; for an engine that `holdsBudget`, with its budget reserved by `reserveBudget` while it runs and released after its cost is saved, #200), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with that fallback and the error in `fallbackFailed`. |
+| `PROOF_SKIPS_DROPPED` | The note a failed live check adds when it drops the proof-only skips: a person now approves the job's plan and push. |
 | `fallbackNotes` | One line per step that used its fallback, and one per fallback that failed, for `crew status`. |
 
 ## src/flow-steps.ts
@@ -340,6 +341,7 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 | `saveRepoCommands` | #176: the repo's script commands of the job's start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
 | `prepareTree` | The job's branch, or its worktree (`worktree`), moved out of `Crew.setUp` for its file limit. A worktree that cannot be made returns the note the job is cancelled with; a branch that cannot be made cancels the job, then throws. |
+| `dropProofSkips` | Drops the skips that only the proof of the gate turned on (`skipsByProof`): in `afterBranch` when the proof fails in the job's tree, and in `runWithFallback` when a Claude Code step fails its live check (`gateUnseen`). A skip the person chose stays. |
 | `afterBranch` | The end of `Crew.setUp`, once the branch or worktree exists, moved out of `src/flow.ts` for its file limit: the default skips that only the proof of the gate turned on are dropped when the proof on the job's engine (`jobGateProven`, with the models it runs on) fails in the job's tree, `saveRepoCommands` from the start commit, a conflict fix's `startSync` (#94), and a CI job's PR base and `baseSha`. Returns the note of a CI job with no test command. |
 
 ## src/flow-proposal.ts
