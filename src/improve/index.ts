@@ -3,16 +3,18 @@ import { dirname, join } from "node:path";
 import { settingsTier2Globs } from "../ci-checks.ts";
 import { loadConfig, type CrewConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
-import { assertDocker, assertSandboxEngine, dockerCli, nestedGitDirs, removeSandbox, trialSandbox, type DockerCli } from "../sandbox.ts";
+import { assertDocker, assertSandboxEngine, dockerCli, nestedGitDirs, type DockerCli } from "../sandbox.ts";
 import { newJobId, type Store } from "../store.ts";
 import type { Engine, Job } from "../types.ts";
 import { coachPrompt, editKind, parseCoach } from "./coach.ts";
 import { isFinished, judgePrompt, knownBad, knownGood, listSkillFiles, totalCost } from "./jobs.ts";
 import { countMusts, judgeReviewerArm, judgeWorkerArm } from "./score.ts";
+import { BudgetExceeded, IMPROVE_CAP_USD, TrialRunner } from "./trial.ts";
 import type { Arm, Check, Edit, EditKind, ImproveRun, ReplayResult, ReviewSample, Sample, TrialEnv } from "./types.ts";
 
 // Moved out to keep this file short; re-exported so imports from "./index.ts" keep working.
 export { isFinished, knownBad, knownGood, totalCost } from "./jobs.ts";
+export { BudgetExceeded, FAILED_STEP_ESTIMATE_USD, IMPROVE_CAP_USD, STEP_RESERVE_USD, TRIAL_STEP_TIMEOUT_MS } from "./trial.ts";
 
 /**
  * crew improve: learn from a finished job, with the noise designed out.
@@ -29,16 +31,9 @@ export { isFinished, knownBad, knownGood, totalCost } from "./jobs.ts";
  *  4. Winners are committed to a LOCAL branch in northernaut-pi. Nothing is pushed or merged.
  */
 
-export const IMPROVE_CAP_USD = 5;
 export const SAMPLES = 3;
-/** A trial step that runs longer than this is stuck (e.g. a command waiting for input) and is not scored. */
-export const TRIAL_STEP_TIMEOUT_MS = 10 * 60_000;
 const REPLAY_JOBS = 2;
 const REPLAY_RUNS = 2;
-/** Estimated cost of a step that failed or timed out (its real cost is unknown); counted toward the cap. */
-export const FAILED_STEP_ESTIMATE_USD = 0.1;
-/** Reserved before each step: a step does not start unless this much budget is left. */
-export const STEP_RESERVE_USD = 0.25;
 
 interface Ctx {
 	run: ImproveRun;
@@ -59,8 +54,8 @@ export class Improver {
 	private readonly dir: string;
 	private readonly samples: number;
 	private readonly docker: DockerCli;
-	/** Sandbox container of the current step (one per trial worktree); removed after each step and when the run ends. */
-	private readonly containers = new Set<string>();
+	/** The trial step under the run's cap (src/improve/trial.ts), shared with crew bench. */
+	private readonly trials: TrialRunner;
 
 	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string, base?: string) => CrewConfig = (repo) => loadConfig(repo), samples = SAMPLES, docker: DockerCli = dockerCli) {
 		this.store = store;
@@ -69,6 +64,7 @@ export class Improver {
 		this.configFor = configFor;
 		this.samples = samples;
 		this.docker = docker;
+		this.trials = new TrialRunner(engine, docker);
 		this.dir = join(store.dir, "..", "improve");
 		mkdirSync(this.dir, { recursive: true });
 	}
@@ -141,7 +137,7 @@ export class Improver {
 			return this.finish(run, "failed", err instanceof Error ? err.message : String(err));
 		} finally {
 			// Normally empty already (removed after each step); the run's result stands either way, the error is noted.
-			await this.removeContainers().catch((e) => {
+			await this.trials.removeContainers().catch((e) => {
 				run.note = `${run.note ? `${run.note}; ` : ""}${e instanceof Error ? e.message : e}`;
 				this.save(run);
 			});
@@ -297,20 +293,8 @@ export class Improver {
 		return globs.length ? { tier2Globs: globs } : {};
 	}
 
-	private async step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string) {
-		if (ctx.run.costTotal + STEP_RESERVE_USD > ctx.run.costCap) throw new BudgetExceeded(ctx.run);
-		const sandbox = ctx.cfg.sandbox ? await trialSandbox(cwd, ctx.cfg.sandbox, this.docker) : undefined;
-		if (sandbox) this.containers.add(sandbox.name);
-		try {
-			return await this.engine.runStep({ role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, timeoutMs: TRIAL_STEP_TIMEOUT_MS, ...this.tier2(ctx.job.baseRepo ?? ctx.job.repo), ...(sandbox ? { sandbox } : {}) });
-		} catch (err) {
-			ctx.run.failedStepCost += FAILED_STEP_ESTIMATE_USD;
-			ctx.run.costTotal = totalCost(ctx.run);
-			throw err;
-		} finally {
-			// A fresh container per step: the judge never runs where the worker may have left a background command.
-			await this.removeContainers();
-		}
+	private step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string) {
+		return this.trials.step(ctx.run, () => totalCost(ctx.run), { role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, ...this.tier2(ctx.job.baseRepo ?? ctx.job.repo) }, ctx.cfg.sandbox);
 	}
 
 	/** Records a real repo's state before the first trial that uses it. */
@@ -323,16 +307,10 @@ export class Improver {
 	 * every real repo must be exactly as it was: otherwise the whole run stops.
 	 */
 	private async verify(ctx: Ctx): Promise<void> {
-		await this.removeContainers();
+		await this.trials.removeContainers();
 		for (const [repo, before] of ctx.realRepos) {
 			if ((await this.env.fingerprint(repo)) !== before) throw new RealRepoTouched(repo);
 		}
-	}
-
-	/** A timed-out trial may leave a command running in its container: removing the container stops it. */
-	private async removeContainers(): Promise<void> {
-		for (const name of this.containers) await removeSandbox(name, this.docker);
-		this.containers.clear();
 	}
 
 	private budgetNote(run: ImproveRun): string {
@@ -364,12 +342,6 @@ export class Improver {
 			"",
 			`crew improve run ${run.id}, total $${run.costTotal.toFixed(2)}`,
 		].join("\n");
-	}
-}
-
-export class BudgetExceeded extends Error {
-	constructor(run: ImproveRun) {
-		super(`next step would exceed the cap: ${run.costTotal.toFixed(2)} spent + ${STEP_RESERVE_USD} reserve > ${run.costCap}`);
 	}
 }
 
