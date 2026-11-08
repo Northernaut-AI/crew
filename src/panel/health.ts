@@ -44,7 +44,20 @@ export const realExec: Exec = (cmd, args, o = {}) =>
 	});
 
 /** `execFile` cannot start a .cmd by itself. Known limit: a .cmd path with spaces shows as failed here only; jobs are not affected. */
-export const piVersionArgs = (command: string): [string, string[]] => (command.toLowerCase().endsWith(".cmd") ? ["cmd.exe", ["/d", "/s", "/c", `${command} --version`]] : [command, ["--version"]]);
+export const piCommandArgs = (command: string, args: string[]): [string, string[]] => (command.toLowerCase().endsWith(".cmd") ? ["cmd.exe", ["/d", "/s", "/c", `${command} ${args.join(" ")}`]] : [command, args]);
+export const piVersionArgs = (command: string): [string, string[]] => piCommandArgs(command, ["--version"]);
+
+/**
+ * Whether Claude Code steps get Jev (#205), where ClaudeEngine finds its key: TYPESAFE_API_KEY, else Pi's login, checked with
+ * `pi auth check --provider typesafe` (never `--credentials`, and its output is not shown: no key is ever printed here).
+ */
+async function claudeJevCheck(exec: Exec, env: Record<string, string | undefined>): Promise<Check> {
+	const name = "Claude Code Jev";
+	if (env.TYPESAFE_API_KEY) return { id: "claude-jev", name, status: "ok", detail: "Jev: from TYPESAFE_API_KEY" };
+	const r = await exec(...piCommandArgs(env.CREW_PI ?? piCommand("pi"), ["auth", "check", "--provider", "typesafe"]));
+	return r.code === 0 ? { id: "claude-jev", name, status: "ok", detail: "Jev: from Pi's login" }
+		: { id: "claude-jev", name, status: "warn", detail: "Jev: not available (steps park on unchecked commands)", hint: "Set TYPESAFE_API_KEY, or log in to TypeSafe in Pi (`pi`, then /login), so the gate can ask Jev about commands its rules cannot check." };
+}
 
 const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";
 
@@ -105,7 +118,7 @@ async function rulesCheck(id: string, name: string, found: string, file: string 
 /**
  * Claude Code (#172), when CREW_ENGINE=claude or `claude` runs: its version, whether crew's own config folder has a login (by the file's
  * existence only, never its content; macOS keeps it in the Keychain), and the gate rules ClaudeEngine copies from the northernaut-pi
- * checkout. ClaudeEngine refuses a step with rules older than ab2a368, or with no login where it can see one.
+ * checkout. ClaudeEngine refuses a step with rules older than ab2a368, or with no login where it can see one. And whether its steps get Jev.
  */
 async function claudeChecks(exec: Exec, env: Record<string, string | undefined>, home: string, piRepo: string): Promise<Check[]> {
 	const r = await exec(...piVersionArgs(env.CREW_CLAUDE ?? defaultClaudeCommand(env)));
@@ -119,6 +132,7 @@ async function claudeChecks(exec: Exec, env: Record<string, string | undefined>,
 			: login ? { id: "claude-login", name: "Claude Code login", status: "ok", detail: `found in ${dir}` } : { id: "claude-login", name: "Claude Code login", status: "fail", detail: `none in ${dir}`, hint: claudeLoginHint(dir) },
 		existsSync(rules) ? await rulesCheck("claude-gate", "Claude Code gate rules", "the northernaut-pi checkout (CREW_PI_REPO)", rules)
 			: { id: "claude-gate", name: "Claude Code gate rules", status: "fail", detail: `no ${rules}`, hint: "Claude Code steps copy the gate rules from your northernaut-pi checkout: set CREW_PI_REPO to it." },
+		await claudeJevCheck(exec, env),
 	];
 }
 
