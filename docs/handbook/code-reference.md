@@ -641,6 +641,7 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `startCommit` | The commit a job started from (its first worker step's `headBefore`). |
 | `pickBenchJobs` | The jobs you named, each a finished local job with a plan and a start commit, or the newest of them. |
 | `benchTotals` | The totals of one side. |
+| `testsWhere` | Where a replay runs the job's tests, as the job flow would: `sandbox`, `host`, `none` (it ran in a sandbox, today's config has none), or no tests. |
 | `Bench` | The run. Methods: `run`, `replay`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
 | `formatBench` | What `crew bench` prints: each job now and before, and the totals. |
 
