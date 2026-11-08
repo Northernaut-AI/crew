@@ -160,6 +160,14 @@ describe("ClaudeEngine (#172)", () => {
 		await assert.rejects(timedOut, (e: Error & { cost?: number }) => /timed out after .* its spend is unknown, so crew counts the step's whole budget \(\$4\.57\)/.test(e.message) && e.cost === 4.567);
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_SKIP: "toolu_01read" })).runStep(req()), (e: Error & { cost?: number }) => /did not answer tool call toolu_01read/.test(e.message) && e.cost === 4.567, "a step crew stopped counts its budget too");
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: join(s.dir, "empty.jsonl") })).runStep(req()), (e: Error & { cost?: number }) => /no result/.test(e.message) && e.cost === 4.567);
+		// Before the init event no model was reached: $0, for an exit, an abort and the in-use refusal.
+		writeFileSync(join(s.dir, "none.jsonl"), "");
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: join(s.dir, "none.jsonl"), FAKE_CLAUDE_EXIT: "1" })).runStep(req()), (e: Error & { cost?: number }) => /ended before Claude Code started its session, so it spent nothing/.test(e.message) && e.cost === undefined);
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_IN_USE: "1" })).runStep(req()), (e: Error & { cost?: number }) => /already in use/.test(e.message) && e.cost === undefined);
+		const early = new AbortController();
+		const stopped = engine(fakeEnv({ FAKE_CLAUDE_HANG_EARLY: "1" })).runStep(req({ signal: early.signal }));
+		setTimeout(() => early.abort(new Error("rejected early")), 800);
+		await assert.rejects(stopped, (e: Error & { cost?: number }) => /rejected early/.test(e.message) && e.cost === undefined);
 		await assert.rejects(new ClaudeEngine({ command: join(s.dir, "no-such-claude"), home: s.home, piRepo: s.piRepo, env: fakeEnv() }).runStep(req()), (e: Error & { cost?: number }) => /ENOENT/.test(e.message) && e.cost === undefined, "claude did not start: nothing spent");
 	});
 

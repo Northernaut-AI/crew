@@ -272,10 +272,12 @@ export class ClaudeEngine implements Engine {
 		return new Promise((resolve, reject) => {
 			const child = this.spawnClaude(cmd, cmdArgs, { cwd: req.cwd, windowsHide: true, windowsVerbatimArguments: isCmd, detached: process.platform !== "win32", env });
 			const collector = new ClaudeJsonCollector();
-			// A cut-off step reported no result: its spend is unknown, so it counts the whole budget Claude Code was held to (ADR 0021). So N resumes cannot spend N times what is left.
+			// A cut-off step reported no result: its spend is unknown, so it counts the whole budget Claude Code was held to (ADR 0021). So N resumes
+			// cannot spend N times what is left. One that ended before the init event (no session, the in-use refusal) reached no model: $0.
 			const budget = req.budgetUsd ?? 0;
-			const unknown = `its spend is unknown, so crew counts the step's whole budget ($${budget.toFixed(2)})`;
-			const fail = (e: unknown) => reject(withCost(e, budget));
+			const spent = () => (collector.sessionStarted ? budget : 0);
+			const unknown = () => (collector.sessionStarted ? `its spend is unknown, so crew counts the step's whole budget ($${budget.toFixed(2)})` : "it ended before Claude Code started its session, so it spent nothing");
+			const fail = (e: unknown) => reject(withCost(e, spent()));
 			// A tool ran that the hook did not answer (a settings file Claude Code ignored, managed settings that drop hooks): stop at once.
 			collector.onStop = (why) => {
 				killTree(child.pid);
@@ -290,7 +292,7 @@ export class ClaudeEngine implements Engine {
 			const limit = req.timeoutMs ?? this.timeoutMs;
 			const timer = setTimeout(() => {
 				killTree(child.pid);
-				fail(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min; ${unknown}`));
+				fail(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min; ${unknown()}`));
 			}, limit);
 			child.stdout.on("data", (d) => {
 				collector.push(String(d));
@@ -311,7 +313,7 @@ export class ClaudeEngine implements Engine {
 			child.on("close", (code) => {
 				clearTimeout(timer);
 				try {
-					if (!collector.finished) return fail(Object.assign(new Error(`claude exited ${code} with no result (${err.slice(-500).trim() || collector.tail || "no output"}); ${unknown}`), /session id \S+ is already in use/i.test(err) ? { sessionInUse: true } : {}));
+					if (!collector.finished) return fail(Object.assign(new Error(`claude exited ${code} with no result (${err.slice(-500).trim() || collector.tail || "no output"}); ${unknown()}`), /session id \S+ is already in use/i.test(err) ? { sessionInUse: true } : {}));
 					resolve(collector.result(parseGateLog(readFileSync(files.log, "utf8")), files.login));
 				} catch (e) {
 					reject(e); // a run that ended with a result: its cost is on the error

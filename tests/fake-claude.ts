@@ -10,7 +10,7 @@ import { join } from "node:path";
  * prints the `hook_started` and `hook_response` events (the shape of 2.1.319's `system` hook events), before the tool's result.
  * - FAKE_CLAUDE_SKIP: a tool_use id whose hook it does not run (a call the gate never saw);
  * - FAKE_CLAUDE_NO_HOOK_EVENTS: it runs the hook but prints no hook events;
- * - FAKE_CLAUDE_HANG: after the init event it waits forever (a step that is killed);
+ * - FAKE_CLAUDE_HANG: after the init event it waits forever (a step that is killed); FAKE_CLAUDE_HANG_EARLY: before any output;
  * - FAKE_CLAUDE_BIG: it prints one line of this many bytes first;
  * - FAKE_CLAUDE_IN_USE: with --session-id it fails as 2.1.319 does for a session that exists ("Session ID ... is already in use");
  * - FAKE_CLAUDE_EXIT: its exit code.
@@ -32,11 +32,12 @@ if (process.env.FAKE_CLAUDE_IN_USE && value("--session-id")) {
 }
 const hook = JSON.parse(readFileSync(value("--settings"), "utf8")).hooks.PreToolUse[0].hooks[0];
 const esc = (s) => JSON.stringify(s).slice(1, -1);
+if (process.env.FAKE_CLAUDE_HANG_EARLY) setInterval(() => undefined, 1000);
 if (process.env.FAKE_CLAUDE_BIG) process.stdout.write("x".repeat(Number(process.env.FAKE_CLAUDE_BIG)) + "\\n");
 const lines = readFileSync(process.env.FAKE_CLAUDE_STREAM, "utf8").replaceAll("$CWD", esc(process.cwd())).replaceAll("$SESSION", value("--session-id") ?? value("--resume")).replaceAll("$PLUGIN", esc(value("--plugin-dir"))).split("\\n").filter(Boolean);
 const events = args.includes("--include-hook-events") && !process.env.FAKE_CLAUDE_NO_HOOK_EVENTS;
 let hooks = 0;
-for (const l of lines) {
+for (const l of process.env.FAKE_CLAUDE_HANG_EARLY ? [] : lines) {
 	const ev = JSON.parse(l);
 	process.stdout.write(l + "\\n");
 	for (const b of ev.type === "assistant" ? ev.message.content : []) {
