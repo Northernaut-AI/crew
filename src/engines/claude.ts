@@ -112,14 +112,17 @@ export const hasClaudeLogin = (configDir: string, platform: NodeJS.Platform = pr
 /**
  * The step's environment: `stepEnv` (every CREW_* job variable as it is), with every CLAUDE_* variable of crew's own environment dropped
  * (CLAUDE_CODE_*, CLAUDE_CONFIG_DIR, and the rest: a Claude Code session that runs crew sets dozens, some of which add folders or
- * change the effort), and CLAUDECODE and CREW_CLAUDE_*; then crew's Claude Code folder, the reductions, and what the hook reads. Throws when a variable points Claude Code at another endpoint or vendor (REFUSED_ENV).
+ * change the effort) but CLAUDE_CODE_GIT_BASH_PATH, every ANTHROPIC_* but ANTHROPIC_API_KEY (models, headers, beta switches), and
+ * CLAUDECODE and CREW_CLAUDE_*; then crew's Claude Code folder, the reductions, and what the hook reads. Throws when a variable points Claude Code at another endpoint or vendor (REFUSED_ENV).
  */
 export function claudeEnv(req: StepRequest, base: NodeJS.ProcessEnv, hook: Record<string, string>, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
 	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
 	const set = REFUSED_ENV.filter((r) => Object.entries(base).some(([k, v]) => name(k) === r && v));
 	if (set.length) throw new Error(`${set.join(", ")} ${set.length === 1 ? "is" : "are"} set: crew's Claude Code engine runs only on Anthropic's own service with your Claude Code login (phase 1). Unset ${set.length === 1 ? "it" : "them"}, or use another engine.`);
 	const env = stepEnv(req, base, [], platform);
-	const dropped = (k: string) => /^(CLAUDE_|CREW_CLAUDE_)/.test(name(k)) || name(k) === "CLAUDECODE";
+	// Kept: the API key (Anthropic's own service), and Git Bash's path, which Claude Code needs on Windows.
+	const kept = (k: string) => name(k) === "ANTHROPIC_API_KEY" || name(k) === "CLAUDE_CODE_GIT_BASH_PATH";
+	const dropped = (k: string) => !kept(k) && (/^(CLAUDE_|CREW_CLAUDE_|ANTHROPIC_)/.test(name(k)) || name(k) === "CLAUDECODE");
 	return { ...Object.fromEntries(Object.entries(env).filter(([k]) => !dropped(k))), ...STEP_ENV, ...hook };
 }
 

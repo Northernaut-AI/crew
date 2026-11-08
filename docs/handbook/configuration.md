@@ -263,7 +263,7 @@ Do not set these by hand.
 | `CREW_SANDBOX`, `CREW_SANDBOX_ROOT` | Sandbox jobs only. The container, and the host folder that it mounts. |
 | `GIT_CONFIG_COUNT` | Crew adds `core.fsmonitor=false` to it when it runs `gh`, and keeps any entries that are already set. |
 | `CREW_CLAUDE_GATE_LOG`, `CREW_CLAUDE_ROOT`, `CREW_CLAUDE_PLUGIN`, `CREW_CLAUDE_SKILLS` | Claude Code steps only (#172): where the gate's hook writes its log line for each tool call, the project folder, crew's skills plugin, and the skills the Skill tool may load. Crew drops any value of these from its own environment. |
-| `CLAUDE_CONFIG_DIR` | Claude Code steps only: `<CREW_HOME>/claude`. Crew drops every other `CLAUDE_*` variable of its own environment for these steps, and sets the ones in [Claude Code engine](#claude-code-engine). |
+| `CLAUDE_CONFIG_DIR` | Claude Code steps only: `<CREW_HOME>/claude`. Crew drops every other `CLAUDE_*` variable of its own environment for these steps (it keeps `CLAUDE_CODE_GIT_BASH_PATH`, which Claude Code needs on Windows), and every `ANTHROPIC_*` but `ANTHROPIC_API_KEY`, and sets the ones in [Claude Code engine](#claude-code-engine). |
 
 ## Claude Code engine
 

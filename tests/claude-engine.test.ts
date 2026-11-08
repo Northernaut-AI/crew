@@ -146,7 +146,7 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 	});
 
 	test("the env: CREW_* job variables from the job only, crew's Claude Code folder, every CLAUDE_* of crew's own dropped", async () => {
-		const shell = fakeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "x", CLAUDE_CONFIG_DIR: "/mine", CLAUDECODE: "1", CLAUDE_ADDITIONAL_DIRECTORIES: "/etc", CREW_CLAUDE_ROOT: "/evil", CREW_ALLOWED_COMMANDS: '["rm -rf /"]', CREW_HOME: "/elsewhere", KEEP_ME: "yes" });
+		const shell = fakeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "x", CLAUDE_CONFIG_DIR: "/mine", CLAUDECODE: "1", CLAUDE_ADDITIONAL_DIRECTORIES: "/etc", CREW_CLAUDE_ROOT: "/evil", CREW_ALLOWED_COMMANDS: '["rm -rf /"]', CREW_HOME: "/elsewhere", KEEP_ME: "yes", ANTHROPIC_MODEL: "claude-x", ANTHROPIC_CUSTOM_HEADERS: "X: y", ANTHROPIC_API_KEY: "key", CLAUDE_CODE_GIT_BASH_PATH: "C:\\Git\\bin\\bash.exe" });
 		await engine(shell).runStep(req({ grantedCommands: ["npm test"], tier2Globs: [".claude/**"] }));
 		const { env } = ran();
 		assert.equal(env.CLAUDE_CONFIG_DIR, join(s.home, "claude"));
@@ -156,7 +156,11 @@ describe("ClaudeEngine (#172)", { skip: win }, () => {
 		assert.equal(env.CREW_ALLOWED_COMMANDS, undefined, "never from crew's shell");
 		assert.equal(env.CREW_GRANTED_COMMANDS, '["npm test"]');
 		assert.equal(env.CREW_TIER2_GLOBS, '[".claude/**"]');
-		for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "CLAUDE_ADDITIONAL_DIRECTORIES"]) assert.equal(env[k], undefined, k);
+		for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE", "CLAUDE_ADDITIONAL_DIRECTORIES", "ANTHROPIC_MODEL", "ANTHROPIC_CUSTOM_HEADERS"]) assert.equal(env[k], undefined, k);
+		assert.equal(env.ANTHROPIC_API_KEY, "key", "Anthropic's own service with your key");
+		assert.equal(env.CLAUDE_CODE_GIT_BASH_PATH, "C:\\Git\\bin\\bash.exe", "Claude Code needs Git Bash on Windows");
+		assert.equal(claudeEnv(req(), { anthropic_model: "x", claude_code_git_bash_path: "b" }, {}, "win32").anthropic_model, undefined, "any letter case on Windows");
+		assert.equal(claudeEnv(req(), { claude_code_git_bash_path: "b" }, {}, "win32").claude_code_git_bash_path, "b");
 		for (const k of ["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"]) assert.equal(env[k], "1", k);
 		assert.equal(env.KEEP_ME, "yes");
 	});
