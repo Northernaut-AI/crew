@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { remainingUsd } from "../src/budget.ts";
-import { checkSkills, ClaudeEngine, claudeArgs, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
+import { checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
 import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
 import { gateMark, markedId } from "../src/engines/claude-gate.ts";
 import { FALLBACK_PATTERNS, fallbackReason } from "../src/flow-fallback.ts";
@@ -30,6 +30,17 @@ const ran = () => JSON.parse(readFileSync(`${s.out}.json`, "utf8")) as { args: s
 /** The value after `flag`, which must be there; `valueOf`: null when it is not. */
 const valueOf = (args: string[], flag: string): string | null => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
 const value = (args: string[], flag: string): string => valueOf(args, flag) ?? assert.fail(`no ${flag} in ${args.join(" ")}`);
+
+test("the default command: claude; on Windows the first claude.exe or claude.cmd on PATH (npm puts only claude.cmd there)", () => {
+	assert.equal(defaultClaudeCommand({ PATH: "/usr/bin" }, "linux", () => true), "claude");
+	const has = (files: string[]) => (p: string) => files.includes(p);
+	const npm = "C:\\Users\\A B\\AppData\\Roaming\\npm";
+	const local = "C:\\Users\\A B\\.local\\bin";
+	assert.equal(defaultClaudeCommand({ Path: `C:\\Windows;${npm}` }, "win32", has([`${npm}\\claude.cmd`])), `${npm}\\claude.cmd`);
+	assert.equal(defaultClaudeCommand({ Path: `${local};${npm}` }, "win32", has([`${local}\\claude.exe`, `${npm}\\claude.cmd`])), `${local}\\claude.exe`);
+	assert.equal(defaultClaudeCommand({ Path: `${npm}` }, "win32", has([`${npm}\\claude.exe`, `${npm}\\claude.cmd`])), `${npm}\\claude.exe`, "claude.exe first in one folder");
+	assert.equal(defaultClaudeCommand({ Path: "C:\\Windows" }, "win32", () => false), "claude.exe", "none found: the error names claude.exe");
+});
 
 describe("ClaudeEngine (#172)", () => {
 	test("a claude.cmd runs through cmd.exe /d /s /c with every argument quoted, and the line reads back as the same arguments", async () => {
