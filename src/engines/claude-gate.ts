@@ -12,11 +12,12 @@
  * repo cannot change what checks it.
  */
 
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { gateDecision, type GateInput, type GateRules, JEV_MAX_CHARS, jevDecision, jevProbability, MAX_ASK_CHARS, needsJev } from "./durable-gate.ts";
+import { gateDecision, type GateInput, type GateRules, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, MAX_ASK_CHARS, needsJev } from "./durable-gate.ts";
 
 /** What the hook reads from the step's environment (set by ClaudeEngine, never from crew's own shell). */
 export interface ClaudeGateContext {
@@ -64,7 +65,7 @@ export interface GateLogLine {
 	/** A Bash command, trimmed and cut to MAX_ASK_CHARS + 1; `tooLong`: measured before the cut. */
 	command?: string;
 	tooLong?: boolean;
-	/** Jev's rating of a command it was asked about, to 2 decimals, or "unavailable" for no answer (#205, the #190 park-rate data). */
+	/** Jev's rating of a command it was asked about (`logRating`), or "unavailable" for no answer (#205, the #190 park-rate data). */
 	jev?: number | "unavailable";
 }
 
@@ -98,11 +99,25 @@ export function gateLogLine(id: string, tool: string, reason: string | undefined
 /** The step's Jev broker, from CREW_JEV_CHANNEL and CREW_JEV_TOKEN (set by ClaudeEngine when Jev has a key), or undefined. */
 export const jevChannelFromEnv = (env: NodeJS.ProcessEnv): { channel: string; token: string } | undefined => (env.CREW_JEV_CHANNEL ? { channel: env.CREW_JEV_CHANNEL, token: env.CREW_JEV_TOKEN ?? "" } : undefined);
 
+/** A rating to 3 decimals for the gate log, never rounded across JEV_THRESHOLD (0.2996 is 0.299, not 0.3). */
+export const logRating = (p: number): number => (p < JEV_THRESHOLD ? Math.min(Math.round(p * 1000), Math.round(JEV_THRESHOLD * 1000) - 1) : Math.round(p * 1000)) / 1000;
+
+/** The broker's MAC of one answer (#205): HMAC-SHA256 under the step's token of the request's nonce, the command and the answer. */
+export const jevMac = (token: string, nonce: string, command: string, answer: string): string => createHmac("sha256", token).update(`${nonce}\n${command}\n${answer}`).digest("hex");
+
 /**
  * Jev's rating of `command` from the step's broker (src/engines/jev-broker.ts), or undefined: no channel, a refusal, an error, a reply
- * that is no probability, or no reply within `timeoutMs`. One command per connection, cut to JEV_MAX_CHARS as the Pi gate cuts it.
+ * that is no probability, a reply whose MAC (`jevMac` of this request's random nonce) is wrong or missing, as from a program that took
+ * the channel's path, or no reply within `timeoutMs`. One command per connection, cut to JEV_MAX_CHARS as the Pi gate cuts it.
  */
-export function askJevBroker(broker: { channel: string; token: string }, command: string, timeoutMs = 5000): Promise<number | undefined> {
+export function askJevBroker(broker: { channel: string; token: string }, raw: string, timeoutMs = 5000): Promise<number | undefined> {
+	const command = raw.slice(0, JEV_MAX_CHARS);
+	const nonce = randomBytes(16).toString("hex");
+	const signed = (answer: string, mac: unknown) => {
+		const want = Buffer.from(jevMac(broker.token, nonce, command, answer));
+		const got = Buffer.from(typeof mac === "string" ? mac : "");
+		return got.length === want.length && timingSafeEqual(got, want);
+	};
 	return new Promise((done) => {
 		let buf = "";
 		const socket = connect(broker.channel);
@@ -115,13 +130,15 @@ export function askJevBroker(broker: { channel: string; token: string }, command
 		socket.setEncoding("utf8");
 		socket.on("error", () => end(undefined));
 		socket.on("close", () => end(undefined));
-		socket.on("connect", () => socket.write(`${JSON.stringify({ token: broker.token, command: command.slice(0, JEV_MAX_CHARS) })}\n`));
+		socket.on("connect", () => socket.write(`${JSON.stringify({ token: broker.token, nonce, command })}\n`));
 		socket.on("data", (d) => {
 			buf = (buf + d).slice(0, 4096);
 			const nl = buf.indexOf("\n");
 			if (nl < 0) return;
 			try {
-				end(jevProbability((JSON.parse(buf.slice(0, nl)) as { probability?: unknown }).probability));
+				const r = JSON.parse(buf.slice(0, nl)) as { probability?: unknown; mac?: unknown };
+				const p = jevProbability(r.probability);
+				end(p !== undefined && signed(String(p), r.mac) ? p : undefined);
 			} catch {
 				end(undefined);
 			}
@@ -137,7 +154,7 @@ export async function withJev(tool: string, input: unknown, reason: string | und
 	const command = tool === "Bash" ? (input as { command?: unknown } | undefined)?.command : undefined;
 	if (!broker || typeof command !== "string" || !needsJev(reason, command)) return { reason };
 	const p = await askJevBroker(broker, command, timeoutMs);
-	return { reason: jevDecision(p, command), jev: p === undefined ? "unavailable" : Math.round(p * 100) / 100 };
+	return { reason: jevDecision(p, command), jev: p === undefined ? "unavailable" : logRating(p) };
 }
 
 /** File changes: the gate's tool name and the input field with the path. */

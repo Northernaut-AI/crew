@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { ClassifierOptions } from "@earendil-works/pi-ai";
+import { defaultPiCommand, hasJevKey } from "../engine.ts";
 import type { StepResult } from "../types.ts";
 import { JEV_MAX_CHARS, jevProbability } from "./durable-gate.ts";
 
@@ -74,8 +75,12 @@ const runPi: RunPi = (command, args) => new Promise((resolve) => {
 	child.on("close", (code) => resolve({ code, out }));
 });
 
-/** One `pi auth print-api-key` per Pi command and job process (#205): in memory only. */
-const piKeys = new Map<string, Promise<{ key: string } | { reason: string }>>();
+/**
+ * `pi auth print-api-key` per Pi command (#205), in memory only: a key found is kept for the job process; a failure is asked again at
+ * most once a minute (PI_RETRY_MS), so a login made since is found. `done`: the result, once there is one.
+ */
+const piKeys = new Map<string, { at: number; found: Promise<{ key: string } | { reason: string }>; done?: { key: string } | { reason: string } }>();
+export const PI_RETRY_MS = 60_000;
 
 async function piKey(command: string, run: RunPi): Promise<{ key: string } | { reason: string }> {
 	const what = `\`${command} auth print-api-key --provider typesafe\``;
@@ -91,21 +96,39 @@ async function piKey(command: string, run: RunPi): Promise<{ key: string } | { r
 /** The key for Jev: TYPESAFE_API_KEY in crew's environment, else Pi's login (CREW_PI, else `pi`, `pi.cmd` on Windows). */
 export async function jevKey(env: NodeJS.ProcessEnv, run: RunPi = runPi): Promise<{ key: string; from: "TYPESAFE_API_KEY" | "Pi's login" } | { reason: string }> {
 	if (env.TYPESAFE_API_KEY) return { key: env.TYPESAFE_API_KEY, from: "TYPESAFE_API_KEY" };
-	const command = env.CREW_PI ?? (process.platform === "win32" ? "pi.cmd" : "pi");
-	let found = piKeys.get(command);
-	if (!found) piKeys.set(command, (found = piKey(command, run)));
-	const k = await found;
+	const command = env.CREW_PI ?? defaultPiCommand();
+	let entry = piKeys.get(command);
+	if (!entry || (entry.done && "reason" in entry.done && Date.now() - entry.at >= PI_RETRY_MS)) {
+		const found = piKey(command, run);
+		const fresh: NonNullable<typeof entry> = { at: Date.now(), found };
+		void found.then((k) => (fresh.done = k));
+		piKeys.set(command, (entry = fresh));
+	}
+	const k = await entry.found;
 	return "key" in k ? { key: k.key, from: "Pi's login" } : { reason: `no TYPESAFE_API_KEY, and ${k.reason}` };
+}
+
+/**
+ * Whether crew's engines have Jev, as far as this process knows (#205): TYPESAFE_API_KEY, or the result of their own `pi auth` lookup
+ * for the same CREW_PI; undefined before that lookup ran. The #69 warning uses it, else `hasJevKey` (Pi's login by its name).
+ */
+export function knownJevKey(env: NodeJS.ProcessEnv): boolean | undefined {
+	if (env.TYPESAFE_API_KEY) return true;
+	const done = piKeys.get(env.CREW_PI ?? defaultPiCommand())?.done;
+	return done && "key" in done;
 }
 
 /** Jev for a step: the classifier on the key `jevKey` finds, or why there is none. */
 export async function jevAccess(env: NodeJS.ProcessEnv, run?: RunPi): Promise<JevAccess> {
 	const k = await jevKey(env, run);
-	return "key" in k ? { classify: jevClassifier(k.key), from: k.from } : { unavailable: k.reason };
+	if ("key" in k) return { classify: jevClassifier(k.key), from: k.from };
+	// The panel's Jev key row and the #69 warning, in another process, see Pi's login by its name only: they can still say there is a key.
+	return { unavailable: hasJevKey(env) ? `${k.reason} (Pi lists a TypeSafe login, so the panel's Jev key row may still show one)` : k.reason };
 }
 
-/** The step's text with one line on why Jev was not there, when that is why a command was refused (#205). */
-export function withJevNote(result: StepResult, steps: string, unavailable: string | undefined): StepResult {
+/** The step's text with one line on why Jev was not there, when that is why a command was refused (#205), and `extra` (the broker's note). */
+export function withJevNote(result: StepResult, steps: string, unavailable: string | undefined, extra?: string): StepResult {
 	const unchecked = [...(result.asks ?? []), ...(result.ungrantable ?? [])].some((a) => a.reason === "Unchecked command");
-	return unavailable && unchecked ? { ...result, text: `${result.text}\n\nJev is not available to ${steps} steps: ${unavailable}` } : result;
+	const lines = [...(unavailable && unchecked ? [`Jev is not available to ${steps} steps: ${unavailable}`] : []), ...(extra ? [extra] : [])];
+	return lines.length ? { ...result, text: [result.text, ...lines].join("\n\n") } : result;
 }

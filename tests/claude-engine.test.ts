@@ -56,7 +56,7 @@ describe("ClaudeEngine (#172)", () => {
 			return spawn(process.execPath, [s.script, ...words.slice(1)], { ...o, windowsVerbatimArguments: false });
 		}) as typeof spawn;
 		const cmd = join(s.dir, "Program Files", "claude.cmd");
-		const result = await new ClaudeEngine({ command: cmd, home: s.home, piRepo: s.piRepo, env: fakeEnv(), spawnClaude }).runStep(req());
+		const result = await new ClaudeEngine({ command: cmd, home: s.home, piRepo: s.piRepo, env: fakeEnv(), spawnClaude, jev: async () => ({ unavailable: NO_JEV }) }).runStep(req());
 		assert.equal(result.toolCalls, 4);
 		assert.equal(seen?.cmd, "cmd.exe");
 		assert.deepEqual(seen?.args.slice(0, 3), ["/d", "/s", "/c"]);
@@ -184,7 +184,7 @@ describe("ClaudeEngine (#172)", () => {
 		const stopped = engine(fakeEnv({ FAKE_CLAUDE_HANG_EARLY: "1" })).runStep(req({ signal: early.signal }));
 		setTimeout(() => early.abort(new Error("rejected early")), 800);
 		await assert.rejects(stopped, (e: Error & { cost?: number }) => /rejected early/.test(e.message) && e.cost === undefined);
-		await assert.rejects(new ClaudeEngine({ command: join(s.dir, "no-such-claude"), home: s.home, piRepo: s.piRepo, env: fakeEnv() }).runStep(req()), (e: Error & { cost?: number }) => /ENOENT/.test(e.message) && e.cost === undefined, "claude did not start: nothing spent");
+		await assert.rejects(new ClaudeEngine({ command: join(s.dir, "no-such-claude"), home: s.home, piRepo: s.piRepo, env: fakeEnv(), jev: async () => ({ unavailable: NO_JEV }) }).runStep(req()), (e: Error & { cost?: number }) => /ENOENT/.test(e.message) && e.cost === undefined, "claude did not start: nothing spent");
 	});
 
 	test("the env: CREW_* job variables from the job only, crew's Claude Code folder, every CLAUDE_* of crew's own dropped", async () => {

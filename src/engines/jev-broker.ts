@@ -3,6 +3,7 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JEV_MAX_CHARS } from "./durable-gate.ts";
+import { jevMac } from "./claude-gate.ts";
 import { askJev, type Classify, type JevAccess, JEV_TIMEOUT_MS } from "./jev.ts";
 
 /**
@@ -29,48 +30,76 @@ export interface JevBroker {
 	channel: string;
 	/** 32 random bytes as hex: the step's hook sends it with each request. */
 	token: string;
+	/** Requests with the right token so far, answered or not: the gate log has one `jev` per request the hook made. */
+	requests(): number;
 	close(): Promise<void>;
 }
 
-const reply = (socket: Socket, answer: { probability: number } | { error: string }) => socket.end(`${JSON.stringify(answer)}\n`);
+/** Per step: at most this many requests are rated (then `limit`), at most JEV_IN_FLIGHT at a time (the rest wait), and JEV_CONNECTIONS open. */
+export const JEV_MAX_REQUESTS = 200;
+export const JEV_IN_FLIGHT = 2;
+export const JEV_CONNECTIONS = 4;
 
-/** Starts the step's broker on a new channel (`channel`: tests only). Rejects when the channel cannot be opened (one in use, too). */
+/**
+ * Starts the step's broker on a new channel (`channel`: tests only). Rejects when the channel cannot be opened (one in use, too). Each
+ * connection has a fixed deadline from its accept (`timeoutMs` for Jev, plus 1 s: 5 s), not an idle timer. An answer to a request with a
+ * nonce carries `mac` (`jevMac`), so the hook knows it came from this broker.
+ */
 export function startJevBroker(dir: string, classify: Classify, o: { channel?: string; timeoutMs?: number } = {}): Promise<JevBroker> {
 	const channel = o.channel ?? jevChannelPath(dir);
 	const token = randomBytes(32).toString("hex");
 	const want = Buffer.from(token);
-	const timeoutMs = o.timeoutMs ?? JEV_TIMEOUT_MS;
+	const timeoutMs = o.timeoutMs ?? JEV_TIMEOUT_MS - 1000;
 	const open = new Set<Socket>();
+	let requests = 0;
+	let inFlight = 0;
+	const waiting: (() => void)[] = [];
+	const acquire = () => (inFlight < JEV_IN_FLIGHT ? (inFlight++, Promise.resolve()) : new Promise<void>((r) => waiting.push(r)));
+	const release = () => (waiting.length ? waiting.shift()!() : inFlight--);
 	const server = createServer((socket) => {
 		open.add(socket);
-		socket.on("close", () => open.delete(socket));
+		const deadline = setTimeout(() => socket.destroy(), timeoutMs + 1000);
+		socket.on("close", () => (clearTimeout(deadline), open.delete(socket)));
+		socket.on("error", () => socket.destroy());
 		socket.setEncoding("utf8");
 		let buf = "";
 		let asked = false;
-		socket.setTimeout(timeoutMs + 1000, () => socket.destroy());
-		socket.on("error", () => socket.destroy());
+		let signFor: { nonce: string; command: string } | undefined;
+		const reply = (answer: { probability: number } | { error: string }) => {
+			const text = "probability" in answer ? String(answer.probability) : answer.error;
+			socket.end(`${JSON.stringify(signFor ? { ...answer, mac: jevMac(token, signFor.nonce, signFor.command, text) } : answer)}\n`);
+		};
 		socket.on("data", (d) => {
 			if (asked) return;
 			buf += d;
 			if (Buffer.byteLength(buf) > MAX_JEV_REQUEST) {
 				asked = true;
-				return reply(socket, { error: "request too large" });
+				return reply({ error: "request too large" });
 			}
 			const nl = buf.indexOf("\n");
 			if (nl < 0) return;
 			asked = true;
-			let req: { token?: unknown; command?: unknown };
+			let req: { token?: unknown; nonce?: unknown; command?: unknown };
 			try {
 				req = JSON.parse(buf.slice(0, nl));
 			} catch {
-				return reply(socket, { error: "not a request" });
+				return reply({ error: "not a request" });
 			}
 			const got = Buffer.from(typeof req?.token === "string" ? req.token : "");
-			if (got.length !== want.length || !timingSafeEqual(got, want)) return reply(socket, { error: "refused" });
-			if (typeof req.command !== "string" || req.command.length > JEV_MAX_CHARS) return reply(socket, { error: "not a command crew sends" });
-			void askJev(classify, req.command, timeoutMs).then((probability) => (socket.destroyed ? undefined : reply(socket, probability === undefined ? { error: "no answer" } : { probability })));
+			if (got.length !== want.length || !timingSafeEqual(got, want)) return reply({ error: "refused" });
+			if (typeof req.command !== "string" || req.command.length > JEV_MAX_CHARS || typeof req.nonce !== "string" || !/^[0-9a-f]{32}$/.test(req.nonce)) return reply({ error: "not a command crew sends" });
+			signFor = { nonce: req.nonce, command: req.command };
+			if (++requests > JEV_MAX_REQUESTS) return reply({ error: "limit" });
+			const command = req.command;
+			void acquire().then(async () => {
+				// Past its deadline while it waited: its slot goes to the next one.
+				const probability = socket.destroyed ? undefined : await askJev(classify, command, timeoutMs);
+				release();
+				if (!socket.destroyed) reply(probability === undefined ? { error: "no answer" } : { probability });
+			});
 		});
 	});
+	server.maxConnections = JEV_CONNECTIONS;
 	return new Promise((resolve, reject) => {
 		server.once("error", reject);
 		server.listen(channel, () => {
@@ -80,9 +109,20 @@ export function startJevBroker(dir: string, classify: Classify, o: { channel?: s
 				server.close(() => done());
 				for (const s of open) s.destroy();
 			});
-			resolve({ channel, token, close });
+			resolve({ channel, token, requests: () => requests, close });
 		});
 	});
+}
+
+/**
+ * A line for the step's text when the broker got more requests than the gate log shows (a command in the step used the token), or hit
+ * its limit. `log`: the gate log's text (one `"jev"` per request the hook made).
+ */
+export function brokerNote(broker: JevBroker | undefined, log: string): string | undefined {
+	const asked = (log.match(/"jev":/g) ?? []).length;
+	const n = broker?.requests() ?? 0;
+	if (n <= asked && n <= JEV_MAX_REQUESTS) return undefined;
+	return `Jev's broker got ${n} request${n === 1 ? "" : "s"} in this step, the gate asked ${asked}${n > JEV_MAX_REQUESTS ? `, and it rated no more after ${JEV_MAX_REQUESTS}` : ""}${n > asked ? ": a command in the step used the broker's token" : ""}.`;
 }
 
 /** The step's broker when Jev has a key, or why the step has no Jev: no key, or a channel crew could not open. */

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterSyncStop, conflictFixMerge, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
 import { hasJevKey } from "./engine.ts";
+import { knownJevKey } from "./engines/jev.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
 import { withJobLock } from "./job-lock.ts";
@@ -192,11 +193,11 @@ export function endGrant(job: Job, step: Step): void {
 
 /**
  * #69, at each step start (after the sandbox settings, and so the allowed list, are known): every command the gate cannot check
- * will park the job. Worked out again each time, so a Jev key added since clears it. With Pi, when Jev has no key and no allowed list applies. With an engine whose gate never asks Jev
+ * will park the job. Worked out again each time, so a Jev key added since clears it. With Pi, when Jev has no key (`knownJevKey`: the engines' own lookup in this process, else `hasJevKey`) and no allowed list applies. With an engine whose gate never asks Jev
  * (`asksJev` false; none of crew's since #205), always. A warning, not a stop; never for CI or a run with no gate. Kept in `gateWarning`, which
  * `crew status` and the job page show at every stop.
  */
-export function warnUnchecked(job: Job, allowed: string[] | undefined, asksJev = true, jevKey = hasJevKey()): void {
+export function warnUnchecked(job: Job, allowed: string[] | undefined, asksJev = true, jevKey = knownJevKey(process.env) ?? hasJevKey()): void {
 	const warning = job.ci || job.plain ? undefined
 		: !asksJev ? "this engine's permission gate never asks Jev: every command it cannot check and that is not on this job's allowed list will park the job at needs_human for you to approve or reject"
 		: !jevKey && !allowed?.length ? "the permission gate has no Jev key (TYPESAFE_API_KEY, or a Typesafe login in Pi) and no allowed list applies to this job: every command it cannot check will park the job at needs_human for you to approve or reject"

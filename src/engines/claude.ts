@@ -9,7 +9,7 @@ import type { Engine, StepRequest, StepResult } from "../types.ts";
 import { ClaudeJsonCollector, parseGateLog } from "./claude-json.ts";
 import { loadGateRules } from "./durable-gate.ts";
 import { type JevAccess, jevAccess, withJevNote } from "./jev.ts";
-import { stepBroker } from "./jev-broker.ts";
+import { brokerNote, stepBroker } from "./jev-broker.ts";
 
 /**
  * The Claude Code engine (#172, ADR 0021), opt-in with CREW_ENGINE=claude, local jobs only: RouterEngine runs `anthropic/*` steps here
@@ -278,7 +278,7 @@ export class ClaudeEngine implements Engine {
 		} finally {
 			await broker?.close();
 		}
-		result = withJevNote(result, "Claude Code", unavailable);
+		result = withJevNote(result, "Claude Code", unavailable, brokerNote(broker, readFileSync(log, "utf8")));
 		// Not in the spec's tool map (ADR 0021): Arc's MCP tools are left out, and the step's output says so for the person who reads it.
 		const arc = req.tools.filter((t) => (ARC_TOOLS as readonly string[]).includes(t));
 		return arc.length ? { ...result, text: `${result.text}\n\nClaude Code steps have no Arc tools; left out: ${arc.join(", ")}` } : result;

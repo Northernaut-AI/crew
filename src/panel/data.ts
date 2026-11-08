@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { SAFE_BRANCH } from "../actions.ts";
 import { boardLockFile } from "../board.ts";
+import { defaultPiCommand } from "../engine.ts";
 import { asksHash } from "../flow-asks.ts";
 import { lockHolder } from "../job-lock.ts";
 import { type CiState, ciState, conflicted, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo, SAFE_REMOTE } from "../pr.ts";
@@ -17,8 +18,8 @@ export const crewHome = () => process.env.CREW_HOME ?? join(homedir(), ".crew");
 
 export type Profile = "crew" | "crew-plain";
 
-/** Pi's command name: the engine reaches cmd.exe only through a name ending in .cmd. */
-export const piCommand = (name: string, platform = process.platform) => (platform === "win32" ? `${name}.cmd` : name);
+/** Pi's command name, as the engines find it (`defaultPiCommand`). */
+export const piCommand = (_name: "pi", platform: NodeJS.Platform = process.platform): string => defaultPiCommand(platform);
 
 export interface RunRecord {
 	id: string;
