@@ -393,8 +393,8 @@ export class RouterEngine implements Engine {
 		this.claude = claude;
 		this.pi = pi;
 	}
-
+	readonly holdsBudget = (model: string): boolean => model.startsWith("anthropic/"); // Claude Code holds a step to --max-budget-usd; Pi does not (#200)
 	runStep(req: StepRequest): Promise<StepResult> {
-		return (req.model.startsWith("anthropic/") ? this.claude : this.pi).runStep(req);
+		return (this.holdsBudget(req.model) ? this.claude : this.pi).runStep(req);
 	}
 }

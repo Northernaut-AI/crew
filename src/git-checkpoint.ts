@@ -10,6 +10,11 @@ import { run } from "./run.ts";
 
 const IDENTITY = { GIT_AUTHOR_NAME: "Northernaut fix team", GIT_AUTHOR_EMAIL: "fix-team@users.noreply.github.com", GIT_COMMITTER_NAME: "Northernaut fix team", GIT_COMMITTER_EMAIL: "fix-team@users.noreply.github.com" };
 export const CHECKPOINT_REF = /^refs\/crew\/checkpoints\/[\w-]+\/\d+$/;
+/**
+ * The bytes of each file as they are, both ways: your `core.autocrlf` (on by default with Git for Windows) would store a CRLF file as LF
+ * and write an LF file back as CRLF, so a restore would change line endings the step never changed. A repo's own .gitattributes still apply.
+ */
+const AS_IS = ["-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
 
 /**
  * Saves the tree of `repo` (tracked changes and untracked files, not ignored ones) as a commit with HEAD as its parent on `ref`
@@ -23,7 +28,8 @@ export async function saveCheckpoint(repo: string, ref: string, message: string)
 		const real = resolve(repo, await run("git", ["rev-parse", "--git-path", "index"], repo));
 		if (existsSync(real)) copyFileSync(real, index);
 		const env = { ...process.env, ...IDENTITY, GIT_INDEX_FILE: index };
-		await run("git", ["add", "-A"], repo, false, env);
+		await run("git", [...AS_IS, "add", "-A"], repo, false, env);
+		await run("git", [...AS_IS, "add", "--renormalize", "--", "."], repo, false, env); // a stat-clean file is hashed again too, as its bytes are now
 		const tree = await run("git", ["write-tree"], repo, false, env);
 		const head = await run("git", ["rev-parse", "HEAD"], repo);
 		const sha = await run("git", ["-c", "commit.gpgsign=false", "commit-tree", tree, "-p", head, "-m", message], repo, false, env);
@@ -44,7 +50,7 @@ export async function restoreCheckpoint(repo: string, sha: string, head: string,
 	const on = await run("git", ["symbolic-ref", "-q", "HEAD"], repo).catch(() => "");
 	if (on !== `refs/heads/${branch}`) throw new Error(`HEAD is ${on || "detached"}, not refs/heads/${branch}: crew resets only the job branch`);
 	await run("git", ["reset", "-q", "--hard", head], repo);
-	if ((await run("git", ["ls-tree", "--name-only", sha], repo)).length) await run("git", ["checkout", sha, "--", "."], repo);
+	if ((await run("git", ["ls-tree", "--name-only", sha], repo)).length) await run("git", [...AS_IS, "checkout", sha, "--", "."], repo);
 	if (clean) await run("git", ["clean", "-q", "-fd"], repo); // after the checkout: its files are in the index, and its .gitignore keeps ignored files
 	for (const gone of (await run("git", ["diff", "-z", "--name-only", "--no-renames", "--diff-filter=D", head, sha, "--"], repo)).split("\0").filter(Boolean)) rmSync(join(repo, gone), { force: true }); // deleted at the checkpoint
 	await run("git", ["reset", "-q"], repo);

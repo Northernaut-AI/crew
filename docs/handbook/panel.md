@@ -408,14 +408,13 @@ Open it from **More**. The tab is read-only. It shows names and yes or no, never
 | --- | --- | --- |
 | Pi | `pi --version` works | fail |
 | Permission gate | The northernaut-pi package is in Pi's `settings.json`, and its gate is northernaut-pi ab2a368 or later | fail, or warn if `CREW_PI` is set, because crew cannot see what that command loads. warn when the gate is older than ab2a368: a crew step could then read crew's state by a relative path, grants are ignored, and the settings' Tier 2 paths stop only crew's own checks. Crew finds the gate's `extensions/lib/gate-rules.ts` in a local package path, in the folder where Pi installs a git package (`<Pi's folder>/git/<host>/<owner>/northernaut-pi`), or else in `CREW_PI_REPO`, and checks it as the durable engine does. When it finds none (an npm package, say), the row stays ok and says crew could not check the version. The check never stops a step. |
-| Provider logins | `auth.json` in Pi's folder has a name | fail |
 | MCP servers | `mcp.json` names a server with `arc` | warn |
 | GitHub CLI | `gh auth status` works | fail |
 | Claude Code | Shown only with `CREW_ENGINE=claude`, or when `claude --version` (`CREW_CLAUDE`) works (#172) | fail |
 | Claude Code login | `<CREW_HOME>/claude` has `.credentials.json`, checked by its existence only, never read | fail, with how to log in there; warn on macOS, where the Keychain holds it |
 | Claude Code gate rules | `CREW_PI_REPO` has `extensions/lib/gate-rules.ts`, northernaut-pi ab2a368 or later: Claude Code steps copy it | fail when missing, warn when older |
-| Claude Code Jev | Shown with the other Claude Code rows (#205). "Jev: from TYPESAFE_API_KEY", or "Jev: from Pi's login" when `pi auth check --provider typesafe` works (never with `--credentials`; its output is not shown) | warn: "Jev: not available (steps park on unchecked commands)" |
-| Jev key | `TYPESAFE_API_KEY` is set, or a matching login exists | warn |
+| Claude Code Jev | Shown with the other Claude Code rows (#205). "Jev: from TYPESAFE_API_KEY", or "Jev: from Pi's login" when `pi auth check --provider typesafe --json` says `ready` (never with `--credentials`; its output is not shown) | warn: "Jev: not available (steps park on unchecked commands)" |
+| Jev key | "from TYPESAFE_API_KEY", or "from Pi's login" by the same `pi auth check` (#207). Crew never reads Pi's `auth.json`, so there is no Provider logins row any more | warn: "missing" |
 | `CREW_*` variables | Always ok. Shows the names only. | |
 | Board lock | Free, or held for at most 1 hour | warn |
 | Worktrees | Each belongs to a job | warn |

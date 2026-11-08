@@ -58,6 +58,13 @@ const bash = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { co
 /** No Jev unless a test gives one (#205): no test runs this machine's Pi for a key. */
 const NO_JEV = async () => ({ unavailable: "none in this test" });
 
+/** A job through Crew asks `hasJevKey` at each step start (#69, #207), which runs `$CREW_PI auth check`: never this machine's Pi. */
+const noPi = (t: { after: (fn: () => void) => void }) => {
+	const was = process.env.CREW_PI;
+	process.env.CREW_PI = join(tmp, "no-such-pi");
+	t.after(() => (was === undefined ? delete process.env.CREW_PI : (process.env.CREW_PI = was)));
+};
+
 const step = (cwd: string, over: Partial<StepRequest> = {}): StepRequest => ({
 	role: "planner", sessionId: "j1-planner-r1", model: "fauxa/m1", tools: ["read"], prompt: "go", cwd, resume: false, ...over,
 });
@@ -170,6 +177,31 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.ok(existsSync(join(cwd, "h")));
 	});
 
+	test("#209: a step's commands get no ssh agent, askpass or credential helper, and local git (status, diff, log) still works", async (t) => {
+		// git's config from the environment too (it can carry an http.extraheader credential), as a whole: a count with no key breaks every git call.
+		const access = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: "Authorization: F-header-1", GIT_CONFIG_PARAMETERS: "'core.pager=evil'", VSCODE_IPC_HOOK_CLI: "/run/vscode-ipc.sock", SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/a", GIT_ASKPASS: "/b", GIT_SSH_COMMAND: "ssh -i k", GCM_CREDENTIAL_STORE: "cache", VSCODE_GIT_ASKPASS_MAIN: "/c", VSCODE_GIT_IPC_HANDLE: "/d" };
+		for (const [k, v] of Object.entries(access)) {
+			const was = process.env[k];
+			process.env[k] = v;
+			t.after(() => (was === undefined ? delete process.env[k] : (process.env[k] = was)));
+		}
+		const cwd = fresh("repo");
+		execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
+		writeFileSync(join(cwd, "a.txt"), "one\n");
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "add", "a.txt"], { cwd });
+		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first"], { cwd });
+		writeFileSync(join(cwd, "a.txt"), "two\n");
+		const commands = ["env > e.out", "git status --short > s.out 2>&1", "git diff > d.out 2>&1", "git log --oneline > l.out 2>&1"];
+		const models = faux({ fauxa: [...commands.map(bash), text("done")] });
+		const result = await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: commands }));
+		assert.equal(result.blocked?.length, 0, JSON.stringify(result.blocked));
+		const env = readFileSync(join(cwd, "e.out"), "utf8");
+		for (const k of Object.keys(access)) assert.doesNotMatch(env, new RegExp(`^${k}=`, "m"), k);
+		assert.match(readFileSync(join(cwd, "s.out"), "utf8"), /M a\.txt/);
+		assert.match(readFileSync(join(cwd, "d.out"), "utf8"), /\+two/);
+		assert.match(readFileSync(join(cwd, "l.out"), "utf8"), /first/);
+	});
+
 	test("#205: Tier 2, crew state, a grant, the allowed list and environment readers never reach Jev", async () => {
 		const asked: string[] = [];
 		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), 0) });
@@ -261,7 +293,8 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		await assert.rejects(new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"))), /durable run did not finish cleanly \(model_error: invalid request/);
 	});
 
-	test("a sandbox job fails before any container starts (no image pull first)", async () => {
+	test("a sandbox job fails before any container starts (no image pull first)", async (t) => {
+		noPi(t);
 		const repo = fresh("repo");
 		execFileSync("git", ["init", "-q", "-b", "main", repo]);
 		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: repo });
@@ -291,7 +324,8 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		await assert.rejects(new DurableEngine({ jev: NO_JEV, home: fresh("home"), models: faux({ fauxa: [] }), piRepo: fresh("nopi") }).runStep(step(cwd)), /gate rules .* not found/);
 	});
 
-	test("full flow on DurableEngine", async () => {
+	test("full flow on DurableEngine", async (t) => {
+		noPi(t);
 		const dir = fresh("flow");
 		const repo = join(dir, "repo");
 		const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();

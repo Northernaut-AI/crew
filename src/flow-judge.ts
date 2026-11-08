@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { budgetStop, remainingUsd } from "./budget.ts";
+import { budgetStop, remainingUsd, reserveBudget } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
 import { jobTier2Globs } from "./ci-checks.ts";
 import { type CrewConfig, sameModel } from "./config.ts";
@@ -142,8 +142,12 @@ export async function judgeGrant(ctx: LayerCtx, job: Job, step: Step): Promise<b
 	// An empty folder of its own: no AGENTS.md, CLAUDE.md or other repo file can reach the judge outside its fenced input.
 	const cwd = mkdtempSync(join(tmpdir(), "crew-judge-"));
 	let cost = 0;
+	let release: (() => Promise<void>) | undefined;
 	try {
-		const result = await runWatched(ctx.engine, ctx.store.dir, job.id, { role: step.role, sessionId: `${job.id}-judge-r${step.round}-${n}`, model, tools: [], prompt: judgePrompt(job, step, pending, diff, home), cwd, resume: false, noContext: true, timeoutMs: JUDGE_TIMEOUT_MS, budgetUsd: left });
+		// An engine that holds a step to its budget (Claude Code) reserves it against crew's spending cap while the call runs (#200).
+		const reserved = ctx.engine.holdsBudget?.(model) ? await reserveBudget(job, step, ctx.store) : undefined;
+		release = reserved?.release;
+		const result = await runWatched(ctx.engine, ctx.store.dir, job.id, { role: step.role, sessionId: `${job.id}-judge-r${step.round}-${n}`, model, tools: [], prompt: judgePrompt(job, step, pending, diff, home), cwd, resume: false, noContext: true, timeoutMs: JUDGE_TIMEOUT_MS, budgetUsd: reserved?.usd ?? left });
 		cost = result.cost;
 		answer = judgeAnswer(result.text);
 	} catch (e) {
@@ -152,6 +156,8 @@ export async function judgeGrant(ctx: LayerCtx, job: Job, step: Step): Promise<b
 		return say(`${call.reason}; the job asks you`);
 	} finally {
 		spend(job, step, call, cost);
+		ctx.store.save(job); // the real cost first, then the reservation goes
+		await release?.().catch((e) => console.error(`crew: could not release the judge's spending reservation; it expires within an hour: ${e instanceof Error ? e.message : e}`));
 		rmSync(cwd, { recursive: true, force: true });
 	}
 	if (!answer) {
@@ -222,10 +228,11 @@ export async function checkJudged(ctx: LayerCtx, job: Job, step: Step): Promise<
 	return `${text}.\n${parkNote(job, job.pendingCommands)}`;
 }
 
-/** A job that ended (done or cancelled) leaves no checkpoint ref behind (#208). Best effort: a failure is said in the note, never thrown. */
+const ENDED: Job["status"][] = ["done", "cancelled", "failed", "proposal", "ready"];
+/** A job that ended (done, cancelled, failed, proposal, ready) leaves no checkpoint ref behind (#208). Best effort: a failure is said in the note, never thrown. */
 export async function dropCheckpoints(actions: Actions, job: Job, save: () => void): Promise<void> {
 	const left = (job.checkpoints ?? []).filter((c) => !c.dropped);
-	if ((job.status !== "done" && job.status !== "cancelled") || !left.length || !actions.dropRefs) return;
+	if (!ENDED.includes(job.status) || !left.length || !actions.dropRefs) return;
 	await actions.dropRefs(job.baseRepo ?? job.repo, left.map((c) => c.ref)).then(
 		() => left.forEach((c) => (c.dropped = true)),
 		(e) => (job.note = `${job.note ?? ""}; crew could not delete its checkpoint refs (${e instanceof Error ? e.message.slice(0, 200) : e}): git update-ref -d ${left.map((c) => c.ref).join(" ")}`),

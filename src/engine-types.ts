@@ -29,7 +29,7 @@ export interface StepRequest {
 	tier2Exclude?: string[];
 	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */
 	sandbox?: { name: string; root: string };
-	/** What the step may still spend (`remainingUsd`): Claude Code's --max-budget-usd (#172). */
+	/** What the step may still spend (`remainingUsd`, reserved while it runs when the engine `holdsBudget`, #200): Claude Code's --max-budget-usd (#172). */
 	budgetUsd?: number;
 	/** The judge's one call (#208): no AGENTS.md, CLAUDE.md or other context file of a folder (Pi's --no-context-files; the other engines leave theirs out). */
 	noContext?: true;
@@ -56,4 +56,6 @@ export interface Engine {
 	readonly sandbox?: boolean;
 	/** False when the engine's gate never asks Jev: every command it cannot check is refused (#69 warning). Every engine of crew asks Jev since #205. */
 	readonly jev?: boolean;
+	/** True for a step that the engine holds to `budgetUsd` (Claude Code's --max-budget-usd): crew reserves it against the spending cap while it runs (#200). */
+	holdsBudget?(model: string): boolean;
 }

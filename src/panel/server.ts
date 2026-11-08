@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spendReport } from "../budget.ts";
+import { reservedUsd, spendReport } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
 import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveSettings, updateSettings } from "../settings.ts";
@@ -261,7 +261,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const models = s.get("models") || undefined; // the models' scope: its entry, matched here (#82)
 				if ([repo, models].some((r) => r !== undefined && !isLocalPath(r))) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
 				const settings = readSettings(home);
-				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home)), riskMap: riskMap(settings, repo && resolve(repo)), modelsEntry: (models && repoEntry(settings, models)) || {}, ...(await listModels()) });
+				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home), new Date(), reservedUsd(home)), riskMap: riskMap(settings, repo && resolve(repo)), modelsEntry: (models && repoEntry(settings, models)) || {}, ...(await listModels()) });
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");

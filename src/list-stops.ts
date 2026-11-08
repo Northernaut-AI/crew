@@ -141,31 +141,85 @@ export function listMergeJobStop(job: Job, head: string): string | undefined {
 }
 
 /**
- * Command words that the judge never grants (#208): deletions; what changes dependencies or a lockfile (also `yarn` alone, `npm ci`,
- * `cargo build`, `go mod tidy`); what fetches and runs code from the network (`npx`, `pnpm dlx`, `npm exec`, `bunx`, `uvx`, `pipx run`);
- * git writes to state outside the job's tree (branches, refs, tags, the stash, config, worktrees, gc, the reflog, remotes, a push) and
- * `git -c`; and migrations. `W`: the start of a command word.
+ * The judge's stop list (#208, ADR 0023), fail closed: a denylist that shell syntax gets past is no list, so the judge may grant only a
+ * command of a plain shape (`notPlain`), and then the stop words are checked on every word of each part, options skipped, so an option
+ * before a subcommand (`npm -D i x`, `yarn --cwd x add y`, `git -C x -c ...`) still hits.
  */
-const W = String.raw`(^|[\s;&|(])`;
-const GIT = String.raw`git\s+(?:(?:-C|--git-dir|--work-tree)[\s=]\S+\s+|--no-pager\s+)*`;
-const DELETES = new RegExp(String.raw`${W}(rm|rmdir|unlink|shred|truncate|${GIT}(rm|clean|reset\s+--hard|checkout\s+--|restore))(\s|$)|\s-delete(\s|$)`);
-const INSTALLS = new RegExp(String.raw`${W}((npm|pnpm|bun)\s+(i|install|add|update|upgrade|up|remove|uninstall|rm|ci|dedupe|audit\s+fix)|yarn(\s+(install|add|remove|upgrade|up|dedupe))?(?=\s*($|[;&|)]))|yarn\s+(install|add|remove|upgrade|up|dedupe)|cargo\s+(add|remove|build|update|generate-lockfile|install)|go\s+(get|install|mod\s+(tidy|download))|bundle(\s+(install|update|add|lock))?(?=\s*($|[;&|)]))|bundle\s+(install|update|add|lock)|(pip3?|pipx)\s+(install|uninstall)|poetry\s+(lock|install|add|remove|update)|uv\s+(lock|sync|add|remove|pip)|(gem|composer)\s+(install|update|require))(\s|$)`);
-const NET_RUNS = new RegExp(String.raw`${W}(npx|bunx|uvx|pnpx|pnpm\s+dlx|npm\s+exec|yarn\s+dlx|pipx\s+run)(\s|$)`);
-const GIT_WRITES = new RegExp(String.raw`${W}(git\s+-c[\s=]|${GIT}(update-ref|symbolic-ref|tag|stash|config|worktree|gc|prune|push|remote|reflog\s+expire)(\s|$)|${GIT}branch\b[^;&|]*\s(-[fDmMcC]|--force|--delete|--move|--copy)(\s|$))`);
-const MIGRATES = /migrat|db:(migrate|reset|seed|drop|push|rollback)|\b(alembic|flyway|liquibase|seed)\b|prisma\s+(migrate|db\s+push)/i;
+const SHELL_WORDS = new Set(["sh", "bash", "zsh", "dash", "ksh", "pwsh", "cmd", "eval", "exec", "xargs", "env", "sudo", "nohup", "time", "timeout", "nice"]);
+const SYNTAX = /['"\\$`(){}<>*?[!#~]/;
+
+/** The parts of a plain command (split on `&&`, `||`, `;`, `|`, `&`), each as its words. */
+const partsOf = (command: string): string[][] => command.split(/&&|\|\||;|\||&/).map((p) => p.trim().split(/\s+/).filter(Boolean));
 
 /**
- * Why a command is on the stop list for the judge (#208, ADR 0023), or undefined: a deletion, a dependency or lockfile change, a migration,
- * or a path word on this table's stop rows (a .env file, a Tier 2 path, CI config, a lockfile, crew's or the gate's rules, .gitmodules).
- * The gate's own refusals (outbound, dangerous, Tier 2, paths outside the project, crew's state) come first: the judge sees none of those.
+ * Why a command is not of a plain shape, or undefined: printable ASCII only; no quote, backslash, `$`, backtick, bracket, brace, redirect,
+ * glob, `!`, `#` or `~`; no shell, `eval`, `exec`, `xargs`, `env`, `sudo`, `nohup`, `time`, `timeout` or `nice` as any word; and the command
+ * word of each part names no path. Anything else parks.
+ */
+export function notPlain(command: string): string | undefined {
+	if (/[^\x20-\x7e]/.test(command)) return "it has a character outside printable ASCII (a newline, a tab, another script)";
+	const syntax = SYNTAX.exec(command)?.[0];
+	if (syntax) return `it has shell syntax crew does not read (${syntax})`;
+	const parts = partsOf(command);
+	if (parts.some((p) => !p.length)) return "it has an empty part";
+	const wrapper = parts.flat().find((w) => SHELL_WORDS.has(w));
+	if (wrapper) return `it runs another shell or a wrapper (${wrapper})`;
+	if (parts.some((p) => p[0].includes("/"))) return "its command word is a path";
+	return undefined;
+}
+
+const DELETE_WORDS = new Set(["rm", "rmdir", "unlink", "shred", "truncate"]);
+const NPM_LIKE: Record<string, string[]> = {
+	npm: ["i", "install", "add", "ci", "update", "upgrade", "up", "remove", "uninstall", "rm", "un", "dedupe", "audit", "x", "exec", "link"],
+	pnpm: ["i", "install", "add", "update", "upgrade", "up", "remove", "rm", "un", "uninstall", "dedupe", "dlx", "exec", "link", "import"],
+	bun: ["i", "install", "add", "a", "update", "remove", "rm", "x", "link", "pm"],
+	yarn: ["install", "add", "remove", "upgrade", "up", "dedupe", "dlx", "exec", "link", "import"],
+	cargo: ["add", "remove", "rm", "build", "b", "update", "generate-lockfile", "install", "fetch", "vendor"],
+	go: ["get", "install", "mod", "work"],
+	bundle: ["install", "update", "add", "lock", "exec"],
+	pip: ["install", "uninstall", "download"], pip3: ["install", "uninstall", "download"], pipx: ["install", "uninstall", "run", "inject"],
+	poetry: ["lock", "install", "add", "remove", "update", "sync"], uv: ["lock", "sync", "add", "remove", "pip", "run", "tool"],
+	gem: ["install", "update", "uninstall"], composer: ["install", "update", "require", "remove"],
+};
+const NET_RUNNERS = new Set(["npx", "pnpx", "bunx", "uvx"]);
+const GIT_WRITES = new Set(["rm", "clean", "restore", "update-ref", "symbolic-ref", "tag", "stash", "config", "worktree", "gc", "prune", "push", "remote", "reflog", "replace", "filter-branch", "notes", "submodule"]);
+const MIGRATES = /migrat|db:(migrate|reset|seed|drop|push|rollback)|\b(alembic|flyway|liquibase|seed)\b|prisma\s+(migrate|db\s+push)/i;
+
+/** Why one part of a plain command (its words) is on the stop list, or undefined. `ws`: its words with the options left out. */
+function partStop(words: string[]): string | undefined {
+	const ws = words.filter((w) => !w.startsWith("-"));
+	const opts = words.filter((w) => w.startsWith("-"));
+	const [cmd] = words;
+	if (words.some((w) => DELETE_WORDS.has(w)) || opts.includes("-delete")) return "it can delete files";
+	if (NET_RUNNERS.has(cmd)) return "it fetches and runs code from the network";
+	if (cmd === "git") {
+		const moves = (sub: string, flags: RegExp) => ws.includes(sub) && opts.some((o) => flags.test(o));
+		if (ws.some((w) => GIT_WRITES.has(w)) || moves("branch", /^(-[dDfmMcC]|--delete|--force|--move|--copy)$/) || moves("checkout", /^(-B|--)$/) || moves("switch", /^(-C|--force-create|--discard-changes)$/) || moves("reset", /^--hard$/))
+			return "it changes git state outside the job's tree (a branch, a ref, a tag, the stash, config, a worktree, a remote) or discards work";
+		// `-c` anywhere: git's own option and a subcommand's (`commit -c`) look alike, so both park.
+		if (opts.some((o) => /^-c|^--config-env|^--exec-path/.test(o))) return "it sets git config on the command line (git -c, --config-env)";
+		return undefined;
+	}
+	const subs = NPM_LIKE[cmd];
+	if (subs && (ws.slice(1).some((w) => subs.includes(w)) || ((cmd === "yarn" || cmd === "bundle") && ws.length === 1))) return "it can change dependencies or a lockfile, or run code from the network";
+	return undefined;
+}
+
+/**
+ * Why a command is on the stop list for the judge (#208, ADR 0023), or undefined: not of a plain shape (`notPlain`), a deletion, a
+ * dependency or lockfile change, a network code runner, a git write outside the tree, a migration, or a path word on this table's stop
+ * rows (a .env file, a Tier 2 path, CI config, a lockfile, crew's or the gate's rules, .gitmodules). The gate's own refusals (outbound,
+ * dangerous, Tier 2, paths outside the project, crew's state) come first: the judge sees none of those.
  */
 export function commandStop(command: string, tier2: Tier2Glob[]): string | undefined {
-	if (DELETES.test(command)) return "it can delete files";
-	if (INSTALLS.test(command)) return "it can change dependencies or a lockfile";
-	if (NET_RUNS.test(command)) return "it fetches and runs code from the network";
-	if (GIT_WRITES.test(command)) return "it changes git state outside the job's tree (a branch, a ref, a tag, the stash, config, a worktree, a remote)";
+	const shape = notPlain(command);
+	if (shape) return shape;
+	for (const words of partsOf(command)) {
+		const stop = partStop(words);
+		if (stop) return stop;
+	}
 	if (MIGRATES.test(command)) return "it can run a migration";
-	const words = command.split(/[\s;&|()<>'"`=,]+/).filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
+	const words = command.split(/[\s;&|=,]+/).filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
 	const note = listStopNote(words.map((path) => ({ path, status: "modified" as const, removed: 0 })), tier2);
 	return note ? `it names a file on the stop list (${note.replace(/^list run stop: /, "").replace(/: a person decides$/, "")})` : undefined;
 }

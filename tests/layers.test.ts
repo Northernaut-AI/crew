@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULT_SUMMARY_MINUTES, filedCall, recordCall, summaryLines, summaryReport, waitingCall } from "../src/calls.ts";
 import { startPanel } from "../src/panel/server.ts";
@@ -18,7 +18,7 @@ import { baseAgain } from "../src/flow-auto.ts";
 import { checkJudged, dropCheckpoints, JUDGE_MAX_JEV, JUDGE_TIMEOUT_MS, judgeAnswer, judgeModel, judgePrompt, judgeRefusal, MAX_JUDGE_CALLS } from "../src/flow-judge.ts";
 import { Crew } from "../src/flow.ts";
 import { branchTips, checkoutBranch, dropRefs, restoreCheckpoint, saveCheckpoint } from "../src/git-checkpoint.ts";
-import { commandStop } from "../src/list-stops.ts";
+import { commandStop, notPlain } from "../src/list-stops.ts";
 import { higherLevel, stepModel } from "../src/review-model.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, CommandAsk, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -37,7 +37,7 @@ type Reply = string | ((req: StepRequest) => StepResult | Promise<StepResult>);
  * A local job with its own crew home (`settings`: settings.json). Each role answers from a queue, and a worker step commits; the judge's
  * calls (session `-judge-`) answer from `judge`. `asks`: what the gate refused in each step of a role. The actions log the checkpoint calls.
  */
-function make(o: { replies: Record<string, Reply[]>; asks?: Record<string, (CommandAsk[] | undefined)[]>; judge?: Reply[]; settings?: object; home?: string; cfg?: CrewConfig; tests?: number[]; repoCommands?: string[] }) {
+function make(o: { replies: Record<string, Reply[]>; asks?: Record<string, (CommandAsk[] | undefined)[]>; judge?: Reply[]; settings?: object; home?: string; cfg?: CrewConfig; tests?: number[]; repoCommands?: string[]; holdsBudget?: boolean }) {
 	const home = o.home ?? mkdtempSync(join(tmpdir(), "crew-layers-"));
 	if (o.settings) writeFileSync(join(home, "settings.json"), JSON.stringify(o.settings));
 	const log: string[] = [];
@@ -81,6 +81,7 @@ function make(o: { replies: Record<string, Reply[]>; asks?: Record<string, (Comm
 		async diffSummary() { return " src/a.ts | 1 +\n\n+x"; },
 	};
 	const engine: Engine = {
+		...(o.holdsBudget ? { holdsBudget: () => true } : {}),
 		async runStep(req: StepRequest): Promise<StepResult> {
 			calls.push(req);
 			if (req.sessionId.includes("-judge-")) {
@@ -123,7 +124,7 @@ describe("layer 1: precedents from the person's answers (#180, #208)", () => {
 		const first = await parkedOn([JEV_DOWN("npm run build")], { home, settings: { autoAnswer: false } });
 		assert.equal(first.job.status, "needs_human");
 		await first.crew.approve(first.job.id); // the person grants: this repo from now on (the default)
-		assert.deepEqual(listPrecedents(home).map((p) => [p.repo, p.command, p.decision, p.by]), [["/repo", "npm run build", "granted", "person"]]);
+		assert.deepEqual(listPrecedents(home).map((p) => [p.repo, p.command, p.decision, p.by]), [[precedentRepo("/repo"), "npm run build", "granted", "person"]]);
 		writeFileSync(join(home, "settings.json"), "{}"); // the layers on (the default)
 		const second = make({ home, replies: { planner: ["P"], worker: ["w"], reviewer: [OK] } });
 		const job = await second.crew.approve((await second.crew.start("t2", "/repo")).id);
@@ -314,10 +315,15 @@ describe("layer 2: the judge (#208)", () => {
 		for (const c of ["npm test", "npm run build", "node --test tests/a.test.ts", "tsc --noEmit", "go test ./..."]) assert.equal(commandStop(c, []), undefined, c);
 		assert.ok(commandStop("node scripts/x.js src/auth/a.ts", ["**/auth/**"]), "a Tier 2 path of the job");
 		// Review round 1: lockfile changers, network code runners, git writes outside the tree.
-		for (const c of ["yarn", "yarn install", "pnpm install", "npm ci", "cargo build", "cargo update", "cargo generate-lockfile", "go mod tidy", "go get x", "bundle", "bundle install", "pip install x", "poetry lock", "poetry install", "uv lock", "uv sync", "npm test && yarn"]) assert.match(commandStop(c, []) ?? "", /dependencies or a lockfile/, c);
-		for (const c of ["npx tsc", "pnpm dlx x", "npm exec x", "yarn dlx x", "bunx x", "uvx x", "pipx run x"]) assert.match(commandStop(c, []) ?? "", /from the network/, c);
-		for (const c of ["git branch -f main x", "git branch -D x", "git branch -m a b", "git branch -M a b", "git branch -c a b", "git branch -C a b", "git update-ref refs/heads/x y", "git symbolic-ref HEAD refs/heads/x", "git tag v1", "git stash", "git config user.name x", "git worktree add ../x", "git gc", "git prune", "git reflog expire --all", "git push", "git remote add x y", "git -c core.hooksPath=x commit", "git -C . stash"]) assert.match(commandStop(c, []) ?? "", /git state outside/, c);
-		for (const c of ["yarn test", "yarn build", "pnpm test", "cargo test", "cargo clippy", "go vet ./...", "git status", "git diff", "git log", "git branch", "git branch --list", "git add .", "git commit -m x", "bundle exec rspec", "pytest"]) assert.equal(commandStop(c, []), undefined, c);
+		for (const c of ["yarn", "yarn install", "pnpm install", "npm ci", "cargo build", "cargo update", "cargo generate-lockfile", "go mod tidy", "go get x", "bundle", "bundle install", "pip install x", "poetry lock", "poetry install", "uv lock", "uv sync", "npm test && yarn", "yarn --frozen-lockfile", "bundle --quiet"]) assert.match(commandStop(c, []) ?? "", /dependencies or a lockfile/, c); // a bare yarn or bundle with options skipped
+		for (const c of ["npx tsc", "pnpm dlx x", "yarn dlx x", "bunx x", "uvx x", "pipx run x"]) assert.match(commandStop(c, []) ?? "", /network/, c);
+		for (const c of ["git branch -f main x", "git branch -D x", "git branch -m a b", "git branch -M a b", "git branch -c a b", "git branch -C a b", "git update-ref refs/heads/x y", "git symbolic-ref HEAD refs/heads/x", "git tag v1", "git stash", "git config user.name x", "git worktree add ../x", "git gc", "git prune", "git reflog expire --all", "git push", "git remote add x y", "git -C . stash"]) assert.match(commandStop(c, []) ?? "", /git state outside/, c);
+		assert.match(commandStop("git -c core.hooksPath=x commit", []) ?? "", /git config on the command line/);
+		// Review round 2: the judge grants only a plain shape, and the stop words hit on every word with options skipped. Each of these parks.
+		for (const c of ["sh -c 'rm -rf build'", 'bash -c "git push"', "echo `rm -rf x`", "/usr/bin/npx foo", "\\rm x", "npm -D i x", "npm --prefix a install", "yarn --cwd x add y", "npm x foo", "bun x foo", "cargo b", "npm i", "git -C x -c core.pager=sh log", "git --config-env=core.pager=X log", "git branch -d x", "git branch --delete x", "git checkout -B main", "git switch -C main", "npm exec x", "bundle exec rspec", "env npm test", "sudo npm test", "xargs rm", "nohup npm test", "timeout 5 npm test", "time npm test", "nice npm test", "eval x", "zsh x.sh", "npm test $X", "npm test > out", "rm *", "cat ~/.ssh/id", "npm test # x", "ls !(x)", "npm test\nrm x", "npm\ttest", "npm test && ./x.sh", "npm test & rm x", "npx\u00a0x", "echo {a,b}", "ls [ab]", "a ; ; b"]) assert.ok(commandStop(c, []), c);
+		for (const c of ["yarn test", "yarn build", "pnpm test", "cargo test", "cargo clippy", "go vet ./...", "git status", "git diff", "git log", "git branch", "git branch --list", "git add .", "git commit -m x", "git checkout -b feature", "git switch main", "pytest", "npm run lint && npm test", "npm test -- --watch=false tests/a.test.ts"]) assert.equal(commandStop(c, []), undefined, c);
+		assert.equal(notPlain("npm run build"), undefined);
+		assert.match(notPlain("npm\u00e9") ?? "", /printable ASCII/);
 	});
 });
 
@@ -657,17 +663,18 @@ describe("fix round 1: who the layers are for, what the judge reads, what a rest
 		recordDecisions(home, { id: "j1", repo: "/r" }, ["npm run build"], "granted", "person");
 		recordDecisions(home, { id: "j1", repo: "/s" }, ["make x"], "rejected", "person");
 		const id = precedentId({ repo: "/r", command: "npm run build" });
-		assert.match(precedentsMain([], home), new RegExp(`^${id}  granted   npm run build  .* UTC  j1  /r$`, "m"));
+		const r = precedentRepo("/r"); // C:\r folded to c:\r on Windows
+		assert.ok(precedentsMain([], home).split(/\r?\n/).some((l) => l.startsWith(`${id}  granted   npm run build  `) && l.endsWith(` UTC  j1  ${r}`)), precedentsMain([], home));
 		assert.doesNotMatch(precedentsMain(["--repo", "/s"], home), /npm run build/);
 		assert.throws(() => precedentsMain(["--remove", "nope"], home), /no precedent with id nope; nothing removed/);
 		assert.throws(() => precedentsMain(["--bogus"], home), /unknown argument --bogus/);
-		assert.match(precedentsMain(["--remove", id], home), /removed .*: granted npm run build in \/r; crew asks you again next time/);
+		assert.ok(precedentsMain(["--remove", id], home).endsWith(`: granted npm run build in ${r}; crew asks you again next time`));
 		assert.deepEqual(listPrecedents(home).map((p) => p.command), ["make x"]);
 		const parked = { status: "needs_human", repo: "/r", pendingCommands: [{ command: "npm test", reason: "Unchecked command", role: "worker", round: 1 }, { command: "x\u200b", reason: "Unchecked command", why: "hidden character", role: "worker", round: 1 }] } as unknown as Job;
 		assert.deepEqual(keptOnApprove(parked, false), ["npm test"]);
 		assert.deepEqual(keptOnApprove(parked, true), [], "--once");
 		assert.deepEqual(keptOnApprove({ ...parked, pushTo: "b" }, false), [], "a fix job keeps none");
-		assert.equal(keptLine(parked, ["npm test"]), `kept for later jobs in /r: 1 command; undo: crew precedents --remove ${precedentId({ repo: "/r", command: "npm test" })}`);
+		assert.equal(keptLine(parked, ["npm test"]), `kept for later jobs in ${r}: 1 command; undo: crew precedents --remove ${precedentId({ repo: "/r", command: "npm test" })}`);
 	});
 
 	test("one key per repo: a subfolder and a symlink are the same repo as its top level", () => {
@@ -675,7 +682,7 @@ describe("fix round 1: who the layers are for, what the judge reads, what a rest
 		execFileSync("git", ["init", "-q"], { cwd: real });
 		mkdirSync(join(real, "sub"));
 		const link = `${real}-link`;
-		symlinkSync(real, link);
+		symlinkSync(real, link, "junction"); // a folder link Windows makes without admin rights; the type is ignored elsewhere
 		assert.equal(precedentRepo(join(real, "sub")), precedentRepo(real));
 		assert.equal(precedentRepo(link), precedentRepo(real));
 		assert.equal(precedentRepo("C:\\Work\\App", "win32"), precedentRepo("C:\\Work\\App", "win32").toLowerCase(), "case-folded on Windows");
@@ -725,7 +732,7 @@ describe("fix round 1: autoAnswer per scope, crew precedents is a person's comma
 	test("the panel saves autoAnswer for the scope on screen: all folders, or one folder's own value", async () => {
 		const { updateSettings } = await import("../src/settings.ts");
 		assert.deepEqual(updateSettings({}, { autoAnswer: false }), { autoAnswer: false });
-		assert.deepEqual(updateSettings({ autoAnswer: true }, { autoAnswer: false, repo: "/r" }), { autoAnswer: true, repos: { "/r": { autoAnswer: false } } });
+		assert.deepEqual(updateSettings({ autoAnswer: true }, { autoAnswer: false, repo: resolve("/r") }), { autoAnswer: true, repos: { [resolve("/r")]: { autoAnswer: false } } });
 	});
 
 	test("a crew step cannot list or remove precedents", async () => {
@@ -739,4 +746,69 @@ test("#181: a later review on another model clears the PR body's same-model line
 	const job = { steps: [{ role: "worker", model: "a/w" }], sameModelReview: true } as unknown as Job;
 	stepModel(job, "reviewer", { ...DEFAULTS, models: { ...DEFAULTS.models, reviewer: "b/r" } });
 	assert.equal(job.sameModelReview, undefined);
+});
+
+describe("review round 2", () => {
+	test("layers turned off: a resumed step passes no precedent to the gate", async () => {
+		const { usePrecedents } = await import("../src/flow-auto.ts");
+		const home = mkdtempSync(join(tmpdir(), "crew-off2-"));
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false }));
+		const job = { id: "j", repo: "/r", steps: [], precedents: { granted: ["npm test"], rejected: [] } } as unknown as Job;
+		const step = { role: "worker", precedents: ["npm test"] } as never as Job["steps"][number];
+		usePrecedents(job, step, home);
+		assert.equal(step.precedents, undefined);
+		assert.equal(job.precedents, undefined);
+	});
+
+	test("checkpoint refs go when a job fails or ends as a proposal or a hand-off too, never while it waits", async () => {
+		for (const status of ["done", "cancelled", "failed", "proposal", "ready", "needs_human", "awaiting_push_approval"] as const) {
+			const dropped: string[][] = [];
+			const job = { status, repo: "/r", checkpoints: [{ ref: "refs/crew/checkpoints/j/1" }] } as unknown as Job;
+			await dropCheckpoints({ dropRefs: async (_r: string, refs: string[]) => void dropped.push(refs) } as unknown as Actions, job, () => {});
+			assert.equal(dropped.length, ["needs_human", "awaiting_push_approval"].includes(status) ? 0 : 1, status);
+		}
+	});
+
+	test("a restore removes a file the checkpoint deleted, also with a space and a newline in its name (-z)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "crew-z-"));
+		const git = (...a: string[]) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
+		git("init", "-q", "-b", "job");
+		const odd = process.platform === "win32" ? ["a b \u00e9.txt"] : ["a b\nc.txt", "a b \u00e9.txt"]; // names git quotes without -z; Windows allows no newline in a name
+		for (const f of odd) writeFileSync(join(repo, f), "x\n");
+		git("add", "-A");
+		git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+		const head = git("rev-parse", "HEAD");
+		for (const f of odd) rmSync(join(repo, f));
+		const sha = await saveCheckpoint(repo, "refs/crew/checkpoints/j1/1", "c");
+		await restoreCheckpoint(repo, sha, head, true, "job");
+		for (const f of odd) assert.equal(existsSync(join(repo, f)), false, JSON.stringify(f));
+	});
+
+	test("a restore gives every file its own bytes back, also with core.autocrlf on (Git for Windows' default)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "crew-crlf-"));
+		const git = (...a: string[]) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
+		git("init", "-q", "-b", "job");
+		git("config", "core.autocrlf", "true");
+		writeFileSync(join(repo, "crlf.txt"), "a\r\nb\r\n");
+		writeFileSync(join(repo, "lf.txt"), "a\n");
+		utimesSync(join(repo, "crlf.txt"), new Date(2020, 0, 1), new Date(2020, 0, 1)); // truly stat-clean in the index, not racily clean: git does not hash it again on its own
+		git("add", "-A");
+		git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+		const head = git("rev-parse", "HEAD");
+		writeFileSync(join(repo, "lf.txt"), "changed\n");
+		writeFileSync(join(repo, "new.txt"), "new\n");
+		const sha = await saveCheckpoint(repo, "refs/crew/checkpoints/j1/1", "c");
+		writeFileSync(join(repo, "lf.txt"), "broken\n");
+		writeFileSync(join(repo, "crlf.txt"), "broken\n");
+		await restoreCheckpoint(repo, sha, head, true, "job");
+		assert.deepEqual(["crlf.txt", "lf.txt", "new.txt"].map((f) => readFileSync(join(repo, f), "utf8")), ["a\r\nb\r\n", "changed\n", "new\n"]);
+	});
+});
+
+test("merge with #213: on an engine that holds a step to its budget, the judge's call reserves it and releases it after", async () => {
+	let during = "";
+	const p = make({ settings: { spendCapUsd: 100 }, holdsBudget: true, replies: { planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, asks: { worker: [[JEV("npm run build", 0.4)]] }, judge: [(req) => ((during = readFileSync(join(p.home, "spend-reservations.json"), "utf8")), { text: '{"decision": "ask", "reason": "no"}', cost: 0.01 })] });
+	await p.crew.approve((await p.crew.start("t", "/repo")).id);
+	assert.match(during, /-worker-r1"/, "reserved for the parked step while the call ran");
+	assert.doesNotMatch(existsSync(join(p.home, "spend-reservations.json")) ? readFileSync(join(p.home, "spend-reservations.json"), "utf8") : "", /-worker-r1"/, "released after");
 });

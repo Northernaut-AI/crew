@@ -220,7 +220,8 @@ A person is asked only when crew cannot move the job itself (#208, ADR 0023). Be
 ```
   parked step (all commands grantable, none refused before by you)
         |
-        |  may the judge grant each one?  Jev below 70%, or no rating and a repo script;
+        |  may the judge grant each one?  a plain shape (no quotes, $, backticks, redirects, globs, shells or wrappers);
+        |  Jev below 70%, or no rating and a repo script;
         |  no deletion, install, migration, environment reader, .env, Tier 2, CI or rules file
         +-- no --> park (you decide)
         v
