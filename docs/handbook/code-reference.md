@@ -23,6 +23,8 @@ src/
   calls.ts          <CREW_HOME>/calls.jsonl: one summary of the calls that can wait (#182)
   layers-types.ts   the data of the layers before a person
   run-options.ts    the approvals and filing of a new local job (resolveRunOptions)
+  flow-role-step.ts one role step (moved from Crew.step)
+  precedents-cli.ts crew precedents
   proposals-left.ts <CREW_HOME>/proposals.json: issues a board pass leaves after a proposal
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
@@ -207,7 +209,10 @@ Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decis
 | `decisionsFile` | The file's path. |
 | `PERSON_ONLY` | The crew commands that act for a person (`approve`, `merge`, `run`, ...): a step gets none (`refusedInStep`), and no decision keeps one. Moved here from `src/cli.ts`. |
 | `keepable` | A command crew may keep: the grant rules (trimmed, at most 2000 characters, no hidden character), no person-only crew command, and nothing `redact` would change (a secret). |
-| `jobRepo` | The repo a job's decisions are kept under: its main checkout. |
+| `jobRepo` | The folder a job's decisions are kept under: its main checkout. |
+| `precedentRepo` | One key per repo: git's top level, its real path, lower case on Windows and macOS; a line written before is keyed the same way when read. |
+| `precedentId` | A precedent's short id for `crew precedents --remove`. |
+| `keptOnApprove`, `keptLine` | What `crew approve` of a parked job keeps for later jobs (none with `--once`, for a CI or fix job), and the line it prints with the undo command. |
 | `recordDecisions` | Appends the keepable commands as decided for a job's repo. Never for a CI job. |
 | `recordOutcome`, `markReverted` | A job ended (`stopped`: done is `merged`, cancelled `rejected`), or was reverted: a line, only for a job that has decisions. |
 | `listPrecedents` | The person's precedents, per repo and command, the newest answer first; a Remove drops what came before it. Judge lines never count. The panel lists them. |
@@ -221,7 +226,8 @@ The parts of the layers before a person that need no model (#208, #179, ADR 0023
 
 | Name | Purpose |
 | --- | --- |
-| `autoAnswerOn` | The layers apply: `autoAnswer` (the folder's value, else the global one, else on), a local job, and a permission gate. |
+| `autoAnswerOn` | The layers apply: `autoAnswer` (the folder's value, else the global one, else on) and a permission gate. The automatic answers that grant no command need only this, also for a CI or fix job. |
+| `precedentsApply`, `judgeApplies` | Precedents: never a CI job or a fix job (someone else's PR). The judge: also never a board or issue job (it would read a stranger's text). |
 | `logAnswer` | One line in the job's `answers`; with `call`, also a call for the summary. |
 | `usePrecedents` | At each worker or reviewer step start: the repo's precedents, read fresh, on the job (`precedents`) and the step (the granted ones, which `stepRequest` passes as exact grants). |
 | `tryAuto`, `personAnswered` | Whether crew answers a cause itself now: once per cause until a person approves from `needs_human`. A second stop for the same cause goes to the person, and the first answer is marked `failed`. |
@@ -242,6 +248,7 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | `judgeAnswer` | The answer, only as exactly `{ "decision": "grant" \| "ask", "reason": "..." }` (a fence around it is fine). |
 | `checkJudged` | After the granted step: when crew runs the tests and they passed at the checkpoint, it runs them again; a failure restores the checkpoint and parks on the same commands, with both facts in the note. |
 | `LayerCtx` | What the judge needs from the dispatcher. |
+| `dropCheckpoints` | A job that ended (done or cancelled) deletes its checkpoint refs; a failure goes in the note. |
 | `JUDGE_MAX_JEV`, `MAX_JUDGE_CALLS`, `JUDGE_TIMEOUT_MS` | 0.7, 3 calls, 2 minutes. |
 
 ## src/review-model.ts
@@ -270,7 +277,21 @@ One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond t
 | `saveCheckpoint`, `CHECKPOINT_REF` | The tree (tracked changes and untracked files, not ignored ones) as a commit on `refs/crew/checkpoints/<job>/<n>`, through a copy of the index: the branch, the index and the stash stay as they are. |
 | `restoreCheckpoint` | The branch back to the checkpoint's parent and every file to the checkpoint; in a job worktree also removes untracked files it does not hold. |
 | `checkoutBranch` | Back on the job branch (#179). |
+| `branchTips` | Every local branch and its tip, at a worker or reviewer step's start: a left branch is put back only when the step moved nothing. |
+| `dropRefs` | Deletes checkpoint refs; any other ref is refused. |
 | `diffSummary` | The judge's diff: `git diff --stat` and the diff, cut. |
+
+## src/flow-role-step.ts
+
+| Name | Purpose |
+| --- | --- |
+| `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. |
+
+## src/precedents-cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `precedentsMain` | `crew precedents`: the list, or `--remove <id>`. |
 
 ## src/flow-triage.ts
 
@@ -601,7 +622,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `checkpoint`, `restoreCheckpoint`, `checkout`, `diffSummary` (in `src/git-checkpoint.ts`, #208), `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `commentIssueOnce`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
+`GitActions` methods: `checkpoint`, `restoreCheckpoint`, `checkout`, `diffSummary`, `branchTips`, `dropRefs` (in `src/git-checkpoint.ts`, #208), `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `commentIssueOnce`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 

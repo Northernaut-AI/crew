@@ -91,9 +91,9 @@ The answer is `200` with `{ "settings": <the new settings>, "excluded": { "globa
 | `tier2Exclude` | List of built-in Tier 2 entries to leave out (#143). Replaces the list of its scope. Empty clears it. Only exact entries of the built-in list, never `risk-map.yml`, `.pi/**` or `**/product-pack.yml`, and never half of `package.json` / `**/package.json` or `.env*` / `**/.env*`, also with the other list. |
 | `spendCapUsd` | A number above 0, at most 5000, or `null` to remove the cap and its window. Always for all folders, also with `repo`. |
 | `spendWindow` | `day`, `month` or `total`. Only with a cap. |
-| `autoAnswer` | `true` or `false`, for all folders (#208). A folder's own value is set in the file. |
+| `autoAnswer` | `true` or `false` (#208): for all folders, or with `repo` that folder's own value. |
 | `summaryMinutes` | A whole number from 0 to 1440 (#182). |
-| `repo` | Absolute path, no `..`. The folder that `models`, `tier2Paths` or `tier2Exclude` is for. It needs one of them. Without it, they are for all folders. A save for one of them keeps the other one of the folder. |
+| `repo` | Absolute path, no `..`. The folder that `models`, `tier2Paths`, `tier2Exclude` or `autoAnswer` is for. It needs one of them. Without it, they are for all folders. A save for one of them keeps the other one of the folder. |
 
 Crew refuses a field that it does not know, a role that it does not know, a model name that is not safe, and a fallback equal to its own model.
 

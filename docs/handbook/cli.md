@@ -13,6 +13,7 @@ Run `crew` with no command to see the short help.
 | [`crew stats`](#crew-stats) | Shows step time and cost for each role, from all jobs. |
 | [`crew approve`](#crew-approve) | Approves the plan, the push, or a human fix. |
 | [`crew reject`](#crew-reject) | Cancels a job, or denies a parked job's commands. |
+| [`crew precedents`](#crew-precedents) | Lists your earlier grants and rejects per repo, and removes one. |
 | [`crew delete`](#crew-delete) | Removes a stopped job from the logbook. |
 | [`crew resume`](#crew-resume) | Continues a job after a crash, an error or a cap stop. |
 | [`crew log`](#crew-log) | Shows the outputs of steps. |
@@ -193,6 +194,16 @@ A parked job (the note lists the commands the gate could not check) is not cance
 - This works from any status, also from `done`.
 - If another crew process runs the job (a terminal, the panel or a board pass), crew asks it to stop that job's step first and waits up to 20 seconds, then cancels the job. Crew never signals that process: it checks for the request twice a second. The stopped step's cost is not counted (#54).
 - For a board job, this frees the issue.
+
+## crew precedents
+
+```
+crew precedents [--repo <path>] [--remove <id>[,<id>...]]
+```
+
+Your earlier answers that crew uses before it asks you (#180, see [Before crew asks you](how-it-works.md#before-crew-asks-you)): one line each, with its id, `granted` or `rejected`, the command, when, the job, and the repo. `--repo` shows one repo (any path in it). `--remove <id>` removes one or more by id (comma-separated): crew asks you again next time. An unknown id removes nothing. A crew step cannot run this command.
+
+`crew approve` of a parked job prints the line `kept for later jobs in <repo>: <n> command(s); undo: crew precedents --remove <id>` when it kept grants (not with `--once`, and never for a CI or fix job).
 
 ## crew delete
 

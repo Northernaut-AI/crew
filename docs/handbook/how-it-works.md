@@ -206,14 +206,16 @@ A person is asked only when crew cannot move the job itself (#208, ADR 0023). Be
 | Layer | What decides | What it can do |
 | --- | --- | --- |
 | 0. The gate's rules | Outbound, dangerous, Tier 2, paths outside the project, crew's state, environment readers | Refuse. Nothing below changes these. |
-| 1. Your earlier answers | `decisions.jsonl` in crew's home: what you allowed or refused in the same folder before | Allow your earlier grants as exact grants; refuse your earlier refusals without asking. |
+| 1. Your earlier answers | `decisions.jsonl` in crew's home: what you allowed or refused in the same repo before | Allow your earlier grants as exact grants; refuse your earlier refusals without asking. |
 | 2. The judge | A second model, one call, no tools | Allow the refused commands for one more step, after a checkpoint. |
 | 2. Automatic first answers | Fixed rules, once per cause | One more step of a fixed kind, below. |
 | 3. You | | Everything else: the stop list, a cap, an answer that failed, the judge says "ask". |
 
-**Your earlier answers (#180).** When you approve a parked job, crew keeps the commands as your answer for the folder (the panel's **This repo from now on**, the default; **Only this job** or `crew approve --once` keeps none). When you reject a parked job, crew keeps the commands as refused. At each worker or reviewer step start crew reads the folder's answers again: the allowed commands go to the gate in `CREW_GRANTED_COMMANDS`, so the gate's own checks still come first, and a refused command that a step asks for is denied without a park, with "rejected before by you" in the job's answers. Crew never keeps a command with a secret in it, a person-only crew command (`crew approve`, `crew merge`), or one with a character you cannot see, and it never passes on a command that reads the environment. An answer from a job that was later marked reverted is not used. The panel's Settings lists the answers per folder with **Remove**.
+**Who the layers are for.** A CI job and a fix job (`crew fix-pr`, someone else's PR) get no precedents and no judge. A board or issue job gets your precedents (your own grants for your own repo) but no judge, which would read a stranger's text. The automatic first answers that grant no command apply to every job with a permission gate.
 
-**The judge (#208).** A parked step whose commands are all grantable gets one call to a second model before you: the reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's model at a higher reasoning level. It reads the task, the plan, a diff summary (`git diff --stat` and at most 4000 characters), the commands with Jev's ratings and at most 20 of your earlier answers, and answers only `{ "decision": "grant" | "ask", "reason": "..." }`.
+**Your earlier answers (#180).** When you approve a parked job, crew keeps the commands as your answer for the folder (the panel's **This repo from now on**, the default; **Only this job** or `crew approve --once` keeps none). When you reject a parked job, crew keeps the commands as refused. At each worker or reviewer step start crew reads the folder's answers again: the allowed commands go to the gate in `CREW_GRANTED_COMMANDS`, so the gate's own checks still come first, and when a step asks only for commands you refused, they are denied without a park, with "rejected before by you" in the job's answers. When the job parks for other commands anyway, the ones you refused are asked again, marked in the note, so an approve can replace that answer. A repo is keyed by git's top level and its real path (a subfolder or a symlink is the same repo). `crew precedents` lists them with an id, and `crew precedents --remove <id>` removes one; `crew approve` says what it kept and prints that command. Crew never keeps a command with a secret in it, a person-only crew command (`crew approve`, `crew merge`), or one with a character you cannot see, and it never passes on a command that reads the environment. An answer from a job that was later marked reverted is not used. The panel's Settings lists the answers per folder with **Remove**.
+
+**The judge (#208).** A parked step whose commands are all grantable gets one call to a second model before you: the reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's model at a higher reasoning level. Its one call runs in an empty temporary folder, with no AGENTS.md, CLAUDE.md or other context file. It reads the task (at most 4000 characters), the plan, a diff summary (`git diff --stat` and at most 4000 characters), the commands with Jev's ratings and at most 20 of your earlier answers, and answers only `{ "decision": "grant" | "ask", "reason": "..." }`.
 
 ```
   parked step (all commands grantable, none refused before by you)
@@ -231,10 +233,10 @@ A person is asked only when crew cannot move the job itself (#208, ADR 0023). Be
         v
   round + 1: the same role again, with exactly these commands allowed
         |
-        +-- the tests now fail where they passed at the checkpoint --> tree put back, park with both facts
+        +-- the tests now fail where they passed at the checkpoint --> tree put back (only while HEAD is the job branch), park with both facts
 ```
 
-The judge runs at most 3 times in a job, never for a CI job or a job with no permission gate, and only when the job and crew's spending cap still have money. Its grant is recorded in `decisions.jsonl` by `judge`, and it is never one of your answers.
+The judge makes at most 3 model calls in a job, never for a CI, fix or board job or a job with no permission gate, never grants a command you rejected before, and only when the job and crew's spending cap still have money. Its grant is recorded in `decisions.jsonl` by `judge`, and it is never one of your answers.
 
 **Automatic first answers (#179).** Each cause gets one answer before you, until you next approve the job. Each one is a step that counts toward the caps, and the job page lists it.
 
@@ -244,7 +246,7 @@ The judge runs at most 3 times in a job, never for a CI job or a job with no per
 | The base branch conflicts, or keeps moving | What your approve does: the resolve round, or one more merge. Not when a conflicted file is Tier 2, CI config, a lockfile or a rules file. | The conflict note |
 | The reviewer gave no verdict | The reviewer again, in a new round (a fresh session) | `reviewer gave no verdict` |
 | The worker made no commit | The worker again | `worker made no new commits` |
-| A step left the job branch | Crew checks the job branch out again (git refuses when that would overwrite changes) | `worker left branch` |
+| A step left the job branch | Crew checks the job branch out again, only when the branch the step went to existed at the step's start with the same tip, or a detached HEAD has no commit beyond the job branch (git refuses when the checkout would overwrite changes) | `worker left branch`, `the reviewer left branch` |
 
 **A reviewer on the model that wrote the code (#181).** When the reviewer's model is the model of a worker step in this job, the review runs on the reviewer's fallback, else the planner's model or fallback, else the worker's fallback, and the step says why (`modelWhy`). With no other model, it runs on the same model at a higher reasoning level, and the PR body has one line that says so.
 
