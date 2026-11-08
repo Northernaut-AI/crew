@@ -6,6 +6,7 @@
  */
 import { lastOutput, releaseIssue } from "./flow-steps.ts";
 import { cleanModelText } from "./issues.ts";
+import { personEvent } from "./job-events.ts";
 import { leaveToPeople } from "./proposals-left.ts";
 import type { Actions, Job } from "./types.ts";
 
@@ -64,6 +65,7 @@ export async function acceptProposal(actions: Actions, job: Job, save: () => voi
 	const { comment, issue } = checkedComment(job, o.flags);
 	if (!o.post) throw new Error(proposalPreview(job));
 	if (!actions.commentIssueOnce) throw new Error("these actions cannot post on an issue");
+	personEvent(job, "approve"); // a person touch (#177)
 	const left = markProposed(job, "done", home); // a job saved before `proposed`
 	job.proposalUrl = await actions.commentIssueOnce(job.baseRepo ?? job.repo, issue, comment, proposalMark(job), job.issueRepo);
 	job.status = "done";

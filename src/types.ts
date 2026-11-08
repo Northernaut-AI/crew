@@ -4,6 +4,7 @@ import type { StartSetup } from "./flow-new-job.ts";
 import type { IssueRef } from "./issues.ts";
 import type { ReviewComment } from "./fix-review.ts";
 import type { Answer, Checkpoint, JudgeCall } from "./layers-types.ts";
+import type { JobEvent } from "./job-events.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
@@ -251,6 +252,8 @@ export interface Job {
 	judgeCalls?: number;
 	/** #181: a review ran on the model that wrote the code, as no other was set; the PR body says so. */
 	sameModelReview?: true;
+	/** Each stop for a person and each person's answer (#177, src/job-events.ts). Absent: a job saved before, whose touches are unknown. */
+	events?: JobEvent[];
 }
 
 /** One bug or idea from a step's `crew-issues` block, checked and cleaned (model text). */
