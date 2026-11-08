@@ -112,6 +112,17 @@ describe("crew bench (#178, ADR 0025)", () => {
 		s.clean();
 	});
 
+	test("a worker that switches to the person's branch: crew commits nothing there (review B)", async () => {
+		const s = setUp({ planner: ["PLAN"], worker: [(req) => (gitIn(req.cwd, "switch", "-q", "feature-x"), { text: "did it", cost: 0.1 })] });
+		gitIn(s.dir, "branch", "feature-x", s.base);
+		const run = await s.bench.run([s.job], 5);
+		assert.equal(run.jobs[0].status, "error");
+		assert.match(run.jobs[0].error ?? "", /left bench\/.*nothing committed/);
+		assert.deepEqual(run.jobs[0].touches, { plan: 1, branch: 1 });
+		assert.equal(gitIn(s.dir, "rev-parse", "feature-x"), s.base, "the person's branch did not move");
+		s.clean();
+	});
+
 	test("the cap: no step starts without its reserve, and the run stops over budget", async () => {
 		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const run = await s.bench.run([s.job, s.job], 0.4);

@@ -206,9 +206,10 @@ export class Bench {
 			while (true) {
 				const head0 = await this.env.headOf(cwd);
 				await step("worker", workerPrompt(t, thePlan, feedback, true));
-				await this.env.commitAll(cwd, `bench: worker round ${t.round} (crew)`);
 				r.bench.rounds = t.round;
-				if ((await this.env.branchOf(cwd)) !== branch) return void stop("branch");
+				// Before the commit: the worktree shares its branches with your repo, so a commit on another branch would land on yours.
+				if ((await this.env.branchOf(cwd)) !== branch) throw (touch("branch"), new Error(`the worker left ${branch}: nothing committed`));
+				await this.env.commitAll(cwd, `bench: worker round ${t.round} (crew)`);
 				const head = await this.env.headOf(cwd);
 				if (head === head0) return void stop("commit");
 				if (tests) {

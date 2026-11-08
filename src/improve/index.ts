@@ -184,8 +184,9 @@ export class Improver {
 			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan, undefined, true)}`, cwd, skillsDir);
 			s.cost += w.cost;
 			if (ctx.cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("worker created a git repository inside the trial (not scored, not committed)");
+			// Before the commit: the worktree shares its branches with your repo, so a commit on another branch would land on yours.
+			if ((await this.env.branchOf(cwd)) !== branch) throw new Error("worker left its trial branch (not scored, nothing committed)");
 			await this.env.commitAll(cwd, "fix: improve trial worker (crew)");
-			if ((await this.env.branchOf(cwd)) !== branch) throw new Error("worker left its trial branch (not scored)");
 			if ((await this.env.headOf(cwd)) === before) throw new Error("worker made no commits (not scored)");
 			for (const c of checks) if (await this.env.runCheck(cwd, c)) s.checksPassed++;
 			const judge = await this.step(ctx, "reviewer", `${name}-judge`, judgePrompt(job.task, baseSha), cwd, ctx.judgeSkills);
