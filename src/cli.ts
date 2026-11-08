@@ -97,6 +97,9 @@ const NEXT: Partial<Record<Job["status"], string>> = {
 
 const CI_PUSH_NEXT = "check the review (crew log <job> reviewer), then: crew approve <job>  (plain git push and a draft PR)";
 
+/** The answers `crew status` shows: the last 5, and every deny without you not undone, for its undo id (#221). */
+export const shownAnswers = (job: Pick<Job, "answers">): NonNullable<Job["answers"]> => (job.answers ?? []).filter((a, i, all) => i >= all.length - 5 || (a.cause === "deny" && a.result !== "failed"));
+
 function summary(job: Job): string {
 	const next = job.ci && job.status === "awaiting_push_approval" ? CI_PUSH_NEXT : NEXT[job.status];
 	const issues = issuesLine(job);
@@ -107,7 +110,7 @@ function summary(job: Job): string {
 		...(job.gateWarning && !["done", "cancelled"].includes(job.status) ? [`  warning: ${job.gateWarning}`] : []),
 		...fallbackNotes(job).map((n) => `  fallback: ${n}`),
 		...(job.repoCommands?.length ? [`  repo scripts: ${job.repoCommands.join(", ")}  (exact grants, where this job has an allowed list)`] : []),
-		...(job.answers ?? []).slice(-5).map((a) => `  answered without you (${a.kind}${a.result ? `, ${a.result}` : ""}): ${a.text}`),
+		...shownAnswers(job).map((a) => `  answered without you (${a.kind}${a.result ? `, ${a.result}` : ""}): ${a.text}`),
 		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
 		...(job.autoMerge?.result ? [`  auto merge: ${job.autoMerge.result}`] : []),

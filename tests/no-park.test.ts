@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { callsFile } from "../src/calls.ts";
+import { shownAnswers } from "../src/cli.ts";
 import { denyAndGo, denyId, undoDeny, workerAgain, workerSaysDone } from "../src/flow-auto.ts";
 import { sendUndeny } from "../src/job-lock.ts";
 import { jobMetrics } from "../src/metrics.ts";
@@ -117,6 +118,13 @@ describe("deny and continue (#221, ruling 1)", () => {
 		assert.equal(denied(job).length, 1);
 		assert.equal(denied(job)[0].result, "failed");
 		assert.match(denied(job)[0].text, /undone by you$/);
+	});
+
+	test("crew status keeps every open deny on screen, with its undo id, past the last 5 answers", () => {
+		const deny = { kind: "auto" as const, cause: "deny" as const, command: "x", round: 1, time: "t", text: "denied without you: x" };
+		const other = (n: number) => ({ kind: "auto" as const, cause: "verdict" as const, round: n, time: "t", text: `answer ${n}` });
+		const answers = [deny, { ...deny, command: "y", text: "denied without you: y", result: "failed" as const }, ...[1, 2, 3, 4, 5, 6].map(other)];
+		assert.deepEqual(shownAnswers({ answers }).map((a) => a.text), ["denied without you: x", "answer 2", "answer 3", "answer 4", "answer 5", "answer 6"]);
 	});
 
 	test("crew approve --asks <deny id> with no process running the job: undone at once, nothing approved", async () => {

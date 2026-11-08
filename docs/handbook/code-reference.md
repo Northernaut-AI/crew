@@ -98,6 +98,7 @@ scripts/setup.sh    hooks and tests
 | --- | --- |
 | `main` | Reads the command and calls the matching code. |
 | `summary` | Formats a job for the terminal. A parked job also lists every pending command in full, and the `asks` hash for `crew approve --asks`. |
+| `shownAnswers` | The answers `summary` prints: the last 5, and every deny without you that is not undone, so its undo id stays on screen (#221). |
 | `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag or an unknown flag is an error. |
 | `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
 | `deleteJob` | `crew delete`: under the job's lock, removes the job's worktree, then the job file. |
