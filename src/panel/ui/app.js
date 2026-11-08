@@ -1,11 +1,11 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, linkify, parseRoute, routeFor } from "/render.js";
-import { $, api, changedSwitch, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
+import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
 import { cardStale, navTab } from "/inbox.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
-import { JOB_ROLES, readModelRows, removePrecedent, saveRiskMapForm, saveSettingsForm } from "/settings.js";
+import { engineSwitched, JOB_ROLES, readModelRows, removePrecedent, saveRiskMapForm, saveSettingsForm, skipFlags } from "/settings.js";
 
 let painted = null;
 
@@ -259,7 +259,7 @@ document.addEventListener("click", async (ev) => {
 			...(issue ? { issue } : { task }),
 			...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
 			...filingFlags(ci, $("#nj-issues").checked),
-			...(ci ? {} : { ...changedSwitch("nj-skip-plan", "skipPlanApproval"), ...changedSwitch("nj-skip-push", "skipPushApproval") }), // a default stays the CLI's, with its own gate proof
+			...(ci ? {} : skipFlags("nj", state.jobDefaults.api)), // a default stays the CLI's, with its own gate proof; another engine sends what it shows
 			...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
 			...(!ci && $("#nj-engine")?.value ? { engine: $("#nj-engine").value } : {}), // "": Default, no --engine
 			...(models && Object.keys(models).length ? { models } : {}),
@@ -325,7 +325,8 @@ document.addEventListener("change", (ev) => {
 	else if (id === "nj-ci") {
 		$("#nj-issues").checked = !ev.target.checked && state.jobDefaults.fileIssues;
 		return updateJobNotice();
-	} else if (["nj-skip", "nj-confirm", "nj-hooks", "nj-issues", "nj-skip-plan", "nj-skip-push"].includes(id)) return updateJobNotice();
+	} else if (id === "nj-engine" || id === "s-engine") return id === "s-engine" ? engineSwitched("s") : (engineSwitched("nj"), updateJobNotice());
+	else if (["nj-skip", "nj-confirm", "nj-hooks", "nj-issues", "nj-skip-plan", "nj-skip-push"].includes(id)) return updateJobNotice();
 	else return;
 	render();
 });

@@ -1,7 +1,7 @@
 import { spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName } from "/render.js";
-import { autoMergeSection, settingsSkips, skipsNote, stopListNote } from "/merge.js";
+import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
 import { riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
 import { layersSection, precedentsSection, summaryUpdate } from "/layers.js";
@@ -34,13 +34,14 @@ export async function settingsScreen() {
 	const riskScope = state.riskScope ?? "";
 	const scope = state.settingsScope ?? "";
 	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
-	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
+	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
 	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : []), ...(state.riskLastFolder ? [state.riskLastFolder] : [])])];
 	const values = scopeValues(settings, scope, modelsEntry);
 	const skips = settingsSkips(settings, gateProven);
+	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
 	return `<div class="settings">
 		<h2>How jobs run</h2>
 		<h3>Agent engine</h3>
@@ -51,7 +52,7 @@ export async function settingsScreen() {
 			<dl class="options" id="s-engine-options">${ENGINE_OPTIONS.map(([, t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join("")}</dl>
 		</div>
 		<h3 id="s-skip-title">Run without approval</h3>
-		<p class="muted">Pick the approvals crew skips. Each one is its own switch. ${esc(skipsNote(gateProven, proofEngine))}</p>
+		<p class="muted">Pick the approvals crew skips. Each one is its own switch. <span id="s-skips-note">${esc(skipsNote(gateProven, proofEngine))}</span></p>
 		<div class="group" role="group" aria-labelledby="s-skip-title">
 			<div class="setting"><div class="grow"><label for="s-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="s-skip-plan-off">Crew stops for you after the plan, before any work.</p>
@@ -160,7 +161,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { ...changedSwitch("s-skip-plan", "skipPlanApproval"), ...changedSwitch("s-skip-push", "skipPushApproval"), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {
@@ -172,9 +173,26 @@ export async function saveSettingsForm() {
 
 /** New job's boxes start from the settings. A failure reaches the caller: the form never guesses an approval. */
 export async function jobDefaults() {
-	const { settings, modelChoices, gateProven } = await api("/api/settings");
-	return { skips: settingsSkips(settings, gateProven), fileIssues: settings.fileIssues !== false, engine: settings.engine ?? "pi", modelChoices };
+	const { settings, modelChoices, gateProven, proofEngine, gateProofs } = await api("/api/settings");
+	return { skips: settingsSkips(settings, gateProven), fileIssues: settings.fileIssues !== false, engine: settings.engine ?? "pi", modelChoices, api: { settings, gateProven, proofEngine, gateProofs } };
 }
+
+/** The engine select of New job (`nj`) or Settings (`s`) changed: the skips, their note and Merge my PRs follow that engine's proof (fix round 1). */
+export function engineSwitched(pre) {
+	const shown = pre === "nj" ? state.jobDefaults.api : state.settingsApi;
+	const { engine, proven } = engineProof(shown, $(`#${pre}-engine`).value);
+	const skips = settingsSkips(shown.settings, proven);
+	for (const k of ["plan", "push"]) {
+		const box = $(`#${pre}-skip-${k}`);
+		box.checked = skips[k];
+		box.dataset.initial = skips[k] ? "1" : "0";
+	}
+	if ($(`#${pre}-skips-note`)) $(`#${pre}-skips-note`).textContent = skipsNote(proven, engine);
+	if ($(`#${pre}-merge-proof`)) $(`#${pre}-merge-proof`).textContent = gateProofText(engine);
+}
+
+/** The skips New job (`nj`) or Settings (`s`) sends (`skipsToSend`). */
+export const skipFlags = (pre, shown) => skipsToSend($(`#${pre}-engine`)?.value, shown.proofEngine, { plan: $(`#${pre}-skip-plan`).checked, push: $(`#${pre}-skip-push`).checked }, { ...changedSwitch(`${pre}-skip-plan`, "skipPlanApproval"), ...changedSwitch(`${pre}-skip-push`, "skipPushApproval") });
 
 /** The switch of the scope on screen, only when it changed: a folder's own value is written only when you set it. */
 const autoAnswerChange = () => ($("#s-auto").checked === ($("#s-auto").dataset.initial === "1") ? {} : { autoAnswer: $("#s-auto").checked });

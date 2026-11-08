@@ -1082,14 +1082,15 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.deepEqual(settingsSkips({ skipPlanApproval: false }, true), { plan: false, push: true });
 		assert.deepEqual(settingsSkips({ autoApprove: false }, true), { plan: false, push: false }, "an old file's shorthand");
 		assert.match(ui("settings.js"), /const skips = settingsSkips\(settings, gateProven\)/);
-		assert.match(ui("settings.js"), /\.\.\.changedSwitch\("s-skip-plan", "skipPlanApproval"\), \.\.\.changedSwitch\("s-skip-push", "skipPushApproval"\)/, "Save writes a skip only when the person changed it");
+		assert.match(ui("settings.js"), /\.\.\.changedSwitch\(`\$\{pre\}-skip-plan`, "skipPlanApproval"\), \.\.\.changedSwitch\(`\$\{pre\}-skip-push`, "skipPushApproval"\)/, "Save writes a skip only when the person changed it (on the default engine)");
+		assert.match(ui("settings.js"), /await api\("\/api\/settings", \{ \.\.\.skipFlags\("s", state\.settingsApi\),/);
 		assert.doesNotMatch(ui("settings.js"), /skipPlanApproval: \$\("#s-skip-plan"\)\.checked/);
-		assert.match(ui("app.js"), /\.\.\.changedSwitch\("nj-skip-plan", "skipPlanApproval"\)/, "New job sends a skip only when changed: the CLI applies its own proof");
+		assert.match(ui("app.js"), /\.\.\.\(ci \? \{\} : skipFlags\("nj", state\.jobDefaults\.api\)\)/, "New job sends a skip only when changed, or both on another engine");
 		assert.match(ui("screens.js"), /id="nj-skip-plan" aria-describedby="nj-skip-plan-help" data-initial=/);
 		assert.match(ui("core.js"), /export const changedSwitch = \(id, key\) => \(\$\(`#\$\{id\}`\)\.checked === \(\$\(`#\$\{id\}`\)\.dataset\.initial === "1"\) \? \{\} :/);
 		assert.match(ui("settings.js"), /\$\{esc\(skipsNote\(gateProven, proofEngine\)\)\}/, "the text follows the proof, on the engine new jobs start on");
 		assert.equal(skipsNote(true, "claude"), "Both are on until you turn them off: crew has proof of the permission gate.");
-		assert.match(autoMergeSection({}), /proof of the permission gate: plain pi with the northernaut-pi package/, "the panel names the gate proof");
+		assert.match(autoMergeSection({}), /proof of the permission gate: <span id="s-merge-proof">plain pi with the northernaut-pi package/, "the panel names the gate proof");
 		assert.match(ui("settings.js"), /return \{ skips: settingsSkips\(settings, gateProven\)/, "New job starts from the same defaults");
 	});
 
@@ -1099,7 +1100,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 			assert.match(note, /^Both are off unless you turn them on: crew has no proof of the permission gate \(plain pi with the northernaut-pi package in Pi's settings, its permission gate not filtered out/, String(engine));
 			assert.doesNotMatch(note, /hook|Claude Code/, String(engine));
 		}
-		assert.match(autoMergeSection({}, "", {}, "pi"), /proof of the permission gate: plain pi with the northernaut-pi package in Pi&#39;s settings/);
+		assert.match(autoMergeSection({}, "", {}, "pi"), /proof of the permission gate: <span id="s-merge-proof">plain pi with the northernaut-pi package in Pi&#39;s settings/);
 	});
 
 	test("no proof on Claude Code: the panel names crew's live hook check, and the Pi package only for the models that run on Pi", () => {
@@ -1108,7 +1109,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.match(note, /A model that is not anthropic\/\* runs on Pi, which needs the northernaut-pi package in Pi's settings\)\.$/);
 		assert.doesNotMatch(note, /plain pi with/);
 		const merge = autoMergeSection({}, "", {}, "claude");
-		assert.match(merge, /proof of the permission gate: on Claude Code, crew&#39;s own hook, checked live on every step/);
+		assert.match(merge, /proof of the permission gate: <span id="s-merge-proof">on Claude Code, crew&#39;s own hook, checked live on every step/);
 		assert.doesNotMatch(merge, /plain pi with/);
 		assert.notEqual(gateProofText("claude"), gateProofText("pi"));
 		assert.match(ui("settings.js"), /\$\{autoMergeSection\(settings, scope, modelsEntry, proofEngine\)\}/, "Settings passes the engine new jobs start on");
@@ -1138,7 +1139,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("one Save rule for the new keys of the combined branch: the skips, Merge my PRs and the engine go out only when the person changed them", () => {
 		const js = ui("settings.js");
 		const save = js.split("\n").find((l) => l.includes('await api("/api/settings", {') && l.includes("fileIssues:")) ?? "";
-		for (const part of ['changedSwitch("s-skip-plan", "skipPlanApproval")', 'changedSwitch("s-skip-push", "skipPushApproval")', "...autoMergeChange()", "...engineChange()"]) assert.ok(save.includes(part), part);
+		for (const part of ['...skipFlags("s", state.settingsApi)', "...autoMergeChange()", "...engineChange()"]) assert.ok(save.includes(part), part);
 		assert.ok(!/engine: \$\("#s-engine"\)\.value/.test(save), "the engine's current value is never sent as such");
 		assert.match(js, /id="s-engine"[^>]*data-initial="\$\{esc\(settings\.engine \?\? "pi"\)\}"/);
 		assert.match(js, /\$\("#s-engine"\)\.value === \$\("#s-engine"\)\.dataset\.initial \? \{\} :/);

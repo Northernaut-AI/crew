@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -190,5 +190,68 @@ describe("the panel's service worker after the merge", () => {
 		for (const f of readdirSync(ui).filter((f) => f !== "sw.js")) assert.ok(sw.includes(`"${served(f)}"`), `${f} is in the cached shell`);
 		const version = Number(/^const CACHE = "crew-panel-v(\d+)";$/m.exec(sw)?.[1]);
 		assert.ok(version >= 30, "F had v29, B v26, #220 v27: the merge is one above all of them");
+	});
+});
+
+describe("fix round 1: the panel's skips follow the engine you select, and the CLI decides what the panel showed", () => {
+	const api = { settings: {}, gateProven: false, proofEngine: "pi", gateProofs: { pi: false, durable: false, claude: true } };
+
+	test("New job: default pi with no proof, Claude Code picked, switches untouched: shown on, sent on, and crew run skips", async () => {
+		const { engineProof, settingsSkips, skipsToSend } = await import("../src/panel/ui/merge.js");
+		const { resolveRunOptions } = await import("../src/run-options.ts");
+		const before = settingsSkips(api.settings, engineProof(api, "").proven);
+		assert.deepEqual(before, { plan: false, push: false }, "Default: the default engine's proof");
+		const { engine, proven } = engineProof(api, "claude");
+		const shown = settingsSkips(api.settings, proven);
+		assert.deepEqual([engine, shown], ["claude", { plan: true, push: true }], "re-rendered for Claude Code");
+		const sent = skipsToSend("claude", api.proofEngine, shown, {});
+		assert.deepEqual(sent, { skipPlanApproval: true, skipPushApproval: true }, "another engine than the default: both as shown");
+		for (const cliProof of [true, false]) { // whatever the CLI finds in the job's folder, the explicit flags decide
+			const chosen = resolveRunOptions({}, { ...sent, engine: "claude" }, false, cliProof);
+			assert.deepEqual([!!chosen.skipPlanApproval, !!chosen.skipPushApproval], [shown.plan, shown.push]);
+		}
+		assert.deepEqual(skipsToSend("", api.proofEngine, before, {}), {}, "Default: the CLI applies the same default proof");
+		const back = { ...api, proofEngine: "claude", gateProven: true, gateProofs: { pi: false, durable: false, claude: true } };
+		const pi = settingsSkips({}, engineProof(back, "pi").proven);
+		assert.deepEqual([pi, skipsToSend("pi", back.proofEngine, pi, {})], [{ plan: false, push: false }, { skipPlanApproval: false, skipPushApproval: false }], "the other way: shown off, sent off");
+	});
+
+	test("Settings: only the Agent engine changed and saved: the skips shown are the ones saved", async () => {
+		const { engineProof, settingsSkips, skipsToSend } = await import("../src/panel/ui/merge.js");
+		const { updateSettings } = await import("../src/settings.ts");
+		const { resolveRunOptions } = await import("../src/run-options.ts");
+		const shown = settingsSkips(api.settings, engineProof(api, "claude").proven);
+		const saved = updateSettings({}, { ...skipsToSend("claude", api.proofEngine, shown, {}), engine: "claude" });
+		assert.deepEqual([saved.engine, saved.skipPlanApproval, saved.skipPushApproval], ["claude", true, true]);
+		const later = resolveRunOptions(saved, {}, false, false);
+		assert.deepEqual([!!later.skipPlanApproval, !!later.skipPushApproval], [true, true], "crew run decides what Settings showed");
+		assert.deepEqual(skipsToSend("pi", "pi", { plan: false, push: false }, {}), {}, "the default engine: only what the person changed");
+	});
+
+	test("GET /api/settings gives the proof on each engine", async () => {
+		const { gateProofs } = await import("../src/panel/pi.ts");
+		const saved = process.env.PI_CODING_AGENT_DIR;
+		const pi = process.env.CREW_PI;
+		delete process.env.CREW_PI; // the proof needs a plain `pi`
+		process.env.PI_CODING_AGENT_DIR = piDir(false).PI_CODING_AGENT_DIR;
+		try {
+			const home = mkdtempSync(join(tmpdir(), "crew-combined-proofs-"));
+			writeFileSync(join(home, "settings.json"), JSON.stringify({ models: Object.fromEntries(Object.keys(DEFAULTS.models).map((r) => [r, CLAUDE])) }));
+			assert.deepEqual(gateProofs(home), { pi: false, durable: false, claude: true });
+			process.env.PI_CODING_AGENT_DIR = piDir(true).PI_CODING_AGENT_DIR;
+			assert.deepEqual(gateProofs(home), { pi: true, durable: true, claude: true });
+		} finally {
+			if (pi !== undefined) process.env.CREW_PI = pi;
+			if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = saved;
+		}
+	});
+
+	test("the panel wires it: the engine select re-renders the switches, and both sheets send skipFlags", () => {
+		const read = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
+		assert.match(read("app.js"), /id === "nj-engine" \|\| id === "s-engine"\) return id === "s-engine" \? engineSwitched\("s"\) : \(engineSwitched\("nj"\), updateJobNotice\(\)\)/);
+		assert.match(read("settings.js"), /box\.checked = skips\[k\];\n\t\tbox\.dataset\.initial = skips\[k\] \? "1" : "0";/);
+		assert.match(read("settings.js"), /\$\{pre\}-merge-proof`\)\.textContent = gateProofText\(engine\)/);
+		assert.match(read("settings.js"), /\$\{pre\}-skips-note`\)\.textContent = skipsNote\(proven, engine\)/);
 	});
 });

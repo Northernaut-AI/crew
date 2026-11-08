@@ -72,11 +72,23 @@ export async function systemData(o: { checks: Promise<Check[]>; piDir: string; p
  */
 export function defaultGateProven(home: string, repo?: string): boolean {
 	try {
-		return jobGateProven({ engine: defaultEngine(home) }, configModels(settingsConfigFor(home)(repo ?? home)), process.env, repo);
+		return engineGateProven(home, defaultEngine(home), repo);
 	} catch {
 		return false;
 	}
 }
+
+/** The same proof for a new job on `engine`, whatever the default is: what New job and Settings show when you pick that engine (fix round 1). */
+export function engineGateProven(home: string, engine: EngineKind, repo?: string): boolean {
+	try {
+		return jobGateProven({ engine }, configModels(settingsConfigFor(home)(repo ?? home)), process.env, repo);
+	} catch {
+		return false;
+	}
+}
+
+/** `/api/settings` `gateProofs`: the proof on each engine, so the panel shows the skips for the engine selected, not only the default. */
+export const gateProofs = (home: string, repo?: string): Record<EngineKind, boolean> => ({ pi: engineGateProven(home, "pi", repo), durable: engineGateProven(home, "durable", repo), claude: engineGateProven(home, "claude", repo) });
 
 /** The engine new jobs start on, as `crew run` picks it with no `--engine` (CREW_ENGINE, else `settings.engine`); an unknown CREW_ENGINE throws. */
 export const defaultEngine = (home: string): EngineKind => engineKind(process.env, readSettings(home).engine);
