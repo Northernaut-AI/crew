@@ -92,7 +92,11 @@ export function gateLogLine(id: string, tool: string, reason: string | undefined
 /** File changes: the gate's tool name and the input field with the path. */
 const FILE_TOOLS: Record<string, readonly [string, string]> = { Edit: ["edit", "file_path"], Write: ["write", "file_path"], NotebookEdit: ["edit", "notebook_path"] };
 const READ_TOOLS = new Set(["Read", "Glob", "Grep"]);
-const DOTDOT = /(^|[\\/])\.\.([\\/]|$)/;
+/**
+ * Any `..` in a Glob pattern or a Grep glob, not only a whole segment: brace expansion and other glob syntax can build a `..` segment
+ * from parts a segment test cannot see (`{..,src}/*`, `{src,..}/*`). A file name with `..` in it is refused too; that fails closed.
+ */
+const DOTDOT = /\.\./;
 /** A brace group with an alternative that leaves the folder: `{/etc,src}`, `{~/.ssh,x}`, `{C:\\x,y}`. */
 const BRACE_OUT = /\{(?:[^}]*,)?\s*(?:[\\/~]|[A-Za-z]:)/;
 const GLOB_CHARS = /[*?[{]/;

@@ -92,6 +92,10 @@ describe("claudeDecision: the tool map (#172)", () => {
 		assert.match(decide("Glob", { pattern: `${home}/panel/*` }) ?? "", /may read only inside the project/);
 		assert.match(decide("Glob", { pattern: "~/.ssh/*" }) ?? "", /Glob pattern from ~ cannot be checked/);
 		assert.match(decide("Grep", { pattern: "x", glob: "../*" }) ?? "", /Grep glob with \.\. or a brace group that leaves the folder cannot be checked/);
+		for (const pattern of ["{..,src}/*", "{src,..}/*", "src/{x,../..}/*", "a..b/*"]) {
+			assert.match(decide("Glob", { pattern }) ?? "", /Glob pattern with \.\. or a brace group/, pattern);
+			assert.match(decide("Grep", { pattern: "x", glob: pattern }) ?? "", /Grep glob with \.\. or a brace group/, pattern);
+		}
 		for (const pattern of ["{/etc,src}/*", "{src,~/.ssh}/*", "src/{x,/etc/passwd}", "{a,C:\\Users}/x"]) {
 			assert.match(decide("Glob", { pattern }) ?? "", /brace group that leaves the folder cannot be checked/, pattern);
 			assert.match(decide("Grep", { pattern: "x", glob: pattern }) ?? "", /brace group that leaves the folder cannot be checked/, pattern);
