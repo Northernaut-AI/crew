@@ -203,11 +203,26 @@ describe("crew bench (#178, ADR 0025)", () => {
 		was.clean();
 		const lines: string[] = [];
 		const host = setUp(reply, { runTests: true, testCommand: "npm test" });
-		await benchMain([], host.store, (l) => lines.push(l), { configFor: () => DEFAULTS, bench: async () => host.bench });
+		await benchMain([], host.store, { out: (l) => lines.push(l), err: (l) => lines.push(l) }, { configFor: () => DEFAULTS, bench: async () => host.bench });
 		assert.match(lines.join("\n"), /WARNING: crew runs the test command of j202611080000ab12 on this machine, outside the permission gate/);
 		lines.length = 0;
-		await benchMain([], host.store, (l) => lines.push(l), { configFor: () => SANDBOXED, bench: async () => host.bench });
+		await benchMain([], host.store, { out: (l) => lines.push(l), err: (l) => lines.push(l) }, { configFor: () => SANDBOXED, bench: async () => host.bench });
 		assert.doesNotMatch(lines.join("\n"), /WARNING/, "in the container: nothing on the host");
+	});
+
+	test("--json: stdout has only JSON, the plan or the run; the lines for a person go to stderr (review B)", async () => {
+		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { costTotal: 9 });
+		const [out, err]: string[][] = [[], []];
+		const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
+		const deps = { configFor: () => DEFAULTS, bench: async () => s.bench };
+		await benchMain(["--json"], s.store, io, deps);
+		assert.deepEqual(JSON.parse(out.join("\n")), { jobs: [s.job.id], estimateUsd: 9, capUsd: 5, testsOnHost: [], spent: false });
+		assert.match(err.join("\n"), /WARNING: the estimate is above the cap/);
+		out.length = 0;
+		const yes = await benchMain(["--json", "--yes", "--cost-cap", "20"], s.store, io, deps);
+		assert.equal(yes, 0);
+		assert.equal((JSON.parse(out.join("\n")) as { status: string }).status, "done");
+		s.clean();
 	});
 
 	test("crew bench prints the estimate and spends nothing without --yes; a step may not start it", async () => {
@@ -215,12 +230,13 @@ describe("crew bench (#178, ADR 0025)", () => {
 		const lines: string[] = [];
 		let made = 0;
 		const make = { configFor: () => DEFAULTS, bench: async () => (made++, s.bench) };
-		assert.equal(await benchMain([], s.store, (l) => lines.push(l), make), 0);
+		const quiet = { out: () => {}, err: () => {} };
+		assert.equal(await benchMain([], s.store, { out: (l) => lines.push(l), err: assert.fail }, make), 0);
 		assert.equal(made, 0);
 		assert.match(lines.join("\n"), /1 job \(j202611080000ab12\), estimate \$1\.50 \(what they cost\), cap \$5\. crew bench itself never pushes or opens a PR\.\nnothing spent: run again with --yes/);
-		await assert.rejects(benchMain(["--last", "0"], s.store, () => {}, make), /--last must be/);
-		await assert.rejects(benchMain(["--jobs", "a", "--last", "2"], s.store, () => {}, make), /choose one/);
-		await assert.rejects(benchMain(["--go"], s.store, () => {}, make), /unknown argument --go/);
+		await assert.rejects(benchMain(["--last", "0"], s.store, quiet, make), /--last must be/);
+		await assert.rejects(benchMain(["--jobs", "a", "--last", "2"], s.store, quiet, make), /choose one/);
+		await assert.rejects(benchMain(["--go"], s.store, quiet, make), /unknown argument --go/);
 		assert.match(refusedInStep("bench", [], { CREW_ROLE: "worker" }) ?? "", /crew bench is for a person/);
 		assert.ok(!existsSync(join(s.home, "bench")), "no run was saved");
 	});
