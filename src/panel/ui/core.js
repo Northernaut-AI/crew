@@ -93,6 +93,8 @@ function sheet(html, wide = false) {
 function closeSheet() {
 	// close() first: it gives the focus back to the button that opened the sheet.
 	$("#sheet-root dialog")?.close();
+	// The button that opened it can be gone (its card left Needs you while the sheet was open): the focus goes to the heading, not the body.
+	if (document.activeElement === document.body) viewHeading()?.focus({ preventScroll: true });
 	$("#sheet-root").innerHTML = "";
 	// A part of the page that loaded while the sheet was open (the PR branch list) shows now.
 	if (state.renderAfterSheet) {
@@ -112,6 +114,13 @@ async function perform(req, onError = (message) => notify(message, true)) {
 	}
 }
 
+/** The screen's first heading, made focusable: where the focus goes when the control that had it is gone (a card that left Needs you). */
+function viewHeading() {
+	const h = view.querySelector("h2, h1");
+	h?.setAttribute("tabindex", "-1");
+	return h;
+}
+
 /** The tab's waiting count and the page title. A push approval that waits for its summary (`held`, #182) is not counted until then. Moved from app.js for its file limit. */
 function showWaiting(jobs, held = []) {
 	const n = jobs.filter((j) => isWaiting(j) && !held.includes(j.id)).length;
@@ -125,4 +134,4 @@ function showWaiting(jobs, held = []) {
 	live.dataset.n = String(n);
 }
 
-export { $, api, banner, chip, closeSheet, isSplit, SPLIT, notify, perform, pref, setPref, sheet, short, showBanner, showWaiting, skipChip, state, stuckChip, time, token, view };
+export { $, api, banner, chip, closeSheet, isSplit, SPLIT, notify, perform, pref, setPref, sheet, short, showBanner, showWaiting, skipChip, state, stuckChip, time, token, view, viewHeading };

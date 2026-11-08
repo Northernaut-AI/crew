@@ -1,6 +1,6 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, linkify, parseRoute, routeFor } from "/render.js";
-import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view } from "/core.js";
+import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
 import { cardStale, navTab } from "/inbox.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
@@ -36,7 +36,7 @@ function paint(html) {
 	if (inControl && old.length && old.length === fresh.length) old.forEach((o, i) => o.replaceWith(fresh[i]));
 	else {
 		view.replaceChildren(next.content);
-		if (key) view.querySelector(key)?.focus({ preventScroll: true });
+		if (key) (view.querySelector(key) ?? viewHeading())?.focus({ preventScroll: true });
 	}
 	for (const [name, top, left] of scrolled) {
 		const el = view.querySelector(`[data-scroll="${name}"]`);

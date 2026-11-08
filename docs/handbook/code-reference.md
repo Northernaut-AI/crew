@@ -1149,6 +1149,7 @@ What the other page files share.
 | `notify` | The message at the bottom: results and errors. |
 | `chip`, `stuckChip`, `short`, `time` | Small render helpers. |
 | `isSplit`, `SPLIT` | Two panes (the inbox and the job) from 768 px up. |
+| `viewHeading` | The screen's first heading, made focusable: a refresh moves the focus there when the control that had it is gone (a card that left Needs you). |
 | `showWaiting` | The tab's waiting count and the page title; a change of the count is said once in the `#live` region. |
 | `sheet`, `closeSheet` | The sheets: native `<dialog>` elements. |
 | `perform` | Starts an action. |

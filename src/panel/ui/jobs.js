@@ -35,7 +35,7 @@ const jobRow = (j) => `<article class="card job-row tone-${statusChip(j.status).
 
 const jobCard = (j) => (isWaiting(j) ? needsCard(j) : jobRow(j));
 
-const groupHead = (g) => `<h2 class="group-title" id="g-${g.key}">${esc(g.title)} <span class="count">${g.jobs.length}<span class="sr"> ${g.jobs.length === 1 ? "job" : "jobs"}</span></span>${g.path ? ` <span class="mono meta" title="${esc(g.path)}">${esc(g.path)}</span>` : ""}</h2>`;
+const groupHead = (g) => `<h2 class="group-title" id="g-${g.key}" tabindex="-1">${esc(g.title)} <span class="count">${g.jobs.length}<span class="sr"> ${g.jobs.length === 1 ? "job" : "jobs"}</span></span>${g.path ? ` <span class="mono meta" title="${esc(g.path)}">${esc(g.path)}</span>` : ""}</h2>`;
 
 /** The first heading carries the phone's Filter button, so Needs you is the first thing under the header. */
 const headRow = (g, extra) => (extra ? `<div class="group-head">${groupHead(g)}${extra}</div>` : groupHead(g));
