@@ -38,6 +38,8 @@ interface Gh {
 	rerunOk?: boolean;
 	/** What the no-CI reads find (REST): active workflows, check suites on the head, check runs and statuses on the base's commits; `fail`: a read fails. */
 	ci: { workflows: number; suites: number; baseRuns: number; baseStatuses: number; fail?: boolean };
+	/** The merge commit's parent is on the base branch (REST compare). */
+	parentOnBase?: boolean;
 	/** The PR's files, as GitHub lists them. */
 	files: { filename: string; status: string; deletions: number }[];
 	reruns: string[];
@@ -86,6 +88,7 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		}
 		if (a === "api" && /commits\/[0-9a-f]+\/check-runs/.test(b)) return ok((gh.runs[/commits\/([0-9a-f]+)\//.exec(b)![1]] ?? []).map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /commits\/[0-9a-f]+$/.test(b)) return ok(gh.parents.join("\n"));
+		if (a === "api" && /compare\//.test(b)) return ok(`${gh.parentOnBase === false ? "diverged" : "behind"}\n`);
 		throw new Error(`fake gh: ${args.join(" ")}`);
 	};
 	return { gh, exec };
@@ -739,4 +742,32 @@ describe("auto merge never merges a PR that changes CI (fix round 2)", () => {
 		assert.equal(job.status, "done");
 		assert.match(s.calls(), /crew left PR #7 open: it changes CI \(\.circleci\/config\.yml\), so its own checks cannot be trusted/);
 	});
+});
+
+describe("the gh-error path checks the merge commit (fix round 2)", () => {
+	const failingMerge = (s: ReturnType<typeof setup>, mergeOut?: string) => {
+		const real = s.d.exec;
+		s.d.exec = async (cmd, args, o) => {
+			if (mergeOut !== undefined && cmd === "gh" && args.includes("state,mergeCommit")) return { code: 0, out: mergeOut };
+			const r = await real(cmd, args, o);
+			return args[0] === "pr" && args[1] === "merge" ? { code: 1, out: "timeout" } : r;
+		};
+	};
+	test("a full id with one parent on the base: merged, and the parent is kept", async () => {
+		const s = setup();
+		failingMerge(s);
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.deepEqual([job.autoMerge?.merged?.sha, job.autoMerge?.merged?.parent], [MERGE, PARENT]);
+	});
+	const odd: [string, Partial<Gh>, string | undefined][] = [["text that is not a commit id", {}, "null\n"], ["a parent that is not on the base", { parentOnBase: false }, undefined], ["two parents", { parents: [PARENT, "f".repeat(40)] }, undefined]];
+	for (const [what, o, out] of odd) {
+		test(`${what}: not counted as crew's merge`, async () => {
+			const s = setup({ gh: o });
+			failingMerge(s, out);
+			s.d.sleep = async (ms) => void (s.clock.t += AUTO_MERGE_WAIT_MS + ms); // one look only
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(job.autoMerge?.merged, undefined);
+			assert.match(job.autoMerge?.result ?? "", /left PR #7 open/);
+		});
+	}
 });

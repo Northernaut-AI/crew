@@ -876,6 +876,7 @@ What auto merge and the revert net read on GitHub, through gh from crew's home. 
 | `changeRequested` | Whether any reviewer's latest review asks for changes, whatever their access. |
 | `unresolvedThreads` | How many review threads are not resolved. |
 | `mergeCommit`, `parents` | The commit GitHub made for the merge, and a commit's parents. |
+| `onBranch` | Whether a commit is on a branch (REST compare): the gh-error path accepts a merge commit only when its one parent is on the PR's base. |
 | `noCiNow` | Whether the repo has no CI at all, read fresh with REST only: no active workflow, no check suite on the head, no check run or status on the base's last 5 commits. A failed read throws (unknown: wait). |
 | `rerun` | One re-run of a red check before a revert: an Actions job by its job id, any other check run by GitHub's rerequest. |
 | `CheckRun`, `checkRuns`, `red`, `green` | The check runs on a commit, the newest of each name; a run that finished red (failure, timed out, startup failure; not cancelled) or green (success). |

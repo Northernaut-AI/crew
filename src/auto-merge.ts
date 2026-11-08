@@ -18,7 +18,7 @@ import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
 import { defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { CI_GLOBS } from "./list-stops.ts";
 import { tier2Hits } from "./ci-checks.ts";
-import { changeRequested, checkRuns, green, mergeCommit, noCiNow, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
+import { changeRequested, checkRuns, green, mergeCommit, noCiNow, onBranch, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
 import { FULL_SHA, type GhExec, type GitHubRepo, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
 import { autoMergeFor, folderKey, readSettings } from "./settings.ts";
@@ -148,12 +148,20 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 		await mergePr(origin, s.pr, pr.head, "squash", d.exec, d.cwd); // checks again, then exactly this head: never --admin or --auto
 	} catch (e) {
 		// gh can fail after GitHub merged (--delete-branch refused, a timeout): the PR's state decides, never gh's exit code.
-		const sha = await mergeCommit(origin, s.pr, d.exec, d.cwd).catch(() => undefined);
-		if (!sha) return { wait: e instanceof Error ? e.message : String(e) };
-		s.merged = { sha };
+		const merged = await mergedBy(origin, s, d).catch(() => undefined);
+		if (!merged) return { wait: e instanceof Error ? e.message : String(e) };
+		s.merged = merged;
 	}
 	if (noCi) s.noCi = true;
 	return "merged";
+}
+
+/** After a gh error: the merge commit GitHub made, when it is a full commit id with one parent on the PR's base, else undefined. */
+async function mergedBy(origin: GitHubRepo, s: AutoMergeState, d: MergeDeps): Promise<{ sha: string; parent: string } | undefined> {
+	const sha = await mergeCommit(origin, s.pr, d.exec, d.cwd);
+	if (!sha || !FULL_SHA.test(sha)) return undefined;
+	const ps = await parents(origin, sha, d.exec, d.cwd);
+	return ps.length === 1 && FULL_SHA.test(ps[0]) && (await onBranch(origin, s.base!, ps[0], d.exec, d.cwd)) ? { sha, parent: ps[0] } : undefined;
 }
 
 /** One look of the watch phase: the checks on crew's merge commit against those that passed on its parent. */

@@ -55,6 +55,12 @@ export async function mergeCommit(origin: GitHubRepo, n: number, exec: GhExec, c
 	return out.trim() || undefined;
 }
 
+/** Whether `sha` is on `branch` (REST compare: the branch's tip is it, or comes after it). */
+export async function onBranch(origin: GitHubRepo, branch: string, sha: string, exec: GhExec, cwd: string): Promise<boolean> {
+	const status = (await ghFor(origin, exec, cwd).api(`compare/${encodeURIComponent(branch)}...${sha}`, ".status", false)).trim();
+	return status === "identical" || status === "behind";
+}
+
 /** A commit's parents. A squash merge has one: the base's tip before the merge. */
 export async function parents(origin: GitHubRepo, sha: string, exec: GhExec, cwd: string): Promise<string[]> {
 	return (await ghFor(origin, exec, cwd).api(`commits/${sha}`, ".parents[].sha", false)).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
