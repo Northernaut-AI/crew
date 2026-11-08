@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { type BoardIssue, type GhBoard, runBoard, startIssue } from "../src/board.ts";
-import { askCostCap, capHandedOver, capReached, checkCostCap, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, windowStart } from "../src/budget.ts";
+import { askCostCap, capHandedOver, capReached, checkCostCap, openReservations, remainingUsd, RESERVATION_MAX_AGE_MS, reservationsFile, reserveBudget, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, windowStart } from "../src/budget.ts";
 import { ciMain } from "../src/ci.ts";
 import { deleteJob, refusedInStep } from "../src/cli.ts";
 import { sendCostCap } from "../src/job-lock.ts";
 import { MAX_SPEND_CAP_USD } from "../src/config.ts";
 import { checkSettings, updateSettings } from "../src/settings.ts";
-import type { Job, Step } from "../src/types.ts";
+import type { Job, Step, StepRequest, StepResult } from "../src/types.ts";
 import { canChangeCap, capCopy, MAX_SPEND_CAP_USD as UI_MAX, spendNow, spendUpdate } from "../src/panel/ui/budget.js";
 import { confirmCopy, nextHint } from "../src/panel/ui/render.js";
 import { tinyCrew } from "./fake-crew.ts";
@@ -371,5 +371,99 @@ describe("review fixes: the caps (#112, #113)", () => {
 		const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 		const { CREW_ROLE: _role, ...env } = process.env;
 		await assert.rejects(run(process.execPath, [cli, "improve", "j202611060000spnt"], { env: { ...env, CREW_HOME: m.home } }), (e: Error & { stderr?: string }) => /no new job: crew's spending cap for all jobs is reached/.test(e.stderr ?? ""));
+	});
+});
+
+describe("spending reservations: concurrent steps and the spending cap (#200)", () => {
+	const spent = (id: string, usd: number): Job => ({ id, task: "x", repo: "/repo", branch: "crew/x", status: "done", round: 1, steps: [step(usd, new Date().toISOString())], costTotal: usd, costCap: 50, createdAt: new Date().toISOString(), updatedAt: "" });
+	const job = (id: string): Job => ({ ...spent(id, 0), status: "planning", steps: [] });
+
+	test("two concurrent Claude Code steps cannot together pass the cap: the second gets only what the first left, or stops", async () => {
+		const budgets: number[] = [];
+		let open!: () => void;
+		const gate = new Promise<void>((r) => (open = r));
+		const slow = async (req: StepRequest): Promise<StepResult> => (budgets.push(req.budgetUsd ?? -1), await gate, { text: "P", cost: 0.5 });
+		const m = tinyCrew({ planner: [slow, slow] }, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		Object.assign(m.engine, { holdsBudget: () => true });
+		m.store.save(spent("j202611080000sp01", 8));
+		const first = m.crew.start("one", "/repo");
+		while (!budgets.length) await new Promise((r) => setTimeout(r, 10));
+		assert.deepEqual(budgets, [2], "the first step reserved the $2 left");
+		assert.deepEqual(openReservations(m.home).map((r) => r.usd), [2]);
+		await assert.rejects(m.crew.start("two", "/repo"), /no new job: .*\$10\.00 spent in total \(\$2\.00 of it reserved by steps that run now\), cap \$10/, "while the first runs, nothing is left");
+		assert.equal(budgets.length, 1);
+		open();
+		assert.equal((await first).status, "awaiting_plan_approval");
+		assert.deepEqual(openReservations(m.home), [], "released at the step's end");
+		assert.ok(Math.abs(spendReport({ spendCapUsd: 10 }, m.store.list()).spentUsd - 8.5) < 1e-9, "then the real cost counts, not the reservation");
+		const [a, b] = await Promise.all([reserveBudget(job("j202611080000aaaa"), step(0), m.store), reserveBudget(job("j202611080000bbbb"), step(0), m.store)]);
+		assert.deepEqual([a.usd, b.usd], [1.5, 0], "two that reserve at the same moment: together at most what is left");
+		await Promise.all([a.release(), b.release()]);
+	});
+
+	test("across processes: four crew processes that reserve at once get together at most what is left (the lock's file)", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		m.store.save(spent("j202611080000sp03", 7));
+		const script = join(m.home, "reserve.ts");
+		writeFileSync(script, `import { reserveBudget } from ${JSON.stringify(join(import.meta.dirname, "..", "src", "budget.ts"))};
+import { Store } from ${JSON.stringify(join(import.meta.dirname, "..", "src", "store.ts"))};
+const id = process.argv[2];
+const job = { id, task: "x", repo: "/repo", branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 50, createdAt: "", updatedAt: "" };
+const r = await reserveBudget(job, { role: "planner", round: 1, sessionId: id + "-planner-r1", model: "m", status: "running", startedAt: "", cost: 0 }, new Store(${JSON.stringify(m.home)}));
+console.log(r.usd);
+`);
+		const ids = ["j202611080000pa01", "j202611080000pa02", "j202611080000pa03", "j202611080000pa04"];
+		const outs = await Promise.all(ids.map((id) => run(process.execPath, [script, id])));
+		const got = outs.map((o) => Number(o.stdout.trim()));
+		assert.ok(Math.abs(got.reduce((a, b) => a + b, 0) - 3) < 1e-9, got.join(", "));
+		assert.equal(got.filter((u) => u > 0).length, 1, "the first takes the $3 left; the others get none");
+		assert.equal(openReservations(m.home).length, 1, "a step with nothing left reserves nothing");
+		// Another process holds the lock (fresh): a reservation waits for it, and then sees what that process reserved.
+		const lock = join(m.store.dir, "spend-reservations.lock");
+		writeFileSync(lock, JSON.stringify({ token: "other", pid: 1, startedAt: new Date().toISOString() }));
+		let done = false;
+		const waiting = run(process.execPath, [script, "j202611080000pa05"]).then((o) => ((done = true), o));
+		await new Promise((r) => setTimeout(r, 1500));
+		assert.equal(done, false, "it waits while the lock is held");
+		rmSync(lock);
+		assert.equal(Number((await waiting).stdout.trim()), 0);
+	});
+
+	test("a released reservation frees its amount; another job's counts, the job's own does not", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		m.store.save(spent("j202611080000sp02", 4));
+		const a = job("j202611080000aaaa");
+		const b = job("j202611080000bbbb");
+		const ra = await reserveBudget(a, { ...step(0), sessionId: "a-planner-r1" }, m.store);
+		assert.equal(ra.usd, 6);
+		assert.equal(remainingUsd(a, m.store), 6, "its own reservation does not count against it");
+		assert.equal(remainingUsd(b, m.store), 0);
+		await ra.release();
+		assert.equal(remainingUsd(b, m.store), 6);
+		const again = await reserveBudget(a, { ...step(0), sessionId: "a-planner-r2" }, m.store);
+		await reserveBudget(a, { ...step(0), sessionId: "a-planner-r3" }, m.store);
+		assert.deepEqual(openReservations(m.home).map((r) => r.step), ["a-planner-r3"], "a job holds one reservation: a run of it that crashed left the other");
+		await again.release();
+	});
+
+	test("a crashed process's reservation expires; a file crew cannot read stops the check with how to clear it; no cap: no file", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const b = job("j202611080000bbbb");
+		const at = (ms: number) => new Date(Date.now() - ms).toISOString();
+		writeFileSync(reservationsFile(m.home), JSON.stringify([{ job: "j202611080000dead", step: "s", usd: 7, at: at(RESERVATION_MAX_AGE_MS + 1000) }, { job: "j202611080000live", step: "s", usd: 3, at: at(1000) }]));
+		assert.equal(remainingUsd(b, m.store), 7, "only the live one counts");
+		writeFileSync(reservationsFile(m.home), "{ broken");
+		assert.throws(() => remainingUsd(b, m.store), /cannot read its spending reservations .*Delete the file when no job runs/);
+		writeFileSync(reservationsFile(m.home), JSON.stringify([{ job: "x", usd: "7", at: at(0) }]));
+		assert.throws(() => storeCapReached(m.store), /are not a list of/);
+		const free = tinyCrew({});
+		assert.equal((await reserveBudget(b, step(0), free.store)).usd, 50);
+		assert.equal(existsSync(reservationsFile(free.home)), false);
+	});
+
+	test("a Pi step reserves nothing: crew has no estimate of its cost", async () => {
+		const m = tinyCrew({ planner: [() => (assert.equal(existsSync(reservationsFile(m.home)), false), { text: "P", cost: 0.1 })] }, { settings: { spendCapUsd: 10 } });
+		assert.equal((await m.crew.start("t", "/repo")).status, "awaiting_plan_approval");
+		assert.equal(m.engine.calls[0].budgetUsd, 5, "it still gets what is left (its own cap here)");
 	});
 });

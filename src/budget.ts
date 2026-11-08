@@ -1,10 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MAX_COST_CAP_USD } from "./config.ts";
 import { lockHolder, sendCostCap, takeSentCap, withJobLock } from "./job-lock.ts";
 import { readSettings, type CrewSettings, type SpendWindow } from "./settings.ts";
 import type { Store } from "./store.ts";
-import type { Job } from "./types.ts";
+import type { Job, Step } from "./types.ts";
 
 /**
  * Money rules: crew's spending cap for all jobs (#112, settings.json `spendCapUsd` and `spendWindow`), read from the settings each
@@ -35,26 +35,29 @@ export interface SpendReport {
 	window: SpendWindow;
 	/** The window's start (ISO), absent for `total`. */
 	since?: string;
+	/** With `reservedUsd`, what steps that run now reserved is in it (#200). */
 	spentUsd: number;
+	/** What steps that run now reserved (#200), when above 0. */
+	reservedUsd?: number;
 }
 
-/** The cap, its window and the spend in it, for `crew stats` and the panel's Settings. */
-export function spendReport(settings: CrewSettings, jobs: Pick<Job, "steps">[], now = new Date()): SpendReport {
+/** The cap, its window and the spend in it, for `crew stats` and the panel's Settings. `reservedUsd`: open reservations, counted as spent (#200). */
+export function spendReport(settings: CrewSettings, jobs: Pick<Job, "steps">[], now = new Date(), reservedUsd = 0): SpendReport {
 	const window = settings.spendWindow ?? "month";
 	const since = windowStart(window, now);
-	return { ...(settings.spendCapUsd !== undefined ? { capUsd: settings.spendCapUsd } : {}), window, ...(since ? { since: since.toISOString() } : {}), spentUsd: spentSince(jobs, since) };
+	return { ...(settings.spendCapUsd !== undefined ? { capUsd: settings.spendCapUsd } : {}), window, ...(since ? { since: since.toISOString() } : {}), spentUsd: spentSince(jobs, since) + reservedUsd, ...(reservedUsd > 0 ? { reservedUsd } : {}) };
 }
 
-/** "$12.40 spent this month (UTC, since 2026-11-01)". */
-const spendText = (r: SpendReport): string => `$${r.spentUsd.toFixed(2)} spent ${r.window === "total" ? "in total" : `${r.window === "day" ? "today" : "this month"} (UTC, since ${r.since?.slice(0, 10)})`}`;
+/** "$12.40 spent this month (UTC, since 2026-11-01)", and how much of it steps that run now reserved. */
+const spendText = (r: SpendReport): string => `$${r.spentUsd.toFixed(2)} spent ${r.window === "total" ? "in total" : `${r.window === "day" ? "today" : "this month"} (UTC, since ${r.since?.slice(0, 10)})`}${r.reservedUsd ? ` ($${r.reservedUsd.toFixed(2)} of it reserved by steps that run now)` : ""}`;
 
 /** The `crew stats` line. */
 export const spendLine = (r: SpendReport): string => (r.capUsd === undefined ? "spending cap for all jobs: none (spendCapUsd in settings.json)" : `spending cap for all jobs: $${r.capUsd}, ${spendText(r)}`);
 
 /** Why crew's spending cap stops new jobs and steps now, or undefined: no cap, or the spend is under it. At the cap is reached. */
-export function capReached(settings: CrewSettings, jobs: Pick<Job, "steps">[], now = new Date()): string | undefined {
+export function capReached(settings: CrewSettings, jobs: Pick<Job, "steps">[], now = new Date(), reservedUsd = 0): string | undefined {
 	if (settings.spendCapUsd === undefined) return undefined;
-	const r = spendReport(settings, jobs, now);
+	const r = spendReport(settings, jobs, now, reservedUsd);
 	return r.spentUsd >= settings.spendCapUsd ? `crew's spending cap for all jobs is reached: ${spendText(r)}, cap $${settings.spendCapUsd} (spendCapUsd in settings.json)` : undefined;
 }
 
@@ -76,23 +79,91 @@ function readableJobs(dir: string): Job[] {
 	return jobs;
 }
 
-/** The note of the spending cap for this store's home, or undefined. The jobs are read only when a cap is set. `job`: its unsaved state counts. */
+/**
+ * The note of the spending cap for this store's home, or undefined. The jobs and the reservations are read only when a cap is set.
+ * `job`: its unsaved state counts, and its own reservation does not (its step is not running when it is checked).
+ */
 export function storeCapReached(store: Store, job?: Job, now = new Date()): string | undefined {
 	const settings = readSettings(dirname(store.dir));
 	if (settings.spendCapUsd === undefined) return undefined;
-	return capReached(settings, readableJobs(store.dir).map((j) => (j.id === job?.id ? job : j)), now);
+	return capReached(settings, readableJobs(store.dir).map((j) => (j.id === job?.id ? job : j)), now, reservedUsd(dirname(store.dir), job?.id, now));
 }
 
 /**
  * What a job's next step may still spend (#172, Claude Code's --max-budget-usd): its own cap less its spend, or crew's spending cap less
- * the spend in the cap's window, whichever is less. The jobs are read only when a cap is set. Below 0 when one is passed.
+ * the spend in the cap's window and what other jobs' running steps reserved (#200), whichever is less. The jobs and the reservations are
+ * read only when a cap is set. Below 0 when one is passed.
  */
 export function remainingUsd(job: Job, store: Store, now = new Date()): number {
 	const own = job.costCap - job.costTotal;
 	const settings = readSettings(dirname(store.dir));
 	if (settings.spendCapUsd === undefined) return own;
-	const { spentUsd } = spendReport(settings, readableJobs(store.dir).map((j) => (j.id === job.id ? job : j)), now);
+	const { spentUsd } = spendReport(settings, readableJobs(store.dir).map((j) => (j.id === job.id ? job : j)), now, reservedUsd(dirname(store.dir), job.id, now));
 	return Math.min(own, settings.spendCapUsd - spentUsd);
+}
+
+/**
+ * A step's budget, reserved against crew's spending cap while it runs (#200): `<CREW_HOME>/spend-reservations.json`, one entry per running
+ * step (job, step, amount, time), changed only under its lock (the job lock's file lock, `spend-reservations` in the jobs folder). Without it,
+ * concurrent jobs each read the same remainder and could pass the cap by one step budget each.
+ */
+export interface Reservation { job: string; step: string; usd: number; at: string }
+
+/** A reservation older than this belongs to a crashed process and is dropped: the engines' step timeout (45 min) and a margin. */
+export const RESERVATION_MAX_AGE_MS = 60 * 60_000;
+
+export const reservationsFile = (home: string) => join(home, "spend-reservations.json");
+
+/** The reservations that are still open. No file: none. A file crew cannot read stops the check (its amounts would be lost), with how to clear it. */
+export function openReservations(home: string, now = new Date()): Reservation[] {
+	const file = reservationsFile(home);
+	let list: unknown;
+	try {
+		list = JSON.parse(readFileSync(file, "utf8"));
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw new Error(`crew cannot read its spending reservations (${file}): ${e instanceof Error ? e.message : e}. Delete the file when no job runs.`);
+	}
+	if (!Array.isArray(list) || !list.every((r: Partial<Reservation>) => typeof r?.job === "string" && typeof r.usd === "number" && Number.isFinite(r.usd) && typeof r.at === "string")) {
+		throw new Error(`crew's spending reservations (${file}) are not a list of { job, step, usd, at }. Delete the file when no job runs.`);
+	}
+	return (list as Reservation[]).filter((r) => now.getTime() - Date.parse(r.at) < RESERVATION_MAX_AGE_MS);
+}
+
+/** What the open reservations hold, but `exceptJob`'s. */
+export const reservedUsd = (home: string, exceptJob?: string, now = new Date()): number => openReservations(home, now).filter((r) => r.job !== exceptJob).reduce((sum, r) => sum + r.usd, 0);
+
+/** Runs `work` under the reservations' lock, waiting while another crew process holds it (at most `waitMs`). */
+async function withReservations<T>(dir: string, work: () => T, waitMs = 10_000): Promise<T> {
+	for (const until = Date.now() + waitMs; ; await new Promise((r) => setTimeout(r, 25))) {
+		try {
+			return await withJobLock(dir, "spend-reservations", async () => work());
+		} catch (e) {
+			if (!lockHolder(dir, "spend-reservations") || Date.now() >= until) throw e;
+		}
+	}
+}
+
+/** The reservations, but `job`'s (a crashed run of this job left it), plus `add`; written atomically. */
+function replaceReservation(home: string, job: string, add?: Reservation): void {
+	const file = reservationsFile(home);
+	writeFileSync(`${file}.tmp`, JSON.stringify([...openReservations(home).filter((r) => r.job !== job), ...(add ? [add] : [])]));
+	renameSync(`${file}.tmp`, file);
+}
+
+/**
+ * Reserves what this step may spend (`remainingUsd`, read under the lock, so a concurrent step gets only what is left after it) and
+ * returns it with `release`, which removes the reservation once the step's real cost is saved. No spending cap: nothing is reserved.
+ */
+export async function reserveBudget(job: Job, step: Step, store: Store): Promise<{ usd: number; release: () => Promise<void> }> {
+	const home = dirname(store.dir);
+	if (readSettings(home).spendCapUsd === undefined) return { usd: remainingUsd(job, store), release: async () => undefined };
+	const usd = await withReservations(store.dir, () => {
+		const left = remainingUsd(job, store);
+		replaceReservation(home, job.id, left > 0 ? { job: job.id, step: step.sessionId, usd: left, at: new Date().toISOString() } : undefined);
+		return left;
+	});
+	return { usd, release: () => withReservations(store.dir, () => replaceReservation(home, job.id)) };
 }
 
 /** A new job (run, board, Auto-pick, list run, fix, CI, crew improve) is refused while the spending cap is reached, before anything is created or assigned. */

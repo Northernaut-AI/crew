@@ -539,6 +539,7 @@ describe("the Claude Code engine's arguments and the router (#172)", () => {
 		for (const model of ["anthropic/claude-sonnet-5-5", "openai/gpt-6-sol", "google/gemini-3", "anthropic-proxy/x"]) await router.runStep(req({ model }));
 		assert.deepEqual(seen, ["claude:anthropic/claude-sonnet-5-5", "pi:openai/gpt-6-sol", "pi:google/gemini-3", "pi:anthropic-proxy/x"]);
 		assert.equal(router.sandbox, false);
+		assert.deepEqual(["anthropic/claude-sonnet-5-5", "openai/gpt-6-sol", "anthropic-proxy/x"].map((m) => router.holdsBudget(m)), [true, false, false], "#200: only a Claude Code step is held to its budget, so only it reserves one");
 		assert.equal((router as Engine).jev, undefined, "#205: Claude Code steps ask Jev too, so the #69 warning follows the Jev key");
 	});
 

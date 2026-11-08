@@ -179,7 +179,17 @@ The spend is the cost of every step of every job in the job store (`<CREW_HOME>/
 
 ### When the cap is reached
 
-The cap is reached when the spend is at the cap or above it. Crew checks it before each step, not during one, so jobs that run at the same time can each go over it by up to one step.
+The cap is reached when the spend is at the cap or above it. Crew checks it before each step, not during one.
+
+### Steps that run at the same time (#200)
+
+A Claude Code step (`CREW_ENGINE=claude`, an `anthropic/*` model) is held to a budget (`--max-budget-usd`). When it starts, crew reserves that budget against the cap in `<CREW_HOME>/spend-reservations.json` (job, step, amount, time), under a lock (`<CREW_HOME>/jobs/spend-reservations.lock`), and the open reservations count as spent. So a second job that starts a step at the same time gets only what the first left, or stops, and the two together cannot pass the cap. When the step ends, crew saves its real cost, then removes the reservation. A reservation older than one hour (the 45 minute step timeout and a margin) belongs to a crew process that crashed, and is dropped. The stop note then says how much of the spend is reserved:
+
+```
+crew's spending cap for all jobs is reached: $10.00 spent in total ($2.00 of it reserved by steps that run now), cap $10 (spendCapUsd in settings.json)
+```
+
+Pi and durable engine steps reserve nothing: crew has no estimate of their cost before they run, so they are not held to a budget, and jobs that run them at the same time can each go over the cap by up to one step. They do see the Claude Code steps' reservations. Without a spending cap, crew writes no reservations. A reservations file crew cannot read stops a job with the file's path: delete it when no job runs.
 
 | What | Result |
 | --- | --- |
@@ -212,7 +222,7 @@ A job can continue only when the spend is under the cap again:
 
 Only `settings.json` holds it, never `.crew.json`: a worker can write `.crew.json`, and a cap that a worker can raise is not a cap. Anyone with the panel token can change it through the panel, as for the other settings.
 
-> **The gate.** The permission gate keeps steps out of `settings.json`, `<CREW_HOME>/jobs/` (also `jobs/<id>.cap`) and the panel token, by resolved path. Crew needs northernaut-pi ab2a368 or later for that. Before ab2a368 the gate matched this state by path text only. A write by a relative path was already refused (a path outside the project asks, and a crew step has no UI), but a read was not: `cat ../../panel/token` from a board worktree in `<CREW_HOME>/worktrees/` could read the panel token, and with it a step could change this cap through the panel. Paths built at run time (in a script) are not caught by the gate: that relies on Jev and the sandbox. See [Security](security.md).
+> **The gate.** The permission gate keeps steps out of `settings.json`, `<CREW_HOME>/jobs/` (also `jobs/<id>.cap`), `spend-reservations.json` and the panel token, by resolved path. Crew needs northernaut-pi ab2a368 or later for that. Before ab2a368 the gate matched this state by path text only. A write by a relative path was already refused (a path outside the project asks, and a crew step has no UI), but a read was not: `cat ../../panel/token` from a board worktree in `<CREW_HOME>/worktrees/` could read the panel token, and with it a step could change this cap through the panel. Paths built at run time (in a script) are not caught by the gate: that relies on Jev and the sandbox. See [Security](security.md).
 
 ## In crew improve
 
