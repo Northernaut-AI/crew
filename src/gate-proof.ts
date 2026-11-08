@@ -7,7 +7,7 @@
  * settings (`gitRepoOf`: Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes; a decoy that only ends in northernaut-pi is
  * another package); and every filter that applies keeps the gate's extension files (fix round 3): each entry of the real source, its
  * `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), the top-level `extensions` globs of Pi's settings and
- * of the repo's `.pi/settings.json` (in the folder where the steps run). A real entry in the repo's settings that is not an
+ * of the repo's `.pi/settings.json` (in the folder where the steps run). The gate's files must exist where Pi loads them. A real entry in the repo's settings that is not an
  * `autoload: false` change of a personal one loads the gate from inside the job's tree, which the repo controls: no proof. A glob past
  * what crew can read (`piGlob`) is no proof either.
  */
@@ -202,5 +202,6 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string):
 		return state !== false && state !== "unknown";
 	});
 	const files = mine.flatMap(({ repo: r }) => GATE_FILES.map((f) => join(rootOf(piDir, r), f)));
+	if (!files.every((f) => existsSync(f))) return false; // configured but not installed (offline, a failed clone): Pi loads nothing (fix round 4)
 	return changes && topLevelKeeps(personal, piDir, files) && topLevelKeeps(project, join(repo ?? "", ".pi"), files);
 }

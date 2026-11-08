@@ -16,6 +16,21 @@ import type { Actions, Job } from "../src/types.ts";
 const tmp = mkdtempSync(join(tmpdir(), "crew-stop-list-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 let n = 0;
+/** Pi's settings in a new agent folder, with the gate's package installed where Pi puts each real source of it (fix round 4: the files must exist). */
+function installedPi(settings: object): string {
+	const d = join(tmp, `pi${n++}`);
+	mkdirSync(d);
+	writeFileSync(join(d, "settings.json"), JSON.stringify(settings));
+	for (const p of (settings as { packages?: unknown[] }).packages ?? []) {
+		const r = gitRepoOf(typeof p === "string" ? p : String((p as { source?: unknown }).source ?? ""));
+		if (!r || r === "other") continue;
+		const root = join(d, "git", r.host, ...r.path.split("/"));
+		mkdirSync(join(root, "extensions"), { recursive: true });
+		writeFileSync(join(root, "package.json"), JSON.stringify({ name: "northernaut-pi", pi: { extensions: ["./extensions/*.ts"] } }));
+		for (const f of ["permission-gate.ts", "jev-router.ts"]) writeFileSync(join(root, "extensions", f), "");
+	}
+	return d;
+}
 const home = (settings?: object): string => {
 	const d = join(tmp, `home${n++}`);
 	mkdirSync(d);
@@ -112,12 +127,7 @@ describe("the skips are on by default for a local job with a gate (#188)", () =>
 });
 
 describe("proof of the gate (#188 fix round 1)", () => {
-	const piHome = (packages: unknown[]) => {
-		const d = join(tmp, `pi${n++}`);
-		mkdirSync(d);
-		writeFileSync(join(d, "settings.json"), JSON.stringify({ packages }));
-		return d;
-	};
+	const piHome = (packages: unknown[]) => installedPi({ packages });
 	test("plain pi with the northernaut-pi package is proof; anything else is not", () => {
 		const gate = piHome(["git:github.com/Northernaut-AI/northernaut-pi"]);
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate }), true);
@@ -135,8 +145,7 @@ describe("proof of the gate (#188 fix round 1)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/*.ts", "!extensions/permission-gate.ts"] }]) }), false);
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/jev-router.ts"] }]) }), false, "a selection without the gate");
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([{ source: npi, extensions: ["extensions/*.ts"] }]) }), true);
-		const top = join(tmp, `pi${n++}`);
-		mkdirSync(top);
+		const top = installedPi({ packages: [npi] });
 		writeFileSync(join(top, "settings.json"), JSON.stringify({ packages: [npi], extensions: [`-${join(top, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts")}`] })); // the whole path, as Pi installs it
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: top }), false, "a top-level entry that takes the gate out");
 		const gate = piHome([npi]);
@@ -170,12 +179,7 @@ describe("proof of the gate (#188 fix round 1)", () => {
 
 describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 	const NPI = "git:github.com/Northernaut-AI/northernaut-pi";
-	const piHome = (settings: object) => {
-		const d = join(tmp, `pi${n++}`);
-		mkdirSync(d);
-		writeFileSync(join(d, "settings.json"), JSON.stringify(settings));
-		return d;
-	};
+	const piHome = installedPi;
 	const tree = (settings: object | undefined) => {
 		const r = join(tmp, `prj${n++}`);
 		mkdirSync(join(r, ".pi"), { recursive: true });
@@ -214,6 +218,12 @@ describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 		assert.equal(proven({ packages: [NPI], extensions: "x" }), false, "a shape crew does not know");
 	});
 
+	test("the gate's files must exist where Pi loads them (fix round 4, review F4 m6)", () => {
+		const pi = installedPi({ packages: [NPI] });
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }), true);
+		rmSync(join(pi, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"));
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }), false, "configured, but not installed (offline, or a failed clone)");
+	});
 	test("piGlob reads globs as minimatch does (checked against Pi's minimatch 10.2.6), and refuses syntax it does not read", () => {
 		const yes: [string, string][] = [["**/permission-*", "a/extensions/permission-gate.ts"], ["extensions/*.ts", "extensions/permission-gate.ts"], ["a/**/b", "a/b"], ["../**", "../git/x.ts"], ["/h/**/x.ts", "/h/a/x.ts"], [".pi/**", ".pi/a"]];
 		const no: [string, string][] = [["a/**", "a"], ["**", "a/.b"], ["*", ".pi"], ["**/x.ts", "/h/.pi/x.ts"], ["*", ""], [".*/**", "../x"], ["Extensions/*.ts", "extensions/a.ts"]];

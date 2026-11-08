@@ -24,6 +24,8 @@ import { readFileSync } from "node:fs";
 /** Pi's settings with the gate package, so crew has its proof of the gate (`gateProven`); one test takes it away. */
 const gatePi = mkdtempSync(join(tmpdir(), "crew-automerge-pi-"));
 writeFileSync(join(gatePi, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
+mkdirSync(join(gatePi, "git/github.com/Northernaut-AI/northernaut-pi/extensions"), { recursive: true });
+writeFileSync(join(gatePi, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"), ""); // installed: the proof needs the file (fix round 4)
 process.env.PI_CODING_AGENT_DIR = gatePi;
 delete process.env.CREW_PI;
 const HEAD = "a".repeat(40);
