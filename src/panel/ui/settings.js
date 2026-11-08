@@ -3,6 +3,7 @@ import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } fro
 import { esc, folderName, skipsOf } from "/render.js";
 import { riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
+import { layersSection, precedentsSection, summaryUpdate } from "/layers.js";
 import { $, api, notify, state } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"];
@@ -27,7 +28,7 @@ export async function settingsScreen() {
 	const riskScope = state.riskScope ?? "";
 	const scope = state.settingsScope ?? "";
 	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
-	const { settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry } = await api(`/api/settings${query ? `?${query}` : ""}`);
+	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
@@ -49,6 +50,7 @@ export async function settingsScreen() {
 				<input type="checkbox" role="switch" id="s-skip-push" class="switch" aria-describedby="s-skip-push-off s-skip-push-on s-skip-board" ${skips.push ? "checked" : ""}></div>
 		</div>
 		<p class="note" id="s-skip-board">These switches are for jobs you start with New job. Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask for both approvals, because other people write issues and pull requests. A New job that Check for duplicates first turned into an issue is a Board job too, so it asks as well. To skip for one issue you picked, turn the switch on in its Start job sheet: it applies to that job only. A list run has its own rules.</p>
+		${layersSection(settings)}
 		<h3>Issues</h3>
 		<div class="group">
 			<div class="setting"><div class="grow"><label for="s-issues">File issues automatically</label>
@@ -104,6 +106,8 @@ export async function settingsScreen() {
 		<p id="s-error" class="bad-text" role="alert"></p>
 		<button class="btn primary" data-save-settings>Save changes</button>
 
+		${precedentsSection(precedents)}
+
 		${riskMapSection(settings, riskMap, riskScope, riskFolders)}
 	</div>`;
 }
@@ -135,12 +139,13 @@ export async function saveSettingsForm() {
 	const { models, error: rowError } = readModelRows("s", ROLES);
 	const cap = $("#s-spend-cap");
 	const spend = spendUpdate(cap.value, cap.validity.badInput, $("#s-spend-window").value);
-	if (rowError || spend.error) {
-		error.textContent = rowError ?? spend.error;
+	const summary = summaryUpdate($("#s-summary").value);
+	if (rowError || spend.error || summary.error) {
+		error.textContent = rowError ?? spend.error ?? summary.error;
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, autoAnswer: $("#s-auto").checked, ...summary, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {
@@ -154,4 +159,15 @@ export async function saveSettingsForm() {
 export async function jobDefaults() {
 	const { settings, modelChoices } = await api("/api/settings");
 	return { skips: skipsOf(settings), fileIssues: settings.fileIssues !== false, modelChoices };
+}
+
+/** Remove on a precedent: crew asks again next time. */
+export async function removePrecedent(d) {
+	try {
+		await api("/api/decisions", { repo: d.repo, command: d.command });
+		notify("Removed. Crew asks you again next time.");
+	} catch (e) {
+		if (e.auth) throw e;
+		notify(e.message, true);
+	}
 }

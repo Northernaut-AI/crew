@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { filedCall, recordCall, summaryLines, summaryReport, waitingCall } from "../src/calls.ts";
+import { DEFAULT_SUMMARY_MINUTES, filedCall, recordCall, summaryLines, summaryReport, waitingCall } from "../src/calls.ts";
+import { startPanel } from "../src/panel/server.ts";
+import { MAX_SUMMARY_MINUTES } from "../src/settings.ts";
+import { parkedConfirm } from "../src/panel/ui/asks.js";
+import { answersHtml, DEFAULT_SUMMARY_MINUTES as UI_DEFAULT_SUMMARY, grantScope, layersSection, MAX_SUMMARY_MINUTES as UI_MAX_SUMMARY, precedentsSection, summaryHtml, summaryUpdate } from "../src/panel/ui/layers.js";
 import { DEFAULTS, type CrewConfig } from "../src/config.ts";
 import { decisionsFile, keepable, listPrecedents, markReverted, precedentsFor, recordDecisions, removePrecedent } from "../src/decisions.ts";
 import { gateDecision } from "../src/engines/durable-gate.ts";
@@ -464,5 +469,50 @@ describe("#182: one summary of the calls that can wait", () => {
 		const q = make({ replies: { planner: ["P"], worker: ["w"], reviewer: ["hmm", OK] } });
 		await q.crew.approve((await q.crew.start("t", "/repo")).id);
 		assert.deepEqual(readFileSync(join(q.home, "calls.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).kind), ["push", "auto"]);
+	});
+});
+
+describe("the panel's layers (#208, #180, #182)", () => {
+	test("Settings lists your earlier answers per folder with Remove; the API removes one, with the token only", async () => {
+		const home = mkdtempSync(join(tmpdir(), "crew-layers-panel-"));
+		for (const d of ["jobs", "improve", "panel/runs"]) mkdirSync(join(home, d), { recursive: true });
+		recordDecisions(home, { id: "j1", repo: "/r" }, ["npm run build"], "granted", "person");
+		const cli = join(home, "fake.js");
+		writeFileSync(cli, "console.log('ok');");
+		const p = await startPanel({ home, port: 0, piDir: join(home, "pi"), cli, piRepo: join(home, "nopi"), exec: async () => ({ code: 1, out: "" }), browseRoot: home });
+		try {
+			const base = `http://127.0.0.1:${(p.server.address() as AddressInfo).port}`;
+			const auth = { "x-panel-token": p.token };
+			assert.equal((await fetch(`${base}/api/decisions`)).status, 401);
+			assert.deepEqual(((await (await fetch(`${base}/api/decisions`, { headers: auth })).json()) as { precedents: { command: string }[] }).precedents.map((x) => x.command), ["npm run build"]);
+			const remove = (body: unknown, headers: Record<string, string> = auth) => fetch(`${base}/api/decisions`, { method: "POST", headers, body: JSON.stringify(body) });
+			assert.equal((await remove({ repo: "/r", command: "npm run build" }, {})).status, 401);
+			assert.equal((await remove({ repo: "../r", command: "npm run build" })).status, 400);
+			assert.equal((await remove({ repo: "/r", command: "npm run build" })).status, 200);
+			assert.equal((await remove({ repo: "/r", command: "npm run build" })).status, 404);
+			assert.deepEqual(listPrecedents(home), []);
+			const summary = (await (await fetch(`${base}/api/summary`, { headers: auth })).json()) as { minutes: number };
+			assert.equal(summary.minutes, 60);
+		} finally {
+			await p.close();
+		}
+	});
+
+	test("the UI pieces escape every command and answer, and the park sheet offers this repo (the default) or only this job", () => {
+		const evil = `<img src=x onerror=alert(1)>"'`;
+		const html = [precedentsSection([{ repo: "/r", command: evil, decision: "granted", by: "person", job: "j1", time: "2026-11-08T10:00:00Z", outcome: "reverted" }]), answersHtml({ answers: [{ kind: "judge", round: 1, time: "", text: evil }], checkpoints: [{ ref: "refs/crew/checkpoints/j1/1", sha: "abc1234", role: "worker", round: 2, asks: [{ command: evil }], restored: true }] }), summaryHtml({ minutes: 60, summaries: [{ from: "2026-11-08T10:00:00Z", to: "2026-11-08T11:00:00Z", calls: [{ job: "j1", kind: "push", text: evil, time: "" }] }], held: [] })].join("");
+		assert.doesNotMatch(html, /<img/);
+		assert.match(html, /data-remove-precedent data-repo="\/r" data-command="&lt;img/);
+		assert.match(html, /That job was reverted/);
+		assert.match(html, /put back, the tests failed after it/);
+		assert.match(grantScope(), /id="gs-repo" value="repo" checked[\s\S]*<label for="gs-repo">This repo from now on<\/label>[\s\S]*<label for="gs-once">Only this job<\/label>/);
+		const parked = { status: "needs_human", pendingCommands: [{ command: "npm test", reason: "Unchecked command", role: "worker", round: 1 }] };
+		assert.equal(parkedConfirm("approve", parked)?.scope, true);
+		assert.equal(parkedConfirm("reject", parked)?.scope, undefined);
+		assert.deepEqual([summaryUpdate(""), summaryUpdate("0"), summaryUpdate("15")], [{ summaryMinutes: 60 }, { summaryMinutes: 0 }, { summaryMinutes: 15 }]);
+		assert.ok(summaryUpdate("1.5").error && summaryUpdate("-1").error && summaryUpdate("9999").error);
+		assert.match(layersSection({ autoAnswer: false }), /id="s-auto" class="switch" aria-describedby="s-auto-off s-auto-on" >/);
+		assert.equal(UI_MAX_SUMMARY, MAX_SUMMARY_MINUTES);
+		assert.equal(UI_DEFAULT_SUMMARY, DEFAULT_SUMMARY_MINUTES);
 	});
 });

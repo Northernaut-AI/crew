@@ -51,7 +51,7 @@ export function parkNote(job: Job, pending: PendingCommand[]): string {
 	const g = grantable.length;
 	return [
 		`the permission gate could not check ${plural(n, "command")} of the ${role} (round ${round}) and refused ${them(n)} (${reasons}):`,
-		...(g ? [...fenced(grantable.map((p) => noteLine(p.command))), `Approve allows exactly ${g === 1 ? "this command" : "these commands"} for one more ${role} step, which runs now. ${GRANT_RISK}${actsForOthers(job) ? ` ${OTHERS_RISK}` : ""}`] : []),
+		...(g ? [...fenced(grantable.map((p) => noteLine(p.command))), `Approve allows exactly ${g === 1 ? "this command" : "these commands"} for one more ${role} step, which runs now. ${GRANT_RISK}${actsForOthers(job) ? ` ${OTHERS_RISK}` : ""} Later jobs of this repo may run ${g === 1 ? "it" : "them"} too, unless you approve with --once (Only this job in the panel).`] : []),
 		...(ungrantable.length ? [`Refused, cannot be granted: run ${ungrantable.length === 1 ? "it" : "each"} yourself, then approve to go on without ${them(ungrantable.length)}${g ? "" : ` (approve goes on from where the job stopped; it does not run the ${role} again)`}:`, ...fenced(ungrantable.map((p) => `[${p.why}] ${noteLine(p.command, p.why)}`))] : []),
 		`Reject denies ${them(n)}, and later steps are told not to run ${them(n)}`,
 	].join("\n");

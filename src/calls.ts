@@ -67,7 +67,7 @@ export function waitingCall(job: Pick<Job, "status" | "verdict" | "note">): Call
 }
 
 /** Text for a call of a stopped job. */
-export const stopCallText = (job: Pick<Job, "task" | "status">): string => `${job.status === "done" ? "finished" : "ready to push"}: ${job.task.split("\n")[0].slice(0, 120)}`;
+export const stopCallText = (job: Pick<Job, "task">): string => job.task.split("\n")[0].slice(0, 120);
 
 function readCalls(home: string): Call[] {
 	const file = callsFile(home);

@@ -1,10 +1,10 @@
 import { splitModel } from "/models.js";
-import { esc, filingFlags, isWaiting, linkify, parseRoute, routeFor } from "/render.js";
-import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, state, token, view } from "/core.js";
+import { esc, filingFlags, linkify, parseRoute, routeFor } from "/render.js";
+import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, state, token, view } from "/core.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
-import { JOB_ROLES, readModelRows, saveRiskMapForm, saveSettingsForm } from "/settings.js";
+import { JOB_ROLES, readModelRows, removePrecedent, saveRiskMapForm, saveSettingsForm } from "/settings.js";
 
 let painted = null;
 
@@ -41,14 +41,6 @@ function paint(html) {
 	}
 }
 
-function showWaiting(jobs) {
-	const n = jobs.filter(isWaiting).length;
-	const badge = $("#waiting");
-	badge.hidden = !n;
-	badge.innerHTML = `${n}<span class="sr"> waiting</span>`;
-	document.title = n ? `(${n}) crew panel` : "crew panel";
-}
-
 let rendering = false;
 let renderAgain = false;
 let afterRender = null;
@@ -65,9 +57,10 @@ async function render() {
 			return;
 		}
 		state.allJobs = api("/api/jobs"); // one fetch, shared with the job list (#36)
-		const [html, jobs] = await Promise.all([SCREENS[state.tab](), state.allJobs]);
+		state.summary = api("/api/summary");
+		const [html, jobs, summary] = await Promise.all([SCREENS[state.tab](), state.allJobs, state.summary.catch(() => undefined)]);
 		paint(html);
-		showWaiting(jobs);
+		showWaiting(jobs, summary?.held);
 		state.offline = false;
 		showBanner();
 	} catch (e) {
@@ -234,7 +227,8 @@ document.addEventListener("click", async (ev) => {
 		const [reason, result] = [$("#reason")?.value.trim(), $("#result")?.value.trim()]; // result: a parked job's Go on (#101)
 		const costCap = $("#cost-cap")?.value;
 		closeSheet();
-		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }) });
+		const once = $('input[name="grant-scope"]:checked')?.value === "once"; // a parked job's grant for this job only (#180)
+		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }) });
 		if (!run) return;
 		await followRun(run.id);
 		if (d.do === "delete") go("#jobs");
@@ -248,6 +242,7 @@ document.addEventListener("click", async (ev) => {
 		return;
 	}
 	if ("saveSettings" in d) return (await saveSettingsForm()) && render();
+	if ("removePrecedent" in d) return removePrecedent(d).then(render);
 	if ("saveRiskmap" in d) return (await saveRiskMapForm()) && render();
 	if ("startJob" in d) {
 		const task = $("#nj-task").value.trim();

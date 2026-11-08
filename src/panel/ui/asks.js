@@ -33,7 +33,7 @@ export function parkedWhy(job) {
 	return {
 		points: [`The permission gate could not check ${commands(p.length)} of the ${role} (round ${round}), and nobody can answer it during a run, so it refused them ${ESCAPES}:`, ...p.map(line)],
 		todo: [
-			...(grantable ? [`Approve allows exactly the commands that can be granted for one more ${role} step, which starts at once.`, ...risks(job)] : []),
+			...(grantable ? [`Approve allows exactly the commands that can be granted for one more ${role} step, which starts at once, and in later jobs of this folder too unless you choose Only this job.`, ...risks(job)] : []),
 			...(grantable < p.length ? [`A command that cannot be granted: run it yourself, then Approve to go on without it${grantable ? "" : `: the job goes on from where it stopped, and the ${role} does not run again`}. You can say what you did or found; the next step reads it.`] : []),
 			"Reject denies them: later steps are told not to run them, and the job waits for you again. Then Approve goes on without them, and Reject cancels the job.",
 		],
@@ -41,7 +41,7 @@ export function parkedWhy(job) {
 }
 
 /** The next-step line for a parked job, or null. */
-export const parkedHint = (job) => (parkedOn(job) ? { text: "Read the commands above. Approve runs that step again with them allowed once. Reject denies them." } : null);
+export const parkedHint = (job) => (parkedOn(job) ? { text: "Read the commands above. Approve runs that step again with them allowed. Reject denies them." } : null);
 
 /** The confirm sheet before Approve or Reject on a parked job (`list`: the commands, one per line), or null. Allowing is the riskier choice, so it is the red one. */
 export function parkedConfirm(action, job) {
@@ -50,7 +50,7 @@ export function parkedConfirm(action, job) {
 	const list = p.map((ask) => (ask.why ? line(ask) : shownCommand(ask.command)));
 	const grantable = p.filter((c) => !c.why).length;
 	if (action === "approve" && !grantable) return { title: "Go on without these commands?", body: `No grant can allow them: run them yourself first. The job then goes on from where it stopped (the ${p[0].role} does not run again), and later steps are told not to run them ${ESCAPES}:`, list, confirm: "Go on", danger: false, result: true };
-	if (action === "approve") return { title: `Allow ${commands(grantable)} once?`, body: `The ${p[0].role} runs again, and the gate lets it run exactly the commands that can be granted, in that one step only. ${risks(job).join(" ")} ${ESCAPES}`, list, confirm: "Allow once", danger: true };
+	if (action === "approve") return { title: `Allow ${commands(grantable)}?`, body: `The ${p[0].role} runs again, and the gate lets it run exactly the commands that can be granted. ${risks(job).join(" ")} ${ESCAPES}`, list, confirm: "Allow", danger: true, scope: true }; // scope: this repo from now on, or only this job (#180)
 	return { title: `Deny ${commands(p.length)}?`, body: "The job is not cancelled. It waits for you again: then Approve goes on without these commands, and Reject cancels it. Later steps are told not to run them:", list, confirm: "Deny", danger: false };
 }
 
