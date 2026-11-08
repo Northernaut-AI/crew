@@ -225,6 +225,17 @@ describe("crew bench (#178, ADR 0025)", () => {
 		s.clean();
 	});
 
+	test("a sandbox with no Docker, or an engine with no sandbox: the run stops before its first step (review B)", async () => {
+		const s = setUp({ planner: ["PLAN"] }, {}, SANDBOXED);
+		s.docker.available = false;
+		const run = await s.bench.run([s.job], 5);
+		assert.deepEqual([run.status, s.engine.calls.length, run.failedStepCost], ["failed", 0, 0]);
+		assert.match(run.note ?? "", /Docker is not available/);
+		const t = setUp({ planner: ["PLAN"] }, {}, SANDBOXED);
+		(t.engine as { sandbox?: boolean }).sandbox = false;
+		assert.match((await t.bench.run([t.job], 5)).note ?? "", /does not support the sandbox/);
+	});
+
 	test("crew bench prints the estimate and spends nothing without --yes; a step may not start it", async () => {
 		const s = setUp({});
 		const lines: string[] = [];

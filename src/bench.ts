@@ -11,7 +11,7 @@ import { withoutFindings } from "./issues.ts";
 import type { TouchCause } from "./job-events.ts";
 import { jobMetrics } from "./metrics.ts";
 import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
-import { nestedGitDirs, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { assertDocker, assertSandboxEngine, nestedGitDirs, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import { newJobId, type Store } from "./store.ts";
 import { GitActions } from "./actions.ts";
 import type { Actions, Engine, Job, Role, StepResult, TestRunner } from "./types.ts";
@@ -148,6 +148,7 @@ export class Bench {
 	private readonly dir: string;
 
 	private readonly docker: DockerCli;
+	private readonly engine: Engine;
 	private readonly tidy: Pick<Actions, "statusEntries" | "discardNew">;
 
 	constructor(store: Store, engine: Engine, env: BenchEnv, configFor: (repo: string, base?: string) => CrewConfig, runTests: TestRunner, docker: DockerCli, engineName = "pi", tidy: Pick<Actions, "statusEntries" | "discardNew"> = new GitActions()) {
@@ -158,6 +159,7 @@ export class Bench {
 		this.configFor = configFor;
 		this.runTests = runTests;
 		this.trials = new TrialRunner(engine, docker);
+		this.engine = engine;
 		this.engineName = engineName;
 		this.dir = join(store.dir, "..", "bench");
 	}
@@ -167,6 +169,10 @@ export class Bench {
 		const run: BenchRun = { id: `b${newJobId().slice(1)}`, createdAt: new Date().toISOString(), status: "running", engine: this.engineName, estimateUsd: sum(jobs.map(originalSide), (s) => s.cost), jobs: [], costTotal: 0, costCap: cap, failedStepCost: 0 };
 		this.save(run);
 		try {
+			if (jobs.some((j) => this.configFor(jobRepo(j), jobRepo(j)).sandbox)) {
+				assertSandboxEngine(this.engine); // before any step, as improve: else each step fails and counts its estimate
+				await assertDocker(this.docker);
+			}
 			for (const job of jobs) {
 				if (run.costTotal + STEP_RESERVE_USD > run.costCap) throw new BudgetExceeded(run);
 				await this.replay(run, job);
