@@ -22,6 +22,17 @@ import { join } from "node:path";
 const SCRIPT = `
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+// The input 2.1.319's hooks get: its zod coercions ("true"/"false", numeric strings), Edit's replace_all default, and the file paths
+// rewritten (trim, ~, resolved against the folder) by backfillObservableInput. Its own table, so a field crew's table lacks fails.
+const observable = (name, input) => {
+	const out = { ...(name === "Edit" ? { replace_all: false } : {}), ...input };
+	for (const k of { Edit: ["replace_all"], Bash: ["run_in_background", "dangerouslyDisableSandbox"], Grep: ["-i", "-n", "-o", "multiline"] }[name] ?? []) if (out[k] === "true" || out[k] === "false") out[k] = out[k] === "true";
+	for (const k of { Bash: ["timeout"], Read: ["offset", "limit"], Grep: ["-A", "-B", "-C", "context", "head_limit", "offset"] }[name] ?? []) if (typeof out[k] === "string" && /^[-+]?\\d+(\\.\\d+)?$/.test(out[k].trim())) out[k] = Number(out[k]);
+	for (const k of ["file_path", "notebook_path"]) if (typeof out[k] === "string") out[k] = resolve(process.cwd(), out[k].trim().replace(/^~(?=$|[\\\\/])/, homedir()));
+	return out;
+};
 const args = process.argv.slice(2);
 const out = process.env.FAKE_CLAUDE_OUT;
 const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
@@ -50,7 +61,7 @@ for (const l of process.env.FAKE_CLAUDE_HANG_EARLY ? [] : lines) {
 	process.stdout.write(l + "\\n");
 	for (const b of ev.type === "assistant" ? ev.message.content : []) {
 		if (b.type !== "tool_use" || b.id === process.env.FAKE_CLAUDE_SKIP) continue;
-		const r = spawnSync(hook.command, hook.args, { input: JSON.stringify({ session_id: "s", transcript_path: "/t", cwd: process.cwd(), permission_mode: "dontAsk", hook_event_name: "PreToolUse", tool_name: b.name, tool_input: b.input, tool_use_id: b.id }), encoding: "utf8", env: process.env, timeout: hook.timeout * 1000 });
+		const r = spawnSync(hook.command, hook.args, { input: JSON.stringify({ session_id: "s", transcript_path: "/t", cwd: process.cwd(), permission_mode: "dontAsk", hook_event_name: "PreToolUse", tool_name: b.name, tool_input: observable(b.name, b.input), tool_use_id: b.id }), encoding: "utf8", env: process.env, timeout: hook.timeout * 1000 });
 		appendFileSync(out + ".hooks.jsonl", JSON.stringify({ id: b.id, status: r.status, stdout: r.stdout, stderr: r.stderr }) + "\\n");
 		const hook_id = "hook-" + ++hooks;
 		const name = "PreToolUse:" + b.name;

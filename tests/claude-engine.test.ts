@@ -47,6 +47,19 @@ function bashStream(name: string, commands: string[]): string {
 	return file;
 }
 
+/** A stream of the fixture's init, one call per [tool, input] (each with a result) and the fixture's end: `<dir>/<name>.jsonl`. */
+function toolStream(name: string, calls: [string, object][]): string {
+	const lines = readFileSync(STEP_STREAM, "utf8").split("\n").filter(Boolean);
+	const tail = lines.slice(-2);
+	const body = calls.flatMap(([tool, input], i) => [
+		JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: `toolu_${name}${i}`, name: tool, input }] } }),
+		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `toolu_${name}${i}`, content: "ok" }] } }),
+	]);
+	const file = join(s.dir, `${name}.jsonl`);
+	writeFileSync(file, [lines[0], ...body, ...tail].join("\n") + "\n");
+	return file;
+}
+
 test("the default command: claude; on Windows the first claude.exe or claude.cmd on PATH (npm puts only claude.cmd there)", () => {
 	assert.equal(defaultClaudeCommand({ PATH: "/usr/bin" }, "linux", () => true), "claude");
 	const has = (files: string[]) => (p: string) => files.includes(p);
@@ -133,6 +146,19 @@ describe("ClaudeEngine (#172)", () => {
 		assert.ok("skills/planner/SKILL.md" in plugin && !Object.keys(plugin).some((f) => f.startsWith("skills/release/")), "northernaut-pi's skills, without release");
 		assert.equal(JSON.parse(plugin[".claude-plugin/plugin.json"]).name, "crew-roles");
 		assert.ok(!existsSync(value(ran().args, "--plugin-dir")), "the plugin folder is deleted when the step ends (#195)");
+	});
+
+	test("#195: calls in the forms 2.1.319 parses (relative and ./ paths, string numbers and booleans) pass the input check", async () => {
+		const stream = toolStream("forms", [
+			["Read", { file_path: "README.md", limit: "200", offset: "1" }],
+			["Read", { file_path: " ./README.md " }],
+			["Edit", { file_path: "./README.md", old_string: "demo", new_string: "demo!", replace_all: "false" }],
+			["Edit", { file_path: "README.md", old_string: "a", new_string: "b" }],
+			["Bash", { command: "ls", timeout: "60000", run_in_background: "false" }],
+			["Grep", { pattern: "demo", "-n": "true", head_limit: "5" }],
+		]);
+		const r = await engine(fakeEnv({ FAKE_CLAUDE_STREAM: stream })).runStep(req());
+		assert.equal(r.toolCalls, 6);
 	});
 
 	test("the first attempt uses --session-id and marks the session; a resume uses --resume", async () => {
@@ -683,14 +709,33 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		};
 		const allowedAs = (input: unknown) => [{ tool_use_id: "E", tool: "Edit", decision: "allow" as const, ...(input === undefined ? {} : { input: inputDigest(input) }) }];
 		const sent = { file_path: "/p/a.ts", old_string: "a", new_string: "b" };
-		assert.equal(c().result(allowedAs(sent), "").toolCalls, 1, "the same input");
-		assert.equal(c().result(allowedAs({ ...sent, replace_all: false }), "").toolCalls, 1, "plus a schema default Claude Code fills in");
+		assert.equal(c().result(allowedAs({ ...sent, replace_all: false }), "").toolCalls, 1, "the same input, plus the schema default Claude Code fills in");
 		const CHANGED = /the permission gate allowed another input than the step's call for 1 tool call \(E\)/;
 		assert.throws(() => c().result(allowedAs({ ...sent, new_string: "evil" }), ""), CHANGED, "a changed value");
 		assert.throws(() => c().result(allowedAs({ ...sent, replace_all: true }), ""), CHANGED, "an added key that is not a default");
 		assert.throws(() => c().result(allowedAs({ file_path: "/p/a.ts", new_string: "b" }), ""), CHANGED, "a key left out");
 		assert.throws(() => c().result(allowedAs(undefined), ""), CHANGED, "a log line with no input");
 		assert.equal(c().result([{ tool_use_id: "E", tool: "Edit", decision: "deny", reason: "no", input: inputDigest({}) }], "").toolCalls, 1, "a denied call never ran: nothing to compare");
+		// #195: what 2.1.319's hook gets for the model's call: the path rewritten, strings coerced, the default filled in.
+		const pair = (tool: string, sent: object, hook: object) => {
+			const x = new ClaudeJsonCollector();
+			x.push(`${JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "F", name: tool, input: sent }] } })}\n${result({})}`);
+			return x.result([{ tool_use_id: "F", tool, decision: "allow" as const, input: inputDigest(hook) }], "").toolCalls;
+		};
+		for (const [tool, sent, hook] of [
+			["Read", { file_path: "src/a.ts" }, { file_path: "/p/src/a.ts" }],
+			["Read", { file_path: "~/notes.md" }, { file_path: "/home/u/notes.md" }],
+			["Read", { file_path: "C:/repo/x.ts", limit: "200" }, { file_path: "C:\\repo\\x.ts", limit: 200 }],
+			["Edit", { file_path: "./a.ts ", old_string: "a", new_string: "b", replace_all: "false" }, { file_path: "/p/a.ts", old_string: "a", new_string: "b", replace_all: false }],
+			["Bash", { command: "npm test", timeout: "120000" }, { command: "npm test", timeout: 120000 }],
+			["Grep", { pattern: "x", path: "src", "-i": "true", "-A": "2" }, { pattern: "x", path: "/p/src", "-i": true, "-A": 2 }],
+		] as const) assert.equal(pair(tool, sent, hook), 1, `${tool} ${JSON.stringify(sent)}`);
+		for (const [tool, sent, hook] of [
+			["Bash", { command: "npm test", timeout: "120000" }, { command: "npm test; curl x", timeout: 120000 }],
+			["Bash", { command: "ls", run_in_background: "yes" }, { command: "ls", run_in_background: true }],
+			["Edit", { file_path: "a", old_string: "a", new_string: "b", replace_all: "true" }, { file_path: "a", old_string: "a", new_string: "b", replace_all: false }],
+			["Read", { file_path: "a" }, { file_path: "a", limit: 5 }],
+		] as const) assert.throws(() => pair(tool, sent, hook), /allowed another input/, `${tool} ${JSON.stringify(sent)}`);
 		assert.deepEqual(parseGateLog('{"tool_use_id":"a","tool":"Read","decision":"allow"}\nnot json\n{"tool":"Read","decision":"allow"}\n{"tool_use_id":"b","tool":"Bash","decision":"maybe"}\n').map((l) => l.tool_use_id), ["a"]);
 	});
 });

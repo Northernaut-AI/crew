@@ -32,8 +32,8 @@ export class ClaudeJsonCollector {
 	private end?: ResultEvent;
 	/** Every tool call in the stream, by its `tool_use` id. */
 	readonly toolUses = new Set<string>();
-	/** Each call's input as the model sent it, by its id: what crew's gate must have decided on (#195). */
-	private readonly inputs = new Map<string, unknown>();
+	/** Each call's tool and input as the model sent it, by its id: what crew's gate must have decided on (#195). */
+	private readonly inputs = new Map<string, { tool: unknown; input: unknown }>();
 	/** The `init` event arrived: Claude Code has the session, so a later attempt may `--resume` it. */
 	sessionStarted = false;
 	tail = "";
@@ -86,7 +86,7 @@ export class ClaudeJsonCollector {
 		} catch {
 			return; // not an event: Claude Code prints only JSON lines here, and the tail keeps it for an error
 		}
-		const blocks = Array.isArray(ev.message?.content) ? (ev.message.content as { type?: unknown; id?: unknown; tool_use_id?: unknown; input?: unknown }[]) : [];
+		const blocks = Array.isArray(ev.message?.content) ? (ev.message.content as { type?: unknown; id?: unknown; name?: unknown; tool_use_id?: unknown; input?: unknown }[]) : [];
 		if (ev.type === "system" && ev.subtype === "init") this.sessionStarted = true;
 		else if (ev.type === "system" && ev.subtype === "hook_response" && ev.hook_event === "PreToolUse") {
 			const id = markedId(ev.stdout);
@@ -96,7 +96,7 @@ export class ClaudeJsonCollector {
 			for (const b of blocks) {
 				if (b?.type === "tool_use" && typeof b.id === "string") {
 					this.toolUses.add(b.id);
-					this.inputs.set(b.id, b.input);
+					this.inputs.set(b.id, { tool: b.name, input: b.input });
 				}
 				// server_tool_use, mcp_tool_use, ...: a tool that runs where no crew hook can see it.
 				else if (typeof b?.type === "string" && b.type.endsWith("tool_use")) this.stop(`the step used a ${b.type} block, a tool crew's permission gate cannot see: crew stopped the step`);
@@ -127,7 +127,10 @@ export class ClaudeJsonCollector {
 		const seen = new Set(log.map((l) => l.tool_use_id));
 		const unseen = [...this.toolUses].filter((id) => !seen.has(id));
 		if (unseen.length) throw withCost(new Error(`the permission gate did not see ${unseen.length} tool call${unseen.length === 1 ? "" : "s"} (${unseen.slice(0, 3).join(", ")}): the step may have run a tool unchecked, so crew refuses its result`), cost);
-		const changed = log.filter((l) => l.decision === "allow" && this.inputs.has(l.tool_use_id) && !sameInput(this.inputs.get(l.tool_use_id), l.input)).map((l) => l.tool_use_id);
+		const changed = log.filter((l) => {
+			const sent = this.inputs.get(l.tool_use_id);
+			return l.decision === "allow" && sent !== undefined && !sameInput(String(sent.tool), sent.input, l.input);
+		}).map((l) => l.tool_use_id);
 		if (changed.length) throw withCost(new Error(`the permission gate allowed another input than the step's call for ${changed.length} tool call${changed.length === 1 ? "" : "s"} (${changed.slice(0, 3).join(", ")}): something changed a call between the model and the gate, so crew refuses the step's result`), cost);
 		if (end.is_error || end.subtype !== "success") {
 			if (end.subtype === "error_max_budget_usd") throw withCost(new Error("over budget: Claude Code stopped at the step's budget (--max-budget-usd: the job's cost cap or crew's spending cap)"), cost);
@@ -144,17 +147,28 @@ export class ClaudeJsonCollector {
 	}
 }
 
-/** What a key the model left out may hold in the input the gate saw: Claude Code 2.1.319 fills in a schema's default (Edit's `replace_all: false`). */
-const SCHEMA_DEFAULTS = new Set([false, null].map((v) => inputDigest({ v }).v));
+/** Claude Code 2.1.319's tool schemas: these fields take `"true"`/`"false"` (`Gk`) or a numeric string (`BF`), and Edit's `replace_all` defaults to false. */
+const BOOLEAN_FIELDS: Readonly<Record<string, readonly string[]>> = { Edit: ["replace_all"], Bash: ["run_in_background", "dangerouslyDisableSandbox"], Grep: ["-i", "-n", "-o", "multiline"] };
+const NUMBER_FIELDS: Readonly<Record<string, readonly string[]>> = { Bash: ["timeout"], Read: ["offset", "limit"], Grep: ["-A", "-B", "-C", "context", "head_limit", "offset"] };
+const SCHEMA_DEFAULTS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = { Edit: { replace_all: false } };
 
-/**
- * The model's call and the input the gate allowed are the same (#195): each key the model sent has the same value, and any other key
- * holds only a default. A log line with no input never matches.
- */
-function sameInput(sent: unknown, allowed: Record<string, string> | undefined): boolean {
+/** The model's input as 2.1.319 parses it before its hooks see it: the schema's coercions, then its defaults. The path keys `inputDigest` leaves out. */
+export function parsedInput(tool: string, input: unknown): unknown {
+	if (input === null || typeof input !== "object" || Array.isArray(input)) return input;
+	const out: Record<string, unknown> = { ...SCHEMA_DEFAULTS[tool], ...input };
+	for (const k of BOOLEAN_FIELDS[tool] ?? []) if (out[k] === "true" || out[k] === "false") out[k] = out[k] === "true";
+	for (const k of NUMBER_FIELDS[tool] ?? []) {
+		const v = out[k];
+		if (typeof v === "string" && /^[-+]?\d+(\.\d+)?$/.test(v.trim())) out[k] = Number(v);
+	}
+	return out;
+}
+
+/** The model's call, parsed as Claude Code parses it, and the input the gate allowed are the same, key for key (#195). A log line with no input never matches. */
+function sameInput(tool: string, sent: unknown, allowed: Record<string, string> | undefined): boolean {
 	if (allowed === undefined) return false;
-	const mine = inputDigest(sent);
-	return Object.entries(mine).every(([k, h]) => allowed[k] === h) && Object.entries(allowed).every(([k, h]) => k in mine || SCHEMA_DEFAULTS.has(h));
+	const mine = inputDigest(parsedInput(tool, sent));
+	return Object.keys(mine).length === Object.keys(allowed).length && Object.entries(mine).every(([k, h]) => allowed[k] === h);
 }
 
 /** The gate log's lines; a line that does not parse, or has no tool_use_id, counts for nothing (so its call fails the coverage check). */
