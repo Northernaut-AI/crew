@@ -13,7 +13,7 @@
  */
 import { recordCall } from "./calls.ts";
 import { jobRepo, markReverted } from "./decisions.ts";
-import { extensionArgs } from "./engine.ts";
+import { gateProven } from "./engine.ts";
 import { lockHolder, withJobLock } from "./job-lock.ts";
 import { changesRequested, defaultBranch, readListPr } from "./list-pr.ts";
 import { checkRuns, green, mergeCommit, parents, red, requiredChecks, unresolvedThreads } from "./merge-gh.ts";
@@ -60,7 +60,7 @@ export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
 	if (job.status !== "done" || job.autoMerge || job.ci || job.pushTo || job.listRun || (job.issue !== undefined && !job.issueOpened)) return false;
 	if (!autoMergeFor(readSettings(d.home), jobRepo(job))) return false;
 	const pr = Number(/\/pull\/(\d+)$/.exec(job.prUrl ?? "")?.[1]);
-	const why = !pr ? "crew saved no PR for it" : job.personApproved ? "a person approved a step of this job" : !job.autoPushed ? "a person approved its push" : job.plain || extensionArgs().length ? "it ran with no permission gate" : undefined;
+	const why = !pr ? "crew saved no PR for it" : job.personApproved ? "a person approved a step of this job" : !job.autoPushed ? "a person approved its push" : job.plain || !gateProven() ? "crew has no proof that the permission gate is loaded for this run" : undefined;
 	job.autoMerge = { phase: why ? "end" : "checks", since: new Date(now(d)).toISOString(), polls: 0, pr, ...(why ? { result: `crew does not merge PR #${pr || "?"} itself: ${why}` } : {}) };
 	if (why) recordCall(d.home, job, "merge", job.autoMerge.result!);
 	d.store.save(job);

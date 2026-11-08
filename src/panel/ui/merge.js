@@ -5,8 +5,8 @@
  */
 import { esc, folderName } from "./render.js";
 
-/** The skips as Settings and New job show them: on unless set off (#188), as src/run-options.ts reads them. An old file's `autoApprove` sets both. */
-export const settingsSkips = (s) => ({ plan: s.skipPlanApproval ?? s.autoApprove ?? true, push: s.skipPushApproval ?? s.autoApprove ?? true });
+/** The skips as Settings and New job show them, as src/run-options.ts reads them: unset, on only when the panel proved the gate (`gateProven`, #188). An old file's `autoApprove` sets both. */
+export const settingsSkips = (s, proven = false) => ({ plan: s.skipPlanApproval ?? s.autoApprove ?? proven, push: s.skipPushApproval ?? s.autoApprove ?? proven });
 
 /** The stop list (`localStops` in src/list-stops.ts), in the words a person reads. Fixed text. */
 export const STOP_LIST = [

@@ -74,6 +74,14 @@ export function gatePackageSources(piDir: string): string[] {
 export const gatePackageInstalled = (piDir: string): boolean => gatePackageSources(piDir).length > 0;
 
 /**
+ * Proof that this run's steps get the northernaut-pi gate (#188, ADR 0024), before an approval is skipped by default or a PR is merged:
+ * not crew-plain, plain `pi` (a command of your own in CREW_PI is one crew cannot look into), and the gate package in Pi's settings.
+ * Anything unknown is no proof. The durable and Claude Code gates need northernaut-pi too: they refuse a step without its rules.
+ */
+export const gateProven = (env: NodeJS.ProcessEnv = process.env): boolean =>
+	!extensionArgs(env).length && /^pi(\.cmd|\.exe)?$/i.test((env.CREW_PI ?? defaultPiCommand()).split(/[\\/]/).pop() ?? "") && gatePackageInstalled(defaultPiDir(env));
+
+/**
  * Why a step must not start with no permission gate (#48), or undefined. Plain `pi` loads the gate only through the package in
  * Pi's settings, so without it every step would run ungated while crew still reports a gate. Allowed: crew-plain on purpose
  * (CREW_PI_NO_EXTENSIONS=1), and a command of your own (CREW_PI not named pi), which crew cannot look into.

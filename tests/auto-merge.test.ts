@@ -16,6 +16,11 @@ import type { Actions, Job } from "../src/types.ts";
 import { readFileSync } from "node:fs";
 
 /** #116 and #189 (ADR 0024): crew merges its own PR behind green required checks, and opens a revert PR when its merge turns the base red. */
+/** Pi's settings with the gate package, so crew has its proof of the gate (`gateProven`); one test takes it away. */
+const gatePi = mkdtempSync(join(tmpdir(), "crew-automerge-pi-"));
+writeFileSync(join(gatePi, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
+process.env.PI_CODING_AGENT_DIR = gatePi;
+delete process.env.CREW_PI;
 const HEAD = "a".repeat(40);
 const MERGE = "c".repeat(40);
 const PARENT = "b".repeat(40);
@@ -190,7 +195,7 @@ describe("auto merge (#116)", () => {
 	const person: [string, Partial<Job>, RegExp][] = [
 		["a person approved a step", { personApproved: true }, /a person approved a step of this job/],
 		["a person approved the push", { autoPushed: undefined }, /a person approved its push/],
-		["it ran with no permission gate", { plain: true }, /no permission gate/],
+		["it ran with no permission gate", { plain: true }, /no proof that the permission gate is loaded/],
 	];
 	for (const [what, j, why] of person) {
 		test(`a PR that needed a person is not merged: ${what}`, async () => {
@@ -200,6 +205,18 @@ describe("auto merge (#116)", () => {
 			assert.equal(s.merges().length, 0);
 		});
 	}
+
+	test("no proof of the gate for this run: no merge", async () => {
+		writeFileSync(join(gatePi, "settings.json"), JSON.stringify({ packages: [] }));
+		try {
+			const s = setup();
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.match(job.autoMerge?.result ?? "", /no proof that the permission gate is loaded/);
+			assert.equal(s.merges().length, 0);
+		} finally {
+			writeFileSync(join(gatePi, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
+		}
+	});
 
 	test("a New job whose issue crew opened for your own task is yours: it merges", async () => {
 		const s = setup({ job: { issue: 12, issueOpened: true } });

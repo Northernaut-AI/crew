@@ -7,6 +7,7 @@ import { localPlanStop, unattendedPushStop } from "../src/flow-stops.ts";
 import { type FileChange, needsPerson } from "../src/list-stops.ts";
 import { boardJobOptions } from "../src/board-cli.ts";
 import { checkSettings, resolveRunOptions } from "../src/settings.ts";
+import { gateProven } from "../src/engine.ts";
 import type { Actions, Job } from "../src/types.ts";
 
 /** #188, ADR 0024: one exact stop list for every unattended change, and the skips on by default with a gate. */
@@ -100,9 +101,28 @@ describe("the stop list: each entry stops an unattended push, with its reason (#
 
 describe("the skips are on by default for a local job with a gate (#188)", () => {
 	test("New job skips both; no gate skips none; a board job takes none from the default", () => {
-		assert.deepEqual(resolveRunOptions({}, {}), { skipPlanApproval: true, skipPushApproval: true });
+		assert.deepEqual(resolveRunOptions({}, {}, false, true), { skipPlanApproval: true, skipPushApproval: true });
+		assert.deepEqual(resolveRunOptions({}, {}, false, false), {}, "no proof of the gate: off");
 		assert.deepEqual(resolveRunOptions({}, {}, true), {});
 		assert.deepEqual(boardJobOptions({}, ["--issue", "7"], false), {});
 		assert.deepEqual(boardJobOptions({}, ["--max", "2"], false), {});
+	});
+});
+
+describe("proof of the gate (#188 fix round 1)", () => {
+	const piHome = (packages: unknown[]) => {
+		const d = join(tmp, `pi${n++}`);
+		mkdirSync(d);
+		writeFileSync(join(d, "settings.json"), JSON.stringify({ packages }));
+		return d;
+	};
+	test("plain pi with the northernaut-pi package is proof; anything else is not", () => {
+		const gate = piHome(["git:github.com/Northernaut-AI/northernaut-pi"]);
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate }), true);
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: piHome([]) }), false, "no gate package");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: join(tmp, "nowhere") }), false, "no Pi settings");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate, CREW_PI_NO_EXTENSIONS: "1" }), false, "crew-plain");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate, CREW_PI: "/opt/my-pi-wrapper" }), false, "a command crew cannot look into");
+		assert.equal(gateProven({ PI_CODING_AGENT_DIR: gate, CREW_PI: "/usr/local/bin/pi" }), true);
 	});
 });

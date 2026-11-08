@@ -10,6 +10,7 @@ import { DEFAULTS, piRepoDir } from "../config.ts";
 import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveSettings, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
+import { gateProven } from "../engine.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
 import { listPiSessions, listSkills, parseModelList, piBranches } from "./pi.ts";
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
@@ -261,7 +262,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const models = s.get("models") || undefined; // the models' scope: its entry, matched here (#82)
 				if ([repo, models].some((r) => r !== undefined && !isLocalPath(r))) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
 				const settings = readSettings(home);
-				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home), new Date(), reservedUsd(home)), riskMap: riskMap(settings, repo && resolve(repo)), modelsEntry: (models && repoEntry(settings, models)) || {}, ...(await listModels()) });
+				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home), new Date(), reservedUsd(home)), riskMap: riskMap(settings, repo && resolve(repo)), modelsEntry: (models && repoEntry(settings, models)) || {}, gateProven: gateProven(), ...(await listModels()) }); // the skips' default (#188)
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");

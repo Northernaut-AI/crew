@@ -1077,11 +1077,12 @@ describe("panel list runs (#96)", () => {
 describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	const evil = `<img src=x onerror=alert(1)>"'&`;
 	test("Settings shows the skips on unless set off, as crew reads them", () => {
-		assert.deepEqual(settingsSkips({}), { plan: true, push: true });
-		assert.deepEqual(settingsSkips({ skipPlanApproval: false }), { plan: false, push: true });
-		assert.deepEqual(settingsSkips({ autoApprove: false }), { plan: false, push: false }, "an old file's shorthand");
-		assert.match(ui("settings.js"), /const skips = settingsSkips\(settings\)/);
-		assert.match(ui("settings.js"), /return \{ skips: settingsSkips\(settings\)/, "New job starts from the same defaults");
+		assert.deepEqual(settingsSkips({}, true), { plan: true, push: true });
+		assert.deepEqual(settingsSkips({}), { plan: false, push: false }, "no proof of the gate: off");
+		assert.deepEqual(settingsSkips({ skipPlanApproval: false }, true), { plan: false, push: true });
+		assert.deepEqual(settingsSkips({ autoApprove: false }, true), { plan: false, push: false }, "an old file's shorthand");
+		assert.match(ui("settings.js"), /const skips = settingsSkips\(settings, gateProven\)/);
+		assert.match(ui("settings.js"), /return \{ skips: settingsSkips\(settings, gateProven\)/, "New job starts from the same defaults");
 	});
 
 	test("the stop list in plain words: one line for each row crew checks", () => {
