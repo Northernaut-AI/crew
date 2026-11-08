@@ -140,9 +140,18 @@ export function listMergeJobStop(job: Job, head: string): string | undefined {
 	return undefined;
 }
 
-/** Command words that delete files, change dependencies (and so a lockfile), or run a migration: never a judge's grant (#208). */
-const DELETES = /(^|[\s;&|(])(rm|rmdir|unlink|shred|truncate|git\s+(rm|clean|reset\s+--hard|checkout\s+--|restore))(\s|$)|\s-delete(\s|$)/;
-const INSTALLS = /(^|[\s;&|(])((npm|pnpm|yarn|bun)\s+(i|install|add|update|upgrade|remove|uninstall|rm|ci|dedupe|audit\s+fix)|(pip3?|pipx|poetry|uv|cargo|go|gem|bundle|composer)\s+(install|add|get|update|upgrade|remove|sync|lock))(\s|$)/;
+/**
+ * Command words that the judge never grants (#208): deletions; what changes dependencies or a lockfile (also `yarn` alone, `npm ci`,
+ * `cargo build`, `go mod tidy`); what fetches and runs code from the network (`npx`, `pnpm dlx`, `npm exec`, `bunx`, `uvx`, `pipx run`);
+ * git writes to state outside the job's tree (branches, refs, tags, the stash, config, worktrees, gc, the reflog, remotes, a push) and
+ * `git -c`; and migrations. `W`: the start of a command word.
+ */
+const W = String.raw`(^|[\s;&|(])`;
+const GIT = String.raw`git\s+(?:(?:-C|--git-dir|--work-tree)[\s=]\S+\s+|--no-pager\s+)*`;
+const DELETES = new RegExp(String.raw`${W}(rm|rmdir|unlink|shred|truncate|${GIT}(rm|clean|reset\s+--hard|checkout\s+--|restore))(\s|$)|\s-delete(\s|$)`);
+const INSTALLS = new RegExp(String.raw`${W}((npm|pnpm|bun)\s+(i|install|add|update|upgrade|up|remove|uninstall|rm|ci|dedupe|audit\s+fix)|yarn(\s+(install|add|remove|upgrade|up|dedupe))?(?=\s*($|[;&|)]))|yarn\s+(install|add|remove|upgrade|up|dedupe)|cargo\s+(add|remove|build|update|generate-lockfile|install)|go\s+(get|install|mod\s+(tidy|download))|bundle(\s+(install|update|add|lock))?(?=\s*($|[;&|)]))|bundle\s+(install|update|add|lock)|(pip3?|pipx)\s+(install|uninstall)|poetry\s+(lock|install|add|remove|update)|uv\s+(lock|sync|add|remove|pip)|(gem|composer)\s+(install|update|require))(\s|$)`);
+const NET_RUNS = new RegExp(String.raw`${W}(npx|bunx|uvx|pnpx|pnpm\s+dlx|npm\s+exec|yarn\s+dlx|pipx\s+run)(\s|$)`);
+const GIT_WRITES = new RegExp(String.raw`${W}(git\s+-c[\s=]|${GIT}(update-ref|symbolic-ref|tag|stash|config|worktree|gc|prune|push|remote|reflog\s+expire)(\s|$)|${GIT}branch\b[^;&|]*\s(-[fDmMcC]|--force|--delete|--move|--copy)(\s|$))`);
 const MIGRATES = /migrat|db:(migrate|reset|seed|drop|push|rollback)|\b(alembic|flyway|liquibase|seed)\b|prisma\s+(migrate|db\s+push)/i;
 
 /**
@@ -153,6 +162,8 @@ const MIGRATES = /migrat|db:(migrate|reset|seed|drop|push|rollback)|\b(alembic|f
 export function commandStop(command: string, tier2: Tier2Glob[]): string | undefined {
 	if (DELETES.test(command)) return "it can delete files";
 	if (INSTALLS.test(command)) return "it can change dependencies or a lockfile";
+	if (NET_RUNS.test(command)) return "it fetches and runs code from the network";
+	if (GIT_WRITES.test(command)) return "it changes git state outside the job's tree (a branch, a ref, a tag, the stash, config, a worktree, a remote)";
 	if (MIGRATES.test(command)) return "it can run a migration";
 	const words = command.split(/[\s;&|()<>'"`=,]+/).filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
 	const note = listStopNote(words.map((path) => ({ path, status: "modified" as const, removed: 0 })), tier2);
