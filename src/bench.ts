@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { spendingLeftUsd } from "./budget.ts";
 import { settingsTier2Globs } from "./ci-checks.ts";
 import type { CrewConfig } from "./config.ts";
-import { jobRepo, precedentsFor } from "./decisions.ts";
+import { envReaderFor, jobRepo, precedentsFor } from "./decisions.ts";
 import { runTestsTidy, skipsPlan, skipsPush, testsLocally } from "./flow-steps.ts";
 import { isFinished, RealRepoTouched } from "./improve/index.ts";
 import { BudgetExceeded, STEP_RESERVE_USD, TrialRunner, type TrialSpend } from "./improve/trial.ts";
@@ -240,7 +240,7 @@ export class Bench {
 			const box: Job = { ...t, id: name }; // the tests' own container, `crew-<trial>`, removed after each run
 			const runner = testRunnerFor(box, this.runTests, this.docker);
 			const home = dirname(this.store.dir);
-			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job).granted]; // what a job of this repo gets today
+			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job, await envReaderFor(cwd)).granted]; // what a job of this repo gets today
 			const tier2 = settingsTier2Globs(repo, home);
 			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
 				const res = await trials.step(run, () => spent(run), {

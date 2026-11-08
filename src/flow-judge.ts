@@ -5,7 +5,7 @@ import { budgetStop, remainingUsd, reserveBudget } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
 import { jobTier2Globs } from "./ci-checks.ts";
 import { type CrewConfig, sameModel } from "./config.ts";
-import { envReaderFor, type EnvReader, listPrecedents, personOnly, readsEnvAny, recordDecisions } from "./decisions.ts";
+import { envReaderFor, type EnvReader, listPrecedents, personOnly, recordDecisions } from "./decisions.ts";
 import type { StepError } from "./engine.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { fenced, parkNote } from "./flow-asks.ts";
@@ -57,7 +57,7 @@ export function judgeModel(cfg: CrewConfig): { model: string; why: string } {
 }
 
 /** Why the judge may not grant `ask`, or undefined when it may. `readsEnvironment`: crew's readers and the gate's (#217, `envReaderFor`). */
-export function judgeRefusal(job: Job, ask: CommandAsk & { rejectedBefore?: true }, home: string, readsEnvironment: EnvReader = (c) => readsEnvAny(c, undefined, job.repo)): string | undefined {
+export function judgeRefusal(job: Job, ask: CommandAsk & { rejectedBefore?: true }, home: string, readsEnvironment: EnvReader): string | undefined {
 	if (ask.why) return `no grant can allow it (${ask.why})`;
 	if (ask.rejectedBefore) return "you rejected it before in this repo";
 	if (personOnly(ask.command)) return "it is a crew command for a person"; // `X= crew bench --yes` would spend money (ADR 0025)

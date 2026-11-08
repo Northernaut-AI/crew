@@ -21,10 +21,12 @@ import { branchTips, checkoutBranch, dropRefs, restoreCheckpoint, saveCheckpoint
 import { commandStop, notPlain } from "../src/list-stops.ts";
 import { higherLevel, stepModel } from "../src/review-model.ts";
 import { Store } from "../src/store.ts";
+import { fakePiRepo, fixtureEnv } from "./fake-job.ts";
 import type { Actions, CommandAsk, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 
 /** The layers before a person (#208, #180, #179, #181, ADR 0023): precedents, the judge, automatic first answers, the reviewer's model. */
+process.env.CREW_PI_REPO ??= fakePiRepo(); // gate rules that load: with none, the judge and the precedents allow nothing (#217)
 
 const OK = "Verdict: APPROVE";
 const JEV_DOWN = (command: string): CommandAsk => ({ command, reason: "Unchecked command (Jev unavailable)", jev: "unavailable" });
@@ -160,12 +162,12 @@ describe("layer 1: precedents from the person's answers (#180, #208)", () => {
 		const job = { id: "j1", repo: "/r" };
 		recordDecisions(home, job, ["npm run build"], "granted", "person");
 		recordDecisions(home, job, ["make x"], "rejected", "person");
-		assert.deepEqual(precedentsFor(home, job), { granted: ["npm run build"], rejected: ["make x"] });
+		assert.deepEqual(precedentsFor(home, job, fixtureEnv), { granted: ["npm run build"], rejected: ["make x"] });
 		assert.equal(removePrecedent(home, "/r", "npm run build"), true);
 		assert.equal(removePrecedent(home, "/r", "npm run build"), false, "nothing left to remove");
-		assert.deepEqual(precedentsFor(home, job), { granted: [], rejected: ["make x"] });
+		assert.deepEqual(precedentsFor(home, job, fixtureEnv), { granted: [], rejected: ["make x"] });
 		recordDecisions(home, { id: "j2", repo: "/r" }, ["make x"], "granted", "person");
-		assert.deepEqual(precedentsFor(home, job), { granted: ["make x"], rejected: [] }, "the person's latest answer");
+		assert.deepEqual(precedentsFor(home, job, fixtureEnv), { granted: ["make x"], rejected: [] }, "the person's latest answer");
 		assert.ok(readFileSync(decisionsFile(home), "utf8").split("\n").filter(Boolean).every((l) => JSON.parse(l)), "one JSON line each, appended");
 	});
 
@@ -173,9 +175,9 @@ describe("layer 1: precedents from the person's answers (#180, #208)", () => {
 		const home = mkdtempSync(join(tmpdir(), "crew-prec-"));
 		recordDecisions(home, { id: "j1", repo: "/r" }, ["npm run build"], "granted", "person");
 		recordDecisions(home, { id: "j2", repo: "/r" }, ["npm run lint"], "granted", "judge");
-		assert.deepEqual(precedentsFor(home, { repo: "/r" }).granted, ["npm run build"]);
+		assert.deepEqual(precedentsFor(home, { repo: "/r" }, fixtureEnv).granted, ["npm run build"]);
 		markReverted(home, "j1");
-		assert.deepEqual(precedentsFor(home, { repo: "/r" }).granted, []);
+		assert.deepEqual(precedentsFor(home, { repo: "/r" }, fixtureEnv).granted, []);
 		assert.equal(listPrecedents(home)[0].outcome, "reverted", "the panel shows why");
 	});
 
@@ -184,7 +186,7 @@ describe("layer 1: precedents from the person's answers (#180, #208)", () => {
 		for (const c of ["curl -H 'Authorization: Bearer abcdefghijklmnop' x", "API_KEY=abc123 npm test", "crew approve j1", "node src/cli.ts merge --pr 1", "npm​ test", `echo ${"a".repeat(2001)}`]) assert.equal(keepable(c), false, c);
 		recordDecisions(home, { id: "j1", repo: "/r" }, ["API_KEY=abc123 npm test", "printenv", "npm test"], "granted", "person");
 		assert.deepEqual(listPrecedents(home).map((p) => p.command), ["printenv", "npm test"], "a secret is never written");
-		assert.deepEqual(precedentsFor(home, { repo: "/r" }).granted, ["npm test"], "printenv reads the environment");
+		assert.deepEqual(precedentsFor(home, { repo: "/r" }, fixtureEnv).granted, ["npm test"], "printenv reads the environment");
 		recordDecisions(home, { id: "c", repo: "/r", ci: { tests: {} } as Job["ci"] }, ["npm run x"], "granted", "person");
 		assert.equal(listPrecedents(home).length, 2, "a CI job has no person");
 	});
@@ -240,7 +242,7 @@ describe("layer 2: the judge (#208)", () => {
 		const job = await p.crew.approve(started.id);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.equal(p.judgeCalls().length, 1);
-		assert.equal(judgeRefusal({ ...job, repoCommands: [] }, JEV_DOWN("npm run lint"), p.home), "Jev gave no rating, and it is not one of the repo's own build, test or lint commands");
+		assert.equal(judgeRefusal({ ...job, repoCommands: [] }, JEV_DOWN("npm run lint"), p.home, fixtureEnv), "Jev gave no rating, and it is not one of the repo's own build, test or lint commands");
 	});
 
 	test("a layer 0 refusal never reaches the judge: a Tier 2 change stops the round, a dangerous command is no ask", async () => {
@@ -581,7 +583,7 @@ describe("fix round 1: who the layers are for, what the judge reads, what a rest
 			assert.equal(!!m.of("worker")[0].grantedCommands?.includes("npm run lint"), precedents, `${kind}: precedents`);
 			assert.equal(m.judgeCalls().length, judged ? 1 : 0, `${kind}: judge`);
 		}
-		assert.equal(judgeRefusal({ id: "x", repo: "/repo", ci: { tests: {} } } as unknown as Job, JEV("npm run build", 0.1), home), undefined, "the rule alone; judgeGrant refuses CI before it");
+		assert.equal(judgeRefusal({ id: "x", repo: "/repo", ci: { tests: {} } } as unknown as Job, JEV("npm run build", 0.1), home, fixtureEnv), undefined, "the rule alone; judgeGrant refuses CI before it");
 		const before = listPrecedents(home).length;
 		recordDecisions(home, { id: "f1", repo: "/repo", pushTo: "their-branch" }, ["make x"], "granted", "person");
 		assert.equal(listPrecedents(home).length, before, "a fix job's grant is no precedent");
@@ -678,9 +680,9 @@ describe("fix round 1: who the layers are for, what the judge reads, what a rest
 		assert.equal(p.job.status, "needs_human");
 		assert.deepEqual(p.job.pendingCommands?.map((c) => [c.command, !!c.rejectedBefore]), [["make x", true], ["make y", false]]);
 		assert.match(p.job.note ?? "", /You rejected make x before in this repo: approve allows it now and replaces that answer\./);
-		assert.equal(judgeRefusal(p.job, p.job.pendingCommands![0], home), "you rejected it before in this repo");
+		assert.equal(judgeRefusal(p.job, p.job.pendingCommands![0], home, fixtureEnv), "you rejected it before in this repo");
 		await p.crew.approve(p.job.id);
-		assert.deepEqual(precedentsFor(home, { repo: "/repo" }), { granted: ["make y", "make x"], rejected: [] });
+		assert.deepEqual(precedentsFor(home, { repo: "/repo" }, fixtureEnv), { granted: ["make y", "make x"], rejected: [] });
 	});
 
 	test("crew precedents lists and removes by id; approve prints what it kept and how to undo it", () => {
@@ -713,7 +715,7 @@ describe("fix round 1: who the layers are for, what the judge reads, what a rest
 		assert.equal(precedentRepo("C:\\Work\\App", "win32"), precedentRepo("C:\\Work\\App", "win32").toLowerCase(), "case-folded on Windows");
 		const home = mkdtempSync(join(tmpdir(), "crew-key-home-"));
 		writeFileSync(decisionsFile(home), `${JSON.stringify({ repo: link, command: "npm test", decision: "granted", by: "person", job: "old", time: "2026-11-01T00:00:00Z" })}\n`);
-		assert.deepEqual(precedentsFor(home, { repo: join(real, "sub") }).granted, ["npm test"], "a line written before is keyed the same way when read");
+		assert.deepEqual(precedentsFor(home, { repo: join(real, "sub") }, fixtureEnv).granted, ["npm test"], "a line written before is keyed the same way when read");
 	});
 
 	test("the precedent cap keeps the newest 50, and at most 32 000 characters", () => {
@@ -721,13 +723,13 @@ describe("fix round 1: who the layers are for, what the judge reads, what a rest
 		const job = { id: "j", repo: "/r" };
 		recordDecisions(home, job, Array.from({ length: 60 }, (_, i) => `make t${i}`), "granted", "person");
 		recordDecisions(home, job, ["make t0"], "granted", "person"); // granted again: now the newest
-		const granted = precedentsFor(home, job).granted;
+		const granted = precedentsFor(home, job, fixtureEnv).granted;
 		assert.equal(granted.length, MAX_PRECEDENTS);
 		assert.equal(granted[0], "make t0");
 		assert.ok(!granted.includes("make t1"), "the oldest are left out");
 		const big = mkdtempSync(join(tmpdir(), "crew-cap2-"));
 		recordDecisions(big, job, Array.from({ length: 20 }, (_, i) => `echo ${String(i).padStart(2, "0")}${"y".repeat(1990)}`), "granted", "person");
-		const chars = precedentsFor(big, job).granted;
+		const chars = precedentsFor(big, job, fixtureEnv).granted;
 		assert.ok(chars.length < 20 && chars.join("").length <= 32_000, `${chars.length} commands`);
 	});
 
@@ -780,7 +782,7 @@ describe("review round 2", () => {
 		writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false }));
 		const job = { id: "j", repo: "/r", steps: [], precedents: { granted: ["npm test"], rejected: [] } } as unknown as Job;
 		const step = { role: "worker", precedents: ["npm test"] } as never as Job["steps"][number];
-		usePrecedents(job, step, home);
+		usePrecedents(job, step, home, fixtureEnv);
 		assert.equal(step.precedents, undefined);
 		assert.equal(job.precedents, undefined);
 	});

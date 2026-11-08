@@ -1,35 +1,28 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 import { envReaderFor, precedentsFor, readsEnvAny, recordDecisions } from "../src/decisions.ts";
 import { judgeRefusal } from "../src/flow-judge.ts";
 import type { Job } from "../src/types.ts";
-import { makeJob } from "./fake-job.ts";
+import { fakePiRepo, fixtureEnv, makeJob } from "./fake-job.ts";
 import * as fixtureRules from "./fixtures/gate-rules.ts";
 
 describe("#217: the judge and the precedents ask the gate's environment readers too", () => {
-	/** A northernaut-pi checkout whose gate rules know one reader more than crew's copy: `show-config`. */
-	function piRepoWithExtraReader(): string {
-		const dir = mkdtempSync(join(tmpdir(), "crew-pi-"));
-		mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
-		const fixture = resolve(import.meta.dirname, "fixtures", "gate-rules.ts");
-		writeFileSync(join(dir, "extensions", "lib", "gate-rules.ts"), `export * from ${JSON.stringify(fixture)};\nimport { readsEnvironment as base } from ${JSON.stringify(fixture)};\nexport function readsEnvironment(c: string): boolean { return c === "show-config" || base(c); }\n`);
-		return dir;
-	}
+	const piRepoWithExtraReader = () => fakePiRepo("show-config");
 
 	test("an environment reader only the gate knows is never granted by the judge nor replayed as a precedent", async () => {
 		const env = await envReaderFor(mkdtempSync(join(tmpdir(), "crew-cwd-")), piRepoWithExtraReader());
 		assert.equal(env("show-config"), true);
 		assert.equal(env("npm test"), false);
-		assert.equal(readsEnvAny("show-config", undefined, "/r"), false, "crew's own copy does not know it");
+		assert.equal(readsEnvAny("show-config", fixtureRules, "/r"), false, "the fixture's own readers do not know it");
 		const job = { id: "j1", repo: "/r", task: "t", steps: [], repoCommands: ["show-config"] } as unknown as Job;
-		assert.equal(judgeRefusal(job, { command: "show-config", reason: "Unchecked command" }, mkdtempSync(join(tmpdir(), "crew-h-"))), undefined, "without the gate's reader the judge could grant it");
+		assert.equal(judgeRefusal(job, { command: "show-config", reason: "Unchecked command" }, mkdtempSync(join(tmpdir(), "crew-h-")), fixtureEnv), undefined, "without the gate's extra reader the judge could grant it");
 		assert.match(judgeRefusal(job, { command: "show-config", reason: "Unchecked command" }, mkdtempSync(join(tmpdir(), "crew-h-")), env) ?? "", /reads the environment/);
 		const home = mkdtempSync(join(tmpdir(), "crew-prec-"));
 		recordDecisions(home, { id: "j0", repo: "/r" }, ["show-config", "npm test"], "granted", "person");
-		assert.deepEqual(precedentsFor(home, { repo: "/r" }).granted.sort(), ["npm test", "show-config"], "crew's copy alone would replay it");
+		assert.deepEqual(precedentsFor(home, { repo: "/r" }, fixtureEnv).granted.sort(), ["npm test", "show-config"], "without it, the precedent would replay");
 		assert.deepEqual(precedentsFor(home, { repo: "/r" }, env).granted, ["npm test"]);
 	});
 
@@ -45,14 +38,13 @@ describe("#217: the judge and the precedents ask the gate's environment readers 
 		assert.match(job.answers?.find((a) => a.kind === "judge")?.text ?? "", /may not grant: show-config: it reads the environment/);
 	});
 
-	test("the on-disk check (readsEnvironFiles): a link to an environment file is a reader; rules that cannot load leave crew's own", async () => {
+	test("the on-disk check (readsEnvironFiles): a link to an environment file is a reader; with no rules that load, every command is one", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "crew-cwd-"));
 		symlinkSync("/proc/self/environ", join(cwd, "notes.txt"));
 		const env = await envReaderFor(cwd, piRepoWithExtraReader());
 		assert.equal(env("cat notes.txt"), true);
 		assert.equal(readsEnvAny("cat notes.txt", fixtureRules, cwd), true);
 		const none = await envReaderFor(cwd, join(tmpdir(), "no-such-pi"));
-		assert.equal(none("cat notes.txt"), false, "no rules: crew's word rules only, as before #217");
-		assert.equal(none("printenv"), true);
+		for (const c of ["cat notes.txt", "npm test", "git status"]) assert.equal(none(c), true, `no rules: every command counts as a reader, so nothing is granted or replayed (${c})`);
 	});
 });

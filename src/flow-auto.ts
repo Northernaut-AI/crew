@@ -43,7 +43,7 @@ export function logAnswer(home: string, job: Job, kind: "precedent" | "judge" | 
  * At each worker or reviewer step start: the person's precedents for the job's repo, read fresh (a Remove reaches the next step). The
  * granted ones go to the gate as exact grants (stepRequest), and the step keeps the list for the record. Nothing when the layers are off.
  */
-export function usePrecedents(job: Job, step: Step, home: string, readsEnvironment?: EnvReader): void {
+export function usePrecedents(job: Job, step: Step, home: string, readsEnvironment: EnvReader): void {
 	if (step.role !== "worker" && step.role !== "reviewer") return;
 	if (!precedentsApply(home, job)) {
 		delete job.precedents;

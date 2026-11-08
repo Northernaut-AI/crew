@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { denyAndGo, denyId, undoDeny, workerSaysDone } from "../src/flow-auto.ts";
@@ -7,13 +8,15 @@ import { sendUndeny } from "../src/job-lock.ts";
 import { jobMetrics } from "../src/metrics.ts";
 import { workerPrompt } from "../src/prompts.ts";
 import type { Actions, Job, StepRequest, StepResult } from "../src/types.ts";
-import { CHECK, CHECK2, DONE, makeJob, UNCHECKED } from "./fake-job.ts";
+import { CHECK, CHECK2, DONE, fakePiRepo, makeJob, UNCHECKED } from "./fake-job.ts";
 
 /** #221: a finished job never parks for a person over a read-only check (tests/fake-job.ts replays job j202611081954g293). */
+process.env.CREW_PI_REPO ??= fakePiRepo(); // gate rules that load: with none, every command counts as an environment reader (#217)
 const OK = "Verdict: APPROVE";
 /** P of the review: 120 characters and more that two commands share, so their `blocked` lines are the same. */
 const LONG = `git log --oneline -- ${"a".repeat(110)}`;
 
+const m0 = tmpdir();
 const denied = (job: Job) => (job.answers ?? []).filter((x) => x.cause === "deny");
 
 describe("deny and continue (#221, ruling 1)", () => {
@@ -69,6 +72,15 @@ describe("deny and continue (#221, ruling 1)", () => {
 			assert.equal(denied(job).length, 0, why);
 			assert.equal(job.deniedCommands, undefined, why);
 		});
+
+	test("with no gate rules that load, every command counts as an environment reader: it parks (#217, fails closed)", async (t) => {
+		const was = process.env.CREW_PI_REPO;
+		process.env.CREW_PI_REPO = join(m0, "no-such-pi");
+		t.after(() => void (process.env.CREW_PI_REPO = was));
+		const job = await makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }] }).run();
+		assert.equal(job.status, "needs_human", job.note);
+		assert.equal(denied(job).length, 0);
+	});
 
 	test("never for a CI job, a fix job (someone else's PR) or a board job; never past a Tier 2, crew-state or other refusal in the round", async () => {
 		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], settings: { autoAnswer: false } });

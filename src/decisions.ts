@@ -188,11 +188,12 @@ export type EnvReader = (command: string) => boolean;
 
 /**
  * Crew's `readsEnv`, the gate's `readsEnvironment` and its step 6 on disk in `cwd` (`readsEnvironFiles`), as `needsJev` asks them: a
- * reader any one knows is one. With no rules (none could load), crew's own only, as before #217. An error: true (fails closed).
+ * reader any one knows is one. No rules (none could load), or an error: true, so nothing is granted or replayed (fails closed, #217).
  */
 export function readsEnvAny(command: string, rules: JevRules | undefined, cwd: string): boolean {
+	if (!rules) return true;
 	try {
-		return readsEnv(command) || (typeof rules?.readsEnvironment === "function" && rules.readsEnvironment(command)) || (rules !== undefined && readsEnvironFiles(rules, command, cwd));
+		return readsEnv(command) || (typeof rules.readsEnvironment === "function" && rules.readsEnvironment(command)) || readsEnvironFiles(rules, command, cwd);
 	} catch {
 		return true;
 	}
@@ -207,10 +208,10 @@ export async function envReaderFor(cwd: string, piRepo = piRepoDir()): Promise<E
 /**
  * What a new step of `job` may use: the commands the person granted in this repo (exact grants), and the ones they rejected (refused
  * without asking). Not from a reverted job, nor a command that is not keepable now. A granted command that reads the environment
- * (`readsEnvironment`, #217: also the gate's readers) is never reused unattended (ADR 0022: Jev would rate printing a secret as safe),
+ * (`readsEnvironment`, #217: also the gate's readers, `envReaderFor`) is never reused unattended (ADR 0022: Jev would rate printing a secret as safe),
  * and the granted list stays within MAX_PRECEDENTS.
  */
-export function precedentsFor(home: string, job: Pick<Job, "repo" | "baseRepo">, readsEnvironment: EnvReader = (c) => readsEnvAny(c, undefined, job.repo)): { granted: string[]; rejected: string[] } {
+export function precedentsFor(home: string, job: Pick<Job, "repo" | "baseRepo">, readsEnvironment: EnvReader): { granted: string[]; rejected: string[] } {
 	const usable = listPrecedents(home, jobRepo(job)).filter((p) => p.outcome !== "reverted" && keepable(p.command));
 	const granted: string[] = [];
 	let chars = 0;

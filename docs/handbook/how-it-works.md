@@ -238,7 +238,7 @@ A person is asked only when crew cannot move the job itself (#208, ADR 0023). Be
         +-- the tests now fail where they passed at the checkpoint --> tree put back (only while HEAD is the job branch), park with both facts
 ```
 
-The judge makes at most 3 model calls in a job, never for a CI, fix or board job or a job with no permission gate, never grants a command you rejected before or one that reads the environment (crew's word rules and the gate's own, `readsEnvironment` and the on-disk check, #217; your earlier answers skip the same commands), and only when the job and crew's spending cap still have money. Its grant is recorded in `decisions.jsonl` by `judge`, and it is never one of your answers.
+The judge makes at most 3 model calls in a job, never for a CI, fix or board job or a job with no permission gate, never grants a command you rejected before or one that reads the environment (crew's word rules and the gate's own, `readsEnvironment` and the on-disk check, #217; your earlier answers skip the same commands; with no gate rules at `CREW_PI_REPO` that load, neither allows anything), and only when the job and crew's spending cap still have money. Its grant is recorded in `decisions.jsonl` by `judge`, and it is never one of your answers.
 
 **Automatic first answers (#179).** Each cause gets one answer before you, until you next approve the job. Each one is a step that counts toward the caps, and the job page lists it.
 

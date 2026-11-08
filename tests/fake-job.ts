@@ -1,12 +1,14 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DEFAULTS } from "../src/config.ts";
+import { type EnvReader, readsEnvAny } from "../src/decisions.ts";
 import { Refusals } from "../src/engines/durable-gate.ts";
 import { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import type { StartOptions } from "../src/flow-new-job.ts";
 import type { Actions, CommandAsk, Engine, StepRequest, StepResult } from "../src/types.ts";
+import * as fixtureRules from "./fixtures/gate-rules.ts";
 
 /**
  * Job j202611081954g293 (#221, crew-smoke, Claude Code 2.1.319 on Windows), as fake engines: "Add one line at the end of README.md". It
@@ -80,4 +82,20 @@ export function makeJob(o: { rounds: Round[]; replies?: Record<string, Reply[]>;
 	const run = async () => crew.start("Add one line at the end of README.md", "/repo", o.start ?? { autoApprove: true });
 	return { crew, store, calls, a, home, run, workers: () => calls.filter((c) => c.role === "worker") };
 }
+
+/**
+ * A northernaut-pi checkout for CREW_PI_REPO whose gate rules are tests/fixtures/gate-rules.ts (3edf66f): with no rules that load, the
+ * judge and the precedents allow nothing (#217). `extraReader`: one more command the gate's `readsEnvironment` knows.
+ */
+export function fakePiRepo(extraReader?: string): string {
+	const dir = mkdtempSync(join(tmpdir(), "crew-pi-"));
+	mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
+	const fixture = JSON.stringify(resolve(import.meta.dirname, "fixtures", "gate-rules.ts"));
+	const extra = extraReader === undefined ? "" : `import { readsEnvironment as base } from ${fixture};\nexport function readsEnvironment(c: string): boolean { return c === ${JSON.stringify(extraReader)} || base(c); }\n`;
+	writeFileSync(join(dir, "extensions", "lib", "gate-rules.ts"), `export * from ${fixture};\n${extra}`);
+	return dir;
+}
+
+/** The gate's environment readers of the fixture rules, in an empty folder: what `envReaderFor` gives with CREW_PI_REPO's rules. */
+export const fixtureEnv: EnvReader = (c) => readsEnvAny(c, fixtureRules, tmpdir());
 
