@@ -16,15 +16,12 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
 import { gateDecision, jevDecision, loadGateRules, needsJev, Refusals } from "./durable-gate.ts";
 import { askJev, type JevAccess, jevAccess, withJevNote } from "./jev.ts";
+import { withoutSecrets } from "./secrets.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
-/** Secrets crew's own process needs for the models and Jev; a step's commands never get them (#205, #206). */
-const SECRET = /(_API_KEY|_TOKEN|_SECRET|_SECRET_ACCESS_KEY|_PASSWORD)$/i;
-
-/** A step's command environment: what a Pi step gets (`stepEnv`), minus every SECRET. */
-export const durableStepEnv = (req: StepRequest, base: NodeJS.ProcessEnv): Record<string, string> =>
-	Object.fromEntries(Object.entries(stepEnv(req, base, [])).filter((e): e is [string, string] => e[1] !== undefined && !SECRET.test(e[0])));
+/** A step's command environment: what a Pi step gets (`stepEnv`), with no secret (`withoutSecrets`, #206). */
+export const durableStepEnv = (req: StepRequest, base: NodeJS.ProcessEnv): Record<string, string> => withoutSecrets(stepEnv(req, base, []));
 
 /** Pi Durable's local environment, with every command run in `stepEnvironment` alone: never crew's process environment (Pi Durable's default). */
 class StepExecutionEnv extends NodeExecutionEnv {

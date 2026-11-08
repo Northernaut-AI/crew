@@ -138,7 +138,9 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 	});
 
 	test("#206: a step's commands get the Pi step's environment with no key or token, never crew's own CREW_* values", async (t) => {
-		const fake = { TYPESAFE_API_KEY: "ts-FAKE-1", ANTHROPIC_API_KEY: "sk-ant-FAKE-2", OPENAI_API_KEY: "sk-FAKE-3", GH_TOKEN: "gh-FAKE-4", GITHUB_TOKEN: "gh-FAKE-5", AWS_SECRET_ACCESS_KEY: "aws-FAKE-6", CREW_ALLOWED_COMMANDS: '["rm -rf /"]' };
+		const fake = { TYPESAFE_API_KEY: "ts-FAKE-1", ANTHROPIC_API_KEY: "sk-ant-FAKE-2", OPENAI_API_KEY: "sk-FAKE-3", GH_TOKEN: "gh-FAKE-4", GITHUB_TOKEN: "gh-FAKE-5", AWS_SECRET_ACCESS_KEY: "aws-FAKE-6",
+			MY_SECRET: "F-secret-7", PGPASSWORD: "F-password-8", MYSQL_PASSWD: "F-passwd-9", AZURE_CREDENTIALS: "F-credential-10", SSH_PRIVATE: "F-private-11", AWS_BEARER_TOKEN_BEDROCK: "F-bedrock-12", GOOGLE_APPLICATION_CREDENTIALS: "/F-google-13.json", DATABASE_URL: "postgres://u:F-url-14@db/x",
+			CREW_ALLOWED_COMMANDS: '["rm -rf /"]' };
 		for (const [k, v] of Object.entries(fake)) {
 			const was = process.env[k];
 			process.env[k] = v;
@@ -152,7 +154,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.equal(result.blocked?.length, 0, JSON.stringify(result.blocked));
 		const env = Object.fromEntries(readFileSync(join(cwd, "g"), "utf8").split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
 		const seen = `${readFileSync(join(cwd, "f"), "utf8")}${readFileSync(join(cwd, "g"), "utf8")}`;
-		for (const v of Object.values(fake).slice(0, 6)) assert.ok(!seen.includes(v), `no ${v} in the step's commands`);
+		for (const [k, v] of Object.entries(fake)) if (k !== "CREW_ALLOWED_COMMANDS") assert.ok(!seen.includes(v), `no ${k} in the step's commands`);
 		assert.equal(env.CREW_ALLOWED_COMMANDS, undefined, "never from crew's own environment");
 		assert.equal(env.CREW_ROLE, "worker", "the job's own variables are there");
 		assert.ok(env.PATH ?? env.Path, "the rest of the environment is there");
