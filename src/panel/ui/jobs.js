@@ -26,7 +26,7 @@ function needsCard(j) {
 	return `<article class="card job-card tone-${statusChip(j.status).tone}">${cardHead(j)}
 		<p class="why">${esc(waitReason(j))}</p>
 		${stageBar(j)}
-		<div class="row card-do">${act ? `<button class="btn primary" data-confirm="${act.action}" data-id="${esc(j.id)}">${esc(act.label)}</button>` : ""}<a class="btn" href="${href}" tabindex="-1" aria-hidden="true">Open</a><span class="meta num">$${money(j.costTotal, 2)} of $${num(j.costCap)} · round ${num(j.round)}</span></div>
+		<div class="row card-do">${act ? `<button class="btn primary" data-confirm="${act.action}" data-id="${esc(j.id)}" data-status="${esc(j.status)}" data-asks="${esc(j.asksHash ?? "")}">${esc(act.label)}</button>` : ""}<a class="btn" href="${href}" tabindex="-1" aria-hidden="true">Open</a><span class="meta num">$${money(j.costTotal, 2)} of $${num(j.costCap)} · round ${num(j.round)}</span></div>
 	</article>`;
 }
 

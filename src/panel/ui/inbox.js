@@ -58,6 +58,13 @@ const cut = (text, n = 140) => {
 	return line.length > n ? `${line.slice(0, n)}...` : line;
 };
 
+/**
+ * A card's button was drawn from the list as it was: true when the job has moved on since (another status, or other commands to
+ * grant), so the sheet would be about something the card did not say. A button with no `data-status` (the job page's) is never stale.
+ * @param {{ status?: string, asks?: string }} button the button's dataset @param {{ status: string, asksHash?: string }} job the job now
+ */
+export const cardStale = (button, job) => button.status !== undefined && (button.status !== job.status || (button.asks ?? "") !== (job.asksHash ?? ""));
+
 /** Why a job waits for you, in one plain line (job text: escape it before it goes on the page). */
 export function waitReason(job) {
 	if (parkedOn(job)) return parkedLine(job);

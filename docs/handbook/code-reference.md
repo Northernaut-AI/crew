@@ -1204,6 +1204,7 @@ The Jobs page as an inbox, the stage bar and the navigation. No DOM access: the 
 | `inboxGroups` | The groups in order: **Needs you** (shown also when empty), the push approvals held for the summary, **Running**, **Finished today** and **Finished earlier** (folded). |
 | `primaryAction` | The card's one button: **Approve plan**, **Grant for this repo** (a parked job with a grantable command) or **Approve push**, or none. It opens the job page's confirm sheet. |
 | `waitReason` | Why a job waits for you, in one line. |
+| `cardStale` | True when a card's button (its `data-status` and `data-asks`) no longer matches the job: the page then says "This job changed. Check it first." and redraws, instead of opening a sheet for something the card did not say. |
 | `autoSelect` | The job a wide screen opens when the address names none: the one already shown while it exists, else the first in **Needs you**. |
 | `STAGES`, `stageOf`, `stageBar` | The stage bar: Plan, Work, Review, Push. `stageOf` gives the stage and its mark (current, waits, stopped, done); `stageBar` draws it with each stage's state in words for a screen reader. |
 | `NAV`, `MORE`, `navTab`, `moreScreen` | The five navigation items; More holds Improve, System and Docs, and is marked on their screens. A test keeps `index.html` equal to `NAV`. |

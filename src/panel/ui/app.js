@@ -1,7 +1,7 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view } from "/core.js";
-import { navTab } from "/inbox.js";
+import { cardStale, navTab } from "/inbox.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
@@ -225,7 +225,7 @@ document.addEventListener("click", async (ev) => {
 		return render();
 	}
 	if ("back" in d) return go("#jobs");
-	if (d.confirm) return api(`/api/jobs/${d.id}`).then((j) => confirm(d.confirm, j), (e) => notify(e.message, true));
+	if (d.confirm) return api(`/api/jobs/${d.id}`).then((j) => (cardStale(d, j) ? (notify("This job changed. Check it first.", true), render()) : confirm(d.confirm, j)), (e) => notify(e.message, true));
 	if (d.do) {
 		const [reason, result] = [$("#reason")?.value.trim(), $("#result")?.value.trim()]; // result: a parked job's Go on (#101)
 		const costCap = $("#cost-cap")?.value;

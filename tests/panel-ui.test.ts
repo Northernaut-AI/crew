@@ -9,7 +9,7 @@ import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effecti
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
-import { autoSelect, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
+import { autoSelect, cardStale, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 /** Every stylesheet of the panel, in the order the pages load them. */
@@ -244,6 +244,14 @@ describe("panel UI helpers", () => {
 		const jobs = ui("jobs.js");
 		assert.match(jobs, /data-confirm="\$\{act\.action\}" data-id="\$\{esc\(j\.id\)\}"/, "the card's button is the job page's confirm button");
 		assert.doesNotMatch(jobs, /data-confirm="(reject|delete)"/, "Reject and Delete stay on the job page");
+		assert.match(jobs, /data-status="\$\{esc\(j\.status\)\}" data-asks="\$\{esc\(j\.asksHash \?\? ""\)\}"/, "the card says what it was drawn from");
+		const grant = { status: "needs_human", asks: "h1" };
+		assert.equal(cardStale(grant, { status: "needs_human", asksHash: "h1" }), false);
+		assert.equal(cardStale(grant, { status: "awaiting_plan_approval" }), true, "the job moved on: no Approve sheet for it from this card");
+		assert.equal(cardStale(grant, { status: "needs_human", asksHash: "h2" }), true, "other commands wait now");
+		assert.equal(cardStale({ status: "awaiting_push_approval", asks: "" }, { status: "awaiting_push_approval" }), false, "no asks on either side");
+		assert.equal(cardStale({}, { status: "done" }), false, "the job page's buttons carry no snapshot");
+		assert.match(ui("app.js"), /cardStale\(d, j\) \? \(notify\("This job changed\. Check it first\.", true\), render\(\)\) : confirm\(d\.confirm, j\)/);
 		assert.match(ui("screens.js"), /const base = state\.bases\?\.jobId === job\.id \? state\.prBase : "";/, "a branch chosen on another job's page does not go with a card's Approve push");
 	});
 

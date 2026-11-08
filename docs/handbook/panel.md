@@ -148,7 +148,7 @@ The button on a card depends on the job:
 | `awaiting_push_approval` | **Approve push** (into the job's own base branch; to choose another, open the job) |
 | any other | none: open the job |
 
-The button opens the same confirm sheet as on the job page, so you read what it does before anything happens. **Reject**, **Delete** and the other buttons are only on the job page. A tap anywhere else on a card opens the job; with a keyboard, the title is the link. A folded group remembers your choice until the page reloads.
+The button opens the same confirm sheet as on the job page, so you read what it does before anything happens. If the job moved on since the card was drawn (another status, or other commands to grant), the page says **This job changed. Check it first.** and redraws the inbox instead. **Reject**, **Delete** and the other buttons are only on the job page. A tap anywhere else on a card opens the job; with a keyboard, the title is the link. A folded group remembers your choice until the page reloads.
 
 Every job has a **stage bar**: Plan, Work, Review, Push. The stages before the job's stage are done (solid), and its own stage is marked: half filled while it runs, dashed when it needs you, striped when it stopped (failed, over budget, cancelled). The name of that stage is bold, and a screen reader hears each stage's state in words.
 
