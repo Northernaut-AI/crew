@@ -453,6 +453,17 @@ describe("spending reservations: concurrent steps and the spending cap (#200)", 
 		assert.match(storeCapReached(m.store) ?? "", /\$10\.00 spent in total, cap \$10/);
 	});
 
+	test("a lock another process takes and lets go of all the time is waited for, never refused (the holder can let go between a failed take and a second look)", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const lock = join(m.store.dir, "spend-reservations.lock");
+		// Another crew process that holds the reservations lock for a moment, again and again, for 3 s.
+		const churn = execFile(process.execPath, ["-e", `const fs = require("node:fs"); const end = Date.now() + 3000; while (Date.now() < end) { try { fs.writeFileSync(${JSON.stringify(lock)}, JSON.stringify({ token: "other", pid: process.pid, startedAt: "" }), { flag: "wx" }); const t = Date.now() + 2; while (Date.now() < t); fs.rmSync(${JSON.stringify(lock)}, { force: true }); } catch {} }`]);
+		const ended = new Promise((r) => churn.on("exit", r));
+		await new Promise((r) => setTimeout(r, 200));
+		for (let i = 0; i < 40; i++) await (await reserveBudget(job(`j20261108000${String(i).padStart(2, "0")}ch`), planner(`c${i}`), m.store)).release();
+		await ended;
+	});
+
 	test("across processes: four crew processes that reserve at once get together at most what is left (the lock's file)", async () => {
 		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
 		m.store.save(spent("j202611080000sp06", 7));

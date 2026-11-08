@@ -143,14 +143,29 @@ export function openReservations(home: string, now = new Date()): Reservation[] 
 /** What the open reservations hold, but `exceptJob`'s. */
 export const reservedUsd = (home: string, exceptJob?: string, now = new Date()): number => openReservations(home, now).filter((r) => r.job !== exceptJob).reduce((sum, r) => sum + r.usd, 0);
 
-/** Runs `work` under the reservations' lock, waiting while another crew process holds it (at most `waitMs`). */
-async function withReservations<T>(dir: string, work: () => T, waitMs = 10_000): Promise<T> {
+/**
+ * Runs `work` under the reservations' lock, waiting while another crew process holds it (at most `waitMs`, then the lock's own error).
+ * Any failure to take the lock is retried, not only one whose holder still shows: the holder can let go between the failed take and a
+ * second look, and on Windows a create while the old file is still being deleted fails with EPERM. `work`'s own errors are never retried.
+ */
+async function withReservations<T>(dir: string, work: () => T, waitMs = 5_000): Promise<T> {
 	for (const until = Date.now() + waitMs; ; await new Promise((r) => setTimeout(r, 25))) {
+		let done: { value: T } | { error: unknown } | undefined;
 		try {
-			return await withJobLock(dir, "spend-reservations", async () => work());
+			await withJobLock(dir, "spend-reservations", async () => {
+				try {
+					done = { value: work() };
+				} catch (error) {
+					done = { error };
+				}
+			});
 		} catch (e) {
-			if (!lockHolder(dir, "spend-reservations") || Date.now() >= until) throw e;
+			if (!done && Date.now() < until) continue; // the lock was not taken: try again
+			if (!done) throw e;
 		}
+		if (!done) continue;
+		if ("error" in done) throw done.error;
+		return done.value;
 	}
 }
 
