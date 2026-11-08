@@ -12,7 +12,7 @@
  * repo cannot change what checks it.
  */
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
@@ -26,9 +26,7 @@ export interface ClaudeGateContext {
 	root: string;
 	/** Crew's skills plugin for this step (CREW_CLAUDE_PLUGIN): readable, nothing else of the crew home is. */
 	pluginDir: string;
-	/** User-allowlisted plugin and skill folders (CREW_CLAUDE_EXTRA_DIRS, #195): readable, outside the project and crew home. */
-	extraDirs?: string[];
-	/** The skills the Skill tool may load (CREW_CLAUDE_SKILLS), as `crew-roles:<name>` and allowlisted plugin/skill names. */
+	/** The skills the Skill tool may load (CREW_CLAUDE_SKILLS), as `crew-roles:<name>`: crew's role skills and the copies of your allowlisted ones (#195). */
 	skills: string[];
 	crewHome: string;
 	allowedCommands: string[];
@@ -47,10 +45,8 @@ export function contextFromEnv(env: NodeJS.ProcessEnv, rules: GateRules): Claude
 	const root = need("CREW_CLAUDE_ROOT");
 	const pluginDir = need("CREW_CLAUDE_PLUGIN");
 	if (!isAbsolute(root) || !isAbsolute(pluginDir)) throw new Error("CREW_CLAUDE_ROOT and CREW_CLAUDE_PLUGIN must be absolute paths");
-	const extraDirs = rules.parseAllowedCommands(env.CREW_CLAUDE_EXTRA_DIRS);
-	if (extraDirs.some((d) => !isAbsolute(d))) throw new Error("CREW_CLAUDE_EXTRA_DIRS must be absolute paths");
 	return {
-		role: need("CREW_ROLE"), root, pluginDir, ...(extraDirs.length ? { extraDirs } : {}), crewHome: need("CREW_HOME"),
+		role: need("CREW_ROLE"), root, pluginDir, crewHome: need("CREW_HOME"),
 		skills: rules.parseAllowedCommands(env.CREW_CLAUDE_SKILLS),
 		// As the Pi gate parses them: bad JSON or a non-string item is an empty list.
 		allowedCommands: rules.parseAllowedCommands(env.CREW_ALLOWED_COMMANDS),
@@ -71,6 +67,21 @@ export interface GateLogLine {
 	tooLong?: boolean;
 	/** Jev's rating of a command it was asked about (`logRating`), or "unavailable" for no answer (#205, the #190 park-rate data). */
 	jev?: number | "unavailable";
+	/** The input the gate decided on (`inputDigest`): the collector checks that the stream's call is the same (#195). */
+	input?: Record<string, string>;
+}
+
+/** JSON with sorted keys, so two inputs with the same content give the same text. */
+const canonical = (v: unknown): string =>
+	Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
+		: v !== null && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`
+			: (JSON.stringify(v) ?? "null");
+
+/** A tool call's input as the SHA-256 of each top-level value (`""`: an input that is not an object): small enough for every log line. */
+export function inputDigest(input: unknown): Record<string, string> {
+	const hash = (v: unknown) => createHash("sha256").update(canonical(v)).digest("hex");
+	if (input === null || typeof input !== "object" || Array.isArray(input)) return { "": hash(input) };
+	return Object.fromEntries(Object.entries(input).map(([k, v]) => [k, hash(v)]));
 }
 
 /**
@@ -96,7 +107,7 @@ export function gateLogLine(id: string, tool: string, reason: string | undefined
 	return {
 		tool_use_id: id, tool, decision: reason === undefined ? "allow" : "deny", ...(reason !== undefined ? { reason } : {}),
 		...(command !== undefined ? { command: command.slice(0, MAX_ASK_CHARS + 1), tooLong: command.length > MAX_ASK_CHARS } : {}),
-		...(jev !== undefined ? { jev } : {}),
+		...(jev !== undefined ? { jev } : {}), input: inputDigest(input),
 	};
 }
 
@@ -282,15 +293,13 @@ const isUnder = (child: string, parent: string) => {
 	return rel === "" || !(rel === ".." || /^\.\.[\\/]/.test(rel) || isAbsolute(rel));
 };
 
-/** Where a read path lies: the project, crew's skills plugin (or an allowlisted plugin/skill folder outside the crew home), or neither. `~` is your home folder; `~user` cannot be checked. */
+/** Where a read path lies: the project, crew's skills plugin, or neither. `~` is your home folder; `~user` cannot be checked. */
 function placeOf(raw: string, ctx: ClaudeGateContext): "root" | "plugin" | undefined {
 	if (/^~[^\\/]/.test(raw)) return undefined;
 	const abs = resolve(ctx.root, raw.startsWith("~") ? join(homedir(), raw.slice(1)) : raw);
 	const real = realOf(abs);
 	if (isUnder(abs, ctx.root) && isUnder(real, realOf(ctx.root))) return "root";
 	if (isUnder(abs, ctx.pluginDir) && isUnder(real, realOf(ctx.pluginDir))) return "plugin";
-	const home = resolve(ctx.crewHome);
-	if (!isUnder(abs, home) && !isUnder(real, realOf(home)) && (ctx.extraDirs ?? []).some((d) => isUnder(abs, d) && isUnder(real, realOf(d)))) return "plugin";
 	return undefined;
 }
 

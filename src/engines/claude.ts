@@ -2,19 +2,19 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, win32 } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { ARC_TOOLS, piRepoDir, SAFE_ARG, SAFE_PATH, validModelName } from "../config.ts";
 import { isClosedPipe, killTree, stepEnv, withCost } from "../engine.ts";
-import { readSettings } from "../settings.ts";
+import { type ClaudeSettings, readSettings } from "../settings.ts";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
 import { ClaudeJsonCollector, parseGateLog } from "./claude-json.ts";
-import { checkExtraDirs, checkSkills, describeSkill, pluginFolderName, skillNames, unreadYaml } from "./claude-skills.ts";
+import { type AllowedSkill, allowedSkills, checkSkills, copyAllowedSkills, describeSkill, skillNames, unreadYaml } from "./claude-skills.ts";
 import { loadGateRules } from "./durable-gate.ts";
 import { type JevAccess, jevAccess, withJevNote } from "./jev.ts";
 import { brokerNote, stepBroker } from "./jev-broker.ts";
 import { withoutSecrets } from "./secrets.ts";
 
-export { checkExtraDirs, checkSkills, pluginFolderName, unreadYaml };
+export { allowedSkills, checkSkills, unreadYaml };
 
 /**
  * The Claude Code engine (#172, ADR 0021), opt-in with CREW_ENGINE=claude, local jobs only: RouterEngine runs `anthropic/*` steps here
@@ -80,7 +80,7 @@ export function claudeTools(tools: readonly string[]): string[] {
 }
 
 /** The path flags: their value is checked as a path (SAFE_PATH), every other argument as SAFE_ARG. */
-const PATH_FLAGS = new Set(["--mcp-config", "--settings", "--plugin-dir", "--add-dir", "--append-system-prompt-file"]);
+const PATH_FLAGS = new Set(["--mcp-config", "--settings", "--plugin-dir", "--append-system-prompt-file"]);
 
 /**
  * The Claude Code command when CREW_CLAUDE is not set: `claude`; on Windows the first `claude.exe` (the native installer) or `claude.cmd`
@@ -95,8 +95,11 @@ export function defaultClaudeCommand(env: NodeJS.ProcessEnv = process.env, platf
 	return "claude.exe";
 }
 
-/** `claude`'s arguments for one step. `dir`: the step's folder (settings, MCP config, plugin, system prompt). The prompt goes on stdin. */
-export function claudeArgs(o: { session: string; resume: boolean; model: string; tools: readonly string[]; dir: string; budgetUsd: number; pluginDirs?: readonly string[]; skillDirs?: readonly string[] }): string[] {
+/**
+ * `claude`'s arguments for one step. `dir`: the step's folder (settings, MCP config, crew's plugin, system prompt). The prompt goes on stdin.
+ * One `--plugin-dir`, crew's own: your allowlisted skills are copies inside it (#195), never your plugin folders.
+ */
+export function claudeArgs(o: { session: string; resume: boolean; model: string; tools: readonly string[]; dir: string; budgetUsd: number }): string[] {
 	const { name, effort } = claudeModel(o.model);
 	if (!(Number.isFinite(o.budgetUsd) && o.budgetUsd >= 0.01)) throw new Error(`over budget, or no budget: $${o.budgetUsd} left for this step`);
 	const args = [
@@ -104,7 +107,6 @@ export function claudeArgs(o: { session: string; resume: boolean; model: string;
 		"--restricted", "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-chrome",
 		"--strict-mcp-config", "--mcp-config", join(o.dir, "mcp.json"), "--tools", claudeTools(o.tools).join(","),
 		"--settings", join(o.dir, "settings.json"), "--plugin-dir", join(o.dir, `${PLUGIN}-plugin`),
-		...(o.pluginDirs ?? []).flatMap((d) => ["--plugin-dir", d]), ...(o.skillDirs ?? []).flatMap((d) => ["--add-dir", d]),
 		"--append-system-prompt-file", join(o.dir, "system.md"),
 		"--exclude-dynamic-system-prompt-sections", "--max-budget-usd", (Math.floor(o.budgetUsd * 100) / 100).toFixed(2),
 		...(o.resume ? ["--resume", claudeSessionId(o.session)] : ["--session-id", claudeSessionId(o.session)]),
@@ -153,21 +155,24 @@ export class ClaudeEngine implements Engine {
 	private readonly command: string;
 	private readonly home: string;
 	private readonly piRepo: string;
-	private readonly pluginDirs?: readonly string[];
-	private readonly skillDirs?: readonly string[];
+	private readonly claude?: ClaudeSettings;
+	private readonly userHome: string;
 	private readonly timeoutMs: number;
 	private readonly spawnClaude: typeof spawn;
 	private readonly env: NodeJS.ProcessEnv;
 	private readonly jevAccess: () => Promise<JevAccess>;
 
-	/** `command`: CREW_CLAUDE, else `defaultClaudeCommand()` (a `.cmd` via cmd.exe). `env`: crew's own. `jev`: default `jevAccess(env)`. */
-	constructor(o: { command?: string; home?: string; piRepo?: string; pluginDirs?: readonly string[]; skillDirs?: readonly string[]; timeoutMs?: number; env?: NodeJS.ProcessEnv; jev?: () => Promise<JevAccess>; spawnClaude?: typeof spawn } = {}) {
+	/**
+	 * `command`: CREW_CLAUDE, else `defaultClaudeCommand()` (a `.cmd` via cmd.exe). `env`: crew's own. `jev`: default `jevAccess(env)`.
+	 * `claude`: your skills allowlist, else `settings.json`'s at each step; `userHome`: where `~/.claude/skills` is (default: your home).
+	 */
+	constructor(o: { command?: string; home?: string; piRepo?: string; claude?: ClaudeSettings; userHome?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; jev?: () => Promise<JevAccess>; spawnClaude?: typeof spawn } = {}) {
 		this.command = o.command ?? process.env.CREW_CLAUDE ?? defaultClaudeCommand();
 		if (/["%!^&|<>]/.test(this.command)) throw new Error(`Unsafe CREW_CLAUDE path: ${this.command}`);
 		this.home = o.home ?? process.env.CREW_HOME ?? join(homedir(), ".crew");
 		this.piRepo = o.piRepo ?? piRepoDir();
-		this.pluginDirs = o.pluginDirs;
-		this.skillDirs = o.skillDirs;
+		this.claude = o.claude;
+		this.userHome = o.userHome ?? homedir();
 		this.timeoutMs = o.timeoutMs ?? 45 * 60_000;
 		this.spawnClaude = o.spawnClaude ?? spawn;
 		this.env = o.env ?? process.env;
@@ -194,37 +199,44 @@ export class ClaudeEngine implements Engine {
 		const source = req.skillsDir ?? join(this.piRepo, "skills");
 		const names = skillNames(source);
 		checkSkills(source, [], req.cwd); // where the skills come from, before anything is written; their files: on the copy (prepare)
-		const configured = this.pluginDirs !== undefined || this.skillDirs !== undefined ? { pluginDirs: this.pluginDirs, skillDirs: this.skillDirs } : readSettings(this.home).claude;
-		const [pluginDirs, skillDirs] = [configured?.pluginDirs ?? [], configured?.skillDirs ?? []];
-		const extra = checkExtraDirs(pluginDirs, skillDirs, req.cwd, this.home);
+		// Your allowlisted skills (#195): where each comes from, checked before anything is written; their files: on the copy (prepare).
+		const extra = allowedSkills(this.claude ?? readSettings(this.home).claude, { cwd: req.cwd, home: this.home, userHome: this.userHome });
 		const log = join(dir, "gate-log.jsonl");
 		// Checked before anything is written: the arguments, and the environment's refusals.
-		const argsFor = (again: boolean) => claudeArgs({ session: req.sessionId, resume: again, model: req.model, tools: req.tools, dir, budgetUsd: req.budgetUsd!, pluginDirs, skillDirs });
-		const args = argsFor(resume);
+		const argsFor = (again: boolean) => claudeArgs({ session: req.sessionId, resume: again, model: req.model, tools: req.tools, dir, budgetUsd: req.budgetUsd! });
+		argsFor(resume);
+		const plugin = join(dir, `${PLUGIN}-plugin`);
 		const env = claudeEnv(req, this.env, {
 			CLAUDE_CONFIG_DIR: this.configDir, CREW_HOME: this.home, CREW_CLAUDE_GATE_LOG: log, CREW_CLAUDE_ROOT: req.cwd,
-			CREW_CLAUDE_PLUGIN: join(dir, `${PLUGIN}-plugin`), CREW_CLAUDE_SKILLS: JSON.stringify([...names.map((n) => `${PLUGIN}:${n}`), ...extra.skills]),
-			...(pluginDirs.length || skillDirs.length ? { CREW_CLAUDE_EXTRA_DIRS: JSON.stringify([...pluginDirs, ...skillDirs]) } : {}),
+			CREW_CLAUDE_PLUGIN: plugin, CREW_CLAUDE_SKILLS: JSON.stringify([...names, ...extra.map((e) => e.copy)].map((n) => `${PLUGIN}:${n}`)),
 		});
-		await this.prepare(req, dir, source, names, extra);
-		const files = { log, marker, login };
+		try {
+			await this.prepare(req, dir, source, names, extra);
+			return await this.attempt(req, prompt, resume, argsFor, env, { log, marker, login });
+		} finally {
+			rmSync(plugin, { recursive: true, force: true }); // the skill copies live only while their step runs (#195)
+		}
+	}
+
+	/** The prepared step, once more as a resume when its session started unmarked; then its notes for Jev and the Arc tools it lacks. */
+	private async attempt(req: StepRequest, prompt: string, resume: boolean, argsFor: (again: boolean) => string[], env: NodeJS.ProcessEnv, files: { log: string; marker: string; login: string }): Promise<StepResult> {
 		// Jev's broker for this step, in crew's process (#205): the hook gets its channel and token, never the key.
-		const { broker, unavailable } = await stepBroker(dir, await this.jevAccess());
+		const { broker, unavailable } = await stepBroker(dirname(files.log), await this.jevAccess());
 		const jevEnv = broker ? { ...env, CREW_JEV_CHANNEL: broker.channel, CREW_JEV_TOKEN: broker.token } : env;
 		let result: StepResult;
 		let since = 0; // the broker's requests before this attempt: its gate log starts empty
 		try {
-			result = await this.spawnStep({ ...req, prompt }, args, jevEnv, files);
+			result = await this.spawnStep({ ...req, prompt }, argsFor(resume), jevEnv, files);
 		} catch (e) {
 			// The session did start, but its mark was not written (cut off right after init): once more, as a resume.
 			if (!req.resume || resume || !(e as { sessionInUse?: boolean }).sessionInUse) throw e;
-			writeFileSync(log, "");
+			writeFileSync(files.log, "");
 			since = broker?.requests() ?? 0;
 			result = await this.spawnStep(req, argsFor(true), jevEnv, files);
 		} finally {
 			await broker?.close();
 		}
-		result = withJevNote(result, "Claude Code", unavailable, brokerNote(broker, readFileSync(log, "utf8"), since));
+		result = withJevNote(result, "Claude Code", unavailable, brokerNote(broker, readFileSync(files.log, "utf8"), since));
 		// Not in the spec's tool map (ADR 0021): Arc's MCP tools are left out, and the step's output says so for the person who reads it.
 		const arc = req.tools.filter((t) => (ARC_TOOLS as readonly string[]).includes(t));
 		return arc.length ? { ...result, text: `${result.text}\n\nClaude Code steps have no Arc tools; left out: ${arc.join(", ")}` } : result;
@@ -233,9 +245,10 @@ export class ClaudeEngine implements Engine {
 	/**
 	 * The step's folder, written fresh for each attempt: the gate's snapshot (the hook, its imports and northernaut-pi's gate rules, ab2a368
 	 * or later, with a package.json so Node reads them as modules), the settings, an empty MCP config, crew's skills plugin and the system
-	 * prompt; the gate log starts empty. The session marker stays. `names`: the skills of `source` the plugin gets.
+	 * prompt; the gate log starts empty. The session marker stays. `names`: the skills of `source` the plugin gets; `extra`: your allowlisted
+	 * skills (#195), copied into the same plugin and checked there.
 	 */
-	private async prepare(req: StepRequest, dir: string, source: string, names: string[], extra: { skills: string[]; lines: string[] }): Promise<void> {
+	private async prepare(req: StepRequest, dir: string, source: string, names: string[], extra: readonly AllowedSkill[]): Promise<void> {
 		const rules = join(this.piRepo, "extensions", "lib", "gate-rules.ts");
 		await loadGateRules(rules); // the ab2a368 contract, or the step does not start
 		const gate = join(dir, "gate");
@@ -251,16 +264,19 @@ export class ClaudeEngine implements Engine {
 		writeFileSync(join(dir, "gate-log.jsonl"), "");
 		mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
 		writeFileSync(join(plugin, ".claude-plugin", "plugin.json"), `${JSON.stringify({ name: PLUGIN, version: "1.0.0", description: "crew's role skills (northernaut-pi)" })}\n`);
+		mkdirSync(join(plugin, "skills"));
 		for (const n of names) cpSync(join(source, n), join(plugin, "skills", n), { recursive: true });
-		checkSkills(join(plugin, "skills"), names, req.cwd); // the copy is what Claude Code loads: checked after the copy, before the spawn
-		const skills = [...names.map((n) => `${PLUGIN}:${n}`), ...extra.skills];
+		const tools = claudeTools(req.tools);
+		checkSkills(join(plugin, "skills"), names, req.cwd, tools); // the copy is what Claude Code loads: checked after the copy, before the spawn
+		const mine = copyAllowedSkills(extra, join(plugin, "skills"), PLUGIN, tools, names); // copied and checked the same way (#195)
+		const skills = [...names.map((n) => `${PLUGIN}:${n}`), ...mine.names];
 		writeFileSync(join(dir, "system.md"), [
 			`You run as the ${req.role} step of a crew job, inside crew's permission gate. Your tools: ${claudeTools(req.tools).join(", ")}.`,
 			"The gate refuses other tools, commands that send work outside, crew's own files, Tier 2 files and paths outside the project. If it refuses a call, do not try variants of it: say so in your report.",
 			...(req.noContext ? [] : ["Read the project's AGENTS.md first when it has one: its house rules apply."]), // never for the judge (#208)
 			`When the task says to use a skill (\"read its SKILL.md\"), load it with the Skill tool by its full name: ${skills.join(", ") || "none"}.`,
 			...names.map((n) => `- ${PLUGIN}:${n}: ${describeSkill(join(source, n, "SKILL.md"))}`),
-			...extra.lines,
+			...mine.lines,
 		].join("\n"));
 	}
 

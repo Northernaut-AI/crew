@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { isAbsolute, posix, win32 } from "node:path";
 import { SAFE_PATH } from "./config.ts";
 import type { CrewSettings } from "./settings.ts";
@@ -5,11 +6,19 @@ import type { CrewSettings } from "./settings.ts";
 export const SETTINGS_ENGINES = ["pi", "claude"] as const;
 export type SettingsEngine = (typeof SETTINGS_ENGINES)[number];
 
-/** Your own Claude Code plugins (`--plugin-dir`) and skills (`--add-dir`) in `<CREW_HOME>/settings.json` (#195, ADR 0021). */
+/**
+ * Your own Claude Code skills in `<CREW_HOME>/settings.json` (#195, ADR 0021): `skills` is the allowlist, each `<plugin>:<skill>` (a
+ * plugin in `pluginDirs`) or `user:<skill>` (in `skillDirs` or `~/.claude/skills`). Crew copies each one into its own plugin per step;
+ * it never passes these folders to Claude Code.
+ */
 export interface ClaudeSettings {
 	pluginDirs?: string[];
 	skillDirs?: string[];
+	skills?: string[];
 }
+
+/** A plugin or skill name in `claude.skills`: letters, digits, `-` and `_`. */
+export const SKILL_PART = /^[A-Za-z0-9_-]+$/;
 
 export const isLocalPath = (p: string) => isAbsolute(p) && !/^[\\/]{2}/.test(p) && !p.split(/[\\/]/).includes("..");
 
@@ -23,27 +32,44 @@ export const checkEngine = (v: unknown): void => {
 	if (v !== undefined && !SETTINGS_ENGINES.includes(v as SettingsEngine)) throw new Error(`engine must be one of ${SETTINGS_ENGINES.join(", ")}`);
 };
 
-/** Checks `claude` in `settings.json` (#195): `pluginDirs` and `skillDirs` only, each a list of safe absolute local paths without repeats. */
-export function checkClaudeSettings(v: unknown, platform: NodeJS.Platform = process.platform): ClaudeSettings {
+/**
+ * Checks `claude` in `settings.json` (#195): `pluginDirs` and `skillDirs`, each a list of safe absolute local paths without repeats, none
+ * that is or holds `~/.claude` (`userHome`: your Claude Code login is there); `skills`, a list of `<plugin>:<skill>` or `user:<skill>`.
+ */
+export function checkClaudeSettings(v: unknown, platform: NodeJS.Platform = process.platform, userHome: string = homedir()): ClaudeSettings {
 	if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("claude must be an object");
 	const obj = v as Record<string, unknown>;
-	for (const k of Object.keys(obj)) if (k !== "pluginDirs" && k !== "skillDirs") throw new Error(`unknown claude setting: ${k} (claude takes pluginDirs and skillDirs; enabledPlugins is never read)`);
+	for (const k of Object.keys(obj)) if (!["pluginDirs", "skillDirs", "skills"].includes(k)) throw new Error(`unknown claude setting: ${k} (claude takes pluginDirs, skillDirs and skills; enabledPlugins is never read)`);
 	const pathOf = platform === "win32" ? win32 : posix;
+	const userClaude = folderKey(pathOf.join(userHome, ".claude"), platform);
 	const checkList = (raw: unknown, where: string): string[] | undefined => {
 		if (raw === undefined) return undefined;
 		if (!Array.isArray(raw)) throw new Error(`${where} must be a list of paths`);
 		const seen = new Map<string, string>();
 		return raw.map((d) => {
 			if (typeof d !== "string" || d !== d.trim() || !isLocalPath(d) || !SAFE_PATH.test(d)) throw new Error(`${where}: ${String(d)} must be a safe absolute local path without ..`);
-			const twin = seen.get(folderKey(d, platform));
+			const key = folderKey(d, platform);
+			const rel = pathOf.relative(key, userClaude);
+			if (rel === "" || !(rel.startsWith("..") || pathOf.isAbsolute(rel))) throw new Error(`${where}: ${d} is or holds ${pathOf.join(userHome, ".claude")}, where your Claude Code login is: name a folder inside it (such as its skills folder) instead`);
+			const twin = seen.get(key);
 			if (twin !== undefined) throw new Error(`${where}: ${twin} and ${d} are the same folder: keep one`);
-			seen.set(folderKey(d, platform), d);
+			seen.set(key, d);
 			return pathOf.resolve(d);
 		});
 	};
 	const pluginDirs = checkList(obj.pluginDirs, "claude.pluginDirs");
 	const skillDirs = checkList(obj.skillDirs, "claude.skillDirs");
-	return { ...(pluginDirs !== undefined ? { pluginDirs } : {}), ...(skillDirs !== undefined ? { skillDirs } : {}) };
+	if (obj.skills !== undefined && !Array.isArray(obj.skills)) throw new Error("claude.skills must be a list of <plugin>:<skill> or user:<skill>");
+	const skills = (obj.skills as unknown[] | undefined)?.map((n) => {
+		const parts = typeof n === "string" ? n.split(":") : [];
+		if (parts.length === 1 && SKILL_PART.test(parts[0])) throw new Error(`claude.skills: "${n}" is a bare name, which a repo's own skill could take the place of: write <plugin>:${n} for a skill of a plugin in claude.pluginDirs, or user:${n} for one of yours (claude.skillDirs or ~/.claude/skills)`);
+		if (parts.length !== 2 || !parts.every((p) => SKILL_PART.test(p))) throw new Error(`claude.skills: ${String(n)} must be <plugin>:<skill> or user:<skill> (letters, digits, - and _)`);
+		if (parts[0] === "crew-roles") throw new Error(`claude.skills: ${n}: crew-roles is crew's own plugin, which crew always loads`);
+		return n as string;
+	});
+	const twin = skills?.find((n, i) => skills.indexOf(n) !== i);
+	if (twin) throw new Error(`claude.skills names ${twin} twice: keep one`);
+	return { ...(pluginDirs !== undefined ? { pluginDirs } : {}), ...(skillDirs !== undefined ? { skillDirs } : {}), ...(skills !== undefined ? { skills } : {}) };
 }
 
 export interface RunFlags {

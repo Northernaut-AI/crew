@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { piRepoDir } from "../config.ts";
 import { defaultPiDir, gatePackageInstalled, gatePackageSources } from "../engine.ts";
-import { claudeLoginHint, defaultClaudeCommand, hasClaudeLogin, pluginFolderName } from "../engines/claude.ts";
+import { allowedSkills, CLAUDE_TOOLS, claudeLoginHint, claudeTools, defaultClaudeCommand, hasClaudeLogin } from "../engines/claude.ts";
+import { copyAllowedSkills } from "../engines/claude-skills.ts";
 import { missingGateRules } from "../engines/durable-gate.ts";
 import type { GhExec } from "../pr.ts";
 import { type ClaudeSettings, type CrewSettings, readSettings } from "../settings.ts";
@@ -29,6 +31,8 @@ export interface HealthOptions {
 	env?: Record<string, string | undefined>;
 	/** The northernaut-pi checkout, where the gate's rules are looked for last. Default `piRepoDir()`. */
 	piRepo?: string;
+	/** Where `~/.claude` is, for your allowlisted Claude Code skills (#195). Default: your home. */
+	userHome?: string;
 }
 
 export { defaultPiDir };
@@ -128,15 +132,22 @@ async function rulesCheck(id: string, name: string, found: string, file: string 
 	};
 }
 
-/** The plugin and skill folders configured for Claude Code (#195): `crew-roles` and each allowlisted folder by name, or `fail` when one is missing. */
-export function claudePluginsCheck(claude: ClaudeSettings | undefined): Check {
-	const plugins = claude?.pluginDirs ?? [];
-	const skills = claude?.skillDirs ?? [];
-	const missing = [...plugins, ...skills].filter((d) => !existsSync(d));
-	if (missing.length) return { id: "claude-plugins", name: "Claude Code plugins", status: "fail", detail: `missing: ${missing.join(", ")}`, hint: "Check claude.pluginDirs and claude.skillDirs in settings.json." };
-	const names = ["crew-roles", ...plugins.map(pluginFolderName)];
-	const skillNames = skills.map((d) => basename(resolve(d)));
-	return { id: "claude-plugins", name: "Claude Code plugins", status: "ok", detail: `${names.join(", ")}${skillNames.length ? `; skills: ${skillNames.join(", ")}` : ""}` };
+/**
+ * Your allowlisted Claude Code skills (#195), checked as a step's start checks them: the folders (`allowedSkills`, with no project here)
+ * and a copy of each skill (`copyAllowedSkills`, into a folder deleted after), with every crew tool, since the role is not known here.
+ */
+export function claudePluginsCheck(claude: ClaudeSettings | undefined, home: string, userHome: string): Check {
+	const [id, name] = ["claude-plugins", "Claude Code skills"];
+	const dir = mkdtempSync(join(tmpdir(), "crew-skills-check-"));
+	try {
+		const skills = allowedSkills(claude, { home, userHome });
+		copyAllowedSkills(skills, dir, "crew-roles", claudeTools(Object.keys(CLAUDE_TOOLS)), []);
+		return { id, name, status: "ok", detail: `crew-roles${skills.length ? `; yours: ${skills.map((x) => x.name).join(", ")}` : ""}` };
+	} catch (e) {
+		return { id, name, status: "fail", detail: (e instanceof Error ? e.message : String(e)).slice(0, 300), hint: "Every Claude Code step refuses to start until this is fixed: check claude.pluginDirs, claude.skillDirs and claude.skills in settings.json." };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 }
 
 /**
@@ -144,7 +155,7 @@ export function claudePluginsCheck(claude: ClaudeSettings | undefined): Check {
  * folder has a login (by the file's existence only, never its content; macOS keeps it in the Keychain), the gate rules ClaudeEngine copies
  * from the northernaut-pi checkout, Jev, and the plugin folders by name.
  */
-async function claudeChecks(exec: Exec, env: Record<string, string | undefined>, home: string, piRepo: string, jev: string | undefined): Promise<Check[]> {
+async function claudeChecks(exec: Exec, env: Record<string, string | undefined>, home: string, piRepo: string, jev: string | undefined, userHome: string): Promise<Check[]> {
 	let settings: CrewSettings = {};
 	try {
 		settings = readSettings(home);
@@ -152,7 +163,7 @@ async function claudeChecks(exec: Exec, env: Record<string, string | undefined>,
 		// a broken settings.json does not stop the health check
 	}
 	const r = await exec(...piVersionArgs(env.CREW_CLAUDE ?? defaultClaudeCommand(env)));
-	const chosen = env.CREW_ENGINE === "claude" || settings.engine === "claude" || Boolean(settings.claude?.pluginDirs?.length || settings.claude?.skillDirs?.length);
+	const chosen = env.CREW_ENGINE === "claude" || settings.engine === "claude" || Boolean(settings.claude?.skills?.length);
 	if (r.code !== 0 && !chosen) return [];
 	const dir = join(home, "claude");
 	const login = hasClaudeLogin(dir);
@@ -164,7 +175,7 @@ async function claudeChecks(exec: Exec, env: Record<string, string | undefined>,
 		existsSync(rules) ? await rulesCheck("claude-gate", "Claude Code gate rules", "the northernaut-pi checkout (CREW_PI_REPO)", rules)
 			: { id: "claude-gate", name: "Claude Code gate rules", status: "fail", detail: `no ${rules}`, hint: "Claude Code steps copy the gate rules from your northernaut-pi checkout: set CREW_PI_REPO to it." },
 		claudeJevCheck(jev),
-		claudePluginsCheck(settings.claude),
+		claudePluginsCheck(settings.claude, home, userHome),
 	];
 }
 
@@ -190,7 +201,7 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 
 	await tool("gh", "GitHub CLI", "gh", ["auth", "status"], "Run `gh auth login`.");
 	const jev = await jevFrom(exec, env);
-	out.push(...(await claudeChecks(exec, env, o.home, o.piRepo ?? piRepoDir(), jev)));
+	out.push(...(await claudeChecks(exec, env, o.home, o.piRepo ?? piRepoDir(), jev, o.userHome ?? homedir())));
 	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? `from ${jev}` : "missing", hint: jev ? undefined : JEV_HINT });
 
 	const names = Object.keys(env).filter((k) => k.startsWith("CREW_") && env[k]);

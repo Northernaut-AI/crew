@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { PiEngine } from "../src/engine.ts";
@@ -111,6 +111,20 @@ describe("createEngine", () => {
 		]) {
 			assert.throws(() => checkSettings(bad), /(engine|claude)/, JSON.stringify(bad));
 		}
+		// #195: the allowlist names namespaced skills only; no folder is or holds ~/.claude.
+		assert.deepEqual(checkClaudeSettings({ skills: ["my-plugin:helper", "user:solo"] }), { skills: ["my-plugin:helper", "user:solo"] });
+		assert.throws(() => checkClaudeSettings({ skills: ["helper"] }), /claude\.skills: "helper" is a bare name, which a repo's own skill could take the place of: write <plugin>:helper .* or user:helper/);
+		for (const [bad, why] of [[["a:b:c"], /must be <plugin>:<skill> or user:<skill>/], [["a.b:c"], /must be <plugin>:<skill>/], [[1], /must be <plugin>:<skill>/], [["crew-roles:planner"], /crew's own plugin/], [["user:x", "user:x"], /names user:x twice/], ["user:x", /must be a list/]] as const) {
+			assert.throws(() => checkClaudeSettings({ skills: bad }), why, JSON.stringify(bad));
+		}
+		const someone = resolve("/home/someone");
+		for (const d of [join(someone, ".claude"), `${join(someone, ".claude")}/`, someone, resolve("/")]) {
+			assert.throws(() => checkClaudeSettings({ skillDirs: [d] }, process.platform, someone), /is or holds .*\.claude, where your Claude Code login is/, d);
+			assert.throws(() => checkClaudeSettings({ pluginDirs: [d] }, process.platform, someone), /is or holds/, d);
+		}
+		assert.deepEqual(checkClaudeSettings({ skillDirs: [join(someone, ".claude", "skills")] }, process.platform, someone), { skillDirs: [join(someone, ".claude", "skills")] }, "a folder inside it is fine");
+		assert.throws(() => checkSettings({ claude: { skillDirs: ["~/.claude"] } }), /must be a safe absolute local path/, "~ is not expanded");
+		assert.throws(() => checkSettings({ claude: { skillDirs: [join(homedir(), ".claude")] } }), /is or holds/, "your own home by default (a path check only, nothing is read)");
 		assert.equal(resolveRunOptions({ engine: "claude" }, {}, false).engine, "claude");
 		assert.equal(resolveRunOptions({ engine: "claude" }, { engine: "pi" }, false).engine, "pi");
 		assert.throws(() => resolveRunOptions({}, { engine: "claude" }, true), /does not run with crew-plain/);
