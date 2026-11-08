@@ -21,7 +21,7 @@ writeFileSync(join(root, "README.md"), "# demo\n");
 writeFileSync(join(plugin, "skills", "planner", "SKILL.md"), "---\nname: planner\n---\n");
 mkdirSync(join(home, "panel"), { recursive: true });
 writeFileSync(join(home, "panel", "token"), "secret");
-symlinkSync(join(home, "panel"), join(root, "panel-link"));
+symlinkSync(join(home, "panel"), join(root, "panel-link"), "junction"); // a folder link Windows makes with no admin right; elsewhere a plain symlink
 
 const ctx = (over: Partial<ClaudeGateContext> = {}): ClaudeGateContext => ({
 	role: "worker", root, pluginDir: plugin, skills: ["crew-roles:planner"], crewHome: home,
