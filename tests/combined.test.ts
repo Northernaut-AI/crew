@@ -22,6 +22,9 @@ function piDir(gate: boolean): NodeJS.ProcessEnv {
 	return { PI_CODING_AGENT_DIR: dir };
 }
 
+/** The tests of /proc and of links to an environment file test Linux behaviour; on Linux they always run. */
+const LINUX_ONLY = process.platform === "linux" ? false : "Linux only: it reads /proc and links to /proc/self/environ";
+
 /** A panel file as the tests read it everywhere (tests/panel-ui.test.ts): CRLF from a Windows checkout made LF. */
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
@@ -358,7 +361,7 @@ describe("the northernaut-pi pin at 3edf66f (#47)", () => {
 		assert.equal(decide("ls"), undefined, "a plain read still runs");
 	});
 
-	test("the durable and Claude Code gates pass the resolver: a link to an environment file is never read-only; rules without the check give no read-only shortcut", async () => {
+	test("the durable and Claude Code gates pass the resolver: a link to an environment file is never read-only; rules without the check give no read-only shortcut", { skip: LINUX_ONLY }, async () => {
 		const { symlinkSync } = await import("node:fs");
 		const rules = await import("./fixtures/gate-rules.ts");
 		const old = await import("./fixtures/gate-rules-ab2a368.ts");
@@ -382,7 +385,7 @@ describe("the northernaut-pi pin at 3edf66f (#47)", () => {
 });
 
 describe("needsJev with the gate's step 6 (northernaut-pi 3edf66f): the file system in view", () => {
-	test("a link to an environ file, a dangling link, a recursive read from / or /proc, a `..` after a link: refused before Jev; older rules: always", async () => {
+	test("a link to an environ file, a dangling link, a recursive read from / or /proc, a `..` after a link: refused before Jev; older rules: always", { skip: LINUX_ONLY }, async () => {
 		const { symlinkSync } = await import("node:fs");
 		const rules = await import("./fixtures/gate-rules.ts");
 		const old = await import("./fixtures/gate-rules-ab2a368.ts");

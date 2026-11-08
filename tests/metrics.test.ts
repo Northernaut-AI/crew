@@ -147,7 +147,7 @@ describe("outcome metrics over a window", () => {
 	test("--folder through a symlink finds the folder's jobs (review B)", () => {
 		const real = mkdtempSync(join(tmpdir(), "crew-real-"));
 		const link = join(mkdtempSync(join(tmpdir(), "crew-link-")), "repo");
-		symlinkSync(real, link);
+		symlinkSync(real, link, "junction"); // a folder link Windows makes with no admin right; elsewhere a plain symlink
 		const m = outcomeMetrics([job("a", { repo: realpathSync(real) }), job("b", { repo: "/r/other" })], home, { now: NOW, folder: link });
 		assert.deepEqual(m.jobs.map((j) => j.id), ["a"]);
 	});

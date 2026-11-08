@@ -216,7 +216,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.deepEqual(result.asks?.map((a) => [a.command, a.reason]), [["printenv", "Unchecked command"], ["env", "Unchecked command"]], "environment readers: the plain refusal, grantable");
 	});
 
-	test("northernaut-pi 3edf66f's step 6 with the file system in view: a link to an environ file, `rg KEY /` never reach Jev; `rg foo src` runs", async () => {
+	test("northernaut-pi 3edf66f's step 6 with the file system in view: a link to an environ file, `rg KEY /` never reach Jev; `rg foo src` runs", { skip: process.platform === "linux" ? false : "Linux only: it reads /proc and links to /proc/self/environ" }, async () => {
 		const { symlinkSync } = await import("node:fs");
 		const asked: string[] = [];
 		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (asked.push(c), 0) }); // Jev would let anything run

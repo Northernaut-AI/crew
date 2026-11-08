@@ -14,6 +14,23 @@ import type { Actions, Job } from "../src/types.ts";
 
 /** #188, ADR 0024: one exact stop list for every unattended change, and the skips on by default with a gate. */
 const tmp = mkdtempSync(join(tmpdir(), "crew-stop-list-"));
+
+/** Windows without Developer Mode cannot make a file symlink (a folder gets a junction instead): such a test skips there, and says why; elsewhere it always runs. */
+function canLinkFiles(): boolean {
+	if (process.platform !== "win32") return true;
+	const dir = mkdtempSync(join(tmpdir(), "crew-link-probe-"));
+	try {
+		writeFileSync(join(dir, "a"), "");
+		symlinkSync(join(dir, "a"), join(dir, "b"));
+		return true;
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw e;
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+const NO_FILE_LINKS = canLinkFiles() ? false : "Windows without the privilege to make a file symlink (Developer Mode, or SeCreateSymbolicLinkPrivilege)";
 after(() => rmSync(tmp, { recursive: true, force: true }));
 let n = 0;
 /** Pi's settings in a new agent folder, with the gate's package installed where Pi puts each real source of it (fix round 4: the files must exist). */
@@ -219,7 +236,7 @@ describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree(undefined)), true, "the package's own path listed again and excluded: the package added it first");
 	});
 
-	test("another path to a gate file that top-level extensions or the auto folder load, and turn off, outranks the package: no proof", () => {
+	test("another path to a gate file that top-level extensions or the auto folder load, and turn off, outranks the package: no proof", { skip: NO_FILE_LINKS }, () => {
 		const pi = installedPi({ packages: [NPI] });
 		const gateFile = join(pi, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts");
 		symlinkSync(gateFile, join(pi, "g.ts"));
@@ -244,7 +261,7 @@ describe("proof of the gate resists decoys and filters (fix round 3)", () => {
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: pi }, tree({ packages: [{ source: root }] })), true, "an alias that keeps it");
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: withPersonal([{ source: "./git/github.com/Northernaut-AI/northernaut-pi", extensions: [] }, NPI]) }, tree(undefined)), false, "a relative alias in Pi's settings");
 		rmSync(join(root, "package.json")); // a symlink is known by its real path, not by the name in package.json
-		symlinkSync(root, join(pi, "gl"));
+		symlinkSync(root, join(pi, "gl"), "junction"); // a folder link Windows makes with no admin right; elsewhere a plain symlink
 		assert.equal(gateProven({ PI_CODING_AGENT_DIR: withPersonal([{ source: join(pi, "gl"), extensions: [] }, NPI]) }, tree(undefined)), false, "a symlink to the folder");
 		const checkout = join(tmp, `co${n++}`);
 		mkdirSync(checkout);

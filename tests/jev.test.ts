@@ -245,7 +245,7 @@ describe("the Claude Code gate asks Jev last (#205)", () => {
 		assert.deepEqual(await withJev("Read", { file_path: "x", command: "echo a > f" }, UNCHECKED("echo a > f"), b, rules, root), { reason: UNCHECKED("echo a > f") }, "only Bash");
 	});
 
-	test("northernaut-pi 3edf66f's step 6 with the file system in view: a link to an environ file, `rg KEY /` never reach Jev; `rg foo src` runs", async (t) => {
+	test("northernaut-pi 3edf66f's step 6 with the file system in view: a link to an environ file, `rg KEY /` never reach Jev; `rg foo src` runs", { skip: process.platform === "linux" ? false : "Linux only: it reads /proc and links to /proc/self/environ" }, async (t) => {
 		const { symlinkSync } = await import("node:fs");
 		const jev = fakeJev(0.0); // Jev would let anything run
 		const b = await startJevBroker(join(tmp), jev.classify);
