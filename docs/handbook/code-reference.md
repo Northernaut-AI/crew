@@ -294,7 +294,6 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `defaultPiCommand` | Pi's command when `CREW_PI` is not set: `pi`, `pi.cmd` on Windows. `PiEngine`, Jev's key lookup and the panel (`piCommand`) use it. |
-| `providerNames`, `hasJevKey` | The provider names in Pi's `auth.json` (names only), and whether Jev has a key: `TYPESAFE_API_KEY`, or a Typesafe or Jev login. The panel's health check and the #69 warning use it. |
 | `defaultPiDir`, `gatePackageInstalled`, `gatePackageSources` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), whether its `settings.json` lists the northernaut-pi package, and those package sources. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
@@ -393,7 +392,8 @@ Jev in crew's own process (#205, ADR 0022). It loads `@earendil-works/pi-ai` onl
 | `jevClassifier` | `typesafe/jev-latest` on pi-ai's TypeSafe provider with the given key only: no ambient variable or file. |
 | `askJev` | Jev's rating, or undefined for an error, a rating that is no probability, or no answer in time (the request is aborted). Never throws. |
 | `RunPi`, `jevKey` | The key: `TYPESAFE_API_KEY`, else `pi auth print-api-key --provider typesafe` (`CREW_PI`, else `defaultPiCommand`), in memory only: a key found is kept for the process, a failure is asked again after `PI_RETRY_MS`. A reason never holds Pi's output. |
-| `jevAccess` | `jevKey` and `jevClassifier` for a step, or why there is no Jev (it says when Pi's `auth.json` names a TypeSafe login, so the panel's Jev key row may still show one). The engines' default. |
+| `jevAccess` | `jevKey` and `jevClassifier` for a step, or why there is no Jev. The engines' default. |
+| `hasJevKey`, `JEV_CHECK_TIMEOUT_MS` | Whether Jev has a key (#207): `TYPESAFE_API_KEY`, else Pi's own `pi auth check --provider typesafe --json` (`CREW_PI`, else `pi`; never `--credentials`) says `ready`. Crew never opens Pi's `auth.json`. Run with no shell, at most `JEV_CHECK_TIMEOUT_MS` (5 s), once per Pi command per process; a no (not ready, no Pi, a timeout) is asked again after `PI_RETRY_MS`. The #69 warning uses it when `knownJevKey` has no answer. |
 | `PI_RETRY_MS`, `knownJevKey` | A failed `pi auth` lookup is asked again after a minute. `knownJevKey`: whether the engines have Jev, as far as this process knows (`TYPESAFE_API_KEY`, or their lookup's result for the same `CREW_PI`; undefined before it ran). The #69 warning uses it, else `hasJevKey`. |
 | `withJevNote` | The line "Jev is not available to <engine> steps: <reason>" at the end of a step's text, once, when there was no Jev and a command was refused for it. |
 
@@ -947,7 +947,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `piVersionArgs`, `piCommandArgs` | The command that asks Pi for its version, and any Pi command with its arguments. A `.cmd` goes through `cmd.exe`. |
 | `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
-| `providerNames`, `mcpServerNames` | Names only, never values. `providerNames` comes from `src/engine.ts`. |
+| `mcpServerNames` | Names only, never values. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
 | `gateRulesFile` | The installed gate's `extensions/lib/gate-rules.ts`: a local northernaut-pi package path, Pi's git install folder (`<piDir>/git/<host>/<owner>/northernaut-pi`), then the northernaut-pi checkout. |
 | `HealthCache` | Keeps the results for 30 seconds. |

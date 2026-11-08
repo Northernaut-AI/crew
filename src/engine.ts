@@ -73,19 +73,6 @@ export function gatePackageSources(piDir: string): string[] {
 /** Is the northernaut-pi package in Pi's settings? */
 export const gatePackageInstalled = (piDir: string): boolean => gatePackageSources(piDir).length > 0;
 
-/** Provider names in Pi's auth.json. Names only: the values are never kept. */
-export function providerNames(piDir: string): string[] | undefined {
-	try {
-		const auth = JSON.parse(readFileSync(join(piDir, "auth.json"), "utf8"));
-		return auth && typeof auth === "object" ? Object.keys(auth) : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/** Jev, the gate's classifier, has a key: TYPESAFE_API_KEY, or a Typesafe or Jev login in Pi. The panel's health check uses the same test. */
-export const hasJevKey = (env: NodeJS.ProcessEnv = process.env, piDir = defaultPiDir(env)): boolean => !!env.TYPESAFE_API_KEY || !!providerNames(piDir)?.some((p) => /typesafe|jev/i.test(p));
-
 /**
  * Why a step must not start with no permission gate (#48), or undefined. Plain `pi` loads the gate only through the package in
  * Pi's settings, so without it every step would run ungated while crew still reports a gate. Allowed: crew-plain on purpose

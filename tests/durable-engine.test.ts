@@ -58,6 +58,13 @@ const bash = (command: string) => fauxAssistantMessage(fauxToolCall("bash", { co
 /** No Jev unless a test gives one (#205): no test runs this machine's Pi for a key. */
 const NO_JEV = async () => ({ unavailable: "none in this test" });
 
+/** A job through Crew asks `hasJevKey` at each step start (#69, #207), which runs `$CREW_PI auth check`: never this machine's Pi. */
+const noPi = (t: { after: (fn: () => void) => void }) => {
+	const was = process.env.CREW_PI;
+	process.env.CREW_PI = join(tmp, "no-such-pi");
+	t.after(() => (was === undefined ? delete process.env.CREW_PI : (process.env.CREW_PI = was)));
+};
+
 const step = (cwd: string, over: Partial<StepRequest> = {}): StepRequest => ({
 	role: "planner", sessionId: "j1-planner-r1", model: "fauxa/m1", tools: ["read"], prompt: "go", cwd, resume: false, ...over,
 });
@@ -277,7 +284,8 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		await assert.rejects(new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"))), /durable run did not finish cleanly \(model_error: invalid request/);
 	});
 
-	test("a sandbox job fails before any container starts (no image pull first)", async () => {
+	test("a sandbox job fails before any container starts (no image pull first)", async (t) => {
+		noPi(t);
 		const repo = fresh("repo");
 		execFileSync("git", ["init", "-q", "-b", "main", repo]);
 		execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: repo });
@@ -307,7 +315,8 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		await assert.rejects(new DurableEngine({ jev: NO_JEV, home: fresh("home"), models: faux({ fauxa: [] }), piRepo: fresh("nopi") }).runStep(step(cwd)), /gate rules .* not found/);
 	});
 
-	test("full flow on DurableEngine", async () => {
+	test("full flow on DurableEngine", async (t) => {
+		noPi(t);
 		const dir = fresh("flow");
 		const repo = join(dir, "repo");
 		const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();

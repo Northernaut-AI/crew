@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterSyncStop, conflictFixMerge, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
-import { hasJevKey } from "./engine.ts";
-import { knownJevKey } from "./engines/jev.ts";
+import { hasJevKey, knownJevKey } from "./engines/jev.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
 import { withJobLock } from "./job-lock.ts";

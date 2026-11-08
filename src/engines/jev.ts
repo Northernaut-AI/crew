@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import type { ClassifierOptions } from "@earendil-works/pi-ai";
-import { defaultPiCommand, hasJevKey } from "../engine.ts";
+import { defaultPiCommand } from "../engine.ts";
 import type { StepResult } from "../types.ts";
 import { JEV_MAX_CHARS, jevProbability } from "./durable-gate.ts";
 
@@ -65,10 +65,16 @@ export async function askJev(classify: Classify, command: string, timeoutMs = JE
 /** Pi's output for `pi auth print-api-key`, or why there is none. Runs Pi with no shell (a `.cmd` through cmd.exe, as PiEngine runs it). */
 export type RunPi = (command: string, args: string[]) => Promise<{ code: number | null; out: string } | { error: string }>;
 
-const runPi: RunPi = (command, args) => new Promise((resolve) => {
+/** Pi's command line with no shell: a `.cmd` through cmd.exe, every argument quoted, as PiEngine runs it. */
+const piSpawn = (command: string, args: string[]): [string, string[], { windowsHide: true; windowsVerbatimArguments: boolean; stdio: ["ignore", "pipe", "ignore"] }] => {
 	const isCmd = command.toLowerCase().endsWith(".cmd");
 	const line = [command, ...args].map((a) => `"${a}"`).join(" ");
-	const child = spawn(isCmd ? "cmd.exe" : command, isCmd ? ["/d", "/s", "/c", `"${line}"`] : args, { windowsHide: true, windowsVerbatimArguments: isCmd, stdio: ["ignore", "pipe", "ignore"], timeout: 15_000 });
+	return [isCmd ? "cmd.exe" : command, isCmd ? ["/d", "/s", "/c", `"${line}"`] : args, { windowsHide: true, windowsVerbatimArguments: isCmd, stdio: ["ignore", "pipe", "ignore"] }];
+};
+
+const runPi: RunPi = (command, args) => new Promise((resolve) => {
+	const [cmd, cmdArgs, opts] = piSpawn(command, args);
+	const child = spawn(cmd, cmdArgs, { ...opts, timeout: 15_000 });
 	let out = "";
 	child.stdout.on("data", (d) => (out = (out + d).slice(0, 4096)));
 	child.on("error", (e: NodeJS.ErrnoException) => resolve({ error: e.code ?? "it did not start" }));
@@ -110,7 +116,7 @@ export async function jevKey(env: NodeJS.ProcessEnv, run: RunPi = runPi): Promis
 
 /**
  * Whether crew's engines have Jev, as far as this process knows (#205): TYPESAFE_API_KEY, or the result of their own `pi auth` lookup
- * for the same CREW_PI; undefined before that lookup ran. The #69 warning uses it, else `hasJevKey` (Pi's login by its name).
+ * for the same CREW_PI; undefined before that lookup ran. The #69 warning uses it, else `hasJevKey` (`pi auth check`).
  */
 export function knownJevKey(env: NodeJS.ProcessEnv): boolean | undefined {
 	if (env.TYPESAFE_API_KEY) return true;
@@ -121,9 +127,35 @@ export function knownJevKey(env: NodeJS.ProcessEnv): boolean | undefined {
 /** Jev for a step: the classifier on the key `jevKey` finds, or why there is none. */
 export async function jevAccess(env: NodeJS.ProcessEnv, run?: RunPi): Promise<JevAccess> {
 	const k = await jevKey(env, run);
-	if ("key" in k) return { classify: jevClassifier(k.key), from: k.from };
-	// The panel's Jev key row and the #69 warning, in another process, see Pi's login by its name only: they can still say there is a key.
-	return { unavailable: hasJevKey(env) ? `${k.reason} (Pi lists a TypeSafe login, so the panel's Jev key row may still show one)` : k.reason };
+	return "key" in k ? { classify: jevClassifier(k.key), from: k.from } : { unavailable: k.reason };
+}
+
+/** How long `hasJevKey` waits for `pi auth check`: it blocks the job process, once a minute at most. */
+export const JEV_CHECK_TIMEOUT_MS = 5000;
+const jevChecks = new Map<string, { at: number; ready: boolean }>();
+
+/**
+ * Jev has a key (#207): TYPESAFE_API_KEY, else Pi's own `pi auth check --provider typesafe --json` says `ready` (never `--credentials`; only
+ * the status is read). Crew never opens Pi's auth file. Per Pi command (CREW_PI, else `pi`) once per process; a "no" (not ready, no Pi, a
+ * timeout) is asked again after PI_RETRY_MS. The #69 warning uses it when the engines' lookup has not run (`knownJevKey`).
+ */
+export function hasJevKey(env: NodeJS.ProcessEnv = process.env, timeoutMs = JEV_CHECK_TIMEOUT_MS): boolean {
+	if (env.TYPESAFE_API_KEY) return true;
+	const command = env.CREW_PI ?? defaultPiCommand();
+	const seen = jevChecks.get(command);
+	if (seen && (seen.ready || Date.now() - seen.at < PI_RETRY_MS)) return seen.ready;
+	let ready = false;
+	if (!/["%!^&|<>]/.test(command)) {
+		const [cmd, args, opts] = piSpawn(command, ["auth", "check", "--provider", "typesafe", "--json"]);
+		const r = spawnSync(cmd, args, { ...opts, env, timeout: timeoutMs, encoding: "utf8", maxBuffer: 64 * 1024 });
+		try {
+			ready = r.status === 0 && JSON.parse(r.stdout).status === "ready";
+		} catch {
+			// no JSON (no Pi, cut off, an older Pi): no key
+		}
+	}
+	jevChecks.set(command, { at: Date.now(), ready });
+	return ready;
 }
 
 /** The step's text with one line on why Jev was not there, when that is why a command was refused (#205), and `extra` (the broker's note). */

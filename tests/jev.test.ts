@@ -9,7 +9,7 @@ import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
 import { gateDecision, grantableAsk, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, needsJev } from "../src/engines/durable-gate.ts";
 import { MAX_READ_CHARS, readsEnv } from "../src/engines/env-readers.ts";
-import { askJev, type Classify, jevAccess, jevClassifier, jevKey, jevQuestion, knownJevKey, PI_RETRY_MS, type RunPi, withJevNote } from "../src/engines/jev.ts";
+import { askJev, type Classify, hasJevKey, jevAccess, jevClassifier, jevKey, jevQuestion, knownJevKey, PI_RETRY_MS, type RunPi, withJevNote } from "../src/engines/jev.ts";
 import { brokerNote, JEV_ACCEPT_MS, JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS, jevChannelPath, MAX_JEV_REQUEST, startJevBroker, stepBroker } from "../src/engines/jev-broker.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
@@ -460,11 +460,39 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		assert.equal(knownJevKey({ TYPESAFE_API_KEY: "x" }), true);
 	});
 
-	test("with Pi's auth.json naming TypeSafe but no key from Pi, the reason says the panel may still show a key", async () => {
-		const piDir = mkdtempSync(join(tmp, "agent-"));
-		writeFileSync(join(piDir, "auth.json"), JSON.stringify({ typesafe: { type: "api_key" } }));
-		const r = await jevAccess({ CREW_PI: "pi-named", PI_CODING_AGENT_DIR: piDir }, async () => ({ code: 1, out: "" }));
-		assert.match("unavailable" in r ? r.unavailable : "", /exited 1 \(Pi lists a TypeSafe login, so the panel's Jev key row may still show one\)$/);
+	test("#207 hasJevKey: TYPESAFE_API_KEY first, else Pi's `auth check --json` (ready, not ready, no Pi, a timeout), once per process; never Pi's auth.json", (t) => {
+		/** A fake Pi that logs its arguments and answers as Pi 1.4.0 and 1.5.0 do; `sleep`: hangs first. */
+		const fakePi = (answer: object | undefined, code: number, sleep = 0) => {
+			const dir = mkdtempSync(join(tmp, "auth-check-"));
+			const js = `require("node:fs").appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, process.argv.slice(2).join(" ") + "\\n"); setTimeout(() => { ${answer ? `console.log(${JSON.stringify(JSON.stringify(answer))});` : ""} process.exit(${code}); }, ${sleep});\n`;
+			writeFileSync(join(dir, "pi.cjs"), js);
+			if (process.platform === "win32") writeFileSync(join(dir, "pi.cmd"), `@"${process.execPath}" "${join(dir, "pi.cjs")}" %*\r\n`);
+			else writeFileSync(join(dir, "pi"), `#!${process.execPath}\n${js}`, { mode: 0o755 });
+			return { CREW_PI: join(dir, process.platform === "win32" ? "pi.cmd" : "pi"), calls: () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8") : "") };
+		};
+		const agent = mkdtempSync(join(tmp, "agent-"));
+		writeFileSync(join(agent, "auth.json"), JSON.stringify({ typesafe: { type: "api_key", key: "never-read" } }));
+		const ready = fakePi({ status: "ready", provider: "typesafe", authType: "api_key" }, 0);
+		assert.equal(hasJevKey({ CREW_PI: ready.CREW_PI, PI_CODING_AGENT_DIR: agent }), true);
+		assert.equal(ready.calls(), "auth check --provider typesafe --json\n", "never --credentials");
+		assert.equal(hasJevKey({ CREW_PI: ready.CREW_PI }), true);
+		assert.equal(ready.calls().split("\n").length, 2, "a key found is kept for the process");
+		const notReady = fakePi({ status: "not_ready", provider: "typesafe", reason: "credentials_not_configured" }, 1);
+		assert.equal(hasJevKey({ CREW_PI: notReady.CREW_PI, PI_CODING_AGENT_DIR: agent }), false, "a TypeSafe entry in auth.json is not read");
+		assert.equal(hasJevKey({ CREW_PI: fakePi({ status: "ready" }, 1).CREW_PI }), false, "a failed exit is no key");
+		assert.equal(hasJevKey({ CREW_PI: fakePi({ status: "not_ready" }, 0).CREW_PI }), false, "exit 0 is not enough: the status must say ready");
+		assert.equal(hasJevKey({ CREW_PI: join(tmp, "no-such-pi") }), false, "no Pi");
+		const slow = fakePi({ status: "ready" }, 0, 5000);
+		const start = Date.now();
+		assert.equal(hasJevKey({ CREW_PI: slow.CREW_PI }, 300), false, "cut off");
+		assert.ok(Date.now() - start < 3000, "by the timeout, not by Pi");
+		assert.equal(hasJevKey({ CREW_PI: notReady.CREW_PI, TYPESAFE_API_KEY: "x" }), true, "TYPESAFE_API_KEY first");
+		assert.equal(notReady.calls().split("\n").length, 2, "and Pi is not asked for it");
+		const now = Date.now();
+		t.mock.method(Date, "now", () => now + PI_RETRY_MS);
+		hasJevKey({ CREW_PI: notReady.CREW_PI });
+		assert.equal(notReady.calls().split("\n").length, 3, "a no is asked again after a minute");
+		assert.equal(hasJevKey({ CREW_PI: '"pi' }), false, "an unsafe CREW_PI never runs");
 	});
 
 	test("no engine test runs a real `pi auth` (a logging pi first on PATH, no CREW_PI, also for an engine built with no env)", (t) => {
