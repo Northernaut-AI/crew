@@ -202,12 +202,13 @@ describe("crew always stops: files that change how crew or your tools run (fix r
 });
 
 describe("hooksGlob reads core.hooksPath (fix round 2)", { skip: process.platform === "win32" }, () => {
-	test("a folder in the repo is a glob; unset, absolute or outside is none", async () => {
+	test("a folder in the repo is a glob, also as an absolute path into the repo (fix round 3); unset or outside is none", async () => {
 		const repo = join(tmp, `hooks${n++}`);
-		mkdirSync(repo);
+		mkdirSync(join(repo, "tools", "hooks"), { recursive: true });
 		execFileSync("git", ["init", "-q"], { cwd: repo });
 		assert.deepEqual(await hooksGlob(repo), []);
-		for (const [value, want] of [["./scripts/hooks/", ["scripts/hooks/**"]], [".husky/_", [".husky/_/**"]], ["/etc/hooks", []], ["../elsewhere", []]] as const) {
+		const top = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: repo, encoding: "utf8" }).trim();
+		for (const [value, want] of [["./scripts/hooks/", ["scripts/hooks/**"]], [".husky/_", [".husky/_/**"]], [join(repo, "tools", "hooks"), ["tools/hooks/**"]], [`${top}/not-yet/`, ["not-yet/**"]], ["/etc/hooks", []], [join(repo, "..", "elsewhere"), []], ["../elsewhere", []]] as const) {
 			execFileSync("git", ["config", "core.hooksPath", value], { cwd: repo });
 			assert.deepEqual(await hooksGlob(repo), [...want], value);
 		}

@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { FileChange } from "./list-stops.ts";
 import { noHooks, run } from "./run.ts";
 
@@ -49,10 +50,23 @@ export async function mergeHead(repo: string): Promise<string | undefined> {
 
 const STATUS: Record<string, FileChange["status"]> = { A: "added", D: "deleted" };
 
-/** The folder the checkout's `core.hooksPath` names inside the repo, as a glob (`.husky/_/**`), or none (unset, or outside the repo). */
+const real = (path: string) => {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path); // a hooks folder that does not exist yet
+	}
+};
+
+/**
+ * The folder the checkout's `core.hooksPath` names inside the repo, as a glob (`.husky/_/**`), or none (unset, or outside the repo). An
+ * absolute path (also `~/`, which git expands) counts when it is inside the repo's top folder (fix round 3).
+ */
 export async function hooksGlob(repo: string): Promise<string[]> {
-	const dir = await run("git", ["config", "--get", "core.hooksPath"], repo).catch((e: Error & { exitCode?: number | null }) => (e.exitCode === 1 ? "" : Promise.reject(e))); // 1: unset
-	const rel = dir.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+	const set = (await run("git", ["config", "--get", "core.hooksPath"], repo).catch((e: Error & { exitCode?: number | null }) => (e.exitCode === 1 ? "" : Promise.reject(e)))).trim(); // 1: unset
+	const dir = set.startsWith("~/") ? join(homedir(), set.slice(2)) : set;
+	const inside = isAbsolute(dir) ? relative(real((await run("git", ["rev-parse", "--show-toplevel"], repo)).trim()), real(dir)) : dir;
+	const rel = inside.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
 	return rel && !rel.startsWith("/") && !/^[A-Za-z]:/.test(rel) && !rel.startsWith("~") && !rel.split("/").includes("..") ? [`${rel}/**`] : [];
 }
 
