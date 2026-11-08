@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULT_SUMMARY_MINUTES, filedCall, recordCall, summaryLines, summaryReport, waitingCall } from "../src/calls.ts";
 import { startPanel } from "../src/panel/server.ts";
@@ -124,7 +124,7 @@ describe("layer 1: precedents from the person's answers (#180, #208)", () => {
 		const first = await parkedOn([JEV_DOWN("npm run build")], { home, settings: { autoAnswer: false } });
 		assert.equal(first.job.status, "needs_human");
 		await first.crew.approve(first.job.id); // the person grants: this repo from now on (the default)
-		assert.deepEqual(listPrecedents(home).map((p) => [p.repo, p.command, p.decision, p.by]), [["/repo", "npm run build", "granted", "person"]]);
+		assert.deepEqual(listPrecedents(home).map((p) => [p.repo, p.command, p.decision, p.by]), [[precedentRepo("/repo"), "npm run build", "granted", "person"]]);
 		writeFileSync(join(home, "settings.json"), "{}"); // the layers on (the default)
 		const second = make({ home, replies: { planner: ["P"], worker: ["w"], reviewer: [OK] } });
 		const job = await second.crew.approve((await second.crew.start("t2", "/repo")).id);
@@ -663,17 +663,18 @@ describe("fix round 1: who the layers are for, what the judge reads, what a rest
 		recordDecisions(home, { id: "j1", repo: "/r" }, ["npm run build"], "granted", "person");
 		recordDecisions(home, { id: "j1", repo: "/s" }, ["make x"], "rejected", "person");
 		const id = precedentId({ repo: "/r", command: "npm run build" });
-		assert.match(precedentsMain([], home), new RegExp(`^${id}  granted   npm run build  .* UTC  j1  /r$`, "m"));
+		const r = precedentRepo("/r"); // C:\r folded to c:\r on Windows
+		assert.ok(precedentsMain([], home).split(/\r?\n/).some((l) => l.startsWith(`${id}  granted   npm run build  `) && l.endsWith(` UTC  j1  ${r}`)), precedentsMain([], home));
 		assert.doesNotMatch(precedentsMain(["--repo", "/s"], home), /npm run build/);
 		assert.throws(() => precedentsMain(["--remove", "nope"], home), /no precedent with id nope; nothing removed/);
 		assert.throws(() => precedentsMain(["--bogus"], home), /unknown argument --bogus/);
-		assert.match(precedentsMain(["--remove", id], home), /removed .*: granted npm run build in \/r; crew asks you again next time/);
+		assert.ok(precedentsMain(["--remove", id], home).endsWith(`: granted npm run build in ${r}; crew asks you again next time`));
 		assert.deepEqual(listPrecedents(home).map((p) => p.command), ["make x"]);
 		const parked = { status: "needs_human", repo: "/r", pendingCommands: [{ command: "npm test", reason: "Unchecked command", role: "worker", round: 1 }, { command: "x\u200b", reason: "Unchecked command", why: "hidden character", role: "worker", round: 1 }] } as unknown as Job;
 		assert.deepEqual(keptOnApprove(parked, false), ["npm test"]);
 		assert.deepEqual(keptOnApprove(parked, true), [], "--once");
 		assert.deepEqual(keptOnApprove({ ...parked, pushTo: "b" }, false), [], "a fix job keeps none");
-		assert.equal(keptLine(parked, ["npm test"]), `kept for later jobs in /r: 1 command; undo: crew precedents --remove ${precedentId({ repo: "/r", command: "npm test" })}`);
+		assert.equal(keptLine(parked, ["npm test"]), `kept for later jobs in ${r}: 1 command; undo: crew precedents --remove ${precedentId({ repo: "/r", command: "npm test" })}`);
 	});
 
 	test("one key per repo: a subfolder and a symlink are the same repo as its top level", () => {
@@ -681,7 +682,7 @@ describe("fix round 1: who the layers are for, what the judge reads, what a rest
 		execFileSync("git", ["init", "-q"], { cwd: real });
 		mkdirSync(join(real, "sub"));
 		const link = `${real}-link`;
-		symlinkSync(real, link);
+		symlinkSync(real, link, "junction"); // a folder link Windows makes without admin rights; the type is ignored elsewhere
 		assert.equal(precedentRepo(join(real, "sub")), precedentRepo(real));
 		assert.equal(precedentRepo(link), precedentRepo(real));
 		assert.equal(precedentRepo("C:\\Work\\App", "win32"), precedentRepo("C:\\Work\\App", "win32").toLowerCase(), "case-folded on Windows");
@@ -731,7 +732,7 @@ describe("fix round 1: autoAnswer per scope, crew precedents is a person's comma
 	test("the panel saves autoAnswer for the scope on screen: all folders, or one folder's own value", async () => {
 		const { updateSettings } = await import("../src/settings.ts");
 		assert.deepEqual(updateSettings({}, { autoAnswer: false }), { autoAnswer: false });
-		assert.deepEqual(updateSettings({ autoAnswer: true }, { autoAnswer: false, repo: "/r" }), { autoAnswer: true, repos: { "/r": { autoAnswer: false } } });
+		assert.deepEqual(updateSettings({ autoAnswer: true }, { autoAnswer: false, repo: resolve("/r") }), { autoAnswer: true, repos: { [resolve("/r")]: { autoAnswer: false } } });
 	});
 
 	test("a crew step cannot list or remove precedents", async () => {
@@ -772,15 +773,35 @@ describe("review round 2", () => {
 		const repo = mkdtempSync(join(tmpdir(), "crew-z-"));
 		const git = (...a: string[]) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
 		git("init", "-q", "-b", "job");
-		const odd = "a b\nc.txt";
-		writeFileSync(join(repo, odd), "x\n");
+		const odd = process.platform === "win32" ? ["a b \u00e9.txt"] : ["a b\nc.txt", "a b \u00e9.txt"]; // names git quotes without -z; Windows allows no newline in a name
+		for (const f of odd) writeFileSync(join(repo, f), "x\n");
 		git("add", "-A");
 		git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
 		const head = git("rev-parse", "HEAD");
-		execFileSync("rm", [join(repo, odd)]);
+		for (const f of odd) rmSync(join(repo, f));
 		const sha = await saveCheckpoint(repo, "refs/crew/checkpoints/j1/1", "c");
 		await restoreCheckpoint(repo, sha, head, true, "job");
-		assert.equal(existsSync(join(repo, odd)), false);
+		for (const f of odd) assert.equal(existsSync(join(repo, f)), false, JSON.stringify(f));
+	});
+
+	test("a restore gives every file its own bytes back, also with core.autocrlf on (Git for Windows' default)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "crew-crlf-"));
+		const git = (...a: string[]) => execFileSync("git", a, { cwd: repo, encoding: "utf8" }).trim();
+		git("init", "-q", "-b", "job");
+		git("config", "core.autocrlf", "true");
+		writeFileSync(join(repo, "crlf.txt"), "a\r\nb\r\n");
+		writeFileSync(join(repo, "lf.txt"), "a\n");
+		utimesSync(join(repo, "crlf.txt"), new Date(2020, 0, 1), new Date(2020, 0, 1)); // truly stat-clean in the index, not racily clean: git does not hash it again on its own
+		git("add", "-A");
+		git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+		const head = git("rev-parse", "HEAD");
+		writeFileSync(join(repo, "lf.txt"), "changed\n");
+		writeFileSync(join(repo, "new.txt"), "new\n");
+		const sha = await saveCheckpoint(repo, "refs/crew/checkpoints/j1/1", "c");
+		writeFileSync(join(repo, "lf.txt"), "broken\n");
+		writeFileSync(join(repo, "crlf.txt"), "broken\n");
+		await restoreCheckpoint(repo, sha, head, true, "job");
+		assert.deepEqual(["crlf.txt", "lf.txt", "new.txt"].map((f) => readFileSync(join(repo, f), "utf8")), ["a\r\nb\r\n", "changed\n", "new\n"]);
 	});
 });
 
