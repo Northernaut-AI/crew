@@ -218,7 +218,7 @@ test("a crew step cannot run the commands that act for a person (#78)", () => {
 	assert.match(refusedInStep("issues", ["j1", "--file"], step) ?? "", /is for a person/);
 	for (const cmd of ["status", "log", "stats", "help"]) assert.equal(refusedInStep(cmd, [], step), undefined, `${cmd} only reads`);
 	assert.equal(refusedInStep("issues", ["j1"], step), undefined);
-	const person = { stepAncestor: () => undefined, tty: () => false };
+	const person = { stepAncestor: () => undefined };
 	assert.equal(refusedInStep("merge", [], {}, person), undefined, "a person's shell has no CREW_ROLE");
 	assert.match(refusedInStep("merge", [], { CREW_ROLE: "" }, person) ?? "", /CREW_ROLE is set/, "an empty CREW_ROLE is a step that cleared it (ADR 0025)");
 });

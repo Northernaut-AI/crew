@@ -211,9 +211,9 @@ A crew step may not run a command that acts for a person (#78, ADR 0025). Tier 2
 | Name | Purpose |
 | --- | --- |
 | `STEP_VARS` | The variables crew sets on every step (`stepEnv` uses the same list). Any of them, even empty, marks a step. |
-| `StepProbe`, `realProbe` | What the check reads about its process: a step above it, and whether stdin is a terminal. |
+| `StepProbe`, `realProbe` | What the check reads about its process: a step above it. Tests inject their own. |
 | `stepAncestor` | Linux: walks `/proc` up to init, for a process whose start environment has `CREW_ROLE`. Unknown on macOS and Windows. |
-| `refusedInStep` | Refuses `PERSON_ONLY` and `issues --file` when a step variable is set or a step is above; and `crew bench --yes` with no terminal on stdin. |
+| `refusedInStep` | Refuses `PERSON_ONLY` and `issues --file` when a step variable is set, even empty; and `crew bench` and `crew precedents --remove` also when a step is above (Linux). |
 
 ## src/decisions.ts
 

@@ -299,7 +299,7 @@ Full guide: [crew improve](improve.md).
 crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]
 ```
 
-Runs finished jobs again with today's skills, prompts, models and engine, to measure a change (a skill, a prompt, a model, a Pi upgrade, `CREW_ENGINE`) before it ships (#178, ADR 0025). Without `--yes` it prints the jobs, the estimate (what they cost when they ran) and the cap, and spends nothing. `--yes` needs a terminal on stdin: crew cannot tell a crew step from you without one (see [Security](security.md)).
+Runs finished jobs again with today's skills, prompts, models and engine, to measure a change (a skill, a prompt, a model, a Pi upgrade, `CREW_ENGINE`) before it ships (#178, ADR 0025). Without `--yes` it prints the jobs, the estimate (what they cost when they ran) and the cap, and spends nothing. A crew step cannot start it (see [Security](security.md)).
 
 Each job runs in a scratch worktree at its start commit, in `<CREW_HOME>/trials`: the planner, the worker, crew's commit, the job's tests, and the reviewer, up to `maxReviewRounds`. The steps get the job's allowed list and repo commands and your precedents for its repo, as a job does today. Crew prints, for each job, now and before: the verdict, the tests, the worker rounds, the person touches it would need and the cost, then the totals. The judge and crew's automatic first answers are not replayed, so every park and every stop counts: the touches are an upper bound. The totals compare touches only over the jobs whose own touches are known. A fix job (`fix-pr`) is not replayed.
 

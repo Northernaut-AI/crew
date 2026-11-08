@@ -10,7 +10,8 @@ import { refusedInStep, STEP_VARS, stepAncestor } from "../src/step-guard.ts";
 import type { Job } from "../src/types.ts";
 import { personEnv } from "./fake-crew.ts";
 
-const person = { stepAncestor: () => undefined, tty: () => true };
+const person = { stepAncestor: () => undefined };
+const under = { stepAncestor: () => ({ pid: 30, role: "worker" }) };
 const cli = join(import.meta.dirname, "..", "src", "cli.ts");
 
 test("any variable crew gives a step marks one, even empty: a step cannot clear CREW_ROLE to pass (ADR 0025)", () => {
@@ -26,14 +27,10 @@ test("a process above with CREW_ROLE marks a step: env -i does not hide it", () 
 	assert.deepEqual(stepAncestor(40, read), { pid: 30, role: "reviewer" });
 	assert.equal(stepAncestor(40, (p) => (p.endsWith("30/environ") ? "HOME=/h\0" : read(p))), undefined);
 	assert.equal(stepAncestor(40, () => { throw new Error("no /proc"); }), undefined);
-	assert.match(refusedInStep("approve", ["j1"], {}, { stepAncestor: () => ({ pid: 30, role: "worker" }), tty: () => true }) ?? "", /process 30 above it has CREW_ROLE/);
-});
-
-test("crew bench --yes needs a terminal; without --yes it spends nothing and runs anywhere", () => {
-	const noTty = { stepAncestor: () => undefined, tty: () => false };
-	assert.match(refusedInStep("bench", ["--yes"], {}, noTty) ?? "", /needs your terminal/);
-	assert.equal(refusedInStep("bench", ["--yes"], {}, person), undefined);
-	assert.equal(refusedInStep("bench", [], {}, noTty), undefined);
+	assert.match(refusedInStep("bench", ["--yes"], {}, under) ?? "", /process 30 above it has CREW_ROLE/);
+	assert.match(refusedInStep("precedents", ["--remove", "abc"], {}, under) ?? "", /process 30 above it has CREW_ROLE/);
+	// Only those two: crew's own tests start the others as a person, also when a crew step runs them (review B2).
+	for (const [cmd, rest] of [["approve", ["j1"]], ["run", ["x"]], ["resume", []], ["improve", ["j1"]], ["precedents", []]] as const) assert.equal(refusedInStep(cmd, [...rest], {}, under), undefined, cmd);
 });
 
 test("the real CLI: CREW_ROLE= and env -i do not get a step past it", { skip: process.platform !== "linux" }, () => {
@@ -42,15 +39,16 @@ test("the real CLI: CREW_ROLE= and env -i do not get a step past it", { skip: pr
 	assert.equal(blank.status, 1);
 	assert.match(blank.stderr, /crew bench is for a person.*CREW_ROLE is set/);
 	// A step's shell (CREW_ROLE in its start environment) that starts crew with no environment at all.
-	const cleared = spawnSync("sh", ["-c", `env -i PATH="$PATH" CREW_HOME="${home}" "${process.execPath}" "${cli}" precedents`], { env: { ...personEnv(), CREW_ROLE: "worker" }, encoding: "utf8" });
+	const cleared = spawnSync("sh", ["-c", `env -i PATH="$PATH" CREW_HOME="${home}" "${process.execPath}" "${cli}" precedents --remove abc`], { env: { ...personEnv(), CREW_ROLE: "worker" }, encoding: "utf8" });
 	assert.equal(cleared.status, 1, cleared.stdout);
 	assert.match(cleared.stderr, /crew precedents is for a person.*worker step \(process \d+ above it has CREW_ROLE\)/);
-	const yes = spawnSync(process.execPath, [cli, "bench", "--yes"], { env: { ...personEnv(), CREW_HOME: home }, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-	assert.match(yes.stderr, /needs your terminal/, "no terminal on stdin");
+	// crew's own tests run as a person under a crew step's shell: a command other than bench and precedents --remove still runs (review B2).
+	const asPerson = spawnSync("sh", ["-c", `env -u CREW_ROLE CREW_HOME="${home}" "${process.execPath}" "${cli}" precedents`], { env: { ...personEnv(), CREW_ROLE: "worker" }, encoding: "utf8" });
+	assert.equal(asPerson.status, 0, asPerson.stderr);
 });
 
 test("every spelling of a person-only crew command is never kept and never the judge's to grant", () => {
-	const job = { allowedCommands: [], repoCommands: [] } as unknown as Job;
+	const job: Job = { id: "j1", task: "t", repo: "/r", branch: "b", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", allowedCommands: [], repoCommands: [] };
 	for (const c of ["CREW_ROLE= crew bench --yes", "env -u CREW_ROLE crew bench --yes", "env -i PATH=/bin crew precedents --remove x", "npx crew bench --yes", "node /x/src/cli.ts bench --yes", "node C:\\x\\src\\cli.ts approve j1", "'crew' bench", "\\crew bench", "crew -- bench"]) {
 		assert.ok(personOnly(c), c);
 		assert.equal(keepable(c), false, c);
