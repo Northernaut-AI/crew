@@ -37,6 +37,7 @@ src/
   ci.ts             headless mode
   ci-checks.ts      CI: test and Tier 2 checks
   ci-pack.ts        CI: product-pack.yml
+  repo-scripts.ts   a repo's own scripts as product commands (#176)
   ci-pr-body.ts     CI: safe text for a PR
   board.ts          GitHub board
   board-cli.ts      crew board: a pass, one issue, a list run
@@ -151,7 +152,7 @@ Helpers of the dispatcher.
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
 | `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor`; the step's one-time grant (#101) goes in `grantedCommands` (`CREW_GRANTED_COMMANDS`, exact only), and the settings' Tier 2 globs for the job's folder in `tier2Globs` (`CREW_TIER2_GLOBS`, #145). It reads the settings from the crew home it is given. |
-| `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox or with `testsLocally` (#69). |
+| `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox or with `testsLocally` (#69), then the job's `repoCommands` (#176), once each. A job with no list gets no repo scripts either. |
 | `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. A one-time grant ends with the step, success or not. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
 | `isRunning` | Another process may be saving a job with this status. |
@@ -212,6 +213,7 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | --- | --- |
 | `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); the worktree side's globs are passed in, and undefined means no file there, so the built-in list. Past the gate's limits it throws, naming the PR branch's or the base branch's map (or its worktree setup), and the job is cancelled; any other error passes through as it is. `prepareWorktree` calls it before `git worktree add` with the map of the commit it will check out, so a refused map leaves no worktree and no branch, and again on the new tree, where a refusal removes both (#163). |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
+| `saveRepoCommands` | #176: at the job's setup, the repo's script commands of its start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
 
 ## src/flow-proposal.ts
 
@@ -318,6 +320,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` needs before it starts a step. |
 | `Tier2Extra`, `takesTier2Exclude` | Crew's changes to the gate's Tier 2 list, as the gate's `Tier2Extra` (a plain list adds; `{ add, exclude }` also leaves built-in entries out, northernaut-pi ADR 0004), and whether the loaded rules take the object (c07c3f6 or later). Older rules would read it as no added globs, so they get the plain list and the excludes do nothing (#143). |
 | `missingGateRules` | What a loaded gate-rules module lacks of the ab2a368 contract (`GATE_RULE_NAMES` and `FS_BUDGET`). `DurableEngine` and the panel's health check use it. |
+| `loadGateRules` | Imports a northernaut-pi `extensions/lib/gate-rules.ts` and checks it with `missingGateRules`; throws when the file is missing or lacks a rule. `DurableEngine` and `repoCommandsAt` (#176) use it. Moved here from `src/engines/durable.ts`. |
 | `gateDecision` | Runs the rules on one tool call, in the Pi gate's order for a crew role: crew's state by resolved path (`crewStateHit`) for every tool; then outbound, dangerous, read-only, outside and Tier 2 paths (`outsidePathsInCommand`, with the added globs), an exact grant and the allowed list. Returns the reason if the gate blocks it. An error in the rules blocks the call. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
 | `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
@@ -681,6 +684,15 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `resolveTestCommand` | Finds the test command. |
 | `ciAllowedCommands` | The commands that the gate allows. |
 | `ciCostCap` | Finds the CI cap. |
+
+## src/repo-scripts.ts
+
+| Name | Purpose |
+| --- | --- |
+| `repoScriptCommands` | #176: the accepted commands for a package.json and a Makefile: `npm run <name>` for each script, `npm test` with a test script, then `make <target>` for each simple target. A body (with npm's `pre`/`post` scripts; for make, every line of the file outside a rule) is refused when the gate's `isOutbound` or `isDangerous` says so, on any line or the whole, or when it matches crew's doubt list: network tools (`curl`, `wget`, `docker`, `scp`, ...), installs, `npx`, `eval`, command substitution, script runners by pattern (`npm-run-all`, `turbo`). A script that runs other scripts is accepted only when each runs no script itself and is accepted: one level deep. A Makefile with `include` or `define` gives no targets; a target defined twice is refused. |
+| `scriptCalls` | The scripts a body runs (`npm run x`, `npm test`, `pnpm`/`yarn`/`bun` `x` or `run x`, `make a b`, `$(MAKE) a`), quotes taken out; undefined for a form crew cannot follow (an option before the name, `make -C`, `make X=1`, a bare `npm run`). |
+| `repoCommandsAt` | The commands of `repoScriptCommands` for the files in commit `sha` (a full SHA), read with `git ls-tree` and `git show`, never from the tree; a file over 256 KB or not a plain file is not read. Judged with the gate rules of the northernaut-pi checkout (`CREW_PI_REPO`, as the durable engine loads them): none when they cannot be loaded, or when git cannot read the commit (fail closed). |
+| `MAX_REPO_COMMANDS`, `MAX_REPO_COMMAND_CHARS` | At most 100 commands, each at most 200 characters; names are letters, digits and `:_.-` only. |
 
 ## src/ci-pr-body.ts
 

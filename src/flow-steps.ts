@@ -355,7 +355,10 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
  * it reads, such as a copied .env, can leave), or with crew's own test run opted in (`testsLocally`: never a board or fix job,
  * which act on other people's text and code).
  */
-export const allowedFor = (job: Job): string[] | undefined => job.ci?.allowedCommands ?? (job.sandboxCfg?.network === "none" || testsLocally(job) ? job.allowedCommands : undefined);
+export function allowedFor(job: Job): string[] | undefined {
+	const pack = job.ci?.allowedCommands ?? (job.sandboxCfg?.network === "none" || testsLocally(job) ? job.allowedCommands : undefined);
+	return pack && [...new Set([...pack, ...(job.repoCommands ?? [])])]; // the pack's first, then the repo's scripts (#176), under the same limit
+}
 
 /** A finished step's output, findings, tool counts and cost, on the step and the job. */
 export function recordStep(job: Job, step: Step, result: StepResult): void {

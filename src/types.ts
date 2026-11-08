@@ -128,6 +128,7 @@ export interface Job {
 	issueRepo?: string;
 	/** Local jobs: commands the permission gate allows without Jev, as in CI: the repo's pack commands and test command (#69). */
 	allowedCommands?: string[];
+	/** The repo's own scripts the gate allows after the pack's (#176, src/repo-scripts.ts), read from the start commit once, at the start. */ repoCommands?: string[];
 	/** Started with no permission gate (crew-plain): kept on the job, so its profile outlives its pruned run records (#45). */
 	plain?: boolean;
 	/** A conflict fix (#94): the PR's base branch, which crew merges into the PR's branch before the plan. Saved at once, so a job cut off before its merge started still starts it on resume. */

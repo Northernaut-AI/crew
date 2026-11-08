@@ -91,6 +91,7 @@ function summary(job: Job): string {
 		...(job.note ? [`  note: ${job.note}`] : []),
 		...(job.gateWarning && !["done", "cancelled"].includes(job.status) ? [`  warning: ${job.gateWarning}`] : []),
 		...fallbackNotes(job).map((n) => `  fallback: ${n}`),
+		...(job.repoCommands?.length ? [`  repo scripts: ${job.repoCommands.join(", ")}  (product commands, where this job has an allowed list)`] : []),
 		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
 		...(issues ? [`  ${issues}`] : []),

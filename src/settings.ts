@@ -35,6 +35,12 @@ export interface CrewSettings {
 	 */
 	runTests?: boolean;
 	/**
+	 * New jobs let the permission gate run the repo's own scripts without Jev, as product commands (#176, src/repo-scripts.ts):
+	 * `npm run <name>`, `npm test` and `make <target>`, read from the job's start commit, minus any whose body is outbound or dangerous.
+	 * Absent: on. Only where the allowed list applies (#69). Only here, never in `.crew.json`.
+	 */
+	repoScriptCommands?: boolean;
+	/**
 	 * What a job does when its plan touches Tier 2, which the permission gate never lets a crew step change (#100).
 	 * `ask` (absent): stop for a person, even with plan approval skipped. `proposal`: end the job with the plan as a proposal,
 	 * with no code written. `skip`: as `ask`, and board passes do not pick `risk:tier2` issues.
@@ -83,6 +89,7 @@ export interface SettingsUpdate {
 	fileIssues?: boolean;
 	triageNewJobs?: boolean;
 	fileEnhancements?: boolean;
+	repoScriptCommands?: boolean;
 	tier2?: Tier2Mode;
 	/** Replaces the global models, or the folder's with `repo`. Empty clears them. A role's model, or `{ model, fallback }` (#117). */
 	models?: ModelSettings;
@@ -96,7 +103,7 @@ export interface SettingsUpdate {
 	spendWindow?: SpendWindow;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands"];
 export const TIER2_MODES = ["ask", "proposal", "skip"] as const;
 export type Tier2Mode = (typeof TIER2_MODES)[number];
 const checkTier2 = (v: unknown) => {
@@ -275,6 +282,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
 	if (update.triageNewJobs !== undefined) next.triageNewJobs = update.triageNewJobs; // it only adds a stop before a job starts
 	if (update.fileEnhancements !== undefined) next.fileEnhancements = update.fileEnhancements; // as fileIssues: the panel can already file
+	if (update.repoScriptCommands !== undefined) next.repoScriptCommands = update.repoScriptCommands; // inside the gate, after its checks: the panel can already grant a refused command
 	if (update.tier2 !== undefined) {
 		checkTier2(update.tier2);
 		if (update.tier2 === "ask") delete next.tier2;

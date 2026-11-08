@@ -64,6 +64,13 @@ export async function settingsScreen() {
 				<p class="when-on" id="s-triage-on">Before New job starts, a triager reads the repo's open and closed issues and pull requests. If one already covers the task, the job stops and names it. If none does, crew opens an issue for the task, assigns it to you, and the job works on it. The new issue is public on GitHub, with your task's text and your login. If the triager is not sure, the job asks you. Needs a GitHub remote and a gh login.</p></div>
 				<input type="checkbox" role="switch" id="s-triage" class="switch" aria-describedby="s-triage-off s-triage-on" ${settings.triageNewJobs ? "checked" : ""}></div>
 		</div>
+		<h3>Commands</h3>
+		<div class="group">
+			<div class="setting"><div class="grow"><label for="s-scripts">Allow the repo's own scripts</label>
+				<p class="when-off" id="s-scripts-off">Only the commands in the repo's product-pack.yml, and its test command, run without a check.</p>
+				<p class="when-on" id="s-scripts-on">A job may also run the repo's package.json scripts (npm run name, npm test) and Makefile targets (make name) without a check, as they were when the job started. Crew leaves out any script that downloads, sends, deletes or runs other code it cannot read. This applies only where a job already has an allowed list: CI, a sandbox with no network, or Run tests on this machine. The job page lists them.</p></div>
+				<input type="checkbox" role="switch" id="s-scripts" class="switch" aria-describedby="s-scripts-off s-scripts-on" ${settings.repoScriptCommands === false ? "" : "checked"}></div>
+		</div>
 		<h3>Tier 2</h3>
 		<div class="group">
 			<div class="setting col"><div class="grow"><label for="s-tier2">When a plan touches Tier 2</label>
@@ -133,7 +140,7 @@ export async function saveSettingsForm() {
 		return false;
 	}
 	try {
-		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { skipPlanApproval: $("#s-skip-plan").checked, skipPushApproval: $("#s-skip-push").checked, fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, tier2: $("#s-tier2").value, models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		return true;
 	} catch (e) {

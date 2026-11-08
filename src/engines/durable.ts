@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { piRepoDir } from "../config.ts";
-import { pathToFileURL } from "node:url";
 // shortcut: chord is a transitive dependency of pi-durable 1.5.0, resolved through npm hoisting; declare it exactly once pi-durable stops hoisting it or crew imports more of it.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
@@ -14,7 +13,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
-import { gateDecision, type GateRules, missingGateRules, Refusals } from "./durable-gate.ts";
+import { gateDecision, loadGateRules, Refusals } from "./durable-gate.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 
@@ -61,7 +60,7 @@ export class DurableEngine implements Engine {
 		const models = this.models ?? builtinModels();
 		if (slash <= 0 || !models.getModel(model.provider, model.modelId)) throw new Error(`unknown model ${req.model}`);
 		if (!(await models.getAuth(model.provider))) throw new Error(`no API key for ${model.provider}`);
-		const rules = await loadGateRules(this.piRepo);
+		const rules = await loadGateRules(join(this.piRepo, "extensions", "lib", "gate-rules.ts"));
 
 		let toolCalls = 0;
 		const refusals = new Refusals();
@@ -155,17 +154,6 @@ export class DurableEngine implements Engine {
 	async close(): Promise<void> {
 		await Promise.all([...this.open].map((h) => h.close(ctx)));
 	}
-}
-
-async function loadGateRules(piRepo: string): Promise<GateRules> {
-	const file = join(piRepo, "extensions", "lib", "gate-rules.ts");
-	if (!existsSync(file)) throw new Error(`gate rules ${file} not found (set CREW_PI_REPO to your northernaut-pi checkout)`);
-	const rules = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
-	// Fails closed: without the crew-state rule by resolved path, the exact grants and the added Tier 2 globs, a step could read the
-	// panel token through `../..`, run a granted command with more words, or change a file a settings glob protects (#145).
-	const missing = missingGateRules(rules);
-	if (missing.length) throw new Error(`gate rules ${file} have no ${missing.join(", ")}: update your northernaut-pi checkout (ab2a368 or later) before you run the durable engine`);
-	return rules as unknown as GateRules;
 }
 
 /** Spend of the conversation so far, from its `pi.usage` document. */
