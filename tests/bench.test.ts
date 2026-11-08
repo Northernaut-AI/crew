@@ -139,6 +139,25 @@ describe("crew bench (#178, ADR 0025)", () => {
 		s.clean();
 	});
 
+	test("a killed run's branches and worktrees go before the next run; a live run's stay; a job whose folder is gone is its own error (review B)", async () => {
+		const s = setUp({ planner: ["PLAN", "PLAN"], worker: ["did it", "did it"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const env = new GitTrialEnv(join(s.home, "trials"));
+		mkdirSync(join(s.home, "bench"), { recursive: true });
+		const dead = "b202601010000dead", live = "b202601010000live";
+		writeFileSync(join(s.home, "bench", `${dead}.json`), JSON.stringify({ id: dead, pid: 2 ** 22 + 7, status: "running", createdAt: new Date().toISOString() }));
+		writeFileSync(join(s.home, "bench", `${live}.json`), JSON.stringify({ id: live, pid: process.pid, status: "running", createdAt: new Date().toISOString() }));
+		await env.worktree(s.dir, s.base, `bench/${dead}-${s.job.id}`, `${dead}-${s.job.id}`);
+		await env.worktree(s.dir, s.base, `bench/${live}-${s.job.id}`, `${live}-${s.job.id}`);
+		const gone = { ...s.job, id: "j202611080009ab12", repo: join(s.home, "no-such-folder") };
+		const run = await s.bench.run([gone, s.job], 5);
+		assert.equal(run.status, "done", run.note);
+		assert.deepEqual(run.jobs.map((j) => j.status), ["error", "ok"]);
+		assert.equal(gitIn(s.dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/bench/"), `bench/${live}-${s.job.id}`, "the killed run's branch is gone, the live run's stays");
+		assert.equal((JSON.parse(readFileSync(join(s.home, "bench", `${dead}.json`), "utf8")) as { status: string }).status, "failed");
+		await env.removeWorktree(s.dir, `${live}-${s.job.id}`, `bench/${live}-${s.job.id}`);
+		s.clean();
+	});
+
 	test("the cap: no step starts without its reserve, and the run stops over budget", async () => {
 		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const run = await s.bench.run([s.job, s.job], 0.4);

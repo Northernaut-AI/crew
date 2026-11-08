@@ -24,6 +24,7 @@ function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Pro
 let NO_HOOKS = "";
 
 async function git(args: string[], cwd: string): Promise<string> {
+	if (!existsSync(cwd)) throw new Error(`git ${args[0]}: no folder ${cwd}`); // a spawn in a missing folder fails, but its timeout timer kept the process alive
 	const r = await run("git", ["-c", "core.fsmonitor=false", ...(NO_HOOKS ? ["-c", `core.hooksPath=${NO_HOOKS}`] : []), ...args], cwd);
 	if (r.code !== 0) throw new Error(`git ${args.join(" ")} -> ${r.code}: ${r.err}`);
 	return r.out;
@@ -100,6 +101,11 @@ export class GitTrialEnv implements TrialEnv {
 		await git(["worktree", "prune"], repo).catch((e: Error) => errors.push(e.message));
 		if (await git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo).then(() => true, () => false)) await git(["branch", "-D", branch], repo).catch((e: Error) => errors.push(e.message));
 		if (errors.length) throw new Error(errors.join("; "));
+	}
+
+	/** crew bench (#178): the `bench/` branches of `repo`, to remove those a killed run left. */
+	async benchBranches(repo: string): Promise<string[]> {
+		return (await git(["for-each-ref", "--format=%(refname:short)", "refs/heads/bench/"], repo)).split("\n").filter(Boolean);
 	}
 
 	headOf(path: string): Promise<string> {

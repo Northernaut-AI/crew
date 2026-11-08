@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { settingsTier2Globs } from "./ci-checks.ts";
 import type { CrewConfig } from "./config.ts";
@@ -12,6 +12,7 @@ import type { TouchCause } from "./job-events.ts";
 import { jobMetrics } from "./metrics.ts";
 import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { assertDocker, assertSandboxEngine, nestedGitDirs, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { alive } from "./panel/proc.ts";
 import { newJobId, type Store } from "./store.ts";
 import { GitActions } from "./actions.ts";
 import type { Actions, Engine, Job, Role, StepResult, TestRunner } from "./types.ts";
@@ -29,7 +30,7 @@ export const BENCH_LAST = 5;
 const MAX_TEST_FIXES = 2;
 
 /** The trial work crew bench needs: improve's, and the removal of a trial's worktree and branch. */
-export type BenchEnv = Pick<TrialEnv, "worktree" | "headOf" | "fingerprint" | "branchOf" | "commitAll"> & { removeWorktree(repo: string, name: string, branch: string): Promise<void> };
+export type BenchEnv = Pick<TrialEnv, "worktree" | "headOf" | "fingerprint" | "branchOf" | "commitAll"> & { removeWorktree(repo: string, name: string, branch: string): Promise<void>; benchBranches(repo: string): Promise<string[]> };
 
 /** One side of a comparison: the job as it ran, or its replay. `testsPassed` absent: no tests ran. `touches` absent: unknown. */
 export interface BenchSide {
@@ -73,6 +74,8 @@ export interface BenchTotals {
 
 export interface BenchRun extends TrialSpend {
 	id: string;
+	/** The process that runs it: a run whose process is gone left its worktrees, and the next run removes them. */
+	pid: number;
 	createdAt: string;
 	status: "running" | "done" | "over_budget" | "failed";
 	engine: string;
@@ -166,8 +169,9 @@ export class Bench {
 
 	/** Replays `jobs` under `cap`; the run is saved after each job, in `<CREW_HOME>/bench/<id>.json`. */
 	async run(jobs: Job[], cap: number): Promise<BenchRun> {
-		const run: BenchRun = { id: `b${newJobId().slice(1)}`, createdAt: new Date().toISOString(), status: "running", engine: this.engineName, estimateUsd: sum(jobs.map(originalSide), (s) => s.cost), jobs: [], costTotal: 0, costCap: cap, failedStepCost: 0 };
+		const run: BenchRun = { id: `b${newJobId().slice(1)}`, createdAt: new Date().toISOString(), status: "running", pid: process.pid, engine: this.engineName, estimateUsd: sum(jobs.map(originalSide), (s) => s.cost), jobs: [], costTotal: 0, costCap: cap, failedStepCost: 0 };
 		this.save(run);
+		await this.sweep(jobs, run);
 		try {
 			if (jobs.some((j) => this.configFor(jobRepo(j), jobRepo(j)).sandbox)) {
 				assertSandboxEngine(this.engine); // before any step, as improve: else each step fails and counts its estimate
@@ -202,11 +206,12 @@ export class Bench {
 		const name = `${run.id}-${job.id}`;
 		const branch = `bench/${name}`;
 		const touch = (c: TouchCause) => (r.touches[c] = (r.touches[c] ?? 0) + 1);
-		const before = await this.env.fingerprint(repo);
+		let before: string | undefined;
 		const verify = async () => {
 			if ((await this.env.fingerprint(repo)) !== before) throw new RealRepoTouched(repo);
 		};
 		try {
+			before = await this.env.fingerprint(repo); // a job whose folder is gone is that job's error, not the run's
 			const cwd = await this.env.worktree(repo, base, branch, name);
 			const where = testsWhere(job, cfg);
 			if (where === "none") r.testsNote = "tests not run: no sandbox";
@@ -278,6 +283,32 @@ export class Bench {
 			r.bench.touches = Object.values(r.touches).reduce((a, n) => a + (n ?? 0), 0);
 			r.bench.cost = Math.round(r.bench.cost * 10_000) / 10_000;
 			await this.env.removeWorktree(repo, name, branch).catch((e: Error) => (r.cleanup = e.message.slice(0, 300)));
+		}
+	}
+
+	/**
+	 * A killed run (Ctrl-C, a crash) never got to its cleanup: its `bench/` branches stay in the person's repo and its file says running.
+	 * Before a run, each `bench/<run>-<job>` branch in the jobs' repos whose run is not live loses its worktree and branch, and such a run
+	 * file is marked failed. Best effort: a failure goes in the note.
+	 */
+	private async sweep(jobs: Job[], run: BenchRun): Promise<void> {
+		for (const repo of new Set(jobs.map(jobRepo))) {
+			const branches = await this.env.benchBranches(repo).catch(() => []);
+			for (const branch of branches) {
+				const name = branch.slice("bench/".length);
+				const owner = this.load(name.split("-")[0]);
+				if (owner?.status === "running" && alive(owner.pid, owner.createdAt)) continue;
+				if (owner?.status === "running") this.save({ ...owner, status: "failed", note: "its process ended before the run did; the next run removed its worktrees" });
+				await this.env.removeWorktree(repo, name, branch).catch((e: Error) => (run.note = `${run.note ? `${run.note}; ` : ""}could not remove ${branch}: ${e.message.slice(0, 200)}`));
+			}
+		}
+	}
+
+	private load(id: string): BenchRun | undefined {
+		try {
+			return /^b[a-z0-9]+$/.test(id) ? (JSON.parse(readFileSync(join(this.dir, `${id}.json`), "utf8")) as BenchRun) : undefined;
+		} catch {
+			return undefined; // no file, or a broken one: no live run owns it
 		}
 	}
 

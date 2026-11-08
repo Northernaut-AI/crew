@@ -636,13 +636,13 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | Name | Purpose |
 | --- | --- |
 | `BENCH_LAST` | How many finished jobs it replays when you name none: 5. |
-| `BenchEnv` | The trial work it needs: `TrialEnv`'s, and `removeWorktree`. |
+| `BenchEnv` | The trial work it needs: `TrialEnv`'s, `removeWorktree` and `benchBranches`. |
 | `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. |
 | `startCommit` | The commit a job started from (its first worker step's `headBefore`). |
 | `pickBenchJobs` | The jobs you named, each a finished local job (not a fix job) with a plan and a start commit, or the newest of them. |
 | `benchTotals` | The totals of one side; the touches only over the jobs known on both sides. |
 | `testsWhere` | Where a replay runs the job's tests, as the job flow would: `sandbox`, `host`, `none` (it ran in a sandbox, today's config has none), or no tests. |
-| `Bench` | The run. Methods: `run`, `replay`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
+| `Bench` | The run. Methods: `run`, `replay`, `sweep` (before a run: the `bench/` branches and worktrees of a run whose process is gone), `load`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
 | `formatBench` | What `crew bench` prints: each job now and before, and the totals. |
 
 ## src/git-guard.ts
@@ -1039,7 +1039,7 @@ One trial step under a run's own cap, shared by `crew improve` and `crew bench` 
 | --- | --- |
 | `applyEdit` | Applies one edit. Refuses symlinks. |
 | `safeGitArgs` | Turns off Git helpers and hooks. |
-| `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `removeWorktree` (crew bench: only under the trials folder, only a `bench/` branch), `headOf`, `branchOf`, `skillsCopy`, `runCheck`, `commitEdits`. |
+| `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `removeWorktree` (crew bench: only under the trials folder, only a `bench/` branch), `benchBranches`, `headOf`, `branchOf`, `skillsCopy`, `runCheck`, `commitEdits`. |
 | `run`, `git`, `resolveCommand` | Helpers. |
 
 ## src/improve/types.ts
