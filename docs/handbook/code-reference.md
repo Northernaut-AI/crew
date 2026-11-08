@@ -575,6 +575,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `spentSince` | What the jobs' steps spent since a moment: a step counts at its end, or at its start with no end. A date that does not parse counts. |
 | `SpendReport`, `spendReport` | The cap, its window, the window's start and the spend in it, for `crew stats` and the panel. `spentUsd` is real spend only; with `reservedUsd` (#200) the report also has the open reservations apart (`crew stats`, the panel), and the line says "(and $X reserved by Claude Code steps that run now)", as `spendNow` in the panel does. |
 | `spendLine` | The `crew stats` line. |
+| `spendingLeftUsd` | What the spending cap for all jobs has left, less the running steps' reservations (Infinity with no cap): the most a trial step of `crew improve` or `crew bench` gets. |
 | `capReached` | The stop note when the spend is at the cap or above it, else undefined. |
 | `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, `crew run --ci` (before it assigns the issue), a board pass, a one-issue or list start, and `crew improve` call it first. |
 | `storeCapReached` | The cap's note for a store's home, or undefined. It reads the job files itself and skips one that cannot be read, with a count on stderr, so one bad file never stops every job. A list run checks it before a fix job. |
@@ -1006,7 +1007,7 @@ One trial step under a run's own cap, shared by `crew improve` and `crew bench` 
 | `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` | Limits. See [crew improve](improve.md#limits). |
 | `TrialSpend` | What a run spent and may spend. |
 | `BudgetExceeded` | The next step would go over the cap. |
-| `TrialRunner` | Methods: `step` (the reserve first, the time limit, what is left of the cap as the step's budget for Claude Code, a fresh sandbox container, the estimate for a failed step), `removeContainers`. |
+| `TrialRunner` | Methods: `step` (the reserve first, the time limit, what is left of the cap, and at most what the spending cap for all jobs has left (`spendingLeftUsd`), as the step's budget for Claude Code; below the reserve there it throws `BudgetExceeded` too, a fresh sandbox container, the estimate for a failed step), `removeContainers`. |
 
 ## src/improve/coach.ts
 

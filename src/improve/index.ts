@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { spendingLeftUsd } from "../budget.ts";
 import { settingsTier2Globs } from "../ci-checks.ts";
 import { loadConfig, type CrewConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
@@ -64,7 +65,7 @@ export class Improver {
 		this.configFor = configFor;
 		this.samples = samples;
 		this.docker = docker;
-		this.trials = new TrialRunner(engine, docker);
+		this.trials = new TrialRunner(engine, docker, () => spendingLeftUsd(store));
 		this.dir = join(store.dir, "..", "improve");
 		mkdirSync(this.dir, { recursive: true });
 	}

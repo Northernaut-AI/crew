@@ -218,7 +218,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		const store = s.store;
 		store.save({ ...s.job, id: "j202611080001ab12", createdAt: "2026-11-02T00:00:00Z" });
 		store.save({ ...s.job, id: "j202611080002ab12", status: "working" });
-		store.save({ ...s.job, id: "j202611080003ab12", ci: { tier2Globs: [], tests: {} } as unknown as Job["ci"] });
+		store.save({ ...s.job, id: "j202611080003ab12", ci: { tier2Globs: [], tests: {} } });
 		store.save({ ...s.job, id: "j202611080004ab12", pushTo: "feature/x", fixPr: 9 });
 		store.save({ ...s.job, id: "j202611080005ab12", mergeBase: "main" });
 		assert.throws(() => pickBenchJobs(store, ["j202611080004ab12"]), /crew bench replays only finished/, "a fix job's replay would lack its PR");

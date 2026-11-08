@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spendingLeftUsd } from "../src/budget.ts";
+import { Store } from "../src/store.ts";
 import { after, test } from "node:test";
 import { ClaudeEngine } from "../src/engines/claude.ts";
 import { BudgetExceeded, TrialRunner } from "../src/improve/trial.ts";
@@ -22,4 +26,19 @@ test("a trial step on Claude Code runs with the rest of the cap as --max-budget-
 	assert.equal(args[args.indexOf("--max-budget-usd") + 1], "3.50");
 	const spent = { costTotal: 4.9, costCap: 5, failedStepCost: 0 };
 	await assert.rejects(trials.step(spent, () => spent.costTotal, req(2)), BudgetExceeded);
+});
+
+test("a trial step never gets more than crew's spending cap for all jobs has left (review B2)", async () => {
+	const home = mkdtempSync(join(tmpdir(), "crew-trial-"));
+	const store = new Store(home);
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ spendCapUsd: 3, spendWindow: "total" }));
+	store.save({ id: "j202611080000tr01", task: "t", repo: "/r", branch: "b", status: "done", round: 1, costTotal: 1.8, costCap: 5, createdAt: "", updatedAt: "", steps: [{ role: "worker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: new Date().toISOString(), cost: 1.8 }] });
+	assert.ok(Math.abs(spendingLeftUsd(store) - 1.2) < 1e-9);
+	const trials = new TrialRunner(new ClaudeEngine({ command: s.claude, home: s.home, piRepo: s.piRepo, env, jev: async () => ({ unavailable: "none in this test" }) }), new FakeDocker(), () => spendingLeftUsd(store));
+	const spend = { costTotal: 0, costCap: 5, failedStepCost: 0 };
+	await trials.step(spend, () => spend.costTotal, req(3));
+	const args = (JSON.parse(readFileSync(`${s.out}.json`, "utf8")) as { args: string[] }).args;
+	assert.equal(args[args.indexOf("--max-budget-usd") + 1], "1.20", "the spending cap's rest, below the run's");
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ spendCapUsd: 1.9, spendWindow: "total" }));
+	await assert.rejects(trials.step(spend, () => spend.costTotal, req(4)), /crew's spending cap for all jobs: \$0\.10 left/);
 });

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { spendingLeftUsd } from "./budget.ts";
 import { settingsTier2Globs } from "./ci-checks.ts";
 import type { CrewConfig } from "./config.ts";
 import { jobRepo, precedentsFor } from "./decisions.ts";
@@ -172,7 +173,7 @@ export class Bench {
 		this.env = env;
 		this.configFor = configFor;
 		this.runTests = runTests;
-		this.trials = new TrialRunner(engine, docker);
+		this.trials = new TrialRunner(engine, docker, () => spendingLeftUsd(store));
 		this.engine = engine;
 		this.engineName = engineName;
 		this.dir = join(store.dir, "..", "bench");

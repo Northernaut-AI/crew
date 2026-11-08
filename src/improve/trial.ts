@@ -24,8 +24,9 @@ export interface TrialSpend {
 }
 
 export class BudgetExceeded extends Error {
-	constructor(run: Pick<TrialSpend, "costTotal" | "costCap">) {
-		super(`next step would exceed the cap: ${run.costTotal.toFixed(2)} spent + ${STEP_RESERVE_USD} reserve > ${run.costCap}`);
+	/** `spendingLeft`: crew's spending cap for all jobs, not the run's, has less than the reserve left. */
+	constructor(run: Pick<TrialSpend, "costTotal" | "costCap">, spendingLeft?: number) {
+		super(spendingLeft === undefined ? `next step would exceed the cap: ${run.costTotal.toFixed(2)} spent + ${STEP_RESERVE_USD} reserve > ${run.costCap}` : `next step would exceed crew's spending cap for all jobs: $${Math.max(0, spendingLeft).toFixed(2)} left, below the ${STEP_RESERVE_USD} reserve`);
 	}
 }
 
@@ -34,24 +35,29 @@ export class TrialRunner {
 	private readonly docker: DockerCli;
 	/** Sandbox container of the current step; removed after each step and when a run ends. */
 	private readonly containers = new Set<string>();
+	/** What crew's spending cap for all jobs has left (`spendingLeftUsd`); a trial step never gets more. */
+	private readonly spendingLeft: () => number;
 
-	constructor(engine: Engine, docker: DockerCli) {
+	constructor(engine: Engine, docker: DockerCli, spendingLeft: () => number = () => Infinity) {
 		this.engine = engine;
 		this.docker = docker;
+		this.spendingLeft = spendingLeft;
 	}
 
 	/**
-	 * Runs `req` with the trial time limit and what is left of the cap as its budget, in a fresh container when `sandbox` is set. Throws
+	 * Runs `req` with the trial time limit and what is left of the cap (and of crew's spending cap) as its budget, in a fresh container when `sandbox` is set. Throws
 	 * BudgetExceeded before it starts when less than STEP_RESERVE_USD is left. On an engine that does not hold a step to its budget (Pi),
 	 * one step can still go past the cap.
 	 */
 	async step(spend: TrialSpend, total: () => number, req: StepRequest, sandbox?: SandboxConfig): Promise<StepResult> {
 		if (spend.costTotal + STEP_RESERVE_USD > spend.costCap) throw new BudgetExceeded(spend);
+		const left = this.spendingLeft();
+		if (left < STEP_RESERVE_USD) throw new BudgetExceeded(spend, left);
 		const box = sandbox ? await trialSandbox(req.cwd, sandbox, this.docker) : undefined;
 		if (box) this.containers.add(box.name);
 		try {
 			// What is left of the run's cap is the step's budget: Claude Code needs one (--max-budget-usd) and holds the step to it; Pi ignores it.
-			return await this.engine.runStep({ ...req, timeoutMs: TRIAL_STEP_TIMEOUT_MS, budgetUsd: spend.costCap - spend.costTotal, ...(box ? { sandbox: box } : {}) });
+			return await this.engine.runStep({ ...req, timeoutMs: TRIAL_STEP_TIMEOUT_MS, budgetUsd: Math.min(spend.costCap - spend.costTotal, left), ...(box ? { sandbox: box } : {}) });
 		} catch (err) {
 			spend.failedStepCost += FAILED_STEP_ESTIMATE_USD;
 			spend.costTotal = total();
