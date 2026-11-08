@@ -1,0 +1,358 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { spendingLeftUsd } from "./budget.ts";
+import { settingsTier2Globs } from "./ci-checks.ts";
+import type { CrewConfig } from "./config.ts";
+import { jobRepo, precedentsFor } from "./decisions.ts";
+import { runTestsTidy, skipsPlan, skipsPush, testsLocally } from "./flow-steps.ts";
+import { isFinished, RealRepoTouched } from "./improve/index.ts";
+import { BudgetExceeded, STEP_RESERVE_USD, TrialRunner, type TrialSpend } from "./improve/trial.ts";
+import type { TrialEnv } from "./improve/types.ts";
+import { withoutFindings } from "./issues.ts";
+import type { TouchCause } from "./job-events.ts";
+import { jobMetrics } from "./metrics.ts";
+import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
+import { assertDocker, assertSandboxEngine, nestedGitDirs, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { alive } from "./panel/proc.ts";
+import { newJobId, type Store } from "./store.ts";
+import { GitActions } from "./actions.ts";
+import type { Actions, Engine, Job, Role, StepResult, TestRunner } from "./types.ts";
+
+/**
+ * `crew bench` (#178, ADR 0025): past finished jobs again, with today's skills, prompts, models and engine, to measure a change before it
+ * ships. Each job runs in a scratch worktree at its start commit (crew improve's trial worktrees, in `<CREW_HOME>/trials`): planner,
+ * worker, crew's commit, the job's tests when it ran them, reviewer, up to `maxReviewRounds`. Under crew improve's cap rules
+ * (src/improve/trial.ts). It never pushes or opens a PR (it has no git or GitHub actions but the trial's), never writes a job file or
+ * `decisions.jsonl`, stops when the person's checkout changed, and removes its worktrees and branches, also after a failure.
+ */
+
+export const BENCH_LAST = 5;
+/** As src/flow.ts: worker rounds in a row for a failing test before a person decides. */
+const MAX_TEST_FIXES = 2;
+
+/** The trial work crew bench needs: improve's, and the removal of a trial's worktree and branch. */
+export type BenchEnv = Pick<TrialEnv, "worktree" | "headOf" | "fingerprint" | "branchOf" | "commitAll"> & { removeWorktree(repo: string, name: string, branch: string, tip: string): Promise<void> };
+
+/** A job's trial as its run records it, before the worktree exists: only these are ever removed, by the run or by a later sweep. */
+export interface BenchTrial {
+	repo: string;
+	name: string;
+	branch: string;
+	/** The branch's last commit the run saw (its start commit, then after each round): the branch goes only at this tip. */
+	tip: string;
+	removed?: true;
+}
+
+/** One side of a comparison: the job as it ran, or its replay. `testsPassed` absent: no tests ran. `touches` absent: unknown. */
+export interface BenchSide {
+	verdict?: string;
+	testsPassed?: boolean;
+	rounds: number;
+	touches?: number;
+	cost: number;
+}
+
+export interface BenchJob {
+	jobId: string;
+	task: string;
+	base: string;
+	models: Partial<Record<Role, string>>;
+	/** `stopped`: the replay stopped where a job would wait for a person (`stop`); `error`: a step or git failed. */
+	status: "ok" | "stopped" | "error";
+	stop?: TouchCause;
+	/** The person touches the replay would have needed, by cause (the judge is not asked: every park counts). */
+	touches: Partial<Record<TouchCause, number>>;
+	bench: BenchSide;
+	original: BenchSide;
+	error?: string;
+	trial?: BenchTrial;
+	/** Why its tests did not run though its job ran them ("tests not run: no sandbox"). */
+	testsNote?: string;
+	/** Why its worktree or branch could not be removed. */
+	cleanup?: string;
+}
+
+export interface BenchTotals {
+	jobs: number;
+	approved: number;
+	testsRun: number;
+	testsPassed: number;
+	rounds: number;
+	/** Over the jobs whose own touches are known, on both sides (`touchesKnown`). */
+	touches: number;
+	touchesKnown: number;
+	cost: number;
+}
+
+export interface BenchRun extends TrialSpend {
+	id: string;
+	/** The process that runs it: a run whose process is gone left its worktrees, and the next run removes them. */
+	pid: number;
+	createdAt: string;
+	status: "running" | "done" | "over_budget" | "failed";
+	engine: string;
+	/** The jobs' own cost, printed before the run. */
+	estimateUsd: number;
+	jobs: BenchJob[];
+	totals?: { bench: BenchTotals; original: BenchTotals };
+	note?: string;
+}
+
+const plan = (j: Job) => j.steps.find((s) => s.role === "planner" && s.status === "done")?.output;
+/** The commit a job started from, as crew improve takes it. */
+export const startCommit = (j: Job): string | undefined => j.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+/** A fix job (`fix-pr`, its conflicts or review comments) is left out: its replay would lack the PR, the merge or the threads. */
+const benchable = (j: Job) => isFinished(j) && !j.ci && !j.pushTo && !j.mergeBase && !j.reviewComments && j.fixPr === undefined && !!plan(j) && !!startCommit(j);
+
+/** The jobs to replay: `ids` in that order, each a finished local job with a plan and a start commit, or the newest `last` of them. */
+export function pickBenchJobs(store: Store, ids?: string[], last = BENCH_LAST): Job[] {
+	if (ids?.length) {
+		return ids.map((id) => {
+			const j = store.load(id);
+			if (!benchable(j)) throw new Error(`job ${id} is ${j.status}: crew bench replays only finished, approved local jobs with a plan and a start commit`);
+			return j;
+		});
+	}
+	return store.list().filter(benchable).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-last);
+}
+
+const spent = (run: BenchRun) => Math.round((run.jobs.reduce((a, j) => a + j.bench.cost, 0) + run.failedStepCost) * 10_000) / 10_000;
+const sum = (xs: BenchSide[], f: (s: BenchSide) => number) => xs.reduce((a, s) => a + f(s), 0);
+
+/** The totals of one side; the touches only over `known`, the same jobs on both sides (those whose own touches are known). */
+export function benchTotals(sides: BenchSide[], known: BenchSide[]): BenchTotals {
+	return {
+		jobs: sides.length, approved: sides.filter((s) => s.verdict === "APPROVE").length, testsRun: sides.filter((s) => s.testsPassed !== undefined).length,
+		testsPassed: sides.filter((s) => s.testsPassed).length, rounds: sum(sides, (s) => s.rounds), touches: sum(known, (s) => s.touches!), touchesKnown: known.length,
+		cost: Math.round(sum(sides, (s) => s.cost) * 10_000) / 10_000,
+	};
+}
+
+/** The job as it ran: the facts its file holds. Rounds: its worker rounds, as the replay counts them (`round` also counts a reviewer's re-run). */
+function originalSide(j: Job): BenchSide {
+	const touches = jobMetrics(j).touchTotal;
+	return { ...(j.verdict ? { verdict: j.verdict } : {}), ...(j.tested ? { testsPassed: j.tested.exitCode === 0 } : {}), rounds: new Set(j.steps.filter((s) => s.role === "worker").map((s) => s.round)).size, ...(touches !== undefined ? { touches } : {}), cost: j.costTotal };
+}
+
+/**
+ * Where the replay runs the job's tests: as the job flow would for that job (`testsLocally`, `testRunnerFor`). Only a job a person let run
+ * them (`runTests`); in the sandbox container when today's config has one, else on the host. A job that ran in a sandbox, replayed with no
+ * sandbox now: `none`, never on the host in its place. Undefined: no tests, as the flow.
+ */
+export function testsWhere(job: Job, cfg: Pick<CrewConfig, "sandbox">): "host" | "sandbox" | "none" | undefined {
+	if (!testsLocally(job)) return undefined;
+	return cfg.sandbox ? "sandbox" : job.sandboxCfg ? "none" : "host";
+}
+
+/** A new job record for the replay's prompts: the task and what crew read at the job's start, none of the person's later answers. */
+function replayJob(j: Job, cwd: string, branch: string, base: string, cap: number, cfg: CrewConfig, tests: boolean): Job {
+	return {
+		id: j.id, task: j.task, repo: cwd, branch, status: "working", round: 1, steps: [], costTotal: 0, costCap: cap, createdAt: j.createdAt, updatedAt: j.updatedAt, syncedSha: base,
+		...(tests ? { testCommand: j.testCommand, runTests: true } : {}), ...(j.allowedCommands ? { allowedCommands: j.allowedCommands } : {}), ...(j.repoCommands ? { repoCommands: j.repoCommands } : {}),
+		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(cfg.sandbox ? { sandboxCfg: cfg.sandbox } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
+	};
+}
+
+export class Bench {
+	private readonly store: Store;
+	private readonly env: BenchEnv;
+	private readonly configFor: (repo: string, base?: string) => CrewConfig;
+	private readonly runTests: TestRunner;
+	private readonly trials: TrialRunner;
+	private readonly engineName: string;
+	private readonly dir: string;
+
+	private readonly docker: DockerCli;
+	private readonly engine: Engine;
+	private readonly tidy: Pick<Actions, "statusEntries" | "discardNew">;
+
+	constructor(store: Store, engine: Engine, env: BenchEnv, configFor: (repo: string, base?: string) => CrewConfig, runTests: TestRunner, docker: DockerCli, engineName = "pi", tidy: Pick<Actions, "statusEntries" | "discardNew"> = new GitActions()) {
+		this.store = store;
+		this.docker = docker;
+		this.tidy = tidy;
+		this.env = env;
+		this.configFor = configFor;
+		this.runTests = runTests;
+		this.trials = new TrialRunner(engine, docker, () => spendingLeftUsd(store));
+		this.engine = engine;
+		this.engineName = engineName;
+		this.dir = join(store.dir, "..", "bench");
+	}
+
+	/** Replays `jobs` under `cap`; the run is saved after each job, in `<CREW_HOME>/bench/<id>.json`. */
+	async run(jobs: Job[], cap: number): Promise<BenchRun> {
+		const run: BenchRun = { id: `b${newJobId().slice(1)}`, createdAt: new Date().toISOString(), status: "running", pid: process.pid, engine: this.engineName, estimateUsd: sum(jobs.map(originalSide), (s) => s.cost), jobs: [], costTotal: 0, costCap: cap, failedStepCost: 0 };
+		this.save(run);
+		await this.sweep(run);
+		try {
+			if (jobs.some((j) => this.configFor(jobRepo(j), jobRepo(j)).sandbox)) {
+				assertSandboxEngine(this.engine); // before any step, as improve: else each step fails and counts its estimate
+				await assertDocker(this.docker);
+			}
+			for (const job of jobs) {
+				if (run.costTotal + STEP_RESERVE_USD > run.costCap) throw new BudgetExceeded(run);
+				await this.replay(run, job);
+				this.save(run);
+			}
+			run.status = "done";
+		} catch (e) {
+			run.status = e instanceof BudgetExceeded ? "over_budget" : "failed";
+			run.note = e instanceof Error ? e.message : String(e);
+		} finally {
+			await this.trials.removeContainers().catch((e) => (run.note = `${run.note ? `${run.note}; ` : ""}${e instanceof Error ? e.message : e}`));
+			run.costTotal = spent(run);
+			const known = run.jobs.filter((j) => j.original.touches !== undefined);
+			run.totals = { bench: benchTotals(run.jobs.map((j) => j.bench), known.map((j) => j.bench)), original: benchTotals(run.jobs.map((j) => j.original), known.map((j) => j.original)) };
+			this.save(run);
+		}
+		return run;
+	}
+
+	/** One job's replay, pushed to `run.jobs` before its first step. A cap or a changed checkout ends the whole run (thrown, after the cleanup). */
+	private async replay(run: BenchRun, job: Job): Promise<void> {
+		const repo = jobRepo(job);
+		const base = startCommit(job)!;
+		const cfg = this.configFor(repo, repo);
+		const r: BenchJob = { jobId: job.id, task: job.task.split("\n")[0].slice(0, 120), base, models: { planner: cfg.models.planner, worker: cfg.models.worker, reviewer: cfg.models.reviewer }, status: "ok", touches: {}, bench: { rounds: 0, cost: 0 }, original: originalSide(job) };
+		run.jobs.push(r);
+		const name = `${run.id}-${job.id}`;
+		const branch = `bench/${name}`;
+		const touch = (c: TouchCause) => (r.touches[c] = (r.touches[c] ?? 0) + 1);
+		let before: string | undefined;
+		let trialDir: string | undefined;
+		const verify = async () => {
+			if ((await this.env.fingerprint(repo)) !== before) throw new RealRepoTouched(repo);
+		};
+		try {
+			before = await this.env.fingerprint(repo); // a job whose folder is gone is that job's error, not the run's
+			const trial: BenchTrial = (r.trial = { repo, name, branch, tip: base });
+			this.save(run); // recorded before the worktree exists: a killed run's trial is found by the next run's sweep
+			const cwd = (trialDir = await this.env.worktree(repo, base, branch, name));
+			const where = testsWhere(job, cfg);
+			if (where === "none") r.testsNote = "tests not run: no sandbox";
+			const tests = where === "host" || where === "sandbox";
+			const t = replayJob(job, cwd, branch, base, run.costCap, cfg, tests);
+			const box: Job = { ...t, id: name }; // the tests' own container, `crew-<trial>`, removed after each run
+			const runner = testRunnerFor(box, this.runTests, this.docker);
+			const home = dirname(this.store.dir);
+			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job).granted]; // what a job of this repo gets today
+			const tier2 = settingsTier2Globs(repo, home);
+			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
+				const res = await this.trials.step(run, () => spent(run), {
+					role, sessionId: `${name}-${role}-r${t.round}`, model: cfg.models[role], tools: cfg.tools[role], prompt, cwd, resume: false,
+					...(job.allowedCommands ? { allowedCommands: job.allowedCommands } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}),
+				}, cfg.sandbox);
+				r.bench.cost += res.cost;
+				run.costTotal = spent(run);
+				if (res.asks?.length || res.ungrantable?.length) touch("park");
+				await verify();
+				return res;
+			};
+			const stop = (c: TouchCause) => ((r.status = "stopped"), (r.stop = c), touch(c));
+			const thePlan = (await step("planner", plannerPrompt(t))).text;
+			if (!skipsPlan(job)) touch("plan");
+			let feedback: string | undefined;
+			let [fixes, reviews] = [0, 0];
+			while (true) {
+				const head0 = await this.env.headOf(cwd);
+				await step("worker", workerPrompt(t, thePlan, feedback, true));
+				r.bench.rounds = t.round;
+				// Before the commit: the worktree shares its branches with your repo, so a commit on another branch would land on yours.
+				if ((await this.env.branchOf(cwd)) !== branch) throw (touch("branch"), new Error(`the worker left ${branch}: nothing committed`));
+				if (cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("the worker made a git repository inside the trial: nothing committed (its config could run commands on the host)"); // as the job flow and improve
+				await this.env.commitAll(cwd, `bench: worker round ${t.round} (crew)`);
+				const head = (trial.tip = await this.env.headOf(cwd));
+				this.save(run);
+				if (head === head0) return void stop("commit");
+				if (tests) {
+					const res = await runTestsTidy(this.tidy, cwd, t.testCommand!, runner).finally(() => (box.sandbox ? removeSandbox(box.sandbox, this.docker).catch(() => undefined) : undefined));
+					t.tested = { sha: head, exitCode: res.exitCode, ...(res.exitCode && res.output ? { output: res.output.slice(-4000) } : {}) };
+					r.bench.testsPassed = res.exitCode === 0;
+					await verify();
+					if (res.exitCode !== 0) {
+						if (fixes >= MAX_TEST_FIXES) return void stop("tests");
+						[fixes, feedback] = [fixes + 1, undefined];
+						t.round++;
+						continue;
+					}
+					fixes = 0;
+				}
+				const report = withoutFindings((await step("reviewer", reviewerPrompt(t, thePlan))).text);
+				reviews++;
+				const verdict = reviewVerdict(report);
+				if (verdict) r.bench.verdict = verdict;
+				if (verdict === "APPROVE") {
+					if (!skipsPush(job)) touch("push");
+					return;
+				}
+				if (verdict === "NEEDS HUMAN") return void stop("tier2");
+				if (verdict === undefined) return void stop("verdict");
+				if (reviews >= cfg.maxReviewRounds) return void stop("rounds");
+				feedback = report;
+				t.round++;
+			}
+		} catch (e) {
+			r.status = "error"; // also a job the cap or a changed checkout cut off: its numbers are not a whole replay
+			r.error = e instanceof Error ? e.message.slice(0, 500) : String(e);
+			if (e instanceof BudgetExceeded || e instanceof RealRepoTouched) throw e;
+		} finally {
+			r.bench.touches = Object.values(r.touches).reduce((a, n) => a + (n ?? 0), 0);
+			r.bench.cost = Math.round(r.bench.cost * 10_000) / 10_000;
+			if (trialDir && r.trial && (await this.env.branchOf(trialDir).catch(() => "")) === branch) r.trial.tip = await this.env.headOf(trialDir).catch(() => r.trial!.tip); // the trial's own commits; unreadable: the last one recorded
+			if (r.trial) await this.removeTrial(r.trial).catch((e: Error) => (r.cleanup = e.message.slice(0, 300)));
+		}
+	}
+
+	private async removeTrial(t: BenchTrial): Promise<void> {
+		await this.env.removeWorktree(t.repo, t.name, t.branch, t.tip);
+		t.removed = true;
+	}
+
+	/**
+	 * A killed run (Ctrl-C, a crash) never got to its cleanup: its trials stay, and its file says running. Before a run, each trial that a
+	 * run whose process is gone recorded in its own file loses its worktree and branch (only at the tip it recorded), and that run is marked
+	 * failed. Never a branch found by its name alone. Best effort: a failure goes in the notes.
+	 */
+	private async sweep(run: BenchRun): Promise<void> {
+		const ids = existsSync(this.dir) ? readdirSync(this.dir).filter((f) => /^b[a-z0-9]+\.json$/.test(f)).map((f) => f.slice(0, -5)) : [];
+		for (const id of ids) {
+			const dead = id === run.id ? undefined : this.load(id);
+			if (dead?.status !== "running" || alive(dead.pid, dead.createdAt)) continue;
+			for (const j of dead.jobs ?? []) {
+				if (j.trial && !j.trial.removed) await this.removeTrial(j.trial).catch((e: Error) => (j.cleanup = run.note = `${run.note ? `${run.note}; ` : ""}${dead.id}: ${e.message.slice(0, 200)}`));
+			}
+			this.save({ ...dead, status: "failed", note: "its process ended before the run did; the next run removed the trials it recorded" });
+		}
+	}
+
+	private load(id: string): BenchRun | undefined {
+		try {
+			return /^b[a-z0-9]+$/.test(id) ? (JSON.parse(readFileSync(join(this.dir, `${id}.json`), "utf8")) as BenchRun) : undefined;
+		} catch {
+			return undefined; // no file, or a broken one: no live run owns it
+		}
+	}
+
+	private save(run: BenchRun): void {
+		mkdirSync(this.dir, { recursive: true });
+		writeFileSync(join(this.dir, `${run.id}.json`), JSON.stringify(run, null, 2), { mode: 0o600 });
+	}
+}
+
+const side = (s: BenchSide) => `${s.verdict ?? "no verdict"}, tests ${s.testsPassed === undefined ? "not run" : s.testsPassed ? "passed" : "failed"}, ${s.rounds} round${s.rounds === 1 ? "" : "s"}, touches ${s.touches ?? "unknown"}, $${s.cost.toFixed(2)}`;
+const totalLine = (t: BenchTotals) => `${t.approved}/${t.jobs} approved, tests passed ${t.testsPassed}/${t.testsRun}, ${t.rounds} rounds, ${t.touches} touches (${t.touchesKnown} jobs known), $${t.cost.toFixed(2)}`;
+
+/** What `crew bench` prints at the end. */
+export function formatBench(run: BenchRun): string {
+	return [
+		`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}  engine ${run.engine}${run.note ? `  (${run.note})` : ""}`,
+		...run.jobs.flatMap((j) => [
+			`  ${j.jobId}  ${j.status}${j.stop ? ` (${j.stop})` : ""}${j.error ? `: ${j.error}` : ""}${j.testsNote ? `; ${j.testsNote}` : ""}  ${j.task}`,
+			`    now:    ${side(j.bench)}${Object.keys(j.touches).length ? ` [${Object.entries(j.touches).map(([c, n]) => `${c} ${n}`).join(", ")}]` : ""}`,
+			`    before: ${side(j.original)}`,
+			...(j.cleanup ? [`    cleanup failed: ${j.cleanup}`] : []),
+		]),
+		...(run.totals ? [`  total now:    ${totalLine(run.totals.bench)}`, `  total before: ${totalLine(run.totals.original)}`] : []),
+		`  saved: ${run.id}.json in crew's bench folder`,
+	].join("\n");
+}

@@ -4,6 +4,7 @@ import type { StartSetup } from "./flow-new-job.ts";
 import type { IssueRef } from "./issues.ts";
 import type { ReviewComment } from "./fix-review.ts";
 import type { Answer, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
+import type { JobEvent } from "./job-events.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
@@ -257,6 +258,8 @@ export interface Job {
 	personApproved?: true;
 	/** Auto merge and the revert net (#116, #189, src/auto-merge.ts). */
 	autoMerge?: AutoMergeState;
+	/** Each stop for a person and each person's answer (#177, src/job-events.ts). Absent: a job saved before, whose touches are unknown. */
+	events?: JobEvent[];
 }
 
 /** One bug or idea from a step's `crew-issues` block, checked and cleaned (model text). */

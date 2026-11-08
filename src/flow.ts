@@ -13,6 +13,7 @@ import { roleStep } from "./flow-role-step.ts";
 import { baseAgain, filedCall, onJobBranch, reviewAgain, stopped, tryAuto, workerAgain } from "./flow-auto.ts";
 import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { afterReproducer } from "./flow-repro.ts";
+import { personEvent, stopEvent } from "./job-events.ts";
 import { fileAll, pendingFindings, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
@@ -116,6 +117,7 @@ export class Crew {
 
 	/** A person approved a triage stop (#114): crew files and assigns the issue, then sets the job up as `start` would have. */
 	private async triaged(job: Job): Promise<Job> {
+		personEvent(job, "approve");
 		const held = await fileTaskIssue(this.actions, job, () => this.store.save(job));
 		return held ? this.stop(job, held.status, held.note) : this.setUp(Object.assign(job, { status: "planning", note: undefined }), job.baseRepo ?? job.repo, job.startOptions ?? {});
 	}
@@ -147,6 +149,7 @@ export class Crew {
 			let to = next[job.status];
 			if (!to) throw new Error(`Job ${id} is ${job.status}; nothing to approve`);
 			checkAsks(job, asks);
+			personEvent(job, "approve"); // a person touch (#177)
 			if (result !== undefined && job.status !== "needs_human") throw new Error(`Job ${id} is ${job.status}; --result is for going on from needs_human`);
 			if (base !== undefined) job.prBase = await checkedPrBase(job, base, this.actions);
 			if (job.status === "needs_human") {
@@ -170,7 +173,7 @@ export class Crew {
 		if (denied) return denied;
 		if (!(await requestStop(this.store.dir, id))) throw new Error(`Job ${id}: another crew process still runs it; it was asked to stop at its next check. Reject again in a minute.`);
 		return withJobLock(this.store.dir, id, async () => {
-			const job = await this.settle(this.stop(this.store.load(id), "cancelled", note ?? "rejected by human"));
+			const job = await this.settle(this.stop(personEvent(this.store.load(id), "reject"), "cancelled", note ?? "rejected by human"));
 			await abortSyncMerge(this.actions, job, () => this.store.save(job)); // the checkout is not left mid-merge
 			await releaseIssue(this.actions, job, () => this.store.save(job));
 			return job;
@@ -197,6 +200,7 @@ export class Crew {
 			const job = this.store.load(id);
 			if (takeCostCap(job, this.store.dir, true)) this.store.save(job); // a cap sent to a run that ended first (#113)
 			if (costCap !== undefined) setCostCap(job, costCap, this.store);
+			personEvent(job, "resume"); // a failed or over_budget job that runs again (#177)
 			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && job.costTotal <= job.costCap))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
 			return this.advance(isRunning(job) ? { ...job, note: undefined } : job); // the old stop reason is not true while it runs (#74)
 		});
@@ -385,6 +389,7 @@ export class Crew {
 		job.note = [note, left].filter(Boolean).join("; ") || undefined;
 		if (status !== "failed" && status !== "over_budget") delete job.resumeFrom;
 		tidyAsks(job);
+		stopEvent(job); // for the outcome metrics (#177)
 		stopped(dirname(this.store.dir), job); // the outcome of its decisions, a call for the summary (#208, #182)
 		this.store.save(job);
 		return job;

@@ -7,6 +7,7 @@ import { defaultPiDir, gatePackageInstalled, gatePackageSources } from "../engin
 import { claudeLoginHint, defaultClaudeCommand, hasClaudeLogin } from "../engines/claude.ts";
 import { missingGateRules } from "../engines/durable-gate.ts";
 import type { GhExec } from "../pr.ts";
+import { STEP_VARS } from "../step-guard.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
 export type Exec = GhExec;
@@ -174,7 +175,11 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? `from ${jev}` : "missing", hint: jev ? undefined : JEV_HINT });
 
 	const names = Object.keys(env).filter((k) => k.startsWith("CREW_") && env[k]);
-	out.push({ id: "env", name: "CREW_* variables", status: "ok", detail: names.join(", ") || "none set" });
+	// A step variable, even empty, makes crew refuse every person-only command the panel starts (src/step-guard.ts).
+	const stepVars = STEP_VARS.filter((k) => env[k] !== undefined);
+	out.push(stepVars.length
+		? { id: "env", name: "CREW_* variables", status: "warn", detail: `${stepVars.join(", ")} set: crew takes this panel for a crew step and refuses approve, run, resume and the other actions for you`, hint: `Start crew panel from a shell without ${stepVars.join(", ")} (unset ${stepVars.join(" ")}).` }
+		: { id: "env", name: "CREW_* variables", status: "ok", detail: names.join(", ") || "none set" });
 
 	const lock = boardState(o.home);
 	out.push(

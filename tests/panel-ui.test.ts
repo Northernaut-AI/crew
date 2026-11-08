@@ -1132,6 +1132,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("the service worker caches the new module under a new name", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
-		assert.match(sw, /crew-panel-v29/);
+		assert.match(sw, /crew-panel-v30/);
 	});
 });

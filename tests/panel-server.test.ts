@@ -339,7 +339,7 @@ describe("panel server", () => {
 
 	test("JSON routes", async () => {
 		const { base, auth } = await boot();
-		const j = async (path: string) => (await fetch(`${base}${path}`, { headers: auth })).json() as Promise<{ id: string; lock: { locked: boolean }; checks: unknown }>;
+		const j = async (path: string) => (await fetch(`${base}${path}`, { headers: auth })).json() as Promise<{ id: string; lock: { locked: boolean }; checks: unknown; metrics: { days: number } }>;
 		assert.equal((await j(`/api/jobs/${ID}`)).id, ID);
 		assert.equal((await fetch(`${base}/api/jobs/not-an-id`, { headers: auth })).status, 400);
 		assert.equal((await fetch(`${base}/api/jobs/j000000000000zzzz`, { headers: auth })).status, 404);
@@ -347,6 +347,7 @@ describe("panel server", () => {
 		assert.ok(Array.isArray(await j("/api/improve")));
 		assert.equal((await j("/api/board")).lock.locked, false);
 		assert.ok(Array.isArray((await j("/api/system")).checks));
+		assert.equal((await j("/api/system")).metrics.days, 30, "the System page's Outcomes card (#177)");
 		assert.ok(Array.isArray(await j("/api/runs")));
 	});
 

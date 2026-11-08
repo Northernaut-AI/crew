@@ -266,7 +266,7 @@ Crew does not load `.env` files. Set the variables in your shell. See `.env.exam
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CREW_HOME` | `~/.crew` | The folder for jobs, worktrees, trials, improve runs and panel files. |
+| `CREW_HOME` | `~/.crew` | The folder for jobs, worktrees, trials, improve and bench runs and panel files. |
 | `CREW_PI` | `pi` (`pi.cmd` on Windows) | The command for each step. **It has the permission gate only if Pi loads the northernaut-pi package.** The panel keeps your value for the `crew` profile, and uses `pi` for `crew-plain`. `CREW_ENGINE=durable` does not run it for steps. The durable and Claude Code engines run it as `pi auth print-api-key --provider typesafe`, for Jev's key, when `TYPESAFE_API_KEY` is not set (#205): a key found is kept for the job process, a failure is asked again at most once a minute. Tests set it to a path that does not exist, so they never run your Pi. |
 | `CREW_PI_NO_EXTENSIONS` | not set | `1` adds `--no-extensions` to each step, so Pi loads no package and no gate. The panel sets it for `crew-plain`, and clears it for `crew`. A step on a repo with a `sandbox` is refused with it, because bash would run on the host. |
 | `CREW_PI_REPO` | `~/dev/northernaut-pi` | Your northernaut-pi checkout. The panel's System tab reads skills and branches from it, the durable engine reads the gate rules from it (it needs ab2a368 or later, with `crewStateHit`, `outsidePathsInCommand` and `parseTier2Globs`, and does not start a step without them), and `crew improve` edits its skills unless you pass `--pi`. |
@@ -402,7 +402,8 @@ All paths are under `CREW_HOME` (default `~/.crew`).
   board-pass-<folder>-<hash>.lock  held during one board pass in that repo
   board-claim.lock         held for seconds while a job for an issue or a PR fix starts
   improve/<run>.json       improve run records
-  trials/                  improve trial worktrees and skill copies, kept for inspection
+  bench/<run>.json         crew bench run records (#178), mode 0600
+  trials/                  improve trial worktrees and skill copies, kept for inspection; crew bench's worktrees, removed after each job
   panel/
     token                  the panel's access token, mode 0600
     runs/<run>.json        a record for each panel action
@@ -410,5 +411,7 @@ All paths are under `CREW_HOME` (default `~/.crew`).
 ```
 
 `decisions.jsonl` has one JSON line for each decision: `repo` (the job's main checkout as git's top level, real path, lower case on Windows and macOS; a line written before is keyed so when read), `command` (exact, trimmed), `decision` (`granted` or `rejected`), `by` (`person`, `judge` or `precedent`), `job` and `time`. A job's end adds `{ job, outcome, time }` (`merged` when it is done, `rejected` when it is cancelled, `reverted` when it is marked so), and a **Remove** adds `{ repo, command, removed: true, time }`. Crew only appends to it; a broken line is skipped. Only your lines are precedents. Crew never writes a command with a secret in it, a person-only crew command, or one with a character you cannot see. It is crew's state: the gate keeps every step out of it.
+
+A job file's `events` (#177, ADR 0025) lists each stop for a person and each answer of a person (`{ time, kind: "stop" | "person", cause, act? }`, at most 200): `crew stats` and the panel's **Outcomes** count person touches from it. A job saved before has none, and its touches are unknown.
 
 Crew does not delete `trials/`; you can delete it by hand when nothing runs. In `panel/runs/`, finished runs beyond the newest 200, or older than 30 days, are deleted when a run starts (#45).

@@ -1,6 +1,7 @@
 import { parkedConfirm, parkedHint, parkedOn, parkedWhy } from "/asks.js";
 import { answersHtml, grantScope, summaryHtml } from "/layers.js";
 import { autoMergeHtml } from "/merge.js";
+import { outcomesHtml } from "/metrics.js";
 import { boardScreen } from "/board.js";
 import { canChangeCap, capCopy } from "/budget.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, formatElapsed, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
@@ -282,6 +283,7 @@ async function systemScreen() {
 		${s.branches.improve.length ? `<p>Waiting for review:</p>${s.branches.improve.map((b) => `<div class="cmd"><code>${esc(b)}</code></div>`).join("")}` : `<p class="muted">No improve/* branches.</p>`}
 		<h2>Skills (${s.skills.length})</h2>
 		<div class="grid">${s.skills.map((k) => `<div class="card plain"><b>${esc(k.name)}</b><div class="meta">${esc(k.description)}</div></div>`).join("") || `<p class="muted">Not found.</p>`}</div>
+		${outcomesHtml(s.metrics)}
 		<h2>Pi sessions</h2>
 		<div class="grid">${s.sessions.slice(0, 20).map((x) => `<div class="card plain">${esc(x.name)}<div class="meta">${esc(time(x.modifiedAt))} · ${Math.round(x.bytes / 1024)} KB</div></div>`).join("") || `<p class="muted">None.</p>`}</div>
 	</div>`;

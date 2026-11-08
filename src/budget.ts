@@ -102,6 +102,13 @@ export function remainingUsd(job: Job, store: Store, now = new Date(), reserved 
 	return Math.min(own, settings.spendCapUsd - spentUsd - (reserved ? reservedUsd(dirname(store.dir), job.id, now) : 0));
 }
 
+/** What crew's spending cap for all jobs has left, less every running step's reservation; Infinity with no cap. For the trial steps of crew improve and crew bench, which are in no job. */
+export function spendingLeftUsd(store: Store, now = new Date()): number {
+	const settings = readSettings(dirname(store.dir));
+	if (settings.spendCapUsd === undefined) return Infinity;
+	return settings.spendCapUsd - spendReport(settings, readableJobs(store.dir), now).spentUsd - reservedUsd(dirname(store.dir), undefined, now);
+}
+
 /**
  * A step's budget, reserved against crew's spending cap while it runs (#200): `<CREW_HOME>/spend-reservations.json`, one entry per running
  * step (job, step, amount, time, the crew process's pid), changed only under its lock (the job lock's file lock, `spend-reservations` in

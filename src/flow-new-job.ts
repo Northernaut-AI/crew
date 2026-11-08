@@ -33,7 +33,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 	const globs = opts.ci ? undefined : riskMapGlobs(repo);
 	const job: Job = {
 		id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
-		steps: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
+		steps: [], events: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
 		...(opts.issue !== undefined ? { issue: opts.issue, ...(opts.issueRepo ? { issueRepo: opts.issueRepo } : {}) } : {}),
 		...(opts.assignedByCrew ? { assignedByCrew: true } : {}),
 		...(opts.fixBranch ? { pushTo: opts.fixBranch, ...(opts.mergeBase ? { mergeBase: opts.mergeBase } : {}), ...(opts.fixPr ? { fixPr: opts.fixPr } : {}), ...(opts.reviewComments ? { reviewComments: opts.reviewComments, ...(opts.reviewNote ? { reviewNote: opts.reviewNote } : {}) } : {}) } : {}),

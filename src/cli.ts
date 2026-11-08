@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
-import { refuseNewJob, reservedUsd, spendLine, spendReport } from "./budget.ts";
+import { refuseNewJob } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
@@ -11,7 +11,9 @@ import { mergePr, readyPr } from "./pr.ts";
 import { catchesUp, catchUpAutoMerges, driveAutoMerge, mergeDeps } from "./auto-merge.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
-import { keptLine, keptOnApprove, PERSON_ONLY } from "./decisions.ts";
+import { keptLine, keptOnApprove } from "./decisions.ts";
+import { refusedInStep } from "./step-guard.ts"; // a crew step gets no person-only command (#78, ADR 0025)
+export { refusedInStep } from "./step-guard.ts";
 import { precedentsMain } from "./precedents-cli.ts";
 import { summaryLines, summaryReport } from "./calls.ts";
 import { fallbackNotes } from "./flow-fallback.ts";
@@ -26,7 +28,7 @@ import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
 import { proofOnlySkips } from "./run-options.ts";
-import { formatStats, jobStats } from "./stats.ts";
+import { benchMain, realBench, statsMain } from "./stats-cli.ts";
 import { dropSentCap, withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
@@ -54,7 +56,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew publish --handoff <dir> --repo <path> [--result <file>]
                                       push a verified hand-off and open its draft PR; exit 0 PR, 1 failed
   crew status [<job>]                 list jobs, or show one
-  crew stats [--json]                 step time (p50, p95) and cost per role, from all jobs; crew's spending cap and the spend in its window
+  crew stats [--days <n>] [--folder <path>] [--json]   step time (p50, p95) and cost per role, from all jobs; crew's spending cap and the spend in its window;
+                                      person touches by cause, rounds, park rate, automatic answers, PRs, for jobs of the last --days (default 30)
   crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post] [--once]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands for the step that runs again
                                       (--asks: only if they are still the ones you saw), and keep them for later jobs of this repo (--once: keep none); --result: what you did or found, for the next step;
                                       a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job
@@ -66,6 +69,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       --cap-only: only save the cap, never run the job (the panel's Change cost cap)
   crew log <job> [planner|reproducer|worker|reviewer|coach|triager]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
+  crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
+                                      models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
@@ -203,14 +208,6 @@ export async function deleteJob(store: Store, actions: Pick<GitActions, "removeW
 	});
 }
 
-/** A crew step gets no person-only command (`PERSON_ONLY`, src/decisions.ts, #78). */
-
-export function refusedInStep(cmd: string | undefined, rest: string[], env: NodeJS.ProcessEnv = process.env): string | undefined {
-	if (!env.CREW_ROLE || !cmd) return undefined;
-	if (!PERSON_ONLY.has(cmd) && !(cmd === "issues" && rest.includes("--file"))) return undefined;
-	return `crew ${cmd} is for a person, and this runs inside a crew ${env.CREW_ROLE} step (CREW_ROLE is set)`;
-}
-
 async function main(argv: string[]) {
 	const [cmd, ...rest] = argv;
 	const refused = refusedInStep(cmd, rest);
@@ -263,12 +260,11 @@ async function main(argv: string[]) {
 		case "status":
 			console.log(rest[0] ? summary(store.load(rest[0])) : [store.list().map(summary).join("\n\n") || "no jobs", ...summaryLines(summaryReport(home))].join("\n\n")); // the summary of calls that can wait (#182)
 			return;
-		case "stats": {
-			const jobs = store.list();
-			const stats = { ...jobStats(jobs), spend: spendReport(readSettings(home), jobs, new Date(), reservedUsd(home)) }; // crew's spending cap and its window (#112), and running steps' reservations (#200)
-			console.log(rest.includes("--json") ? JSON.stringify(stats, null, 2) : `${formatStats(stats)}\n${spendLine(stats.spend)}`);
+		case "stats": // and the outcome metrics (#177)
+			return void console.log(statsMain(rest, store, home));
+		case "bench": // past jobs again with today's skills, prompts, models and engine (#178)
+			process.exitCode = await benchMain(rest, store, { out: console.log, err: console.error }, { configFor: settingsConfigFor(home), bench: () => realBench(store, home) });
 			return;
-		}
 		case "approve":
 			{
 				const { id, base, asks, result, post, once } = approveArgs(rest);

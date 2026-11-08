@@ -39,6 +39,16 @@ describe("panel health", () => {
 		assert.doesNotMatch(JSON.stringify(r), /SECRET/);
 	});
 
+	test("a step variable in the panel's own environment, even empty, is a warning: crew would refuse every action for you (review B2)", async () => {
+		const { home, piDir } = fixture();
+		const exec = fakeExec({});
+		const blank = byId(await checkHealth({ home, piDir, exec, env: { CREW_ROLE: "", CREW_PI: "pi" }, piRepo: join(home, "no-pi") }), "env");
+		assert.equal(blank.status, "warn");
+		assert.match(blank.detail, /CREW_ROLE set: crew takes this panel for a crew step/);
+		assert.match(blank.hint ?? "", /unset CREW_ROLE/);
+		assert.equal(byId(await checkHealth({ home, piDir, exec, env: { CREW_PI: "pi" }, piRepo: join(home, "no-pi") }), "env").status, "ok");
+	});
+
 	describe("the gate's version (northernaut-pi ab2a368, #22)", () => {
 		const CURRENT = join(import.meta.dirname, "fixtures", "gate-rules.ts");
 		/** A gate at `dir`: the ab2a368 snapshot, or 37cf2a1's names (a text check of crew's state only). */

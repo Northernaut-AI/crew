@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { GitActions, gitIn } from "../actions.ts";
 import { pinConfig } from "../git-guard.ts";
 import { splitArgs, validateCheck } from "./checks.ts";
@@ -24,6 +24,7 @@ function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Pro
 let NO_HOOKS = "";
 
 async function git(args: string[], cwd: string): Promise<string> {
+	if (!existsSync(cwd)) throw new Error(`git ${args[0]}: no folder ${cwd}`); // a spawn in a missing folder fails, but its timeout timer kept the process alive
 	const r = await run("git", ["-c", "core.fsmonitor=false", ...(NO_HOOKS ? ["-c", `core.hooksPath=${NO_HOOKS}`] : []), ...args], cwd);
 	if (r.code !== 0) throw new Error(`git ${args.join(" ")} -> ${r.code}: ${r.err}`);
 	return r.out;
@@ -89,6 +90,23 @@ export class GitTrialEnv implements TrialEnv {
 			await pinConfig(gitIn, path); // crew commits the trial worker's changes there (#80)
 		}
 		return path;
+	}
+
+	/**
+	 * crew bench (#178): removes trial `name`'s worktree (under the trials folder) and its branch `bench/<run>-<job>` from `repo`. The
+	 * branch goes only while its tip is `tip`, the commit the run recorded: a commit nobody recorded keeps it. Each part runs even when the
+	 * other fails.
+	 */
+	async removeWorktree(repo: string, name: string, branch: string, tip: string): Promise<void> {
+		const path = resolve(this.root, name);
+		if (!/^b\d{12}[a-z0-9]{4}-j\d{12}[a-z0-9]{4}$/.test(name) || branch !== `bench/${name}` || dirname(path) !== resolve(this.root)) throw new Error(`refusing to remove ${path} (${branch}): not a crew bench trial`);
+		const errors: string[] = [];
+		if (existsSync(path)) await git(["worktree", "remove", "--force", path], repo).catch((e: Error) => errors.push(e.message));
+		await git(["worktree", "prune"], repo).catch((e: Error) => errors.push(e.message));
+		const now = await git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repo).catch(() => undefined);
+		if (now !== undefined && now !== tip) errors.push(`kept ${branch}: its tip ${now.slice(0, 7)} is not the commit crew bench recorded (${tip.slice(0, 7)})`);
+		else if (now !== undefined) await git(["branch", "-D", branch], repo).catch((e: Error) => errors.push(e.message)); // -D: unmerged, but every commit on it is the run's
+		if (errors.length) throw new Error(errors.join("; "));
 	}
 
 	headOf(path: string): Promise<string> {
