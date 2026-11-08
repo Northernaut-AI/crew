@@ -7,7 +7,8 @@ import { join, posix } from "node:path";
 import { after, describe, test } from "node:test";
 import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_MS, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
-import { gateDecision, grantableAsk, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, needsJev, readsEnv } from "../src/engines/durable-gate.ts";
+import { gateDecision, grantableAsk, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, needsJev } from "../src/engines/durable-gate.ts";
+import { readsEnv } from "../src/engines/env-readers.ts";
 import { askJev, type Classify, jevAccess, jevClassifier, jevKey, jevQuestion, knownJevKey, PI_RETRY_MS, type RunPi, withJevNote } from "../src/engines/jev.ts";
 import { brokerNote, JEV_ACCEPT_MS, JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS, jevChannelPath, MAX_JEV_REQUEST, startJevBroker, stepBroker } from "../src/engines/jev-broker.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
@@ -261,7 +262,7 @@ describe("the Claude Code gate asks Jev last (#205)", () => {
 	test("the hook process: Jev's answer through CREW_JEV_CHANNEL and CREW_JEV_TOKEN, logged; a broker gone or silent refuses in time", async (t) => {
 		const snap = mkdtempSync(join(tmpdir(), "crew-jev-snap-"));
 		t.after(() => rmSync(snap, { recursive: true, force: true }));
-		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts"]) copyFileSync(join(import.meta.dirname, "..", "src", "engines", f), join(snap, f));
+		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts"]) copyFileSync(join(import.meta.dirname, "..", "src", "engines", f), join(snap, f));
 		copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(snap, "gate-rules.ts"));
 		writeFileSync(join(snap, "package.json"), '{ "type": "module" }\n');
 		const log = join(tmp, "hook-log.jsonl");
@@ -315,7 +316,9 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		"cat /proc/self/env?ron", "xargs -0 -n1 < /proc/self/env*", "cat /proc/self/e[n]viron", "strings /proc/1/envir*", "cat /proc/$$/environ",
 		"node -p 'require(\"process\").env'", "node -e 'const {env}=process;console.log(env)'", "node -e 'const {env:e}=process;console.log(e)'", "node -p 'process[\"env\"]'", "ruby -e 'puts ENV.to_h'", "ruby -e 'p ENV'",
 		"awk 'BEGIN{for(k in ENVIRON)print k}'", "python3 -c 'import os; print(os.environb)'", "python3 -c 'import posix;print(posix.environ)'", "php -r 'print_r($_ENV);'", "php -r 'var_dump($_SERVER);'", "php -r 'print_r(getenv());'",
-		"deno eval 'console.log(Deno.env.toObject())'", "busybox env", "command env", "nice env", "timeout 5 env", "sudo -E env", "go env", "npm run env", "env -0", "cmake -E environment", "Rscript -e 'Sys.getenv()'"];
+		"deno eval 'console.log(Deno.env.toObject())'", "busybox env", "command env", "nice env", "timeout 5 env", "sudo -E env", "npm run env",
+		// Round 3: a program by its name, a shell after a wrapper or `|&`, interpreter names with quotes inside, more command positions.
+		"/usr/bin/jq -n env.PATH", "jq.exe -n env.PATH", "x | sudo sh", "x |& sh", "echo hello | bash", "node -e \"console.log(process.e\"\"nv)\"", "perl -e \"print %E''NV\"", "sudo env", "x | env", "FOO=1 env", "if true; then set; fi", "echo $(env)", "echo `env`", "find . -exec env \\;", "env -0", "cmake -E environment", "Rscript -e 'Sys.getenv()'"];
 	test("a command that reads the environment never reaches Jev, in the Claude Code gate: the plain unchecked refusal, grantable", async (t) => {
 		const asked: string[] = [];
 		const b = await startJevBroker(tmp, async (c) => (asked.push(c), 0));
@@ -332,7 +335,9 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		}
 		assert.deepEqual(asked, [], "Jev was never asked");
 		// The real Windows run's commands (Jev allowed them through the broker) and others that are no environment reader.
-		for (const c of ["npm test", "node --test 2>&1 | tail -15", "node --test 2>&1 | tail -15 ; git status --short", "node --env-file=.env x.js", "set -e; npm test", "export FOO=1", "declare FOO=1", "cd venv && pytest", "git diff a...b", "cat environment.md", "echo $HOME", "echo `date`", "ps", "ps -p 1", "node x.js", "bash x.sh"]) assert.equal(readsEnv(c), false, c);
+		for (const c of ["npm test", "node --test 2>&1 | tail -15", "node --test 2>&1 | tail -15 ; git status --short", "node --env-file=.env x.js", "set -e; npm test", "export FOO=1", "declare FOO=1", "cd venv && pytest", "git diff a...b", "cat environment.md", "echo $HOME", "echo `date`", "ps", "ps -p 1", "node x.js", "bash x.sh",
+			// Round 3: a reader word that is no command is no reader.
+			"git commit -m \"Set the timeout\"", "npm test -- --grep \"env check\"", "cat README.md | grep -i set", "go env", "grep -rn env src", "echo set", "git log --grep=printenv", "cat x | node script.js"]) assert.equal(readsEnv(c), false, c);
 	});
 
 	test("isSecret and withoutSecrets: every kind of secret name, a URL with a password; the rest stays", () => {

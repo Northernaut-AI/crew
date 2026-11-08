@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { CommandAsk, NotGrantable } from "../types.ts";
+import { readsEnv } from "./env-readers.ts";
 
 /** Crew's changes to the gate's Tier 2 list (northernaut-pi `Tier2Extra`, ADR 0004): a plain list adds globs; `{ add, exclude }` also leaves built-in entries out. */
 export type Tier2Extra = string[] | { add: string[]; exclude: string[] };
@@ -149,54 +150,6 @@ function decide(input: GateInput, rules: GateRules): { block: true; reason: stri
 /** northernaut-pi permission-gate.ts: Jev's rating at or above which a command is refused, and how much of a command Jev gets (#205). */
 export const JEV_THRESHOLD = 0.3;
 export const JEV_MAX_CHARS = 4000;
-
-/** Shells, and interpreters that run a here-string or here-document (`tclsh <<< ...`, `python3 <<EOF`). */
-const SHELLS = /^(sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd)(\.exe)?$/;
-const INTERPRETERS = /^(tclsh|wish|python\d*(\.\d+)?|node|perl|ruby|php|lua|rscript|deno|bun|awk|gawk)(\.exe)?$/;
-
-/**
- * Whether a command reads the process environment (#205): Jev's question is about damage only, so it rates printing a secret as safe.
- * A second net: since #205 a step's environment holds no secret (`withoutSecrets`), and a built name (`'e'+'nv'`) passes this check
- * (ADR 0022 says why only a sandbox closes that). Words are read with quotes and backslashes dropped (`e'nv'`), per shell segment:
- * - `env`, `printenv` and `compgen` as a word anywhere (`bash -c env`, `/usr/bin/env`, `env.exe`);
- * - `set` not followed by an option (`set > f`, `{ set; }`, `bash -c set`; `set -e` is fine), `export`, `declare` and `typeset` not
- *   followed by a name (`export -p`, bare `declare`, `bash -lc 'declare -px'`; `export FOO=1` is fine);
- * - `ps` with any word after it that has an `e` or `E` (BSD `axe`, `eww`, `-E`; when in doubt it refuses);
- * - a shell fed on stdin (`| sh`, `sh -s`, `<<<` or `<<` into a shell or an interpreter), and `cmake -E environment`;
- * - `jq` with `env` or `$ENV`; PowerShell's `env:`; a `/proc/` path naming `env` or a glob (`/proc/self/environ`, `/proc/1/env*`);
- * - an interpreter's own: `process.env` (also `process["env"]`, `require("process").env`, `{ env } = process`), `environ` as a word
- *   (`os.environ`, awk's `ENVIRON`), `getenv`, `ENV` (Perl, Ruby, jq), `$_ENV`, `$_SERVER`, `Deno.env`.
- * Wider than needed on purpose: such a command is refused, and a person may grant it.
- */
-export function readsEnv(command: string): boolean {
-	const segments = command.replace(/['"]/g, "").split(/\n|;|&&?|\|\|?|\(|\)|\{|\}/);
-	const named = (w: string | undefined) => w !== undefined && /^[A-Za-z_]\w*(=|$)/.test(w);
-	const bySegment = segments.some((seg) => {
-		// Backslashes as the shell drops them (`pr\intenv`), and as path separators (`C:\bin\env.exe`).
-		const words = seg.trim().split(/[\s<>`]+/).filter(Boolean);
-		const names = words.map((w) => w.replace(/\\/g, "").toLowerCase()).concat(words.map((w) => w.replace(/^.*[\\/]/, "").toLowerCase()));
-		if (names.some((w) => /^(env|printenv|compgen)(\.exe)?$/.test(w))) return true;
-		return words.some((raw, i) => {
-			const w = raw.replace(/\\/g, "").toLowerCase();
-			const next = words[i + 1]?.replace(/\\/g, "");
-			if (w === "set") return !next || !/^[-+]/.test(next);
-			if (w === "export" || w === "declare" || w === "typeset") return !named(next);
-			if (w.replace(/^.*\//, "") === "ps") return words.slice(i + 1).some((a) => /e/i.test(a));
-			const program = w.replace(/^.*[\\/]/, "");
-			if (SHELLS.test(program)) return words.slice(i + 1).some((a) => a === "-s") || /<</.test(seg);
-			if (INTERPRETERS.test(program)) return /<</.test(seg);
-			if (program === "cmake") return words.slice(i + 1).some((a) => a.toLowerCase() === "environment");
-			if (w === "jq") return /\benv\b|\$ENV\b/.test(seg);
-			return false;
-		});
-	});
-	const pipedShell = command.replace(/['"]/g, "").split(/\|(?!\|)/).slice(1).some((seg) => SHELLS.test((seg.trim().split(/\s+/)[0] ?? "").replace(/^.*[\\/]/, "").toLowerCase()));
-	return bySegment || pipedShell
-		|| /\benv:/i.test(command)
-		|| /\/proc\/\S*(env|[*?[])/i.test(command)
-		|| /process\s*(\.\s*env\b|\[\s*["'`]?env)|\)\s*\.\s*env\b|\{\s*env\s*[:},]|\benvironb?\b|getenv|\$_(ENV|SERVER)\b|Deno\s*\.\s*env/i.test(command)
-		|| /\bENV\b/.test(command);
-}
 
 /**
  * The gate's refusal of a command its rules leave unchecked: the one command the Pi gate asks Jev about, after every other rule (#205).
