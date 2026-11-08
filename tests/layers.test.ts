@@ -37,7 +37,7 @@ type Reply = string | ((req: StepRequest) => StepResult | Promise<StepResult>);
  * A local job with its own crew home (`settings`: settings.json). Each role answers from a queue, and a worker step commits; the judge's
  * calls (session `-judge-`) answer from `judge`. `asks`: what the gate refused in each step of a role. The actions log the checkpoint calls.
  */
-function make(o: { replies: Record<string, Reply[]>; asks?: Record<string, (CommandAsk[] | undefined)[]>; judge?: Reply[]; settings?: object; home?: string; cfg?: CrewConfig; tests?: number[]; repoCommands?: string[] }) {
+function make(o: { replies: Record<string, Reply[]>; asks?: Record<string, (CommandAsk[] | undefined)[]>; judge?: Reply[]; settings?: object; home?: string; cfg?: CrewConfig; tests?: number[]; repoCommands?: string[]; holdsBudget?: boolean }) {
 	const home = o.home ?? mkdtempSync(join(tmpdir(), "crew-layers-"));
 	if (o.settings) writeFileSync(join(home, "settings.json"), JSON.stringify(o.settings));
 	const log: string[] = [];
@@ -81,6 +81,7 @@ function make(o: { replies: Record<string, Reply[]>; asks?: Record<string, (Comm
 		async diffSummary() { return " src/a.ts | 1 +\n\n+x"; },
 	};
 	const engine: Engine = {
+		...(o.holdsBudget ? { holdsBudget: () => true } : {}),
 		async runStep(req: StepRequest): Promise<StepResult> {
 			calls.push(req);
 			if (req.sessionId.includes("-judge-")) {
@@ -781,4 +782,12 @@ describe("review round 2", () => {
 		await restoreCheckpoint(repo, sha, head, true, "job");
 		assert.equal(existsSync(join(repo, odd)), false);
 	});
+});
+
+test("merge with #213: on an engine that holds a step to its budget, the judge's call reserves it and releases it after", async () => {
+	let during = "";
+	const p = make({ settings: { spendCapUsd: 100 }, holdsBudget: true, replies: { planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, asks: { worker: [[JEV("npm run build", 0.4)]] }, judge: [(req) => ((during = readFileSync(join(p.home, "spend-reservations.json"), "utf8")), { text: '{"decision": "ask", "reason": "no"}', cost: 0.01 })] });
+	await p.crew.approve((await p.crew.start("t", "/repo")).id);
+	assert.match(during, /-worker-r1"/, "reserved for the parked step while the call ran");
+	assert.doesNotMatch(existsSync(join(p.home, "spend-reservations.json")) ? readFileSync(join(p.home, "spend-reservations.json"), "utf8") : "", /-worker-r1"/, "released after");
 });

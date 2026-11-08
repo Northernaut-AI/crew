@@ -242,7 +242,7 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 
 | Name | Purpose |
 | --- | --- |
-| `judgeGrant` | For a parked worker or reviewer step: checks what the judge may grant, the budget and the checkpoint action, makes the call (`tools: []`, `JUDGE_TIMEOUT_MS`, the cost on the parked step), and on `grant` saves a checkpoint, runs the tests there when crew runs them, records the grant (by `judge`), and sets the same role in the next round with the grant. False: the job parks as before. At most `MAX_JUDGE_CALLS` per job. |
+| `judgeGrant` | For a parked worker or reviewer step: checks what the judge may grant, the budget and the checkpoint action, makes the call (`tools: []`, `JUDGE_TIMEOUT_MS`, the cost on the parked step; on an engine that holds a step to its budget, reserved against the spending cap while it runs, #200), and on `grant` saves a checkpoint, runs the tests there when crew runs them, records the grant (by `judge`), and sets the same role in the next round with the grant. False: the job parks as before. At most `MAX_JUDGE_CALLS` per job. |
 | `judgeRefusal` | Why the judge may not grant a command: no grant can allow it, it reads the environment, it is on the stop list (`commandStop`), Jev rated it at or above `JUDGE_MAX_JEV`, or with no rating it is not one of the repo's own commands (`repoCommands`, `allowedCommands`). |
 | `judgeModel` | The reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level (`higherLevel`); with why. |
 | `judgeAnswer` | The answer, only as exactly `{ "decision": "grant" \| "ask", "reason": "..." }` (a fence around it is fine). |
