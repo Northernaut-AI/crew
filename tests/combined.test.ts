@@ -290,3 +290,24 @@ describe("fix round 1: a failed live check drops the skips that only the proof t
 		assert.doesNotMatch(saved.note ?? "", /turned off the approval skips/);
 	});
 });
+
+describe("fix-INT1: a Claude Code job's models are the ones its config had at the start", () => {
+	test("a worker's edit of the models in .crew.json does not move a later step to Pi, or change the proof", async () => {
+		const cfg = { ...DEFAULTS, models: Object.fromEntries(Object.keys(DEFAULTS.models).map((r) => [r, CLAUDE])) as typeof DEFAULTS.models, fallbacks: {} };
+		const t = tinyCrew({
+			planner: ["| # | Step | Files | Test | Risk |"],
+			worker: [() => ((cfg.models = { ...cfg.models, reviewer: "openrouter/x" }), t.actions.commit("w1"), { text: "did it", cost: 0.1 })], // the worker wrote .crew.json
+			reviewer: ["Verdict: APPROVE"],
+		}, { cfg });
+		const job = await t.crew.start("task", "/repo", { engine: "claude" });
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.deepEqual(t.store.load(job.id).startModels?.models.reviewer, CLAUDE, "saved at the start");
+		const after = await t.crew.approve(job.id);
+		assert.equal(after.status, "awaiting_push_approval", after.note);
+		const reviews = t.engine.calls.filter((c) => c.role === "reviewer").map((c) => c.model);
+		assert.ok(reviews.length === 1 && reviews.every(runsOnClaudeCode), `the reviewer stays on Claude Code: ${reviews.join(", ")}`);
+		const { jobConfig } = await import("../src/config.ts");
+		assert.equal(jobConfig(cfg, t.store.load(job.id)).models.reviewer, CLAUDE);
+		assert.equal(jobConfig(cfg, { models: { reviewer: "anthropic/y" } }).models.reviewer, "anthropic/y", "a Pi job reads its config as before");
+	});
+});

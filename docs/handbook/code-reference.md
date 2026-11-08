@@ -792,6 +792,7 @@ The base branch (#131), for `src/actions.ts`.
 | `repoConfig` | Reads `.crew.json`, with no checks. |
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
 | `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
+| `jobConfig` | A job's config for its steps: `withJobModels`, then a Claude Code job's models and fallbacks as saved at its start (`startModels`), so a worker's edit of `.crew.json` cannot move a step to Pi or change the proof (fix-INT1). |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `sameModel` | The same model, whatever its reasoning level (fallbacks, #181, the judge). |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |

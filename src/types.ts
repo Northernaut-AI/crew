@@ -180,8 +180,7 @@ export interface Job {
 	runTests?: boolean;
 	/** Exit code of `testCommand` before the first worker step. Not 0: the suite already failed, so it cannot block this job. */
 	testsBefore?: number;
-	/** The last run of `testCommand` on a job commit. `output` (the end, cleaned) only when it failed. */
-	/** `setupChanged`: test setup files the diff changed or deleted, so a pass does not prove much (#81). */
+	/** The last run of `testCommand` on a job commit. `output` (the end, cleaned) only when it failed. `setupChanged`: test setup files the diff changed or deleted, so a pass does not prove much (#81). */
 	tested?: { sha: string; exitCode: number; output?: string; setupChanged?: string[] };
 	/** Worker rounds in a row that went to fixing a failing test. */
 	testFixes?: number;
@@ -207,14 +206,15 @@ export interface Job {
 	autoPushed?: boolean;
 	/** `--model`: this job's models, over the settings and `.crew.json`. */
 	models?: Partial<Record<Role, string>>;
+	/** A Claude Code job's models and fallbacks as its config had them at the start (fix-INT1): its steps run on these, never on a later `.crew.json` in its tree. */
+	startModels?: { models: Record<Role, string>; fallbacks?: Partial<Record<Role, string>> };
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */
 	sandboxCfg?: { image: string; network: "none" | "bridge" };
 	/**
-	 * Local jobs, not fix jobs (#131): at the start, the commit the branch starts from (HEAD after setup: origin/<base>, or your
-	 * local base when it is ahead); then the newest commit of origin/<base> the branch has. A job saved before has none until its
-	 * next sync point, which uses `git merge-base HEAD origin/<base>`.
+	 * Local jobs, not fix jobs (#131): at the start, the commit the branch starts from (HEAD after setup: origin/<base>, or your local base when it is
+	 * ahead); then the newest commit of origin/<base> the branch has. A job saved before has none until its next sync point (`git merge-base HEAD origin/<base>`).
 	 */
 	syncedSha?: string;
 	/**

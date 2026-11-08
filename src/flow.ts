@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, workerRoundStop } from "./base-sync.ts";
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from "./budget.ts";
-import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
+import { jobConfig, loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from "./flow-asks.ts";
 import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
@@ -99,7 +99,7 @@ export class Crew {
 		if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) { job.pushUrlWas = pushUrlChange(this.store.dir, repo, job.pushUrl); this.store.save(job); } // before any step; CI pushes with its checkout's credentials (#80)
 		const cancel = await prepareTree(this.actions, job, repo, opts, dirname(this.store.dir), () => this.store.save(job), (note) => this.stop(job, "cancelled", note));
 		if (cancel) return this.stop(job, "cancelled", cancel); // cancelled, not failed: a resume must never fall back to your checkout
-		const ciStop = await afterBranch(this.actions, job, dirname(this.store.dir), configModels(withJobModels(this.configFor(job.repo, job.baseRepo ?? job.repo), job.models))); // the start commit's scripts (#176), a conflict fix's merge (#94), CI's base
+		const ciStop = await afterBranch(this.actions, job, dirname(this.store.dir), configModels(jobConfig(this.configFor(job.repo, job.baseRepo ?? job.repo), job))); // the start commit's scripts (#176), a conflict fix's merge (#94), CI's base
 		return ciStop ? this.stop(job, "needs_human", ciStop) : this.advance(job);
 	}
 
@@ -112,7 +112,7 @@ export class Crew {
 
 	/** New job's duplicate check (#114, src/flow-triage.ts): the stopped job, or undefined once crew filed and assigned the issue. */
 	private triage(job: Job): Promise<Job | undefined> {
-		const cfg = withJobModels(this.configFor(job.repo, job.repo), job.models);
+		const cfg = jobConfig(this.configFor(job.repo, job.repo), job);
 		return runTriage({ actions: this.actions, job, save: () => this.store.save(job), step: (prompt) => this.step(job, "triager", cfg, prompt), stop: (status, note) => this.stop(job, status, note), cancelled: () => cancelRequested(this.store.dir, job.id) });
 	}
 
@@ -220,7 +220,7 @@ export class Crew {
 		if (job.baseRepo !== undefined && job.repo === job.baseRepo) {
 			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
 		}
-		const cfg = withJobModels(this.configFor(job.repo, job.baseRepo ?? job.repo), job.models);
+		const cfg = jobConfig(this.configFor(job.repo, job.baseRepo ?? job.repo), job);
 		const [home, save] = [dirname(this.store.dir), () => this.store.save(job)];
 		const ctx = (engine: Engine): LayerCtx => ({ actions: this.actions, engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }); // the judge (#208)
 		try {
