@@ -298,7 +298,7 @@ async function main(argv: string[]) {
 			if (!ids.length) console.log("nothing to resume");
 			const done: Job[] = [];
 			for (const id of ids) {
-				const job = await (await crewFor(id)).resume(id, costCap, capOnly).then(async (j) => (capOnly ? j : driveAutoMerge(await merges(), j.id)));
+				const job = await (await crewFor(id)).resume(id, costCap, capOnly).then(async (j) => (j.status === "done" && !capOnly ? driveAutoMerge(await merges(), j.id) : j));
 				console.log(summary(job));
 				done.push(job);
 			}
