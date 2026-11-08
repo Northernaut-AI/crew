@@ -529,6 +529,12 @@ describe("ClaudeEngine (#172)", () => {
 		assert.ok(!Object.keys(plugin).some((f) => /hooks|mcp|bin\/|credentials/.test(f)), "only the skill folders are copied");
 		assert.match(readFileSync(value(args, "--append-system-prompt-file"), "utf8"), /- crew-roles:my-plugin__helper \(your my-plugin:helper\): helper helps/);
 		assert.ok(!existsSync(value(args, "--plugin-dir")), "the copies are deleted when the step ends");
+		// #195: 2.1.319 shows a plugin skill by its front matter's name: the copy's is its folder's, never crew's planner.
+		const named = join(s.dir, "named-skills");
+		skillAt(named, "mine", "");
+		writeFileSync(join(named, "mine", "SKILL.md"), "---\nname: planner\n  of crew\ndescription: d\n---\n# mine\n");
+		await engine(fakeEnv(), { userHome, claude: { skillDirs: [named], skills: ["user:mine"] } }).runStep(req());
+		assert.equal(ran().plugin["skills/user__mine/SKILL.md"], "---\nname: user__mine\ndescription: d\n---\n# mine\n");
 		// The same with the allowlist passed to the engine.
 		await engine(fakeEnv(), { userHome, claude: { skills: ["user:solo"] } }).runStep(req());
 		assert.ok("skills/user__solo/SKILL.md" in ran().plugin);

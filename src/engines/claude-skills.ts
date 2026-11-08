@@ -284,6 +284,26 @@ function checkCopy(dir: string, name: string, tools: readonly string[]): string 
 }
 
 /**
+ * 2.1.319 shows a plugin skill by its front matter's `name` (`crew-roles:<name>`): a copy says its own folder name there, so a copy
+ * named `planner` is never shown as crew's `crew-roles:planner`. A name that runs on to indented lines loses them too.
+ */
+function nameCopy(dir: string, copy: string): void {
+	for (const f of readdirSync(dir).filter((x) => /^skill\.md$/i.test(x))) {
+		const file = join(dir, f);
+		const text = readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+		if (frontMatter(text, file) === undefined) continue;
+		const lines = text.split(/\r?\n/);
+		const end = lines.findIndex((l, i) => i > 0 && /^---[ \t]*$/.test(l));
+		const at = lines.findIndex((l, i) => i > 0 && i < end && /^name[ \t]*:/.test(l));
+		if (at < 0) continue;
+		let more = 0;
+		while (at + 1 + more < end && /^[ \t]+\S/.test(lines[at + 1 + more])) more++;
+		lines.splice(at, 1 + more, `name: ${copy}`);
+		writeFileSync(file, lines.join("\n"));
+	}
+}
+
+/**
  * Copies each allowlisted skill into crew's plugin (`skillsDir`, its `skills` folder: crew's own namespace, so a repo's
  * `.claude/skills/<same name>` never takes its place), then checks each copy. `taken`: the plugin's skill names already used.
  * Returns each skill's name as the Skill tool loads it (`<plugin>:<copy>`) and its line for `system.md`.
@@ -295,6 +315,7 @@ export function copyAllowedSkills(skills: readonly AllowedSkill[], skillsDir: st
 		if (taken.includes(s.copy) || names.includes(`${plugin}:${s.copy}`)) throw new Error(`claude.skills names ${s.name}, whose copy ${plugin}:${s.copy} would take the place of another skill; refusing the step`);
 		const dest = join(skillsDir, s.copy);
 		copySkill(s.source, dest, s.name);
+		nameCopy(dest, s.copy);
 		const file = checkCopy(dest, s.name, tools);
 		names.push(`${plugin}:${s.copy}`);
 		lines.push(`- ${plugin}:${s.copy} (your ${s.name}): ${describeSkill(file)}`);
