@@ -142,14 +142,17 @@ const isUnder = (child: string, parent: string) => {
  */
 export function checkSkills(source: string, names: string[], cwd: string): void {
 	if (existsSync(source) && isUnder(realpathSync.native(source), realpathSync.native(cwd))) throw new Error(`the skills folder ${source} is inside the step's project ${cwd}: a step there could change the skills crew loads; refusing the step`);
+	// Every SKILL.md of a skill folder, in any letter case: a case-insensitive file system, or a later Claude Code, may load another one.
 	for (const n of names) {
-		const file = join(source, n, "SKILL.md");
-		const block = frontMatter(file);
-		if (block === undefined) continue;
-		const why = unreadYaml(block);
-		if (why) throw new Error(`the skill ${n} (${file}) uses YAML syntax crew does not read in its front matter (${why}); refusing the step`);
-		const key = /hooks|allowed[-_]?tools/i.exec(block.replace(/["']/g, ""))?.[0];
-		if (key) throw new Error(`the skill ${n} (${file}) names \`${key}\` in its front matter, which Claude Code would apply with no crew gate; refusing the step`);
+		for (const name of readdirSync(join(source, n)).filter((f) => /^skill\.md$/i.test(f))) {
+			const file = join(source, n, name);
+			const block = frontMatter(file);
+			if (block === undefined) continue;
+			const why = unreadYaml(block);
+			if (why) throw new Error(`the skill ${n} (${file}) uses YAML syntax crew does not read in its front matter (${why}); refusing the step`);
+			const key = /hooks|allowed[-_]?tools/i.exec(block.replace(/["']/g, ""))?.[0];
+			if (key) throw new Error(`the skill ${n} (${file}) names \`${key}\` in its front matter, which Claude Code would apply with no crew gate; refusing the step`);
+		}
 	}
 }
 
@@ -235,7 +238,7 @@ export class ClaudeEngine implements Engine {
 		if (!this.env.ANTHROPIC_API_KEY && hasClaudeLogin(this.configDir) === false) throw new Error(login);
 		const source = req.skillsDir ?? join(this.piRepo, "skills");
 		const names = skillNames(source);
-		checkSkills(source, names, req.cwd);
+		checkSkills(source, [], req.cwd); // where the skills come from, before anything is written; their files: on the copy (prepare)
 		const log = join(dir, "gate-log.jsonl");
 		// Checked before anything is written: the arguments, and the environment's refusals.
 		const argsFor = (again: boolean) => claudeArgs({ session: req.sessionId, resume: again, model: req.model, tools: req.tools, dir, budgetUsd: req.budgetUsd! });
@@ -282,6 +285,7 @@ export class ClaudeEngine implements Engine {
 		mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
 		writeFileSync(join(plugin, ".claude-plugin", "plugin.json"), `${JSON.stringify({ name: PLUGIN, version: "1.0.0", description: "crew's role skills (northernaut-pi)" })}\n`);
 		for (const n of names) cpSync(join(source, n), join(plugin, "skills", n), { recursive: true });
+		checkSkills(join(plugin, "skills"), names, req.cwd); // the copy is what Claude Code loads: checked after the copy, before the spawn
 		const skills = names.map((n) => `${PLUGIN}:${n}`);
 		writeFileSync(join(dir, "system.md"), [
 			`You run as the ${req.role} step of a crew job, inside crew's permission gate. Your tools: ${claudeTools(req.tools).join(", ")}.`,

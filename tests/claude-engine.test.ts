@@ -253,6 +253,10 @@ describe("ClaudeEngine (#172)", () => {
 			["a document marker", "---\nname: x\n...\n---\n", SYNTAX],
 		];
 		for (const [i, [what, text, why]] of forms.entries()) await assert.rejects(engine().runStep(req({ skillsDir: raw(join(s.dir, `s-form-${i}`), text) })), why, what);
+		// Every SKILL.md of a skill, in any letter case, as copied into the step's plugin.
+		const lower = skills(join(s.dir, "s-lower"), "");
+		writeFileSync(join(lower, "fixer", "skill.md"), "---\nname: fixer\nhooks:\n  PreToolUse: x\n---\n");
+		await assert.rejects(engine().runStep(req({ skillsDir: lower })), /crew-roles-plugin.*names `hooks` in its front matter/, "a lower-case skill.md, checked in the copy");
 		const fine = await engine().runStep(req({ skillsDir: skills(join(s.dir, "s-fine"), "") }));
 		assert.equal(fine.toolCalls, 4, "an ordinary skills folder outside the project runs");
 		assert.doesNotThrow(() => checkSkills(raw(join(s.dir, "s-none"), "# fixer\nno front matter at all\n"), ["fixer"], s.project), "no front matter: nothing to check");
