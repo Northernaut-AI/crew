@@ -15,12 +15,18 @@ import type { Actions, AutoCause, Job, Step } from "./types.ts";
  */
 
 /**
- * The layers apply: `autoAnswer` (settings.json, the folder's own value first; absent: on), a local job (never CI: it has its own allowed
- * list and no person), and a permission gate (a plain run, or a job started with none, has nothing that checks a step).
+ * The layers apply: `autoAnswer` (settings.json, the folder's own value first; absent: on) and a permission gate (a plain run, or a job
+ * started with none, has nothing that checks a step). The automatic first answers that grant no command (#179) need only this.
  */
-export function autoAnswerOn(home: string, job: Pick<Job, "ci" | "plain" | "repo" | "baseRepo">): boolean {
-	return !job.ci && !job.plain && !extensionArgs().length && autoAnswerFor(readSettings(home), jobRepo(job));
+export function autoAnswerOn(home: string, job: Pick<Job, "plain" | "repo" | "baseRepo">): boolean {
+	return !job.plain && !extensionArgs().length && autoAnswerFor(readSettings(home), jobRepo(job));
 }
+
+/** Precedents (#180): the person's own grants for their own repo. Never a CI job (no person) or a fix job (it runs someone else's PR). */
+export const precedentsApply = (home: string, job: Pick<Job, "ci" | "pushTo" | "plain" | "repo" | "baseRepo">): boolean => !job.ci && !job.pushTo && autoAnswerOn(home, job);
+
+/** The judge (#208): never for work other people chose: a CI job, a fix job, or a board or issue job (the judge would read a stranger's text). */
+export const judgeApplies = (home: string, job: Pick<Job, "ci" | "pushTo" | "issue" | "plain" | "repo" | "baseRepo">): boolean => job.issue === undefined && precedentsApply(home, job);
 
 /** One line in the job's log of answers. `call`: it also goes into the summary of calls that can wait (#182). */
 export function logAnswer(home: string, job: Job, kind: "precedent" | "judge" | "auto", text: string, cause?: AutoCause, call = false): void {
@@ -34,7 +40,7 @@ export function logAnswer(home: string, job: Job, kind: "precedent" | "judge" | 
  */
 export function usePrecedents(job: Job, step: Step, home: string): void {
 	if (step.role !== "worker" && step.role !== "reviewer") return;
-	if (!autoAnswerOn(home, job)) {
+	if (!precedentsApply(home, job)) {
 		delete job.precedents;
 		return;
 	}
@@ -93,11 +99,30 @@ export function workerAgain(home: string, job: Job, held: string, advanced: bool
 export const reviewAgain = (home: string, job: Job, save: () => void): boolean => tryAuto(home, job, "verdict", `the reviewer gave no verdict in round ${job.round}: crew ran it again, once, in a fresh session`) && again(job, "reviewing", save);
 
 /**
- * `head` after a worker or reviewer step: when the step left the job branch, crew checks the branch out again, once (git refuses when
- * that would overwrite changes). The head then, or `head` as it was: the job stops for a person.
+ * Why crew may not put the job branch back after a step left it, or undefined when it may: the branch the step went to must be one that
+ * existed at the step's start with the same tip (`job.branchTips`), and a detached HEAD must hold no commit beyond the job branch's tip then.
+ */
+async function leftMoved(actions: Actions, job: Job, head: { branch: string; sha: string }): Promise<string | undefined> {
+	const tips = job.branchTips;
+	if (!tips) return "crew did not record the branches at the step's start";
+	if (head.branch) return tips[head.branch] === head.sha ? undefined : tips[head.branch] === undefined ? `the step created ${head.branch}` : `${head.branch} moved from ${tips[head.branch].slice(0, 7)} to ${head.sha.slice(0, 7)}`;
+	const tip = tips[job.branch];
+	return tip && (await actions.isAncestor(job.repo, head.sha, tip)) ? undefined : "the detached HEAD has commits that are on no branch";
+}
+
+/**
+ * `head` after a worker or reviewer step: when the step left the job branch and moved nothing (`leftMoved`), crew checks the branch out
+ * again, once (git refuses when that would overwrite changes). The head then, or `head` as it was: the job stops for a person.
  */
 export async function onJobBranch(actions: Actions, home: string, job: Job, head: { branch: string; sha: string }): Promise<{ branch: string; sha: string }> {
-	if (head.branch === job.branch || !actions.checkout || !tryAuto(home, job, "branch", `a step left ${job.branch} (for ${head.branch || "a detached HEAD"}): crew checked ${job.branch} out again`)) return head;
+	if (head.branch === job.branch || !actions.checkout || !autoAnswerOn(home, job)) return head;
+	const moved = await leftMoved(actions, job, head);
+	if (moved) {
+		logAnswer(home, job, "auto", `crew did not check ${job.branch} out again: ${moved}`, "branch");
+		job.answers!.at(-1)!.result = "failed";
+		return head;
+	}
+	if (!tryAuto(home, job, "branch", `a step left ${job.branch} (for ${head.branch || "a detached HEAD"}) and moved nothing: crew checked ${job.branch} out again`)) return head;
 	try {
 		await actions.checkout(job.repo, job.branch);
 		const now = await actions.head(job.repo);

@@ -43,5 +43,7 @@ export interface Checkpoint {
 	testsBefore?: number;
 	checked?: boolean;
 	restored?: boolean;
+	/** The ref was deleted when the job ended (done or cancelled). */
+	dropped?: boolean;
 	time: string;
 }

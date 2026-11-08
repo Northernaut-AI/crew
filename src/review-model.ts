@@ -21,6 +21,7 @@ export const higherLevel = (model: string): string => {
 export function stepModel(job: Pick<Job, "steps" | "sameModelReview">, role: Role, cfg: CrewConfig): { model: string; modelWhy?: string } {
 	const model = cfg.models[role];
 	if (role !== "reviewer") return { model };
+	delete job.sameModelReview; // the latest review decides what the PR body says
 	const writers = [...new Set(job.steps.filter((s) => s.role === "worker").map((s) => s.model))];
 	const writer = writers.find((w) => sameModel(w, model));
 	if (!writer) return { model };

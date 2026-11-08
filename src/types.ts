@@ -98,6 +98,8 @@ export interface CommandAsk {
 export interface PendingCommand extends CommandAsk {
 	role: Role;
 	round: number;
+	/** You rejected it before in this repo (#180): asked again because the job parked for other commands; an approve replaces that answer. */
+	rejectedBefore?: true;
 }
 
 export interface Job {
@@ -243,6 +245,10 @@ export interface Job {
 	autoTried?: string[];
 	precedents?: { granted: string[]; rejected: string[] };
 	checkpoints?: Checkpoint[];
+	/** Every local branch's tip at the last worker or reviewer step's start (`Actions.branchTips`, #179). */
+	branchTips?: Record<string, string>;
+	/** The judge's model calls in this job (#208: at most MAX_JUDGE_CALLS). */
+	judgeCalls?: number;
 	/** #181: a review ran on the model that wrote the code, as no other was set; the PR body says so. */
 	sameModelReview?: true;
 }
@@ -352,10 +358,14 @@ export interface Actions {
 	commitsTouching?(repo: string, from: string, to: string, paths: string[]): Promise<string[]>;
 	/** The judge's checkpoint (#208, src/git-checkpoint.ts): the tree as a commit on `ref`, branch and index untouched; its sha. */
 	checkpoint?(repo: string, ref: string, message: string): Promise<string>;
-	/** The tree back to checkpoint `sha` and the branch to its parent `head`; `clean`: also remove untracked files it does not hold. */
-	restoreCheckpoint?(repo: string, sha: string, head: string, clean: boolean): Promise<void>;
+	/** The tree back to checkpoint `sha` and the job `branch` to its parent `head`, only while HEAD is that branch; `clean`: also remove untracked files it does not hold. */
+	restoreCheckpoint?(repo: string, sha: string, head: string, clean: boolean, branch: string): Promise<void>;
 	/** Checks out `branch` again (#179: a worker left the job branch). */
 	checkout?(repo: string, branch: string): Promise<void>;
+	/** Deletes crew's checkpoint refs (`refs/crew/checkpoints/...`) when the job ends (#208). */
+	dropRefs?(repo: string, refs: string[]): Promise<void>;
+	/** Every local branch and its tip (`git for-each-ref refs/heads`), at a worker or reviewer step's start (#179: a left branch is put back only when it moved nothing). */
+	branchTips?(repo: string): Promise<Record<string, string>>;
 	/** The judge's diff: `git diff --stat` and the diff from `from` to the tree, cut to `max` characters. */
 	diffSummary?(repo: string, from: string, max: number): Promise<string>;
 	/** CI: the branch the job started from, known after prepareBranch; the job saves it as `prBase`. */

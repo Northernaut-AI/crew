@@ -5,6 +5,7 @@ tier1:
   - "src/prompts.ts"
   - "src/cli.ts"
   - "src/cli-args.ts"
+  - "src/precedents-cli.ts"
 tier2:
   - "src/flow.ts"
   - "src/actions.ts"
@@ -35,6 +36,7 @@ tier2:
   - "src/review-model.ts"
   - "src/calls.ts"
   - "src/git-checkpoint.ts"
+  - "src/flow-role-step.ts"
   - "src/engines/**"
   - "package.json"
   - "tsconfig.json"

@@ -3,28 +3,28 @@ import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, w
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from "./budget.ts";
 import { loadConfig, type CrewConfig, withJobModels } from "./config.ts";
-import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, warnUnchecked, workerStop } from "./flow-asks.ts";
+import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from "./flow-asks.ts";
 import { addWorktreeMap, afterBranch, newJob, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
-import { allowedFor, checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
-import { runWithFallback } from "./flow-fallback.ts";
-import { baseAgain, filedCall, onJobBranch, reviewAgain, stopped, tryAuto, usePrecedents, workerAgain } from "./flow-auto.ts";
-import { checkJudged, judgeGrant, type LayerCtx } from "./flow-judge.ts";
-import { stepModel } from "./review-model.ts";
+import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { roleStep } from "./flow-role-step.ts";
+import { baseAgain, filedCall, onJobBranch, reviewAgain, stopped, tryAuto, workerAgain } from "./flow-auto.ts";
+import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { afterReproducer } from "./flow-repro.ts";
-import { fileAll, fileEnhancementsNow, pendingFindings, withoutFindings } from "./issues.ts";
+import { fileAll, pendingFindings, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
-import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { dockerCli, nestedGitDirs, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
 /** How many worker rounds in a row may go to a failing test before a person decides. */
 const MAX_TEST_FIXES = 2;
 /**
- * The dispatcher. Every change to a job is saved before and after each step, so `resume` can always pick up from the logbook.
+ * The dispatcher. Every change to a job is saved before and after each step,
+ * so `resume` can always pick up from the logbook.
  *
  *   planning -> awaiting_plan_approval -(approve)-> working <-> reviewing (max N rounds)
  *     -> awaiting_push_approval -(approve)-> pushing -> done
@@ -36,23 +36,30 @@ const MAX_TEST_FIXES = 2;
  *   over_budget -(resume with a higher cap from a human, or under crew's spending cap again)-> where it stopped. A push is never stopped: it costs no model money.
  *   A person may change a job's cap at any status but done, cancelled and failed for good (#113); a running job takes it at its next check.
  *
- * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches awaiting_push_approval, and only a human `approve` from there pushes.
+ * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
+ * awaiting_push_approval, and only a human `approve` from there pushes.
  *
  * `job.skipPlanApproval` and `job.skipPushApproval` (local jobs; set at the start from flags or the settings, never from the repo) skip one wait each:
- *   planning -> working, and a review with verdict APPROVE -> pushing (a PR, never a merge). NEEDS HUMAN, no verdict, the last round, a moved branch and the cost cap still stop it.
+ *   planning -> working, and a review with verdict APPROVE -> pushing. It opens a PR and never merges.
+ *   NEEDS HUMAN, no verdict, the last round, a moved branch and the cost cap all still stop the job.
  *
  * CI jobs (`ci` set) never wait for a human, unless `ci.confirmPr` asks them to (-> awaiting_push_approval before pushing):
- *   planning -> reproducing -> working <-> reviewing -> pushing (draft PR) -> done; Tier 2 (planned or made) -> proposal; no failing test before or no pass after -> needs_human.
+ *   planning -> reproducing -> working <-> reviewing -> pushing (draft PR) -> done
+ *   Tier 2 (planned or made) -> proposal; no failing test before or no pass after -> needs_human.
  *   With `ci.handoff`, pushing writes a bundle + handoff.json instead (-> ready); `crew publish` pushes later.
- * Crew runs the test command itself: the model's word is never the pass/fail signal. In CI the permission gate blocks git add/commit for
- * agents, so crew commits what the reproducer and each worker round leave (fixed message and identity, no repo hooks); every check then
- * runs on crew's commits. Local jobs with `.crew.json` `sandbox`: each step's bash runs in the job's container (src/sandbox.ts), started
- * before a step and removed whenever the job stops, also while it waits for a human. `.git` is read-only there, so crew commits on the host.
+ * Crew runs the test command itself: the model's word is never the pass/fail signal.
+ * In CI the permission gate blocks git add/commit for agents, so crew commits what the reproducer and each
+ * worker round leave (fixed message and identity, no repo hooks); every check then runs on crew's commits.
+ * Local jobs with `.crew.json` `sandbox`: each step's bash runs in the job's container (src/sandbox.ts), started
+ * before a step and removed whenever the job stops, also while it waits for a human. `.git` is read-only there,
+ * so crew commits each worker round on the host, as in CI.
  *
  * Local jobs: the permission gate can block git add/commit, so crew commits what each worker round leaves, also with repo hooks off. They keep up with their base branch at each sync point (src/base-sync.ts, #131).
- * Crew runs the test command before the first worker step and on each new commit before a review. A failure this job caused goes back to the worker (MAX_TEST_FIXES), before any paid review. maxReviewRounds counts finished reviews, not rounds.
+ * Crew runs the test command before the first worker step and on each new commit before a review. A failure this job caused
+ * goes back to the worker (MAX_TEST_FIXES), before any paid review. maxReviewRounds counts finished reviews, not rounds.
  *
- * Steps report bugs and ideas outside their task in a `crew-issues` block; crew files them when the job stops (a local job unless `noIssues`, once its plan passed; a CI job only after its push, with `ci.fileIssues`), or on request at any status but a running one (`fileIssues`). With `fileEnhancements` a New job's ideas go out after each step (#118).
+ * Steps report bugs and ideas outside their task in a `crew-issues` block; crew files them when the job stops
+ * (a local job unless `noIssues`, once its plan passed; a CI job only after its push, with `ci.fileIssues`), or on request at any status but a running one (`fileIssues`). With `fileEnhancements` a New job's ideas go out after each step (#118).
  */
 export class Crew {
 	readonly store: Store; // public: `crew run --ci` checks crew's spending cap with it before it assigns the issue (#112)
@@ -207,6 +214,7 @@ export class Crew {
 			await releaseSandbox(job, this.docker);
 			this.store.save(job);
 		}
+		await dropCheckpoints(this.actions, job, () => this.store.save(job)); // a job that ended keeps no checkpoint ref (#208)
 		if (filesOnStop(job) && pendingFindings(job).length) await filedCall(dirname(this.store.dir), job, () => fileAll(this.actions, job, () => this.store.save(job), true)); // a call for the summary (#182)
 		return job;
 	}
@@ -298,6 +306,8 @@ export class Crew {
 							delete job.testFixes;
 						}
 						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job, lastOutput(job, "planner") ?? ""));
+						const after = await onJobBranch(this.actions, home, job, await this.actions.head(job.repo)); // before any check, restore or push (#179, #208)
+						if (after.branch !== job.branch) return this.stop(job, "needs_human", `the reviewer left branch ${job.branch} (now on ${after.branch || "a detached HEAD"})`);
 						step.headAfter = head.sha;
 						job.reviewedSha = head.sha;
 						const report = withoutFindings(step.output ?? "");
@@ -357,27 +367,9 @@ export class Crew {
 		}
 	}
 
-	/** Runs one role step, or continues it if the logbook shows it was cut off. */
-	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
-		const existing = job.steps.find((s) => s.role === role && s.round === job.round);
-		if (existing?.status === "done") return existing;
-		await prepareSandbox(job, cfg, this.docker, this.engine);
-		warnUnchecked(job, allowedFor(job), this.engine.jev !== false); // #69: now that the sandbox settings are known
-		const resume = existing?.status === "running";
-		const step: Step = existing ?? {
-			role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, ...stepModel(job, role, cfg), // a reviewer on the model that wrote the code: another one (#181)
-			status: "running", startedAt: new Date().toISOString(), cost: 0,
-		};
-		if (!existing) {
-			if (role === "worker" || role === "reproducer") step.headBefore = (await this.actions.head(job.repo)).sha;
-			job.steps.push(step);
-		}
-		step.status = "running";
-		usePrecedents(job, step, dirname(this.store.dir)); // the person's earlier grants in this repo, read fresh (#180)
-		this.store.save(job);
-		await runWithFallback(this.engine, this.store, job, step, cfg, prompt, resume); // once more on the role's fallback when its model cannot serve (#117)
-		await fileEnhancementsNow(this.actions, job, () => this.store.save(job), cancelRequested(this.store.dir, job.id)); // the step ended cleanly: its ideas go out now, with `fileEnhancements` (#118)
-		return step;
+	/** Runs one role step, or continues it if the logbook shows it was cut off (src/flow-role-step.ts). */
+	private step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
+		return roleStep({ engine: this.engine, store: this.store, actions: this.actions, docker: this.docker }, job, role, cfg, prompt);
 	}
 
 	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */
