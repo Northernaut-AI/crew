@@ -85,20 +85,21 @@ export async function rerun(origin: GitHubRepo, run: CheckRun, exec: GhExec, cwd
 
 /**
  * Whether the repo has no CI at all (fix round 2), read fresh with REST only: no active workflow, no check run and no status on the base
- * branch's last 5 commits, and no check suite on the PR's head. A failed read throws: unknown, so crew waits and never merges on it.
+ * branch's last 5 commits, and no check suite on the PR's head. Unknown throws, so crew waits and never merges on it: a failed read or
+ * page, output with no count, a workflow list that does not add up to GitHub's total, or no base commit (fix round 3).
  */
 export async function noCiNow(origin: GitHubRepo, base: string, head: string, exec: GhExec, cwd: string): Promise<boolean> {
 	const { api } = ghFor(origin, exec, cwd);
-	const count = async (path: string, jq: string) => Number((await api(path, jq, false)).trim());
-	const some = (n: number) => {
-		if (!Number.isInteger(n)) throw new Error("GitHub gave no count");
-		return n > 0;
-	};
-	if (some(await count("actions/workflows?per_page=100", '[.workflows[] | select(.state == "active")] | length'))) return false;
-	if (some(await count(`commits/${head}/check-suites?per_page=1`, ".total_count"))) return false;
-	const commits = (await api(`commits?sha=${encodeURIComponent(base)}&per_page=5`, ".[].sha", false)).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+	const count = async (path: string) => Number(oneLine(await api(path, ".total_count", false), /^\d+$/, `count from ${path}`));
+	// Every page, as "<total> <workflows on this page> <active on this page>".
+	const pages = linesLike(await api("actions/workflows?per_page=100", '"\\(.total_count) \\(.workflows | length) \\([.workflows[] | select(.state == "active")] | length)"'), /^\d+ \d+ \d+$/).map((l) => l.split(" ").map(Number));
+	if (!pages.length || pages.some(([total]) => total !== pages[0][0]) || pages.reduce((sum, [, on]) => sum + on, 0) !== pages[0][0]) throw new Error("GitHub gave no whole list of workflows");
+	if (pages.some(([, , active]) => active > 0)) return false;
+	if ((await count(`commits/${head}/check-suites?per_page=1`)) > 0) return false;
+	const commits = linesLike(await api(`commits?sha=${encodeURIComponent(base)}&per_page=5`, ".[].sha", false), FULL_SHA);
+	if (!commits.length) throw new Error(`GitHub gave no commits of ${base}`);
 	for (const sha of commits) {
-		if (some(await count(`commits/${sha}/check-runs?per_page=1`, ".total_count")) || some(await count(`commits/${sha}/status`, ".total_count"))) return false;
+		if ((await count(`commits/${sha}/check-runs?per_page=1`)) > 0 || (await count(`commits/${sha}/status`)) > 0) return false;
 	}
 	return true;
 }

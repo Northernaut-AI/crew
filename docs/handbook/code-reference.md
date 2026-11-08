@@ -810,11 +810,11 @@ What a list run reads about its PR, through gh from a folder that is not the rep
 
 | Name | Purpose |
 | --- | --- |
-| `ListPrState`, `readListPr` | The PR now: open, merged or closed, its head and base, draft, GitHub's merge state and review decision, the checks on its head commit, and the names of those that succeeded (not skipped or neutral). |
+| `ListPrState`, `readListPr` | The PR now: open, merged or closed, its head and base, draft, GitHub's merge state and review decision, the checks on its head commit, and the names of those that succeeded (not skipped or neutral), its labels and its file count. |
 | `defaultBranch` | The repo's default branch: where a PR with no chosen base goes. |
 | `changesRequested` | The reviews that ask for changes, from people with write access (`REVIEWER_PERMISSIONS`): whether one still asks, and the newest one crew has not started a fix for. |
 | `behindBy` | How many commits of the base the PR's head lacks. |
-| `prFiles` | The PR's files as GitHub will merge them, for the stop table. A rename counts as a deleted old path. |
+| `prFiles` | The PR's files as GitHub will merge them, for the stop table. A rename counts as a deleted old path. GitHub lists at most 3000: with the PR's own count, a shorter list throws. |
 | `ghFor` | The gh of one repo. `src/merge-gh.ts` uses it too. |
 
 ## src/list-stops.ts
@@ -877,7 +877,7 @@ What auto merge and the revert net read on GitHub, through gh from crew's home. 
 | `unresolvedThreads` | How many review threads are not resolved. |
 | `mergeCommit`, `parents` | The commit GitHub made for the merge, and a commit's parents. |
 | `onBranch` | Whether a commit is on a branch (REST compare): the gh-error path accepts a merge commit only when its one parent is on the PR's base. |
-| `noCiNow` | Whether the repo has no CI at all, read fresh with REST only: no active workflow, no check suite on the head, no check run or status on the base's last 5 commits. A failed read throws (unknown: wait). |
+| `noCiNow` | Whether the repo has no CI at all, read fresh with REST only: no active workflow (every page), no check suite on the head, no check run or status on the base's last 5 commits. Unknown throws (wait): a failed read or page, no count in the output, a workflow list that does not add up to GitHub's total, or no base commit. |
 | `rerun` | One re-run of a red check before a revert: an Actions job by its job id, any other check run by GitHub's rerequest. |
 | `CheckRun`, `checkRuns`, `red`, `green` | The check runs on a commit, the newest of each name; a run that finished red (failure, timed out, startup failure; not cancelled) or green (success). |
 

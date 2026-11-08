@@ -135,7 +135,8 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 	// For good: a person closed it, someone merged it, or someone added commits.
 	if (pr.state !== "OPEN") return { leave: `PR #${s.pr} is ${pr.state.toLowerCase()}, not by crew` };
 	if (pr.head !== job.pushedSha) return { leave: `PR #${s.pr}'s head ${short(pr.head)} is not the commit crew pushed (${short(job.pushedSha)}): someone pushed to it` };
-	const ci = tier2Hits((await prFiles(origin, s.pr, d.exec, d.cwd)).map((f) => f.path), CI_GLOBS); // GitHub's list: what would merge
+	if (pr.changedFiles === undefined) return { wait: "GitHub gave no count of the PR's files" }; // unknown: never a CI check on part of the list
+	const ci = tier2Hits((await prFiles(origin, s.pr, d.exec, d.cwd, pr.changedFiles)).map((f) => f.path), CI_GLOBS); // GitHub's list: what would merge
 	if (ci.length) return { leave: `it changes CI (${few(ci)}), so its own checks cannot be trusted: a person merges it` };
 	s.base ??= job.prBase ?? (await defaultBranch(origin, d.exec, d.cwd)); // where crew opened it
 	const why = await notYet(d, job, s, pr, origin);

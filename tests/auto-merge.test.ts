@@ -37,8 +37,13 @@ interface Gh {
 	reviews: { id: number; state: string; user: string }[];
 	/** GitHub takes a re-run request (else it refuses it); the re-runs asked for. */
 	rerunOk?: boolean;
-	/** What the no-CI reads find (REST): active workflows, check suites on the head, check runs and statuses on the base's commits; `fail`: a read fails. */
-	ci: { workflows: number; suites: number; baseRuns: number; baseStatuses: number; fail?: boolean };
+	/**
+	 * What the no-CI reads find (REST): active workflows, check suites on the head, check runs and statuses on the base's commits; `fail`:
+	 * a read fails; `blank`: gh prints nothing; `pages`: the workflow pages as crew's jq prints them; `commits`: the base's commit list.
+	 */
+	ci: { workflows: number; suites: number; baseRuns: number; baseStatuses: number; fail?: boolean; blank?: boolean; pages?: string; commits?: string };
+	/** The PR's file count as GitHub gives it (gh pr view); null: none. Default: the length of `files`. */
+	changedFiles?: number | null;
 	/** The merge commit's parent is on the base branch (REST compare). */
 	parentOnBase?: boolean;
 	/** The PR's files, as GitHub lists them. */
@@ -67,7 +72,7 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		if (a === "pr" && b === "view" && args.includes("state,mergeCommit")) return ok(gh.pr.state === "MERGED" ? `${MERGE}\n` : "");
 		if (a === "pr" && b === "view") {
 			const p = gh.pr;
-			return ok(JSON.stringify({ number: 7, title: "t", author: { login: "me" }, state: p.state, headRefOid: p.head, baseRefName: p.base, headRefName: "crew/x", isDraft: p.isDraft, mergeable: p.mergeable, mergeStateStatus: p.mergeStateStatus, reviewDecision: p.reviewDecision, isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: p.rollup, labels: p.labels ?? [] }));
+			return ok(JSON.stringify({ number: 7, title: "t", author: { login: "me" }, state: p.state, headRefOid: p.head, baseRefName: p.base, headRefName: "crew/x", isDraft: p.isDraft, mergeable: p.mergeable, mergeStateStatus: p.mergeStateStatus, reviewDecision: p.reviewDecision, isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: p.rollup, labels: p.labels ?? [], ...(gh.changedFiles === null ? {} : { changedFiles: gh.changedFiles ?? gh.files.length }) }));
 		}
 		if (a === "repo" && b === "view" && args.includes("defaultBranchRef")) return ok("main\n");
 		if (a === "repo" && b === "view") return ok(JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, viewerPermission: "WRITE" }));
@@ -86,9 +91,10 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		if (a === "api" && /pulls\/7\/reviews$/.test(b)) return ok(gh.reviews.map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /actions\/workflows|check-suites|commits\?sha=|\/status$|check-runs\?per_page=1$/.test(b)) {
 			if (gh.ci.fail) return { code: 1, out: "HTTP 502" };
-			if (/actions\/workflows/.test(b)) return ok(`${gh.ci.workflows}\n`);
+			if (gh.ci.blank) return ok("");
+			if (/actions\/workflows/.test(b)) return ok(gh.ci.pages ?? `${gh.ci.workflows} ${gh.ci.workflows} ${gh.ci.workflows}\n`);
 			if (/check-suites/.test(b)) return ok(`${gh.ci.suites}\n`);
-			if (/commits\?sha=/.test(b)) return ok(`${PARENT}\n${"9".repeat(40)}\n`);
+			if (/commits\?sha=/.test(b)) return ok(gh.ci.commits ?? `${PARENT}\n${"9".repeat(40)}\n`);
 			return ok(`${/\/status$/.test(b) ? gh.ci.baseStatuses : gh.ci.baseRuns}\n`);
 		}
 		if (a === "api" && /commits\/[0-9a-f]+\/check-runs/.test(b)) return ok((gh.runs[/commits\/([0-9a-f]+)\//.exec(b)![1]] ?? []).map((r) => JSON.stringify(r)).join("\n"));
@@ -236,13 +242,33 @@ describe("auto merge (#116)", () => {
 		});
 	}
 
-	const ciThere: [string, Partial<Gh["ci"]>][] = [["an active workflow", { workflows: 1 }], ["a check suite on the head", { suites: 1 }], ["a check run on the base", { baseRuns: 1 }], ["a status on the base", { baseStatuses: 1 }], ["a read that fails (unknown)", { fail: true }]];
+	const ciThere: [string, Partial<Gh["ci"]>][] = [["an active workflow", { workflows: 1 }], ["a check suite on the head", { suites: 1 }], ["a check run on the base", { baseRuns: 1 }], ["a status on the base", { baseStatuses: 1 }], ["a read that fails (unknown)", { fail: true }],
+		// fix round 3: unknown, so wait
+		["gh prints nothing (unknown)", { blank: true }], ["no commit on the base (unknown)", { commits: "" }], ["only the first page of 101 workflows (unknown)", { pages: "101 100 0\n" }],
+		["an active workflow on the second page", { pages: "101 100 0\n101 1 1\n" }], ["a workflow page that does not parse (unknown)", { pages: "101 100 0\n<html>\n" }]];
 	for (const [what, ci] of ciThere) {
 		test(`no check on the PR yet but ${what}: it waits for checks, never merges on its own test round`, async () => {
 			const s = setup({ gh: { required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] }, ci: { ...NO_CI, ...ci } }, job: { tested: { sha: HEAD, exitCode: 0 } } });
 			const job = await driveAutoMerge(s.d, s.job.id);
 			assert.equal(s.merges().length, 0);
 			assert.match(job.autoMerge?.result ?? "", /left PR #7 open: 30 minutes passed \(last look: no check is reported on the PR yet\)/);
+		});
+	}
+
+	test("no CI over two pages of disabled workflows, with a gh notice on every output: it merges on crew's own test round (fix round 3)", async () => {
+		const s = setup({ gh: { notice: true, required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] }, ci: { ...NO_CI, pages: "101 100 0\n101 1 0\n" } }, job: { tested: { sha: HEAD, exitCode: 0 } } });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 1, job.autoMerge?.result);
+		assert.match(job.autoMerge?.result ?? "", /no CI: the revert net cannot watch it/);
+		assert.ok(s.gh.calls.some((c) => c.some((x) => x.includes("actions/workflows")) && c.includes("--paginate")), "every page of the workflow list");
+	});
+
+	for (const [what, changedFiles, note] of [["GitHub lists fewer files than the PR has", 3001, /GitHub lists 1 of PR #7's 3001 files: crew cannot see them all/], ["gh gives no file count", null, /GitHub gave no count of the PR's files/]] as const) {
+		test(`the CI refusal never passes on part of the file list: ${what} (fix round 3)`, async () => {
+			const s = setup({ gh: { changedFiles } });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(s.merges().length, 0);
+			assert.match(job.autoMerge?.result ?? "", note);
 		});
 	}
 
