@@ -119,6 +119,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		assert.deepEqual(s.engine.calls.map((c) => c.role), ["planner"], "0.2 spent + 0.25 reserve is over 0.4: the worker never starts");
 		assert.ok(run.costTotal <= run.costCap);
 		assert.equal(run.jobs.length, 1);
+		assert.match(run.jobs[0].error ?? "", /would exceed the cap/, "a job the cap cut off is not shown as a whole replay");
 		s.clean();
 	});
 

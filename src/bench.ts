@@ -239,9 +239,9 @@ export class Bench {
 				t.round++;
 			}
 		} catch (e) {
-			if (e instanceof BudgetExceeded || e instanceof RealRepoTouched) throw e;
-			r.status = "error";
+			r.status = "error"; // also a job the cap or a changed checkout cut off: its numbers are not a whole replay
 			r.error = e instanceof Error ? e.message.slice(0, 500) : String(e);
+			if (e instanceof BudgetExceeded || e instanceof RealRepoTouched) throw e;
 		} finally {
 			r.bench.touches = Object.values(r.touches).reduce((a, n) => a + (n ?? 0), 0);
 			r.bench.cost = Math.round(r.bench.cost * 10_000) / 10_000;
