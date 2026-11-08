@@ -17,6 +17,8 @@ export interface CheckRun {
 	name: string;
 	status: string;
 	conclusion: string | null;
+	/** For a GitHub Actions job: `.../actions/runs/<run>/job/<job>`, which a re-run needs. */
+	details_url?: string | null;
 }
 
 /**
@@ -60,10 +62,16 @@ export async function parents(origin: GitHubRepo, sha: string, exec: GhExec, cwd
 
 /** The check runs on a commit, the newest of each name. */
 export async function checkRuns(origin: GitHubRepo, sha: string, exec: GhExec, cwd: string): Promise<CheckRun[]> {
-	const out = await ghFor(origin, exec, cwd).api(`commits/${sha}/check-runs?per_page=100`, ".check_runs[] | {id, name, status, conclusion} | tojson");
+	const out = await ghFor(origin, exec, cwd).api(`commits/${sha}/check-runs?per_page=100`, ".check_runs[] | {id, name, status, conclusion, details_url} | tojson");
 	const newest = new Map<string, CheckRun>();
 	for (const run of out.split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l) as CheckRun)) if ((newest.get(run.name)?.id ?? -1) < run.id) newest.set(run.name, run);
 	return [...newest.values()];
+}
+
+/** One re-run of a red check (#189): a GitHub Actions job by its job id, any other check run by GitHub's rerequest. Throws when GitHub refuses. */
+export async function rerun(origin: GitHubRepo, run: CheckRun, exec: GhExec, cwd: string): Promise<void> {
+	const job = /\/actions\/runs\/\d+\/job\/(\d+)/.exec(run.details_url ?? "")?.[1];
+	await ghFor(origin, exec, cwd).gh(["api", "-X", "POST", `repos/${origin.owner}/${origin.name}/${job ? `actions/jobs/${job}/rerun` : `check-runs/${run.id}/rerequest`}`, "--hostname", origin.host]);
 }
 
 /** A run that finished red. A cancelled run is not red: a newer push or a person cancels runs. */

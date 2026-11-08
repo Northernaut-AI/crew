@@ -20,9 +20,9 @@ export async function fetchOrigin(repo: string, branch: string): Promise<{ base:
 }
 
 /** `git merge-tree --write-tree`, which the base sync needs (#131), came with git 2.38. */
-export const gitTooOld = (version: string): boolean => {
+export const gitTooOld = (version: string, minor = 38): boolean => {
 	const m = /(\d+)\.(\d+)/.exec(version);
-	return !m || Number(m[1]) < 2 || (Number(m[1]) === 2 && Number(m[2]) < 38);
+	return !m || Number(m[1]) < 2 || (Number(m[1]) === 2 && Number(m[2]) < minor);
 };
 let gitChecked = false;
 /** At the start of a local job, not at its first sync point. */

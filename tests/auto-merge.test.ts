@@ -13,6 +13,8 @@ import type { RequiredCheck } from "../src/merge-gh.ts";
 import type { GhExec } from "../src/pr.ts";
 import { autoMergeFor, checkSettings, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
+import { revertTree } from "../src/revert-net.ts";
+import { gitTooOld } from "../src/git-base.ts";
 import type { Actions, Job } from "../src/types.ts";
 import { readFileSync } from "node:fs";
 
@@ -25,13 +27,16 @@ delete process.env.CREW_PI;
 const HEAD = "a".repeat(40);
 const MERGE = "c".repeat(40);
 const PARENT = "b".repeat(40);
-type Run = { id: number; name: string; status: string; conclusion: string | null };
+type Run = { id: number; name: string; status: string; conclusion: string | null; details_url?: string };
 const run = (name: string, conclusion: string | null, id = 1): Run => ({ id, name, status: conclusion ? "completed" : "in_progress", conclusion });
 
 interface Gh {
 	pr: { state: "OPEN" | "MERGED" | "CLOSED"; head: string; base: string; isDraft: boolean; mergeable: string; mergeStateStatus: string; reviewDecision: string; rollup: object[]; labels?: { name: string }[] };
 	required: RequiredCheck[] | "none" | "nochecks";
 	reviews: { id: number; state: string; user: string }[];
+	/** GitHub takes a re-run request (else it refuses it); the re-runs asked for. */
+	rerunOk?: boolean;
+	reruns: string[];
 	mergeFails?: string;
 	threads: number;
 	runs: Record<string, Run[]>;
@@ -43,7 +48,7 @@ interface Gh {
 function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 	const gh: Gh = {
 		pr: { state: "OPEN", head: HEAD, base: "main", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", rollup: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] },
-		required: [{ name: "ci", bucket: "pass" }], reviews: [], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
+		required: [{ name: "ci", bucket: "pass" }], reviews: [], reruns: [], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
 	};
 	const ok = (out: string) => ({ code: 0, out });
 	const exec: GhExec = async (cmd, args) => {
@@ -65,6 +70,7 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		if (a === "pr" && b === "ready") return (gh.pr.isDraft = false), ok("");
 		if (a === "pr" && b === "merge") return gh.mergeFails ? { code: 1, out: gh.mergeFails } : ((gh.pr.state = "MERGED"), ok(""));
 		if (a === "api" && b === "graphql") return ok("1\n".repeat(gh.threads));
+		if (a === "api" && b === "-X") return gh.rerunOk ? (gh.reruns.push(args[3]), ok("")) : { code: 1, out: "HTTP 403: cannot re-run" };
 		if (a === "api" && /pulls\/7\/reviews$/.test(b)) return ok(gh.reviews.map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /commits\/[0-9a-f]+\/check-runs/.test(b)) return ok((gh.runs[/commits\/([0-9a-f]+)\//.exec(b)![1]] ?? []).map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /commits\/[0-9a-f]+$/.test(b)) return ok(gh.parents.join("\n"));
@@ -596,5 +602,86 @@ describe("a fork clone: the PR is read where crew opened it (fix round 1)", () =
 		const named = s.gh.calls.filter((c) => c[0] === "gh").map((c) => c.find((a) => /^(upstream|o)\/r$|^repos\/(upstream|o)\/r\//.test(a)) ?? "");
 		assert.ok(named.every((a) => a === "" || a.includes("upstream")), named.join(" "));
 		assert.ok(s.gh.calls.some((c) => c[1] === "pr" && c[2] === "merge" && c.includes("upstream/r")));
+	});
+});
+
+describe("the revert net never switches itself off, and a flaky check is not a revert (fix round 1)", () => {
+	test("a red check gets one re-run: green on the re-run, no revert", async () => {
+		const s = setup({ gh: { rerunOk: true, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [{ ...run("ci", "failure", 2), details_url: "https://github.com/o/r/actions/runs/5/job/77" }] } } });
+		s.d.sleep = async (ms) => {
+			s.clock.t += ms;
+			if (s.gh.reruns.length) s.gh.runs[MERGE] = [run("ci", "success", 3)];
+		};
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.deepEqual(s.gh.reruns, ["repos/o/r/actions/jobs/77/rerun"], "one re-run of that Actions job");
+		assert.equal(job.autoMerge?.revert, undefined);
+		assert.match(job.autoMerge?.result ?? "", /main stayed green/);
+	});
+
+	test("red again on the re-run: revert", async () => {
+		const g = gitRepo();
+		const s = setup({ repo: g.repo, gh: { rerunOk: true, parents: [g.parent], runs: { [g.parent]: [run("ci", "success")], [g.merge]: [run("ci", "failure", 2)] } } });
+		const real = s.d.exec;
+		s.d.exec = async (cmd, args, o) => (cmd === "gh" && args.includes("state,mergeCommit") ? { code: 0, out: `${g.merge}\n` } : real(cmd, args, o));
+		s.d.sleep = async (ms) => {
+			s.clock.t += ms;
+			if (s.gh.reruns.length) s.gh.runs[g.merge] = [run("ci", "failure", 3)];
+		};
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.deepEqual(s.gh.reruns, ["repos/o/r/check-runs/2/rerequest"], "a check that is not an Actions job: rerequest");
+		assert.equal(job.status, "needs_human");
+		assert.deepEqual(job.autoMerge?.revert?.failing, ["ci"]);
+	});
+
+	test("the base's checks from before the merge still run: it waits instead of giving up the watch", async () => {
+		const s = setup({ gh: { runs: { [PARENT]: [run("ci", null)], [MERGE]: [run("ci", "success", 2)] } } });
+		let looks = 0;
+		s.d.sleep = async (ms) => {
+			s.clock.t += ms;
+			if (++looks === 2) s.gh.runs[PARENT] = [run("ci", "success")];
+		};
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.deepEqual(job.autoMerge?.merged?.green, ["ci"]);
+		assert.match(job.autoMerge?.result ?? "", /main stayed green/);
+	});
+
+	test("text that is not a commit id is never kept as the merge commit", async () => {
+		const s = setup();
+		const real = s.d.exec;
+		let odd = true;
+		s.d.exec = async (cmd, args, o) => (cmd === "gh" && args.includes("state,mergeCommit") && odd ? ((odd = false), { code: 0, out: "null\n" }) : real(cmd, args, o));
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(job.autoMerge?.merged?.sha, MERGE);
+	});
+});
+
+describe("the revert on git 2.38 and 2.39 (fix round 1)", { skip: process.platform === "win32" }, () => {
+	const tree = async (modern: boolean, later?: [string, string]) => {
+		const g = gitRepo();
+		if (later) {
+			writeFileSync(join(g.repo, later[0]), later[1]);
+			g.git("add", ".");
+			g.git("commit", "-qm", "someone else's later change");
+		}
+		const tip = g.git("rev-parse", "HEAD");
+		const git = async (args: string[], env?: NodeJS.ProcessEnv) => execFileSync("git", args, { cwd: g.repo, encoding: "utf8", env: env ?? process.env }).trim();
+		return { g, out: revertTree(git, g.merge, g.parent, tip, modern, join(g.repo, ".git", "scratch-index")) };
+	};
+	for (const modern of [true, false]) {
+		test(`${modern ? "merge-tree --merge-base" : "read-tree (no --merge-base)"}: the tree before the merge, with a later change elsewhere kept`, async () => {
+			const { g, out } = await tree(modern, ["c.txt", "later\n"]);
+			const t = await out;
+			assert.match(execFileSync("git", ["ls-tree", "--name-only", t], { cwd: g.repo, encoding: "utf8" }), /^a\.txt\nc\.txt\n$/, "b.txt, which the merge added, is gone; c.txt stays");
+			assert.equal(execFileSync("git", ["cat-file", "-p", `${t}:a.txt`], { cwd: g.repo, encoding: "utf8" }), "one\n");
+		});
+		test(`${modern ? "merge-tree" : "read-tree"}: a later change to the same file is a conflict, for a person`, async () => {
+			const { out } = await tree(modern, ["a.txt", "three\n"]);
+			await assert.rejects(out);
+		});
+	}
+	test("which one: --merge-base needs git 2.40", () => {
+		assert.equal(gitTooOld("git version 2.39.2", 40), true);
+		assert.equal(gitTooOld("git version 2.40.0", 40), false);
+		assert.equal(gitTooOld("git version 2.38.1"), false, "crew's own floor stays 2.38");
 	});
 });

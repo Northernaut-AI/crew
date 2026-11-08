@@ -67,6 +67,8 @@ export interface AutoMergeState {
 	base?: string;
 	/** After crew's merge: the merge commit, its parent, and the checks that passed on the parent. */
 	merged?: { sha?: string; parent?: string; green?: string[] };
+	/** The checks that failed on the merge commit and got one re-run (#189): the red run's id, and whether GitHub took the re-run. */
+	reruns?: Record<string, { id: number; asked: boolean }>;
 	/** The revert PR crew opened (or why it could not), and the checks that failed on the merge commit. */
 	revert?: { url?: string; error?: string; failing: string[] };
 	/** What happened, or what crew waits for: the job page, the summary and `crew status` show it. */

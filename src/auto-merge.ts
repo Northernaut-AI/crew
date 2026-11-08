@@ -16,8 +16,8 @@ import { jobRepo, markReverted, PERSON_ONLY } from "./decisions.ts";
 import { gateProven } from "./engine.ts";
 import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
 import { defaultBranch, readListPr } from "./list-pr.ts";
-import { changeRequested, checkRuns, green, mergeCommit, parents, red, requiredChecks, unresolvedThreads } from "./merge-gh.ts";
-import { type GhExec, type GitHubRepo, mergePr, prOfUrl } from "./pr.ts";
+import { changeRequested, checkRuns, green, mergeCommit, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
+import { FULL_SHA, type GhExec, type GitHubRepo, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
 import { autoMergeFor, folderKey, readSettings } from "./settings.ts";
 import type { Store } from "./store.ts";
@@ -156,18 +156,33 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState, t: number): 
 async function watchLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Look> {
 	const origin = prRepo(job);
 	const m = (s.merged ??= {});
-	m.sha ??= await mergeCommit(origin, s.pr, d.exec, d.cwd);
-	if (!m.sha) return { wait: "GitHub has not named the merge commit yet" };
+	if (!m.sha) {
+		const sha = await mergeCommit(origin, s.pr, d.exec, d.cwd);
+		if (!sha || !FULL_SHA.test(sha)) return { wait: "GitHub has not named the merge commit yet" }; // kept only once it is a commit id
+		m.sha = sha;
+	}
 	if (!m.parent) {
 		const ps = await parents(origin, m.sha, d.exec, d.cwd);
 		if (ps.length !== 1) return { leave: `the merge commit ${short(m.sha)} has ${ps.length} parents, not one: crew does not revert it` };
 		m.parent = ps[0];
 	}
-	m.green ??= (await checkRuns(origin, m.parent, d.exec, d.cwd)).filter(green).map((r) => r.name);
-	if (!m.green.length) return { leave: `no check had passed on ${s.base} before the merge (${short(m.parent)}): nothing to compare, crew does not watch` };
+	if (!m.green) {
+		const before = await checkRuns(origin, m.parent, d.exec, d.cwd);
+		if (before.some((r) => r.status !== "completed")) return { wait: `${s.base}'s checks from before the merge still run` }; // never fixed while they run
+		m.green = before.filter(green).map((r) => r.name);
+	}
+	if (!m.green.length) return { leave: `no check had passed on ${s.base} before the merge (${short(m.parent)}): no CI to compare, the revert net cannot watch` };
 	const runs = new Map((await checkRuns(origin, m.sha, d.exec, d.cwd)).map((r) => [r.name, r]));
 	const failing = m.green.filter((n) => runs.has(n) && red(runs.get(n)!));
-	if (failing.length) return { revert: failing };
+	// A flaky check is not a reason to revert: each red check gets one re-run first. Red again on the re-run (a newer run), or red on a
+	// second read when GitHub refused the re-run, reverts.
+	const reruns = (s.reruns ??= {});
+	const fresh = failing.filter((n) => reruns[n] === undefined);
+	for (const n of fresh) reruns[n] = { id: runs.get(n)!.id, asked: await rerun(origin, runs.get(n)!, d.exec, d.cwd).then(() => true, () => false) };
+	if (fresh.length) return { wait: `${few(fresh)} failed on the merge commit: crew asked for one re-run before it reverts` };
+	const confirmed = failing.filter((n) => runs.get(n)!.id !== reruns[n].id || !reruns[n].asked);
+	if (confirmed.length) return { revert: confirmed };
+	if (failing.length) return { wait: `waiting for the re-run of ${few(failing)}` };
 	const waiting = m.green.filter((n) => runs.get(n)?.status !== "completed");
 	if (waiting.length) return { wait: `waiting for ${few(waiting)} on the merge commit` };
 	return { leave: `${s.base} stayed green after crew's merge (${short(m.sha)})` };

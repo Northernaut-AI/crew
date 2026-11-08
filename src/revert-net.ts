@@ -9,11 +9,24 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CREW_COMMITTER, SAFE_BRANCH } from "./actions.ts";
-import { fetchOrigin } from "./git-base.ts";
+import { fetchOrigin, gitTooOld } from "./git-base.ts";
 import { run } from "./run.ts";
 import type { Actions, Job } from "./types.ts";
 
 export const revertBranch = (job: Pick<Job, "id">): string => `crew/revert-${job.id}`;
+
+/**
+ * The tree of `tip` with `sha` (whose parent is `parent`) taken out: a merge of the parent into the tip with `sha` as the base. Git 2.40
+ * and later: `git merge-tree --merge-base`, which merges line by line (exit 1: a conflict). Git 2.38 and 2.39 have no `--merge-base`:
+ * a three-way `read-tree` in a scratch index (`index`), which takes a file only when one side changed it, then `write-tree`, which fails
+ * on what it could not merge. Either way no file is written.
+ */
+export async function revertTree(git: (args: string[], env?: NodeJS.ProcessEnv) => Promise<string>, sha: string, parent: string, tip: string, modern: boolean, index: string): Promise<string> {
+	if (modern) return (await git(["merge-tree", "--write-tree", "--no-messages", `--merge-base=${sha}`, tip, parent])).split("\n")[0];
+	const env = { ...process.env, GIT_INDEX_FILE: index };
+	await git(["read-tree", "-i", "-m", "--aggressive", sha, tip, parent], env);
+	return git(["write-tree"], env);
+}
 
 /** The revert's PR body: what crew merged, which checks went red, and that a person merges this. */
 export function revertBody(job: Pick<Job, "id" | "task">, pr: number, sha: string, base: string, failing: string[]): string {
@@ -42,14 +55,13 @@ export async function openRevert(actions: Pick<Actions, "push" | "createPr">, jo
 		await run("git", ["init", "-q", "--bare", relay], tmpdir());
 		const { name, email } = CREW_COMMITTER;
 		const env = { ...process.env, GIT_OBJECT_DIRECTORY: objects, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
-		const git = (args: string[]) => run("git", args, relay, false, env);
+		const git = (args: string[], more?: NodeJS.ProcessEnv) => run("git", args, relay, false, { ...env, ...more });
 		const [, parent, extra] = (await git(["rev-list", "--parents", "-n", "1", sha])).split(/\s+/);
 		if (!parent || extra) throw new Error(`${sha.slice(0, 7)} is not a squash merge with one parent`);
 		if (!(await git(["merge-base", "--is-ancestor", sha, tip]).then(() => true, () => false))) throw new Error(`${sha.slice(0, 7)} is not on origin/${base}`);
-		// Revert = merge the parent into the tip with the merged commit as the base. Exit 1: a conflict, so a person reverts by hand.
-		const tree = (await git(["merge-tree", "--write-tree", "--no-messages", `--merge-base=${sha}`, tip, parent]).catch((e: Error & { exitCode?: number | null }) => {
-			throw new Error(e.exitCode === 1 ? `git cannot revert ${sha.slice(0, 7)} cleanly on origin/${base}: a later commit changed the same lines` : e.message);
-		})).split("\n")[0];
+		const tree = await revertTree(git, sha, parent, tip, !gitTooOld(await git(["version"]), 40), join(relay, "index")).catch((e: Error & { exitCode?: number | null }) => {
+			throw new Error(e.exitCode === 1 || /unmerged|conflict/i.test(e.message) ? `git cannot revert ${sha.slice(0, 7)} cleanly on origin/${base}: a later commit changed the same lines` : e.message);
+		});
 		commit = await git(["commit-tree", tree, "-p", tip, "-m", `Revert crew's merge of #${pr} (${sha.slice(0, 7)})\n\nChecks that failed after the merge: ${failing.join(", ")}.`]);
 	} finally {
 		rmSync(relay, { recursive: true, force: true });

@@ -865,6 +865,7 @@ What auto merge and the revert net read on GitHub, through gh from crew's home. 
 | `changeRequested` | Whether any reviewer's latest review asks for changes, whatever their access. |
 | `unresolvedThreads` | How many review threads are not resolved. |
 | `mergeCommit`, `parents` | The commit GitHub made for the merge, and a commit's parents. |
+| `rerun` | One re-run of a red check before a revert: an Actions job by its job id, any other check run by GitHub's rerequest. |
 | `CheckRun`, `checkRuns`, `red`, `green` | The check runs on a commit, the newest of each name; a run that finished red (failure, timed out, startup failure; not cancelled) or green (success). |
 
 ## src/revert-net.ts
@@ -872,6 +873,7 @@ What auto merge and the revert net read on GitHub, through gh from crew's home. 
 | Name | Purpose |
 | --- | --- |
 | `openRevert` | The revert of crew's merge commit on origin's base: `git merge-tree --merge-base` and `git commit-tree` as crew in a relay repo whose object store is the checkout's (no checkout, no hooks, no repo config), pushed to `revertBranch`, with a PR. Throws when git cannot revert it cleanly. |
+| `revertTree` | The tree with crew's merge taken out: `git merge-tree --merge-base` from git 2.40, else a three-way `read-tree` in a scratch index and `write-tree` (git 2.38 and 2.39). |
 | `revertBranch`, `revertBody` | `crew/revert-<job>`, and the PR body: what crew merged, which checks went red, and that a person merges it. |
 
 ## src/issues.ts
