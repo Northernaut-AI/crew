@@ -1113,6 +1113,15 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.ok(!autoMergeSection({}, evil).includes("<img"), "the folder name is escaped");
 	});
 
+	test("one Save rule for the new keys of the combined branch: the skips, Merge my PRs and the engine go out only when the person changed them", () => {
+		const js = ui("settings.js");
+		const save = js.split("\n").find((l) => l.includes('await api("/api/settings", {') && l.includes("fileIssues:")) ?? "";
+		for (const part of ['changedSwitch("s-skip-plan", "skipPlanApproval")', 'changedSwitch("s-skip-push", "skipPushApproval")', "...autoMergeChange()", "...engineChange()"]) assert.ok(save.includes(part), part);
+		assert.ok(!/engine: \$\("#s-engine"\)\.value/.test(save), "the engine's current value is never sent as such");
+		assert.match(js, /id="s-engine"[^>]*data-initial="\$\{esc\(settings\.engine \?\? "pi"\)\}"/);
+		assert.match(js, /\$\("#s-engine"\)\.value === \$\("#s-engine"\)\.dataset\.initial \? \{\} :/);
+	});
+
 	test("the job page shows what auto merge did, escaped, with the revert PR's link", () => {
 		assert.equal(autoMergeHtml({}), "");
 		const html = autoMergeHtml({ autoMerge: { phase: "end", result: evil, revert: { url: "https://github.com/o/r/pull/8", failing: [evil] } } });
