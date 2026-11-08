@@ -548,7 +548,7 @@ The base branch (#131), for `src/actions.ts`.
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them: a global models save is checked with every folder's override and `.crew.json` (#82). A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
 | `folderKey`, `repoKey`, `repoEntry` | How `repos` keys match a folder (#82): resolved, no trailing separator, and on Windows `/` as `\` in any letter case. `repoKey` is the key as written, `repoEntry` its entry. Every lookup of a folder's override uses them. |
 | `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
-| `MAX_SETTINGS_TIER2_GLOBS` | The settings' share of the gate's `MAX_TIER2_GLOBS` (79): a list, and a folder's list with the global one, hold at most this, since a job with no `risk-map.yml` sends the gate the built-in list (`DEFAULT_TIER2`, with `ALWAYS_TIER2` in it) and `CREW_ALWAYS_TIER2` in `CREW_TIER2_GLOBS` too, 21 globs (#193). A settings file near the limit gets this error, not the gate's limit at a job's start. |
+| `MAX_SETTINGS_TIER2_GLOBS` | The settings' share of the gate's `MAX_TIER2_GLOBS` (77): a list, and a folder's list with the global one, hold at most this, since a job with no `risk-map.yml` sends the gate the built-in list (`DEFAULT_TIER2`, with `ALWAYS_TIER2` in it) and `CREW_ALWAYS_TIER2` in `CREW_TIER2_GLOBS` too, 23 globs (#193). A settings file near the limit gets this error, not the gate's limit at a job's start. |
 | `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
 | `settingsTier2` | The Tier 2 lists that apply to a folder: its own and the global globs (`checkSettings` keeps them at most `MAX_SETTINGS_TIER2_GLOBS` together), and the built-in entries both scopes leave out (`exclude`, #143). |
 | `isLocalPath` | An absolute local path without `..`. |
@@ -566,7 +566,7 @@ The base branch (#131), for `src/actions.ts`.
 | `CREW_ALWAYS_TIER2` | Claude Code's config files (`.claude/**`, `**/.claude/**`, `.mcp.json`, `**/.mcp.json`, `CLAUDE.md`, `**/CLAUDE.md`, `CLAUDE.local.md`, `**/CLAUDE.local.md`, #193): always Tier 2 in crew's checks after `ALWAYS_TIER2`, whatever `risk-map.yml` says, and sent to the gate in `CREW_TIER2_GLOBS`, for every engine. |
 | `builtinTier2` | The built-in list less the entries an exclude names exactly, never less than `ALWAYS_TIER2` (#143). |
 | `excludeProblem`, `cleanExclude` | Why an entry cannot be in `tier2Exclude` (not an exact built-in entry, or one of the gate's own rules), and the checked list. |
-| `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |
+| `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`, `.npmrc` with `**/.npmrc`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |
 | `orphanHalves`, `dropOrphans` | The entries of a folder's list that are half a pair once the global list applies with it, and the `repos` with those taken out (an entry left empty goes). A save that only puts protection back uses them (#167). |
 
 ## src/config.ts
@@ -1109,7 +1109,7 @@ Pure helpers and markup for the **Files that need a person** section of Settings
 | --- | --- |
 | `riskMapSection`, `effectiveList` | The section, and the list of paths that apply, with a source on each and a reason on a built-in one. |
 | `ownGlobs`, `pathRow` | The paths set at a scope, and one row for a path: its input, its problem line and its Remove button. |
-| `BUILTIN_PAIRS`, `builtinRows`, `builtinRow` | The built-in list as rows (#143): an Always entry alone, with no button and the reason it stays; `.env*` with `**/.env*` and `package.json` with `**/package.json` as one row; any other entry alone, with **Remove**, or **Removed** and **Put back**, or **Removed for all folders** in a folder's scope. |
+| `BUILTIN_PAIRS`, `builtinRows`, `builtinRow` | The built-in list as rows (#143): an Always entry alone, with no button and the reason it stays; `.env*` with `**/.env*` and `package.json` with `**/package.json` and `.npmrc` with `**/.npmrc` as one row; any other entry alone, with **Remove**, or **Removed** and **Put back**, or **Removed for all folders** in a folder's scope. |
 | `excludeSheet`, `nextExclude`, `dropNote` | The confirm sheet before a removal is saved, with the focus on Cancel, the scope's `tier2Exclude` after Remove or Put back, and the sentence for the orphan halves a save dropped (#167). |
 | `SOURCE_LABELS` | The words for each source. |
 | `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. Read with `Object.hasOwn`. |

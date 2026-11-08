@@ -53,6 +53,7 @@ describe("tier2Exclude in settings.json (#143)", () => {
 		const repo = folder();
 		assert.throws(() => checkSettings({ tier2Exclude: ["**/package.json"] }), /tier2Exclude: list both package\.json and \*\*\/package\.json, or neither/);
 		assert.throws(() => checkSettings({ tier2Exclude: [".env*"] }), /list both \.env\* and \*\*\/\.env\*/);
+		assert.throws(() => checkSettings({ tier2Exclude: ["**/.npmrc"] }), /list both \.npmrc and \*\*\/\.npmrc/, "northernaut-pi bfd6f12's pair");
 		assert.throws(() => checkSettings({ repos: { [repo]: { tier2Exclude: ["**/package.json"] } } }), /repos: .*tier2Exclude, with the global tier2Exclude: list both package\.json/);
 		assert.throws(() => checkSettings({ tier2Exclude: ["package.json"], repos: { [repo]: { tier2Exclude: ["**/package.json"] } } }), /list both package\.json and \*\*\/package\.json/);
 		assert.throws(() => updateSettings({}, { tier2Exclude: ["package.json"] }), /list both/, "a save too");

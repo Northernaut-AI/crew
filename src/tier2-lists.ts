@@ -8,7 +8,7 @@
  * checks every path the gate refuses. A settings list adds to them, as the gate adds CREW_TIER2_GLOBS (#153, ADR 0013).
  * `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
  */
-export const DEFAULT_TIER2: readonly string[] = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
+export const DEFAULT_TIER2: readonly string[] = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", ".npmrc", "**/.npmrc", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
 /** The gate's own rules, and product-pack.yml, whose `commands` become the CI allowlist. The gate never removes these (northernaut-pi ADR 0004). */
 export const ALWAYS_TIER2: readonly string[] = ["risk-map.yml", ".pi/**", "**/product-pack.yml"];
 /**
@@ -36,7 +36,7 @@ export function excludeProblem(entry: string): string | undefined {
  * Entries that only free a file together: the double-star form also matches no folder, so it still protects the root file, while
  * alone it frees every nested one (#143). The panel shows them as one row (src/panel/ui/riskmap.js BUILTIN_PAIRS, kept equal by a test).
  */
-export const TIER2_PAIRS: readonly (readonly string[])[] = [[".env*", "**/.env*"], ["package.json", "**/package.json"]];
+export const TIER2_PAIRS: readonly (readonly string[])[] = [[".env*", "**/.env*"], ["package.json", "**/package.json"], [".npmrc", "**/.npmrc"]];
 
 /** Why the excludes that apply together (`exclude`: the global list, or it with a folder's) hold half a pair, or undefined. */
 export function pairProblem(exclude: readonly string[]): string | undefined {
