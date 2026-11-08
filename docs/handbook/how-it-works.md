@@ -307,10 +307,12 @@ With `CREW_ENGINE=claude`, an `anthropic/*` step runs on Claude Code instead (#1
       --max-budget-usd <what the caps leave> --session-id <uuid> | --resume <uuid>
     env:    the same CREW_* as above, CLAUDE_CONFIG_DIR=<CREW_HOME>/claude, none of crew's CLAUDE_*
     |
-    v   each tool call: the hook runs crew's gate, logs one line, answers allow (exit 0) or deny (exit 2)
+    v   each tool call: the hook runs crew's gate, logs one line, answers allow (exit 0) or deny (exit 2),
+    |   marked with the call's id; --include-hook-events shows the answer in the stream
     |
     v
-  ClaudeJsonCollector reads the stream: tool_use ids, the result event
+  ClaudeJsonCollector reads the stream: tool_use ids, hook answers, the result event
+    a tool_result with no hook answer before it: crew kills the step at once
     every tool_use needs a gate log line, or the step fails; refusals come from the log
 ```
 

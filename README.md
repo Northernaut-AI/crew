@@ -328,7 +328,7 @@ CREW_ENGINE=claude crew run "add a health check" --repo ~/dev/app
 Local jobs only, on the `crew` profile: crew refuses it with `--ci`, `crew-plain`, a `sandbox` and
 `crew improve`. Each Claude Code step gets only its role's tools, no MCP, none of your settings, and
 crew's permission gate as a hook that blocks the call when it fails, run from a copy crew takes at the
-step's start; a tool call the hook did not see fails the step. There is no Jev, so steps park more. See
+step's start; crew kills a step at the first tool that ran without the hook's answer. There is no Jev, so steps park more. See
 [Claude Code engine](docs/handbook/configuration.md#claude-code-engine) and
 `docs/adr/0021-claude-code-engine.md`. Measure a real step's cost before you use it for real jobs:
 Claude Code's own setup is large.
