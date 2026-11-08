@@ -278,7 +278,7 @@ async function look(d: MergeDeps, job: Job): Promise<"wait" | "end"> {
 	if (t - Date.parse(s.since) >= AUTO_MERGE_WAIT_MS) {
 		const last = s.result ? ` (last look: ${s.result.replace(/^crew waits to merge PR #\d+: |^crew merged PR #\d+ \([^)]*\); /, "")})` : "";
 		const result = s.phase === "checks" ? `crew left PR #${s.pr} open: ${AUTO_MERGE_WAIT_MS / 60_000} minutes passed${last}` : `${merged}; crew stopped watching ${s.base} after ${AUTO_MERGE_WAIT_MS / 60_000} minutes${last}`;
-		if (s.phase === "checks") recordCall(d.home, job, "merge", result);
+		recordCall(d.home, job, "merge", result); // the watch too: the person learns the revert net stopped, and why
 		return done(result);
 	}
 	let look: Look;

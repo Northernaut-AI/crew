@@ -444,6 +444,7 @@ describe("the revert net (#189)", { skip: process.platform === "win32" }, () => 
 		const job = await driveAutoMerge(s.d, s.job.id);
 		assert.equal(job.status, "done");
 		assert.match(job.autoMerge?.result ?? "", /crew stopped watching main after 30 minutes \(last look: waiting for ci on the merge commit\)/);
+		assert.match(s.calls(), /"kind":"merge","text":"crew merged PR #7 \(squash, aaaaaaa\); crew stopped watching main after 30 minutes \(last look: waiting for ci on the merge commit\)"/, "in the summary");
 	});
 
 	test("a merge commit that is not crew's squash (two parents) is never reverted", async () => {
