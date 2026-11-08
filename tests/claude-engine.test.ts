@@ -563,7 +563,7 @@ describe("flag contract with the installed Claude Code (#172)", () => {
 		const command = process.env.CREW_CLAUDE ?? "claude";
 		const help = spawnSync(command, ["--help"], { encoding: "utf8", timeout: 30_000, env: { ...cleanEnv, CLAUDE_CONFIG_DIR: join(s.dir, "help-config") }, shell: process.platform === "win32" && command.endsWith(".cmd") });
 		if (help.error || help.status !== 0) {
-			// Required only when CREW_CLAUDE names a binary: CI's real-Pi run (CREW_E2E_REQUIRED) has no Claude Code installed.
+			// Required only when CREW_CLAUDE names a binary: CI sets it to the pinned Claude Code (#202); the release run has none, and skips.
 			if (process.env.CREW_CLAUDE) assert.fail(`claude --help failed: ${help.error?.message ?? help.stderr}`);
 			return t.skip("Claude Code is not installed (set CREW_CLAUDE to require this check)");
 		}

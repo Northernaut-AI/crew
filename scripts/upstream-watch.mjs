@@ -1,4 +1,4 @@
-// Watches the Pi packages crew depends on (docs/upstream-watch.md).
+// Watches the Pi packages and the Claude Code crew depends on (docs/upstream-watch.md).
 //   node scripts/upstream-watch.mjs check                 -> JSON: our pins, npm's latest, which are newer
 //   node scripts/upstream-watch.mjs title <check.json>     -> the issue title for those versions
 //   node scripts/upstream-watch.mjs pin                    -> the northernaut-pi commit CI checks out
@@ -8,37 +8,49 @@ import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-/** The packages we pin, where each pin lives, and the words in their CHANGELOG that touch our code. */
+/**
+ * The packages we pin, where each pin lives (`ci`: an `<name>@x.y.z` install line in `.github/workflows/ci.yml`, else `package.json`),
+ * the CHANGELOG file the watch downloads (`file`), and the words in it that touch our code.
+ */
 export const PACKAGES = [
 	{
 		name: "@earendil-works/pi-coding-agent",
-		changelog: "packages/coding-agent/CHANGELOG.md",
+		ci: true,
+		file: "coding-agent", // earendil-works/pi packages/coding-agent/CHANGELOG.md
 		// crew reads `pi --mode json` events; northernaut-pi's gate and sandbox-bash use the extension API.
 		watch: /--mode json|json mode|tool_execution|--session-id|registerTool|tool_call|createBashTool|BashOperations|ExtensionAPI|ctx\.cwd|faux|codemode|models\.classify|PI_OFFLINE|PI_CODING_AGENT_DIR|PI_SKIP_VERSION_CHECK|PI_TELEMETRY|usage\.cost|security|vulnerab|advisor|denial of service|sandbox/i,
 	},
 	{
 		name: "@earendil-works/pi-durable",
-		changelog: "packages/durable/CHANGELOG.md",
+		file: "durable",
 		// src/engines/durable.ts and durable-gate.ts.
 		watch: /Harness\.open|beforeTool|SqliteStorage|sqlite|checkpoint|interrupted|crash|registry\.install|CodingTools|NodeExecutionEnv|BACKGROUND_CONTEXT|pi\.usage|security|vulnerab|advisor/i,
 	},
 	{
 		name: "@earendil-works/pi-ai",
-		changelog: "packages/ai/CHANGELOG.md",
+		file: "ai",
 		// DurableEngine's models and auth; the faux provider in tests.
 		watch: /builtinModels|providers\/all|getAuth|getModel|API_KEY|createFauxCore|fauxAssistantMessage|fauxToolCall|security|vulnerab|advisor/i,
 	},
+	{
+		name: "@anthropic-ai/claude-code",
+		ci: true,
+		file: "claude-code", // anthropics/claude-code CHANGELOG.md
+		// The Claude Code engine (#172): the flags claudeArgs passes, its settings, the PreToolUse hook and the stream crew reads.
+		watch: /--max-budget-usd|--restricted|--include-hook-events|--exclude-dynamic-system-prompt-sections|--permission-mode|dontAsk|--permission-prompts|--strict-mcp-config|--mcp-config|--tools\b|--settings|--plugin-dir|--append-system-prompt|--session-id|--resume|--effort|--no-chrome|stream-json|--verbose|PreToolUse|hook|onFailure|disableSkillShellExecution|disableBundledSkills|CLAUDE_CONFIG_DIR|CLAUDE_CODE_DISABLE|ANTHROPIC_API_KEY|managed settings|security|vulnerab|advisor|sandbox/i,
+	},
 ];
 
-/** Our pins: Pi's CLI from CI's install line, the libraries from package.json. */
+/** Our pins: Pi's CLI and Claude Code from CI's install lines (#202), the libraries from package.json. */
 export function ourPins(ciYaml, packageJson) {
-	const cli = ciYaml.match(/@earendil-works\/pi-coding-agent@(\d+\.\d+\.\d+)/)?.[1];
-	if (!cli) throw new Error("no pi-coding-agent@<version> in .github/workflows/ci.yml");
 	const deps = JSON.parse(packageJson).dependencies ?? {};
-	const pins = { "@earendil-works/pi-coding-agent": cli };
-	for (const p of PACKAGES.slice(1)) {
-		if (!/^\d+\.\d+\.\d+$/.test(deps[p.name] ?? "")) throw new Error(`${p.name} is not pinned exactly in package.json`);
-		pins[p.name] = deps[p.name];
+	/** @type {Record<string, string>} */
+	const pins = {};
+	for (const p of PACKAGES) {
+		const pin = p.ci ? ciYaml.match(new RegExp(`${p.name.replace("/", "\\/")}@(\\d+\\.\\d+\\.\\d+)`))?.[1] : deps[p.name];
+		if (p.ci && !pin) throw new Error(`no ${p.name.split("/")[1]}@<version> in .github/workflows/ci.yml`);
+		if (!/^\d+\.\d+\.\d+$/.test(pin ?? "")) throw new Error(`${p.name} is not pinned exactly in package.json`);
+		pins[p.name] = pin;
 	}
 	return pins;
 }
@@ -85,7 +97,7 @@ export function entriesBetween(changelog, from, to) {
 	let version;
 	let heading = "";
 	for (const line of changelog.split(/\r?\n/)) {
-		const v = line.match(/^## \[(\d+\.\d+\.\d+)\]/);
+		const v = line.match(/^## \[?(\d+\.\d+\.\d+)(?:\]|\s|$)/); // `## [1.6.0] - date` (Pi), `## 2.1.319` (Claude Code)
 		if (v) {
 			version = newer(v[1], from) && !newer(v[1], to) ? v[1] : undefined;
 			heading = "";
@@ -110,7 +122,7 @@ export function relevant(entries, watch) {
  * The issue for one run. crew's or northernaut-pi's tests failing (or not run): open, pins stay. Tests passing with relevant
  * entries: open, adopt. Nothing relevant and both passing: closed at once, so the version is recorded and never asked about again.
  */
-export const issueTitle = (updates) => `Upstream: ${updates.map((u) => `${u.name.replace("@earendil-works/", "")} ${u.latest}`).join(", ")}`;
+export const issueTitle = (updates) => `Upstream: ${updates.map((u) => `${u.name.replace(/^@[^/]+\//, "")} ${u.latest}`).join(", ")}`;
 
 /**
  * `tests`: crew's tests on the new versions, or `nogate` when the pin step or the northernaut-pi checkout failed, so crew's real-gate tests
@@ -130,7 +142,7 @@ export function report(updates, tests, changelogs, gate) {
 		else {
 			found += hits.length;
 			// Upstream text: a zero-width space after @ so credited authors are not pinged from our issue.
-			for (const h of hits) lines.push(`- **${h.version}, ${h.heading}:** ${h.text.slice(0, 600).replace(/@(?=[\w-])/g, "@\u200b")}`);
+			for (const h of hits) lines.push(`- **${h.version}${h.heading ? `, ${h.heading}` : ""}:** ${h.text.slice(0, 600).replace(/@(?=[\w-])/g, "@\u200b")}`);
 			lines.push("");
 		}
 		if (!hits) found += 1;
@@ -157,6 +169,7 @@ export function report(updates, tests, changelogs, gate) {
 		"- crew: `.github/workflows/ci.yml` and `release.yml` (`pi-coding-agent@`), `package.json` and `package-lock.json` (`pi-durable`, `pi-ai`)",
 		"- northernaut-pi: `package.json` peer ranges (`~x.y.0`), `.github/workflows/ci.yml` and `release.yml`",
 		"- fix-runner: `.github/workflows/fix.yml` (`PI_VERSION`)",
+		...(updates.some((u) => u.name === "@anthropic-ai/claude-code") ? ["- Claude Code: crew's `.github/workflows/ci.yml` (`claude-code@`), the version `tests/claude-engine.test.ts` and ADR 0021 name; `crew`'s flag contract test ran on the new one above"] : []),
 	].join("\n");
 	return { title, body, open: !pass || !gateOk || found > 0 };
 }
@@ -185,7 +198,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			const changelogs = {};
 			for (const p of PACKAGES) {
 				try {
-					changelogs[p.name] = readFileSync(`${dir}/${p.changelog.split("/")[1]}.md`, "utf8");
+					changelogs[p.name] = readFileSync(`${dir}/${p.file}.md`, "utf8");
 				} catch {}
 			}
 			console.log(JSON.stringify(report(updates, b, changelogs, gate)));

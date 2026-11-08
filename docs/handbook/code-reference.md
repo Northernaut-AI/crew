@@ -1206,7 +1206,7 @@ npm run typecheck
 | `tests/commit-hooks.test.ts` | `--run-hooks` on crew's commits |
 | `tests/sandbox.test.ts`, `tests/sandbox.integration.test.ts` | The Docker sandbox |
 | `tests/durable-engine.test.ts`, `tests/durable-gate.test.ts`, `tests/engine-select.test.ts` | `DurableEngine`, its gate, and `CREW_ENGINE` |
-| `tests/claude-gate.test.ts`, `tests/claude-engine.test.ts`, `tests/fake-claude.ts` | The Claude Code engine (#172): the tool map and the hook as a process, the fence on its imports; the argv, settings, snapshot, sessions, errors, coverage check, kill, env and router, against a fake `claude` that replays `tests/fixtures/claude-2.1.319-step.jsonl` (hand-made from the shapes of the phase 0 runs) and runs the hook; and the flag contract with an installed `claude --help`. |
+| `tests/claude-gate.test.ts`, `tests/claude-engine.test.ts`, `tests/fake-claude.ts` | The Claude Code engine (#172): the tool map and the hook as a process, the fence on its imports; the argv, settings, snapshot, sessions, errors, coverage check, kill, env and router, against a fake `claude` that replays `tests/fixtures/claude-2.1.319-step.jsonl` (hand-made from the shapes of the phase 0 runs) and runs the hook; and the flag contract with an installed `claude --help` (required in CI, which installs the pinned Claude Code, #202). |
 | `tests/e2e.test.ts` | Real Pi runs |
 | `tests/stats.test.ts` | `crew stats` |
 | `tests/release-notes.test.ts` | The release notes |

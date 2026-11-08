@@ -1,5 +1,5 @@
 name: Upstream watch
-# Daily: is there a newer pi-coding-agent, pi-durable or pi-ai than we pin? If so, run crew's tests and northernaut-pi's
+# Daily: is there a newer pi-coding-agent, pi-durable, pi-ai or Claude Code than we pin? If so, run crew's tests and northernaut-pi's
 # (the gate CI pins) on it, read upstream's CHANGELOG for what touches our code, and open one issue per set of versions.
 # It never changes a pin or pushes code; adopting goes through a person (docs/upstream-watch.md).
 on:
@@ -68,10 +68,14 @@ jobs:
           f="$RUNNER_TEMP/check.json"
           cli="$(node -p "(require('$f').updates.find(u => u.name.endsWith('/pi-coding-agent')) || {}).latest || ''")"
           [ -n "$cli" ] || cli="$(grep -oE 'pi-coding-agent@[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/ci.yml | head -1 | cut -d@ -f2)"
-          libs="$(node -p "require('$f').updates.filter(u => !u.name.endsWith('/pi-coding-agent')).map(u => u.name + '@' + u.latest).join(' ')")"
+          cc="$(node -p "(require('$f').updates.find(u => u.name === '@anthropic-ai/claude-code') || {}).latest || ''")"
+          [ -n "$cc" ] || cc="$(grep -oE 'claude-code@[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/ci.yml | head -1 | cut -d@ -f2)"
+          libs="$(node -p "require('$f').updates.filter(u => u.name.startsWith('@earendil-works/') && !u.name.endsWith('/pi-coding-agent')).map(u => u.name + '@' + u.latest).join(' ')")"
           if [ -n "$libs" ]; then npm install --no-save --ignore-scripts --no-audit --no-fund $libs; fi
           npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" "@earendil-works/pi-coding-agent@$cli"
-          CREW_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 CREW_PI_REPO="$GITHUB_WORKSPACE/northernaut-pi" npm test
+          # As in ci.yml (#202): no install script; the flag contract test runs the native binary's --help only.
+          npm install --prefix "$RUNNER_TEMP/cc" "@anthropic-ai/claude-code@$cc" --ignore-scripts --no-audit --no-fund
+          CREW_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 CREW_PI_REPO="$GITHUB_WORKSPACE/northernaut-pi" CREW_CLAUDE="$RUNNER_TEMP/cc/node_modules/@anthropic-ai/claude-code-linux-x64/claude" npm test
       - name: northernaut-pi's tests on the new Pi
         if: steps.check.outputs.new == 'true'
         continue-on-error: true
@@ -93,6 +97,7 @@ jobs:
           for d in coding-agent durable ai; do
             curl -fsSL "https://raw.githubusercontent.com/earendil-works/pi/main/packages/$d/CHANGELOG.md" -o "$cl/$d.md" || echo "::warning::no CHANGELOG for $d"
           done
+          curl -fsSL "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md" -o "$cl/claude-code.md" || echo "::warning::no CHANGELOG for claude-code"
           result=fail
           [ "$OUTCOME" = success ] && result=pass
           # No gate to test with: say that, not that crew's tests fail on the new versions.
