@@ -289,7 +289,7 @@ export class Improver {
 	 * No `tier2Exclude` (#143): improve is no job with a risk map saved at its start, so its steps keep the whole built-in list (fails safe).
 	 */
 	private tier2(folder: string): { tier2Globs?: string[] } {
-		const globs = settingsTier2Globs(folder, this.store.dir);
+		const globs = settingsTier2Globs(folder, dirname(this.store.dir)); // crew's home holds settings.json; store.dir is its jobs folder
 		return globs.length ? { tier2Globs: globs } : {};
 	}
 

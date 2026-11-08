@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { validateCheck } from "../src/improve/checks.ts";
@@ -362,7 +362,7 @@ describe("coach parsing and check safety", () => {
 	});
 
 	test("every model step, the coach too, gets the settings' Tier 2 globs for the gate, and no grant (#145)", async () => {
-		const settings = join(store.dir, "settings.json");
+		const settings = join(dirname(store.dir), "settings.json"); // crew's home, where settings.json is: not the jobs folder
 		writeFileSync(settings, JSON.stringify({ tier2Paths: ["web/**"], repos: { "/repo": { tier2Paths: ["infra/**"] } } }));
 		try {
 			const { engine, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
