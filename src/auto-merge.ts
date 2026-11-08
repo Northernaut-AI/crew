@@ -15,7 +15,9 @@ import { recordCall } from "./calls.ts";
 import { jobRepo, markReverted, PERSON_ONLY } from "./decisions.ts";
 import { gateProven } from "./engine.ts";
 import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
-import { defaultBranch, readListPr } from "./list-pr.ts";
+import { defaultBranch, prFiles, readListPr } from "./list-pr.ts";
+import { CI_GLOBS } from "./list-stops.ts";
+import { tier2Hits } from "./ci-checks.ts";
 import { changeRequested, checkRuns, green, mergeCommit, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
 import { FULL_SHA, type GhExec, type GitHubRepo, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
@@ -135,6 +137,8 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState, t: number): 
 	// For good: a person closed it, someone merged it, or someone added commits.
 	if (pr.state !== "OPEN") return { leave: `PR #${s.pr} is ${pr.state.toLowerCase()}, not by crew` };
 	if (pr.head !== job.pushedSha) return { leave: `PR #${s.pr}'s head ${short(pr.head)} is not the commit crew pushed (${short(job.pushedSha)}): someone pushed to it` };
+	const ci = tier2Hits((await prFiles(origin, s.pr, d.exec, d.cwd)).map((f) => f.path), CI_GLOBS); // GitHub's list: what would merge
+	if (ci.length) return { leave: `it changes CI (${few(ci)}), so its own checks cannot be trusted: a person merges it` };
 	s.base ??= job.prBase ?? (await defaultBranch(origin, d.exec, d.cwd)); // where crew opened it
 	const why = await notYet(d, job, s, pr, origin, t);
 	if (typeof why === "string") return { wait: why };

@@ -36,6 +36,8 @@ interface Gh {
 	reviews: { id: number; state: string; user: string }[];
 	/** GitHub takes a re-run request (else it refuses it); the re-runs asked for. */
 	rerunOk?: boolean;
+	/** The PR's files, as GitHub lists them. */
+	files: { filename: string; status: string; deletions: number }[];
 	reruns: string[];
 	mergeFails?: string;
 	threads: number;
@@ -48,7 +50,7 @@ interface Gh {
 function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 	const gh: Gh = {
 		pr: { state: "OPEN", head: HEAD, base: "main", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", rollup: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] },
-		required: [{ name: "ci", bucket: "pass" }], reviews: [], reruns: [], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
+		required: [{ name: "ci", bucket: "pass" }], reviews: [], reruns: [], files: [{ filename: "src/a.ts", status: "modified", deletions: 0 }], threads: 0, runs: { [PARENT]: [run("ci", "success")], [MERGE]: [run("ci", "success", 2)] }, parents: [PARENT], calls: [], ...over,
 	};
 	const ok = (out: string) => ({ code: 0, out });
 	const exec: GhExec = async (cmd, args) => {
@@ -71,6 +73,7 @@ function fakeGh(over: Partial<Gh> = {}): { gh: Gh; exec: GhExec } {
 		if (a === "pr" && b === "merge") return gh.mergeFails ? { code: 1, out: gh.mergeFails } : ((gh.pr.state = "MERGED"), ok(""));
 		if (a === "api" && b === "graphql") return ok("1\n".repeat(gh.threads));
 		if (a === "api" && b === "-X") return gh.rerunOk ? (gh.reruns.push(args[3]), ok("")) : { code: 1, out: "HTTP 403: cannot re-run" };
+		if (a === "api" && /pulls\/7\/files/.test(b)) return ok(gh.files.map((x) => JSON.stringify(x)).join("\n"));
 		if (a === "api" && /pulls\/7\/reviews$/.test(b)) return ok(gh.reviews.map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /commits\/[0-9a-f]+\/check-runs/.test(b)) return ok((gh.runs[/commits\/([0-9a-f]+)\//.exec(b)![1]] ?? []).map((r) => JSON.stringify(r)).join("\n"));
 		if (a === "api" && /commits\/[0-9a-f]+$/.test(b)) return ok(gh.parents.join("\n"));
@@ -165,8 +168,12 @@ describe("auto merge (#116)", () => {
 		});
 	}
 
-	// For good, at once: a person closed it, someone merged it, someone added commits, or the person turned it off.
+	// For good, at once: a person closed it, someone merged it, someone added commits, it changes CI, or the person turned it off.
 	const forGood: [string, Setup, RegExp][] = [
+		["it changes a workflow", { gh: { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 1 }] } }, /it changes CI \(\.github\/workflows\/ci\.yml\), so its own checks cannot be trusted/],
+		["it changes a composite action", { gh: { files: [{ filename: ".github/actions/setup/action.yml", status: "added", deletions: 0 }] } }, /changes CI/],
+		["it changes GitLab CI", { gh: { files: [{ filename: ".gitlab-ci.yml", status: "modified", deletions: 0 }] } }, /changes CI/],
+		["it changes a Jenkinsfile", { gh: { files: [{ filename: "build/Jenkinsfile", status: "modified", deletions: 0 }] } }, /changes CI/],
 		["someone pushed to the PR", { gh: { pr: { ...fakeGh().gh.pr, head: "d".repeat(40) } } }, /someone pushed to it/],
 		["someone else merged it", { gh: { pr: { ...fakeGh().gh.pr, state: "MERGED" } } }, /is merged, not by crew/],
 		["a person closed it", { gh: { pr: { ...fakeGh().gh.pr, state: "CLOSED" } } }, /is closed, not by crew/],
@@ -689,5 +696,15 @@ describe("the revert on git 2.38 and 2.39 (fix round 1)", { skip: process.platfo
 		assert.equal(gitTooOld("git version 2.39.2", 40), true);
 		assert.equal(gitTooOld("git version 2.40.0", 40), false);
 		assert.equal(gitTooOld("git version 2.38.1"), false, "crew's own floor stays 2.38");
+	});
+});
+
+describe("auto merge never merges a PR that changes CI (fix round 2)", () => {
+	test("pushed with no person, left open, in the summary, nobody called, also with a risk map that leaves CI out", async () => {
+		const s = setup({ job: { riskMap: { globs: ["src/payments/**"] } }, gh: { files: [{ filename: ".circleci/config.yml", status: "modified", deletions: 0 }] } });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(s.merges().length, 0);
+		assert.equal(job.status, "done");
+		assert.match(s.calls(), /crew left PR #7 open: it changes CI \(\.circleci\/config\.yml\), so its own checks cannot be trusted/);
 	});
 });

@@ -30,6 +30,8 @@ const CI_DEPS_GLOBS = [
 	".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", "Jenkinsfile",
 	...anywhere(["package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]),
 ];
+/** CI config (fix round 2): auto merge never merges a PR that changes it, whatever the risk map says, since its own checks then cannot be trusted. */
+export const CI_GLOBS = [".github/workflows/**", ".github/actions/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", "azure-pipelines.yml", ".azure-pipelines/**", "bitbucket-pipelines.yml", ".buildkite/**", ".travis.yml", ".drone.yml", ".woodpecker.yml", ".woodpecker/**", "Jenkinsfile", "**/Jenkinsfile", ".semaphore/**", "appveyor.yml", ".appveyor.yml", "cloudbuild.yaml", "cloudbuild.yml", "buildspec.yml", ".tekton/**"];
 /** Crew's and the gate's own rules, Claude Code's config (#193), git hooks, and package manager config that runs code or points elsewhere: the rules row, which always stops. */
 const RULES_GLOBS = ["risk-map.yml", ".crew.json", ".pi/**", ".claude/**", "**/.claude/**", ".gitmodules", ".githooks/**", ".husky/**", ".yarn/**", "pnpm-workspace.yaml", ...anywhere([".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", ".pnpmfile.cjs", "product-pack.yml", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"])];
 
