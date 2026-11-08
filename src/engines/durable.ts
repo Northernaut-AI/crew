@@ -35,8 +35,6 @@ const Sessions = defineDoc<{ ids: Record<string, number> }>({
  * - Models from the environment's API keys only (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...); no Pi logins.
  */
 export class DurableEngine implements Engine {
-	/** The gate blocks git add/commit here (no Jev), so crew commits each worker round. */
-	readonly crewCommits = true;
 	readonly sandbox = false;
 	/** Its gate has no Jev: what Pi's gate would ask Jev about is refused here. */
 	readonly jev = false;

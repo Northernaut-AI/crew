@@ -286,8 +286,6 @@ export interface StepResult {
 /** The only thing the flow needs from an engine. Pi today; Pi Durable later. */
 export interface Engine {
 	runStep(request: StepRequest): Promise<StepResult>;
-	/** True when the engine's agents cannot commit (DurableEngine: no Jev to approve git commit), so crew commits each worker round. */
-	readonly crewCommits?: boolean;
 	/** False when the engine cannot run steps in the sandbox (DurableEngine): crew fails a sandbox job before it starts a container. */
 	readonly sandbox?: boolean;
 	/** False when the engine's gate never asks Jev (DurableEngine): every command it cannot check is refused (#69 warning). */
