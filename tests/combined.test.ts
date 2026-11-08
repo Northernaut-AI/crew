@@ -22,6 +22,9 @@ function piDir(gate: boolean): NodeJS.ProcessEnv {
 	return { PI_CODING_AGENT_DIR: dir };
 }
 
+/** A panel file as the tests read it everywhere (tests/panel-ui.test.ts): CRLF from a Windows checkout made LF. */
+const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
 const step = (role: Step["role"], model: string, more: Partial<Step> = {}): Step => ({ role, round: 1, sessionId: `j-${role}`, model, status: "done", startedAt: "", cost: 0, ...more });
 const CLAUDE = "anthropic/claude-sonnet-4-5";
 
@@ -253,7 +256,7 @@ describe("fix round 1: the panel's skips follow the engine you select, and the C
 	});
 
 	test("the panel wires it: the engine select re-renders the switches, and both sheets send skipFlags", () => {
-		const read = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
+		const read = ui;
 		assert.match(read("app.js"), /id === "nj-engine" \|\| id === "s-engine"\) return id === "s-engine" \? engineSwitched\("s"\) : \(engineSwitched\("nj"\), updateJobNotice\(\)\)/);
 		assert.match(read("settings.js"), /box\.checked = skips\[k\];\n\t\tbox\.dataset\.initial = skips\[k\] \? "1" : "0";/);
 		assert.match(read("settings.js"), /\$\{pre\}-merge-proof`\)\.textContent = gateProofText\(engine\)/);
@@ -318,7 +321,7 @@ describe("fix-INT1: the global engine cannot be changed from a folder's settings
 		assert.throws(() => updateSettings({}, { repo: "/work/app", engine: "claude", autoMerge: false }), /engine is for all folders, not one/);
 		assert.equal(updateSettings({}, { engine: "claude" }).engine, "claude", "All folders can");
 		assert.equal(updateSettings({ engine: "claude" }, { repo: "/work/app", autoMerge: false }).engine, "claude", "a folder save keeps the global engine");
-		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
+		const js = ui("settings.js");
 		assert.match(js, /id="s-engine"[^>]*\$\{scope \? " disabled" : ""\}>/);
 		assert.match(js, /const engineChange = \(\) => \(state\.settingsScope \|\| /);
 	});
