@@ -16,7 +16,7 @@ The two tests in `tests/sandbox.integration.test.ts` need Docker. There is no li
 
 ## Layout
 
-- `src/`: the code, no build step (Node's type stripping). `src/cli.ts` is the command line, `src/flow.ts` the dispatcher, `src/engines/` the durable engine, the Claude Code engine (`claude*.ts`, ADR 0021) and their gate, `src/panel/` the control panel (`src/panel/ui/` is its browser code).
+- `src/`: the code, no build step (Node's type stripping). `src/cli.ts` is the command line, `src/flow.ts` the dispatcher, `src/engines/` the durable engine, the Claude Code engine (`claude*.ts`, ADR 0021), their gate, and Jev in crew's process (`jev.ts`, `jev-broker.ts`, ADR 0022), `src/panel/` the control panel (`src/panel/ui/` is its browser code).
 - `tests/*.test.ts`: `node:test`, one file for each area. `tests/e2e/` holds the real-Pi helpers, `tests/fixtures/` the gate copies.
 - `docs/handbook/`: the handbook. `docs/handbook/code-reference.md` must name every export (`tests/docs.test.ts`).
 - `docs/adr/`: decisions. Copy `template.md`.

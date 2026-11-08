@@ -20,7 +20,7 @@ src/
   store.ts          the logbook
   job-lock.ts       one process per job
   engine.ts         runs Pi
-  engines/          select.ts, durable.ts, durable-gate.ts
+  engines/          select.ts, durable.ts, durable-gate.ts, claude*.ts, jev.ts, jev-broker.ts
   sandbox.ts        Docker sandbox for local jobs
   git-guard.ts      filter-driver pins for crew's own git commands
   stats.ts          crew stats
@@ -315,13 +315,13 @@ The Claude Code engine (#172, ADR 0021), opt-in with `CREW_ENGINE=claude`, local
 | Name | Purpose |
 | --- | --- |
 | `defaultClaudeCommand` | The Claude Code command when `CREW_CLAUDE` is not set: `claude`; on Windows the first `claude.exe` (native installer) or `claude.cmd` (npm's shim) on `PATH`, since spawn does not try `PATHEXT`; neither found: `claude.exe`. |
-| `ClaudeEngine` | Runs one `anthropic/*` step as a `claude -p` process (`CREW_CLAUDE`, else `defaultClaudeCommand`; a `.cmd` through `cmd.exe /d /s /c`), the prompt on stdin. Refuses a sandbox step, a step with no budget or none left, skills that could run code past the gate (a skills folder inside the step's project, a `SKILL.md` whose front matter has `hooks` or `allowed-tools`), a step with no login where it can see one (`hasClaudeLogin`; `ANTHROPIC_API_KEY` counts). At each attempt it writes the step's folder, `<CREW_HOME>/claude-steps/<session>/`, fresh: the gate's snapshot in `gate/` (the hook, `claude-gate.ts`, `durable-gate.ts` and northernaut-pi's `gate-rules.ts`, checked with `loadGateRules`, and a `package.json` that makes them modules), `settings.json`, `mcp.json` (no servers), the skills plugin `crew-roles-plugin/` (northernaut-pi's `skills/` without `release`, or the step's `skillsDir`), `system.md` and an empty `gate-log.jsonl`. The `session` marker is written when the stream's `init` event arrives. A resume with no marker (the cut-off attempt never reached `init`) starts again with `--session-id` and the step's whole prompt (`startPrompt`); if Claude Code says that session is already in use, it runs once more as `--resume`. A timeout, a reject or a stop of the collector kills the process tree (`killTree`). A step with no result has an unknown spend: it counts its whole budget (`budgetUsd`, the cap Claude Code was held to), so repeated resumes cannot spend more than is left. One that ended before the stream's `init` event (an exit, an abort, the in-use refusal), or a `claude` that does not start, reached no model and counts nothing. `configDir` is `<CREW_HOME>/claude`. |
-| `RouterEngine` | `CREW_ENGINE=claude`: `anthropic/*` steps to `ClaudeEngine`, every other model to `PiEngine`. No sandbox, no Jev (`sandbox` and `jev` false). |
+| `ClaudeEngine` | Runs one `anthropic/*` step as a `claude -p` process (`CREW_CLAUDE`, else `defaultClaudeCommand`; a `.cmd` through `cmd.exe /d /s /c`), the prompt on stdin. Refuses a sandbox step, a step with no budget or none left, skills that could run code past the gate (a skills folder inside the step's project, a `SKILL.md` whose front matter has `hooks` or `allowed-tools`), a step with no login where it can see one (`hasClaudeLogin`; `ANTHROPIC_API_KEY` counts). At each attempt it writes the step's folder, `<CREW_HOME>/claude-steps/<session>/`, fresh: the gate's snapshot in `gate/` (the hook, `claude-gate.ts`, `durable-gate.ts` and northernaut-pi's `gate-rules.ts`, checked with `loadGateRules`, and a `package.json` that makes them modules), `settings.json`, `mcp.json` (no servers), the skills plugin `crew-roles-plugin/` (northernaut-pi's `skills/` without `release`, or the step's `skillsDir`), `system.md` and an empty `gate-log.jsonl`. The `session` marker is written when the stream's `init` event arrives. A resume with no marker (the cut-off attempt never reached `init`) starts again with `--session-id` and the step's whole prompt (`startPrompt`); if Claude Code says that session is already in use, it runs once more as `--resume`. A timeout, a reject or a stop of the collector kills the process tree (`killTree`). A step with no result has an unknown spend: it counts its whole budget (`budgetUsd`, the cap Claude Code was held to), so repeated resumes cannot spend more than is left. One that ended before the stream's `init` event (an exit, an abort, the in-use refusal), or a `claude` that does not start, reached no model and counts nothing. `configDir` is `<CREW_HOME>/claude`. Before the spawn it starts the step's Jev broker (`stepBroker`, #205) and gives the hook `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`; it stops the broker after the step. With no Jev it adds `withJevNote`'s line. `jev`: tests give a fake. |
+| `RouterEngine` | `CREW_ENGINE=claude`: `anthropic/*` steps to `ClaudeEngine`, every other model to `PiEngine`. No sandbox (`sandbox` false). Both engines ask Jev (#205). |
 | `claudeArgs` | The arguments: `-p --verbose --output-format stream-json --include-hook-events`, `--model` and `--effort`, `--restricted --permission-mode dontAsk --permission-prompts none --no-chrome --strict-mcp-config --mcp-config`, `--tools`, `--settings`, `--plugin-dir`, `--append-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--max-budget-usd` (rounded down to the cent; under $0.01 or no number refuses), and `--session-id` or `--resume`. Path values pass `SAFE_PATH`, the rest `SAFE_ARG`. |
 | `claudeModel`, `claudeTools`, `CLAUDE_TOOLS` | `anthropic/<model>[:<level>]` as `--model` and `--effort` (`:off` and `:minimal` are refused), and crew's tools as Claude Code's (`read` is `Read,Glob,Grep`; `grep` `Grep`; `find` and `ls` `Glob`; `bash`, `edit`, `write`), plus `Skill`. Arc's MCP tools are left out; any other name is refused. |
 | `claudeSessionId` | A stable UUID for crew's session id: SHA-1 based, laid out as version 5. |
 | `claudeSettings` | The settings file: the PreToolUse hook on every tool (matcher `""`, exec form with Node and the snapshot's hook, `timeout` 30, `onFailure: "block"`), `disableBundledSkills`, `disableSkillShellExecution` (a skill's inline shell would run with no tool call), and Claude Code's built-in plugins a step does not need turned off. |
-| `claudeEnv` | The step's environment: `stepEnv`, less every `CLAUDE_*` (but `CLAUDE_CODE_GIT_BASH_PATH`), `ANTHROPIC_*` (but `ANTHROPIC_API_KEY`), `CLAUDECODE` and `CREW_CLAUDE_*` of crew's own, plus the setup reductions and what the hook reads. Throws when `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is set. |
+| `claudeEnv` | The step's environment: `stepEnv`, less every `CLAUDE_*` (but `CLAUDE_CODE_GIT_BASH_PATH`), `ANTHROPIC_*` (but `ANTHROPIC_API_KEY`), `CLAUDECODE`, `CREW_CLAUDE_*` and `TYPESAFE_API_KEY` (#205) of crew's own, plus the setup reductions and what the hook reads. Throws when `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is set. |
 | `checkSkills`, `unreadYaml` | The skill checks before a step: no skills folder inside the project (on the source, before anything is written), and, on the copy in the step's plugin (after the copy, before the spawn), for each file named `SKILL.md` in any letter case, the front matter found by Claude Code 2.1.319's own rule (a BOM stripped, `^---\s*\n([\s\S]*?)---`), which crew's line-by-line reading must find the same, or the step is refused (an unclosed one too). In the block, YAML syntax crew does not read line by line refuses the step (`unreadYaml`: an escape, a flow mapping or sequence, an explicit key, a tag, an anchor or alias, a merge key, a document marker), and so does the word `hooks` or `allowed-tools` (`allowed_tools`, `allowedtools`) anywhere, quotes removed. |
 | `claudeLoginHint`, `hasClaudeLogin` | The instruction for a login in crew's folder (`CLAUDE_CONFIG_DIR=<CREW_HOME>/claude claude`, then `/login`), and whether the folder has `.credentials.json`, by its existence only (on macOS undefined: the Keychain holds it). |
 
@@ -335,7 +335,10 @@ Crew's gate for one Claude Code tool call. It imports only `node:` modules and `
 | `startsAgent` | Why a Bash command may start a nested agent, or undefined: it names `claude` or `pi` as a word, also behind `!`, `:`, `+`, `,`, `@` or `=` (a git alias `!claude`, `vim -c ':!claude'`, `less +!claude`), as a glob that matches one (a word is a glob only with `*`, `?` or a `[` with a `]` after it), or Claude Code's package ("names a nested agent (claude or pi)"); or it uses shell syntax crew cannot follow, named in the refusal ("uses a backtick, an extglob, a $ expansion, a brace group or a bracket expression (`[^`, `[[`, `[]`), which crew cannot check for a nested agent"). Never allowed, also not by a grant. A plainly read-only command is not refused. |
 | `contextFromEnv`, `ClaudeGateContext` | The hook's lists from the step's environment, parsed as the Pi gate parses them (`CREW_ROLE`, `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE`, `CREW_HOME`), and `CREW_CLAUDE_ROOT`, `CREW_CLAUDE_PLUGIN` and `CREW_CLAUDE_SKILLS`. A missing value throws, so the hook denies. |
 | `gateMark`, `markedId` | The mark the hook puts at the end of its answer's reason (` (crew gate: <tool_use id>)`), and the id a hook answer's stdout carries in it: how `ClaudeJsonCollector` sees, in the stream's `hook_response` events, that the hook answered a call before it ran. |
-| `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. |
+| `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. `jev`: Jev's rating to 2 decimals, or `"unavailable"`, for a command Jev was asked about (#205). |
+| `jevChannelFromEnv` | The step's Jev broker from `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`, or undefined (#205). |
+| `askJevBroker` | Jev's rating from the broker over `node:net`: one command (cut to `JEV_MAX_CHARS`) and the token on one line, one reply. Undefined for no channel, a refusal, an error, a reply that is no probability, or no reply in 5 s. |
+| `withJev` | The Pi gate's last rule in the hook: a `Bash` command `claudeDecision` refused as unchecked (`needsJev`) goes to the broker, and `jevDecision` gives the answer. Every other refusal, and a step with no broker, stays as it is. |
 
 ## src/engines/claude-gate-hook.ts
 
@@ -352,7 +355,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 
 | Name | Purpose |
 | --- | --- |
-| `DurableEngine` | Experimental engine on Pi Durable, for local jobs. See `docs/adr/0003-durable-engine.md`. It refuses to start a step when the northernaut-pi gate rules are older than ab2a368 (any name in `GATE_RULE_NAMES`, or `FS_BUDGET`, missing), or not found. |
+| `DurableEngine` | Experimental engine on Pi Durable, for local jobs. See `docs/adr/0003-durable-engine.md`. It refuses to start a step when the northernaut-pi gate rules are older than ab2a368 (any name in `GATE_RULE_NAMES`, or `FS_BUDGET`, missing), or not found. A command the rules leave unchecked goes to Jev in-process (`askJev`, `jevDecision`, #205). |
 
 ## src/engines/durable-gate.ts
 
@@ -367,7 +370,37 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
 | `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
 | `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, or a hidden character ("one word" and "ends with an option" only in job files saved before #158). `grantableAsk` is one with no `why`. |
+| `JEV_THRESHOLD`, `JEV_MAX_CHARS` | The Pi gate's Jev threshold (0.3) and how much of a command Jev gets (4000 characters), #205. |
+| `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. |
+| `jevProbability` | Jev's answer as a number from 0 to 1, else undefined (NaN too): no answer. |
+| `jevDecision` | The Pi gate's answer from Jev's rating: below `JEV_THRESHOLD` none; at or above `Jev: possibly destructive (N%)`; with no rating `Unchecked command (Jev unavailable)`. |
 | `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |
+
+## src/engines/jev.ts
+
+Jev in crew's own process (#205, ADR 0022). It loads `@earendil-works/pi-ai` only on first use.
+
+| Name | Purpose |
+| --- | --- |
+| `Classify`, `JevAccess` | Types: Jev's rating of one command (a probability, or undefined), and what a step gets: a classifier and where its key came from, or why there is none. |
+| `JEV_TIMEOUT_MS` | 5000: how long the broker and the hook wait for Jev. |
+| `jevQuestion` | The Pi gate's question, word for word: the command cut to 4000 characters, the shell (`bash`, or `git-bash on Windows`), and the `destructive` bool question. A test compares it with northernaut-pi's `permission-gate.ts` when `CREW_PI_REPO` has a checkout. |
+| `jevClassifier` | `typesafe/jev-latest` on pi-ai's TypeSafe provider with the given key only: no ambient variable or file. |
+| `askJev` | Jev's rating, or undefined for an error, a rating that is no probability, or no answer in time (the request is aborted). Never throws. |
+| `RunPi`, `jevKey` | The key: `TYPESAFE_API_KEY`, else `pi auth print-api-key --provider typesafe` (`CREW_PI`, else `pi`, `pi.cmd` on Windows), once per Pi command and process, in memory only. A reason never holds Pi's output. |
+| `jevAccess` | `jevKey` and `jevClassifier` for a step, or why there is no Jev. The engines' default. |
+| `withJevNote` | The line "Jev is not available to <engine> steps: <reason>" at the end of a step's text, once, when there was no Jev and a command was refused for it. |
+
+## src/engines/jev-broker.ts
+
+The Claude Code step's Jev broker in crew's process (#205, ADR 0022). Only `node:` modules and crew's files.
+
+| Name | Purpose |
+| --- | --- |
+| `jevChannelPath` | The channel: on Windows a named pipe `\\.\pipe\crew-jev-<random>`; elsewhere a Unix socket `jev-<random>.sock` in the step's folder, or in the temp folder when that path is over 100 bytes. Never a TCP port. |
+| `MAX_JEV_REQUEST` | 32 KiB: a request over this is refused. |
+| `JevBroker`, `startJevBroker` | Starts a broker: a random 32-byte token, one command per connection, `{ probability }` or `{ error }` back, never the key. A wrong or missing token, a bad line, an oversized request or a command over 4000 characters is refused, and Jev is not asked. Rejects when the channel is in use. |
+| `stepBroker` | The step's broker when Jev has a key, or why the step has none (no key, or a channel crew could not open). |
 
 ## src/sandbox.ts
 
@@ -888,7 +921,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | --- | --- |
 | `Exec`, `Check`, `HealthOptions` | Types. |
 | `defaultPiDir` | Pi's folder. |
-| `piVersionArgs` | The command that asks Pi for its version. A `.cmd` goes through `cmd.exe`. |
+| `piVersionArgs`, `piCommandArgs` | The command that asks Pi for its version, and any Pi command with its arguments. A `.cmd` goes through `cmd.exe`. |
 | `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
 | `providerNames`, `mcpServerNames` | Names only, never values. `providerNames` comes from `src/engine.ts`. |

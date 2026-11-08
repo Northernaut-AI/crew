@@ -38,6 +38,8 @@ Not supported with `CREW_ENGINE=durable`:
 - Jev: the gate rules run in a `beforeTool` hook, and what the Pi gate would ask Jev about is
   blocked (`Unchecked command (blocked: no UI to confirm): ...`). That includes `git add` and
   `git commit`, so crew commits each worker round itself (as for CI and sandbox jobs).
+  Update 2026-11-08 (#205, ADR 0022): the hook now asks Jev in crew's process, as the Pi gate
+  does; with no Jev key, or no answer, it is blocked as before.
 - Pi subscription logins: authentication is by API key in the environment only. Pi's settings,
   extensions and router are not loaded either.
 - The Docker sandbox: a step with one is refused, so `bash` never runs on the host by mistake.

@@ -368,6 +368,7 @@ The tab is read-only. It shows names and yes or no, never a secret value. Result
 | Claude Code | Shown only with `CREW_ENGINE=claude`, or when `claude --version` (`CREW_CLAUDE`) works (#172) | fail |
 | Claude Code login | `<CREW_HOME>/claude` has `.credentials.json`, checked by its existence only, never read | fail, with how to log in there; warn on macOS, where the Keychain holds it |
 | Claude Code gate rules | `CREW_PI_REPO` has `extensions/lib/gate-rules.ts`, northernaut-pi ab2a368 or later: Claude Code steps copy it | fail when missing, warn when older |
+| Claude Code Jev | Shown with the other Claude Code rows (#205). "Jev: from TYPESAFE_API_KEY", or "Jev: from Pi's login" when `pi auth check --provider typesafe` works (never with `--credentials`; its output is not shown) | warn: "Jev: not available (steps park on unchecked commands)" |
 | Jev key | `TYPESAFE_API_KEY` is set, or a matching login exists | warn |
 | `CREW_*` variables | Always ok. Shows the names only. | |
 | Board lock | Free, or held for at most 1 hour | warn |
