@@ -241,6 +241,13 @@ p.warn { color: var(--attn); }
 .choice input[type="radio"] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
 .risk-list, .rm-rows { margin: 0.5rem 0 0; padding: 0; list-style: none; }
 .risk-list li { padding: 0.25rem 0; overflow-wrap: anywhere; }
+.answers li, .summary li, .precedent { overflow-wrap: anywhere; } /* refs, commands and job ids are long words (#208) */
+.precedent { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.4rem 0; }
+.precedent .grow { min-width: 0; }
+.precedent .btn { flex: none; }
+.precedent p { margin: 0.2rem 0 0; }
+.precedents { list-style: none; padding: 0; margin: 0; }
+.flag:has(#gs-once:checked) #gs-help { display: none; } /* the "from now on" help only with that choice */
 .risk-list .muted { margin-left: 0.25rem; }
 pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .risk-list li.removed code { text-decoration: line-through; color: var(--muted); }

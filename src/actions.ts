@@ -6,11 +6,11 @@ import { riskMapAt, riskMapGlobs } from "./ci-checks.ts";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
 import { assertGitVersion, diffChanges, fetchOrigin, mergeHead, usesLfs } from "./git-base.ts";
+import { branchTips, checkoutBranch, diffSummary, dropRefs, restoreCheckpoint, saveCheckpoint } from "./git-checkpoint.ts";
 import { GhBoard } from "./board.ts";
 import { reviewGh } from "./review-gh.ts";
 import { noHooks, run, type RunError, scrubbedEnv, withBodyFile } from "./run.ts";
-import { PrBaseMismatch } from "./types.ts";
-import type { Actions, IssueRef, Job } from "./types.ts";
+import { type Actions, type IssueRef, type Job, PrBaseMismatch } from "./types.ts";
 
 /** The process runner lives in src/run.ts; these stay importable from here. */
 export { noFsmonitorEnv, run, scrubbedEnv, withBodyFile } from "./run.ts";
@@ -77,6 +77,12 @@ export const gitIn: Git = (cwd, args) => run("git", args, cwd);
 
 /** Real git and GitHub actions. */
 export class GitActions implements Actions {
+	checkpoint = saveCheckpoint; // the judge's checkpoint and the layers before a person (#208, #179), in src/git-checkpoint.ts
+	restoreCheckpoint = restoreCheckpoint;
+	checkout = checkoutBranch;
+	diffSummary = diffSummary;
+	branchTips = branchTips;
+	dropRefs = dropRefs;
 	async prepareBranch(repo: string, branch: string, base?: string): Promise<void> {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to start from ${base}`);
 		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], repo); // a showUntrackedFiles=no config must not hide a file
@@ -155,10 +161,7 @@ export class GitActions implements Actions {
 	}
 
 	async isAncestor(repo: string, older: string, newer: string): Promise<boolean> {
-		return run("git", ["merge-base", "--is-ancestor", older, newer], repo).then(
-			() => true,
-			() => false,
-		);
+		return run("git", ["merge-base", "--is-ancestor", older, newer], repo).then(() => true, () => false);
 	}
 
 	async uncommitted(repo: string): Promise<string[]> {

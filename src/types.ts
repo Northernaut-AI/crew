@@ -3,6 +3,7 @@ import type { FileChange } from "./list-stops.ts";
 import type { StartSetup } from "./flow-new-job.ts";
 import type { IssueRef } from "./issues.ts";
 import type { ReviewComment } from "./fix-review.ts";
+import type { Answer, Checkpoint, JudgeCall } from "./layers-types.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
@@ -12,6 +13,7 @@ export type { StartSetup } from "./flow-new-job.ts";
 /** The engine contract, in src/engine-types.ts for the file limit. */
 export type { Engine, StepRequest, StepResult } from "./engine-types.ts";
 export type { ReviewComment } from "./fix-review.ts";
+export type { Answer, AutoCause, Checkpoint, JudgeCall } from "./layers-types.ts";
 
 /** `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists. */
 export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager";
@@ -72,6 +74,12 @@ export interface Step {
 	fallbackFrom?: { model: string; reason: string };
 	/** Each time the fallback failed too (#117): that fallback, and the error, which names both models. The step then went back to its own model. */
 	fallbackFailed?: { model: string; error: string }[];
+	/** The person's earlier grants in this repo that the gate allowed this step, exactly (#180, src/decisions.ts). */
+	precedents?: string[];
+	/** The judge's call on what this step asked (#208, src/flow-judge.ts); its cost is in `cost`. */
+	judge?: JudgeCall;
+	/** Why the step runs on another model than its role's (#181: a reviewer on the model that wrote the code). */
+	modelWhy?: string;
 }
 
 /** Why a refused Jev ask cannot be granted (src/engines/durable-gate.ts jevAsk). "one word" and "ends with an option": only in job files saved before #158. */
@@ -82,12 +90,16 @@ export interface CommandAsk {
 	command: string;
 	reason: string;
 	why?: NotGrantable;
+	/** Jev's rating, from the gate log or the refusal's percent, or "unavailable"; absent: no Jev was asked (#208's judge reads it). */
+	jev?: number | "unavailable";
 }
 
 /** A refused command waiting for a person (#101, ADR 0014): which step asked. */
 export interface PendingCommand extends CommandAsk {
 	role: Role;
 	round: number;
+	/** You rejected it before in this repo (#180): asked again because the job parked for other commands; an approve replaces that answer. */
+	rejectedBefore?: true;
 }
 
 export interface Job {
@@ -228,6 +240,17 @@ export interface Job {
 	personResult?: string;
 	/** Worked out at each step start: every command the gate cannot check will park this job (no Jev key and no allowed list, or an engine with no Jev; #69). `crew status` and the job page show it. */
 	gateWarning?: string;
+	/** The layers before a person (#208, #179, ADR 0023): what crew answered without one, the causes it tried once, the person's precedents for this repo as of the last step, the judge's checkpoints. */
+	answers?: Answer[];
+	autoTried?: string[];
+	precedents?: { granted: string[]; rejected: string[] };
+	checkpoints?: Checkpoint[];
+	/** Every local branch's tip at the last worker or reviewer step's start (`Actions.branchTips`, #179). */
+	branchTips?: Record<string, string>;
+	/** The judge's model calls in this job (#208: at most MAX_JUDGE_CALLS). */
+	judgeCalls?: number;
+	/** #181: a review ran on the model that wrote the code, as no other was set; the PR body says so. */
+	sameModelReview?: true;
 }
 
 /** One bug or idea from a step's `crew-issues` block, checked and cleaned (model text). */
@@ -333,6 +356,18 @@ export interface Actions {
 	unmergedFiles?(repo: string): Promise<string[]>;
 	/** `git log` of from..to for `paths`, one `<short sha> <subject>` line per commit, at most 10. */
 	commitsTouching?(repo: string, from: string, to: string, paths: string[]): Promise<string[]>;
+	/** The judge's checkpoint (#208, src/git-checkpoint.ts): the tree as a commit on `ref`, branch and index untouched; its sha. */
+	checkpoint?(repo: string, ref: string, message: string): Promise<string>;
+	/** The tree back to checkpoint `sha` and the job `branch` to its parent `head`, only while HEAD is that branch; `clean`: also remove untracked files it does not hold. */
+	restoreCheckpoint?(repo: string, sha: string, head: string, clean: boolean, branch: string): Promise<void>;
+	/** Checks out `branch` again (#179: a worker left the job branch). */
+	checkout?(repo: string, branch: string): Promise<void>;
+	/** Deletes crew's checkpoint refs (`refs/crew/checkpoints/...`) when the job ends (#208). */
+	dropRefs?(repo: string, refs: string[]): Promise<void>;
+	/** Every local branch and its tip (`git for-each-ref refs/heads`), at a worker or reviewer step's start (#179: a left branch is put back only when it moved nothing). */
+	branchTips?(repo: string): Promise<Record<string, string>>;
+	/** The judge's diff: `git diff --stat` and the diff from `from` to the tree, cut to `max` characters. */
+	diffSummary?(repo: string, from: string, max: number): Promise<string>;
 	/** CI: the branch the job started from, known after prepareBranch; the job saves it as `prBase`. */
 	base?: string;
 	/** CI hand-off: writes the branch as a bundle plus handoff.json to `dir`; nothing is pushed. */

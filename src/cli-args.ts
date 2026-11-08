@@ -12,22 +12,24 @@ export function need(id: string | undefined): string {
  * `crew approve` options, as `--flag value` or `--flag=value`. A missing --base value is an error, and so is an unknown option
  * (`--bsae`): either would silently open the PR against the default branch (#151).
  */
-export function approveArgs(args: string[]): { id: string; base?: string; asks?: string; result?: string; post?: true } {
+export function approveArgs(args: string[]): { id: string; base?: string; asks?: string; result?: string; post?: true; once?: true } {
 	// One pass, left to right: a flag's value is taken once, so `--result "--base"` is a result, not a flag.
 	const what: Record<string, [string, boolean]> = { "--base": ["a branch name", false], "--asks": ["the hash of the commands you saw (#101)", false], "--result": ["a short text: what you did or found", true] };
 	const seen: Record<string, string> = {};
 	const words: string[] = [];
 	let post = false; // a proposal (#137): post the comment approve showed
+	let once = false; // a parked job's grant for this job only: no precedent for later jobs (#180)
 	for (let i = 0; i < args.length; i++) {
-		if (args[i] === "--post") {
-			post = true;
+		if (args[i] === "--post" || args[i] === "--once") {
+			if (args[i] === "--post") post = true;
+			else once = true;
 			continue;
 		}
 		const eq = args[i].startsWith("--") ? args[i].indexOf("=") : -1;
 		const name = eq > 0 ? args[i].slice(0, eq) : args[i];
 		const flag = what[name];
 		if (!flag) {
-			if (args[i].startsWith("--")) throw new Error(`unknown option ${name} (crew approve takes ${[...Object.keys(what), "--post"].join(", ")})`);
+			if (args[i].startsWith("--")) throw new Error(`unknown option ${name} (crew approve takes ${[...Object.keys(what), "--post", "--once"].join(", ")})`);
 			words.push(args[i]);
 			continue;
 		}
@@ -38,7 +40,7 @@ export function approveArgs(args: string[]): { id: string; base?: string; asks?:
 	const id = need(words[0]);
 	const { "--base": base, "--asks": asks, "--result": result } = seen;
 	if (result && result.length > MAX_RESULT_CHARS) throw new Error(`--result is at most ${MAX_RESULT_CHARS} characters`);
-	return { id, ...(base ? { base } : {}), ...(asks ? { asks: asksArgs(asks)[1] } : {}), ...(result ? { result } : {}), ...(post ? { post: true as const } : {}) };
+	return { id, ...(base ? { base } : {}), ...(asks ? { asks: asksArgs(asks)[1] } : {}), ...(result ? { result } : {}), ...(post ? { post: true as const } : {}), ...(once ? { once: true as const } : {}) };
 }
 
 /** `crew reject` arguments: the job, an optional reason (the other words), and `--asks <hash>` (the panel: the refused commands it showed, #101). */

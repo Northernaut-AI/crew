@@ -15,6 +15,16 @@ src/
   flow-new-job.ts   a new job's file
   flow-proposal.ts  Accept proposal: a board job's Tier 2 proposal posted on its issue
   flow-fallback.ts  a fallback model per role, when a step's model cannot serve it
+  flow-auto.ts      the layers before a person: the switch, precedents for a step, one automatic answer per cause (#179)
+  flow-judge.ts     the judge: one model call before a park, its checkpoint (#208)
+  decisions.ts      <CREW_HOME>/decisions.jsonl: the person's precedents per repo (#180)
+  git-checkpoint.ts the judge's checkpoint in git, a checkout back onto the job branch
+  review-model.ts   the reviewer's model when it wrote the code too (#181)
+  calls.ts          <CREW_HOME>/calls.jsonl: one summary of the calls that can wait (#182)
+  layers-types.ts   the data of the layers before a person
+  run-options.ts    the approvals and filing of a new local job (resolveRunOptions)
+  flow-role-step.ts one role step (moved from Crew.step)
+  precedents-cli.ts crew precedents
   proposals-left.ts <CREW_HOME>/proposals.json: issues a board pass leaves after a proposal
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
@@ -48,7 +58,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -188,6 +198,100 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | `grantedTo` | The grant of one step: its job's `grants`, for that role and round only. Never in CI. |
 | `endGrant` | When a step finished: the grant is cleared (the step it was for keeps it in `granted`), and a worker or reviewer step clears the person's `--result` text. |
 | `warnUnchecked` | #69, at each step start: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev), and clears it otherwise. |
+
+## src/decisions.ts
+
+Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decisions.jsonl`, one JSON line each, only appended.
+
+| Name | Purpose |
+| --- | --- |
+| `Decision`, `DecidedBy`, `Outcome`, `DecisionRow`, `Precedent` | A line: the repo (the job's main checkout), the exact command, `granted` or `rejected`, by `person`, `judge` or `precedent`, the job and the time; a job's `outcome` (`merged`, `rejected`, `reverted`) is a line of its own. A precedent is the person's latest answer on a command in a repo, with its job's outcome. |
+| `decisionsFile` | The file's path. |
+| `PERSON_ONLY` | The crew commands that act for a person (`approve`, `merge`, `run`, ...): a step gets none (`refusedInStep`), and no decision keeps one. Moved here from `src/cli.ts`. |
+| `keepable` | A command crew may keep: the grant rules (trimmed, at most 2000 characters, no hidden character), no person-only crew command, and nothing `redact` would change (a secret). |
+| `jobRepo` | The folder a job's decisions are kept under: its main checkout. |
+| `precedentRepo` | One key per repo: git's top level, its real path, lower case on Windows and macOS; a line written before is keyed the same way when read. |
+| `precedentId` | A precedent's short id for `crew precedents --remove`. |
+| `keptOnApprove`, `keptLine` | What `crew approve` of a parked job keeps for later jobs (none with `--once`, for a CI or fix job), and the line it prints with the undo command. |
+| `recordDecisions` | Appends the keepable commands as decided for a job's repo. Never for a CI job. |
+| `recordOutcome`, `markReverted` | A job ended (`stopped`: done is `merged`, cancelled `rejected`), or was reverted: a line, only for a job that has decisions. |
+| `listPrecedents` | The person's precedents, per repo and command, the newest answer first; a Remove drops what came before it. Judge lines never count. The panel lists them. |
+| `precedentsFor` | What a new step may use: the granted commands (not from a reverted job, not one that reads the environment, at most `MAX_PRECEDENTS` and 32 000 characters) and the rejected ones. |
+| `MAX_PRECEDENTS` | 50 granted precedents to one step at most. |
+| `removePrecedent` | A person's Remove: a removal line; false when there was none. |
+
+## src/flow-auto.ts
+
+The parts of the layers before a person that need no model (#208, #179, ADR 0023).
+
+| Name | Purpose |
+| --- | --- |
+| `autoAnswerOn` | The layers apply: `autoAnswer` (the folder's value, else the global one, else on) and a permission gate. The automatic answers that grant no command need only this, also for a CI or fix job. |
+| `precedentsApply`, `judgeApplies` | Precedents: never a CI job or a fix job (someone else's PR). The judge: also never a board or issue job (it would read a stranger's text). |
+| `logAnswer` | One line in the job's `answers`; with `call`, also a call for the summary. |
+| `usePrecedents` | At each worker or reviewer step start: the repo's precedents, read fresh, on the job (`precedents`) and the step (the granted ones, which `stepRequest` passes as exact grants). |
+| `tryAuto`, `personAnswered` | Whether crew answers a cause itself now: once per cause until a person approves from `needs_human`. A second stop for the same cause goes to the person, and the first answer is marked `failed`. |
+| `answersWorked` | At a push approval or a job's end: the open automatic answers worked, and go into the summary. |
+| `workerAgain`, `reviewAgain`, `onJobBranch`, `baseAgain` | The automatic first answers: one more worker round for no commit, the reviewer again for no verdict (a new round, so a fresh session), the job branch checked out again, and for a base-branch hold what a person's approve would do (the resolve round, or one more merge). A conflict in a stop-list file stops at once. |
+| `stopped` | A job stopped: its decisions get the outcome, and a stop that can wait is a call for the summary. |
+| `filedCall` | Re-exported from `src/calls.ts`. |
+
+## src/flow-judge.ts
+
+Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
+
+| Name | Purpose |
+| --- | --- |
+| `judgeGrant` | For a parked worker or reviewer step: checks what the judge may grant, the budget and the checkpoint action, makes the call (`tools: []`, `JUDGE_TIMEOUT_MS`, the cost on the parked step; on an engine that holds a step to its budget, reserved against the spending cap while it runs, #200), and on `grant` saves a checkpoint, runs the tests there when crew runs them, records the grant (by `judge`), and sets the same role in the next round with the grant. False: the job parks as before. At most `MAX_JUDGE_CALLS` per job. |
+| `judgeRefusal` | Why the judge may not grant a command: no grant can allow it, it reads the environment, it is on the stop list (`commandStop`), Jev rated it at or above `JUDGE_MAX_JEV`, or with no rating it is not one of the repo's own commands (`repoCommands`, `allowedCommands`). |
+| `judgeModel` | The reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level (`higherLevel`); with why. |
+| `judgeAnswer` | The answer, only as exactly `{ "decision": "grant" \| "ask", "reason": "..." }` (a fence around it is fine). |
+| `checkJudged` | After the granted step: when crew runs the tests and they passed at the checkpoint, it runs them again; a failure restores the checkpoint and parks on the same commands, with both facts in the note. |
+| `LayerCtx` | What the judge needs from the dispatcher. |
+| `dropCheckpoints` | A job that ended (done or cancelled) deletes its checkpoint refs; a failure goes in the note. |
+| `JUDGE_MAX_JEV`, `MAX_JUDGE_CALLS`, `JUDGE_TIMEOUT_MS` | 0.7, 3 calls, 2 minutes. |
+
+## src/review-model.ts
+
+| Name | Purpose |
+| --- | --- |
+| `stepModel` | A new step's model (#181): a reviewer on the model of a worker step of the job runs on the reviewer's fallback, else the planner's model or fallback, else the worker's fallback, with why (`modelWhy`); with none, on the same model at a higher level, and the job's PR body says so (`sameModelReview`). |
+| `higherLevel` | `:high`, or one level above the model's own. |
+
+## src/calls.ts
+
+One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond the panel and `crew status`.
+
+| Name | Purpose |
+| --- | --- |
+| `CallKind`, `Call`, `callsFile`, `recordCall` | A call that can wait (a push approval, a finished job, filed ideas, a judge's grant, an automatic answer that worked), appended to `<CREW_HOME>/calls.jsonl` (the newest 1000 lines are kept). Never for a CI job. |
+| `waitingCall`, `stopCallText` | Whether a stop can wait: a push approval of an `APPROVE` with no Tier 2, protected-file or push URL note, and a done job. Every other stop is a call at once. |
+| `filedCall` | Records the issues one filing made as a call. |
+| `Summary`, `SummaryReport`, `summaryReport`, `DEFAULT_SUMMARY_MINUTES` | Calls in fixed windows of `summaryMinutes` (60): the summaries that are due, when the next is, and the push approvals held for it. 0: none. |
+| `summaryLines` | The `crew status` section. |
+
+## src/git-checkpoint.ts
+
+| Name | Purpose |
+| --- | --- |
+| `saveCheckpoint`, `CHECKPOINT_REF` | The tree (tracked changes and untracked files, not ignored ones), each file's bytes as they are (no `core.autocrlf` conversion, so a restore keeps line endings on Windows), as a commit on `refs/crew/checkpoints/<job>/<n>`, through a copy of the index: the branch, the index and the stash stay as they are. |
+| `restoreCheckpoint` | The branch back to the checkpoint's parent and every file to the checkpoint; in a job worktree also removes untracked files it does not hold. |
+| `checkoutBranch` | Back on the job branch (#179). |
+| `branchTips` | Every local branch and its tip, at a worker or reviewer step's start: a left branch is put back only when the step moved nothing. |
+| `dropRefs` | Deletes checkpoint refs; any other ref is refused. |
+| `diffSummary` | The judge's diff: `git diff --stat` and the diff, cut. |
+
+## src/flow-role-step.ts
+
+| Name | Purpose |
+| --- | --- |
+| `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. |
+
+## src/precedents-cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `precedentsMain` | `crew precedents`: the list, or `--remove <id>`. |
 
 ## src/flow-triage.ts
 
@@ -521,7 +625,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `commentIssueOnce`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
+`GitActions` methods: `checkpoint`, `restoreCheckpoint`, `checkout`, `diffSummary`, `branchTips`, `dropRefs` (in `src/git-checkpoint.ts`, #208), `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `commentIssueOnce`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 
@@ -556,7 +660,8 @@ The base branch (#131), for `src/actions.ts`.
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
 | `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
-| `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. |
+| `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. Both are in `src/run-options.ts` for the file limit; `src/settings.ts` re-exports them. |
+| `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
 
 ## src/tier2-lists.ts
 
@@ -591,6 +696,7 @@ The base branch (#131), for `src/actions.ts`.
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
 | `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
+| `sameModel` | The same model, whatever its reasoning level (fallbacks, #181, the judge). |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
 | `JOB_ROLES` | The roles one job's `--model` can name: the CI roles and the triager (#114). |
@@ -604,7 +710,8 @@ The base branch (#131), for `src/actions.ts`.
 | `PrBaseMismatch` | `findPr` found an open PR into another branch than the job's base: the push waits for a person (#40). |
 | `Role`, `JobStatus`, `StepStatus` | Word lists. |
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
-| `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
+| `AutoCause`, `Answer`, `JudgeCall`, `Checkpoint` | The data of the layers before a person, in `src/layers-types.ts`: a cause with an automatic answer, a line of what crew answered without a person, the judge's call on a step, and a checkpoint (#208, #179). |
+| `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason, Jev's rating (`jev`) and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
 | `Finding` | One issue that a step reported. |
 | `IssueRef`, `StartSetup` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118), in `src/issues.ts`; a triaged job's start options, in `src/flow-new-job.ts`. Re-exported here. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). In `src/fix-review.ts` since #176, for the file limit of `src/types.ts`; `src/types.ts` re-exports it. |
@@ -717,6 +824,8 @@ The stop table of a list run (#96, ADR 0012), in one place for @oecer's decision
 | `planChanges`, `listPlanStop` | The paths a plan names, and the table on them. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
 | `listPushStop` | The table on the diff before an unattended push. A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
+| `notPlain` | Why a command is not of the plain shape the judge may grant (review round 2): printable ASCII, no shell syntax, no shell or wrapper word, no path as a command word. |
+| `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first, then the stop words on every word of each part, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
 
 ## src/issues.ts
 
@@ -1075,6 +1184,19 @@ A parked job (#101): the commands it waits on, as plain text. The page escapes a
 | `parkedWhy`, `parkedHint` | What happened and what to do, and the next-step line, in place of `explainStop` and `nextHint`. |
 | `parkedConfirm` | The Approve and Reject sheets: the exact commands, one per line, the ones that cannot be granted marked. Allowing is the red button; with no grantable command, Approve says "Go on". |
 | `parkedLine` | One line for the Board card: how many commands wait, and the first one. |
+
+## src/panel/ui/layers.js
+
+The layers before a person on the page (#208, #180, #182). No DOM access: the tests import it. Every command and answer goes through `esc`.
+
+| Name | Purpose |
+| --- | --- |
+| `layersSection` | Settings, under the approvals: the **Answer before asking me** switch (`autoAnswer`) and **Summary every (minutes)**. |
+| `summaryUpdate`, `DEFAULT_SUMMARY_MINUTES`, `MAX_SUMMARY_MINUTES` | What **Save changes** sends for the interval, or the error. The same limits as `src/settings.ts` and `src/calls.ts`; a test keeps them equal. |
+| `precedentsSection` | **Your earlier answers**: the precedents per folder, each with **Remove** (`removePrecedent` in `settings.js` posts it). A reverted job's answer says crew does not use it. |
+| `answersHtml` | The job page's **Answered without you**: the answers and the judge's checkpoints. |
+| `grantScope` | The park sheet's choice: **This repo from now on** (the default) or **Only this job** (`once`). |
+| `summaryHtml` | The Jobs page: the newest summary that is due, with links, and when the next is. The waiting count (`showWaiting` in `core.js`) leaves out held push approvals. |
 
 ## src/panel/ui/budget.js
 

@@ -16,6 +16,8 @@ import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
 import { riskMap, saveAnswer } from "./risk-map.ts";
+import { listPrecedents, removePrecedent } from "../decisions.ts";
+import { summaryReport } from "../calls.ts";
 
 export { riskMap };
 
@@ -205,7 +207,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		} else return sendJson(res, 405, { error: "method not allowed" });
 
 		if (req.method === "POST") {
-			if (path !== "/api/actions" && path !== "/api/settings" && path !== "/api/globs") return sendJson(res, 404, { error: "not found" });
+			if (path !== "/api/actions" && path !== "/api/settings" && path !== "/api/globs" && path !== "/api/decisions") return sendJson(res, 404, { error: "not found" });
 			let body: Record<string, unknown>;
 			try {
 				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : undefined));
@@ -217,6 +219,11 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const globs = body.globs;
 				if (!Array.isArray(globs) || globs.length > MAX_TIER2_GLOBS || !globs.every((g) => typeof g === "string")) return sendJson(res, 400, { error: `globs must be a list of at most ${MAX_TIER2_GLOBS} strings` });
 				return sendJson(res, 200, { problems: globs.map((g) => globProblem(g) ?? null) });
+			}
+			if (path === "/api/decisions") { // a person's Remove of a precedent (#180): crew asks again
+				const { repo, command } = body;
+				if (typeof repo !== "string" || !isLocalPath(repo) || typeof command !== "string" || !command || command.length > 2000) return sendJson(res, 400, { error: "repo must be an absolute local path, and command the precedent's command" });
+				return removePrecedent(home, repo, command) ? sendJson(res, 200, { removed: true }) : sendJson(res, 404, { error: "no such precedent in this folder" });
 			}
 			if (path === "/api/settings") {
 				try {
@@ -269,6 +276,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				}));
 			case "/api/running":
 				return sendJson(res, 200, runningSteps(home));
+			case "/api/decisions": // your earlier answers per folder (#180)
+				return sendJson(res, 200, { precedents: listPrecedents(home) });
+			case "/api/summary": // the calls that can wait (#182)
+				return sendJson(res, 200, summaryReport(home));
 			case "/api/improve":
 				return sendJson(res, 200, listImprove(home));
 			case "/api/board": {

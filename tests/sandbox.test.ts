@@ -16,6 +16,7 @@ import { FakeDocker } from "./fake-docker.ts";
 
 // Real path: on macOS tmpdir() is under /var, a link to /private/var, and sandboxRoot resolves links (#31).
 const home = realpathSync(mkdtempSync(join(tmpdir(), "crew-sbx-")));
+writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false })); // these tests are about the person's path: the layers before a person (#208, #179) are off here, and have their own tests (tests/layers.test.ts)
 after(() => rmSync(home, { recursive: true, force: true }));
 /** A checkout's top folder (gitMount only checks that `.git` is there). */
 const checkout = (dir: string) => (mkdirSync(join(dir, ".git"), { recursive: true }), dir);

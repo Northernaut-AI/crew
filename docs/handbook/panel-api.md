@@ -47,6 +47,8 @@ Errors have the body `{ "error": "<message>" }`.
 | `GET /api/board` | `repo` (absolute path), `fresh=1` skips the 30 second cache | `{ lock, worktrees, lists, jobs, github }`. `lists`: this folder's list runs, newest first, each with `driver`, the pid of the process that drives it now. `jobs`: this folder's jobs. `github`: `{ slug, url, issues, prs, methods }`, or `{ error }` when it cannot be read (still status 200). Each PR has `ci`, `sha`, `blockers`, the reasons it cannot merge, and `conflicted`: it has conflicts with its base or is behind it, so **Fix conflicts** can help (#94). |
 | `GET /api/system` | | `{ checks, sessions, skills, branches }` |
 | `GET /api/settings` | `repo` (the Risk map's scope) and `models` (the models' scope), each optional, an absolute path without `..`; 400 otherwise | `{ settings, defaults, spend, riskMap, modelsEntry, modelChoices, modelsError }`. `modelsEntry`: the `repos` entry of the `models` folder, matched as crew matches keys (#82: trailing slash, and on Windows `/` and letter case), `{}` with none. `spend`: `{ capUsd, window, since, spentUsd }`, the spending cap for all jobs and the spend in its window (`capUsd` absent with no cap, `since` absent for `total`). `modelChoices` comes from `pi --list-models`. `modelsError` is there when Pi lists none. `riskMap`: `{ defaults, always, sources, excluded, own }` for all folders, or for `repo`. `excluded`: the built-in entries left out, `{ global, folder }` (#143). `own`: the `repo` folder's entry, matched the same way (`{}` for all folders); the page reads a folder's paths and excludes only from it. `defaults` and `always` are the built-in lists. `sources` is the list that crew's checks use, as `{ glob, source }` where `source` is `always`, `risk-map.yml`, `folder`, `global` or `defaults`. For a `repo`, it reads only that folder's `risk-map.yml` `tier2:` globs. |
+| `GET /api/decisions` | | `{ precedents }`: your earlier answers in every folder (#180), each `{ repo, command, decision, by, job, time, outcome? }`, the newest answer per folder and command. |
+| `GET /api/summary` | | `{ minutes, summaries, next?, held }`: the summaries of the calls that can wait that are due, newest first (`{ from, to, calls }`), when the next one is, and the jobs whose push approval waits for it (#182). `minutes` 0: none. |
 | `GET /api/folders` | `path` (optional; default the browse root) | `{ path, root, kind, parent, entries, more }`. `kind` says if `path` itself is a repo. Folder names only, inside the browse root (the user's home). 400 for a path outside it. |
 | `GET /api/runs` | | Panel runs, newest first |
 | `GET /api/runs/<run>` | | `{ run, log }`. The log has secrets hidden, and only its last 200,000 characters. |
@@ -89,7 +91,9 @@ The answer is `200` with `{ "settings": <the new settings>, "excluded": { "globa
 | `tier2Exclude` | List of built-in Tier 2 entries to leave out (#143). Replaces the list of its scope. Empty clears it. Only exact entries of the built-in list, never `risk-map.yml`, `.pi/**` or `**/product-pack.yml`, and never half of `package.json` / `**/package.json` or `.env*` / `**/.env*`, also with the other list. |
 | `spendCapUsd` | A number above 0, at most 5000, or `null` to remove the cap and its window. Always for all folders, also with `repo`. |
 | `spendWindow` | `day`, `month` or `total`. Only with a cap. |
-| `repo` | Absolute path, no `..`. The folder that `models`, `tier2Paths` or `tier2Exclude` is for. It needs one of them. Without it, they are for all folders. A save for one of them keeps the other one of the folder. |
+| `autoAnswer` | `true` or `false` (#208): for all folders, or with `repo` that folder's own value. |
+| `summaryMinutes` | A whole number from 0 to 1440 (#182). |
+| `repo` | Absolute path, no `..`. The folder that `models`, `tier2Paths`, `tier2Exclude` or `autoAnswer` is for. It needs one of them. Without it, they are for all folders. A save for one of them keeps the other one of the folder. |
 
 Crew refuses a field that it does not know, a role that it does not know, a model name that is not safe, and a fallback equal to its own model.
 
@@ -114,7 +118,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | --- | --- | --- |
 | `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `skipPlanApproval`, `skipPushApproval`, `models`, `costCap` | `crew run [--ci] <task> --repo <repo> [flags]` |
 | `issues` | `jobId` | `crew issues <job> --file` |
-| `approve` | `jobId`, `base` (optional) | `crew approve <job> [--base <base>]` |
+| `approve` | `jobId`, `base` (optional), `once` (optional, a parked job: only this job, #180) | `crew approve <job> [--base <base>] [--once]` |
 | `merge` | `repo`, `pr`, `sha`, `method` (optional) | `crew merge --repo <repo> --pr <n> --sha <commit> [--method <m>]`. Not with `crew-plain`. |
 | `pr-ready` | `repo`, `pr` | `crew pr-ready --repo <repo> --pr <n>`. Not with `crew-plain`. |
 | `fix-pr` | `repo`, `pr`, `sha` (optional), `reviews` or `conflicts` (optional, `true` or `false`, not both) | `crew fix-pr --repo <repo> --pr <n> [--reviews \| --conflicts] [--sha <commit>]`. Not with `crew-plain`: a check log, a review comment and a PR's conflicting files are text that others write. |
@@ -125,6 +129,10 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `improve` | `jobId` | `crew improve <job>` |
 | `board` | `repo`, `max` (optional), `dryRun` (optional). Or `repo` and `issueNumber`, one issue, with `skipPlanApproval` and `skipPushApproval` (optional, `true` or `false`) for that one job, and with a skip `seen` (the issue's `updatedAt` as the page showed it) (#123). The two skips and `seen` are refused without `issueNumber`. | `crew board --repo <repo> --max <n> [--dry-run]`, or `crew board --repo <repo> --issue <n> [--skip-plan-approval] [--skip-push-approval] [--seen <n>=<time>]` |
 | `list` | `repo` and `issues` (1 to 20 issue numbers, in order, none twice): a new list run. Or `listRun` (a run id) and `listDo` (optional: `resume`, `skip`, `cancel` or `dismiss`). Both take `seen` (optional): issue number to GitHub's `updatedAt` as the page showed it (UTC). | `crew board --repo <repo> --issues <n,...> [--seen <n>=<time>,...]`, or `crew board --list <run> [--skip \| --cancel \| --dismiss] [--seen ...]`. Not with `crew-plain`. See [List runs](board.md#list-runs). |
+
+### POST /api/decisions
+
+Body: `{ "repo": "<absolute folder>", "command": "<the exact command>" }`. A person's **Remove** of a precedent (#180): crew appends a removal to `decisions.jsonl`, and asks again next time. `200` with `{ "removed": true }`, `404` when the folder has no such precedent, `400` for a path that is not absolute or has `..`, or a command over 2000 characters. It needs the token and the same origin, as every POST.
 
 ### POST /api/globs
 

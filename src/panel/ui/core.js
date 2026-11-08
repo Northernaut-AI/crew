@@ -1,4 +1,4 @@
-import { esc, parseRoute, skipsOf, stalled, statusChip } from "/render.js";
+import { esc, isWaiting, parseRoute, skipsOf, stalled, statusChip } from "/render.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $("#view");
@@ -110,4 +110,13 @@ async function perform(req, onError = (message) => notify(message, true)) {
 	}
 }
 
-export { $, api, banner, chip, closeSheet, isSplit, notify, perform, pref, setPref, sheet, short, showBanner, skipChip, state, stuckChip, time, token, view };
+/** The tab's waiting count and the page title. A push approval that waits for its summary (`held`, #182) is not counted until then. Moved from app.js for its file limit. */
+function showWaiting(jobs, held = []) {
+	const n = jobs.filter((j) => isWaiting(j) && !held.includes(j.id)).length;
+	const badge = $("#waiting");
+	badge.hidden = !n;
+	badge.innerHTML = `${n}<span class="sr"> waiting</span>`;
+	document.title = n ? `(${n}) crew panel` : "crew panel";
+}
+
+export { $, api, banner, chip, closeSheet, isSplit, notify, perform, pref, setPref, sheet, short, showBanner, showWaiting, skipChip, state, stuckChip, time, token, view };
