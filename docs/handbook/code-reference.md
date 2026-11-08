@@ -322,7 +322,7 @@ The Claude Code engine (#172, ADR 0021), opt-in with `CREW_ENGINE=claude`, local
 | `claudeModel`, `claudeTools`, `CLAUDE_TOOLS` | `anthropic/<model>[:<level>]` as `--model` and `--effort` (`:off` and `:minimal` are refused), and crew's tools as Claude Code's (`read` is `Read,Glob,Grep`; `grep` `Grep`; `find` and `ls` `Glob`; `bash`, `edit`, `write`), plus `Skill`. Arc's MCP tools are left out; any other name is refused. |
 | `claudeSessionId` | A stable UUID for crew's session id: SHA-1 based, laid out as version 5. |
 | `claudeSettings` | The settings file: the PreToolUse hook on every tool (matcher `""`, exec form with Node and the snapshot's hook, `timeout` 30, `onFailure: "block"`), `disableBundledSkills`, `disableSkillShellExecution` (a skill's inline shell would run with no tool call), and Claude Code's built-in plugins a step does not need turned off. |
-| `claudeEnv` | The step's environment: `stepEnv`, less every `CLAUDE_*` (but `CLAUDE_CODE_GIT_BASH_PATH`), `ANTHROPIC_*` (but `ANTHROPIC_API_KEY`), `CLAUDECODE`, `CREW_CLAUDE_*` and `TYPESAFE_API_KEY` (#205) of crew's own, plus the setup reductions and what the hook reads. Throws when `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is set. |
+| `claudeEnv` | The step's environment: `stepEnv`, less every `CLAUDE_*` (but `CLAUDE_CODE_GIT_BASH_PATH`), `ANTHROPIC_*` (but `ANTHROPIC_API_KEY`), `CLAUDECODE` and `CREW_CLAUDE_*` of crew's own, and every secret but `ANTHROPIC_API_KEY` (`withoutSecrets`, #205), plus the setup reductions and what the hook reads. Throws when `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` is set. |
 | `checkSkills`, `unreadYaml` | The skill checks before a step: no skills folder inside the project (on the source, before anything is written), and, on the copy in the step's plugin (after the copy, before the spawn), for each file named `SKILL.md` in any letter case, the front matter found by Claude Code 2.1.319's own rule (a BOM stripped, `^---\s*\n([\s\S]*?)---`), which crew's line-by-line reading must find the same, or the step is refused (an unclosed one too). In the block, YAML syntax crew does not read line by line refuses the step (`unreadYaml`: an escape, a flow mapping or sequence, an explicit key, a tag, an anchor or alias, a merge key, a document marker), and so does the word `hooks` or `allowed-tools` (`allowed_tools`, `allowedtools`) anywhere, quotes removed. |
 | `claudeLoginHint`, `hasClaudeLogin` | The instruction for a login in crew's folder (`CLAUDE_CONFIG_DIR=<CREW_HOME>/claude claude`, then `/login`), and whether the folder has `.credentials.json`, by its existence only (on macOS undefined: the Keychain holds it). |
 
@@ -338,6 +338,7 @@ Crew's gate for one Claude Code tool call. It imports only `node:` modules and `
 | `gateMark`, `markedId` | The mark the hook puts at the end of its answer's reason (` (crew gate: <tool_use id>)`), and the id a hook answer's stdout carries in it: how `ClaudeJsonCollector` sees, in the stream's `hook_response` events, that the hook answered a call before it ran. |
 | `gateLogLine`, `GateLogLine` | One line of the gate log: the tool_use id, the tool, allow or deny, the reason, and a Bash command trimmed and cut to `MAX_ASK_CHARS` + 1 with `tooLong`. `jev`: Jev's rating (`logRating`), or `"unavailable"`, for a command Jev was asked about (#205). |
 | `logRating` | A rating to 3 decimals for the gate log, never rounded across `JEV_THRESHOLD` (0.2996 is 0.299). |
+| `JEV_HOOK_TIMEOUT_MS` | 12 s: how long the hook waits for the broker (a turn in its queue and Jev's 5 s), inside Claude Code's 30 s hook limit. |
 | `jevMac` | HMAC-SHA256 under the step's token of `nonce`, the command and the answer: the broker signs each answer, the hook checks it. |
 | `jevChannelFromEnv` | The step's Jev broker from `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`, or undefined (#205). |
 | `askJevBroker` | Jev's rating from the broker over `node:net`: one command (cut to `JEV_MAX_CHARS`), the token and a random nonce on one line, one reply. Undefined for no channel, a refusal, an error, a reply that is no probability, a missing or wrong MAC (`jevMac`), or no reply in 5 s. |
@@ -358,7 +359,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 
 | Name | Purpose |
 | --- | --- |
-| `durableStepEnv` | A durable step's command environment (#206): `stepEnv` without any `*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_SECRET_ACCESS_KEY` or `*_PASSWORD`. Every command runs in it alone, never inheriting crew's process environment. |
+| `durableStepEnv` | A durable step's command environment (#206): `stepEnv` with no secret (`withoutSecrets`). Every command runs in it alone, never inheriting crew's process environment. |
 | `DurableEngine` | Experimental engine on Pi Durable, for local jobs. See `docs/adr/0003-durable-engine.md`. It refuses to start a step when the northernaut-pi gate rules are older than ab2a368 (any name in `GATE_RULE_NAMES`, or `FS_BUDGET`, missing), or not found. A command the rules leave unchecked goes to Jev in-process (`askJev`, `jevDecision`, #205). |
 
 ## src/engines/durable-gate.ts
@@ -376,7 +377,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, or a hidden character ("one word" and "ends with an option" only in job files saved before #158). `grantableAsk` is one with no `why`. |
 | `JEV_THRESHOLD`, `JEV_MAX_CHARS` | The Pi gate's Jev threshold (0.3) and how much of a command Jev gets (4000 characters), #205. |
 | `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`. |
-| `readsEnv` | Whether a command reads the process environment (`env`, `printenv`, `set` alone, `export` alone or `-p`, `declare`/`typeset` `-x`/`-p`, `compgen -e`, `environ`, `process.env`, `getenv`, `%ENV`, `ENV[`, `Deno.env`, a `$` expansion, a backtick): Jev's question is about damage only, so such a command is not sent to Jev. |
+| `readsEnv` | Whether a command reads the process environment (`env`, `printenv`, `compgen`, `set`, `export`, `declare` or `typeset` as a word anywhere (a name after `export` or `declare`, an option after `set`, is fine), `ps` with an `e` option, a shell or interpreter fed on stdin, `jq` with `env`, PowerShell's `env:`, a `/proc/` path naming `env`, `process.env`, `os.environ`, `getenv`, `ENV`, and more): Jev's question is about damage only, so such a command is not sent to Jev. A second net: a step's environment holds no secret (`withoutSecrets`), and a built name passes this check (ADR 0022). |
 | `jevProbability` | Jev's answer as a number from 0 to 1, else undefined (NaN too): no answer. |
 | `jevDecision` | The Pi gate's answer from Jev's rating: below `JEV_THRESHOLD` none; at or above `Jev: possibly destructive (N%)`; with no rating `Unchecked command (Jev unavailable)`. |
 | `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |
@@ -405,9 +406,15 @@ The Claude Code step's Jev broker in crew's process (#205, ADR 0022). Only `node
 | --- | --- |
 | `jevChannelPath` | The channel: on Windows a named pipe `\\.\pipe\crew-jev-<random>`; elsewhere a Unix socket `jev-<random>.sock` in the step's folder, or in the temp folder when that path is over 100 bytes. Never a TCP port. |
 | `MAX_JEV_REQUEST` | 32 KiB: a request over this is refused. |
-| `JevBroker`, `startJevBroker` | Starts a broker: a random 32-byte token, one command per connection, `{ probability }` or `{ error }` back with a `mac` (`jevMac`), never the key. A wrong or missing token, a bad line, a missing nonce, an oversized request or a command over 4000 characters is refused, and Jev is not asked. Each connection has a fixed deadline from its accept (5 s). `requests()`: the requests with the token so far. Rejects when the channel is in use. |
-| `JEV_CONNECTIONS`, `JEV_IN_FLIGHT`, `JEV_MAX_REQUESTS` | Per step: 4 open connections, 2 Jev calls at a time (the rest wait), 200 requests rated (then `{ error: "limit" }`). |
-| `brokerNote` | A line for the step's text when the broker got more requests than the gate log shows, or hit its limit. |
+| `JevBroker`, `startJevBroker` | Starts a broker: a random 32-byte token, one command per connection, `{ probability }` or `{ error }` back with a `mac` (`jevMac`), never the key. A wrong or missing token, a bad line, a missing nonce, an oversized request or a command over 4000 characters is refused, and Jev is not asked. A connection must send its request within `JEV_ACCEPT_MS` of its accept; Jev then gets its whole 5 s from when the request reaches it, after a wait for a free slot. `requests()`: the requests with the token so far. Rejects when the channel is in use. |
+| `JEV_CONNECTIONS`, `JEV_IN_FLIGHT`, `JEV_MAX_REQUESTS`, `JEV_ACCEPT_MS`, `JEV_CONNECTION_MS` | Per step: 16 open connections, 4 Jev calls at a time (the rest wait their turn, so parallel tool calls do not park for nothing), 200 requests rated (then `{ error: "limit" }`), 5 s to send a request, 30 s at most for a connection. |
+| `brokerNote` | A line for the step's text when the broker got more requests than the gate log shows, or hit its limit. `since`: the requests before this attempt (the in-use retry starts a new gate log). |
+
+## src/engines/secrets.ts
+
+| Name | Purpose |
+| --- | --- |
+| `isSecret`, `withoutSecrets` | A secret a step's commands never get (#205, #206): a name with `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL` or `PRIVATE` in any letter case (`AWS_BEARER_TOKEN_BEDROCK` and `GOOGLE_APPLICATION_CREDENTIALS` among them), or a value with a URL that holds a password (`postgres://user:pass@host`). `withoutSecrets` keeps the names a step needs anyway (`ANTHROPIC_API_KEY` for Claude Code's login). Both engines use it. |
 | `stepBroker` | The step's broker when Jev has a key, or why the step has none (no key, or a channel crew could not open). |
 
 ## src/sandbox.ts
