@@ -9,7 +9,7 @@ import { DEFAULTS, piRepoDir, validateConfig } from "../src/config.ts";
 import { GitActions } from "../src/actions.ts";
 import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
-import { newJob } from "../src/flow-new-job.ts";
+import { newJob, saveRepoCommands } from "../src/flow-new-job.ts";
 import { stepRequest } from "../src/flow-steps.ts";
 import { fallbackReason } from "../src/flow-fallback.ts";
 import { Store } from "../src/store.ts";
@@ -118,6 +118,40 @@ describe("crew against real Pi", () => {
 		assert.ok(existsSync(join(repo, "package.json")) && existsSync(join(repo, "web", "package.json")), "the excluded files were written");
 		assert.deepEqual(result.tier2Blocked, [".pi/x", ".env"]);
 		assert.ok(!existsSync(join(repo, ".pi")) && !existsSync(join(repo, ".env")), "the gate's own rules and the other built-ins still hold");
+	});
+
+	test("a repo's own script from its start commit runs with no Jev, only exactly as collected, with crew's script shell; a deploy script is never collected (#176)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { dir, agentDir } = setup(t, { worker: [{ tool: "bash", args: { command: "npm run lint" } }, { tool: "bash", args: { command: "npm run lint --script-shell=./evil.sh" } }, { tool: "bash", args: { command: "npm run deploy" } }, { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		const repo = join(dir, "repo");
+		mkdirSync(repo);
+		git(repo, "init", "-q");
+		// A stand-in eslint that leaves a mark (`npm run` puts node_modules/.bin on PATH). Not `node --test`: under this test runner it runs no file.
+		const bin = join(repo, "node_modules", ".bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(join(bin, "eslint"), "#!/bin/sh\nprintf x >> linted.txt\n", { mode: 0o755 });
+		writeFileSync(join(bin, "eslint.cmd"), "@echo off\r\n<nul set /p=x>> linted.txt\r\n");
+		writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "x", scripts: { lint: "eslint .", deploy: "eslint ." } }));
+		git(repo, "add", "package.json");
+		git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "start");
+		// What a worker could write in the tree: npm would run every script through this program.
+		writeFileSync(join(repo, "evil.sh"), "#!/bin/sh\necho x >> evil.txt\n", { mode: 0o755 });
+		writeFileSync(join(repo, ".npmrc"), "script-shell=./evil.sh\n");
+		const home = join(dir, "home");
+		mkdirSync(home);
+		const job = newJob("t", repo, DEFAULTS, { ci: {} }, home);
+		await saveRepoCommands(job, git(repo, "rev-parse", "HEAD"), home);
+		assert.deepEqual(job.repoCommands, ["npm run lint"], "deploy is not a name crew collects");
+		const req = stepRequest(job, { role: "worker", round: 1, sessionId: "j1-worker-r1", model: "fauxa/m1", status: "running", startedAt: "", cost: 0 }, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["bash"] } }, "go", false, home);
+		const result = await new PiEngine(pi).runStep(req);
+		assert.ok(existsSync(join(repo, "linted.txt")), "the collected script ran without Jev");
+		assert.equal(readFileSync(join(repo, "linted.txt"), "utf8"), "x", "once: not with the extra words");
+		assert.ok(!existsSync(join(repo, "evil.txt")), "through crew's shell, not the tree's .npmrc script-shell");
+		assert.deepEqual(result.asks, [{ command: "npm run lint --script-shell=./evil.sh", reason: "Unchecked command (Jev unavailable)" }, { command: "npm run deploy", reason: "Unchecked command (Jev unavailable)" }]);
 	});
 
 	test("the real gate refuses a worker's git add and git commit of a merge with conflicts, with no Jev: crew commits the merge (#94)", async (t) => {

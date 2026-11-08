@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { entriesBetween, newer, ourPins, PACKAGES, relevant, report } from "../scripts/upstream-watch.mjs";
+import { entriesBetween, gatePin, newer, ourPins, PACKAGES, relevant, report, testCounts } from "../scripts/upstream-watch.mjs";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
@@ -62,9 +62,11 @@ test("upstream watch: relevant keeps breaking changes and our words, drops the r
 	assert.deepEqual(hits, ["Removed the old renderer", "`--mode json` emits tool_execution_end for blocked tools with the gate's reason", "New `tool_call` field for extensions"]);
 });
 
+const GATE_PASS = { tests: 455, pass: 454, fail: 0, cancelled: 0, skipped: 1, todo: 0 };
+
 test("upstream watch: report opens on failing tests or relevant entries, closes when nothing matters", () => {
 	const u = [{ name: "@earendil-works/pi-coding-agent", ours: "1.4.0", latest: "1.6.0" }];
-	const ok = report(u, "pass", { "@earendil-works/pi-coding-agent": CHANGELOG });
+	const ok = report(u, "pass", { "@earendil-works/pi-coding-agent": CHANGELOG }, GATE_PASS);
 	assert.equal(ok.title, "Upstream: pi-coding-agent 1.6.0");
 	assert.equal(ok.open, true);
 	assert.match(ok.body, /tests pass on the new versions/);
@@ -72,18 +74,90 @@ test("upstream watch: report opens on failing tests or relevant entries, closes 
 	assert.doesNotMatch(ok.body, /welcome screen/);
 
 	const quiet = "## [1.6.0] - 2026-11-20\n### Fixed\n- Fixed a typo in the welcome screen\n";
-	const none = report(u, "pass", { "@earendil-works/pi-coding-agent": quiet });
+	const none = report(u, "pass", { "@earendil-works/pi-coding-agent": quiet }, GATE_PASS);
 	assert.equal(none.open, false);
 	assert.match(none.body, /nothing in the CHANGELOG touches our code/);
 
-	const broken = report(u, "fail", { "@earendil-works/pi-coding-agent": quiet });
+	const broken = report(u, "fail", { "@earendil-works/pi-coding-agent": quiet }, GATE_PASS);
 	assert.equal(broken.open, true);
 	assert.match(broken.body, /install or tests fail on the new versions/);
 
 	const credited = report(u, "pass", { "@earendil-works/pi-coding-agent": "## [1.6.0] - 2026-11-20\n### Fixed\n- security fix by [@someone](https://x)\n" });
 	assert.match(credited.body, /\[@\u200bsomeone\]/, "no ping from our issue");
 
-	const missing = report(u, "pass", {});
+	const missing = report(u, "pass", {}, GATE_PASS);
 	assert.equal(missing.open, true, "an unread CHANGELOG needs a person");
 	assert.match(missing.body, /CHANGELOG not found/);
+});
+
+test("upstream watch: northernaut-pi's tests on the new versions are in the issue, and anything but a pass keeps it open (#174)", () => {
+	const u = [{ name: "@earendil-works/pi-coding-agent", ours: "1.4.0", latest: "1.6.0" }];
+	const quiet = { "@earendil-works/pi-coding-agent": "## [1.6.0] - 2026-11-20\n### Fixed\n- Fixed a typo in the welcome screen\n" };
+	const ok = report(u, "pass", quiet, GATE_PASS);
+	assert.equal(ok.open, false);
+	assert.match(ok.body, /northernaut-pi's tests \(the pinned gate\) pass on the new versions \(455 tests: 454 pass, 0 fail, 0 cancelled, 1 skipped\)/);
+	const failed = report(u, "pass", quiet, { ...GATE_PASS, pass: 452, fail: 2 });
+	assert.equal(failed.open, true, "a failing gate keeps the issue open");
+	assert.match(failed.body, /northernaut-pi's tests did not pass/);
+	assert.match(failed.body, /\*\*northernaut-pi's tests \(the pinned gate\) fail on the new versions\*\* \(455 tests: 452 pass, 2 fail/);
+	assert.equal(report(u, "pass", quiet, { ...GATE_PASS, cancelled: 1 }).open, true, "a cancelled test is no pass");
+	assert.equal(report(u, "pass", quiet, { tests: 0, pass: 0, fail: 0 }).open, true, "no test ran");
+	const notRun = report(u, "pass", quiet, undefined);
+	assert.equal(notRun.open, true, "no token or no checkout: a person checks the gate");
+	assert.match(notRun.body, /northernaut-pi's tests did not run or did not finish/);
+	assert.doesNotMatch(notRun.body, /not run here \(private repo/);
+});
+
+test("upstream watch: a failed pin or northernaut-pi checkout is the cause the issue names, not crew's tests (#174)", () => {
+	const u = [{ name: "@earendil-works/pi-coding-agent", ours: "1.4.0", latest: "1.6.0" }];
+	const r = report(u, "nogate", { "@earendil-works/pi-coding-agent": "## [1.6.0] - 2026-11-20\n### Fixed\n- Fixed a typo\n" }, undefined);
+	assert.equal(r.open, true);
+	assert.match(r.body, /^\*\*The pinned northernaut-pi could not be checked out\*\*/);
+	assert.doesNotMatch(r.body, /crew's install or tests fail/);
+	const yaml = read(".github/workflows/upstream-watch.yml");
+	assert.match(yaml, /^\s+id: gate\s*$/m, "the checkout step has an id");
+	assert.match(yaml, /PIN: \$\{\{ steps\.pin\.outcome \}\}/);
+	assert.match(yaml, /GATE: \$\{\{ steps\.gate\.outcome \}\}/);
+	assert.match(yaml, /if \[ "\$PIN" != success \] \|\| \[ "\$GATE" != success \]; then result=nogate; fi/);
+});
+
+test("upstream watch: testCounts reads node --test's summary, also with CRLF; none without one", () => {
+	const out = "TAP version 13\nok 1 - a\n# tests 3\n# suites 1\n# pass 2\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 12.5\n";
+	assert.deepEqual(testCounts(out), { tests: 3, pass: 2, fail: 1, cancelled: 0, skipped: 0, todo: 0 });
+	assert.deepEqual(testCounts(out.replaceAll("\n", "\r\n")), { tests: 3, pass: 2, fail: 1, cancelled: 0, skipped: 0, todo: 0 });
+	assert.equal(testCounts("TAP version 13\nok 1 - a\n"), undefined, "cut off before the summary");
+	assert.equal(testCounts("  # pass 3\n"), undefined, "a subtest's indented line is no summary");
+});
+
+test("upstream watch: gatePin is the northernaut-pi commit CI checks out (#173, #174)", () => {
+	assert.match(gatePin(read(".github/workflows/ci.yml")), /^[0-9a-f]{40}$/);
+	assert.equal(gatePin(read(".github/workflows/ci.yml").replaceAll("\n", "\r\n")), gatePin(read(".github/workflows/ci.yml")), "CRLF");
+	const step = (ref: string) => `      - uses: actions/checkout@v7\n        with:\n          repository: Northernaut-AI/northernaut-pi\n          path: northernaut-pi\n          ref: ${ref}\n`;
+	assert.equal(gatePin(step("a909fbb0f24df6e4ee9c997abce4e40892c20e49")), "a909fbb0f24df6e4ee9c997abce4e40892c20e49");
+	assert.equal(gatePin(step("a909fbb0f24df6e4ee9c997abce4e40892c20e49").replaceAll("\n", "\r\n")), "a909fbb0f24df6e4ee9c997abce4e40892c20e49", "CRLF, a line between");
+	assert.throws(() => gatePin(step("a909fbb")), /full-SHA ref/, "a short SHA is not a pin");
+	assert.throws(() => gatePin(step("main")), /full-SHA ref/);
+	const noRef = "      - uses: actions/checkout@v7\n        with:\n          repository: Northernaut-AI/northernaut-pi\n          path: northernaut-pi\n      - uses: actions/checkout@v7\n        with:\n          repository: Northernaut-AI/other\n          ref: a909fbb0f24df6e4ee9c997abce4e40892c20e49\n";
+	assert.throws(() => gatePin(noRef), /no northernaut-pi checkout/, "the next step's ref is not the gate's");
+	assert.throws(() => gatePin("      - uses: actions/checkout@v7\n        with:\n          repository: Northernaut-AI/other\n          ref: a909fbb0f24df6e4ee9c997abce4e40892c20e49\n"), /no northernaut-pi checkout/);
+});
+
+test("every workflow that runs the real-gate tests checks out northernaut-pi at CI's one pin, read-only, and gives it to npm test (#157, #174, release)", () => {
+	const gateStep = (yaml: string) => /^([ \t]+)repository: Northernaut-AI\/northernaut-pi\r?\n((?:\1\S.*\r?\n)*)/m.exec(yaml);
+	const ci = read(".github/workflows/ci.yml");
+	assert.match(gateStep(ci)?.[2] ?? "", /^\s+ref: [0-9a-f]{40}\s*$/m, "ci.yml holds the pin, a full SHA");
+	for (const file of [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/upstream-watch.yml"]) {
+		const yaml = read(file);
+		const step = gateStep(yaml)?.[2];
+		assert.ok(step, `${file} checks out northernaut-pi`);
+		assert.match(step, /^\s+token: \$\{\{ secrets\.NORTHERNAUT_PI_TOKEN \}\}\s*$/m, `${file}: the read-only token`);
+		assert.match(step, /^\s+persist-credentials: false\s*$/m, `${file}: no credentials left in the checkout`);
+		assert.match(step, /^\s+path: northernaut-pi\s*$/m, file);
+		if (file !== ".github/workflows/ci.yml") {
+			assert.match(step, /^\s+ref: \$\{\{ steps\.pin\.outputs\.ref \}\}\s*$/m, `${file}: the ref comes from ci.yml's pin, not a second copy`);
+			const pin = yaml.slice(yaml.search(/^\s+id: pin\s*$/m)).split(/\r?\n\s+- (?:name|uses):/)[0];
+			assert.match(pin, /\$\(node scripts\/upstream-watch\.mjs pin\)/, `${file}: the pin step reads it with upstream-watch.mjs pin`);
+		}
+		assert.match(yaml, /CREW_PI_REPO(?:: |=")\$\{\{ github\.workspace \}\}\/northernaut-pi|CREW_PI_REPO="\$GITHUB_WORKSPACE\/northernaut-pi"/, `${file}: npm test gets the checkout as CREW_PI_REPO`);
+	}
 });

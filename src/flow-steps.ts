@@ -331,11 +331,13 @@ export async function handOff(actions: Actions, job: Job, ci: CiState, dir: stri
 /**
  * The engine request for a step: CI allowlist and sandbox come only from the job. A person's one-time grant (#101) goes to the gate
  * on its own (CREW_GRANTED_COMMANDS), which allows only that exact command: they saw it, so the #69 limit on the list does not apply.
+ * The repo's script commands go there too, exactly (#176), and pin npm's script shell (`scriptShell`).
  * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh, and the built-in entries the settings leave out of a job with no map (#143, `jobTier2Exclude`). `home`: the crew home.
  */
 export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string): StepRequest {
 	const allowed = allowedFor(job) ?? [];
-	const granted = grantedTo(job, step);
+	const repo = allowedFor(job) ? (job.repoCommands ?? []) : []; // only where the job has an allowed list at all (#69)
+	const granted = [...new Set([...grantedTo(job, step), ...repo])];
 	const tier2 = gateTier2Globs(job, home);
 	const exclude = jobTier2Exclude(job, home);
 	return {
@@ -343,6 +345,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 		prompt, cwd: job.repo, resume,
 		...(allowed.length ? { allowedCommands: allowed } : {}),
 		...(granted.length ? { grantedCommands: granted } : {}),
+		...(repo.length ? { scriptShell: true } : {}),
 		...(tier2.length ? { tier2Globs: tier2 } : {}),
 		...(exclude.length ? { tier2Exclude: exclude } : {}),
 		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo) } } : {}),

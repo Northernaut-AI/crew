@@ -1,0 +1,41 @@
+# AGENTS.md
+
+crew runs durable planner, worker and reviewer jobs on Pi, with human approvals. See `README.md` and `docs/handbook/`.
+
+## Commands
+
+| What | Command |
+| --- | --- |
+| Unit tests | `npm test` |
+| Typecheck | `npm run typecheck` (needs the dev dependencies: `npm ci --include=dev`) |
+| End-to-end tests on real Pi | `CREW_E2E_PI=<path to pi> npm test` |
+| Real-gate tests | also `CREW_PI_REPO=<northernaut-pi checkout>`; `CREW_E2E_REQUIRED=1` fails a missing Pi or gate instead of skipping it |
+
+The two tests in `tests/sandbox.integration.test.ts` need Docker. There is no lint script.
+
+## Layout
+
+- `src/`: the code, no build step (Node's type stripping). `src/cli.ts` is the command line, `src/flow.ts` the dispatcher, `src/engines/` the durable engine and its gate, `src/panel/` the control panel (`src/panel/ui/` is its browser code).
+- `tests/*.test.ts`: `node:test`, one file for each area. `tests/e2e/` holds the real-Pi helpers, `tests/fixtures/` the gate copies.
+- `docs/handbook/`: the handbook. `docs/handbook/code-reference.md` must name every export (`tests/docs.test.ts`).
+- `docs/adr/`: decisions. Copy `template.md`.
+- `scripts/`: setup, release notes, the upstream watch.
+
+## Rules
+
+- Tiers are in `risk-map.yml` and `CONTRIBUTING.md`; `tests/repo-hygiene.test.ts` keeps both, and this list, equal.
+- Tier 2 (`src/flow.ts`, `src/flow-steps.ts`, `src/flow-asks.ts`, `src/flow-new-job.ts`, `src/flow-proposal.ts`, `src/flow-triage.ts`, `src/flow-repro.ts`, `src/budget.ts`, `src/flow-fallback.ts`, `src/base-sync.ts`, `src/actions.ts`, `src/review-gh.ts`, `src/run.ts`, `src/git-base.ts`, `src/engine.ts`, `src/config.ts`, `src/settings.ts`, `src/sandbox.ts`, `src/repo-scripts.ts`, `src/engines/**`, `package.json`, `tsconfig.json`, `.github/**`, `risk-map.yml`, `product-pack.yml`): the code owner approves.
+- Write an ADR first when a change adds a dependency, or changes the gate, the engine, the sandbox or the approval rules.
+- No source file over 400 lines (`tests/repo-hygiene.test.ts`).
+- Every change gets a line under `## [Unreleased]` in `CHANGELOG.md`.
+- Commits: say why. A commit that changes a Tier 2 file says `Tier 2: <files>` in its body. No attribution lines (no `Co-Authored-By`, no "Generated with"). Never `--no-verify`.
+- No `any`, `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`, and do not loosen `tsconfig.json`.
+
+## northernaut-pi coupling
+
+crew runs inside northernaut-pi's permission gate. A change on one side can need a change on the other.
+
+- **CI pin.** `.github/workflows/ci.yml` checks out northernaut-pi at a full SHA for the real-gate tests; the upstream watch reads the same pin. Move it by hand.
+- **Fixture.** `tests/fixtures/gate-rules.ts` is a verbatim copy of northernaut-pi `extensions/lib/gate-rules.ts` at that pin, apart from its header. Refresh it when the pin moves and the file changed.
+- **Env contract.** crew passes the gate `CREW_ROLE`, `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS` and `CREW_TIER2_EXCLUDE` (`stepEnv` in `src/engine.ts`). They come only from the job, never from your shell.
+- **Plan table.** The planner writes `| # | Step | Files | Test | Tier | Done when |`. crew reads it by position: cell 0 (`#`), cell 2 (Files) and cell 4 (Tier). Keep that order; add columns only at the end.

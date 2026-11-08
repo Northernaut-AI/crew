@@ -1,9 +1,10 @@
 // Watches the Pi packages crew depends on (docs/upstream-watch.md).
 //   node scripts/upstream-watch.mjs check                 -> JSON: our pins, npm's latest, which are newer
 //   node scripts/upstream-watch.mjs title <check.json>     -> the issue title for those versions
-//   node scripts/upstream-watch.mjs report <check.json> <pass|fail> [<changelog dir>]
+//   node scripts/upstream-watch.mjs pin                    -> the northernaut-pi commit CI checks out
+//   node scripts/upstream-watch.mjs report <check.json> <pass|fail|nogate> [<changelog dir>] [<northernaut-pi test output>]
 //                                                         -> JSON: issue title, body, and whether to leave it open
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -40,6 +41,31 @@ export function ourPins(ciYaml, packageJson) {
 		pins[p.name] = deps[p.name];
 	}
 	return pins;
+}
+
+/**
+ * The northernaut-pi commit CI checks out for the real-gate test (#173); the watch and the release check out the same one (#174). Only a
+ * `ref:` of that same step counts: the search stops at the next `- ` step line, so a step with no ref fails instead of taking another's.
+ */
+export function gatePin(ciYaml) {
+	const ref = ciYaml.match(/repository:\s*Northernaut-AI\/northernaut-pi\s*\r?\n(?:[ \t]+(?!-\s)\S.*\r?\n)*?[ \t]+ref:\s*([0-9a-f]{40})\s*$/m)?.[1];
+	if (!ref) throw new Error("no northernaut-pi checkout with a full-SHA ref in .github/workflows/ci.yml");
+	return ref;
+}
+
+/** The summary counts of a `node --test` run (`# pass 12`), or undefined when the output has none (the run did not finish). */
+export function testCounts(output) {
+	const counts = Object.fromEntries([...output.matchAll(/^# (tests|pass|fail|cancelled|skipped|todo) (\d+)$/gm)].map((m) => [m[1], Number(m[2])]));
+	return counts.tests === undefined ? undefined : counts;
+}
+
+/** The gate's tests passed: they ran, and none failed or was cancelled. */
+const gatePassed = (c) => !!c && c.tests > 0 && !c.fail && !c.cancelled;
+
+function gateLine(c) {
+	if (!c) return "**northernaut-pi's tests did not run or did not finish on the new versions** (no token, a failed checkout or install, or a crash); see the workflow run.";
+	const n = `${c.tests} tests: ${c.pass ?? 0} pass, ${c.fail ?? 0} fail, ${c.cancelled ?? 0} cancelled, ${c.skipped ?? 0} skipped`;
+	return gatePassed(c) ? `northernaut-pi's tests (the pinned gate) pass on the new versions (${n}).` : `**northernaut-pi's tests (the pinned gate) fail on the new versions** (${n}); the failing tests are in the workflow run.`;
 }
 
 const parts = (v) => v.split(".").map(Number);
@@ -81,12 +107,17 @@ export function relevant(entries, watch) {
 }
 
 /**
- * The issue for one run. Tests failing: open, pins stay. Tests passing with relevant entries: open, adopt.
- * Nothing relevant and tests passing: closed at once, so the version is recorded and never asked about again.
+ * The issue for one run. crew's or northernaut-pi's tests failing (or not run): open, pins stay. Tests passing with relevant
+ * entries: open, adopt. Nothing relevant and both passing: closed at once, so the version is recorded and never asked about again.
  */
 export const issueTitle = (updates) => `Upstream: ${updates.map((u) => `${u.name.replace("@earendil-works/", "")} ${u.latest}`).join(", ")}`;
 
-export function report(updates, tests, changelogs) {
+/**
+ * `tests`: crew's tests on the new versions, or `nogate` when the pin step or the northernaut-pi checkout failed, so crew's real-gate tests
+ * had no gate and their result says nothing about the new versions. `gate`: the counts of northernaut-pi's own tests (`testCounts`);
+ * undefined when they did not run.
+ */
+export function report(updates, tests, changelogs, gate) {
 	const title = issueTitle(updates);
 	const lines = [];
 	let found = 0;
@@ -105,13 +136,20 @@ export function report(updates, tests, changelogs) {
 		if (!hits) found += 1;
 	}
 	const pass = tests === "pass";
-	const verdict = !pass
+	const gateOk = gatePassed(gate);
+	const verdict = tests === "nogate"
+		? "**The pinned northernaut-pi could not be checked out** (the pin step or the checkout failed: no `NORTHERNAUT_PI_TOKEN`, or no full-SHA pin in `.github/workflows/ci.yml`), so the real-gate tests could not run and crew's result says nothing about the new versions. Fix that and run the watch again."
+		: !pass
 		? "**crew's install or tests fail on the new versions.** Our pins stay where they are; nothing breaks until we choose to move. The failing tests are in the workflow run."
 		: found
 			? "**crew's tests pass on the new versions**, and the entries below touch our code. Decide which we want; adopting means bumping the pins in crew, northernaut-pi and fix-runner (list below), testing on the PC and pushing."
-			: "**crew's tests pass and nothing in the CHANGELOG touches our code.** Closed: no need to adopt now; the next adoption picks this version up.";
+			: !gateOk
+				? "**crew's tests pass and nothing in the CHANGELOG touches our code**, but northernaut-pi's tests did not pass (below). Open until a person checks the gate on the new versions."
+				: "**crew's tests pass and nothing in the CHANGELOG touches our code.** Closed: no need to adopt now; the next adoption picks this version up.";
 	const body = [
 		verdict,
+		"",
+		gateLine(gate),
 		"",
 		...lines,
 		"### Where the pins live",
@@ -119,10 +157,8 @@ export function report(updates, tests, changelogs) {
 		"- crew: `.github/workflows/ci.yml` and `release.yml` (`pi-coding-agent@`), `package.json` and `package-lock.json` (`pi-durable`, `pi-ai`)",
 		"- northernaut-pi: `package.json` peer ranges (`~x.y.0`), `.github/workflows/ci.yml` and `release.yml`",
 		"- fix-runner: `.github/workflows/fix.yml` (`PI_VERSION`)",
-		"",
-		"northernaut-pi's tests are not run here (private repo, no read token); run them on the PC before adopting.",
 	].join("\n");
-	return { title, body, open: !pass || found > 0 };
+	return { title, body, open: !pass || !gateOk || found > 0 };
 }
 
 function latest(name) {
@@ -137,19 +173,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			const pins = ourPins(readFileSync(root(".github/workflows/ci.yml"), "utf8"), readFileSync(root("package.json"), "utf8"));
 			const updates = PACKAGES.map((p) => ({ name: p.name, ours: pins[p.name], latest: latest(p.name) })).filter((u) => newer(u.latest, u.ours));
 			console.log(JSON.stringify({ updates }));
+		} else if (cmd === "pin") {
+			console.log(gatePin(readFileSync(root(".github/workflows/ci.yml"), "utf8")));
 		} else if (cmd === "title" && a) {
 			console.log(issueTitle(JSON.parse(readFileSync(a, "utf8")).updates));
-		} else if (cmd === "report" && a && (b === "pass" || b === "fail")) {
+		} else if (cmd === "report" && a && (b === "pass" || b === "fail" || b === "nogate")) {
 			const { updates } = JSON.parse(readFileSync(a, "utf8"));
+			const gateOut = process.argv[6];
+			// No output file: the gate's tests did not run, and the report says so.
+			const gate = gateOut && existsSync(gateOut) ? testCounts(readFileSync(gateOut, "utf8")) : undefined;
 			const changelogs = {};
 			for (const p of PACKAGES) {
 				try {
 					changelogs[p.name] = readFileSync(`${dir}/${p.changelog.split("/")[1]}.md`, "utf8");
 				} catch {}
 			}
-			console.log(JSON.stringify(report(updates, b, changelogs)));
+			console.log(JSON.stringify(report(updates, b, changelogs, gate)));
 		} else {
-			console.error("usage: node scripts/upstream-watch.mjs check | title <check.json> | report <check.json> <pass|fail> [<changelog dir>]");
+			console.error("usage: node scripts/upstream-watch.mjs check | pin | title <check.json> | report <check.json> <pass|fail|nogate> [<changelog dir>] [<northernaut-pi test output>]");
 			process.exit(2);
 		}
 	} catch (e) {

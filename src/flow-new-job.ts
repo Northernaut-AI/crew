@@ -1,8 +1,11 @@
+import { startSync } from "./base-sync.ts";
 import { GateLimitError, gateTier2Globs, riskMapGlobs, settingsTier2Exclude, tier2Builtins } from "./ci-checks.ts";
 import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./ci.ts";
 import type { CrewConfig, RoleModels } from "./config.ts";
+import { repoCommandsAt } from "./repo-scripts.ts";
+import { readSettings } from "./settings.ts";
 import { newJobId } from "./store.ts";
-import type { Job, ReviewComment } from "./types.ts";
+import type { Actions, Job, ReviewComment } from "./types.ts";
 
 /** The start options a New job's setup needs after its triage (#114): `Crew.start`'s, without the ones newJob already saved. */
 export interface StartSetup {
@@ -47,6 +50,30 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 	};
 	gateTier2Globs(job, home);
 	return job;
+}
+
+/**
+ * The repo's own scripts as product commands (#176), from the job's start commit `sha`, saved once on the job before any step, so a
+ * worker's later edit of package.json or the Makefile cannot add one. Off with `repoScriptCommands: false` in settings.json. Never for a fix
+ * job: its start commit is the PR author's, so they would choose what runs without Jev.
+ */
+export async function saveRepoCommands(job: Job, sha: string, home: string): Promise<void> {
+	if (job.repoCommands || job.pushTo || readSettings(home).repoScriptCommands === false) return;
+	job.repoCommands = await repoCommandsAt(job.repo, sha);
+}
+
+/**
+ * The setup once the job's branch or worktree exists, moved from `Crew.setUp` (src/flow.ts) for its file limit: the start commit's
+ * scripts (#176), a conflict fix's merge, which starts in the loop before its plan (#94), and a CI job's PR base and base commit. The
+ * note of a CI job that cannot run (no test command), else undefined.
+ */
+export async function afterBranch(actions: Actions, job: Job, home: string): Promise<string | undefined> {
+	await saveRepoCommands(job, (await actions.head(job.repo)).sha, home);
+	await startSync(actions, job);
+	if (!job.ci) return undefined;
+	if (actions.base) job.prBase = actions.base; // saved: a later approve or resume has no other way to know the PR's base
+	job.ci.baseSha = (await actions.head(job.repo)).sha;
+	return job.ci.testCommand ? undefined : "no test command: set commands.test in product-pack.yml or a \"test\" script in package.json";
 }
 
 /** A CI job's excludes (#143): the settings' `tier2Exclude` when the repo has no risk-map.yml at the start, as `tier2Globs` applied them, saved with them. */

@@ -8,8 +8,10 @@
  * and the settings' excludes (#143) leave built-in entries out, as CREW_TIER2_EXCLUDE, when the rules take them (`takesTier2Exclude`).
  */
 
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { CommandAsk, NotGrantable } from "../types.ts";
 
 /** Crew's changes to the gate's Tier 2 list (northernaut-pi `Tier2Extra`, ADR 0004): a plain list adds globs; `{ add, exclude }` also leaves built-in entries out. */
@@ -54,6 +56,20 @@ export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAl
 
 /** What a loaded gate-rules module lacks of the ab2a368 contract (#22), by name; empty when it has all. DurableEngine and the panel's health check use it. */
 export const missingGateRules = (rules: Record<string, unknown>): string[] => [...GATE_RULE_NAMES.filter((n) => typeof rules[n] !== "function"), ...(typeof rules.FS_BUDGET === "number" ? [] : ["FS_BUDGET"])];
+
+/**
+ * The gate's rules from a northernaut-pi `extensions/lib/gate-rules.ts`, for DurableEngine and for judging a repo's scripts (#176).
+ * Throws when the file is missing or lacks the ab2a368 contract (fails closed: without the crew-state rule by resolved path, the exact
+ * grants and the added Tier 2 globs, a step could read the panel token through `../..`, run a granted command with more words, or change
+ * a file a settings glob protects, #145).
+ */
+export async function loadGateRules(file: string): Promise<GateRules> {
+	if (!existsSync(file)) throw new Error(`gate rules ${file} not found (set CREW_PI_REPO to your northernaut-pi checkout)`);
+	const rules = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+	const missing = missingGateRules(rules);
+	if (missing.length) throw new Error(`gate rules ${file} have no ${missing.join(", ")}: update your northernaut-pi checkout (ab2a368 or later)`);
+	return rules as unknown as GateRules;
+}
 
 export interface GateInput {
 	tool: string;

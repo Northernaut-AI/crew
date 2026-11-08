@@ -1,6 +1,6 @@
 name: Upstream watch
-# Daily: is there a newer pi-coding-agent, pi-durable or pi-ai than we pin? If so, run crew's tests on it,
-# read upstream's CHANGELOG for what touches our code, and open one issue per set of versions.
+# Daily: is there a newer pi-coding-agent, pi-durable or pi-ai than we pin? If so, run crew's tests and northernaut-pi's
+# (the gate CI pins) on it, read upstream's CHANGELOG for what touches our code, and open one issue per set of versions.
 # It never changes a pin or pushes code; adopting goes through a person (docs/upstream-watch.md).
 on:
   schedule:
@@ -40,6 +40,25 @@ jobs:
             exit 0
           fi
           echo "new=true" >> "$GITHUB_OUTPUT"
+      - name: The northernaut-pi commit CI pins
+        id: pin
+        if: steps.check.outputs.new == 'true'
+        continue-on-error: true
+        run: |
+          ref="$(node scripts/upstream-watch.mjs pin)"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      # Only at the pinned commit: with no ref, checkout would take northernaut-pi's default branch. Not checked out: the issue says the gate's tests did not run.
+      - name: Check out the permission gate (northernaut-pi, private, read-only token)
+        id: gate
+        if: steps.check.outputs.new == 'true' && steps.pin.outputs.ref != ''
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          repository: Northernaut-AI/northernaut-pi
+          ref: ${{ steps.pin.outputs.ref }}
+          token: ${{ secrets.NORTHERNAUT_PI_TOKEN }}
+          path: northernaut-pi
+          persist-credentials: false
       - name: crew's tests on the new versions
         id: tests
         if: steps.check.outputs.new == 'true'
@@ -52,12 +71,21 @@ jobs:
           libs="$(node -p "require('$f').updates.filter(u => !u.name.endsWith('/pi-coding-agent')).map(u => u.name + '@' + u.latest).join(' ')")"
           if [ -n "$libs" ]; then npm install --no-save --ignore-scripts --no-audit --no-fund $libs; fi
           npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" "@earendil-works/pi-coding-agent@$cli"
-          CREW_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 npm test
+          CREW_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 CREW_PI_REPO="$GITHUB_WORKSPACE/northernaut-pi" npm test
+      - name: northernaut-pi's tests on the new Pi
+        if: steps.check.outputs.new == 'true'
+        continue-on-error: true
+        working-directory: northernaut-pi
+        run: |
+          set -o pipefail
+          NPI_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 node --test tests/*.test.ts 2>&1 | tee "$RUNNER_TEMP/npi-tests.txt"
       - name: Open the issue
         if: steps.check.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ steps.tests.outcome }}
+          PIN: ${{ steps.pin.outcome }}
+          GATE: ${{ steps.gate.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           cl="$RUNNER_TEMP/changelogs"
@@ -67,7 +95,9 @@ jobs:
           done
           result=fail
           [ "$OUTCOME" = success ] && result=pass
-          node scripts/upstream-watch.mjs report "$RUNNER_TEMP/check.json" "$result" "$cl" > "$RUNNER_TEMP/report.json"
+          # No gate to test with: say that, not that crew's tests fail on the new versions.
+          if [ "$PIN" != success ] || [ "$GATE" != success ]; then result=nogate; fi
+          node scripts/upstream-watch.mjs report "$RUNNER_TEMP/check.json" "$result" "$cl" "$RUNNER_TEMP/npi-tests.txt" > "$RUNNER_TEMP/report.json"
           node -e '
             const r = require(process.argv[1]);
             require("fs").writeFileSync(process.argv[2], r.body + "\n\nWorkflow run: " + process.env.RUN_URL + "\n");
@@ -76,5 +106,5 @@ jobs:
           url="$(gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md")"
           echo "$url"
           if [ "$(node -p "require('$RUNNER_TEMP/report.json').open")" = false ]; then
-            gh issue close "$url" --reason "not planned" --comment "Nothing to adopt: tests pass and no CHANGELOG entry touches our code."
+            gh issue close "$url" --reason "not planned" --comment "Nothing to adopt: crew's and northernaut-pi's tests pass and no CHANGELOG entry touches our code."
           fi
