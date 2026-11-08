@@ -60,7 +60,7 @@ src/
   revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
   improve/          crew improve
-  panel/            control panel: server.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
+  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
   panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
 docs/
   handbook/         this handbook
@@ -402,6 +402,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `defaultPiCommand` | Pi's command when `CREW_PI` is not set: `pi`, `pi.cmd` on Windows. `PiEngine`, Jev's key lookup and the panel (`piCommand`) use it. |
 | `defaultPiDir`, `gatePackageInstalled`, `gatePackageSources` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), whether its `settings.json` lists the northernaut-pi package, and those package sources. |
+| `gateProven` | Proof that this run's steps get the gate (#188): not crew-plain, plain `pi`, and the gate package in Pi's settings. Unknown (a `CREW_PI` of your own) is no proof. The skips' default and auto merge need it. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
@@ -822,6 +823,7 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | --- | --- |
 | `LIST_STOPS`, `ListStopRow` | The table. Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (not `.env.example`); a file that looks like a secret (#188); a deleted file the plan does not name, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, a package manifest or a lockfile of npm, Cargo, Go, pip, Poetry, uv, Bundler, Composer, Maven, Gradle, Pub, Mix or Deno (ci-deps); crew's or the gate's rules, Claude Code config (`.claude/`, `.mcp.json`, `CLAUDE.md`, #193), git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`; a database migration; more lines changed than the size limit. Rows to be decided stop. |
 | `StopContext`, `DEFAULT_MAX_CHANGED_LINES` | What a check knows beyond the files: the deletions its plan names, and the size limit (`maxChangedLines` in settings.json, default 2000). |
+| `localStops` | A local job's stop list: a Tier 2 path, a tracked file deleted that the plan does not name, a file that looks like a secret. |
 | `needsPerson` | The one check of whether an unattended change needs a person (#188): the table on the job's Tier 2 globs, with the size limit; on a plan's paths a planned deletion stops, on the diff (with the job's plan) it does not stop again. The note starts `stop list:` (`list run stop:` for a list job). |
 | `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, Claude Code's config (`.claude/`, `.mcp.json`, `CLAUDE.md`), any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
@@ -845,8 +847,11 @@ Opt-in auto merge (#116) and the revert net (#189), ADR 0024. Only crew's own pr
 | `MergeDeps` | The store, crew's home, gh and git (run from crew's home), the revert's push and PR, and a clock and sleep for tests. |
 | `beginAutoMerge` | Starts the checks phase of a done local job when `autoMerge` is on for its folder. Never a CI, fix, list or board job; a job a person approved anything in, or one with no gate, gets the reason instead. |
 | `lookOnce` | One look at a job's phase, saved: the checks phase merges (`mergePr`, squash, `--match-head-commit`) or leaves the PR open with the reason; the watch phase compares the merge commit's check runs with its parent's and reverts on a new red. Past the phase's time, it ends. |
-| `driveAutoMerge` | `crew run` and `crew resume`: waits, merges and watches under the job's lock, with the backoff. |
-| `catchUpAutoMerges` | The next person-only command after a restart: one look at each open phase that no process holds. |
+| `driveAutoMerge` | `crew run` and `crew resume`: waits, merges and watches with the backoff, holding the job's lock only for each look. A panel run (`CREW_PANEL_RUN=1`) only starts the phase. |
+| `catchUpAutoMerges`, `catchesUp` | After a person's command (never before it, never after `reject`, `delete` or a list cancel, never in CI): one look at each open phase that no process holds and whose next look is due. |
+| `watchAutoMerges` | The panel's waiter: a timer that runs the same looks every 15 seconds, one pass at a time. |
+| `mergeDeps` | The real gh, git and push, run from crew's home. |
+| `closeOnStop` | A rejected or cancelled job's open phase ends: crew leaves its PR as it is. |
 
 ## src/merge-gh.ts
 
@@ -1025,7 +1030,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | --- | --- |
 | `PanelOptions`, `PanelHandle` | Types. |
 | `startPanel` | Starts the server. Sets up the watchers and the event stream. |
-| `loadToken` | Reads the token, or makes one. |
+| `loadToken` | Reads the token, or makes one. In `src/panel/token.ts` for the file limit; `src/panel/server.ts` exports it too. |
 | `handle` | Checks access, then routes. |
 | `serveStatic`, `sendFile` | Page files and handbook chapters. |
 | `sameToken`, `sendJson`, `readBody` | Helpers. |

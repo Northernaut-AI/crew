@@ -308,7 +308,7 @@ export class PanelRunner {
 		try {
 			const child = spawn(process.execPath, [this.cli, ...c.args], {
 				cwd: c.cwd ?? this.home,
-				env: { ...process.env, ...c.env, CREW_HOME: this.home },
+				env: { ...process.env, ...c.env, CREW_HOME: this.home, CREW_PANEL_RUN: "1" }, // the panel waits for auto merges itself (#116)
 				stdio: ["ignore", fd, fd],
 				detached: true,
 				shell: false,

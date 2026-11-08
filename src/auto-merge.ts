@@ -173,7 +173,8 @@ export async function lookOnce(d: MergeDeps, id: string): Promise<"wait" | "end"
 	return withJobLock(d.store.dir, id, async () => {
 		if (stopNow(d, id) || cancelRequested(d.store.dir, id)) return "end";
 		const job = d.store.load(id);
-		return job.autoMerge && job.autoMerge.phase !== "end" ? look(d, job) : "end";
+		if (!job.autoMerge || job.autoMerge.phase === "end") return "end";
+		return job.autoMerge.next && now(d) < Date.parse(job.autoMerge.next) ? "wait" : look(d, job); // another waiter looked a moment ago
 	});
 }
 
@@ -206,6 +207,7 @@ async function look(d: MergeDeps, job: Job): Promise<"wait" | "end"> {
 	if ("leave" in look) return done(`${merged}; ${look.leave}`);
 	if (late) return done(`${merged}; crew stopped watching ${s.base} after ${AUTO_MERGE_WAIT_MS / 60_000} minutes: ${look.wait}`);
 	s.polls += 1;
+	s.next = new Date(t + pollMs(s.polls)).toISOString();
 	s.result = s.phase === "checks" ? `crew waits to merge PR #${s.pr}: ${look.wait}` : `${merged}; ${look.wait}`;
 	d.store.save(job);
 	return "wait";
@@ -216,13 +218,14 @@ async function look(d: MergeDeps, job: Job): Promise<"wait" | "end"> {
  * It holds the job's lock only for each look, never while it sleeps, so `crew reject` and the panel's Reject stop it. Nothing when
  * `autoMerge` is off or the job is not one crew merges. The job as it is on disk at the end.
  */
-export async function driveAutoMerge(d: MergeDeps, id: string): Promise<Job> {
+export async function driveAutoMerge(d: MergeDeps, id: string, wait = process.env.CREW_PANEL_RUN !== "1"): Promise<Job> {
 	const peek = d.store.load(id);
 	if (peek.status !== "done" || peek.autoMerge?.phase === "end" || lockHolder(d.store.dir, id)) return peek; // nothing to do, or another process holds it
-	const begun = peek.autoMerge || (await withJobLock(d.store.dir, id, async () => beginAutoMerge(d, d.store.load(id))));
+	const begun = (peek.autoMerge || (await withJobLock(d.store.dir, id, async () => beginAutoMerge(d, d.store.load(id))))) && wait; // a panel run ends at done: the panel's timer waits (`watchAutoMerges`)
 	const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 	// A look another process holds the lock for is looked at again later; a job deleted meanwhile ends the loop.
-	while (begun && (await lookOnce(d, id).catch(() => "wait" as const)) === "wait") await sleep(pollMs(stored(d, id)?.autoMerge?.polls ?? 0));
+	const until = () => Math.max(1000, Date.parse(stored(d, id)?.autoMerge?.next ?? "") - now(d) || pollMs(0));
+	while (begun && (await lookOnce(d, id).catch(() => "wait" as const)) === "wait") await sleep(until());
 	return stored(d, id) ?? peek;
 }
 
@@ -246,6 +249,21 @@ export async function catchUpAutoMerges(d: MergeDeps): Promise<void> {
 		if (lockHolder(d.store.dir, id)) continue; // another process looks at it now (withJobLock would refuse too, with an error line)
 		await lookOnce(d, id).catch((e: Error) => console.error(`crew: auto merge of job ${id}: ${e.message}`));
 	}
+}
+
+/**
+ * The panel's waiter (#116): every `everyMs` it looks at the open phases, as a person's command would, one pass at a time. A panel run
+ * (`CREW_PANEL_RUN=1`) ends at done, so the wait never holds a run that blocks a new job in the folder.
+ */
+export function watchAutoMerges(home: string, everyMs = 15_000): NodeJS.Timeout {
+	let busy = false;
+	const timer = setInterval(() => {
+		if (busy) return;
+		busy = true;
+		mergeDeps(home).then(catchUpAutoMerges).catch((e: Error) => console.error(`crew panel: auto merge: ${e.message}`)).finally(() => (busy = false));
+	}, everyMs);
+	timer.unref();
+	return timer;
 }
 
 /** Whether a crew command looks at open merge phases after it ran: a person's command, but not one that stops a job, and never CI. */

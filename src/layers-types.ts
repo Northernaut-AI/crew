@@ -58,6 +58,8 @@ export interface AutoMergeState {
 	since: string;
 	/** Looks in this phase, for the backoff. */
 	polls: number;
+	/** Not before this time: the next look. One waiter per job: whoever looks first (the CLI, the panel's timer, a catch-up) moves it. */
+	next?: string;
 	pr: number;
 	/** The PR's base branch, from its first look. */
 	base?: string;

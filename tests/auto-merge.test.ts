@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, pollMs } from "../src/auto-merge.ts";
+import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, pollMs, watchAutoMerges } from "../src/auto-merge.ts";
 import { deleteJob } from "../src/cli.ts";
 import { callsFile } from "../src/calls.ts";
 import { listPrecedents, precedentsFor, recordDecisions, recordOutcome } from "../src/decisions.ts";
@@ -362,6 +362,7 @@ describe("after a restart: the next person-only command looks once (#116, #189)"
 		assert.equal(job.autoMerge?.polls, 1);
 		assert.match(job.autoMerge?.result ?? "", /crew waits to merge PR #7: required checks still run/);
 		s.gh.required = [{ name: "ci", bucket: "pass" }];
+		s.clock.t = Date.parse(job.autoMerge!.next!); // the next look is due
 		await catchUpAutoMerges(s.d);
 		assert.equal(s.store.load(s.job.id).autoMerge?.phase, "watch", "merged at the next command");
 		assert.equal(s.merges().length, 1);
@@ -492,5 +493,38 @@ describe("gh pr merge fails after GitHub merged (fix round 1)", () => {
 		s.d.exec = async (cmd, args, o) => (args[0] === "pr" && args[1] === "merge" ? { code: 1, out: "Pull request is not mergeable" } : real(cmd, args, o));
 		const job = await driveAutoMerge(s.d, s.job.id);
 		assert.match(job.autoMerge?.result ?? "", /left PR #7 open: gh pr merge failed: Pull request is not mergeable/);
+	});
+});
+
+describe("the panel is not blocked by a wait (fix round 1, review I5)", () => {
+	test("a panel run (CREW_PANEL_RUN=1) ends at done: it starts the phase, and the panel's timer looks", async () => {
+		const s = setup();
+		const job = await driveAutoMerge(s.d, s.job.id, false);
+		assert.equal(job.autoMerge?.phase, "checks");
+		assert.equal(s.merges().length, 0, "the run process looked at nothing");
+		await catchUpAutoMerges(s.d);
+		assert.equal(s.merges().length, 1, "the panel's look merges");
+		assert.match(readFileSync(new URL("../src/panel/runner.ts", import.meta.url), "utf8"), /CREW_PANEL_RUN: "1"/);
+		assert.match(readFileSync(new URL("../src/panel/server.ts", import.meta.url), "utf8"), /const merging = watchAutoMerges\(home\)[^]*clearInterval\(merging\)/);
+		assert.match(readFileSync(new URL("../src/auto-merge.ts", import.meta.url), "utf8"), /wait = process\.env\.CREW_PANEL_RUN !== "1"/);
+	});
+
+	test("one waiter per job: a look moves `next`, and no one looks again before it", async () => {
+		const s = setup({ gh: { required: [{ name: "ci", bucket: "pending" }] } });
+		await driveAutoMerge(s.d, s.job.id, false);
+		await catchUpAutoMerges(s.d);
+		const after = s.store.load(s.job.id).autoMerge!;
+		assert.equal(after.polls, 1);
+		await catchUpAutoMerges(s.d);
+		assert.equal(s.store.load(s.job.id).autoMerge?.polls, 1, "before `next`: nobody looks");
+		s.clock.t = Date.parse(after.next!);
+		await catchUpAutoMerges(s.d);
+		assert.equal(s.store.load(s.job.id).autoMerge?.polls, 2);
+	});
+
+	test("the panel's timer does not keep the process alive", () => {
+		const timer = watchAutoMerges(mkdtempSync(join(tmpdir(), "crew-automerge-timer-")), 60_000);
+		assert.equal(timer.hasRef(), false);
+		clearInterval(timer);
 	});
 });
