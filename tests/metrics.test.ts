@@ -63,6 +63,40 @@ describe("person touches by cause (#177, ADR 0025)", () => {
 		assert.deepEqual(j.events?.map((e) => e.kind), ["stop"]);
 	});
 
+	test("not touches: a reject of a running job, a resume that runs nothing; a park keeps its cause through a deny (review B)", () => {
+		const running = job("r", { status: "working" });
+		personEvent(running, "reject", NOW);
+		assert.deepEqual(running.events, []);
+		const stuck = job("f", { status: "failed" });
+		stopEvent(stuck, NOW);
+		personEvent(stuck, "resume", NOW);
+		assert.equal(jobMetrics(stuck).touchTotal, 0, "no resumeFrom: nothing runs");
+		const over = job("o", { status: "over_budget", resumeFrom: "working", costTotal: 6, costCap: 5 });
+		stopEvent(over, NOW);
+		personEvent(over, "resume", NOW);
+		assert.equal(jobMetrics(over).touchTotal, 0, "still over its cap");
+		over.costCap = 10;
+		personEvent(over, "resume", NOW);
+		assert.deepEqual(jobMetrics(over).touches, { cap: 1 });
+		const parked = job("p", { status: "needs_human", pendingCommands: [{ command: "x", reason: "r", role: "worker", round: 1 }] });
+		stopEvent(parked, NOW);
+		personEvent(parked, "reject", NOW); // a deny: the commands go, the job still waits
+		delete parked.pendingCommands;
+		parked.note = "a person denied 1 command: approve to go on";
+		personEvent(parked, "approve", NOW);
+		assert.deepEqual(jobMetrics(parked).touches, { park: 2 });
+	});
+
+	test("over 200 entries the oldest stops go first, never a touch (review B)", () => {
+		const j = job("long", { status: "failed", resumeFrom: "working" });
+		for (let i = 0; i < 150; i++) {
+			stopEvent(j, NOW);
+			personEvent(j, "resume", NOW);
+		}
+		assert.equal(j.events?.length, 200);
+		assert.deepEqual(jobMetrics(j).touches, { failed: 150 });
+	});
+
 	test("a job saved before #177 has unknown touches, never zero; a few events now do not start its history", () => {
 		const old = job("old", { events: undefined });
 		stopEvent(old, NOW);

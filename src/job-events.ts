@@ -54,7 +54,10 @@ export function stopCause(job: Pick<Job, "status" | "note" | "verdict" | "pendin
 function push(job: Job, e: JobEvent): void {
 	if (!job.events) return; // a job saved before #177: its history is unknown, and a few entries now would look like all of it
 	job.events.push(e);
-	if (job.events.length > MAX_EVENTS) job.events.splice(0, job.events.length - MAX_EVENTS);
+	while (job.events.length > MAX_EVENTS) {
+		const oldestStop = job.events.findIndex((x) => x.kind === "stop"); // the touches are the facts: the oldest stops go first
+		job.events.splice(oldestStop >= 0 ? oldestStop : 0, 1);
+	}
 }
 
 /** `Crew.stop`: a status that waits for a person is a stop. */
@@ -62,8 +65,14 @@ export function stopEvent(job: Job, now = new Date()): void {
 	if (WAITS.includes(job.status)) push(job, { time: now.toISOString(), kind: "stop", cause: stopCause(job) });
 }
 
-/** A person answered the stop `job` is at (call before the status changes); the job, for a call inside an expression. */
+/**
+ * A person answered the stop `job` waits at (call before the status changes); the job, for a call inside an expression. Its cause is the
+ * last stop's: a park keeps its cause through a deny, when its commands are gone. Not a touch: a reject of a job that did not wait (it was
+ * running), and a resume that runs nothing (no `resumeFrom`, or still over its cap).
+ */
 export function personEvent(job: Job, act: NonNullable<JobEvent["act"]>, now = new Date()): Job {
-	if (act !== "resume" || job.status === "failed" || job.status === "over_budget") push(job, { time: now.toISOString(), kind: "person", cause: stopCause(job), act });
+	if (!WAITS.includes(job.status)) return job;
+	if (act === "resume" && !(job.resumeFrom && (job.status === "failed" || job.costTotal <= job.costCap))) return job;
+	push(job, { time: now.toISOString(), kind: "person", cause: job.events?.findLast((e) => e.kind === "stop")?.cause ?? stopCause(job), act });
 	return job;
 }

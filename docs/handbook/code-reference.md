@@ -612,8 +612,8 @@ The one fact the metrics need that a job file did not keep (#177, ADR 0025). A j
 | --- | --- |
 | `TouchCause`, `TOUCH_CAUSES`, `JobEvent` | The causes of a person touch, and one entry: a stop (`kind: "stop"`) or a person's answer (`kind: "person"`, `act`: approve, reject or resume). |
 | `stopCause` | Why a job waits now, from its status, `pendingCommands`, `syncMerge`, `verdict`, `triage` and note. |
-| `stopEvent` | `Crew.stop`: a status that waits for a person is a stop. At most 200 entries a job. |
-| `personEvent` | Approve, reject, and the resume of a `failed` or `over_budget` job: a person touch, with the cause of the stop it answers. |
+| `stopEvent` | `Crew.stop`: a status that waits for a person is a stop. At most 200 entries a job: the oldest stops go first, never a touch. |
+| `personEvent` | Approve, reject, and the resume of a `failed` or `over_budget` job that runs again: a person touch, with the cause of the last stop (a park keeps its cause through a deny). A reject of a running job is none. |
 
 ## src/metrics.ts
 

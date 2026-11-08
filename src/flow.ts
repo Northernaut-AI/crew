@@ -195,8 +195,8 @@ export class Crew {
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
 			if (takeCostCap(job, this.store.dir, true)) this.store.save(job); // a cap sent to a run that ended first (#113)
-			personEvent(job, "resume"); // a failed or over_budget job only (#177)
 			if (costCap !== undefined) setCostCap(job, costCap, this.store);
+			personEvent(job, "resume"); // a failed or over_budget job that runs again (#177)
 			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && job.costTotal <= job.costCap))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
 			return this.advance(isRunning(job) ? { ...job, note: undefined } : job); // the old stop reason is not true while it runs (#74)
 		});
