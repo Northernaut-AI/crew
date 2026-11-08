@@ -3,7 +3,7 @@ import { inboxGroups, primaryAction, stageBar, waitReason } from "/inbox.js";
 import { summaryHtml } from "/layers.js";
 import { esc, folderName, groupByFolder, isWaiting, jobFolder, relTime, routeFor, STATUSES, statusChip } from "/render.js";
 import { taskParts } from "/markdown.js";
-import { api, chip, state, stuckChip, time } from "/core.js";
+import { api, chip, isSplit, state, stuckChip, time } from "/core.js";
 
 /** A number from a job file, which a step can write: never markup on the page (#36). */
 const num = (v) => esc(String(Number(v)));
@@ -13,7 +13,7 @@ const money = (v, digits) => esc(Number(v).toFixed(digits));
 function cardHead(j) {
 	const href = esc(routeFor({ tab: "jobs", jobId: j.id }));
 	return `<div class="row"><span class="chip folder" title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
-		<h3 class="title"><a class="card-link" href="${href}" ${state.jobId === j.id ? `aria-current="true"` : ""}>${esc(taskParts(j.task).title)}</a></h3>`;
+		<h3 class="title"><a class="card-link" href="${href}" ${(state.jobId ?? (isSplit() ? state.autoJobId : null)) === j.id ? `aria-current="true"` : ""}>${esc(taskParts(j.task).title)}</a></h3>`;
 }
 
 /**

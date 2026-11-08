@@ -88,6 +88,9 @@ export function inboxGroups(jobs, held = [], now = Date.now()) {
 	].filter((g) => g.key === "needs" || g.jobs.length);
 }
 
+/** The job a wide screen opens when you chose none: `kept` while it exists (the pane does not jump), else the first that needs you. */
+export const autoSelect = (jobs, held = [], kept = null) => (jobs.some((j) => j.id === kept) ? kept : (jobs.find((j) => isWaiting(j) && !held.includes(j.id))?.id ?? null));
+
 /** The navigation: at most five items. More holds the rest. A test keeps index.html equal to NAV. */
 export const NAV = ["jobs", "board", "logs", "settings", "more"];
 export const MORE = [

@@ -77,6 +77,8 @@ The layout changes with the width of the window:
 | 768 px to 959 px | Tab bar at the bottom | The inbox and the job, side by side. The inbox scrolls by itself. **+ New job** is next to the filters. |
 | 960 px or more | Rail at the left | The inbox and the job, side by side. |
 
+On a wide screen with no job chosen, the right pane opens the first job in **Needs you**. It stays there while that job exists, also when it no longer needs you, and the address does not change, so a phone turned back upright shows the inbox. A job you choose, or a link to one, always wins.
+
 ```
   +------------------------------------------------------+
   | crew  Docs                                           |

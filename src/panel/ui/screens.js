@@ -3,7 +3,7 @@ import { answersHtml, grantScope, summaryHtml } from "/layers.js";
 import { boardScreen } from "/board.js";
 import { canChangeCap, capCopy } from "/budget.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, formatElapsed, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
-import { moreScreen, stageBar } from "/inbox.js";
+import { autoSelect, moreScreen, stageBar } from "/inbox.js";
 import { jobList } from "/jobs.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { fallbackNotes, modelRows, ROLE_INFO } from "/models.js";
@@ -146,10 +146,20 @@ const num = (v) => esc(String(Number(v)));
 const money = (v, digits) => esc(Number(v).toFixed(digits));
 
 // ---- screens ----
+/**
+ * With no job in the address on a wide screen: the first job that needs you. It stays while it exists, so the pane does not jump when
+ * the list changes; the address is left alone, so a phone turned back upright shows the inbox.
+ */
+async function autoJob() {
+	const [jobs, report] = await Promise.all([state.allJobs ?? api("/api/jobs"), (state.summary ?? Promise.resolve(undefined)).catch(() => undefined)]);
+	return (state.autoJobId = autoSelect(jobs, report?.held, state.autoJobId));
+}
+
 /** One pane on a phone. On a wide screen the list stays beside the job, so you can move through the jobs that wait for you. */
 async function jobsScreen() {
 	if (!isSplit()) return state.jobId ? jobDetail(state.jobId) : jobList();
-	const [list, detail] = await Promise.all([jobList(), state.jobId ? jobDetail(state.jobId) : `<p class="empty">Choose a job from the list.</p>`]);
+	const shown = state.jobId ?? (await autoJob());
+	const [list, detail] = await Promise.all([jobList(), shown ? jobDetail(shown) : `<p class="empty">Nothing needs you. Choose a job from the list.</p>`]);
 	return `<div class="split"><div class="split-list" data-scroll="list">${list}</div><div class="split-detail" data-results>${detail}</div></div>`;
 }
 

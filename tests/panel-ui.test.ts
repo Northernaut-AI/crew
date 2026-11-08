@@ -9,7 +9,7 @@ import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effecti
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
-import { inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
+import { autoSelect, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
 
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 /** Every stylesheet of the panel, in the order the pages load them. */
@@ -203,6 +203,18 @@ describe("panel UI helpers", () => {
 		assert.deepEqual(inboxGroups([j("x", "watch")], [], now).map((g: { key: string }) => g.key), ["needs", "running"], "Needs you shows even when empty; other empty groups do not");
 		assert.deepEqual(inboxGroups([], [], now).map((g: { jobs: unknown[] }) => g.jobs.length), [0]);
 		assert.deepEqual(["approve", "resume", "reject", "watch", "none"].map((next) => isWaiting({ next })), [true, true, true, false, false]);
+	});
+
+	test("a wide screen with no job chosen opens the first that needs you, and keeps it while it exists", () => {
+		const jobs = [{ id: "run", next: "watch" }, { id: "held", next: "approve" }, { id: "a", next: "approve" }, { id: "b", next: "resume" }];
+		assert.equal(autoSelect(jobs, ["held"]), "a", "the first of Needs you: a held push approval is not in it");
+		assert.equal(autoSelect(jobs, [], null), "held");
+		assert.equal(autoSelect(jobs, ["held"], "run"), "run", "the one shown stays, even when it no longer needs you");
+		assert.equal(autoSelect(jobs, ["held"], "gone"), "a", "a deleted job is replaced");
+		assert.equal(autoSelect([{ id: "run", next: "watch" }]), null, "nothing needs you: nothing opens");
+		const screens = ui("screens.js");
+		assert.match(screens, /const shown = state\.jobId \?\? \(await autoJob\(\)\);/, "a job in the address always wins");
+		assert.doesNotMatch(screens, /replaceState/, "the address is left alone");
 	});
 
 	test("a card's one action follows the job's state, and opens the same confirm sheet as the job page", () => {
