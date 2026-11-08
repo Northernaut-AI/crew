@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { SAFE_PATH } from "../config.ts";
 import { type ClaudeSettings, isLocalPath, SKILL_PART } from "../run-options.ts";
@@ -72,22 +72,51 @@ function allowedToolsOf(block: string, file: string): string[] | undefined {
 	return list.join(" ").replace(/\([^)]*\)/g, "").split(/[\s,]+/).filter(Boolean);
 }
 
-/** A skill's inline shell (`` !`cmd` `` or a ```` ```! ```` block): Claude Code runs it as the skill loads, with no tool call for the gate. */
-const SKILL_SHELL = /!`|```!/;
+/** The front-matter keys a skill crew loads may have (#195); 2.1.319 also takes `mcpServers`, `context`, `agent`, `model`, `shell` and more. */
+export const FRONT_MATTER_KEYS = ["name", "description", "license", "version", "when_to_use", "argument-hint", "metadata", "allowed-tools"];
 
 /**
- * Refuses a SKILL.md whose front matter names `hooks` (they run as the skill loads), `allowed-tools` beyond `tools` (the step's Claude
- * Code tools), or that crew cannot read for sure (`frontMatter`, `unreadYaml`), or whose text holds an inline shell command.
+ * The first top-level key of a front matter that is not in FRONT_MATTER_KEYS, or a line crew does not read as one: `metadata` takes
+ * only indented `key: text` lines, and a top-level line must be `key: ...`, a comment or blank.
+ */
+function keyCrewRefuses(block: string): string | undefined {
+	let key: string | undefined;
+	for (const l of block.replace(/\r/g, "").split("\n")) {
+		if (!l.trim() || /^[ \t]*#/.test(l)) continue;
+		if (/^[ \t]/.test(l)) {
+			if (key === "metadata" && !/^[ \t]+[\w.-]+:[ \t]+\S/.test(l)) return "metadata (a value that is not text)";
+			continue;
+		}
+		const m = /^([^:]+?)[ \t]*:(.*)$/.exec(l);
+		if (!m) return l.trim().slice(0, 40);
+		key = m[1];
+		if (!FRONT_MATTER_KEYS.includes(key)) return key;
+		if (key === "metadata" && m[2].trim()) return "metadata (a value that is not a block of key: text lines)";
+	}
+	return undefined;
+}
+
+/**
+ * A skill's inline shell, by Claude Code 2.1.319's own two rules: a ```` ```! ```` block, or `` !`cmd` `` at a line's start or after a
+ * space. It runs as the skill loads, with no tool call for the gate; `disableSkillShellExecution` stops it too. A `!` in other text is fine.
+ */
+const SKILL_SHELL = [/```!\s*\n?[\s\S]*?\n?```/, /(?<=^|\s)!`[^`]+`/m];
+
+/**
+ * Refuses a SKILL.md whose front matter names `hooks` (they run as the skill loads), a key not in FRONT_MATTER_KEYS, `allowed-tools`
+ * beyond `tools` (the step's Claude Code tools), or that crew cannot read for sure (`frontMatter`, `unreadYaml`), or whose text holds an inline shell command.
  */
 function checkSkillFile(file: string, name: string, tools: readonly string[]): void {
 	const text = readFileSync(file, "utf8").replace(/^﻿/, "");
-	if (SKILL_SHELL.test(text)) throw new Error(`the skill ${name} (${file}) holds an inline shell command (!\`...\`), which Claude Code would run with no crew gate; refusing the step`);
+	if (SKILL_SHELL.some((re) => re.test(text))) throw new Error(`the skill ${name} (${file}) holds an inline shell command (!\`...\`), which Claude Code would run with no crew gate; refusing the step`);
 	const block = frontMatter(text, file);
 	if (block === undefined) return;
 	const why = unreadYaml(block);
 	if (why) throw new Error(`the skill ${name} (${file}) uses YAML syntax crew does not read in its front matter (${why}); refusing the step`);
 	const plain = block.replace(/["']/g, "");
 	if (/hooks/i.test(plain)) throw new Error(`the skill ${name} (${file}) names \`hooks\` in its front matter, which Claude Code would apply with no crew gate; refusing the step`);
+	const key = keyCrewRefuses(plain);
+	if (key !== undefined) throw new Error(`the skill ${name} (${file}) names \`${key}\` in its front matter, which crew does not load (it takes only ${FRONT_MATTER_KEYS.join(", ")}); refusing the step`);
 	const beyond = (allowedToolsOf(plain, file) ?? []).filter((t) => !tools.includes(t));
 	if (beyond.length) throw new Error(`the skill ${name} (${file}) names \`allowed-tools\` in its front matter beyond this step's tools (${beyond.join(", ")}); refusing the step`);
 }
@@ -132,7 +161,7 @@ export function pluginFolderName(dir: string): string {
 }
 
 /** Files that hold a login or a key: never copied, and a folder that holds one directly is refused. */
-const CREDENTIAL = /^(\.credentials\.json|credentials\.json|\.env|\.env\.local|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx))$/i;
+const CREDENTIAL = /^(\.credentials\.json|credentials(\.json)?|\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|\.?token|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx|kdbx)|.*service-account.*\.json)$/i;
 
 /**
  * Where your allowlisted skills come from (#195, ADR 0021), checked before a step writes anything: every `claude.pluginDirs` and
@@ -191,17 +220,27 @@ const NOT_COPIED = /^(hooks|bin|\.claude-plugin|plugin\.json|\.mcp\.json|\.lsp\.
 /**
  * Copies one skill folder from `source` to `dest` (which must not exist): regular files and folders only, read through a handle that
  * does not follow a link, each file the one `lstat` saw, with one link (a hard link may share a file outside), not executable, and
- * the whole under SKILL_COPY_LIMITS. Each folder must still be where crew listed it (a folder swapped for a link is refused).
+ * the whole under SKILL_COPY_LIMITS. Each folder must still be the one crew listed (real path and inode) after its listing and after
+ * each file of it is opened, so a parent swapped for a link mid-copy is refused. `afterList`: for a test only.
  */
-function copySkill(source: string, dest: string, name: string): void {
+export function copySkill(source: string, dest: string, name: string, afterList?: (dir: string) => void): void {
 	const left = { ...SKILL_COPY_LIMITS };
 	const refuse = (why: string): never => {
 		throw new Error(`the skill ${name} (${source}) ${why}; refusing the step`);
 	};
 	const walk = (from: string, realFrom: string, to: string) => {
-		if (realpathSync.native(from) !== realFrom) refuse(`changed while crew copied it (${from})`);
+		const at = lstatSync(from);
+		// The folder is still the one crew listed: same real path and inode, after its listing and after each file is opened.
+		const still = () => {
+			const now = statSync(from);
+			if (realpathSync.native(from) !== realFrom || now.ino !== at.ino || now.dev !== at.dev) refuse(`changed while crew copied it (${from})`);
+		};
+		still();
 		mkdirSync(to);
-		for (const entry of readdirSync(from)) {
+		const entries = readdirSync(from);
+		afterList?.(from); // a test's race, between the listing and the copy
+		still();
+		for (const entry of entries) {
 			const [src, out] = [join(from, entry), join(to, entry)];
 			if (--left.entries < 0) refuse(`holds more than ${SKILL_COPY_LIMITS.entries} files and folders`);
 			if (NOT_COPIED.test(entry)) refuse(`holds ${entry}, which a skill crew loads may not hold`);
@@ -213,10 +252,11 @@ function copySkill(source: string, dest: string, name: string): void {
 				continue;
 			}
 			if (!st.isFile()) refuse(`holds ${src}, which is not a regular file`);
-			// O_NOFOLLOW: a link put there after the lstat is not followed (Windows has no such flag: the fstat check below stands).
+			// O_NOFOLLOW: a link put there after the lstat is not followed (Windows has no such flag: the fstat and folder checks stand).
 			const fd = openSync(src, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
 			try {
 				const f = fstatSync(fd);
+				still();
 				if (!f.isFile() || f.ino !== st.ino || f.dev !== st.dev) refuse(`changed while crew copied it (${src})`);
 				if (f.nlink > 1) refuse(`holds ${src}, a file with more than one hard link: it may be a file outside the skill`);
 				// shortcut: Windows reports no execute bit, so an executable there is not refused; its copy is never run either.
@@ -258,6 +298,26 @@ function checkCopy(dir: string, name: string, tools: readonly string[]): string 
 }
 
 /**
+ * 2.1.319 shows a plugin skill by its front matter's `name` (`crew-roles:<name>`): a copy says its own folder name there, so a copy
+ * named `planner` is never shown as crew's `crew-roles:planner`. A name that runs on to indented lines loses them too.
+ */
+function nameCopy(dir: string, copy: string): void {
+	for (const f of readdirSync(dir).filter((x) => /^skill\.md$/i.test(x))) {
+		const file = join(dir, f);
+		const text = readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+		if (frontMatter(text, file) === undefined) continue;
+		const lines = text.split(/\r?\n/);
+		const end = lines.findIndex((l, i) => i > 0 && /^---[ \t]*$/.test(l));
+		const at = lines.findIndex((l, i) => i > 0 && i < end && /^name[ \t]*:/.test(l));
+		if (at < 0) continue;
+		let more = 0;
+		while (at + 1 + more < end && /^[ \t]+\S/.test(lines[at + 1 + more])) more++;
+		lines.splice(at, 1 + more, `name: ${copy}`);
+		writeFileSync(file, lines.join("\n"));
+	}
+}
+
+/**
  * Copies each allowlisted skill into crew's plugin (`skillsDir`, its `skills` folder: crew's own namespace, so a repo's
  * `.claude/skills/<same name>` never takes its place), then checks each copy. `taken`: the plugin's skill names already used.
  * Returns each skill's name as the Skill tool loads it (`<plugin>:<copy>`) and its line for `system.md`.
@@ -269,6 +329,7 @@ export function copyAllowedSkills(skills: readonly AllowedSkill[], skillsDir: st
 		if (taken.includes(s.copy) || names.includes(`${plugin}:${s.copy}`)) throw new Error(`claude.skills names ${s.name}, whose copy ${plugin}:${s.copy} would take the place of another skill; refusing the step`);
 		const dest = join(skillsDir, s.copy);
 		copySkill(s.source, dest, s.name);
+		nameCopy(dest, s.copy);
 		const file = checkCopy(dest, s.name, tools);
 		names.push(`${plugin}:${s.copy}`);
 		lines.push(`- ${plugin}:${s.copy} (your ${s.name}): ${describeSkill(file)}`);

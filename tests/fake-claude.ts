@@ -14,7 +14,8 @@ import { join } from "node:path";
  * - FAKE_CLAUDE_BIG: it prints one line of this many bytes first;
  * - FAKE_CLAUDE_IN_USE: with --session-id it fails as 2.1.319 does for a session that exists ("Session ID ... is already in use");
  *   `late`: it first replays the stream (hooks too) but its result event, then fails so;
- * - FAKE_CLAUDE_EXIT: its exit code.
+ * - FAKE_CLAUDE_EXIT: its exit code;
+ * - FAKE_CLAUDE_INIT: JSON lists added to its init event (`plugins`, `skills`), which it otherwise fills as 2.1.319 does.
  * Every call's argv, env and stdin are also appended to `<FAKE_CLAUDE_OUT>.calls.jsonl`. `plugin`: the files of its `--plugin-dir` as it
  * started, by path inside it, with their text (crew deletes the folder when the step ends, #195).
  * `$CWD`, `$SESSION` and `$PLUGIN` in the stream become the step's folder, its `--session-id`/`--resume` value and its `--plugin-dir`.
@@ -22,6 +23,17 @@ import { join } from "node:path";
 const SCRIPT = `
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+// The input 2.1.319's hooks get: its zod coercions ("true"/"false", numeric strings), Edit's replace_all default, and the file paths
+// rewritten (trim, ~, resolved against the folder) by backfillObservableInput. Its own table, so a field crew's table lacks fails.
+const observable = (name, input) => {
+	const out = { ...(name === "Edit" ? { replace_all: false } : {}), ...input };
+	for (const k of { Edit: ["replace_all"], Bash: ["run_in_background", "dangerouslyDisableSandbox"], Grep: ["-i", "-n", "-o", "multiline"] }[name] ?? []) if (out[k] === "true" || out[k] === "false") out[k] = out[k] === "true";
+	for (const k of { Bash: ["timeout"], Read: ["offset", "limit"], Grep: ["-A", "-B", "-C", "context", "head_limit", "offset"] }[name] ?? []) if (typeof out[k] === "string" && /^[-+]?\\d+(\\.\\d+)?$/.test(out[k].trim())) out[k] = Number(out[k]);
+	for (const k of ["file_path", "notebook_path"]) if (typeof out[k] === "string") out[k] = resolve(process.cwd(), out[k].trim().replace(/^~(?=$|[\\\\/])/, homedir()));
+	return out;
+};
 const args = process.argv.slice(2);
 const out = process.env.FAKE_CLAUDE_OUT;
 const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
@@ -47,10 +59,20 @@ let hooks = 0;
 for (const l of process.env.FAKE_CLAUDE_HANG_EARLY ? [] : lines) {
 	const ev = JSON.parse(l);
 	if (late && ev.type === "result") continue;
+	if (ev.type === "system" && ev.subtype === "init") {
+		// As 2.1.319 lists them with crew's settings: the plugin's skills and its built-in doctor, crew's plugin and two built-ins; FAKE_CLAUDE_INIT adds to it.
+		const plugin = value("--plugin-dir");
+		ev.skills = [...readdirSync(plugin + "/skills").map((n) => "crew-roles:" + n), "doctor"];
+		ev.plugins = [{ name: "crew-roles", path: plugin, source: "crew-roles@inline", version: "1.0.0" }, ...["agents-md", "privacy"].map((n) => ({ name: "cc-plugin-" + n, path: "builtin", source: "cc-plugin-" + n + "@builtin" }))];
+		const extra = JSON.parse(process.env.FAKE_CLAUDE_INIT ?? "{}");
+		for (const k of Object.keys(extra)) ev[k] = [...ev[k], ...extra[k]];
+		process.stdout.write(JSON.stringify(ev) + "\\n");
+		continue;
+	}
 	process.stdout.write(l + "\\n");
 	for (const b of ev.type === "assistant" ? ev.message.content : []) {
 		if (b.type !== "tool_use" || b.id === process.env.FAKE_CLAUDE_SKIP) continue;
-		const r = spawnSync(hook.command, hook.args, { input: JSON.stringify({ session_id: "s", transcript_path: "/t", cwd: process.cwd(), permission_mode: "dontAsk", hook_event_name: "PreToolUse", tool_name: b.name, tool_input: b.input, tool_use_id: b.id }), encoding: "utf8", env: process.env, timeout: hook.timeout * 1000 });
+		const r = spawnSync(hook.command, hook.args, { input: JSON.stringify({ session_id: "s", transcript_path: "/t", cwd: process.cwd(), permission_mode: "dontAsk", hook_event_name: "PreToolUse", tool_name: b.name, tool_input: observable(b.name, b.input), tool_use_id: b.id }), encoding: "utf8", env: process.env, timeout: hook.timeout * 1000 });
 		appendFileSync(out + ".hooks.jsonl", JSON.stringify({ id: b.id, status: r.status, stdout: r.stdout, stderr: r.stderr }) + "\\n");
 		const hook_id = "hook-" + ++hooks;
 		const name = "PreToolUse:" + b.name;

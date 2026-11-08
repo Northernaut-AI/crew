@@ -77,11 +77,17 @@ const canonical = (v: unknown): string =>
 		: v !== null && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`
 			: (JSON.stringify(v) ?? "null");
 
-/** A tool call's input as the SHA-256 of each top-level value (`""`: an input that is not an object): small enough for every log line. */
+/**
+ * The path keys a digest leaves out: Claude Code 2.1.319 rewrites `file_path` and `notebook_path` (trim, `~`, resolved, normalised)
+ * before its hooks see them, and the gate decides on the resolved path that runs, whatever form the model wrote.
+ */
+const PATH_KEYS = ["file_path", "notebook_path", "path"];
+
+/** A tool call's input as the SHA-256 of each top-level value but the path keys (`""`: an input that is not an object): small enough for every log line. */
 export function inputDigest(input: unknown): Record<string, string> {
 	const hash = (v: unknown) => createHash("sha256").update(canonical(v)).digest("hex");
 	if (input === null || typeof input !== "object" || Array.isArray(input)) return { "": hash(input) };
-	return Object.fromEntries(Object.entries(input).map(([k, v]) => [k, hash(v)]));
+	return Object.fromEntries(Object.entries(input).filter(([k]) => !PATH_KEYS.includes(k)).map(([k, v]) => [k, hash(v)]));
 }
 
 /**

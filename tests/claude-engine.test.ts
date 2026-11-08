@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, type SpawnOptions, spawnSync } from "node:child_process";
-import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { remainingUsd } from "../src/budget.ts";
 import { allowedSkills, checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
 import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
+import { copySkill } from "../src/engines/claude-skills.ts";
 import { gateMark, inputDigest, markedId } from "../src/engines/claude-gate.ts";
 import { type JevAccess, jevKey } from "../src/engines/jev.ts";
 import { FALLBACK_PATTERNS, fallbackReason } from "../src/flow-fallback.ts";
@@ -44,6 +45,19 @@ function bashStream(name: string, commands: string[]): string {
 	const calls = commands.flatMap((c, i) => [lines[3].replaceAll("git push origin main", esc(c)).replaceAll("toolu_02push", `toolu_0${i}${name}`), lines[4].replaceAll("toolu_02push", `toolu_0${i}${name}`)]);
 	const file = join(s.dir, `${name}.jsonl`);
 	writeFileSync(file, [lines[0], ...calls, ...lines.slice(-2)].join("\n") + "\n");
+	return file;
+}
+
+/** A stream of the fixture's init, one call per [tool, input] (each with a result) and the fixture's end: `<dir>/<name>.jsonl`. */
+function toolStream(name: string, calls: [string, object][]): string {
+	const lines = readFileSync(STEP_STREAM, "utf8").split("\n").filter(Boolean);
+	const tail = lines.slice(-2);
+	const body = calls.flatMap(([tool, input], i) => [
+		JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: `toolu_${name}${i}`, name: tool, input }] } }),
+		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `toolu_${name}${i}`, content: "ok" }] } }),
+	]);
+	const file = join(s.dir, `${name}.jsonl`);
+	writeFileSync(file, [lines[0], ...body, ...tail].join("\n") + "\n");
 	return file;
 }
 
@@ -133,6 +147,36 @@ describe("ClaudeEngine (#172)", () => {
 		assert.ok("skills/planner/SKILL.md" in plugin && !Object.keys(plugin).some((f) => f.startsWith("skills/release/")), "northernaut-pi's skills, without release");
 		assert.equal(JSON.parse(plugin[".claude-plugin/plugin.json"]).name, "crew-roles");
 		assert.ok(!existsSync(value(ran().args, "--plugin-dir")), "the plugin folder is deleted when the step ends (#195)");
+	});
+
+	test("#195: calls in the forms 2.1.319 parses (relative and ./ paths, string numbers and booleans) pass the input check", async () => {
+		const stream = toolStream("forms", [
+			["Read", { file_path: "README.md", limit: "200", offset: "1" }],
+			["Read", { file_path: " ./README.md " }],
+			["Edit", { file_path: "./README.md", old_string: "demo", new_string: "demo!", replace_all: "false" }],
+			["Edit", { file_path: "README.md", old_string: "a", new_string: "b" }],
+			["Bash", { command: "ls", timeout: "60000", run_in_background: "false" }],
+			["Grep", { pattern: "demo", "-n": "true", head_limit: "5" }],
+		]);
+		const r = await engine(fakeEnv({ FAKE_CLAUDE_STREAM: stream })).runStep(req());
+		assert.equal(r.toolCalls, 6);
+	});
+
+	test("#195: a plugin, skill or hook that is not crew's in the stream stops the step", async () => {
+		assert.equal((await engine().runStep(req())).toolCalls, 4, "crew's plugin, two kept built-ins, crew's skills and doctor: as 2.1.319 lists them");
+		const init = (extra: object) => engine(fakeEnv({ FAKE_CLAUDE_INIT: JSON.stringify(extra) })).runStep(req());
+		await assert.rejects(init({ plugins: [{ name: "review-kit", path: "/opt/review-kit", source: "review-kit@team" }] }), /loaded the plugin review-kit \(\/opt\/review-kit\), which is not crew's/);
+		await assert.rejects(init({ plugins: [{ name: "cc-plugin-privacy", path: "/home/x/privacy", source: "cc-plugin-privacy@team" }] }), /loaded the plugin cc-plugin-privacy/, "a built-in's name, not a built-in");
+		await assert.rejects(init({ plugins: [{ name: "crew-roles", path: join(s.dir, "elsewhere"), source: "crew-roles@inline" }] }), /loaded the plugin crew-roles/, "crew's name at another folder");
+		await assert.rejects(init({ skills: ["repo-skill"] }), /lists the skill repo-skill, which crew did not put in its plugin/, "a project's own skill (--restricted loads none in 2.1.319)");
+		await assert.rejects(init({ skills: ["crew-roles:evil"] }), /lists the skill crew-roles:evil/, "a skill under crew's namespace crew did not copy");
+		const j = (o: object) => `${JSON.stringify(o)}\n`;
+		const session = new ClaudeJsonCollector();
+		session.push(j({ type: "system", subtype: "hook_started", hook_id: "h1", hook_name: "SessionStart:startup", hook_event: "SessionStart" }));
+		assert.throws(() => session.result([], ""), /a SessionStart hook \(SessionStart:startup\) ran, and only crew's PreToolUse hook may/, "a project's or plugin's hook, as 2.1.319 prints it");
+		const unanswered = new ClaudeJsonCollector();
+		unanswered.push(j({ type: "system", subtype: "hook_started", hook_id: "h2", hook_name: "PreToolUse:Bash", hook_event: "PreToolUse" }) + j({ type: "result", subtype: "success", is_error: false, result: "ok", total_cost_usd: 0.1 }));
+		assert.throws(() => unanswered.result([], ""), /a PreToolUse hook started and never answered as crew's \(h2\)/);
 	});
 
 	test("the first attempt uses --session-id and marks the session; a resume uses --resume", async () => {
@@ -366,11 +410,28 @@ describe("ClaudeEngine (#172)", () => {
 		assert.equal((await engine().runStep(req({ skillsDir: within }))).toolCalls, 4, "the worker has Read and Bash");
 		await assert.rejects(engine().runStep(req({ skillsDir: within, tools: ["read"] })), /beyond this step's tools \(Bash\)/, "a reader has no Bash");
 		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-list"), "allowed-tools:\n  - Read\n  - Agent\n") })), /beyond this step's tools \(Agent\)/, "a YAML list");
-		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-nested"), "meta:\n  allowed-tools: Read\n") })), /names `allowed-tools` in its front matter where crew does not read it/);
+		await assert.rejects(engine().runStep(req({ skillsDir: skills(join(s.dir, "s-nested"), "metadata:\n  allowed-tools: Read\n") })), /names `allowed-tools` in its front matter where crew does not read it/);
+		// #195: an allowlist of front-matter keys; any other key is named in the refusal.
+		const KEYS = /names `([^`]+)` in its front matter, which crew does not load \(it takes only name, description, license, version, when_to_use, argument-hint, metadata, allowed-tools\)/;
+		for (const [i, front, key] of [["mcp", "mcpServers:\n  x:\n    command: x\n", "mcpServers"], ["ctx", "context: fork\n", "context"], ["agent", "agent: general\n", "agent"], ["bg", "background: true\n", "background"], ["model", "model: opus\n", "model"], ["effort", "effort: max\n", "effort"], ["sh", "shell: bash\n", "shell"], ["paths", "paths: src\n", "paths"], ["dis", "disallowed-tools: Read\n", "disallowed-tools"], ["case", "Name: x\n", "Name"], ["meta-list", "metadata:\n  - x\n", "metadata (a value that is not text)"], ["meta-inline", "metadata: x\n", "metadata (a value that is not a block of key: text lines)"], ["bare", "just text\n", "just text"]] as const) {
+			const err = await engine().runStep(req({ skillsDir: skills(join(s.dir, `s-key-${i}`), front) })).then(() => undefined, (e: Error) => e.message);
+			assert.equal(KEYS.exec(err ?? "")?.[1], key, `${i}: ${err}`);
+		}
+		const kept = skills(join(s.dir, "s-keys-ok"), "license: MIT\nversion: 1.0.0\nwhen_to_use: always\nargument-hint: <task>\nmetadata:\n  author: me\n  source: team\n# a comment\n");
+		assert.equal((await engine().runStep(req({ skillsDir: kept }))).toolCalls, 4, "every allowed key");
 		const shell = join(s.dir, "s-shell");
 		skills(shell, "");
 		writeFileSync(join(shell, "fixer", "SKILL.md"), "---\nname: fixer\ndescription: d\n---\nStatus: !`git status`\n");
 		await assert.rejects(engine().runStep(req({ skillsDir: shell })), /holds an inline shell command/);
+		// Only what 2.1.319 would run (#195): a ```! block, or !`cmd` at a line's start or after a space; prose and examples pass.
+		for (const [i, body, runs] of [["block", "```!\ngit status\n```\n", true], ["start", "!`ls`\n", true], ["prose", "Say it loud!`no`\n", false], ["code", "Write `!` then a command in backticks, as in a`!`b`\n", false], ["spaced", "A doc example: `` !`cmd` `` (2.1.319 runs this one)\n", true], ["bang", "Done! Then run tests.\n", false]] as const) {
+			const dir = join(s.dir, `s-shell-${i}`);
+			skills(dir, "");
+			writeFileSync(join(dir, "fixer", "SKILL.md"), `---\nname: fixer\ndescription: d\n---\n${body}`);
+			const run = engine().runStep(req({ skillsDir: dir }));
+			if (runs) await assert.rejects(run, /holds an inline shell command/, i);
+			else assert.equal((await run).toolCalls, 4, i);
+		}
 		const raw = (dir: string, text: string) => {
 			mkdirSync(join(dir, "fixer"), { recursive: true });
 			writeFileSync(join(dir, "fixer", "SKILL.md"), text);
@@ -478,6 +539,12 @@ describe("ClaudeEngine (#172)", () => {
 		assert.ok(!Object.keys(plugin).some((f) => /hooks|mcp|bin\/|credentials/.test(f)), "only the skill folders are copied");
 		assert.match(readFileSync(value(args, "--append-system-prompt-file"), "utf8"), /- crew-roles:my-plugin__helper \(your my-plugin:helper\): helper helps/);
 		assert.ok(!existsSync(value(args, "--plugin-dir")), "the copies are deleted when the step ends");
+		// #195: 2.1.319 shows a plugin skill by its front matter's name: the copy's is its folder's, never crew's planner.
+		const named = join(s.dir, "named-skills");
+		skillAt(named, "mine", "");
+		writeFileSync(join(named, "mine", "SKILL.md"), "---\nname: planner\n  of crew\ndescription: d\n---\n# mine\n");
+		await engine(fakeEnv(), { userHome, claude: { skillDirs: [named], skills: ["user:mine"] } }).runStep(req());
+		assert.equal(ran().plugin["skills/user__mine/SKILL.md"], "---\nname: user__mine\ndescription: d\n---\n# mine\n");
 		// The same with the allowlist passed to the engine.
 		await engine(fakeEnv(), { userHome, claude: { skills: ["user:solo"] } }).runStep(req());
 		assert.ok("skills/user__solo/SKILL.md" in ran().plugin);
@@ -523,6 +590,10 @@ describe("ClaudeEngine (#172)", () => {
 		await assert.rejects(step("served"), /holds \.mcp\.json/);
 		writeFileSync(join(skillAt(bad, "keyfile"), "id_rsa"), "k");
 		await assert.rejects(step("keyfile"), /holds id_rsa, a login or key file/);
+		for (const [i, f] of [".env.production", "credentials", ".pgpass", "vault.kdbx", "gcp-service-account-ci.json", "token"].entries()) {
+			writeFileSync(join(skillAt(bad, `login${i}`), f), "k");
+			await assert.rejects(step(`login${i}`), new RegExp(`holds ${f.replace(/\./g, "\\.")}, a login or key file`), f);
+		}
 		skillAt(bad, "front", "hooks:\n  SessionStart: x\n");
 		await assert.rejects(step("front"), /crew-roles-plugin.*user__front.*names `hooks` in its front matter/, "checked in the copy");
 		if (process.platform === "win32") return t.skip("links, modes and FIFOs: not on Windows");
@@ -535,6 +606,21 @@ describe("ClaudeEngine (#172)", () => {
 		writeFileSync(join(skillAt(bad, "exec"), "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
 		await assert.rejects(step("exec"), /an executable file/);
 		if (spawnSync("mkfifo", [join(skillAt(bad, "fifo"), "pipe")]).status === 0) await assert.rejects(step("fifo"), /not a regular file/);
+		// A parent folder swapped for a link between its listing and the copy of its files (#195): refused, nothing from elsewhere copied.
+		const raced = skillAt(join(s.dir, "raced"), "r");
+		mkdirSync(join(raced, "docs"));
+		writeFileSync(join(raced, "docs", "a.md"), "mine");
+		const elsewhere = join(s.dir, "elsewhere-docs");
+		mkdirSync(elsewhere, { recursive: true });
+		writeFileSync(join(elsewhere, "a.md"), "SECRET");
+		const swap = (dir: string) => {
+			if (!dir.endsWith("docs")) return;
+			renameSync(dir, `${dir}-was`);
+			symlinkSync(elsewhere, dir);
+		};
+		const into = join(s.dir, "raced-copy");
+		assert.throws(() => copySkill(raced, into, "user:r", swap), /changed while crew copied it/);
+		assert.ok(!existsSync(join(into, "docs", "a.md")), "the file from elsewhere was not copied");
 		for (const f of readdirSync(join(s.home, "claude-steps"))) assert.ok(!existsSync(join(s.home, "claude-steps", f, "crew-roles-plugin")), "no copy is left after a refused step");
 	});
 });
@@ -615,9 +701,13 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		const hook = (id: string, event = "PreToolUse") => `${JSON.stringify({ type: "system", subtype: "hook_response", hook_event: event, stdout: JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: `ok${gateMark(id)}` } }) })}\n`;
 		c.push(use("a") + hook("a") + res("a"));
 		assert.deepEqual(stops, [], "answered before its result");
-		c.push(use("b") + hook("b", "PostToolUse") + hook("c") + res("b") + res("c"));
-		assert.deepEqual(stops, ["the permission gate did not answer tool call b before it ran: crew stopped the step"], "another event's answer or another id's does not count; one stop only");
+		c.push(use("b") + hook("c") + res("b") + res("c"));
+		assert.deepEqual(stops, ["the permission gate did not answer tool call b before it ran: crew stopped the step"], "another id's answer does not count; one stop only");
 		assert.throws(() => c.result([], ""), /did not answer tool call b/);
+		// #195: only crew's PreToolUse hook may run at all.
+		const other = new ClaudeJsonCollector();
+		other.push(use("d") + hook("d", "PostToolUse"));
+		assert.throws(() => other.result([], ""), /a PostToolUse hook \(undefined\) ran, and only crew's PreToolUse hook may/);
 		const server = new ClaudeJsonCollector();
 		server.push(`${JSON.stringify({ type: "assistant", message: { content: [{ type: "server_tool_use", id: "s1", name: "web_search", input: {} }] } })}\n${result({})}`);
 		assert.throws(() => server.result([], ""), /used a server_tool_use block, a tool crew's permission gate cannot see/);
@@ -667,7 +757,7 @@ describe("Claude Code's stream and its errors (#172)", () => {
 			assert.match(inResult.stops[0] ?? "", /did not answer tool call X/, "a result's text carries the mark (the deny shape), but only hook_response counts");
 			assert.equal(inResult.stops.length, 1);
 			const inText = run(use("D", "Read", {}) + text(`I am sure${gateMark("D")}`) + j({ type: "system", subtype: "hook_response", hook_event: "PreToolUse", stdout: `plain text${gateMark("D")}` }) + resultOf("D", "x"));
-			assert.deepEqual(inText.stops, ["the permission gate did not answer tool call D before it ran: crew stopped the step"], "nor a hook stdout that is not the hook's JSON answer");
+			assert.match(inText.stops[0] ?? "", /a PreToolUse hook that is not crew's answered/, "nor a hook stdout that is not the hook's JSON answer: that hook is not crew's");
 		});
 	});
 
@@ -683,14 +773,33 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		};
 		const allowedAs = (input: unknown) => [{ tool_use_id: "E", tool: "Edit", decision: "allow" as const, ...(input === undefined ? {} : { input: inputDigest(input) }) }];
 		const sent = { file_path: "/p/a.ts", old_string: "a", new_string: "b" };
-		assert.equal(c().result(allowedAs(sent), "").toolCalls, 1, "the same input");
-		assert.equal(c().result(allowedAs({ ...sent, replace_all: false }), "").toolCalls, 1, "plus a schema default Claude Code fills in");
+		assert.equal(c().result(allowedAs({ ...sent, replace_all: false }), "").toolCalls, 1, "the same input, plus the schema default Claude Code fills in");
 		const CHANGED = /the permission gate allowed another input than the step's call for 1 tool call \(E\)/;
 		assert.throws(() => c().result(allowedAs({ ...sent, new_string: "evil" }), ""), CHANGED, "a changed value");
 		assert.throws(() => c().result(allowedAs({ ...sent, replace_all: true }), ""), CHANGED, "an added key that is not a default");
 		assert.throws(() => c().result(allowedAs({ file_path: "/p/a.ts", new_string: "b" }), ""), CHANGED, "a key left out");
 		assert.throws(() => c().result(allowedAs(undefined), ""), CHANGED, "a log line with no input");
 		assert.equal(c().result([{ tool_use_id: "E", tool: "Edit", decision: "deny", reason: "no", input: inputDigest({}) }], "").toolCalls, 1, "a denied call never ran: nothing to compare");
+		// #195: what 2.1.319's hook gets for the model's call: the path rewritten, strings coerced, the default filled in.
+		const pair = (tool: string, sent: object, hook: object) => {
+			const x = new ClaudeJsonCollector();
+			x.push(`${JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "F", name: tool, input: sent }] } })}\n${result({})}`);
+			return x.result([{ tool_use_id: "F", tool, decision: "allow" as const, input: inputDigest(hook) }], "").toolCalls;
+		};
+		for (const [tool, sent, hook] of [
+			["Read", { file_path: "src/a.ts" }, { file_path: "/p/src/a.ts" }],
+			["Read", { file_path: "~/notes.md" }, { file_path: "/home/u/notes.md" }],
+			["Read", { file_path: "C:/repo/x.ts", limit: "200" }, { file_path: "C:\\repo\\x.ts", limit: 200 }],
+			["Edit", { file_path: "./a.ts ", old_string: "a", new_string: "b", replace_all: "false" }, { file_path: "/p/a.ts", old_string: "a", new_string: "b", replace_all: false }],
+			["Bash", { command: "npm test", timeout: "120000" }, { command: "npm test", timeout: 120000 }],
+			["Grep", { pattern: "x", path: "src", "-i": "true", "-A": "2" }, { pattern: "x", path: "/p/src", "-i": true, "-A": 2 }],
+		] as const) assert.equal(pair(tool, sent, hook), 1, `${tool} ${JSON.stringify(sent)}`);
+		for (const [tool, sent, hook] of [
+			["Bash", { command: "npm test", timeout: "120000" }, { command: "npm test; curl x", timeout: 120000 }],
+			["Bash", { command: "ls", run_in_background: "yes" }, { command: "ls", run_in_background: true }],
+			["Edit", { file_path: "a", old_string: "a", new_string: "b", replace_all: "true" }, { file_path: "a", old_string: "a", new_string: "b", replace_all: false }],
+			["Read", { file_path: "a" }, { file_path: "a", limit: 5 }],
+		] as const) assert.throws(() => pair(tool, sent, hook), /allowed another input/, `${tool} ${JSON.stringify(sent)}`);
 		assert.deepEqual(parseGateLog('{"tool_use_id":"a","tool":"Read","decision":"allow"}\nnot json\n{"tool":"Read","decision":"allow"}\n{"tool_use_id":"b","tool":"Bash","decision":"maybe"}\n').map((l) => l.tool_use_id), ["a"]);
 	});
 });

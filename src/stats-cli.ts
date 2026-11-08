@@ -69,4 +69,5 @@ export async function benchMain(args: string[], store: Store, io: { out: (line: 
 }
 
 /** The bench `crew bench --yes` runs: CREW_ENGINE's engine, improve's trial worktrees, the settings' config, the host test runner, Docker. */
-export const realBench = async (store: Store, home: string): Promise<Bench> => new Bench(store, jobEngine(home), new GitTrialEnv(), settingsConfigFor(home), shellTestRunner, dockerCli, engineKind());
+// Bench never replays a CI job (`benchable`), so no job of it drops CI's variables.
+export const realBench = async (store: Store, home: string): Promise<Bench> => new Bench(store, jobEngine(home, () => []), new GitTrialEnv(), settingsConfigFor(home), shellTestRunner, dockerCli, engineKind());

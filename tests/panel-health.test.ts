@@ -218,6 +218,10 @@ describe("panel health: the Claude Code engine (#172)", () => {
 		const hooked = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
 		assert.equal(byId(hooked, "claude-plugins").status, "fail", "a skill every step would refuse: the System tab says so");
 		assert.match(byId(hooked, "claude-plugins").detail, /names `hooks` in its front matter/);
+		writeFileSync(join(p1, "skills", "helper", "SKILL.md"), "---\nname: helper\nmcpServers:\n  x:\n    command: x\n---\n");
+		const served = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
+		assert.equal(byId(served, "claude-plugins").status, "fail");
+		assert.match(byId(served, "claude-plugins").detail, /names `mcpServers` in its front matter, which crew does not load/, "the key is named on the System tab");
 		writeFileSync(join(home, "settings.json"), JSON.stringify({ engine: "claude", claude: { pluginDirs: [join(outside, "missing-plugin")], skills: ["x:y"] } }));
 		const missingPlugin = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
 		assert.equal(byId(missingPlugin, "claude-plugins").status, "fail");
