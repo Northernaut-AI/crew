@@ -471,3 +471,26 @@ describe("Merge my PRs turned off during the wait (fix round 1)", () => {
 		assert.match(job.autoMerge?.result ?? "", /off now/);
 	});
 });
+
+describe("gh pr merge fails after GitHub merged (fix round 1)", () => {
+	test("the merge is recorded with its merge commit, and the revert net watches it", async () => {
+		const s = setup();
+		const real = s.d.exec;
+		s.d.exec = async (cmd, args, o) => {
+			const r = await real(cmd, args, o);
+			return args[0] === "pr" && args[1] === "merge" ? { code: 1, out: "failed to delete remote branch crew/x: HTTP 422" } : r;
+		};
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.equal(job.autoMerge?.merged?.sha, MERGE);
+		assert.match(job.autoMerge?.result ?? "", /crew merged PR #7 .*main stayed green/);
+		assert.match(s.calls(), /crew merged PR #7/);
+	});
+
+	test("a merge that really failed leaves the PR open with gh's reason", async () => {
+		const s = setup();
+		const real = s.d.exec;
+		s.d.exec = async (cmd, args, o) => (args[0] === "pr" && args[1] === "merge" ? { code: 1, out: "Pull request is not mergeable" } : real(cmd, args, o));
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.match(job.autoMerge?.result ?? "", /left PR #7 open: gh pr merge failed: Pull request is not mergeable/);
+	});
+});

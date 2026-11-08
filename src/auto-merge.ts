@@ -97,7 +97,10 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 	try {
 		await mergePr(repo, s.pr, pr.head, "squash", d.exec, d.cwd); // checks again, then exactly this head: never --admin or --auto
 	} catch (e) {
-		return { leave: e instanceof Error ? e.message : String(e) };
+		// gh can fail after GitHub merged (--delete-branch refused, a timeout): the PR's state decides, never gh's exit code.
+		const sha = await mergeCommit(origin, s.pr, d.exec, d.cwd).catch(() => undefined);
+		if (!sha) return { leave: e instanceof Error ? e.message : String(e) };
+		s.merged = { sha };
 	}
 	return "merged";
 }
