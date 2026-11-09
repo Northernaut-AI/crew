@@ -278,6 +278,17 @@ describe("a real job keeps up with main (#131)", () => {
 		assert.doesNotMatch(job.note ?? "", /\.crew\.json sets no/, "nothing missing to report");
 	});
 
+	test("review minor: no origin and no local base: the job is cancelled, and the note says why", async () => {
+		const { dir, git } = setup();
+		git("remote", "remove", "origin");
+		const crew = new Crew(new Store(personHome()), engine(dir, () => {}, []), new GitActions(), () => DEFAULTS);
+		await assert.rejects(crew.start("t", dir, { base: "nowhere" }), /could not fetch nowhere from origin, and there is no local nowhere to start from/);
+		const [job] = crew.store.list();
+		assert.equal(job.status, "cancelled");
+		assert.match(job.note ?? "", /^branch setup failed: could not fetch nowhere from origin, and there is no local nowhere to start from/);
+		assert.equal(git("branch", "--show-current"), "main", "your checkout stays");
+	});
+
 	test("a failed fetch: the job starts from your local main, and its first note says so (#115)", async () => {
 		const { dir, git } = setup();
 		const local = git("rev-parse", "main");
