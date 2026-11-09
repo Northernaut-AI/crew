@@ -715,7 +715,7 @@ The process runner. `src/actions.ts` exports these too.
 
 ## src/gh-hosts.ts
 
-Whether a job's origin is a GitHub host (#223).
+Whether a job's origin is a GitHub host (#223). Tier 2: it decides that crew opens no PR.
 
 | Name | Purpose |
 | --- | --- |

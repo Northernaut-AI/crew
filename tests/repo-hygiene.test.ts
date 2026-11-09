@@ -38,6 +38,7 @@ describe("repo hygiene", () => {
 	test("risk-map.yml's tier2 list is the Tier 2 list in CONTRIBUTING.md and AGENTS.md (#191, #175)", () => {
 		const map = riskMapGlobs(fileURLToPath(new URL("..", import.meta.url)));
 		assert.ok(map?.length, "risk-map.yml has tier2 entries");
+		for (const decides of ["src/gh-hosts.ts", "src/pr.ts"]) assert.ok(map.includes(decides), `${decides}: whether crew opens a PR (#223) is Tier 2`);
 		for (const doc of ["CONTRIBUTING.md", "AGENTS.md"]) {
 			const line = /^- Tier 2 \(([^)]*)\)/m.exec(read(doc))?.[1];
 			assert.ok(line, `${doc} has a \`- Tier 2 (...)\` line`);

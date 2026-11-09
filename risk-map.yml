@@ -46,6 +46,8 @@ tier2:
   - "src/revert-net.ts"
   - "src/gate-proof.ts"
   - "src/ci-refs.ts"
+  - "src/gh-hosts.ts"
+  - "src/pr.ts"
   - "src/engines/**"
   - "package.json"
   - "tsconfig.json"
