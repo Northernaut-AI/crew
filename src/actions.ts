@@ -8,7 +8,7 @@ import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
 import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, mergeHead, type StartAt, startAt, usesLfs } from "./git-base.ts";
 import { branchTips, checkoutBranch, diffSummary, dropRefs, restoreCheckpoint, saveCheckpoint } from "./git-checkpoint.ts";
 import { GhBoard } from "./board.ts";
-import { githubHosts, originUrl } from "./gh-hosts.ts";
+import { githubHosts, originUrls } from "./gh-hosts.ts";
 import { reviewGh } from "./review-gh.ts";
 import { noHooks, run, type RunError, scrubbedEnv, withBodyFile } from "./run.ts";
 import { type Actions, type IssueRef, type Job, PrBaseMismatch } from "./types.ts";
@@ -292,10 +292,11 @@ export class GitActions implements Actions {
 	 * before. Decided here, at the start, because a worker could add `filter=lfs` to choose the old push.
 	 */
 	async pushUrl(repo: string): Promise<string | undefined> {
-		return (await usesLfs(repo, "HEAD")) ? undefined : originUrl(repo);
+		const url = (await usesLfs(repo, "HEAD")) ? undefined : (await originUrls(repo))[0];
+		return url && !url.startsWith("-") && !/\s/.test(url) ? url : undefined;
 	}
 
-	originUrl = originUrl; // #223: src/gh-hosts.ts
+	originUrls = originUrls; // #223: src/gh-hosts.ts
 	githubHosts = githubHosts;
 
 	/** `url`: the job's saved push URL, read from no repository, so the checkout's config (sshCommand, insteadOf, credential.helper) runs nothing. */

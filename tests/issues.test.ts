@@ -141,7 +141,7 @@ describe("filing", () => {
 			assert.deepEqual(a.order, [], `${pushUrl}: no gh call`);
 			assert.match(note ?? "", /1 issue\(s\), first error: origin is not a GitHub host/);
 		}
-		const lfs = { ...fake(), githubHosts: hosts, originUrl: async () => "https://gitlab.example.com/o/r.git" }; // a Git LFS job saves no push URL
+		const lfs = { ...fake(), githubHosts: hosts, originUrls: async () => ["https://gitlab.example.com/o/r.git"] }; // a Git LFS job saves no push URL
 		assert.match((await fileFindings(lfs, job([finding("Bug one")]), () => {})) ?? "", /origin is not a GitHub host/);
 		const ghe = { ...fake(), githubHosts: hosts };
 		assert.equal(await fileFindings(ghe, { ...job([finding("Bug one")]), pushUrl: "https://ghe.example.com/o/r.git" }, () => {}), undefined);

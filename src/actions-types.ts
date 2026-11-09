@@ -47,8 +47,8 @@ export interface Actions {
 	push(repo: string, branch: string, sha: string, url?: string): Promise<void>;
 	/** Local jobs: where `origin` pushes, read before any step. */
 	pushUrl?(repo: string): Promise<string | undefined>;
-	/** origin's push URL as the checkout's config says now (#223: whether origin is a GitHub host, also for a Git LFS job, which saves no push URL). */
-	originUrl?(repo: string): Promise<string | undefined>;
+	/** origin's push and fetch URLs as git reads them now, raw (#223: whether origin is a GitHub host, also for a Git LFS job, which saves no push URL). */
+	originUrls?(repo: string): Promise<string[]>;
 	/** The hosts gh is logged in to, once per process (#223); undefined when gh cannot say. */
 	githubHosts?(): Promise<string[] | undefined>;
 	/** The open PR of `branch`. With `base`, an open PR into another branch is refused (#40). */

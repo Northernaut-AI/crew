@@ -719,9 +719,10 @@ Whether a job's origin is a GitHub host (#223). Tier 2: it decides that crew ope
 
 | Name | Purpose |
 | --- | --- |
-| `notOnGitHub` | The job's origin is no GitHub host: its saved push URL, else origin's URL now (a Git LFS job saves none), is a URL `parseRemote` cannot read (a folder, `file://`), or its host is not `github.com` and not in `githubHosts`. Not known (no URL, or no host list): false, so gh decides, as before. Crew then pushes and opens no PR (`pushOnce`), does no auto merge, and files no issue (`fileFindings`). |
+| `notOnGitHub` | The job's origin is no GitHub host: one of its URLs (the push URL saved at the start, and origin's push and fetch URLs now, since gh reads the fetch URL and a Git LFS job saves none) is a local path (`localPath`), or an https or ssh URL whose host is not `github.com` and not in `githubHosts`. Not known (no URL, a URL crew cannot read, no host list): false, so gh decides, as before. Crew then pushes and opens no PR (`pushOnce`), does no auto merge, and files no issue (`fileFindings`). |
+| `localPath` | A local path origin (review I1): absolute, a Windows drive or UNC path, `file://`, or a relative path that exists, with spaces or without. |
 | `readGithubHosts`, `githubHosts` | The hosts gh is logged in to, by name only: `gh auth status --json hosts --jq '.hosts \| keys \| .[]'` from a neutral folder, so no token is in the output. Undefined when gh fails. `githubHosts` asks once per process. |
-| `originUrl` | origin's push URL as the checkout's config says now, or none. `GitActions.pushUrl` uses it, except for a Git LFS repo. |
+| `originUrls` | origin's push and fetch URLs as git reads them now (`insteadOf` applied), raw, so a path with a space stays whole. `GitActions.pushUrl` saves the first, unless it has a space or the repo uses Git LFS. |
 
 ## src/git-base.ts
 

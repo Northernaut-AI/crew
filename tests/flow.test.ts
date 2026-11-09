@@ -518,7 +518,7 @@ describe("auto-approve", () => {
 			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 			m.actions.origin = origin;
 			const acts: Actions = m.actions;
-			acts.originUrl = async () => now;
+			acts.originUrls = async () => (now ? [now] : []);
 			acts.githubHosts = async () => hosts;
 			const { id } = await m.crew.start("t", "/repo");
 			await m.crew.approve(id);

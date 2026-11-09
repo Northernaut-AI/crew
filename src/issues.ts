@@ -3,7 +3,7 @@ import { redact, safeMarkdown } from "./ci-pr-body.ts";
 import type { Actions, Finding, Job } from "./types.ts";
 
 /** What filing needs: gh's issue calls, and whether origin is a GitHub host (#223). */
-type FilingActions = Pick<Actions, "findIssue" | "createIssue" | "searchIssues" | "originUrl" | "githubHosts">;
+type FilingActions = Pick<Actions, "findIssue" | "createIssue" | "searchIssues" | "originUrls" | "githubHosts">;
 
 /**
  * Bugs and ideas a step found outside its task. House rule 20 says to file them, but the permission gate stops
