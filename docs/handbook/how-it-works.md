@@ -48,7 +48,7 @@ The permission gate can block `git commit` and test commands in a step, so crew 
 
 Other PRs merge while a job runs. A local job keeps up with its base branch (`--base`, else origin's default branch), so the tests, the review and the PR see the code as it is now (#131).
 
-- At the start, crew fetches the base from origin. A failed fetch stops the start, with the reason in the note. In your own checkout, a local base that is behind origin is fast-forwarded, and one that has diverged stops the start: crew cannot tell if its own commits are meant to be there. The job saves the commit its branch starts from as `syncedSha`: HEAD after the setup, which is `origin/<base>`, or your local base when it is ahead of origin (its own commits are then in the job). Git 2.38 or later is checked here.
+- At the start, crew fetches the base from origin. Crew never switches, fast-forwards or resets your checkout to start a job (#115). In your own checkout (`crew run`), the job starts there only when HEAD is on the base and has every commit of `origin/<base>` (equal, or ahead: your own commits are then in the job). Otherwise (another branch checked out, a detached HEAD, a base that is behind or has diverged from origin) the job runs in its own worktree from the fetched `origin/<base>`, and your checkout, its branch and its uncommitted files stay as they are. A failed fetch starts the job from your local base (in a worktree when HEAD is not on it). Each of these says so in the job's first note (see below). The job saves the commit its branch starts from as `syncedSha`. Git 2.38 or later is checked here.
 - Sync points: before each worker round after the first, when a review approves (before push approval), and just before the push (approved or unattended). At each, crew fetches `origin/<base>` again.
 - The base did not move, or the branch has it already: nothing happens.
 - It moved, with no conflict (checked with `git merge-tree`, which writes no file): crew merges it into the job branch as a merge commit, as crew, with no repo hooks. Never a rebase, so never a force push. The merged code is then tested: with `runTests`, crew runs the test command itself; without it, a worker round runs the tests and fixes what the merge broke. Then the reviewer reviews it, against the merged base (`git diff <syncedSha>...<branch>`), and is told the base's code is not part of the change. Before a worker round, that round itself tests the merge. At push approval or the push, the job goes back through the tests or a worker round and a review, and waits for push approval again.
@@ -301,7 +301,7 @@ A timeout stops the whole process tree of the step. Then the step counts as an e
 ## Branches
 
 - The job branch is `<branchPrefix><job>`. The default is `crew/<job>`.
-- `crew run` needs a clean checkout. It fetches `--base`, else origin's default branch (what `git ls-remote --symref origin HEAD` says, else `origin/HEAD`, else `main`), from origin, switches to it, fast-forwards it when it is behind origin, then creates the branch. A failed fetch, or a local base that diverged from origin, stops it. See [When the base branch moves](#when-the-base-branch-moves).
+- `crew run` fetches `--base`, else origin's default branch (what `git ls-remote --symref origin HEAD` says, else `origin/HEAD`, else `main`), from origin. When HEAD is on that branch and has origin's latest commits, it needs a clean checkout and creates the branch there. Otherwise it changes nothing in your checkout: the job runs in a new worktree from `origin/<base>` (from your local base when the fetch failed), as a board job does, and the job's first note says why, for example `your checkout is on feature, not main: the job starts from origin/main (1a2b3c4) in its own worktree; your checkout is untouched` (#115). `crew delete` removes that worktree with the job. See [When the base branch moves](#when-the-base-branch-moves).
 - If the branch setup fails, crew sets the job to `cancelled`, prints the error and exits 1.
 - `crew board` uses a new worktree from origin's default branch for each job. See [GitHub board](board.md#worktrees).
 
@@ -331,6 +331,7 @@ A human `crew approve` from `awaiting_push_approval` starts a push, or an approv
 
 - A resume skips what already happened.
 - Worktree jobs push from the main checkout.
+- An origin that is no GitHub host (a folder, `file://`; read from the push URL saved at the start, before any `gh` call): crew pushes the branch as above, opens no PR and does no auto merge, and the job ends `done` with the note ``pushed `crew/<job>` to origin; no PR: origin is not a GitHub host`` (#223). The metrics count it as pushed. A refused or failed push fails the job as it does on GitHub. A Git LFS repo saves no push URL, so `gh` still decides there.
 - The PR title is `crew: ` plus the first 60 characters of the task.
 - The PR body has the job id, `Closes #<issue>` for board jobs, the rounds, the verdict, the cost and the plan. If the job skips an approval, it also says which approval no person gave.
 - If the branch already has an open PR into the chosen base, crew uses it. An open PR into another branch stops the push with a note naming both branches: change its base on GitHub, or approve with that `--base` (#40).
@@ -398,7 +399,8 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `costCap` | The cap of this job, in USD. |
 | `createdAt`, `updatedAt` | ISO times. |
 | `verdict` | The last verdict. |
-| `note` | Why the job stopped. Each stop replaces it. |
+| `note` | Why the job stopped. Each stop replaces it. The first stop also starts with `startNote`, when set. |
+| `startNote` | Where the job's base came from when your checkout could not start it (#115): another branch checked out, a base behind origin, or a failed fetch. Joined to the first stop's note, then removed. |
 | `prUrl` | The PR. |
 | `prBase` | The branch that the PR goes into: `--base` at the start, or `crew approve --base`. Not set means the repo's default branch. A CI job saves the branch it started from here. |
 | `pushUrlWas` | The push URL crew last pushed to from this folder, when this job's differs. An unattended push stops. |

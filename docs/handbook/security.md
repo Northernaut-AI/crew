@@ -76,7 +76,7 @@
 | Untrusted hand-off | `crew publish` checks everything. See [the checks](ci-mode.md#what-crew-publish-checks). |
 | Repo hooks | Crew's commits use an empty hooks folder, unless you pass `--run-hooks`. A hook is repo code that a step can edit, and it runs outside the permission gate. It can use a `gh` login and the checkout's git credentials. |
 
-These are defence in depth. They are not a security boundary. A `--ci` step also gets no GitHub login of yours: `gh` gets an empty config folder (not logged in), and git an empty credential helper list, no prompts, no ssh agent and no ssh keys (#47). An interactive local job keeps your logins.
+These are defence in depth. They are not a security boundary. Every step, local or `--ci`, gets an empty git credential helper list (`credential.helper=` at command-line scope, which beats every config file) and no git prompts, so a step's `git` cannot log in with a helper in your git config (#211). Crew's own push runs in crew's process after the step and still uses your helper. A `--ci` step also gets no GitHub login of yours: `gh` gets an empty config folder (not logged in), and no ssh agent and no ssh keys (#47). An interactive local step keeps your gh login and ssh keys.
 
 ## crew improve
 

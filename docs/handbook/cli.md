@@ -59,6 +59,8 @@ crew run "<task>" [--repo <path>] [--base <branch>] [--engine <pi|claude>] [--co
 
 Starts a job. The command returns when the job stops for a person or ends. With [Auto merge](configuration.md#auto-merge) on (the default), a `crew run` in a terminal then waits for the PR's checks, merges and watches the base (up to an hour), and prints `auto merge:` with the result; one the panel started ends at done, and the panel waits.
 
+The job runs in your checkout when HEAD is on the base and has origin's latest commits. Otherwise (another branch, a base behind origin, a failed fetch) it runs in its own worktree and never switches or resets your checkout; its first note says where it started (#115). See [Branches](how-it-works.md#branches). An origin that is no GitHub host gets the push and no PR (#223).
+
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--repo <path>` | current folder | The repository to work in. |
