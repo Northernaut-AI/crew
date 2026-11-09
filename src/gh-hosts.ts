@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -39,10 +40,23 @@ let hosts: Promise<string[] | undefined> | undefined;
 /** `readGithubHosts`, asked once per process. */
 export const githubHosts = (): Promise<string[] | undefined> => (hosts ??= readGithubHosts());
 
+const sshG = (host: string) =>
+	new Promise<string>((done, fail) => execFile("ssh", ["-G", host], { timeout: 5000, windowsHide: true }, (e, out) => (e ? fail(e) : done(out))));
+
+/**
+ * The real host behind an ssh host or alias (`Host github-work` in ~/.ssh/config), as gh resolves it (review I2): `ssh -G`, which only
+ * prints the config and opens no connection, 5 seconds at most. Undefined when ssh fails or is not installed.
+ */
+export async function sshHost(host: string, ssh: (host: string) => Promise<string> = sshG): Promise<string | undefined> {
+	if (!/^\w[\w.-]*$/.test(host)) return undefined;
+	return ssh(host).then((out) => /^hostname (\S+)$/m.exec(out)?.[1]?.toLowerCase(), () => undefined);
+}
+
 /** One URL: true when it is surely no GitHub host, false when it is GitHub, undefined when crew cannot tell. */
-async function urlOffGitHub(actions: Pick<Actions, "githubHosts">, url: string, repo: string): Promise<boolean | undefined> {
+async function urlOffGitHub(actions: Pick<Actions, "githubHosts" | "sshHost">, url: string, repo: string): Promise<boolean | undefined> {
 	if (localPath(url, repo)) return true;
-	const host = parseRemote(url)?.host.toLowerCase();
+	const named = parseRemote(url)?.host.toLowerCase();
+	const host = named !== undefined && !/^https:/i.test(url) ? await actions.sshHost?.(named) : named; // ssh and scp form: the alias's real host
 	if (host === undefined) return undefined;
 	if (host === "github.com" || host === "ssh.github.com") return false;
 	const known = await actions.githubHosts?.();
@@ -51,11 +65,11 @@ async function urlOffGitHub(actions: Pick<Actions, "githubHosts">, url: string, 
 
 /**
  * The job's origin is no GitHub host (#223): crew then pushes and opens no PR, does no auto merge, and files no issue. The URLs are the push
- * URL saved at the start and origin's push and fetch URLs now (gh reads the fetch URL; a Git LFS repo saves none). A local path is no GitHub
- * host; otherwise GitHub is github.com or a host gh is logged in to (`githubHosts`). True when any URL is surely not GitHub; not known
+ * URL saved at the start and origin's push and fetch URLs now (`insteadOf` applied; gh reads the fetch URL; a Git LFS repo saves none). A local
+ * path is no GitHub host; otherwise GitHub is github.com or a host gh is logged in to (`githubHosts`), after an ssh alias is resolved (`sshHost`). True when any URL is surely not GitHub; not known
  * (no URL, a URL crew cannot read, or gh cannot list its hosts): false, so gh decides, as before.
  */
-export async function notOnGitHub(actions: Pick<Actions, "originUrls" | "githubHosts">, job: Pick<Job, "pushUrl" | "repo" | "baseRepo">): Promise<boolean> {
+export async function notOnGitHub(actions: Pick<Actions, "originUrls" | "githubHosts" | "sshHost">, job: Pick<Job, "pushUrl" | "repo" | "baseRepo">): Promise<boolean> {
 	const repo = job.baseRepo ?? job.repo;
 	const urls = new Set([...(job.pushUrl ? [job.pushUrl] : []), ...((await actions.originUrls?.(repo)) ?? [])]);
 	for (const url of urls) if ((await urlOffGitHub(actions, url, repo)) === true) return true;

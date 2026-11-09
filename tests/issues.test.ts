@@ -135,7 +135,7 @@ describe("filing", () => {
 	test("#223: an origin that is no GitHub host files nothing and calls no gh; the note says why, and a GitHub origin still files", async () => {
 		const hosts = async () => ["github.com", "ghe.example.com"];
 		for (const pushUrl of ["https://gitlab.com/o/r.git", "git@bitbucket.org:o/r.git", "/srv/git/r.git"]) {
-			const a = { ...fake(), githubHosts: hosts };
+			const a = { ...fake(), githubHosts: hosts, sshHost: async (h: string) => h };
 			const j = { ...job([finding("Bug one")]), pushUrl };
 			const note = await fileFindings(a, j, () => {});
 			assert.deepEqual(a.order, [], `${pushUrl}: no gh call`);

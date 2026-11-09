@@ -51,6 +51,8 @@ export interface Actions {
 	originUrls?(repo: string): Promise<string[]>;
 	/** The hosts gh is logged in to, once per process (#223); undefined when gh cannot say. */
 	githubHosts?(): Promise<string[] | undefined>;
+	/** The real host behind an ssh host or alias (`ssh -G`, review I2); undefined when ssh cannot say. */
+	sshHost?(host: string): Promise<string | undefined>;
 	/** The open PR of `branch`. With `base`, an open PR into another branch is refused (#40). */
 	findPr(repo: string, branch: string, base?: string): Promise<string | undefined>;
 	/** The URL of PR `n` when it is open, from this repo (not a fork) and from `branch`. */

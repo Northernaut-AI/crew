@@ -513,13 +513,18 @@ describe("auto-approve", () => {
 			["https://ghe.example.com/o/r.git", undefined, ["github.com", "ghe.example.com"], true],
 			["git@github.com:o/r.git", undefined, [], true],
 			["https://gitlab.com/o/r.git", undefined, undefined, true], // gh could not list its hosts
+			["git@github-work:o/r.git", undefined, ["github.com"], true], // review I2: an ssh alias for github.com (`ssh -G`)
+			["git@gitlab-work:o/r.git", undefined, ["github.com"], false], // an alias for gitlab.com
+			["git@no-ssh:o/r.git", undefined, ["github.com"], true], // ssh -G failed or is not installed: gh decides
 		];
+		const aliases: Record<string, string> = { "github-work": "github.com", "gitlab-work": "gitlab.com" };
 		for (const [origin, now, hosts, pr] of cases) {
 			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 			m.actions.origin = origin;
 			const acts: Actions = m.actions;
 			acts.originUrls = async () => (now ? [now] : []);
 			acts.githubHosts = async () => hosts;
+			acts.sshHost = async (h) => (h === "no-ssh" ? undefined : (aliases[h] ?? h));
 			const { id } = await m.crew.start("t", "/repo");
 			await m.crew.approve(id);
 			const job = await m.crew.approve(id);

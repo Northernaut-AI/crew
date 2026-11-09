@@ -8,7 +8,7 @@ import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
 import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, mergeHead, type StartAt, startAt, usesLfs } from "./git-base.ts";
 import { branchTips, checkoutBranch, diffSummary, dropRefs, restoreCheckpoint, saveCheckpoint } from "./git-checkpoint.ts";
 import { GhBoard } from "./board.ts";
-import { githubHosts, originUrls } from "./gh-hosts.ts";
+import { githubHosts, originUrls, sshHost } from "./gh-hosts.ts";
 import { reviewGh } from "./review-gh.ts";
 import { noHooks, run, type RunError, scrubbedEnv, withBodyFile } from "./run.ts";
 import { type Actions, type IssueRef, type Job, PrBaseMismatch } from "./types.ts";
@@ -298,6 +298,7 @@ export class GitActions implements Actions {
 
 	originUrls = originUrls; // #223: src/gh-hosts.ts
 	githubHosts = githubHosts;
+	sshHost = sshHost;
 
 	/** `url`: the job's saved push URL, read from no repository, so the checkout's config (sshCommand, insteadOf, credential.helper) runs nothing. */
 	async remoteSha(repo: string, branch: string, url?: string): Promise<string | undefined> {

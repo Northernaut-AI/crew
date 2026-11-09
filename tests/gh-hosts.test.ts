@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { GitActions } from "../src/actions.ts";
-import { localPath, notOnGitHub, readGithubHosts } from "../src/gh-hosts.ts";
+import { localPath, notOnGitHub, readGithubHosts, sshHost } from "../src/gh-hosts.ts";
 
 test("#223: the hosts gh is logged in to, by name only: no --show-token, a filter that prints only the keys; a failure is not known", async () => {
 	const asked: string[][] = [];
@@ -41,4 +41,27 @@ test("review I1: a real checkout whose origin folder has a space: origin's URL i
 	assert.deepEqual(await a.originUrls(repo), [origin]);
 	assert.equal(await a.pushUrl(repo), undefined, "crew saves no URL with a space; it pushes from the checkout, as before");
 	assert.equal(await notOnGitHub(a, { repo }), true);
+});
+
+test("review I2: an ssh alias resolves through `ssh -G` (hostname only, no connection); insteadOf is applied first, as git applies it", async () => {
+	const seen: string[] = [];
+	const ssh = async (h: string) => (seen.push(h), `user git\nhostname ${h === "github-work" ? "github.com" : h}\nport 22\n`);
+	assert.equal(await sshHost("github-work", ssh), "github.com");
+	assert.equal(await sshHost("gitlab.com", ssh), "gitlab.com");
+	assert.equal(await sshHost("-oProxyCommand=x", ssh), undefined, "never an option to ssh");
+	assert.equal(await sshHost("h", async () => Promise.reject(new Error("ssh: not found"))), undefined);
+	assert.deepEqual(seen, ["github-work", "gitlab.com"]);
+	const root = mkdtempSync(join(tmpdir(), "crew-hosts-"));
+	execFileSync("git", ["init", "-q", root]);
+	execFileSync("git", ["remote", "add", "origin", "https://work.example/o/r.git"], { cwd: root });
+	execFileSync("git", ["config", "url.git@github-work:.insteadOf", "https://work.example/"], { cwd: root });
+	const a = { originUrls: new GitActions().originUrls, githubHosts: async () => ["github.com"] };
+	assert.ok((await a.originUrls(root)).includes("git@github-work:o/r.git"), "the URL as git uses it");
+	assert.equal(await notOnGitHub({ ...a, sshHost: (h) => sshHost(h, ssh) }, { repo: root }), false, "an alias of github.com: a PR, as on main");
+	assert.equal(await notOnGitHub({ ...a, sshHost: async () => "gitlab.com" }, { repo: root }), true, "an alias of gitlab.com: push, no PR");
+	assert.equal(await notOnGitHub({ ...a, sshHost: async () => undefined }, { repo: root }), false, "ssh cannot say: gh decides");
+});
+
+test("review I2: the real `ssh -G` reads the hostname, when ssh is installed", { skip: (() => { try { execFileSync("ssh", ["-V"], { stdio: "ignore" }); return false; } catch { return "no ssh"; } })() }, async () => {
+	assert.equal(await sshHost("gitlab.com"), "gitlab.com");
 });
