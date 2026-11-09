@@ -32,6 +32,7 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | `<role> step timed out after 45 min` | The step ran too long. | Find what hung, then `crew resume <job>`. |
 | `pi run did not finish cleanly (stopReason ...)` | The model stopped early. | `crew resume <job>`. |
 | `pi produced no assistant message` | Pi gave no answer. | Run `pi` by hand to check it, then resume. |
+| A test that needs git credentials, or sets up its own credential helper, askpass or `http.extraHeader`, fails only when crew or a step runs it (`Authentication failed`, `could not read Username`, `terminal prompts disabled`) | Crew clears git logins for every step and for its own test run (#211): `GIT_CONFIG_PARAMETERS='credential.helper=' 'core.askPass=' 'http.extraHeader='` at command-line scope, which beats the test's `GIT_CONFIG_GLOBAL` and repo config, and no `GIT_ASKPASS`, `SSH_ASKPASS` or `SSH_AUTH_SOCK`. | Make the test set its own config: in the env it gives its child git, drop `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/`GIT_CONFIG_VALUE_*` and the askpass variables, then set its own `GIT_CONFIG_GLOBAL` or `-c` options (crew's `tests/credential-helper.test.ts` does this in `ownGitConfig`). A test that needs your real login cannot pass under crew: run it yourself. |
 | `pi's final message was larger than 5 MB; refusing it` | The output is too big. | Resume, or reject. |
 | `Refusing MCP tools not on the Arc allowlist: ...` | `.crew.json` names another MCP tool. | Remove it. |
 

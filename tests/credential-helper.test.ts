@@ -5,12 +5,25 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
 import { stepEnv } from "../src/engine.ts";
+import { isLoginAccess } from "../src/engines/secrets.ts";
 import { run } from "../src/run.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "crew-cred-"));
+
+/**
+ * This file sets up its own git config (re-review I1): when crew runs this suite as a host test run or in a step, its clearing
+ * (`GIT_CONFIG_PARAMETERS` and the dropped login variables) would beat that config, so it comes out of this process's env, for this test only.
+ */
+function ownGitConfig(t: TestContext): void {
+	for (const k of Object.keys(process.env).filter((k) => isLoginAccess(k) || k === "GIT_TERMINAL_PROMPT" || k === "GCM_INTERACTIVE")) {
+		const was = process.env[k];
+		delete process.env[k];
+		t.after(() => (process.env[k] = was));
+	}
+}
 
 /** `git http-backend` behind HTTP Basic auth: git asks its credential helper only for an http(s) remote that says 401. */
 function gitOverHttp(root: string, user: string, pass: string): Promise<{ server: Server; url: string }> {
@@ -37,6 +50,7 @@ function gitOverHttp(root: string, user: string, pass: string): Promise<{ server
 }
 
 test("#211: a step's git gets no credential helper of yours; crew's own push, in crew's process, still logs in with it", { skip: process.platform === "win32" ? "the fake helper is a shell script" : false }, async (t) => {
+	ownGitConfig(t);
 	const root = tmp();
 	execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")]);
 	const dir = tmp();
@@ -69,6 +83,7 @@ test("#211: a step's git gets no credential helper of yours; crew's own push, in
 });
 
 test("review I3: a step's git never runs an askpass of yours: no core.askPass from your config, no GIT_ASKPASS or SSH_ASKPASS", { skip: process.platform === "win32" ? "the fake askpass is a shell script" : false }, async (t) => {
+	ownGitConfig(t);
 	const root = tmp();
 	execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")]);
 	const dir = tmp();
@@ -91,6 +106,7 @@ test("review I3: a step's git never runs an askpass of yours: no core.askPass fr
 });
 
 test("review minors: a URL-scoped helper (as `gh auth setup-git` writes) and a generic http.extraHeader in your config never reach a step's git", { skip: process.platform === "win32" ? "the fake helper is a shell script" : false }, async (t) => {
+	ownGitConfig(t);
 	const root = tmp();
 	execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")]);
 	const dir = tmp();
