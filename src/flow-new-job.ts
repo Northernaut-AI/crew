@@ -1,7 +1,7 @@
 import { startSync } from "./base-sync.ts";
 import { GateLimitError, gateTier2Globs, riskMapGlobs, settingsTier2Exclude, tier2Builtins } from "./ci-checks.ts";
 import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./ci.ts";
-import type { CrewConfig, RoleModels } from "./config.ts";
+import { type CrewConfig, loadConfig, type RoleModels } from "./config.ts";
 import { repoCommandsAt } from "./repo-scripts.ts";
 import { engineKind } from "./engines/select.ts";
 import { jobGateProven } from "./gate-proof.ts";
@@ -96,8 +96,15 @@ export async function prepareTree(actions: Actions, job: Job, repo: string, opts
 	} catch (err) {
 		return `worktree setup failed: ${err instanceof Error ? err.message : err}`;
 	}
+	if (start?.sha) job.note = job.startNote = [job.startNote, missingSetup(loadConfig(repo))].filter(Boolean).join("; "); // review I4: the same setup as a board job's worktree
 	save();
 	return undefined;
+}
+
+/** What a worktree lacks when .crew.json sets no setup for it (review I4): the person's checkout had both. */
+function missingSetup(cfg: Pick<CrewConfig, "worktreeSetup" | "worktreeCopy">): string | undefined {
+	const missing = [...(cfg.worktreeSetup.length ? [] : ["no worktreeSetup, so no dependencies are installed there"]), ...(cfg.worktreeCopy.length ? [] : ["no worktreeCopy, so no git-ignored file such as .env is copied"])];
+	return missing.length ? `.crew.json sets ${missing.join(", and ")}` : undefined;
 }
 
 /**

@@ -260,6 +260,24 @@ describe("a real job keeps up with main (#131)", () => {
 		};
 	};
 
+	test("review I4: the worktree crew makes for an off-base job gets a board job's setup: worktreeSetup runs, worktreeCopy copies, nothing else", async () => {
+		const { dir, git } = setup();
+		writeFileSync(join(dir, ".gitignore"), ".env\n.env.local\n");
+		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ worktreeSetup: ["touch", "setup-ran"], worktreeCopy: [".env.local"] }));
+		git("add", ".");
+		git("commit", "-qm", "setup");
+		git("push", "-q", "origin", "main");
+		writeFileSync(join(dir, ".env"), "SECRET=F-1\n");
+		writeFileSync(join(dir, ".env.local"), "LOCAL=1\n");
+		git("switch", "-q", "-c", "feature");
+		const job = await new Crew(new Store(personHome()), engine(dir, () => {}, []), new GitActions(), () => DEFAULTS).start("edit a", dir);
+		assert.notEqual(job.repo, dir);
+		assert.ok(existsSync(join(job.repo, "setup-ran")), "worktreeSetup ran in the worktree");
+		assert.equal(readFileSync(join(job.repo, ".env.local"), "utf8"), "LOCAL=1\n", "worktreeCopy copied what the person named");
+		assert.equal(existsSync(join(job.repo, ".env")), false, "never a .env the person did not name");
+		assert.doesNotMatch(job.note ?? "", /\.crew\.json sets no/, "nothing missing to report");
+	});
+
 	test("a failed fetch: the job starts from your local main, and its first note says so (#115)", async () => {
 		const { dir, git } = setup();
 		const local = git("rev-parse", "main");
@@ -287,7 +305,7 @@ describe("a real job keeps up with main (#131)", () => {
 		assert.equal(gitAt(started.repo)("rev-parse", "HEAD"), moved, "origin's latest main");
 		assert.equal(started.syncedSha, moved);
 		assert.equal(calls[0].cwd, started.repo, "the planner ran in the worktree");
-		assert.match(started.note ?? "", new RegExp(`^your checkout is on feature, not main: the job starts from origin/main \\(${moved.slice(0, 7)}\\) in its own worktree; your checkout is untouched$`));
+		assert.match(started.note ?? "", new RegExp(`^your checkout is on feature, not main: the job starts from origin/main \\(${moved.slice(0, 7)}\\) in its own worktree; your checkout is untouched; \\.crew\\.json sets no worktreeSetup, so no dependencies are installed there, and no worktreeCopy, so no git-ignored file such as \\.env is copied$`));
 		const job = await crew.approve(started.id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		assert.doesNotMatch(job.note ?? "", /your checkout/, "only the first stop says it");

@@ -214,8 +214,8 @@ An optional file in the root of the project. All keys are optional. Crew merges 
 | `maxReviewRounds` | 3 | From 1 to 5. Counts finished reviews. |
 | `costCapUsd` | 5 | Above 0, at most 50. Used for new jobs only. |
 | `branchPrefix` | `crew/` | Must end with `/`. CI hand-off needs `crew/`. |
-| `worktreeCopy` | `[]` | `crew board` only. Relative paths inside the repo. Files must be git-ignored and untracked. Symlinks are refused. |
-| `worktreeSetup` | `[]` | `crew board` only. A command as a list of words, run with no shell. Letters, digits and `. _ - / :` only. |
+| `worktreeCopy` | `[]` | Every worktree job: `crew board`, and a `crew run` job crew moves into a worktree because your checkout is off its base or behind (#115). Not a PR fix job. Nothing is copied unless you name it here. Relative paths inside the repo. Files must be git-ignored and untracked. Symlinks are refused. |
+| `worktreeSetup` | `[]` | Every worktree job, as `worktreeCopy`: install the dependencies here, so the tests can run there. Without it, a `crew run` job that runs its tests (`runTests`) and could not run them before the change still needs them to pass, and its note says why (review I4). A command as a list of words, run with no shell. Letters, digits and `. _ - / :` only. |
 | `sandbox` | not set | Local jobs run `bash` in a Docker container. `image`: letters, digits and `. _ - / :` only. `network`: `none` or `bridge`. See "Sandbox (local jobs)" in the README. |
 
 Crew ignores keys that it does not know. `.crew.json.example` uses this for its `_modelOptions` list.

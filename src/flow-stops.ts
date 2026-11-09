@@ -3,9 +3,9 @@ import { dirname, join, resolve } from "node:path";
 import { jobTier2Globs, plannedTier2 } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { replyPreview } from "./fix-review.ts";
-import { lastOutput, skipsPlan } from "./flow-steps.ts";
+import { lastOutput, runTestsTidy, skipsPlan } from "./flow-steps.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
-import { type Actions, type Job, PrBaseMismatch, type Step } from "./types.ts";
+import { type Actions, type Job, PrBaseMismatch, type Step, type TestRunner } from "./types.ts";
 
 /**
  * Where a local job stops after its plan (#99, #100). A plan that touches Tier 2 is never passed by a skip: the gate refuses
@@ -130,4 +130,15 @@ export async function openFixPr(actions: Actions, job: Job): Promise<string | un
 		if (e instanceof PrBaseMismatch) return e.url;
 		throw e;
 	});
+}
+
+/**
+ * The tests before the first worker step (`testsBefore`). In a job crew moved into a worktree (#115, review I4) they may not run there
+ * (no `worktreeSetup`: no dependencies), so a failure does not turn the gate off (`testsFail`); the job's next note says so and why.
+ */
+export async function measureTestsBefore(actions: Actions, job: Job, runner: TestRunner, worktreeSetup: string[], save: () => void): Promise<void> {
+	job.testsBefore = (await runTestsTidy(actions, job.repo, job.testCommand!, runner)).exitCode;
+	const why = worktreeSetup.length ? "" : "; .crew.json sets no worktreeSetup, so no dependencies were installed there";
+	if (job.testsBefore !== 0 && job.baseRepo !== undefined) job.startNote = [job.startNote, `the tests could not run before the change (\`${job.testCommand}\` exit ${job.testsBefore} in the job's worktree${why}): crew still requires them to pass`].filter(Boolean).join("; ");
+	save();
 }

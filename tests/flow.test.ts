@@ -588,7 +588,7 @@ describe("auto-approve", () => {
 		acts.prepareWorktree = async (repo, branch, fix, _checkMap, start) => ((given = start), add(repo, branch, fix));
 		const job = await m.crew.start("t", "/repo", { base: "develop" });
 		assert.deepEqual(given, { from: "develop", sha, note });
-		assert.deepEqual([job.baseRepo, job.repo, job.status, job.note, job.startNote], ["/repo", `/worktrees/${job.branch.replaceAll("/", "-")}`, "awaiting_plan_approval", note, undefined]);
+		assert.deepEqual([job.baseRepo, job.repo, job.status, job.note, job.startNote], ["/repo", `/worktrees/${job.branch.replaceAll("/", "-")}`, "awaiting_plan_approval", `${note}; .crew.json sets no worktreeSetup, so no dependencies are installed there, and no worktreeCopy, so no git-ignored file such as .env is copied`, undefined]);
 		assert.deepEqual(job.events?.map((e) => e.cause), ["plan"], "the stop's own cause, not the start note's words");
 		const pushed = await m.crew.approve(job.id);
 		assert.equal(pushed.status, "awaiting_push_approval");
@@ -598,6 +598,29 @@ describe("auto-approve", () => {
 		(inPlace.actions as Actions).prepareBranch = async (_r, b) => ((inPlace.actions.branch = b), { from: "main", note: "could not fetch main from origin: the job starts from your local main (abc1234)" });
 		const local = await inPlace.crew.start("t", "/repo");
 		assert.deepEqual([local.baseRepo, local.repo, local.note], [undefined, "/repo", "could not fetch main from origin: the job starts from your local main (abc1234)"]);
+	});
+
+	test("review I4: in a worktree crew made for the job, tests that could not run before still gate it, and the next note says why", async () => {
+		const repo = join(home, "offbase-tests");
+		mkdirSync(repo, { recursive: true });
+		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+		const run = async (offBase: boolean) => {
+			const engine = new FakeEngine({ planner: ["P"], worker: ["w1", "w2"], reviewer: ["Verdict: APPROVE"] });
+			const actions = new FakeActions();
+			engine.actions = actions;
+			if (offBase) (actions as Actions).prepareBranch = async () => ({ from: "main", sha: "a".repeat(40), note: "your checkout is on feature, not main" });
+			const exits = [1, 1, 0]; // before the work (no dependencies there), after round 1, after round 2
+			const crew = new Crew(new Store(home), engine, actions, () => DEFAULTS, async () => ({ exitCode: exits.shift() ?? 0, output: "Cannot find module" }), new FakeDocker());
+			const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
+			return { job, workers: engine.calls.filter((c) => c.role === "worker").length };
+		};
+		const off = await run(true);
+		assert.equal(off.job.testsBefore, 1);
+		assert.equal(off.workers, 2, "the failing tests sent the job back to the worker: they still gate");
+		assert.equal(off.job.status, "awaiting_push_approval", off.job.note);
+		assert.match(off.job.note ?? "", /^the tests could not run before the change \(`npm test` exit 1 in the job's worktree; \.crew\.json sets no worktreeSetup, so no dependencies were installed there\): crew still requires them to pass/);
+		const inPlace = await run(false);
+		assert.equal(inPlace.workers, 1, "in your checkout a suite that failed before cannot block, as before");
 	});
 
 	test("a push URL that changed since crew last pushed from this folder stops an unattended push; a person's push pins it (#80)", async () => {

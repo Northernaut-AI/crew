@@ -34,8 +34,8 @@ export const reviewCount = (job: Job) => job.steps.filter((s) => s.role === "rev
  */
 export const testsLocally = (job: Job) => !job.ci && !!job.testCommand && job.runTests === true && job.issue === undefined && !job.pushTo;
 
-/** The tests fail, and they passed before this job started: this job caused it. */
-export const testsFail = (job: Job) => !!job.tested && job.tested.exitCode !== 0 && job.testsBefore === 0;
+/** The tests fail, and they passed before this job started: this job caused it. A job crew moved into a worktree (#115, review I4) gates anyway: there they may not run before. */
+export const testsFail = (job: Job) => !!job.tested && job.tested.exitCode !== 0 && (job.testsBefore === 0 || job.baseRepo !== undefined);
 
 const RUNNING: Job["status"][] = ["planning", "reproducing", "working", "reviewing", "pushing"];
 
