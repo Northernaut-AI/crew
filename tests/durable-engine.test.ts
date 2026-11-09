@@ -166,8 +166,9 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const cwd = fresh("repo");
 		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async () => 0 });
 		// Granted, so they run (a grant comes before Jev); Jev at 0 would let `echo ok > h` run. Not `printenv` or a bare `env`: the gate
-		// refuses a command that only prints the environment before any grant (northernaut-pi 59840fb), so this reads it through node.
-		const readG = `node -p 'Object.entries(process.env).map((e) => e.join("=")).join("\\n")' > g`;
+		// refuses a command that only prints the environment before any grant (northernaut-pi 59840fb), so this reads it through node. No `"\n"`:
+		// from 8f50549 the gate reads the words inside a quoted argument, and a backslash there reads as a path outside the project.
+		const readG = `node -p 'Object.entries(process.env).map((e) => e.join("=")).join(String.fromCharCode(10))' > g`;
 		const models = faux({ fauxa: [bash(readG), bash("echo ok > h"), text("done")] });
 		const result = await new DurableEngine({ home: fresh("home"), models, piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: [readG] }));
 		assert.equal(result.blocked?.length, 0, JSON.stringify(result.blocked));

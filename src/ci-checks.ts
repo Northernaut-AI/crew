@@ -200,14 +200,17 @@ export function gateTier2Globs(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | 
 	return globs;
 }
 
+// A Tier 2 glob as the gate reads it (northernaut-pi 8f50549): a double star and a slash is zero or more whole folders, so the glob for .env files never matches process.env.
 export function globToRegex(glob: string): RegExp {
 	let re = "";
 	for (let i = 0; i < glob.length; i++) {
 		const c = glob[i];
 		if (c === "*" && glob[i + 1] === "*") {
-			re += ".*";
 			i++;
-			if (glob[i + 1] === "/") i++;
+			if (glob[i + 1] === "/") {
+				re += "(?:.*/)?";
+				i++;
+			} else re += ".*";
 		} else if (c === "*") re += "[^/]*";
 		else if (c === "?") re += "[^/]";
 		else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
