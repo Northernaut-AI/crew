@@ -195,8 +195,20 @@ function replaceReservation(store: Store, job: string, add?: Reservation): void 
 		rmSync(tmp, { force: true });
 		throw new Error(`crew lost the lock of crew's spending reservations (${join(store.dir, `${RESERVATIONS_LOCK}.lock`)}) while it was paused: another crew process took it over. Nothing was reserved or released; try again.`);
 	}
-	renameSync(tmp, file);
+	renameRetried(tmp, file);
 	rmSync(taken, { force: true }); // written without them
+}
+
+/** Windows refuses a rename over a file another process has open for a moment (Defender, the indexer, `crew stats`): tried again briefly. */
+function renameRetried(from: string, to: string): void {
+	for (let tries = 1; ; tries++) {
+		try {
+			return renameSync(from, to);
+		} catch (e) {
+			if (tries >= 10 || !["EPERM", "EACCES", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); // under the lock, which is held for this write only
+		}
+	}
 }
 
 /** How often a step that has no budget left after the others' reservations checks again, and how long it waits in all (#200). */

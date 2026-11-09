@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -628,6 +630,27 @@ for (const end = Date.now() + 90_000; readdirSync(home).filter((f) => f.startsWi
 		await assert.rejects(reserveBudget(job("j202611080000aaaa"), planner("a"), m.store, { lockWaitMs: 300 }), (e: Error) => e.message === `crew waited 0.3 s for the lock of crew's spending reservations (${lock}): no crew process holds it now, but it could not be taken. Nothing was changed; try again.`);
 		rmSync(`${lock}.takeover`);
 		rmSync(lock);
+	});
+
+	test("#225 review: a rename Windows refuses for a moment (EPERM, EACCES, EBUSY: the file is open elsewhere) is tried again", async (t) => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const real = fs.renameSync;
+		let refused = 0;
+		t.mock.method(fs, "renameSync", (from: string, to: string) => {
+			if (to === reservationsFile(m.home) && refused < 3) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}'`), { code: ["EPERM", "EACCES", "EBUSY"][refused++] });
+			return real(from, to);
+		});
+		syncBuiltinESMExports(); // budget.ts imports renameSync by name
+		try {
+			const got = await reserveBudget(job("j202611080000aaaa"), planner("a"), m.store);
+			assert.equal(got.usd, 10);
+			assert.equal(refused, 3);
+			assert.deepEqual(openReservations(m.home).map((r) => r.job), ["j202611080000aaaa"]);
+			await got.release();
+		} finally {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		}
 	});
 
 	test("crew stats shows the reservations next to the spend, in its line and its JSON", async () => {
