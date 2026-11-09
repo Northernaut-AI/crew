@@ -12,9 +12,10 @@ const LOST_MS = 2_000;
  * Runs `work` under the lock `<dir>/<id>.lock` (the job lock's file lock, src/job-lock.ts) for the checkout start lock (#223) and the
  * spending reservations (#225). Another crew process's lock is waited for while its heartbeat is fresh (it is touched every 5 s), however
  * long the holder takes, up to `maxWaitMs`; a lock whose beat stopped (30 s: a crashed process) is taken over. `name` goes in the errors:
- * one take that fails for `LOST_MS` with no live holder, or the wait limit. An error of `work` itself is never retried.
+ * one take that fails for `LOST_MS` with no live holder, or the wait limit. `signal` (a job's reject) ends the wait with its reason. An error
+ * of `work` itself is never retried.
  */
-export async function withWaitedLock<T>(dir: string, id: string, name: string, work: () => Promise<T>, o: { pollMs: number; maxWaitMs?: number }): Promise<T> {
+export async function withWaitedLock<T>(dir: string, id: string, name: string, work: () => Promise<T>, o: { pollMs: number; maxWaitMs?: number; signal?: AbortSignal }): Promise<T> {
 	const file = join(dir, `${id}.lock`);
 	const cannot = (e: unknown) => new Error(`crew could not take ${name} (${file}): ${e instanceof Error ? e.message : e}`);
 	try {
@@ -23,7 +24,7 @@ export async function withWaitedLock<T>(dir: string, id: string, name: string, w
 		throw cannot(e);
 	}
 	const start = Date.now();
-	for (let lostSince: number | undefined; ; await new Promise((done) => setTimeout(done, o.pollMs))) {
+	for (let lostSince: number | undefined; ; await pause(o.pollMs, o.signal)) {
 		let ran = false;
 		try {
 			return await withJobLock(dir, id, () => ((ran = true), work()));
@@ -38,3 +39,11 @@ export async function withWaitedLock<T>(dir: string, id: string, name: string, w
 		}
 	}
 }
+
+/** Waits `ms`, or rejects with the signal's reason (a job's reject from another process) as soon as it fires. */
+export const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+	if (signal?.aborted) return reject(signal.reason);
+	const stop = () => (clearTimeout(timer), reject(signal?.reason));
+	const timer = setTimeout(() => (signal?.removeEventListener("abort", stop), resolve()), ms);
+	signal?.addEventListener("abort", stop, { once: true });
+});

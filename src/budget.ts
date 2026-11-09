@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSy
 import { dirname, join } from "node:path";
 import { MAX_COST_CAP_USD } from "./config.ts";
 import { lockHolder, sendCostCap, stillHeld, takeSentCap, watchCancel, withJobLock } from "./job-lock.ts";
-import { withWaitedLock } from "./lock-wait.ts";
+import { pause, withWaitedLock } from "./lock-wait.ts";
 import { readSettings, type CrewSettings, type SpendWindow } from "./settings.ts";
 import type { Store } from "./store.ts";
 import type { Job, Step } from "./types.ts";
@@ -172,8 +172,8 @@ export const RESERVATIONS_LOCK_WAIT_MS = 60_000;
  * Runs `work` under the reservations' lock (`withWaitedLock`): another crew process's lock is waited for while its heartbeat is fresh, up to
  * `waitMs`, then a clear error; a stale one is taken over. A busy machine can keep a holder past a few seconds (#225), so no short limit.
  */
-const withReservations = <T>(dir: string, work: () => T, waitMs = RESERVATIONS_LOCK_WAIT_MS): Promise<T> =>
-	withWaitedLock(dir, RESERVATIONS_LOCK, "the lock of crew's spending reservations", async () => work(), { pollMs: 25, maxWaitMs: waitMs });
+const withReservations = <T>(dir: string, work: () => T, waitMs = RESERVATIONS_LOCK_WAIT_MS, signal?: AbortSignal): Promise<T> =>
+	withWaitedLock(dir, RESERVATIONS_LOCK, "the lock of crew's spending reservations", async () => work(), { pollMs: 25, maxWaitMs: waitMs, signal });
 
 /**
  * The reservations, but `job`'s (a crashed run of this job left it), plus `add`; written atomically, under the lock. Just before the write
@@ -202,14 +202,6 @@ function replaceReservation(store: Store, job: string, add?: Reservation): void 
 /** How often a step that has no budget left after the others' reservations checks again, and how long it waits in all (#200). */
 export const RESERVE_POLL_MS = 30_000;
 export const RESERVE_WAIT_MS = 10 * 60_000;
-
-/** Waits `ms`, or rejects with the job's abort reason (a reject from another process). */
-const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-	if (signal.aborted) return reject(signal.reason);
-	const stop = () => (clearTimeout(timer), reject(signal.reason));
-	const timer = setTimeout(() => (signal.removeEventListener("abort", stop), resolve()), ms);
-	signal.addEventListener("abort", stop, { once: true });
-});
 
 /**
  * Reserves what this step may spend (`remainingUsd`, read under the lock, so a concurrent step gets only what is left after it) and
@@ -240,7 +232,7 @@ export async function reserveBudget(job: Job, step: Step, store: Store, o: { sig
 				if (left < 0.01 && remainingUsd(job, store, new Date(), false) >= 0.01) return undefined; // the others' reservations: wait
 				replaceReservation(store, job.id, left > 0 ? { job: job.id, step: step.sessionId, usd: left, at: new Date().toISOString(), pid: process.pid } : undefined);
 				return left;
-			}, o.lockWaitMs);
+			}, o.lockWaitMs, signal); // a reject stops the lock's wait too
 			if (got !== undefined) return { usd: got, release };
 			if (Date.now() >= until) {
 				throw new Error(`${step.role}: waited ${Math.round(waitMs / 60_000)} min for other jobs' running Claude Code steps to release crew's spending cap: they reserved $${reservedUsd(home, job.id).toFixed(2)}, and less than $0.01 is left after them. Nothing was spent. Resume the job (crew resume ${job.id}) when they finish.`);

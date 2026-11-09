@@ -592,6 +592,20 @@ for (const end = Date.now() + 90_000; readdirSync(home).filter((f) => f.startsWi
 		await b.release();
 	});
 
+	test("#225 review: a reject stops the wait for the reservations' lock, not only the wait for budget", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const lock = join(m.store.dir, "spend-reservations.lock");
+		writeFileSync(lock, JSON.stringify({ token: "other", pid: 1, startedAt: new Date().toISOString() }));
+		const stop = new AbortController();
+		const start = Date.now();
+		const waiting = reserveBudget(job("j202611080000aaaa"), planner("a"), m.store, { signal: stop.signal, lockWaitMs: 10_000 });
+		setTimeout(() => stop.abort(new Error("job j202611080000aaaa was rejected")), 200);
+		await assert.rejects(waiting, /^Error: job j202611080000aaaa was rejected$/);
+		assert.ok(Date.now() - start < 5_000, "at once, not after the lock's wait");
+		assert.deepEqual(openReservations(m.home), [], "nothing reserved");
+		rmSync(lock);
+	});
+
 	test("crew stats shows the reservations next to the spend, in its line and its JSON", async () => {
 		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
 		m.store.save(spent("j202611080000sp08", 8));
