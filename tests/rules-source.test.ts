@@ -25,6 +25,7 @@ const project = join(tmp, "project");
 for (const [dir, rules] of [[installed, "gate-rules.ts"], [dev, "gate-rules-ab2a368.ts"]] as const) {
 	mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
 	copyFileSync(join(import.meta.dirname, "fixtures", rules), join(dir, "extensions", "lib", "gate-rules.ts"));
+	writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "northernaut-pi" }));
 	for (const s of ["planner", "reviewer", "release"]) {
 		mkdirSync(join(dir, "skills", s), { recursive: true });
 		writeFileSync(join(dir, "skills", s, "SKILL.md"), `---\nname: ${s}\ndescription: The ${s} skill.\n---\n\n# ${s}\n`);

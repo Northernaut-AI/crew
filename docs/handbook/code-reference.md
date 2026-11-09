@@ -62,6 +62,7 @@ src/
   list-stops.ts     the stop list of every unattended change (#188), and a list run's table
   plain-shape.ts    the judge's plain shape of a command, and the interpreter forms it allows (#221)
   gate-proof.ts     proof that the permission gate loads (#188)
+  rules-age.ts      whether the gate rules crew runs are older than ~/dev or crew's pin (#221)
   auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
   merge-gh.ts       what auto merge and the revert net read on GitHub
   revert-net.ts     the revert PR of crew's own merge
@@ -956,13 +957,20 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `notPlain` | Re-exported from `src/plain-shape.ts`. |
 | `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first (with the job's own script names), then the stop words on every word of each part in both readings, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
 
+## src/rules-age.ts
+
+| Name | Purpose |
+| --- | --- |
+| `PI_PIN` | The northernaut-pi commit crew is pinned to; a test keeps it equal to the `ref` in `.github/workflows/ci.yml`. |
+| `rulesAgeProblem` | Whether the gate rules crew's steps run (`gateRulesSource`) are older than `~/dev/northernaut-pi` or than `PI_PIN` (#221 final review I2), decided by git: older when the source's commit is an ancestor of the other (`git merge-base --is-ancestor`, in the repo that has both). A pin in neither repo is said too. No git checkout, or an answer that is no commit: nothing (crew cannot tell). `crew status` prints it as a warning first; the Permission gate and Claude Code gate rules checks of the System tab warn with it. |
+
 ## src/gate-proof.ts
 
 Proof that a run's steps get the northernaut-pi gate (#188, ADR 0024). The gate answers no question of its own, so crew reads what Pi will load and fails closed.
 
 | Name | Purpose |
 | --- | --- |
-| `gateRulesSource`, `gateRulesRepo`, `GateRulesFrom`, `installedGateRoots` | The one resolver for every place crew loads gate rules (#221 N3): the durable engine's gate, the Claude Code hook's copy, the layers, the repo scripts and the System tab. `CREW_PI_REPO` when set; else the gate package Pi loads from its personal settings (a git entry where Pi installs it, or a local path entry with gate rules, `installedGateRoots`); else `~/dev/northernaut-pi`. So crew's gate is the one Pi runs. `gateProven` reads the same settings entries. |
+| `gateRulesSource`, `gateRulesRepo`, `GateRulesFrom`, `installedGateRoots` | The one resolver for every place crew loads gate rules (#221 N3): the durable engine's gate, the Claude Code hook's copy, the layers, the repo scripts and the System tab. `CREW_PI_REPO` when set; else the gate package Pi loads from its personal settings (a git entry where Pi installs it, or a local path entry, `installedGateRoots`, in Pi's order; each only when its `package.json` name is `northernaut-pi` and it has `extensions/lib/gate-rules.ts`, #221 final review I2); else `~/dev/northernaut-pi`. So crew's gate is the one Pi runs. `gateProven` reads the same settings entries. |
 | `gateProven` | Not crew-plain, plain `pi`, the gate's files installed where Pi loads them (fix round 4), the gate's own package source in Pi's settings (Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes, host and owner in any case; a source that only ends in `northernaut-pi` is another package), and every filter that applies keeps the gate's file `extensions/permission-gate.ts`, with Pi's own rules and globs: every entry of that source (not only the first) and its `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), every local path entry that is the gate's install folder or a folder whose `package.json` names `northernaut-pi` (a local path crew cannot resolve is no proof), the top-level `extensions` of Pi's settings and of the `.pi/settings.json` in the folder where the steps run, for the files they load (as in Pi, never a package's files: a person's own globs keep the proof; another path to the gate's file that they load and turn off outranks the package and is no proof). A real entry in that `.pi/settings.json` is proof only as an `autoload: false` change of a personal one that does not turn the gate off: any other loads the gate from inside the job's tree. A glob crew cannot read (braces, classes, extglobs), or a spelling of the source crew cannot read, is no proof. Unknown is no proof. The skips' default and auto merge (with the job's own tree) need it. |
 | `jobGateProven` | The proof on the job's engine (ADR 0024, combined branch): Pi and durable, `gateProven`; Claude Code, crew's own hook, proven by phase 1's live check on each Claude Code step, unless a step failed it (`gateUnseen`); a model that is not `anthropic/*` (`runsOnClaudeCode`) runs on Pi and needs `gateProven` too. `crew run`, `afterBranch`, auto merge and the panel's default skips (`defaultGateProven`) use it. |
 | `runsOnClaudeCode`, `LIVE_CHECK_FAILED`, `configModels`, `stepModels` | RouterEngine's rule for the models it runs on Claude Code; the refusals of the live hook check (src/engines/claude-json.ts), which set `gateUnseen` in `runWithFallback`; the models of a job's config (fallbacks included) and of its steps (their fallbacks included). |
@@ -1262,7 +1270,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
 | `mcpServerNames` | Names only, never values. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
-| `gateRulesFile` | The gate rules file crew loads (`gateRulesSource`), or nothing. The Permission gate and Claude Code gate rules checks name its source and commit (`git rev-parse`), and every other copy (an installed or local-path package, the dev checkout) whose commit differs, which crew does not use. |
+| `gateRulesFile` | The gate rules file crew loads (`gateRulesSource`), or nothing. The Permission gate and Claude Code gate rules checks name its source and commit (`git rev-parse`), and every other copy (an installed or local-path package, the dev checkout) whose commit differs, which crew does not use; a warning when the source is older than the dev checkout or crew's pin (`rulesAgeProblem`). |
 | `claudePluginsCheck` | The System tab's `claude-plugins` row (#195): `allowedSkills` (with no project) and `copyAllowedSkills` into a folder deleted after, with every crew tool; `ok` with your skills' names, or `fail` with the reason every step would refuse. |
 | `HealthCache` | Keeps the results for 30 seconds. |
 | `firstLine`, `readJson` | Helpers. |

@@ -13,6 +13,7 @@ import { type ClaudeSettings, type CrewSettings, readSettings } from "../setting
 import { STEP_VARS } from "../step-guard.ts";
 import { layersRulesProblem } from "../decisions.ts";
 import { type GateRulesFrom, gateRulesSource, installedGateRoots } from "../gate-proof.ts";
+import { rulesAgeProblem } from "../rules-age.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
 export type Exec = GhExec;
@@ -113,7 +114,7 @@ const FROM_LABEL: Record<GateRulesFrom, string> = { CREW_PI_REPO: "CREW_PI_REPO"
  * Where crew's gate rules come from (#221): the source and its commit, and every other copy (an installed or local-path package, the dev
  * checkout) whose commit differs, which crew does not use. `exec` runs `git rev-parse`; no git: the commit is not named.
  */
-async function rulesSource(exec: Exec, piDir: string, dev: string, env: Record<string, string | undefined>): Promise<{ found: string; file: string | undefined }> {
+async function rulesSource(exec: Exec, piDir: string, dev: string, env: Record<string, string | undefined>): Promise<{ found: string; file: string | undefined; older: string | undefined }> {
 	const e = { ...env, PI_CODING_AGENT_DIR: piDir };
 	const src = gateRulesSource(e, dev);
 	const commit = async (d: string) => {
@@ -124,13 +125,15 @@ async function rulesSource(exec: Exec, piDir: string, dev: string, env: Record<s
 	const others = [...new Set([...installedGateRoots(e), resolve(dev)])].filter((d) => resolve(d) !== resolve(src.dir) && existsSync(join(d, ...RULES)));
 	const differ = (await Promise.all(others.map(async (d) => ({ d, c: await commit(d) })))).filter((o) => o.c !== mine);
 	const found = `from ${FROM_LABEL[src.from]} (${src.dir}${mine ? `, commit ${mine}` : ""})${differ.map((o) => `; ${o.d} differs (${o.c ? `commit ${o.c}` : "commit unknown"}): crew does not use it`).join("")}`;
-	return { found, file: gateRulesFile(piDir, dev, env) };
+	return { found, file: gateRulesFile(piDir, dev, env), older: await rulesAgeProblem(exec, src.dir, dev) };
 }
+/** A rules check, a warning when the source is older than the dev checkout or crew's pin (#221 final review I2). */
+const withAge = (c: Check, older: string | undefined): Check => (older ? { ...c, status: c.status === "fail" ? "fail" : "warn", detail: `${c.detail}; ${older}` } : c);
 
 /** Whether the gate crew loads has the contract crew needs (northernaut-pi ab2a368, #22), by the check DurableEngine makes. Health only: no step is refused. */
 async function gateCheck(exec: Exec, piDir: string, dev: string, env: Record<string, string | undefined>): Promise<Check> {
-	const { found, file } = await rulesSource(exec, piDir, dev, env);
-	return rulesCheck("gate", "Permission gate", found, file);
+	const { found, file, older } = await rulesSource(exec, piDir, dev, env);
+	return withAge(await rulesCheck("gate", "Permission gate", found, file), older);
 }
 
 /** The check of one gate rules file; `found`: where crew found the gate. */
@@ -191,7 +194,7 @@ async function claudeChecks(exec: Exec, env: Record<string, string | undefined>,
 		r.code === 0 ? { id: "claude", name: "Claude Code", status: "ok", detail: firstLine(r.out) || "found" } : { id: "claude", name: "Claude Code", status: "fail", detail: "not found or failed", hint: "CREW_ENGINE=claude needs Claude Code: install it, or set CREW_CLAUDE to its path." },
 		login === undefined ? { id: "claude-login", name: "Claude Code login", status: "warn", detail: `macOS keeps it in the Keychain; crew cannot check ${dir}`, hint: claudeLoginHint(dir) }
 			: login ? { id: "claude-login", name: "Claude Code login", status: "ok", detail: `found in ${dir}` } : { id: "claude-login", name: "Claude Code login", status: "fail", detail: `none in ${dir}`, hint: claudeLoginHint(dir) },
-		rules.file ? await rulesCheck("claude-gate", "Claude Code gate rules", rules.found, rules.file)
+		rules.file ? withAge(await rulesCheck("claude-gate", "Claude Code gate rules", rules.found, rules.file), rules.older)
 			: { id: "claude-gate", name: "Claude Code gate rules", status: "fail", detail: `no gate rules ${rules.found}`, hint: "Claude Code steps copy the gate rules Pi runs: install the northernaut-pi package in Pi, or set CREW_PI_REPO to a checkout." },
 		claudeJevCheck(jev),
 		claudePluginsCheck(settings.claude, home, userHome),

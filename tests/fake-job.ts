@@ -95,6 +95,7 @@ export function fakePiRepo(extraReader?: string, dir = mkdtempSync(join(tmpdir()
 	const fixture = JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "fixtures", "gate-rules.ts")).href);
 	const extra = extraReader === undefined ? "" : `import { readsEnvironment as base } from ${fixture};\nexport function readsEnvironment(c: string): boolean { return c === ${JSON.stringify(extraReader)} || base(c); }\n`;
 	writeFileSync(join(dir, "extensions", "lib", "gate-rules.ts"), `export * from ${fixture};\n${extra}`);
+	writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "northernaut-pi" })); // the gate by identity (#221 final review I2)
 	return dir;
 }
 

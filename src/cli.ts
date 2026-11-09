@@ -12,6 +12,8 @@ import { catchesUp, catchUpAutoMerges, driveAutoMerge, mergeDeps } from "./auto-
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
 import { layersRulesProblem } from "./decisions.ts";
+import { rulesAgeProblem } from "./rules-age.ts";
+import { realExec } from "./panel/health.ts";
 import { keptLine, keptOnApprove } from "./decisions.ts";
 import { refusedInStep } from "./step-guard.ts"; // a crew step gets no person-only command (#78, ADR 0025)
 export { refusedInStep } from "./step-guard.ts";
@@ -22,7 +24,7 @@ import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels, withJobModels } from "./config.ts";
 import { createEngine, engineKind, jobEngine } from "./engines/select.ts";
-import { configModels, jobGateProven } from "./gate-proof.ts";
+import { configModels, gateRulesRepo, jobGateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
@@ -268,8 +270,8 @@ async function main(argv: string[]) {
 			return;
 		case "status":
 			{
-				const old = await layersRulesProblem(); // review N2: never silent
-				console.log([...(old ? [`warning: ${old}`] : []), rest[0] ? summary(store.load(rest[0])) : [store.list().map(summary).join("\n\n") || "no jobs", ...summaryLines(summaryReport(home))].join("\n\n")].join("\n\n")); // the summary of calls that can wait (#182)
+				const old = [await rulesAgeProblem(realExec, gateRulesRepo()), await layersRulesProblem()].filter(Boolean); // review N2, I2: never silent
+				console.log([...old.map((w) => `warning: ${w}`), rest[0] ? summary(store.load(rest[0])) : [store.list().map(summary).join("\n\n") || "no jobs", ...summaryLines(summaryReport(home))].join("\n\n")].join("\n\n")); // the summary of calls that can wait (#182)
 			}
 			return;
 		case "stats": // and the outcome metrics (#177)
