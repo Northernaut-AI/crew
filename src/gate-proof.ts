@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultPiCommand, defaultPiDir, extensionArgs } from "./engine.ts";
-import { type CrewConfig, piRepoDir } from "./config.ts";
+import type { CrewConfig } from "./config.ts";
 import type { Job } from "./types.ts";
 
 /** The gate's own extension files in the package. */
@@ -250,18 +250,37 @@ const gateEntries = (list: (Entry & { source: string })[]) => list.flatMap((entr
 	return r && r !== "other" && isGate(r) ? [{ entry, repo: r }] : [];
 });
 
+const hasRules = (dir: string) => existsSync(join(dir, "extensions", "lib", "gate-rules.ts"));
+/** Where a gate-rules folder comes from: `CREW_PI_REPO`, the package Pi installed (or a local path in Pi's settings), or `~/dev/northernaut-pi`. */
+export type GateRulesFrom = "CREW_PI_REPO" | "package" | "dev";
+
 /**
- * The northernaut-pi checkout whose gate rules crew's layers read (#221 fix round 2), so they are the rules Pi runs: CREW_PI_REPO when
- * set; else the gate package Pi installed from its settings (where `gateProven` looks), when it has `extensions/lib/gate-rules.ts`; else
- * `~/dev/northernaut-pi`.
+ * The gate packages Pi loads from its personal settings, in order: a git entry where Pi installs it (`rootOf`), or a local path entry
+ * (Pi's `resolvePath` from its agent folder) that is a folder with gate rules. A project's `.pi/settings.json` is never read here.
  */
-export function gateRulesRepo(env: NodeJS.ProcessEnv = process.env): string {
-	if (env.CREW_PI_REPO) return piRepoDir();
+export function installedGateRoots(env: NodeJS.ProcessEnv = process.env): string[] {
 	const piDir = resolve(defaultPiDir(env));
 	const personal = read(join(piDir, "settings.json"));
 	const mine = personal && personal !== "broken" ? (packageEntries(personal) ?? []) : [];
-	return gateEntries(mine).map(({ repo }) => rootOf(piDir, repo)).find((root) => existsSync(join(root, "extensions", "lib", "gate-rules.ts"))) ?? piRepoDir();
+	return mine.flatMap((entry) => {
+		const r = gitRepoOf(entry.source);
+		if (r && r !== "other") return isGate(r) ? [rootOf(piDir, r)] : [];
+		const path = r === "other" && !entry.source.trim().startsWith("npm:") ? piPath(entry.source, piDir) : undefined;
+		return path && hasRules(path) ? [path] : []; // Pi loads a local path package by its folder, whatever its name
+	});
 }
+
+/**
+ * The one resolver for every place crew loads gate rules (#221: the durable engine's gate, the Claude Code hook, the layers, the repo
+ * scripts, the System tab), so crew's gate is the one Pi runs: `CREW_PI_REPO` when set; else the gate package Pi loads
+ * (`installedGateRoots`) that has `extensions/lib/gate-rules.ts`; else `~/dev/northernaut-pi` (`dev`).
+ */
+export function gateRulesSource(env: NodeJS.ProcessEnv = process.env, dev = join(homedir(), "dev", "northernaut-pi")): { dir: string; from: GateRulesFrom } {
+	if (env.CREW_PI_REPO) return { dir: resolve(env.CREW_PI_REPO), from: "CREW_PI_REPO" };
+	const installed = installedGateRoots(env).find(hasRules);
+	return installed ? { dir: installed, from: "package" } : { dir: resolve(dev), from: "dev" };
+}
+export const gateRulesRepo = (env: NodeJS.ProcessEnv = process.env): string => gateRulesSource(env).dir;
 
 /** The proof for a run whose steps run in `repo` (the job's tree), or for no repo at all (the panel's defaults). */
 export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string): boolean {

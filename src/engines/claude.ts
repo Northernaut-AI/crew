@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, win32 } from "node:path";
 import { ARC_TOOLS, piRepoDir, SAFE_ARG, SAFE_PATH, validModelName } from "../config.ts";
 import { isClosedPipe, killTree, stepEnv, withCost } from "../engine.ts";
+import { gateRulesRepo } from "../gate-proof.ts";
 import { type ClaudeSettings, readSettings } from "../settings.ts";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
 import { ClaudeJsonCollector, parseGateLog } from "./claude-json.ts";
@@ -158,6 +159,8 @@ export class ClaudeEngine implements Engine {
 	private readonly command: string;
 	private readonly home: string;
 	private readonly piRepo: string;
+	/** `piRepo` when given (tests); else each step copies the gate rules Pi runs (`gateRulesRepo`, #221). */
+	private readonly rulesRepo?: string;
 	private readonly claude?: ClaudeSettings;
 	private readonly userHome: string;
 	private readonly timeoutMs: number;
@@ -174,6 +177,7 @@ export class ClaudeEngine implements Engine {
 		if (/["%!^&|<>]/.test(this.command)) throw new Error(`Unsafe CREW_CLAUDE path: ${this.command}`);
 		this.home = o.home ?? process.env.CREW_HOME ?? join(homedir(), ".crew");
 		this.piRepo = o.piRepo ?? piRepoDir();
+		this.rulesRepo = o.piRepo;
 		this.claude = o.claude;
 		this.userHome = o.userHome ?? homedir();
 		this.timeoutMs = o.timeoutMs ?? 45 * 60_000;
@@ -261,7 +265,7 @@ export class ClaudeEngine implements Engine {
 	 * skills (#195), copied into the same plugin and checked there.
 	 */
 	private async prepare(req: StepRequest, dir: string, source: string, names: string[], extra: readonly AllowedSkill[]): Promise<void> {
-		const rules = join(this.piRepo, "extensions", "lib", "gate-rules.ts");
+		const rules = join(this.rulesRepo ?? gateRulesRepo(), "extensions", "lib", "gate-rules.ts"); // the gate Pi runs (#221)
 		await loadGateRules(rules); // the ab2a368 contract, or the step does not start
 		const gate = join(dir, "gate");
 		const plugin = join(dir, `${PLUGIN}-plugin`);
