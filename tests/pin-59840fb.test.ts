@@ -20,6 +20,22 @@ writeFileSync(join(root, "README.md"), "# demo\nOne line.\n");
 writeFileSync(join(root, "src", "a.ts"), "export const x = process.env.X;\n");
 writeFileSync(join(root, ".env"), "KEY=1\n");
 const gate = rules as unknown as GateRules;
+/** Windows without Developer Mode cannot make a file symlink: that test skips there, and says why; elsewhere it always runs. */
+function canLinkFiles(): boolean {
+	if (process.platform !== "win32") return true;
+	const dir = mkdtempSync(join(tmpdir(), "crew-link-probe-"));
+	try {
+		writeFileSync(join(dir, "a"), "");
+		symlinkSync(join(dir, "a"), join(dir, "b"));
+		return true;
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "EPERM") return false;
+		throw e;
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+const NO_FILE_LINKS = canLinkFiles() ? false : "Windows without the privilege to make a file symlink (Developer Mode, or SeCreateSymbolicLinkPrivilege)";
 /** The two read-only checks of job j202611081954g293 (#221), with Claude Code's `cd "<project>" &&` prefix (forward slashes). */
 const cd = `cd "${root.replaceAll("\\", "/")}" &&`;
 const CHECKS = [`${cd} git status --short && tail -c 20 README.md | od -c | tail -3`, "git status && git diff -- README.md && tail -n 1 README.md && od -c README.md | tail -n 3 && git log --oneline -3"];
@@ -58,7 +74,7 @@ describe("northernaut-pi 59840fb on both engines", () => {
 		assert.equal(refusedBeforeGrants(rulesAb2a368 as never, "printenv", root, undefined), false, "older rules: their order stays");
 	});
 
-	test("the judge, the precedents and Jev ask printsEnvironment and readerLinkHits through readsEnvironFiles", { skip: process.platform === "win32" ? "symlinks" : false }, () => {
+	test("the judge, the precedents and Jev ask printsEnvironment and readerLinkHits through readsEnvironFiles", { skip: NO_FILE_LINKS }, () => {
 		symlinkSync(join(tmp, "outside.txt"), join(root, "notes"));
 		writeFileSync(join(tmp, "outside.txt"), "x");
 		const fs = (c: string) => readsEnvironFiles(rules, c, root);

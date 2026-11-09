@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { DEFAULTS } from "../src/config.ts";
 import { type EnvReader, readsEnvAny } from "../src/decisions.ts";
 import { Refusals } from "../src/engines/durable-gate.ts";
@@ -90,7 +91,8 @@ export function makeJob(o: { rounds: Round[]; replies?: Record<string, Reply[]>;
  */
 export function fakePiRepo(extraReader?: string, dir = mkdtempSync(join(tmpdir(), "crew-pi-"))): string {
 	mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
-	const fixture = JSON.stringify(resolve(import.meta.dirname, "fixtures", "gate-rules.ts"));
+	// A file URL, never a bare path: on Windows `C:\...` is no import specifier (Node reads `c:` as a URL scheme), and the rules would not load.
+	const fixture = JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "fixtures", "gate-rules.ts")).href);
 	const extra = extraReader === undefined ? "" : `import { readsEnvironment as base } from ${fixture};\nexport function readsEnvironment(c: string): boolean { return c === ${JSON.stringify(extraReader)} || base(c); }\n`;
 	writeFileSync(join(dir, "extensions", "lib", "gate-rules.ts"), `export * from ${fixture};\n${extra}`);
 	return dir;

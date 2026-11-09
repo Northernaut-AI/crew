@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { envReaderFor, precedentsFor, readsEnvAny, recordDecisions } from "../src/decisions.ts";
 import { judgeRefusal } from "../src/flow-judge.ts";
@@ -49,7 +49,7 @@ describe("#217: the judge and the precedents ask the gate's environment readers 
 		t.after(() => {
 			for (const [k, v] of [["CREW_PI_REPO", was.repo], ["PI_CODING_AGENT_DIR", was.pi]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 		});
-		assert.equal(gateRulesRepo(), join(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi"));
+		assert.equal(gateRulesRepo(), resolve(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi"));
 		const env = await envReaderFor(mkdtempSync(join(tmpdir(), "crew-cwd-")));
 		assert.equal(env("npm test"), false, "rules loaded: not every command is a reader");
 		assert.equal(env("show-config"), true, "the installed package's own reader");
@@ -60,10 +60,18 @@ describe("#217: the judge and the precedents ask the gate's environment readers 
 		const parked = await m.run();
 		assert.deepEqual(parked.steps.find((s) => s.role === "worker")?.precedents, ["npm test"], "the precedent replays; the installed reader keeps show-config out");
 		process.env.PI_CODING_AGENT_DIR = join(pi, "nowhere");
-		assert.notEqual(gateRulesRepo(), join(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi"), "no install there: ~/dev/northernaut-pi last");
+		assert.notEqual(gateRulesRepo(), resolve(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi"), "no install there: ~/dev/northernaut-pi last");
 	});
 
-	test("the on-disk check (readsEnvironFiles): a link to an environment file is a reader; with no rules that load, every command is one", async () => {
+	test("the fake checkout imports the fixture by a file URL: a bare Windows path is no import specifier", async () => {
+		const { readFileSync } = await import("node:fs");
+		const { pathToFileURL } = await import("node:url");
+		assert.match(readFileSync(join(fakePiRepo(), "extensions", "lib", "gate-rules.ts"), "utf8"), /^export \* from "file:\/\/\//);
+		assert.equal(new URL("C:\\Users\\F K\\gate-rules.ts").protocol, "c:", "what a bare win32 path would be read as");
+		assert.equal(pathToFileURL("C:\\Users\\F K\\gate-rules.ts", { windows: true }).href, "file:///C:/Users/F%20K/gate-rules.ts", "what the fake writes on Windows");
+	});
+
+	test("the on-disk check (readsEnvironFiles): a link to an environment file is a reader; with no rules that load, every command is one", { skip: process.platform === "linux" ? false : "Linux only: it links to /proc/self/environ" }, async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "crew-cwd-"));
 		symlinkSync("/proc/self/environ", join(cwd, "notes.txt"));
 		const env = await envReaderFor(cwd, piRepoWithExtraReader());
