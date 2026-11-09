@@ -618,6 +618,18 @@ for (const end = Date.now() + 90_000; readdirSync(home).filter((f) => f.startsWi
 		rmSync(lock);
 	});
 
+	test("#225 review: the wait-limit error does not name a holder when none holds the lock (a take that keeps failing)", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const lock = join(m.store.dir, "spend-reservations.lock");
+		writeFileSync(lock, JSON.stringify({ token: "dead", pid: 1, startedAt: "" }));
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(lock, old, old);
+		writeFileSync(`${lock}.takeover`, "other"); // another process is taking the stale lock over: this one cannot take it yet
+		await assert.rejects(reserveBudget(job("j202611080000aaaa"), planner("a"), m.store, { lockWaitMs: 300 }), (e: Error) => e.message === `crew waited 0.3 s for the lock of crew's spending reservations (${lock}): no crew process holds it now, but it could not be taken. Nothing was changed; try again.`);
+		rmSync(`${lock}.takeover`);
+		rmSync(lock);
+	});
+
 	test("crew stats shows the reservations next to the spend, in its line and its JSON", async () => {
 		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
 		m.store.save(spent("j202611080000sp08", 8));

@@ -34,7 +34,8 @@ export async function withWaitedLock<T>(dir: string, id: string, name: string, w
 			if (holder !== undefined) lostSince = undefined;
 			else if (performance.now() - (lostSince ??= performance.now()) >= LOST_MS) throw cannot(e);
 			if (o.maxWaitMs !== undefined && performance.now() - start >= o.maxWaitMs) {
-				throw new Error(`crew waited ${o.maxWaitMs / 1000} s for ${name} (${file}): another crew process${holder && holder > 0 ? ` (pid ${holder})` : ""} holds it and keeps it fresh. Nothing was changed; try again when it is done.`);
+				const why = holder === undefined ? "no crew process holds it now, but it could not be taken" : `another crew process${holder > 0 ? ` (pid ${holder})` : ""} holds it and keeps it fresh`;
+				throw new Error(`crew waited ${o.maxWaitMs / 1000} s for ${name} (${file}): ${why}. Nothing was changed; try again${holder === undefined ? "" : " when it is done"}.`);
 			}
 		}
 	}
