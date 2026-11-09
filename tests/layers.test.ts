@@ -352,8 +352,16 @@ describe("layer 2: the judge (#208)", () => {
 		for (const c of code) assert.ok(commandStop(c, []), c);
 		assert.equal(commandStop("node --test tests/a.test.ts", []), undefined, "no quote: as before");
 		// Fix round 2: a quoted literal is plain unless an inline-code option comes with it, or crew cannot tell.
-		for (const c of ['node --test "tests/a b.test.ts"', 'python3 -m pytest "tests/a b.py"', 'ruby -w "my script.rb"', 'perl -w "my script.pl"', 'deno test "tests/one two.ts"', 'bun test "tests/one two.ts"'])
+		for (const c of ['node --test "tests/a b.test.ts"', "python3 scripts/check.py", 'ruby -w "my script.rb"', 'perl -w "my script.pl"', "node --test tests/a.test.ts"])
 			assert.equal(commandStop(c, []), undefined, c);
+		// Fix round 3: one rule. The interpreter must run a script file of the project given as a path; what crew cannot tell is not plain.
+		for (const c of ['python3 -m pytest "tests/a b.py"', 'deno test "tests/one two.ts"', 'bun test "tests/one two.ts"', "node --version", "node /tmp/x.js", "node ../x.js", "python3 ~/x.py",
+			`echo "require('fs').rmSync('src',{recursive:true})" | node`, `echo "x" | node -`, `echo "import shutil; shutil.rmtree('src')" | python3`, `echo "x" | python3 -`, "node - x.js", "git status | node scripts/a.js",
+			`command node -e "x"`, `stdbuf -o0 node -e "x"`, `poetry run python -c "x"`, `pipenv run python -c "x"`, `yarn node -e "x"`, `pnpm exec node -e "x"`, `bun run x.ts -e "x"`, `uv run python -c "x"`, `conda run python -c "x"`, `mise exec node -- node -e "x"`, `setsid node -e "x"`, `ionice node -e "x"`, `chrt 1 node -e "x"`, `taskset 1 node -e "x"`,
+			"perl -e unlink+q,src/index.ts,", "ruby -e puts+1", "node -e 1", "watch ls", "flock f ls", "su x", "script out", "command bash x.sh", "poetry run bash x.sh"])
+			assert.ok(commandStop(c, []), c);
+		assert.equal(commandStop("npm run watch", []), undefined, "a word that names a runner is no program");
+		assert.equal(commandStop("poetry run pytest tests/a.py", []), undefined, "a wrapper that runs no interpreter");
 		for (const c of ['node --eval="x"', 'node -pe "x"', 'node --print "x"', 'node -r "./x"', 'node --require=./x "a"', 'node --import "x"', 'node --loader "x" a.js', 'python -c "x"', 'python3 -Bc "x"', 'python -m x -c "y"', 'ruby -ne "x"', 'ruby -E "x"', 'perl -E "x"', 'perl -p "x"', 'perl -n "x"', 'php -r "x"', 'awk "BEGIN{x}"', 'sed "s/a/b/" f', 'tclsh "x"', 'node --test "a\" -e \"x"'])
 			assert.ok(commandStop(c, []), c);
 		assert.equal(commandStop('git commit -m "use node for it"', []), undefined, "an interpreter's name in a quoted message is no command word");
