@@ -49,6 +49,7 @@ src/
   tier2-lists.ts    the built-in Tier 2 lists, and what tier2Exclude may remove
   types.ts          shared types
   ci-types.ts       the data of a CI job (CiState, Scenario, Handoff)
+  actions-types.ts  the Actions interface: git and GitHub side effects, swappable in tests
   ci.ts             headless mode
   ci-checks.ts      CI: test and Tier 2 checks
   ci-pack.ts        CI: product-pack.yml
@@ -86,7 +87,7 @@ scripts/setup.sh    hooks and tests
     v
   flow.ts  ---->  Engine   (types.ts)  <--  engine.ts: PiEngine
     |                                        engines/durable.ts: DurableEngine
-    |       ---->  Actions  (types.ts)  <--  actions.ts: GitActions
+    |       ---->  Actions  (actions-types.ts)  <--  actions.ts: GitActions
     |                                        ci.ts: CiGitActions
     v
   store.ts
