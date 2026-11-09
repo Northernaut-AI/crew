@@ -233,13 +233,19 @@ function partStop(words: string[]): string | undefined {
  */
 export function commandStop(command: string, tier2: Tier2Glob[], scripts: ScriptNames = []): string | undefined {
 	const shape = notPlain(command, scripts);
-	if (shape) return shape;
-	const parts = plainWords(command);
+	let parts: string[][];
+	try {
+		parts = plainWords(command);
+	} catch {
+		return shape; // crew cannot read its words: `notPlain` says why
+	}
+	// The stop list's reason first, when it has one: it says more than "not a program crew knows" (both stop).
 	for (const words of parts) {
 		const stop = partStop(words);
 		if (stop) return stop;
 	}
 	if (MIGRATES.test(bare(command))) return "it can run a migration";
+	if (shape) return shape;
 	// The words split further, and also whole as the shell reads them: a quoted path with a space is one path.
 	const words = [...bare(command).split(/[\s;&|=,]+/), ...parts.flat()].filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
 	const note = listStopNote(words.map((path) => ({ path, status: "modified" as const, removed: 0 })), tier2);

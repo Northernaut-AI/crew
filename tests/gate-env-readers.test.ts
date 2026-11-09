@@ -13,19 +13,19 @@ import { fakePiRepo, fixtureEnv, makeJob } from "./fake-job.ts";
 import * as fixtureRules from "./fixtures/gate-rules.ts";
 
 describe("#217: the judge and the precedents ask the gate's environment readers too", () => {
-	const piRepoWithExtraReader = () => fakePiRepo("show-config");
+	const piRepoWithExtraReader = () => fakePiRepo("ls config");
 
 	test("an environment reader only the gate knows is never granted by the judge nor replayed as a precedent", async () => {
 		const env = await envReaderFor(mkdtempSync(join(tmpdir(), "crew-cwd-")), piRepoWithExtraReader());
-		assert.equal(env("show-config"), true);
+		assert.equal(env("ls config"), true);
 		assert.equal(env("npm test"), false);
-		assert.equal(readsEnvAny("show-config", fixtureRules, "/r"), false, "the fixture's own readers do not know it");
-		const job = { id: "j1", repo: "/r", task: "t", steps: [], repoCommands: ["show-config"] } as unknown as Job;
-		assert.equal(judgeRefusal(job, { command: "show-config", reason: "Unchecked command" }, mkdtempSync(join(tmpdir(), "crew-h-")), fixtureEnv), undefined, "without the gate's extra reader the judge could grant it");
-		assert.match(judgeRefusal(job, { command: "show-config", reason: "Unchecked command" }, mkdtempSync(join(tmpdir(), "crew-h-")), env) ?? "", /reads the environment/);
+		assert.equal(readsEnvAny("ls config", fixtureRules, "/r"), false, "the fixture's own readers do not know it");
+		const job = { id: "j1", repo: "/r", task: "t", steps: [], repoCommands: ["ls config"] } as unknown as Job;
+		assert.equal(judgeRefusal(job, { command: "ls config", reason: "Unchecked command" }, mkdtempSync(join(tmpdir(), "crew-h-")), fixtureEnv), undefined, "without the gate's extra reader the judge could grant it");
+		assert.match(judgeRefusal(job, { command: "ls config", reason: "Unchecked command" }, mkdtempSync(join(tmpdir(), "crew-h-")), env) ?? "", /reads the environment/);
 		const home = mkdtempSync(join(tmpdir(), "crew-prec-"));
-		recordDecisions(home, { id: "j0", repo: "/r" }, ["show-config", "npm test"], "granted", "person");
-		assert.deepEqual(precedentsFor(home, { repo: "/r" }, fixtureEnv).granted.sort(), ["npm test", "show-config"], "without it, the precedent would replay");
+		recordDecisions(home, { id: "j0", repo: "/r" }, ["ls config", "npm test"], "granted", "person");
+		assert.deepEqual(precedentsFor(home, { repo: "/r" }, fixtureEnv).granted.sort(), ["ls config", "npm test"], "without it, the precedent would replay");
 		assert.deepEqual(precedentsFor(home, { repo: "/r" }, env).granted, ["npm test"]);
 	});
 
@@ -33,19 +33,19 @@ describe("#217: the judge and the precedents ask the gate's environment readers 
 		const was = process.env.CREW_PI_REPO;
 		process.env.CREW_PI_REPO = piRepoWithExtraReader();
 		t.after(() => (was === undefined ? delete process.env.CREW_PI_REPO : (process.env.CREW_PI_REPO = was)));
-		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: "show-config", reason: "Jev: possibly destructive (10%)", jev: 0.1 }] }], start: { skipPlanApproval: true } });
-		recordDecisions(m.home, { id: "j0", repo: "/repo" }, ["show-config", "npm test"], "granted", "person");
+		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: "ls config", reason: "Jev: possibly destructive (10%)", jev: 0.1 }] }], start: { skipPlanApproval: true } });
+		recordDecisions(m.home, { id: "j0", repo: "/repo" }, ["ls config", "npm test"], "granted", "person");
 		const job = await m.run();
 		assert.equal(job.status, "needs_human");
 		assert.deepEqual(job.steps.find((s) => s.role === "worker")?.precedents, ["npm test"]);
-		assert.match(job.answers?.find((a) => a.kind === "judge")?.text ?? "", /may not grant: show-config: it reads the environment/);
+		assert.match(job.answers?.find((a) => a.kind === "judge")?.text ?? "", /may not grant: ls config: it reads the environment/);
 	});
 
 	test("a normal install, no CREW_PI_REPO: crew reads the rules of the gate package Pi installed, so the judge and the precedents work", async (t) => {
 		const was = { repo: process.env.CREW_PI_REPO, pi: process.env.PI_CODING_AGENT_DIR };
 		const pi = mkdtempSync(join(tmpdir(), "crew-pi-home-"));
 		writeFileSync(join(pi, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
-		fakePiRepo("show-config", join(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi"));
+		fakePiRepo("ls config", join(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi"));
 		delete process.env.CREW_PI_REPO;
 		process.env.PI_CODING_AGENT_DIR = pi;
 		t.after(() => {
@@ -54,13 +54,13 @@ describe("#217: the judge and the precedents ask the gate's environment readers 
 		assert.equal(gateRulesRepo(), resolve(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi"));
 		const env = await envReaderFor(mkdtempSync(join(tmpdir(), "crew-cwd-")));
 		assert.equal(env("npm test"), false, "rules loaded: not every command is a reader");
-		assert.equal(env("show-config"), true, "the installed package's own reader");
+		assert.equal(env("ls config"), true, "the installed package's own reader");
 		const job = { id: "j1", repo: "/r", task: "t", steps: [], repoCommands: ["npm run lint"] } as unknown as Job;
 		assert.equal(judgeRefusal(job, { command: "npm run lint", reason: "Unchecked command" }, mkdtempSync(join(tmpdir(), "crew-h-")), env), undefined, "the judge may grant");
-		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: "show-config", reason: "Jev: possibly destructive (10%)", jev: 0.1 }] }], start: { skipPlanApproval: true } });
-		recordDecisions(m.home, { id: "j0", repo: "/repo" }, ["npm test", "show-config"], "granted", "person");
+		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: "ls config", reason: "Jev: possibly destructive (10%)", jev: 0.1 }] }], start: { skipPlanApproval: true } });
+		recordDecisions(m.home, { id: "j0", repo: "/repo" }, ["npm test", "ls config"], "granted", "person");
 		const parked = await m.run();
-		assert.deepEqual(parked.steps.find((s) => s.role === "worker")?.precedents, ["npm test"], "the precedent replays; the installed reader keeps show-config out");
+		assert.deepEqual(parked.steps.find((s) => s.role === "worker")?.precedents, ["npm test"], "the precedent replays; the installed reader keeps ls config out");
 		process.env.PI_CODING_AGENT_DIR = join(pi, "nowhere");
 		assert.notEqual(gateRulesRepo(), resolve(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi"), "no install there: ~/dev/northernaut-pi last");
 	});
