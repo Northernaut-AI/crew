@@ -392,10 +392,13 @@ describe("layer 2: the judge (#208)", () => {
 		// I-C: coverage, tox and nox run other code.
 		for (const c of ["python3 -m coverage run -m pip install evilpkg", "python3 -m coverage run -m http.server 8000", "python3 -m coverage report", "python3 -m tox", "python3 -m nox"])
 			assert.match(commandStop(c, []) ?? "", /form crew does not read as plain/, c);
+		// review I6: never gh auth in any form, nor an option that prints a token or secret.
+		for (const c of ["gh auth status", "gh auth status --show-token", "gh auth status -t", "gh auth token", "gh auth token --hostname github.com", "gh auth login", "gh auth setup-git", "gh pr view 3 --show-token", "gh status --show-secret"])
+			assert.match(commandStop(c, []) ?? "", /form crew does not read as plain/, c);
 		// The options of known programs that run another program.
 		for (const c of ["rg --pre ./x.sh foo src", "rg --pre=x foo", "sort --compress-program x a.txt", "find . -exec node {} +", "find . -execdir x", "go test -exec x ./...", "go vet -vettool x", "cargo test --config x", "gh api repos/x", "gh pr merge 1", "git difftool", "git rebase -x x main", "git grep -O x foo", "pytest -p x", "npm test -- --import=data:x", "pnpm add x", "yarn watch"])
 			assert.ok(commandStop(c, []), c);
-		for (const c of ['node --test "tests/a b.test.ts"', "python3 -m pytest tests", "python3 scripts/check.py", "node --version", "deno test", "git status", "rg foo src", "npm test", "gh pr view 3", "gh auth status", "yarn build", "pnpm run lint", "find . -name x", "sort a.txt", "cd src && ls", "which node", "go test ./...", "cargo test"])
+		for (const c of ['node --test "tests/a b.test.ts"', "python3 -m pytest tests", "python3 scripts/check.py", "node --version", "deno test", "git status", "rg foo src", "npm test", "gh pr view 3", "yarn build", "pnpm run lint", "find . -name x", "sort a.txt", "cd src && ls", "which node", "go test ./...", "cargo test"])
 			assert.equal(commandStop(c, []), undefined, c);
 	});
 });

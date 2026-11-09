@@ -110,8 +110,12 @@ const packageManager = (shorthand: boolean): Form => ([first, ...args], scripts)
 };
 /** git: the stop list (src/list-stops.ts `partStop`) refuses its writes outside the tree and `-c`; here, the options that run a program. */
 const git: Form = (args) => !args.some((a) => /^(-x|--exec(=|$)|-O|--open-files-in-pager|--upload-pack|--receive-pack|--extcmd|--tool|--ext-diff)/.test(a) || ["difftool", "mergetool", "bisect"].includes(a));
-/** gh: its read forms only (`gh pr view`, `gh run list`, `gh auth status`, ...). */
-const gh: Form = ([group, action]) => (group === "auth" && action === "status") || group === "status" || (["pr", "issue", "run", "repo", "release", "workflow"].includes(group ?? "") && ["view", "list", "status", "diff", "checks"].includes(action ?? ""));
+/** gh: its read forms only (`gh pr view`, `gh run list`, ...). Never `gh auth` in any form, nor an option that prints a token or secret (review I6). */
+const gh: Form = (args) => {
+	const [group, action] = args;
+	if (group === "auth" || args.some((a) => /^--show-(token|secret)/.test(a))) return false;
+	return group === "status" || (["pr", "issue", "run", "repo", "release", "workflow"].includes(group ?? "") && ["view", "list", "status", "diff", "checks"].includes(action ?? ""));
+};
 
 /**
  * The forms an interpreter may take (fix round 4, review I1), `args` after the interpreter word `name`; true: plain. Every other
