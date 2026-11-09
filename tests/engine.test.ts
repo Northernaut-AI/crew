@@ -219,7 +219,7 @@ test("#209: a Pi step gets no ssh agent, askpass or credential helper, in any le
 		delete process.env.KEEP_ME;
 	}
 	const seen = readFileSync(join(dir, "env"), "utf8");
-	const crewOwn: Record<string, string> = { GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass='", GCM_INTERACTIVE: "never" }; // #211: crew's no-login values, not yours
+	const crewOwn: Record<string, string> = { GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass=' 'http.extraHeader='", GCM_INTERACTIVE: "never" }; // #211: crew's no-login values, not yours
 	for (const k of Object.keys(LOGIN_ACCESS_ENV)) if (crewOwn[k]) assert.ok(seen.split("\n").includes(`${k}=${crewOwn[k]}`), k);
 	else assert.doesNotMatch(seen, new RegExp(`^${k}=`, "m"), k);
 	assert.match(seen, /^KEEP_ME=yes$/m);

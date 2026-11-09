@@ -873,7 +873,7 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		}
 		const seen = JSON.parse(readFileSync(out, "utf8")) as Record<string, string>;
 		for (const k of ["GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]) assert.equal(seen[k], undefined, k);
-		assert.deepEqual([seen.GIT_CONFIG_PARAMETERS, seen.GIT_TERMINAL_PROMPT, seen.CI], ["'credential.helper=' 'core.askPass='", "0", "1"]);
+		assert.deepEqual([seen.GIT_CONFIG_PARAMETERS, seen.GIT_TERMINAL_PROMPT, seen.CI], ["'credential.helper=' 'core.askPass=' 'http.extraHeader='", "0", "1"]);
 	});
 
 	test("PiEngine: CI drops the GitHub token from Pi's environment, sets CREW_ROLE and the job's allowlist, grants and Tier 2 globs (Windows and Linux)", async () => {

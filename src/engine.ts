@@ -193,10 +193,11 @@ function emptyDir(): string {
 /**
  * Every step's git (#211, local steps as CI's, #47): an empty credential helper list (an empty value resets it, at command-line scope, so it
  * beats every config file, Apple's and Git Credential Manager's included), no `core.askPass` from your config (review I3; GIT_ASKPASS and
- * SSH_ASKPASS are dropped as `isLoginAccess`) and no terminal prompt. Crew's own push runs in crew's process and keeps yours.
+ * SSH_ASKPASS are dropped as `isLoginAccess`), no generic `http.extraHeader` (a header with a token) and no terminal prompt. Crew's own push
+ * runs in crew's process and keeps yours. Defence in depth, not a boundary: a URL-scoped header, a token in a URL, ssh keys stay (security.md).
  * One variable with a non-empty value: Windows and some shells drop an empty one. Crew's own: the step's own GIT_CONFIG_* are gone (#209).
  */
-const NO_GIT_LOGIN = { GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass='", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+const NO_GIT_LOGIN = { GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass=' 'http.extraHeader='", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
 /** Code a worker wrote that crew runs on the host, outside the gate (the test command, review I5): no way to log in as you that a step lacks, `NO_GIT_LOGIN`. */
 export const withoutGitLogin = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...Object.fromEntries(Object.entries(env).filter(([k]) => !isLoginAccess(k))), ...NO_GIT_LOGIN });
 

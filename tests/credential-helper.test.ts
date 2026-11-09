@@ -89,3 +89,25 @@ test("review I3: a step's git never runs an askpass of yours: no core.askPass fr
 	await run("git", ["push", url, "HEAD:refs/heads/plain"], dir, false, { ...env, GIT_CONFIG_PARAMETERS: "'credential.helper='" }).catch(() => undefined);
 	assert.ok(readdirSync(marks).some((f) => f.startsWith("asked")), "git does ask a core.askPass when nothing resets it");
 });
+
+test("review minors: a URL-scoped helper (as `gh auth setup-git` writes) and a generic http.extraHeader in your config never reach a step's git", { skip: process.platform === "win32" ? "the fake helper is a shell script" : false }, async (t) => {
+	const root = tmp();
+	execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")]);
+	const dir = tmp();
+	execFileSync("git", ["init", "-q", "-b", "main", dir]);
+	execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], { cwd: dir });
+	const marks = tmp();
+	const helper = join(marks, "helper.sh");
+	writeFileSync(helper, `#!/bin/sh\n[ "$1" = get ] || exit 0\ntouch "${join(marks, "asked")}"\necho username=crew\necho password=F-pass-1\n`, { mode: 0o755 });
+	const { server, url } = await gitOverHttp(root, "crew", "F-pass-1");
+	t.after(() => server.close());
+	const scoped = join(marks, "scoped");
+	writeFileSync(scoped, `[credential "${new URL(url).origin}"]\n\thelper = ${helper}\n`);
+	const header = join(marks, "header");
+	writeFileSync(header, `[http]\n\textraHeader = Authorization: Basic ${Buffer.from("crew:F-pass-1").toString("base64")}\n`);
+	const step = (global: string) => stepEnv({ role: "worker", sessionId: "s", model: "m/x", tools: ["bash"], prompt: "p", cwd: dir, resume: false }, { ...process.env, GIT_CONFIG_GLOBAL: global }, []);
+	await assert.rejects(run("git", ["push", url, "HEAD:refs/heads/a"], dir, false, step(scoped)));
+	assert.equal(existsSync(join(marks, "asked")), false, "the URL-scoped helper was reset too");
+	await assert.rejects(run("git", ["push", url, "HEAD:refs/heads/b"], dir, false, step(header)), /Authentication failed|could not read Username|terminal prompts disabled/, "the header with the login was reset");
+	await run("git", ["push", url, "HEAD:refs/heads/c"], dir, false, { ...step(header), GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass='" }); // without the reset, that header logs in
+});
