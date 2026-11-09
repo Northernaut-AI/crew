@@ -162,6 +162,7 @@ export async function fileFindings(actions: FilingActions, job: Job, save: () =>
 	}
 	const left = which.filter((f) => !f.issueUrl);
 	if (!left.length) return undefined;
+	if (offGitHub) return `${NOT_FILED} ${left.length} issue(s): origin is not a GitHub host, so file them by hand (\`crew issues ${job.id}\` lists them)`; // a retry could never work
 	const failed = left.find((f) => f.error);
 	return `${NOT_FILED} ${left.length} issue(s)${failed ? `, first error: ${failed.error}` : ""}. Retry: crew issues ${job.id} --file`;
 }
