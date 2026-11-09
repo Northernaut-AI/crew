@@ -145,6 +145,11 @@ describe("deny and continue (#221, ruling 1)", () => {
 		sendUndeny(m.store.dir, job.id, "bbbbbbbbbbbb");
 		assert.deepEqual(takeUndenies(m.store.dir, job.id), ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
 		assert.deepEqual(takeUndenies(m.store.dir, job.id), [], "taken once");
+		writeFileSync(join(m.store.dir, `${job.id}.undeny.taken`), "cccccccccccc\nnot an id\n"); // a crash between the move and the read
+		sendUndeny(m.store.dir, job.id, "dddddddddddd");
+		assert.deepEqual(takeUndenies(m.store.dir, job.id), ["cccccccccccc", "dddddddddddd"], "a left .taken is read too; a bad line is dropped, the rest count");
+		assert.equal(existsSync(join(m.store.dir, `${job.id}.undeny.taken`)), false);
+		writeFileSync(join(m.store.dir, `${job.id}.undeny.taken`), "eeeeeeeeeeee\n");
 		writeFileSync(join(m.store.dir, `${job.id}.lock`), JSON.stringify({ token: "other", pid: 4_000_000, startedAt: "" })); // another process runs it
 		const sent = await m.crew.approve(job.id, undefined, denyId(CHECK));
 		assert.match(sent.note ?? "", /the undo is sent: the process that runs this job takes it before its next step/);
@@ -155,6 +160,7 @@ describe("deny and continue (#221, ruling 1)", () => {
 		await m.crew.reject(job.id);
 		await deleteJob(m.store, { removeWorktree: async () => {} }, job.id);
 		assert.equal(existsSync(join(m.store.dir, `${job.id}.undeny`)), false, "crew delete removes it");
+		assert.equal(existsSync(join(m.store.dir, `${job.id}.undeny.taken`)), false, "and one a crash left taken");
 	});
 
 	test("crew status keeps every open deny on screen, with its undo id, past the last 5 answers", () => {

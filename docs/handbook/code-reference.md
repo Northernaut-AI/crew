@@ -416,7 +416,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
 | `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
 | `dropSentCap` | Removes a sent cap; `crew delete` calls it. |
-| `sendUndeny`, `takeUndenies`, `dropUndenies` | A person's undo of a deny without them for a job another process runs (#221): `<jobs>/<id>.undeny`, one deny id a line, one append each (two senders lose none). Taken once: the file is moved aside first. `crew delete` removes it. |
+| `sendUndeny`, `takeUndenies`, `dropUndenies` | A person's undo of a deny without them for a job another process runs (#221): `<jobs>/<id>.undeny`, one deny id a line, one append each (two senders lose none). Taken once by the lock holder: the file is moved aside to `.taken` first, and a `.taken` a crash left is read too; a line that is no deny id is dropped with a message. `crew delete` removes both. |
 | `sendCostCap`, `takeSentCap` | A person's new cost cap for a job another process runs (#113): `<jobs>/<id>.cap`, as the cancel request. The runner takes it once, at its next check. Writing the job file instead would be lost, because the runner saves its own copy after each step. |
 
 ## src/engine.ts

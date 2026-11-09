@@ -147,24 +147,36 @@ export function takeSentCap(dir: string, id: string): unknown {
  */
 export const sendUndeny = (dir: string, id: string, denyId: string): void => appendFileSync(undenyFile(dir, id), `${denyId}\n`);
 
-/** The deny ids sent for this job, once: the file is moved aside first, so an id sent meanwhile goes to a new file. A bad line is an error. */
+/**
+ * The deny ids sent for this job, once. Only the job's lock holder takes them, so the file is moved aside to one `.taken` name first (an id
+ * sent meanwhile goes to a new file), and a `.taken` left by a crash between the move and the read is read too, not lost. A line that is no
+ * deny id is dropped with a message; the others count.
+ */
 export function takeUndenies(dir: string, id: string): string[] {
 	const file = undenyFile(dir, id);
-	const taken = `${file}.${process.pid}.taken`;
+	const taken = `${file}.taken`;
 	try {
-		renameSync(file, taken);
+		if (!existsSync(taken)) renameSync(file, taken);
+		else if (existsSync(file)) {
+			appendFileSync(taken, readFileSync(file, "utf8")); // a crash left one: both count
+			rmSync(file);
+		}
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-		throw e;
+		if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
 	}
-	const ids = readFileSync(taken, "utf8").split("\n").filter(Boolean);
+	if (!existsSync(taken)) return [];
+	const lines = readFileSync(taken, "utf8").split("\n").filter(Boolean);
 	rmSync(taken, { force: true });
-	if (!ids.every((x) => /^[0-9a-f]{12}$/.test(x))) throw new Error(`the undo sent for job ${id} is not a list of deny ids`);
-	return ids;
+	const bad = lines.filter((x) => !/^[0-9a-f]{12}$/.test(x));
+	if (bad.length) console.error(`crew: dropped ${bad.length} line(s) of the undo sent for job ${id}: not a deny id`);
+	return lines.filter((x) => !bad.includes(x));
 }
 
-/** Removes the undos sent for a job that is deleted: nothing will take them. */
-export const dropUndenies = (dir: string, id: string): void => rmSync(undenyFile(dir, id), { force: true });
+/** Removes the undos sent for a job that is deleted (also one a crash left taken): nothing will take them. */
+export const dropUndenies = (dir: string, id: string): void => {
+	rmSync(undenyFile(dir, id), { force: true });
+	rmSync(`${undenyFile(dir, id)}.taken`, { force: true });
+};
 
 /** Removes a cap sent for a job that is deleted (#113): nothing will take it. */
 export const dropSentCap = (dir: string, id: string): void => rmSync(capFile(dir, id), { force: true });
