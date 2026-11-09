@@ -252,7 +252,7 @@ resume, steps, cost, PR link), **Board** (dry run, start), **Logs** (all, or by 
 **Improve**, **Settings** (models and reasoning for each role, for all folders or one folder; **Run without approval**;
 **File issues automatically**; **When a plan touches Tier 2**: Ask me, Proposal only or Skip on Auto-pick, the `tier2` setting; **Files that need a person**:
 the Tier 2 paths, one row each, checked as you type), **System** (read-only: Pi, the northernaut-pi package and its gate version, MCP/Arc, gh, Claude Code with `CREW_ENGINE=claude`,
-where Jev gets its key (`TYPESAFE_API_KEY`, or Pi's login by `pi auth check`; crew never reads Pi's `auth.json`), worktrees, board lock, Pi sessions, skills, `improve/*` branches).
+where Jev gets its key (`TYPESAFE_API_KEY`, or Pi's login by `pi auth check`; crew never reads Pi's `auth.json`), Pi's logins for the providers of your models (the same check, names only), worktrees, board lock, Pi sessions, skills, `improve/*` branches).
 
 - **Phone setup:** run `crew panel --host <your Tailscale IP>`, open the printed link once on the phone
   (the token is in the `#` part of the link and is not sent to the server). It is kept on the phone.

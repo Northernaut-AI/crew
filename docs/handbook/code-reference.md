@@ -29,6 +29,7 @@ src/
   base-sync.ts      keeps a local job on the latest base branch
   store.ts          the logbook
   job-lock.ts       one process per job
+  lock-wait.ts      waits for a lock while its holder beats (start lock, spending reservations)
   engine.ts         runs Pi
   engines/          select.ts, durable.ts, durable-gate.ts, claude*.ts, jev.ts, jev-broker.ts
   sandbox.ts        Docker sandbox for local jobs
@@ -216,7 +217,7 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | `tidyAsks` | A job that leaves `needs_human` waits on nothing; a cancelled or done job keeps no grant and no `--result` text. |
 | `grantedTo` | The grant of one step: its job's `grants`, for that role and round only. Never in CI. |
 | `endGrant` | When a step finished: the grant is cleared (the step it was for keeps it in `granted`), and a worker or reviewer step clears the person's `--result` text. |
-| `warnUnchecked` | #69, at each step start: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev), and clears it otherwise. |
+| `warnUnchecked` | #69, at each step start: sets `gateWarning` when every command the gate cannot check will park the job (no Jev key and no allowed list, or an engine with no Jev), and clears it otherwise. The key (`knownJevKey`, else `hasJevKey`, which can block up to 5 s) is looked up only for a Pi job with no allowed list, never for CI, crew-plain or an engine with no Jev (#212). |
 
 ## src/step-guard.ts
 
@@ -425,6 +426,14 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `sendUndeny`, `takeUndenies`, `dropUndenies` | A person's undo of a deny without them for a job another process runs (#221): `<jobs>/<id>.undeny`, one deny id a line, one append each (two senders lose none). Taken once by the lock holder: the file is moved aside to `.taken` first, and a `.taken` a crash left is read too; a line that is no deny id is dropped with a message. `crew delete` removes both. |
 | `sendCostCap`, `takeSentCap` | A person's new cost cap for a job another process runs (#113): `<jobs>/<id>.cap`, as the cancel request. The runner takes it once, at its next check. Writing the job file instead would be lost, because the runner saves its own copy after each step. |
 
+## src/lock-wait.ts
+
+The one wait for a lock that another crew process may hold (#225): the checkout start lock and the spending reservations.
+
+| Name | Purpose |
+| --- | --- |
+| `withWaitedLock` | Runs work under `<dir>/<id>.lock`, the job lock's file lock, for the checkout start lock and the spending reservations. Waits while another crew process holds the lock and its heartbeat is fresh, however long, up to an optional `maxWaitMs`, then throws "crew waited <n> s for <lock> (<file>): another crew process (pid <pid>) holds it and keeps it fresh ..."; a stale lock (30 s) is taken over. A take that keeps failing for 2 s with no live holder (not a wait: a folder it cannot write, say) throws "crew could not take <lock> (<file>): ..."; a shorter failure (a holder that let go meanwhile, a create Windows refuses while the old file is being deleted) is retried. An error of the work itself is never retried. |
+
 ## src/engine.ts
 
 | Name | Purpose |
@@ -626,7 +635,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `capHandedOver` | Whether `crew resume --cost-cap` only hands the cap over (a crew process holds the job, or it waits for a person) and runs nothing. The panel runner lets only such a resume past its busy checks. Same rule as `canChangeCap` in the page. |
 | `remainingUsd` | What a job's next step may still spend: its cap less its spend, or the spending cap less the window's spend and what other jobs' running steps reserved (#200), whichever is less. `runWithFallback` puts it on the step's request (`budgetUsd`), for Claude Code's `--max-budget-usd` (#172). With `reserved` false: real spend only (`reserveBudget` uses it to decide whether to wait). `storeCapReached`, and so `budgetStop` and `refuseNewJob`, count real spend only: a reservation never stops or refuses a job. |
 | `Reservation`, `RESERVATION_MAX_AGE_MS`, `reservationsFile`, `openReservations`, `reservedUsd` | The spending reservations of running Claude Code steps (#200): `<CREW_HOME>/spend-reservations.json`, a list of `{ job, step, usd, at, pid }`, at most one per job. One whose pid no longer runs is dropped at once; one older than `RESERVATION_MAX_AGE_MS` (1 hour: the engines' 45 min step timeout and a margin) too, as a backstop. No file: none. A file that does not parse, or an entry with no `job`, number `usd` or `at`, or a `pid` that is no positive integer, throws with the file's path and "Delete the file when no job runs". `reservedUsd`: what they hold, but one job's. |
-| `reserveBudget`, `RESERVE_POLL_MS`, `RESERVE_WAIT_MS` | Reserves what a step may spend (`remainingUsd`, read under the lock `spend-reservations` in the jobs folder, the job lock's file lock, waiting up to 5 s for another process, retrying any failed take: a holder that let go meanwhile, or a create that Windows refuses while the old file is still being deleted), and returns it with `release`. A job's older reservation is replaced. Under $0.01 left after the others' reservations while real spend is under the cap: it checks again every `RESERVE_POLL_MS` (30 s), for at most `RESERVE_WAIT_MS` (10 min), stops on the job's reject, then throws a resumable error that names the waiting. Under $0.01 by real spend: returns it (the step refuses to start, the loop stops the job as over budget). No spending cap: no file and no lock. |
+| `reserveBudget`, `RESERVE_POLL_MS`, `RESERVE_WAIT_MS`, `RESERVATIONS_LOCK_WAIT_MS` | Reserves what a step may spend (`remainingUsd`, read under the lock `spend-reservations` in the jobs folder, the job lock's file lock, by `withWaitedLock` (#225): another process's lock is waited for while its heartbeat is fresh, up to `RESERVATIONS_LOCK_WAIT_MS` (60 s, `lockWaitMs` in tests), then a clear error; a stale one is taken over), and returns it with `release`. A job's older reservation is replaced. Under $0.01 left after the others' reservations while real spend is under the cap: it checks again every `RESERVE_POLL_MS` (30 s), for at most `RESERVE_WAIT_MS` (10 min), stops on the job's reject, then throws a resumable error that names the waiting. Under $0.01 by real spend: returns it (the step refuses to start, the loop stops the job as over budget). No spending cap: no file and no lock. |
 | `budgetStop` | Why a job stops before its next model step: a cap a person sent is taken first (#113), then its own cap, then the spending cap. Undefined at pushing and for a waiting job. |
 | `checkCostCap` | Checks a person's new cap for one job (#113) before anything changes: not a CI job, not done, cancelled or failed for good; above 0 and at most $50; for an over-budget job, above what it spent. |
 | `askCostCap` | `crew resume --cost-cap` on a job another process runs: checks the cap, hands it to that process (`sendCostCap`) and starts no second runner. If that process let go meanwhile, it takes the cap itself under the job's lock. Returns the job as it will be, with a note. |
@@ -749,7 +758,7 @@ The base branch (#131), for `src/actions.ts`.
 | `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws, and so does a fetch that takes longer than `FETCH_TIMEOUT_MS` (5 minutes), so a hung network or ssh prompt falls back as a failed fetch does. |
 | `FETCH_TIMEOUT_MS`, `LS_REMOTE_TIMEOUT_MS` | How long crew's own fetch (5 minutes) and `ls-remote` (1 minute: the default branch, `remoteSha`) may take. |
 | `startAt`, `StartAt` | Where a local job asked for in your checkout starts (#115), read without changing the checkout: in it when HEAD is on the base with every commit of `origin/<base>`; else a worktree from `origin/<base>`'s commit, with the note for the job's first stop, which counts your local commits on a diverged base that the job leaves out. A failed fetch: your local base, and the note says so with git's first line (redacted). `prepareBranch` returns it; `prepareTree` makes the worktree. |
-| `withCheckoutLock`, `checkoutLock` | One crew process at a time starts a job in one checkout (`<CREW_HOME>/checkout-locks/checkout-<hash>.lock`). The holder's lock has a heartbeat (every 5 s): crew waits as long as it beats, however long, and takes over a lock whose beat stopped (30 s); a lock it cannot take is reported as "crew could not take the start lock of <checkout>"; `prepareBranch` reads HEAD again under it and takes a worktree when another job switched the checkout (review minor). |
+| `withCheckoutLock`, `checkoutLock` | One crew process at a time starts a job in one checkout (`<CREW_HOME>/checkout-locks/checkout-<hash>.lock`), by `withWaitedLock` with no limit (src/lock-wait.ts). The holder's lock has a heartbeat (every 5 s): crew waits as long as it beats, however long, and takes over a lock whose beat stopped (30 s); a lock it cannot take is reported as "crew could not take the start lock of <checkout>"; `prepareBranch` reads HEAD again under it and takes a worktree when another job switched the checkout (review minor). |
 | `SAFE_BRANCH` | The branch name pattern (no option, glob, shell character or `..`); `src/actions.ts` re-exports it. |
 | `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
 | `mergeHead` | The commit a merge in progress waits to conclude. |
@@ -1302,6 +1311,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
 | `mcpServerNames` | Names only, never values. |
+| `configuredProviders` | The providers of the models in `settings.json` (the defaults, the global models and every folder's, fallbacks included; no `.crew.json`), for the Provider logins row (#212). With the Claude Code engine, `anthropic` is left out. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
 | `gateRulesFile` | The gate rules file crew loads (`gateRulesSource`), or nothing. The Permission gate and Claude Code gate rules checks name its source and commit (`git rev-parse`), and every other copy (an installed or local-path package, the dev checkout) whose commit differs, which crew does not use; a warning when the source is older than the dev checkout or crew's pin (`rulesAgeProblem`). |
 | `claudePluginsCheck` | The System tab's `claude-plugins` row (#195): `allowedSkills` (with no project) and `copyAllowedSkills` into a folder deleted after, with every crew tool; `ok` with your skills' names, or `fail` with the reason every step would refuse. |

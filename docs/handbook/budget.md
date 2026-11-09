@@ -184,7 +184,7 @@ The cap is reached when the spend is at the cap or above it. Crew checks it befo
 
 ### Steps that run at the same time (#200)
 
-A Claude Code step (`CREW_ENGINE=claude`, an `anthropic/*` model) is held to a budget (`--max-budget-usd`). When it starts, crew reserves that budget in `<CREW_HOME>/spend-reservations.json` (job, step, amount, time, the crew process's pid), under a lock (`<CREW_HOME>/jobs/spend-reservations.lock`). A reservation is not spend: it never stops or refuses a job. It only lowers the budget the next Claude Code step gets, so two steps that run at the same time cannot together pass the cap.
+A Claude Code step (`CREW_ENGINE=claude`, an `anthropic/*` model) is held to a budget (`--max-budget-usd`). When it starts, crew reserves that budget in `<CREW_HOME>/spend-reservations.json` (job, step, amount, time, the crew process's pid), under a lock (`<CREW_HOME>/jobs/spend-reservations.lock`). Another crew process's lock is waited for while that process runs and keeps the lock fresh (#225), for at most 60 seconds; then the step fails with "crew waited 60 s for the lock of crew's spending reservations ...". A lock left by a crashed process (no heartbeat for 30 seconds) is taken over. A reservation is not spend: it never stops or refuses a job. It only lowers the budget the next Claude Code step gets, so two steps that run at the same time cannot together pass the cap.
 
 | Case | What happens |
 | --- | --- |
