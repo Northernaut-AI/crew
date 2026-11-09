@@ -1,7 +1,9 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
+import { withJobLock } from "./job-lock.ts";
 import type { FileChange } from "./list-stops.ts";
 import { noHooks, run } from "./run.ts";
 
@@ -58,6 +60,31 @@ export async function startAt(repo: string, from: string): Promise<StartAt> {
 	const mine = Number(await run("git", ["rev-list", "--count", `${origin}..refs/heads/${from}`], repo).catch(() => "0")); // a diverged base: your own commits
 	const left = mine > 0 ? `; your ${mine} local commit${mine === 1 ? "" : "s"} on ${from} ${mine === 1 ? "is" : "are"} not in the job` : "";
 	return { from, sha: origin, note: `${why}: the job starts from origin/${from} (${origin.slice(0, 7)}) in its own worktree; your checkout is untouched${left}` };
+}
+
+/** The lock of one checkout, for `withCheckoutLock`: in crew's home, named by the checkout's real path. */
+export const checkoutLock = (repo: string): { dir: string; id: string } => ({
+	dir: join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "checkout-locks"),
+	id: `checkout-${createHash("sha256").update(realpathSync(repo)).digest("hex").slice(0, 16)}`,
+});
+
+/**
+ * Runs `work` while no other crew process starts a job in the same checkout (review minor: two `crew run`s at once both saw HEAD on the
+ * base, and the second switched the checkout under the first). Waits up to 30 seconds for the other process; an error of `work` itself is
+ * never retried. Within one process the lock is shared (src/job-lock.ts), so `work` reads HEAD again itself.
+ */
+export async function withCheckoutLock<T>(repo: string, work: () => Promise<T>, waitMs = 30_000): Promise<T> {
+	const { dir, id } = checkoutLock(repo);
+	mkdirSync(dir, { recursive: true });
+	for (let waited = 0; ; waited += 250) {
+		let ran = false;
+		try {
+			return await withJobLock(dir, id, () => ((ran = true), work()));
+		} catch (e) {
+			if (ran || waited >= waitMs) throw e;
+			await new Promise((done) => setTimeout(done, 250));
+		}
+	}
 }
 
 /** `git merge-tree --write-tree`, which the base sync needs (#131), came with git 2.38. */

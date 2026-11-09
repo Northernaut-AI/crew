@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, gitIn, run } from "../src/actions.ts";
-import { fetchOrigin } from "../src/git-base.ts";
+import { checkoutLock, fetchOrigin } from "../src/git-base.ts";
 import { pinConfig } from "../src/git-guard.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "crew-actions-"));
@@ -250,6 +250,24 @@ describe("git actions", () => {
 			assert.equal(at?.sha, originSha);
 			assert.match(at?.note ?? "", /^your checkout is on a detached HEAD, not main: /);
 			assert.equal(git("rev-parse", "HEAD"), sha, "HEAD stays where you put it");
+		});
+
+		test("review minor: another crew process starting a job in the same checkout: crew waits for it, reads HEAD again, and takes a worktree", async () => {
+			const { dir, sha } = repo();
+			const g = (...a: string[]) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
+			const { dir: locks, id } = checkoutLock(dir);
+			mkdirSync(locks, { recursive: true });
+			const lock = join(locks, `${id}.lock`);
+			writeFileSync(lock, JSON.stringify({ token: "other", pid: process.ppid, startedAt: new Date().toISOString() })); // held by a live process
+			setTimeout(() => {
+				g("switch", "-q", "-c", "crew/other"); // what that job did, then it let go
+				rmSync(lock);
+			}, 600);
+			const at = await new GitActions().prepareBranch(dir, "crew/j1");
+			assert.equal(at?.sha, sha, "a worktree from origin/main");
+			assert.match(at?.note ?? "", /^your checkout is on crew\/other, not main/);
+			assert.equal(g("branch", "--show-current"), "crew/other", "the other job's branch stays checked out");
+			assert.equal(g("branch", "--list", "crew/j1"), "");
 		});
 
 		test("a local base ahead of origin is kept", async () => {

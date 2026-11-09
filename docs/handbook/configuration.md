@@ -398,6 +398,7 @@ All paths are under `CREW_HOME` (default `~/.crew`).
 ~/.crew/
   settings.json            your settings, mode 0600
   push-urls.json           per folder, the push URL crew last pushed to (#80)
+  checkout-locks/          one lock per checkout while a job starts in it (review minor)
   decisions.jsonl          your earlier answers per folder, and the judge's grants (#208, #180), one JSON line each, appended, mode 0600
   calls.jsonl              the calls that can wait, for the summary (#182), the newest 1000 kept, mode 0600
   jobs/<job>.json          the logbook, one file for each job

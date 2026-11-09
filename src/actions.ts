@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { riskMapAt, riskMapGlobs } from "./ci-checks.ts";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
-import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, LS_REMOTE_TIMEOUT_MS, mergeHead, SAFE_BRANCH, type StartAt, startAt } from "./git-base.ts";
+import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, LS_REMOTE_TIMEOUT_MS, mergeHead, SAFE_BRANCH, type StartAt, startAt, withCheckoutLock } from "./git-base.ts";
 import { push, pushUrl, remoteSha } from "./git-push.ts";
 import { branchTips, checkoutBranch, diffSummary, dropRefs, restoreCheckpoint, saveCheckpoint } from "./git-checkpoint.ts";
 import { GhBoard } from "./board.ts";
@@ -86,13 +86,18 @@ export class GitActions implements Actions {
 	async prepareBranch(repo: string, branch: string, base?: string): Promise<StartAt | void> {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to start from ${base}`);
 		await assertGitVersion(repo);
-		const at = await startAt(repo, base ?? (await defaultBranch(repo)));
+		const from = base ?? (await defaultBranch(repo));
+		const at = await startAt(repo, from);
 		if (at.sha) return at; // never a switch or a reset of your checkout: the job gets a worktree
-		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], repo); // a showUntrackedFiles=no config must not hide a file
-		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
-		await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
-		await run("git", ["switch", "-c", branch], repo);
-		return at.note ? at : undefined;
+		// Two jobs starting in one checkout (review minor): one at a time, and HEAD read again under the lock; another job took it: a worktree.
+		return withCheckoutLock(repo, async () => {
+			if ((await run("git", ["branch", "--show-current"], repo)) !== from) return startAt(repo, from);
+			const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], repo); // a showUntrackedFiles=no config must not hide a file
+			if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
+			await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
+			await run("git", ["switch", "-c", branch], repo);
+			return at.note ? at : undefined;
+		});
 	}
 
 	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined, afterSetup?: boolean) => void, start?: StartAt): Promise<string> {
