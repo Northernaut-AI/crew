@@ -206,6 +206,22 @@ export async function envReaderFor(cwd: string, piRepo = gateRulesRepo()): Promi
 }
 
 /**
+ * Whether a command reads the environment, to warn a person before a grant (review N4): the rules Pi runs (`readsEnvAny`), else crew's
+ * own word rules. Unlike `envReaderFor`, no rules is no yes: this only adds a warning, it allows nothing.
+ */
+export async function secretReaderFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
+	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
+	return (command) => {
+		if (rules) return readsEnvAny(command, rules, cwd);
+		try {
+			return readsEnv(command);
+		} catch {
+			return true;
+		}
+	};
+}
+
+/**
  * Why crew's layers and Jev allow nothing without you (review N2), in plain words, or undefined: the rules Pi runs (`gateRulesRepo`) do
  * not load, or are older than northernaut-pi 59840fb. The behaviour stays fail-closed; this only says so (`crew status`, the panel's health).
  */

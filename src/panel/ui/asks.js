@@ -22,7 +22,7 @@ const risks = (job) => [GRANT_RISK, ...(job.issue !== undefined || job.pushTo ? 
 const commands = (n) => `${n} command${n === 1 ? "" : "s"}`;
 
 /** A command as a list line: no grant can allow it (`why`), or the gate's reason. */
-const line = (ask) => (ask.why ? `Cannot be granted (${ask.why}): ${shownCommand(ask.command)}` : `${shownCommand(ask.command)}  (${ask.reason}${ask.rejectedBefore ? "; you rejected it before in this repo: Approve replaces that answer" : ""})`);
+const line = (ask) => (ask.why ? `Cannot be granted (${ask.why}): ${shownCommand(ask.command)}` : `${shownCommand(ask.command)}  (${ask.reason}${ask.secrets ? "; may print secrets: it reads the environment" : ""}${ask.rejectedBefore ? "; you rejected it before in this repo: Approve replaces that answer" : ""})`);
 
 /** What happened and what to do, in place of explainStop for a parked job. */
 export function parkedWhy(job) {
@@ -34,6 +34,7 @@ export function parkedWhy(job) {
 	return {
 		points: [`The permission gate could not check ${commands(p.length)} of the ${role} (round ${round}), and nobody can answer it during a run, so it refused them ${ESCAPES}:`, ...p.map(line)],
 		todo: [
+			...(p.some((c) => !c.why && c.secrets) ? ["A command marked may print secrets reads the environment: Approve lets it print what the step's environment holds (keys and tokens crew did not remove)."] : []),
 			...(grantable ? [`Approve allows exactly the commands that can be granted for one more ${role} step, which starts at once, and in later jobs of this folder too unless you choose Only this job.`, ...risks(job)] : []),
 			...(grantable + readers < p.length ? [`A command that cannot be granted: run it yourself, then Approve to go on without it${grantable ? "" : `: the job goes on from where it stopped, and the ${role} does not run again`}. You can say what you did or found; the next step reads it.`] : []),
 			...(readers ? [`A command that reads the environment: the gate refuses it before any grant, so Approve cannot allow it. Reject to deny it, or do that part by hand without printing a secret, then Approve to go on without it${grantable ? "" : `: the job goes on from where it stopped, and the ${role} does not run again`}.`] : []),
@@ -49,7 +50,7 @@ export const parkedHint = (job) => (parkedOn(job) ? { text: "Read the commands a
 export function parkedConfirm(action, job) {
 	const p = parkedOn(job);
 	if (!p || (action !== "approve" && action !== "reject")) return null;
-	const list = p.map((ask) => (ask.why ? line(ask) : shownCommand(ask.command)));
+	const list = p.map((ask) => (ask.why || ask.secrets ? line(ask) : shownCommand(ask.command)));
 	const grantable = p.filter((c) => !c.why).length;
 	if (action === "approve" && !grantable) return { title: "Go on without these commands?", body: `No grant can allow them${p.some((c) => c.why === "environment reader") ? " (the gate refuses a command that reads the environment before any grant)" : ""}: run them yourself first, never printing a secret. The job then goes on from where it stopped (the ${p[0].role} does not run again), and later steps are told not to run them ${ESCAPES}:`, list, confirm: "Go on", danger: false, result: true };
 	if (action === "approve") return { title: `Allow ${commands(grantable)}?`, body: `The ${p[0].role} runs again, and the gate lets it run exactly the commands that can be granted. ${risks(job).join(" ")} ${ESCAPES}`, list, confirm: "Allow", danger: true, scope: true }; // scope: this repo from now on, or only this job (#180)

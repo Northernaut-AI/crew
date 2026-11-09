@@ -199,7 +199,8 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | Name | Purpose |
 | --- | --- |
 | `parkOn` | After a worker or reviewer step: the commands it asked for, grantable or not, become the job's `pendingCommands`, and the note (after a note the step already left). Never for a CI job, a command a person denied or went on without (`ranByPerson`), or one this very step was granted. |
-| `markEnvReaders` | After a step: its asks that the gate refuses before any grant (`beforeGrantsFor`) become ungrantable, `environment reader`, so no approve offers them (northernaut-pi 59840fb). |
+| `markEnvReaders` | After a step: its asks that the gate refuses before any grant (`beforeGrantsFor`) become ungrantable, `environment reader`, so no approve offers them (northernaut-pi 59840fb); the others that still read the environment (`secretReaderFor`) are marked `secrets`, and the note and the panel say they may print secrets (review N4). |
+| `secretReaderFor` | Whether a command reads the environment, for that warning: the rules Pi runs, else crew's own `readsEnv`. It allows nothing. |
 | `parkNote`, `fenced` | The note of a parked job: the exact commands, one per line in a fence that none of them can close, shown with `shownCommand` and never cut (only a too-long one is), and what approve and reject do. The ones no grant can allow come in their own list, each with its reason: run it yourself, then approve to go on without it. |
 | `GRANT_RISK`, `OTHERS_RISK` | What a grant allows (only the exact command) and runs, and the line for a board or fix job. The panel says the same words. |
 | `workerStop` | Why a worker round stops: a base-branch merge stop first, then a park, then no commits. A parked round that made commits keeps `headAfter`. |

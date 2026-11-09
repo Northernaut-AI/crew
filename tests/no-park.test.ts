@@ -86,6 +86,14 @@ describe("deny and continue (#221, ruling 1)", () => {
 		assert.doesNotMatch(job.note ?? "", /Approve allows/);
 	});
 
+	test("review N4: a reader the gate leaves to a grant parks grantable, marked may print secrets, in the note", async () => {
+		const job = await makeJob({ rounds: [{ edit: true, asks: [UNCHECKED("node -p process.env"), UNCHECKED("npm run lint")] }] }).run();
+		assert.equal(job.status, "needs_human", job.note);
+		assert.deepEqual(job.pendingCommands?.map((p) => [p.command, p.secrets]), [["node -p process.env", true], ["npm run lint", undefined]]);
+		assert.match(job.note ?? "", /These may print secrets: they read the environment, and approve lets them print what the step's environment holds[\s\S]*node -p process\.env/);
+		assert.match(job.answers?.find((a) => a.kind === "judge")?.text ?? "", /node -p process\.env: (it reads the environment|.*runs no script)/, "the judge never grants it");
+	});
+
 	test("with no gate rules that load, every command counts as an environment reader: it parks (#217, fails closed)", async (t) => {
 		const was = process.env.CREW_PI_REPO;
 		process.env.CREW_PI_REPO = join(m0, "no-such-pi");

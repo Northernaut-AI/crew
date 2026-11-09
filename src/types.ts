@@ -85,12 +85,12 @@ export interface Step {
 
 /** Why a refused Jev ask cannot be granted (jevAsk; "environment reader": the gate refuses it before any grant, `markEnvReaders`). "one word", "ends with an option": job files before #158. */
 export type NotGrantable = "too long" | "hidden character" | "one word" | "ends with an option" | "environment reader";
-
-/** A command the gate could not check, its reason's title ("Unchecked command (Jev unavailable)"), and `why` no grant is possible. */
+/** A command the gate could not check, its reason's title ("Unchecked command (Jev unavailable)"), `why` no grant is possible, `secrets`: it reads the environment, so may print secrets (N4). */
 export interface CommandAsk {
 	command: string;
 	reason: string;
 	why?: NotGrantable;
+	secrets?: true;
 	/** Jev's rating, from the gate log or the refusal's percent, or "unavailable"; absent: no Jev was asked (#208's judge reads it). */
 	jev?: number | "unavailable";
 }

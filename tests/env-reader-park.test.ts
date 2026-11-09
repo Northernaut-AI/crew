@@ -39,6 +39,17 @@ describe("item (b): an environment reader gets no Approve offer", () => {
 		assert.deepEqual(step.ungrantable, [{ command: "printenv", reason: "Unchecked command", why: "environment reader" }]);
 	});
 
+	test("markEnvReaders marks other readers may print secrets; the panel says so", () => {
+		const step = { role: "worker", round: 1, asks: [{ command: "bash -c env", reason: "Unchecked command" }, { command: "npm test", reason: "Unchecked command" }] } as Step;
+		markEnvReaders(step, () => false, (c) => c === "bash -c env");
+		assert.deepEqual(step.asks?.map((a) => a.secrets), [true, undefined]);
+		const parked = { ...job, pendingCommands: step.asks!.map((a) => ({ ...a, role: "worker" as const, round: 1 })) };
+		const why = parkedWhy(parked)!;
+		assert.ok(why.points.some((t: string) => /bash -c env  \(Unchecked command; may print secrets: it reads the environment\)/.test(t)));
+		assert.ok(why.todo.some((t: string) => /may print secrets reads the environment: Approve lets it print/.test(t)));
+		assert.ok(parkedConfirm("approve", parked)!.list.some((l: string) => /may print secrets/.test(l)));
+	});
+
 	test("the park note and the panel: reject, or by hand, with the reason; no 'Approve allows'", () => {
 		const pending: PendingCommand[] = [{ command: "printenv", reason: "Unchecked command", why: "environment reader", role: "worker", round: 1 }];
 		const note = parkNote(job, pending);
