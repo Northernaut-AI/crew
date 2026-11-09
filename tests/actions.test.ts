@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
@@ -268,6 +268,55 @@ describe("git actions", () => {
 			assert.match(at?.note ?? "", /^your checkout is on crew\/other, not main/);
 			assert.equal(g("branch", "--show-current"), "crew/other", "the other job's branch stays checked out");
 			assert.equal(g("branch", "--list", "crew/j1"), "");
+		});
+
+		test("start lock: a holder that runs longer than 30 s keeps its lock while its heartbeat beats; the waiter waits, then takes a worktree", async () => {
+			const { dir, sha } = repo();
+			const g = (...a: string[]) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
+			const { dir: locks, id } = checkoutLock(dir);
+			mkdirSync(locks, { recursive: true });
+			const lock = join(locks, `${id}.lock`);
+			writeFileSync(lock, JSON.stringify({ token: "other", pid: process.ppid, startedAt: new Date().toISOString() }));
+			const beat = setInterval(() => utimesSync(lock, new Date(), new Date()), 1000); // the other process's heartbeat
+			const started = Date.now();
+			setTimeout(() => {
+				clearInterval(beat);
+				g("switch", "-q", "-c", "crew/slow");
+				rmSync(lock);
+			}, 33_000);
+			const at = await new GitActions().prepareBranch(dir, "crew/j1");
+			assert.ok(Date.now() - started >= 33_000, "it waited the whole time");
+			assert.equal(at?.sha, sha);
+			assert.match(at?.note ?? "", /^your checkout is on crew\/slow, not main/);
+		});
+
+		test("start lock: a lock whose heartbeat stopped (a crashed process) is taken over at once", async () => {
+			const { dir } = repo();
+			const g = (...a: string[]) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
+			const { dir: locks, id } = checkoutLock(dir);
+			mkdirSync(locks, { recursive: true });
+			const lock = join(locks, `${id}.lock`);
+			writeFileSync(lock, JSON.stringify({ token: "dead", pid: process.ppid, startedAt: "2026-01-01T00:00:00Z" }));
+			const old = new Date(Date.now() - 60_000);
+			utimesSync(lock, old, old);
+			const started = Date.now();
+			assert.equal(await new GitActions().prepareBranch(dir, "crew/j1"), undefined, "in the checkout, as with no lock");
+			assert.ok(Date.now() - started < 10_000);
+			assert.equal(g("branch", "--show-current"), "crew/j1");
+		});
+
+		test("start lock: a lock crew cannot take says so plainly, never as a job's lock", async () => {
+			const { dir } = repo();
+			const home = tmp();
+			writeFileSync(join(home, "checkout-locks"), "not a folder");
+			const was = process.env.CREW_HOME;
+			process.env.CREW_HOME = home;
+			try {
+				await assert.rejects(new GitActions().prepareBranch(dir, "crew/j1"), (e: Error) => /^crew could not take the start lock of /.test(e.message) && !/Job checkout-/.test(e.message));
+			} finally {
+				if (was === undefined) delete process.env.CREW_HOME;
+				else process.env.CREW_HOME = was;
+			}
 		});
 
 		test("a local base ahead of origin is kept", async () => {

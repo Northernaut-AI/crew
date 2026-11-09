@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
-import { withJobLock } from "./job-lock.ts";
+import { lockHolder, withJobLock } from "./job-lock.ts";
 import type { FileChange } from "./list-stops.ts";
 import { noHooks, run } from "./run.ts";
 
@@ -70,19 +70,26 @@ export const checkoutLock = (repo: string): { dir: string; id: string } => ({
 
 /**
  * Runs `work` while no other crew process starts a job in the same checkout (review minor: two `crew run`s at once both saw HEAD on the
- * base, and the second switched the checkout under the first). Waits up to 30 seconds for the other process; an error of `work` itself is
- * never retried. Within one process the lock is shared (src/job-lock.ts), so `work` reads HEAD again itself.
+ * base, and the second switched the checkout under the first). The holder's lock has a heartbeat (src/job-lock.ts refreshes it every
+ * 5 s): crew waits as long as it beats, however long the other start takes, and takes the lock over once the beat stops (30 s: a crashed
+ * process). An error of `work` itself is never retried. Within one process the lock is shared, so `work` reads HEAD again itself.
  */
-export async function withCheckoutLock<T>(repo: string, work: () => Promise<T>, waitMs = 30_000): Promise<T> {
+export async function withCheckoutLock<T>(repo: string, work: () => Promise<T>, pollMs = 250): Promise<T> {
 	const { dir, id } = checkoutLock(repo);
-	mkdirSync(dir, { recursive: true });
-	for (let waited = 0; ; waited += 250) {
+	const cannot = (e: unknown) => new Error(`crew could not take the start lock of ${repo} (${join(dir, `${id}.lock`)}): ${e instanceof Error ? e.message : e}`);
+	try {
+		mkdirSync(dir, { recursive: true });
+	} catch (e) {
+		throw cannot(e);
+	}
+	for (let tries = 0; ; ) {
 		let ran = false;
 		try {
 			return await withJobLock(dir, id, () => ((ran = true), work()));
 		} catch (e) {
-			if (ran || waited >= waitMs) throw e;
-			await new Promise((done) => setTimeout(done, 250));
+			if (ran) throw e;
+			if (lockHolder(dir, id) === undefined && ++tries >= 3) throw cannot(e); // no live holder, and still no lock: not a wait
+			await new Promise((done) => setTimeout(done, pollMs));
 		}
 	}
 }
