@@ -47,6 +47,7 @@ tier2:
   - "src/gate-proof.ts"
   - "src/ci-refs.ts"
   - "src/gh-hosts.ts"
+  - "src/git-push.ts"
   - "src/pr.ts"
   - "src/engines/**"
   - "package.json"

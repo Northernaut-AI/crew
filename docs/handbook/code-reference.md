@@ -43,6 +43,7 @@ src/
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
   git-base.ts       fetching the base branch, the git version check
+  git-push.ts       where crew pushes, and the push itself (#80)
   gh-hosts.ts       whether origin is a GitHub host: no PR, no auto merge, no issue filing when it is not (#223)
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
@@ -715,6 +716,16 @@ The process runner. `src/actions.ts` exports these too.
 | `noHooks` | An empty folder for `core.hooksPath`, so no repo hook runs in crew's own git commands. |
 | `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. Moved here from `src/actions.ts` (which still exports it), so `src/review-gh.ts` can use it. |
 
+## src/git-push.ts
+
+Where crew pushes and the push itself (#80), moved from `src/actions.ts` for its file limit; `GitActions` keeps them as methods. Tier 2.
+
+| Name | Purpose |
+| --- | --- |
+| `pushUrl` | origin's push URL as the checkout's config says at the job's start, saved on the job. None for a Git LFS repo, or a URL with a space or one that starts with `-`. |
+| `remoteSha` | The commit of `refs/heads/<branch>` on origin; with the saved URL, read from no repository. |
+| `push` | The exact reviewed commit; with the saved URL, from a new bare repo that borrows the checkout's objects, so the checkout's config and hooks take no part. |
+
 ## src/gh-hosts.ts
 
 Whether a job's origin is a GitHub host (#223). Tier 2: it decides that crew opens no PR.
@@ -738,6 +749,7 @@ The base branch (#131), for `src/actions.ts`.
 | `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws, and so does a fetch that takes longer than `FETCH_TIMEOUT_MS` (5 minutes), so a hung network or ssh prompt falls back as a failed fetch does. |
 | `FETCH_TIMEOUT_MS`, `LS_REMOTE_TIMEOUT_MS` | How long crew's own fetch (5 minutes) and `ls-remote` (1 minute: the default branch, `remoteSha`) may take. |
 | `startAt`, `StartAt` | Where a local job asked for in your checkout starts (#115), read without changing the checkout: in it when HEAD is on the base with every commit of `origin/<base>`; else a worktree from `origin/<base>`'s commit, with the note for the job's first stop, which counts your local commits on a diverged base that the job leaves out. A failed fetch: your local base, and the note says so with git's first line (redacted). `prepareBranch` returns it; `prepareTree` makes the worktree. |
+| `SAFE_BRANCH` | The branch name pattern (no option, glob, shell character or `..`); `src/actions.ts` re-exports it. |
 | `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
 | `mergeHead` | The commit a merge in progress waits to conclude. |
 | `usesLfs` | A commit's tree routes a path through Git LFS (`filter=lfs` in a `.gitattributes`). Reads the tree, runs no filter. Moved from `src/actions.ts` for its file limit. |

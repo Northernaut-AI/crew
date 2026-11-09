@@ -22,6 +22,9 @@ export async function fetchOrigin(repo: string, branch: string, timeoutMs = FETC
 	return { base: branch, sha: await run("git", ["rev-parse", `refs/remotes/origin/${branch}^{commit}`], repo) };
 }
 
+/** A branch name safe to pass to git and gh: no option, glob, shell character or `..`. */
+export const SAFE_BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
+
 /** How long crew's own fetch and `ls-remote` may take before they count as failed. */
 export const FETCH_TIMEOUT_MS = 300_000;
 export const LS_REMOTE_TIMEOUT_MS = 60_000;
