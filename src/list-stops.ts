@@ -7,7 +7,9 @@
  * The #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to the tables.
  */
 import { jobTier2Sources, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
+import { bare, notPlain, plainWords, type ScriptNames } from "./plain-shape.ts";
 import type { Actions, Job } from "./types.ts";
+export { notPlain } from "./plain-shape.ts";
 
 /** One file of a change: what happened to it, the lines it lost, and whether it is a gitlink (a repo inside the repo). */
 export interface FileChange {
@@ -186,159 +188,6 @@ export function listMergeJobStop(job: Job, head: string): string | undefined {
 	return undefined;
 }
 
-/**
- * The judge's stop list (#208, ADR 0023), fail closed: a denylist that shell syntax gets past is no list, so the judge may grant only a
- * command of a plain shape (`notPlain`), and then the stop words are checked on every word of each part, options skipped, so an option
- * before a subcommand (`npm -D i x`, `yarn --cwd x add y`, `git -C x -c ...`) still hits.
- */
-const SHELLS = ["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "pwsh", "powershell", "cmd"];
-/** Shells and wrappers, as any word: never plain. */
-const SHELL_WORDS = new Set([...SHELLS, "eval", "exec", "xargs", "env", "sudo", "doas", "nohup", "time", "timeout", "nice", "builtin"]);
-/** Programs that run a shell string or as another user (`flock f -c`, `watch "x"`, `su -c`, `script -c`): never plain as the program a part runs. */
-const SHELL_RUNNERS = new Set(["flock", "watch", "script", "su", "runuser", "doas", "sudo"]);
-/** Run wrappers (fix round 3): what they run is a later word, which `programOf` finds. */
-const RUN_WRAPPERS = new Set(["env", "command", "exec", "builtin", "nice", "ionice", "nohup", "setsid", "stdbuf", "timeout", "time", "chrt", "taskset", "npx", "pnpx", "pnpm", "yarn", "bunx", "uv", "uvx", "poetry", "pipenv", "rye", "pdm", "hatch", "conda", "dotnet", "mise", "asdf", "npm"]);
-/** Programs that run the text of an argument as code (#221): plain only when they run a script file of the project (`codeRunner`). */
-const INTERPRETERS = new Set(["node", "nodejs", "deno", "bun", "python", "py", "pypy", "ruby", "irb", "perl", "php", "lua", "luajit", "osascript", "rscript", "r", "tclsh", "wish", "awk", "gawk", "mawk", "nawk", "sed", "julia", "elixir", "erl", "escript", "groovy", "jshell", "swift", "kotlin", "scala"]);
-/** The options that take inline code (fix round 2), for every interpreter whose options crew reads. */
-const INLINE = ["-e", "--eval", "-p", "--print", "-c", "-r", "--require", "--import", "--loader"];
-/** More per interpreter; one not here (awk, sed, tclsh, ...) takes code with no option, so crew cannot tell: never plain with a quote. */
-const INLINE_MORE: Record<string, string[]> = { node: [], nodejs: [], deno: [], bun: [], python: [], py: [], pypy: [], ruby: ["-E", "-n"], perl: ["-E", "-n"], php: ["-R", "-B", "-E", "-F"], lua: ["-l"], luajit: ["-l", "-b"], osascript: [], rscript: [], r: [], julia: [], elixir: [], erl: ["-eval", "-s", "-run"], groovy: [] };
-
-/** Whether the words after interpreter `name` hold an inline-code option: a long one by its name (`--eval=x`), a short cluster by each letter (`-pe`). */
-function inlineCode(name: string, args: string[]): boolean {
-	const more = INLINE_MORE[name];
-	if (!more) return true; // crew cannot tell
-	const set = new Set([...INLINE, ...more]);
-	return args.some((w) => {
-		if (!w.startsWith("-")) return false;
-		const opt = w.split("=")[0];
-		if (set.has(opt) || set.has(w)) return true;
-		return !opt.startsWith("--") && [...opt.slice(1)].some((ch) => set.has(`-${ch}`));
-	});
-}
-/** A word as a program name: lower case, no folder, no `.exe`, `.cmd`, `.bat` or `.com`; `version` also drops a version (`python3.12`). */
-const programName = (word: string, version = false): string => {
-	const name = word.toLowerCase().split(/[\\/]/).at(-1)!.replace(/\.(exe|cmd|bat|com)$/, "");
-	return version ? name.replace(/[\d.]+$/, "") : name;
-};
-const SYNTAX = /['"\\$`(){}<>*?[!#~]/;
-
-/** One part of a command: its words, whether a pipe feeds it (`a | b`: b), and whether it is the bare reading's (its words cut at spaces in quotes). */
-type Part = { words: string[]; piped: boolean; bare?: true };
-/** The parts of a plain command (split on `&&`, `||`, `;`, `|`, `&`), each as its words. */
-const partsOf = (command: string): Part[] => {
-	const bits = command.split(/(&&|\|\||;|\||&)/);
-	return bits.flatMap((b, i) => (i % 2 ? [] : [{ words: b.trim().split(/\s+/).filter(Boolean), piped: bits[i - 1] === "|", bare: true as const }]));
-};
-
-/**
- * A command as the shell reads it (#221): its parts, each as its words with the double quotes taken off, or why crew cannot read it.
- * Outside quotes no SYNTAX character but `"`; inside, literal text only: no `$`, no backtick, and no backslash but `\"` and `\\`.
- */
-function shellParts(command: string): Part[] | string {
-	const parts: Part[] = [{ words: [], piped: false }];
-	let word: string | undefined;
-	let quoted = false;
-	const end = () => { if (word !== undefined) parts.at(-1)!.words.push(word); word = undefined; }; // the word so far ends
-	for (let i = 0; i < command.length; i++) {
-		const c = command[i];
-		if (quoted) {
-			if (c === '"') quoted = false;
-			else if (c === "\\" && (command[i + 1] === '"' || command[i + 1] === "\\")) word += command[++i];
-			else if (c === "$" || c === "`" || c === "\\") return `it has shell syntax crew does not read (${c} in quotes)`;
-			else word += c;
-		} else if (c === '"') [quoted, word] = [true, word ?? ""];
-		else if (c === " ") end();
-		else if ("&|;".includes(c)) {
-			end();
-			const double = command[i + 1] === c && c !== ";";
-			if (double) i++; // `&&`, `||`
-			parts.push({ words: [], piped: c === "|" && !double });
-		} else if (SYNTAX.test(c)) return `it has shell syntax crew does not read (${c})`;
-		else word = (word ?? "") + c;
-	}
-	if (quoted) return "it has a quote that is not closed";
-	end();
-	return parts;
-}
-
-/**
- * The parts of a command in both readings: the shell's (`shellParts`), and the words with every quote and backslash taken out, split on
- * the separators anywhere. A word must pass in both, so a quote that another shell reads otherwise (PowerShell keeps `\` literal) hides
- * no word. Or why the command is not of a plain shape.
- */
-function readings(command: string): Part[] | string {
-	if (/[^\x20-\x7e]/.test(command)) return "it has a character outside printable ASCII (a newline, a tab, another script)";
-	const shell = shellParts(command);
-	if (typeof shell === "string") return shell;
-	if (shell.some((p) => !p.words.length)) return "it has an empty part";
-	return [...shell, ...partsOf(bare(command)).filter((p) => p.words.length)];
-}
-
-/**
- * The program a part runs (fix round 3): its command word after assignments (`X=1 node`); for a run wrapper (`command`, `stdbuf`,
- * `poetry run`, `yarn`, ...), its first later word that names an interpreter or a shell. Undefined: a wrapper that runs neither.
- */
-function programOf(words: string[]): number | undefined {
-	const at = words.findIndex((w) => !/^[A-Za-z_]\w*=/.test(w));
-	if (at < 0) return undefined;
-	if (INTERPRETERS.has(programName(words[at], true)) || !RUN_WRAPPERS.has(programName(words[at]))) return at;
-	const k = words.findIndex((w, i) => i > at && (INTERPRETERS.has(programName(w, true)) || SHELLS.includes(programName(w))));
-	return k < 0 ? undefined : k;
-}
-/** A path in the project: relative, no `..`, no root, home, drive or URL. A script file: also a `.` or a `/` in it. */
-const projectPath = (word: string) => !/^([/\\~]|[A-Za-z]:)/.test(word) && !word.includes(":") && !word.split(/[\\/]/).includes("..");
-const projectScript = (word: string) => /[./]/.test(word) && projectPath(word);
-
-/**
- * Why a part that runs an interpreter (`programOf`) is not plain, or undefined (fix round 3, one rule): it is plain only when the
- * interpreter runs a script file of the project given as a path, with no inline-code option (quoted or not), no `-`, and no pipe into it.
- * Also plain, with no inline code and no stdin: `--version`, `-V` or `--help`; `python -m <plain module> [args]` (its words checked as a
- * command of its own); `bun test`, `bun run`, `deno test`, `deno check`, `deno run <project file>`; `node --test [project paths]`. An
- * interpreter whose options crew cannot read (`inlineCode`: awk, sed, ...) is never plain.
- */
-function codeRunner(part: Part): string | undefined {
-	const at = programOf(part.words);
-	if (at !== undefined && SHELL_RUNNERS.has(programName(part.words[at]))) return `it runs a shell string or as another user (${part.words[at]})`;
-	if (at === undefined || !INTERPRETERS.has(programName(part.words[at], true))) return undefined;
-	const [word, args, name] = [part.words[at], part.words.slice(at + 1), programName(part.words[at], true)];
-	if (part.piped) return `${word} reads code from a pipe`;
-	if (inlineCode(name, args)) return `${word} runs inline code (an inline-code option, or crew cannot read its options)`; // the module's words too: fails closed
-	if (args.includes("-")) return `${word} reads code from stdin (-)`;
-	const m = PYTHONS.has(name) ? args.indexOf("-m") : -1;
-	if (m >= 0) return /^[A-Za-z_][\w.]*$/.test(args[m + 1] ?? "") ? partStop(args.slice(m + 1)) : `${word} -m needs a plain module name`; // `-m pip install` stops as `pip install`
-	if (args.length && args.every((w) => VERSION_FLAGS.has(w))) return undefined;
-	if (part.bare) return undefined; // the script operand is checked whole, as the shell reads it
-	const ops = args.filter((w) => !w.startsWith("-"));
-	if ((name === "bun" && (ops[0] === "test" || ops[0] === "run")) || (name === "deno" && (ops[0] === "test" || ops[0] === "check"))) return undefined;
-	if (name === "deno" && ops[0] === "run") return projectScript(ops[1] ?? "") ? undefined : `${word} run needs a script file of the project given as a path`;
-	if ((name === "node" || name === "nodejs") && args.includes("--test")) return ops.every(projectPath) ? undefined : `${word} --test runs only test files of the project given as paths`;
-	const script = ops[0];
-	return script !== undefined && projectScript(script) ? undefined : `${word} runs no script file of the project given as a path`;
-}
-const [PYTHONS, VERSION_FLAGS] = [new Set(["python", "py", "pypy"]), new Set(["--version", "-V", "--help"])];
-const bare = (command: string) => command.replace(/["\\]/g, "");
-
-/**
- * Why a command is not of a plain shape, or undefined: printable ASCII only; no single quote, backslash, `$`, backtick, bracket, brace,
- * redirect, glob, `!`, `#` or `~` outside double quotes, and a double-quoted argument of literal text only (`shellParts`, #221); no shell
- * or wrapper (SHELL_WORDS) as any word; the command word of each part names no path; and an interpreter, also behind a run wrapper,
- * runs a script file of the project (`codeRunner`). Anything else parks.
- */
-export function notPlain(command: string): string | undefined {
-	const parts = readings(command);
-	if (typeof parts === "string") return parts;
-	const wrapper = parts.flatMap((p) => p.words).find((w) => SHELL_WORDS.has(programName(w)));
-	if (wrapper) return `it runs another shell or a wrapper (${wrapper})`;
-	if (parts.some((p) => p.words[0].includes("/"))) return "its command word is a path";
-	for (const p of parts) {
-		const why = codeRunner(p);
-		if (why) return why;
-	}
-	return undefined;
-}
-
 const DELETE_WORDS = new Set(["rm", "rmdir", "unlink", "shred", "truncate"]);
 const NPM_LIKE: Record<string, string[]> = {
 	npm: ["i", "install", "add", "ci", "update", "upgrade", "up", "remove", "uninstall", "rm", "un", "dedupe", "audit", "x", "exec", "link"],
@@ -382,10 +231,10 @@ function partStop(words: string[]): string | undefined {
  * rows (a .env file, a Tier 2 path, CI config, a lockfile, crew's or the gate's rules, .gitmodules). The gate's own refusals (outbound,
  * dangerous, Tier 2, paths outside the project, crew's state) come first: the judge sees none of those.
  */
-export function commandStop(command: string, tier2: Tier2Glob[]): string | undefined {
-	const shape = notPlain(command);
+export function commandStop(command: string, tier2: Tier2Glob[], scripts: ScriptNames = []): string | undefined {
+	const shape = notPlain(command, scripts);
 	if (shape) return shape;
-	const parts = (readings(command) as Part[]).map((p) => p.words);
+	const parts = plainWords(command);
 	for (const words of parts) {
 		const stop = partStop(words);
 		if (stop) return stop;

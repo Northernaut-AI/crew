@@ -60,6 +60,7 @@ src/
   list-state.ts     list runs: the saved state
   list-pr.ts        list runs: what crew reads about the PR
   list-stops.ts     the stop list of every unattended change (#188), and a list run's table
+  plain-shape.ts    the judge's plain shape of a command, and the interpreter forms it allows (#221)
   gate-proof.ts     proof that the permission gate loads (#188)
   auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
   merge-gh.ts       what auto merge and the revert net read on GitHub
@@ -922,6 +923,16 @@ What a list run reads about its PR, through gh from a folder that is not the rep
 | `prFiles` | The PR's files as GitHub will merge them, for the stop table. A rename counts as a deleted old path. GitHub lists at most 3000: with the PR's own count, a shorter list throws. |
 | `ghFor` | The gh of one repo. `src/merge-gh.ts` uses it too. |
 
+## src/plain-shape.ts
+
+The judge's plain shape (#208, #221), moved out of `src/list-stops.ts` for its file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `notPlain` | Why a command is not of the plain shape the judge may grant: printable ASCII, no shell syntax outside double quotes, a double-quoted argument of literal text only (no `$`, backtick or backslash but `\"` and `\\`), no shell or wrapper word (as a program name: any case, no folder, no `.exe`, `.cmd`, `.bat`), no path as a command word. An interpreter word anywhere (also behind a wrapper crew does not list, `strace node`, or opening a quoted program string, `nix-shell --run "node -e 1"`) makes its part plain only as the command word in one form (fix round 4): `--version`, `-V` or `--help`; `node --test [project paths]`; `node <project script> [plain args]`; `python -m <pytest, unittest, mypy, ruff, black, flake8, pylint, coverage, tox or nox> [plain args]`; `python <project script> [plain args]`; `bun test`, `deno test`, `deno check` with project paths; `bun run <name>` for one of the repo's own scripts. Plain args are project paths, or flags with no `=`. Any other option, a URL or `data:` operand, a pipe into it: not plain. Every word is read twice: as the shell reads the quotes, and with every quote and backslash taken out (PowerShell keeps a backslash literal). |
+| `scriptNames`, `ScriptNames` | The repo's own script names from a job's `repoCommands` (`npm run <name>`, `npm test`), for `bun run`. |
+| `plainWords`, `bare` | The words of each part of a plain command in both readings, and the command with its quotes and backslashes taken out, for `commandStop`. |
+
 ## src/list-stops.ts
 
 The stop list of every unattended change (#188, ADR 0024) and a list run's table (#96, ADR 0012), in one place for @oecer's decisions.
@@ -942,8 +953,8 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `planChanges`, `listPlanStop` | The paths a plan names, and the table on them, for a list job or a job that skips its plan. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
 | `stopListPush` | The table on the diff before every unattended push (was `listPushStop`, list jobs only). A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
-| `notPlain` | Why a command is not of the plain shape the judge may grant (review round 2): printable ASCII, no shell syntax outside double quotes, a double-quoted argument of literal text only (no `$`, backtick or backslash but `\"` and `\\`, #221), no shell or wrapper word (as a program name: any case, no folder, no `.exe`, `.cmd`, `.bat`), no path as a command word, and one rule for interpreters (fix round 3): after assignments and run wrappers (`command`, `stdbuf`, `setsid`, `ionice`, `chrt`, `taskset`, `poetry run`, `pipenv run`, `uv run`, `yarn`, `pnpm exec`, `bun run`, `conda run`, `mise exec`, ...), an interpreter (`node`, `python3`, `ruby`, `perl`, ...) is plain only when it runs a script file of the project given as a relative path, with no inline-code option (`-e`, `--eval`, `-p`, `-c`, `-r`, `--require`, `--import`, `--loader`, per interpreter `-E`, `-n`, ...; a short cluster by each letter; quoted or not), no `-`, and no pipe into it. One whose options crew cannot read (`awk`, `sed`, `tclsh`, ...) is never plain, nor `flock`, `watch`, `script`, `su`, `runuser`, `doas` as the program. `node --test "tests/a b.test.ts"` and `python3 scripts/check.py` are plain. Also plain, with no inline code and no stdin: `--version`, `-V` or `--help`; `python -m <plain module> [args]` (its words checked as a command, so `-m pip install` stops); `bun test`, `bun run`, `deno test`, `deno check`, `deno run <project file>`; `node --test [project paths]`. `sed` and `awk` never are. Every word is read twice: as the shell reads the quotes, and with every quote and backslash taken out (PowerShell keeps a backslash literal). |
-| `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first, then the stop words on every word of each part in both readings, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
+| `notPlain` | Re-exported from `src/plain-shape.ts`. |
+| `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first (with the job's own script names), then the stop words on every word of each part in both readings, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
 
 ## src/gate-proof.ts
 

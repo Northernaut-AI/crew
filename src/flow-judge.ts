@@ -13,6 +13,7 @@ import { judgeApplies, logAnswer } from "./flow-auto.ts";
 import { lastOutput, runTestsTidy, testsLocally } from "./flow-steps.ts";
 import { runWatched } from "./job-lock.ts";
 import { commandStop } from "./list-stops.ts";
+import { scriptNames } from "./plain-shape.ts";
 import { higherLevel } from "./review-model.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CommandAsk, Engine, Job, JudgeCall, Step, TestRunner } from "./types.ts";
@@ -62,7 +63,7 @@ export function judgeRefusal(job: Job, ask: CommandAsk & { rejectedBefore?: true
 	if (ask.rejectedBefore) return "you rejected it before in this repo";
 	if (personOnly(ask.command)) return "it is a crew command for a person"; // `X= crew bench --yes` would spend money (ADR 0025)
 	if (readsEnvironment(ask.command)) return "it reads the environment, or crew cannot read it";
-	const stop = commandStop(ask.command, jobTier2Globs(job, home));
+	const stop = commandStop(ask.command, jobTier2Globs(job, home), scriptNames(job.repoCommands)); // `bun run <name>`: the repo's own scripts only
 	if (stop) return stop;
 	if (typeof ask.jev === "number") return ask.jev < JUDGE_MAX_JEV ? undefined : `Jev rated it ${Math.round(ask.jev * 100)}%, at or above ${JUDGE_MAX_JEV * 100}%`;
 	return [...(job.repoCommands ?? []), ...(job.allowedCommands ?? [])].includes(ask.command) ? undefined : "Jev gave no rating, and it is not one of the repo's own build, test or lint commands";

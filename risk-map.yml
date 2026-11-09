@@ -28,6 +28,7 @@ tier2:
   - "src/repo-scripts.ts"
   - "src/tier2-lists.ts"
   - "src/list-stops.ts"
+  - "src/plain-shape.ts"
   - "src/ci-checks.ts"
   - "src/run-options.ts"
   - "src/bench.ts"
