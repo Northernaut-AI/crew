@@ -708,7 +708,7 @@ The process runner. `src/actions.ts` exports these too.
 
 | Name | Purpose |
 | --- | --- |
-| `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. |
+| `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. With `timeoutMs`, it is stopped after that long and fails with "timed out after N s". |
 | `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
 | `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
 | `RunError` | The error `run` throws: it carries the exit code and stdout, since some exit codes are answers. |
@@ -735,7 +735,8 @@ The base branch (#131), for `src/actions.ts`.
 | --- | --- |
 | `hooksGlob` | The folder the checkout's `core.hooksPath` names inside the repo, as a glob, also when it is an absolute or `~/` path into the repo; a change there stops an unattended push. |
 | `ignoredPaths` | Which paths the checkout's ignore rules ignore (`git check-ignore --no-index`): a force-added git-ignored file stops an unattended push (#188). A name git quotes stops it too. |
-| `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws. |
+| `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws, and so does a fetch that takes longer than `FETCH_TIMEOUT_MS` (5 minutes), so a hung network or ssh prompt falls back as a failed fetch does. |
+| `FETCH_TIMEOUT_MS`, `LS_REMOTE_TIMEOUT_MS` | How long crew's own fetch (5 minutes) and `ls-remote` (1 minute: the default branch, `remoteSha`) may take. |
 | `startAt`, `StartAt` | Where a local job asked for in your checkout starts (#115), read without changing the checkout: in it when HEAD is on the base with every commit of `origin/<base>`; else a worktree from `origin/<base>`'s commit, with the note for the job's first stop, which counts your local commits on a diverged base that the job leaves out. A failed fetch: your local base, and the note says so with git's first line (redacted). `prepareBranch` returns it; `prepareTree` makes the worktree. |
 | `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
 | `mergeHead` | The commit a merge in progress waits to conclude. |

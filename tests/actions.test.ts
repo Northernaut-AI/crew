@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
-import { GitActions, gitIn } from "../src/actions.ts";
+import { GitActions, gitIn, run } from "../src/actions.ts";
+import { fetchOrigin } from "../src/git-base.ts";
 import { pinConfig } from "../src/git-guard.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "crew-actions-"));
@@ -290,6 +291,22 @@ describe("git actions", () => {
 			}
 			await assert.rejects(a.prepareWorktree(dir, "crew/j2", undefined, undefined, { from: "main", sha: "--orphan" }), /refusing worktree/);
 		});
+	});
+
+	test("review minor: a fetch that hangs is stopped and fails, so the start falls back to the local base", { skip: process.platform === "win32" ? "sleep as an ssh command" : false }, async () => {
+		await assert.rejects(run("node", ["-e", "setTimeout(() => {}, 30000)"], tmpdir(), false, undefined, 300), /-> timed out after 0\.3 s/);
+		const { dir } = repo();
+		execFileSync("git", ["remote", "set-url", "origin", "ssh://example.invalid/r.git"], { cwd: dir });
+		const was = process.env.GIT_SSH_COMMAND;
+		process.env.GIT_SSH_COMMAND = "sleep 30 #"; // an ssh that never answers (git appends the host and command: the # drops them)
+		try {
+			const started = Date.now();
+			await assert.rejects(fetchOrigin(dir, "main", 500), /could not fetch main from origin.*timed out after 0\.5 s/s);
+			assert.ok(Date.now() - started < 10_000, "stopped, not waited out");
+		} finally {
+			if (was === undefined) delete process.env.GIT_SSH_COMMAND;
+			else process.env.GIT_SSH_COMMAND = was;
+		}
 	});
 
 	// A shell-script gh: not on Windows.

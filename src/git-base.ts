@@ -9,17 +9,22 @@ import { noHooks, run } from "./run.ts";
 
 /**
  * Fetches `branch` into origin/<branch> and returns its commit. A full refspec: a single-branch clone has no origin/<branch>
- * otherwise (#90). A failed fetch throws: a job never goes on from an old base without saying so (#131).
+ * otherwise (#90). A failed fetch throws: a job never goes on from an old base without saying so (#131). A hung one (a dead network, an ssh
+ * prompt) is stopped after `timeoutMs` and fails the same way, so a start falls back to the local base (review minor).
  */
-export async function fetchOrigin(repo: string, branch: string): Promise<{ base: string; sha: string }> {
+export async function fetchOrigin(repo: string, branch: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<{ base: string; sha: string }> {
 	// No repo hooks: a step can write .git/hooks (reference-transaction runs on a fetch). The env keeps credentials for the fetch.
-	const fetch = () => run("git", ["-c", `core.hooksPath=${noHooks()}`, "fetch", "-q", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], repo);
+	const fetch = () => run("git", ["-c", `core.hooksPath=${noHooks()}`, "fetch", "-q", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], repo, false, undefined, timeoutMs);
 	// Board jobs share origin/<branch>: two fetches at once can meet on its ref lock, so a lock error gets one more try.
 	await fetch().catch((e: Error) => (/cannot lock ref|unable to update local ref|\.lock'?: File exists/i.test(e.message) ? fetch() : Promise.reject(e))).catch((e) => {
 		throw new Error(`could not fetch ${branch} from origin, so crew cannot work on the latest ${branch}: ${e instanceof Error ? e.message : e}`);
 	});
 	return { base: branch, sha: await run("git", ["rev-parse", `refs/remotes/origin/${branch}^{commit}`], repo) };
 }
+
+/** How long crew's own fetch and `ls-remote` may take before they count as failed. */
+export const FETCH_TIMEOUT_MS = 300_000;
+export const LS_REMOTE_TIMEOUT_MS = 60_000;
 
 /** Where a local job starts when your checkout cannot start it (#115): a worktree from commit `sha` of `from`; `note`, said at the job's first stop. */
 export interface StartAt {
@@ -39,7 +44,8 @@ export async function startAt(repo: string, from: string): Promise<StartAt> {
 	const origin = await fetchOrigin(repo, from).then((r) => r.sha, (e: Error) => e);
 	if (origin instanceof Error) {
 		const local = await run("git", ["rev-parse", "--verify", "-q", `refs/heads/${from}^{commit}`], repo).catch(() => Promise.reject(new Error(`could not fetch ${from} from origin, and there is no local ${from} to start from`)));
-		const why = redact(/-> \d+: (.*)/.exec(origin.message)?.[1] ?? "no reason given").slice(0, 200); // git's first line: offline, or a login that expired
+		const m = /-> (\d+|timed out after \d+ s): ?(.*)/.exec(origin.message);
+		const why = redact(m?.[2] || m?.[1] || "no reason given").slice(0, 200); // git's first line: offline, or a login that expired
 		const note = `could not fetch ${from} from origin (${why}): the job starts from your local ${from} (${local.slice(0, 7)})`;
 		return head === from ? { from, note } : { from, sha: local, note: `${note} in its own worktree; your checkout is untouched` };
 	}

@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { riskMapAt, riskMapGlobs } from "./ci-checks.ts";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
-import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, mergeHead, type StartAt, startAt, usesLfs } from "./git-base.ts";
+import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, LS_REMOTE_TIMEOUT_MS, mergeHead, type StartAt, startAt, usesLfs } from "./git-base.ts";
 import { branchTips, checkoutBranch, diffSummary, dropRefs, restoreCheckpoint, saveCheckpoint } from "./git-checkpoint.ts";
 import { GhBoard } from "./board.ts";
 import { githubHosts, originUrls, sshHost } from "./gh-hosts.ts";
@@ -68,7 +68,7 @@ export function insideRoot(root: string, rel: string, mayNotExist = false): stri
  * else this checkout's `origin/HEAD`, else main. A repo whose default is not main works too (#41).
  */
 async function defaultBranch(repo: string): Promise<string> {
-	const live = await run("git", ["ls-remote", "--symref", "origin", "HEAD"], repo).catch(() => "");
+	const live = await run("git", ["ls-remote", "--symref", "origin", "HEAD"], repo, false, undefined, LS_REMOTE_TIMEOUT_MS).catch(() => "");
 	const known = /^ref: refs\/heads\/(\S+)\tHEAD/m.exec(live)?.[1] ?? (await run("git", ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repo).catch(() => "")).replace(/^origin\//, "");
 	return known && SAFE_BRANCH.test(known) ? known : "main";
 }
@@ -305,7 +305,7 @@ export class GitActions implements Actions {
 		if (!SAFE_BRANCH.test(branch)) throw new Error(`refusing to look up branch ${branch}`);
 		// The full ref: a bare name also matches other/<name>.
 		const ref = `refs/heads/${branch}`;
-		const lines = url ? await run("git", [`--git-dir=${missingGitDir()}`, "ls-remote", "--heads", "--", url, ref], tmpdir()) : await run("git", ["ls-remote", "--heads", "origin", ref], repo);
+		const lines = url ? await run("git", [`--git-dir=${missingGitDir()}`, "ls-remote", "--heads", "--", url, ref], tmpdir(), false, undefined, LS_REMOTE_TIMEOUT_MS) : await run("git", ["ls-remote", "--heads", "origin", ref], repo, false, undefined, LS_REMOTE_TIMEOUT_MS);
 		// git matches the end of a ref, so x/refs/heads/<branch> comes back too.
 		return lines.split("\n").map((l) => l.split(/\s+/)).find(([, name]) => name === ref)?.[0];
 	}
