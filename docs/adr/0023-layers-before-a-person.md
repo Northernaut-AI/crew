@@ -97,3 +97,11 @@ Not in this change: northernaut-pi's read-only list (`od`, `hexdump`, `xxd`, lit
 - The summary holds a deny once; `crew status` keeps every open deny; `.undeny` is one append per id, taken by moving it aside, removed by `crew delete`; an undo of a waiting job is a person touch.
 - Not changed: crew's own `gateDecision` keeps the gate's step order (exact grants before the environment check) until northernaut-pi moves it.
 
+## Update (2026-11-08, northernaut-pi pin 59840fb)
+Crew's pin moved from 3edf66f to 59840fb (northernaut-pi #50, its side of #221), with `tests/fixtures/gate-rules.ts` refreshed. The gate now reads common verification commands as read-only (`od`, `hexdump`, `xxd`, `tail -c`, double-quoted literals, `>/dev/null`), so the issue's checks run with no stop. Crew follows it on the durable and Claude Code engines (`gateDecision`):
+- The path scanners take `bash` (`takesBash`, a probe that fails closed): for the bash tool `2>/dev/null` and `>/dev/null` name no path; for PowerShell they do.
+- A reader's file operands that are credential files (`.env`, `.npmrc`, ...) or links out of the project or to Tier 2 (`readerLinkHits`, with `readsFileOperands`) join the Tier 2 refusal.
+- The environment check of step 5 comes before the exact grants (`refusedBeforeGrants`): a link to an environment file, a reader's link crew cannot clear, a recursive read from `/` or `/proc`, or `printsEnvironment`. This closes the time-of-check gap of fix round 1 for these readers. A wider reader (`env CI=1 npm test`) still goes after the grants.
+- Such a refusal is no ask a person can grant: after the step, crew marks it `environment reader` (`markEnvReaders`), and the park note and the panel offer reject, or doing it by hand, with the reason, never "Approve allows exactly this command".
+- `readsEnvironFiles` (Jev, the judge, the precedents) also asks `printsEnvironment` and a reader's `readerLinkHits`; rules without them fail closed.
+
