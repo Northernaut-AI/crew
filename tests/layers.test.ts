@@ -26,7 +26,7 @@ import type { Actions, CommandAsk, Engine, Job, StepRequest, StepResult } from "
 import * as rules from "./fixtures/gate-rules.ts";
 
 /** The layers before a person (#208, #180, #179, #181, ADR 0023): precedents, the judge, automatic first answers, the reviewer's model. */
-process.env.CREW_PI_REPO ??= fakePiRepo(); // gate rules that load: with none, the judge and the precedents allow nothing (#217)
+if (process.env.CREW_TEST_NO_PI_REPO) process.env.CREW_PI_REPO = fakePiRepo(); // gate rules that load: with none, the judge and the precedents allow nothing (#217)
 
 const OK = "Verdict: APPROVE";
 const JEV_DOWN = (command: string): CommandAsk => ({ command, reason: "Unchecked command (Jev unavailable)", jev: "unavailable" });

@@ -13,7 +13,7 @@ import type { Actions, Job, StepRequest, StepResult } from "../src/types.ts";
 import { CHECK, CHECK2, DONE, fakePiRepo, makeJob, UNCHECKED } from "./fake-job.ts";
 
 /** #221: a finished job never parks for a person over a read-only check (tests/fake-job.ts replays job j202611081954g293). */
-process.env.CREW_PI_REPO ??= fakePiRepo(); // gate rules that load: with none, every command counts as an environment reader (#217)
+if (process.env.CREW_TEST_NO_PI_REPO) process.env.CREW_PI_REPO = fakePiRepo(); // gate rules that load: with none, every command counts as an environment reader (#217)
 const OK = "Verdict: APPROVE";
 /** P of the review: 120 characters and more that two commands share, so their `blocked` lines are the same. */
 const LONG = `git log --oneline -- ${"a".repeat(110)}`;
