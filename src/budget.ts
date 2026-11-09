@@ -1,7 +1,7 @@
-import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MAX_COST_CAP_USD } from "./config.ts";
-import { lockHolder, sendCostCap, takeSentCap, watchCancel, withJobLock } from "./job-lock.ts";
+import { lockHolder, sendCostCap, stillHeld, takeSentCap, watchCancel, withJobLock } from "./job-lock.ts";
 import { withWaitedLock } from "./lock-wait.ts";
 import { readSettings, type CrewSettings, type SpendWindow } from "./settings.ts";
 import type { Store } from "./store.ts";
@@ -151,6 +151,8 @@ export function openReservations(home: string, now = new Date()): Reservation[] 
 /** What the open reservations hold, but `exceptJob`'s. */
 export const reservedUsd = (home: string, exceptJob?: string, now = new Date()): number => openReservations(home, now).filter((r) => r.job !== exceptJob).reduce((sum, r) => sum + r.usd, 0);
 
+const RESERVATIONS_LOCK = "spend-reservations";
+
 /** How long a step waits for another crew process's lock on the reservations (#225): it waits while that process beats, up to this. */
 export const RESERVATIONS_LOCK_WAIT_MS = 60_000;
 
@@ -159,13 +161,23 @@ export const RESERVATIONS_LOCK_WAIT_MS = 60_000;
  * `waitMs`, then a clear error; a stale one is taken over. A busy machine can keep a holder past a few seconds (#225), so no short limit.
  */
 const withReservations = <T>(dir: string, work: () => T, waitMs = RESERVATIONS_LOCK_WAIT_MS): Promise<T> =>
-	withWaitedLock(dir, "spend-reservations", "the lock of crew's spending reservations", async () => work(), { pollMs: 25, maxWaitMs: waitMs });
+	withWaitedLock(dir, RESERVATIONS_LOCK, "the lock of crew's spending reservations", async () => work(), { pollMs: 25, maxWaitMs: waitMs });
 
-/** The reservations, but `job`'s (a crashed run of this job left it), plus `add`; written atomically. */
-function replaceReservation(home: string, job: string, add?: Reservation): void {
+/**
+ * The reservations, but `job`'s (a crashed run of this job left it), plus `add`; written atomically, under the lock. Just before the write
+ * the lock must still be this process's (`stillHeld`): a holder paused past 30 s may have lost it to another process, which read the
+ * reservations meanwhile, so a write now could lose that one's reservation. Then nothing is written. The temporary file is this process's own.
+ */
+function replaceReservation(store: Store, job: string, add?: Reservation): void {
+	const home = dirname(store.dir);
 	const file = reservationsFile(home);
-	writeFileSync(`${file}.tmp`, JSON.stringify([...openReservations(home).filter((r) => r.job !== job), ...(add ? [add] : [])]));
-	renameSync(`${file}.tmp`, file);
+	const tmp = `${file}.${process.pid}.tmp`;
+	writeFileSync(tmp, JSON.stringify([...openReservations(home).filter((r) => r.job !== job), ...(add ? [add] : [])]));
+	if (!stillHeld(store.dir, RESERVATIONS_LOCK)) {
+		rmSync(tmp, { force: true });
+		throw new Error(`crew lost the lock of crew's spending reservations (${join(store.dir, `${RESERVATIONS_LOCK}.lock`)}) while it was paused: another crew process took it over. Nothing was reserved or released; try again.`);
+	}
+	renameSync(tmp, file);
 }
 
 /** How often a step that has no budget left after the others' reservations checks again, and how long it waits in all (#200). */
@@ -190,7 +202,7 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, r
 export async function reserveBudget(job: Job, step: Step, store: Store, o: { signal?: AbortSignal; pollMs?: number; waitMs?: number; lockWaitMs?: number } = {}): Promise<{ usd: number; release: () => Promise<void> }> {
 	const home = dirname(store.dir);
 	if (readSettings(home).spendCapUsd === undefined) return { usd: remainingUsd(job, store), release: async () => undefined };
-	const release = () => withReservations(store.dir, () => replaceReservation(home, job.id), o.lockWaitMs);
+	const release = () => withReservations(store.dir, () => replaceReservation(store, job.id), o.lockWaitMs);
 	const waitMs = o.waitMs ?? RESERVE_WAIT_MS;
 	const watch = o.signal ? undefined : watchCancel(store.dir, job.id);
 	const signal = o.signal ?? watch!.signal;
@@ -199,7 +211,7 @@ export async function reserveBudget(job: Job, step: Step, store: Store, o: { sig
 			const got = await withReservations(store.dir, () => {
 				const left = remainingUsd(job, store);
 				if (left < 0.01 && remainingUsd(job, store, new Date(), false) >= 0.01) return undefined; // the others' reservations: wait
-				replaceReservation(home, job.id, left > 0 ? { job: job.id, step: step.sessionId, usd: left, at: new Date().toISOString(), pid: process.pid } : undefined);
+				replaceReservation(store, job.id, left > 0 ? { job: job.id, step: step.sessionId, usd: left, at: new Date().toISOString(), pid: process.pid } : undefined);
 				return left;
 			}, o.lockWaitMs);
 			if (got !== undefined) return { usd: got, release };

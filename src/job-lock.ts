@@ -71,6 +71,19 @@ function release(dir: string, id: string, token: string): void {
 	}
 }
 
+/**
+ * This process still owns the lock it holds: its token is in the lock file. False once another process took over a lock that went stale
+ * while this one was paused (a sleep, Ctrl-Z, a blocked event loop): a fence a holder checks just before it commits a write (#225 review).
+ */
+export function stillHeld(dir: string, id: string): boolean {
+	const token = held.get(id);
+	try {
+		return token !== undefined && JSON.parse(readFileSync(lockFile(dir, id), "utf8")).token === token;
+	} catch {
+		return false; // gone or half written: not ours
+	}
+}
+
 /** Runs `work` holding the job's lock, keeping it fresh. Nested calls in the same process (approve, then advance) share it. */
 export async function withJobLock<T>(dir: string, id: string, work: () => Promise<T>): Promise<T> {
 	if (held.has(id)) return work();

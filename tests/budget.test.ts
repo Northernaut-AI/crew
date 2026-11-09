@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,7 +9,7 @@ import { type BoardIssue, type GhBoard, runBoard, startIssue } from "../src/boar
 import { askCostCap, capHandedOver, capReached, checkCostCap, openReservations, remainingUsd, RESERVATION_MAX_AGE_MS, RESERVATIONS_LOCK_WAIT_MS, reservationsFile, reservedUsd, reserveBudget, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, windowStart } from "../src/budget.ts";
 import { ciMain } from "../src/ci.ts";
 import { deleteJob, refusedInStep } from "../src/cli.ts";
-import { sendCostCap } from "../src/job-lock.ts";
+import { sendCostCap, withJobLock } from "../src/job-lock.ts";
 import { MAX_SPEND_CAP_USD } from "../src/config.ts";
 import { checkSettings, updateSettings } from "../src/settings.ts";
 import type { Job, Step, StepRequest, StepResult } from "../src/types.ts";
@@ -541,6 +541,35 @@ for (const end = Date.now() + 90_000; readdirSync(home).filter((f) => f.startsWi
 		assert.deepEqual(openReservations(m.home), [], "nothing reserved");
 		assert.equal(RESERVATIONS_LOCK_WAIT_MS, 60_000, "the limit: 60 s");
 		rmSync(lock);
+	});
+
+	test("#225 review: a holder paused past 30 s, whose lock another crew process took over, writes nothing and says so (the fence)", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const lock = join(m.store.dir, "spend-reservations.lock");
+		const read = () => {
+			try {
+				return readFileSync(lock, "utf8");
+			} catch {
+				return ""; // being taken over right now
+			}
+		};
+		let other: ReturnType<typeof spawn> | undefined;
+		const e = await withJobLock(m.store.dir, "spend-reservations", async () => {
+			// This process is paused: its heartbeat cannot run, the lock goes stale, and another crew process takes it over and holds it.
+			const old = new Date(Date.now() - 60_000);
+			utimesSync(lock, old, old);
+			const mine = read();
+			other = spawn(process.execPath, ["--input-type=module", "-e", `import { withJobLock } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "job-lock.ts")).href)}; await withJobLock(${JSON.stringify(m.store.dir)}, "spend-reservations", () => new Promise((r) => setTimeout(r, 3000)));`], { stdio: "ignore" });
+			const pause = new Int32Array(new SharedArrayBuffer(4));
+			for (const end = Date.now() + 20_000; (read() === mine || read() === "") && Date.now() < end; ) Atomics.wait(pause, 0, 0, 10); // blocks the event loop: no heartbeat
+			assert.notEqual(read(), mine, "the other process took the lock over");
+			// Then this process goes on and writes its reservation, still thinking it holds the lock.
+			return reserveBudget(job("j202611080000aaaa"), planner("a"), m.store).then(() => undefined, (x: Error) => x);
+		});
+		assert.match(String(e), /^Error: crew lost the lock of crew's spending reservations \(.*spend-reservations\.lock\) while it was paused: another crew process took it over\. Nothing was reserved or released; try again\.$/);
+		assert.equal(existsSync(reservationsFile(m.home)), false, "nothing written");
+		assert.deepEqual(readdirSync(m.home).filter((f) => f.endsWith(".tmp")), [], "no temporary file left");
+		if (other && other.exitCode === null) await new Promise((r) => other?.on("exit", r));
 	});
 
 	test("crew stats shows the reservations next to the spend, in its line and its JSON", async () => {
