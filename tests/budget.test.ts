@@ -606,6 +606,18 @@ for (const end = Date.now() + 90_000; readdirSync(home).filter((f) => f.startsWi
 		rmSync(lock);
 	});
 
+	test("#225 review: the lock's wait limit is on a monotonic clock: a clock set back does not stretch it", async (t) => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const lock = join(m.store.dir, "spend-reservations.lock");
+		writeFileSync(lock, JSON.stringify({ token: "other", pid: 1, startedAt: new Date().toISOString() }));
+		const setBack = Date.now() - 3600_000;
+		t.mock.method(Date, "now", () => setBack); // the wall clock went back an hour and stands still
+		const limit = new Promise((_, reject) => setTimeout(() => reject(new Error("still waiting after 5 s")), 5_000).unref());
+		await assert.rejects(Promise.race([reserveBudget(job("j202611080000aaaa"), planner("a"), m.store, { lockWaitMs: 300 }), limit]), /^Error: crew waited 0\.3 s for the lock of crew's spending reservations/);
+		t.mock.restoreAll();
+		rmSync(lock);
+	});
+
 	test("crew stats shows the reservations next to the spend, in its line and its JSON", async () => {
 		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
 		m.store.save(spent("j202611080000sp08", 8));

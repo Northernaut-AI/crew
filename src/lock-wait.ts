@@ -23,7 +23,7 @@ export async function withWaitedLock<T>(dir: string, id: string, name: string, w
 	} catch (e) {
 		throw cannot(e);
 	}
-	const start = Date.now();
+	const start = performance.now(); // monotonic: a clock set back must not stretch the wait (staleness stays on file times)
 	for (let lostSince: number | undefined; ; await pause(o.pollMs, o.signal)) {
 		let ran = false;
 		try {
@@ -32,8 +32,8 @@ export async function withWaitedLock<T>(dir: string, id: string, name: string, w
 			if (ran) throw e;
 			const holder = lockHolder(dir, id);
 			if (holder !== undefined) lostSince = undefined;
-			else if (Date.now() - (lostSince ??= Date.now()) >= LOST_MS) throw cannot(e);
-			if (o.maxWaitMs !== undefined && Date.now() - start >= o.maxWaitMs) {
+			else if (performance.now() - (lostSince ??= performance.now()) >= LOST_MS) throw cannot(e);
+			if (o.maxWaitMs !== undefined && performance.now() - start >= o.maxWaitMs) {
 				throw new Error(`crew waited ${o.maxWaitMs / 1000} s for ${name} (${file}): another crew process${holder && holder > 0 ? ` (pid ${holder})` : ""} holds it and keeps it fresh. Nothing was changed; try again when it is done.`);
 			}
 		}
