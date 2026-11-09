@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { piRepoDir } from "../config.ts";
 import { stepEnv } from "../engine.ts";
+import { gateRulesRepo } from "../gate-proof.ts";
 // shortcut: chord is a transitive dependency of pi-durable 1.5.0, resolved through npm hoisting; declare it exactly once pi-durable stops hoisting it or crew imports more of it.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
@@ -60,6 +61,8 @@ export class DurableEngine implements Engine {
 	private readonly home: string;
 	private readonly models?: Models;
 	private readonly piRepo: string;
+	/** `piRepo` when given (tests); else each step reads the gate rules Pi runs (`gateRulesRepo`, #221). */
+	private readonly rulesRepo?: string;
 	private readonly timeoutMs: number;
 	private readonly open = new Set<Harness>();
 	private readonly jevAccess: () => Promise<JevAccess>;
@@ -69,6 +72,7 @@ export class DurableEngine implements Engine {
 		this.home = opts.home ?? process.env.CREW_HOME ?? join(homedir(), ".crew");
 		this.models = opts.models;
 		this.piRepo = opts.piRepo ?? piRepoDir();
+		this.rulesRepo = opts.piRepo;
 		this.timeoutMs = opts.timeoutMs ?? 45 * 60_000;
 		this.jevAccess = opts.jev ?? (() => jevAccess(process.env));
 	}
@@ -80,7 +84,7 @@ export class DurableEngine implements Engine {
 		const models = this.models ?? builtinModels();
 		if (slash <= 0 || !models.getModel(model.provider, model.modelId)) throw new Error(`unknown model ${req.model}`);
 		if (!(await models.getAuth(model.provider))) throw new Error(`no API key for ${model.provider}`);
-		const rules = await loadGateRules(join(this.piRepo, "extensions", "lib", "gate-rules.ts"));
+		const rules = await loadGateRules(join(this.rulesRepo ?? gateRulesRepo(), "extensions", "lib", "gate-rules.ts")); // the gate Pi runs (#221)
 		const jev = await this.jevAccess();
 		const unavailable = "unavailable" in jev ? jev.unavailable : undefined;
 

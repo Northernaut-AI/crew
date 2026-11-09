@@ -47,6 +47,8 @@ export interface StepResult {
 	asks?: CommandAsk[];
 	ungrantable?: CommandAsk[];
 	crewStateBlocked?: string[];
+	/** Refusals that are no whole ask (#221, `Refusals`): deny and continue never runs past one. */
+	otherRefusals?: number;
 }
 
 /** The only thing the flow needs from an engine. Pi today; Pi Durable later. */

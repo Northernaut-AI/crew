@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -25,6 +25,7 @@ const safeId = (id: string) => {
 const lockFile = (dir: string, id: string) => join(dir, `${safeId(id)}.lock`);
 const cancelFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cancel`);
 const capFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cap`);
+const undenyFile = (dir: string, id: string) => join(dir, `${safeId(id)}.undeny`);
 
 /** The pid in a lock that another process holds and keeps fresh (-1 if unreadable), or undefined. For messages and the panel. */
 export function lockHolder(dir: string, id: string): number | undefined {
@@ -139,6 +140,43 @@ export function takeSentCap(dir: string, id: string): unknown {
 	rmSync(capFile(dir, id), { force: true });
 	return (JSON.parse(raw) as { costCap?: unknown })?.costCap;
 }
+
+/**
+ * A person's undo of a deny without them (#221) for a job another process runs: `<jobs>/<id>.undeny`, one deny id a line. One append per
+ * id, so two senders at once lose none.
+ */
+export const sendUndeny = (dir: string, id: string, denyId: string): void => appendFileSync(undenyFile(dir, id), `${denyId}\n`);
+
+/**
+ * The deny ids sent for this job, once. Only the job's lock holder takes them, so the file is moved aside to one `.taken` name first (an id
+ * sent meanwhile goes to a new file), and a `.taken` left by a crash between the move and the read is read too, not lost. A line that is no
+ * deny id is dropped with a message; the others count.
+ */
+export function takeUndenies(dir: string, id: string): string[] {
+	const file = undenyFile(dir, id);
+	const taken = `${file}.taken`;
+	try {
+		if (!existsSync(taken)) renameSync(file, taken);
+		else if (existsSync(file)) {
+			appendFileSync(taken, readFileSync(file, "utf8")); // a crash left one: both count
+			rmSync(file);
+		}
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+	}
+	if (!existsSync(taken)) return [];
+	const lines = readFileSync(taken, "utf8").split("\n").filter(Boolean);
+	rmSync(taken, { force: true });
+	const bad = lines.filter((x) => !/^[0-9a-f]{12}$/.test(x));
+	if (bad.length) console.error(`crew: dropped ${bad.length} line(s) of the undo sent for job ${id}: not a deny id`);
+	return lines.filter((x) => !bad.includes(x));
+}
+
+/** Removes the undos sent for a job that is deleted (also one a crash left taken): nothing will take them. */
+export const dropUndenies = (dir: string, id: string): void => {
+	rmSync(undenyFile(dir, id), { force: true });
+	rmSync(`${undenyFile(dir, id)}.taken`, { force: true });
+};
 
 /** Removes a cap sent for a job that is deleted (#113): nothing will take it. */
 export const dropSentCap = (dir: string, id: string): void => rmSync(capFile(dir, id), { force: true });

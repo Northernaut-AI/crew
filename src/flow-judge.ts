@@ -5,15 +5,15 @@ import { budgetStop, remainingUsd, reserveBudget } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
 import { jobTier2Globs } from "./ci-checks.ts";
 import { type CrewConfig, sameModel } from "./config.ts";
-import { listPrecedents, personOnly, recordDecisions } from "./decisions.ts";
+import { envReaderFor, type EnvReader, listPrecedents, personOnly, recordDecisions } from "./decisions.ts";
 import type { StepError } from "./engine.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
-import { readsEnv } from "./engines/env-readers.ts";
 import { fenced, parkNote } from "./flow-asks.ts";
 import { judgeApplies, logAnswer } from "./flow-auto.ts";
 import { lastOutput, runTestsTidy, testsLocally } from "./flow-steps.ts";
 import { runWatched } from "./job-lock.ts";
 import { commandStop } from "./list-stops.ts";
+import { scriptNames } from "./plain-shape.ts";
 import { higherLevel } from "./review-model.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CommandAsk, Engine, Job, JudgeCall, Step, TestRunner } from "./types.ts";
@@ -57,17 +57,13 @@ export function judgeModel(cfg: CrewConfig): { model: string; why: string } {
 	return { model: higherLevel(worker), why: "the worker's model at a higher reasoning level (no other model is set)" };
 }
 
-/** Why the judge may not grant `ask`, or undefined when it may. */
-export function judgeRefusal(job: Job, ask: CommandAsk & { rejectedBefore?: true }, home: string): string | undefined {
+/** Why the judge may not grant `ask`, or undefined when it may. `readsEnvironment`: crew's readers and the gate's (#217, `envReaderFor`). */
+export function judgeRefusal(job: Job, ask: CommandAsk & { rejectedBefore?: true }, home: string, readsEnvironment: EnvReader): string | undefined {
 	if (ask.why) return `no grant can allow it (${ask.why})`;
 	if (ask.rejectedBefore) return "you rejected it before in this repo";
 	if (personOnly(ask.command)) return "it is a crew command for a person"; // `X= crew bench --yes` would spend money (ADR 0025)
-	try {
-		if (readsEnv(ask.command)) return "it reads the environment";
-	} catch {
-		return "crew cannot read it";
-	}
-	const stop = commandStop(ask.command, jobTier2Globs(job, home));
+	if (readsEnvironment(ask.command)) return "it reads the environment, or crew cannot read it";
+	const stop = commandStop(ask.command, jobTier2Globs(job, home), scriptNames(job.repoCommands)); // `bun run <name>`: the repo's own scripts only
 	if (stop) return stop;
 	if (typeof ask.jev === "number") return ask.jev < JUDGE_MAX_JEV ? undefined : `Jev rated it ${Math.round(ask.jev * 100)}%, at or above ${JUDGE_MAX_JEV * 100}%`;
 	return [...(job.repoCommands ?? []), ...(job.allowedCommands ?? [])].includes(ask.command) ? undefined : "Jev gave no rating, and it is not one of the repo's own build, test or lint commands";
@@ -124,8 +120,9 @@ export async function judgeGrant(ctx: LayerCtx, job: Job, step: Step): Promise<b
 	if (job.checkpoints?.some((c) => c.restored && c.role === step.role && c.round === step.round)) return false; // its grant broke the tests: a person decides
 	const say = (text: string) => (logAnswer(home, job, "judge", text), ctx.store.save(job), false);
 	if ((job.judgeCalls ?? 0) >= MAX_JUDGE_CALLS) return say(`the judge was not asked: it ran ${MAX_JUDGE_CALLS} times in this job already`);
+	const env = await envReaderFor(job.repo);
 	const refused = pending.flatMap((p) => {
-		const why = judgeRefusal(job, p, home);
+		const why = judgeRefusal(job, p, home, env);
 		return why ? [`${shownCommand(p.command).slice(0, 120)}: ${why}`] : [];
 	});
 	if (refused.length) return say(`the judge may not grant: ${refused.join("; ")}`);

@@ -15,6 +15,7 @@ import { defaultBranch } from "../src/list-pr.ts";
 import { type GhExec, jsonValue, oneLine } from "../src/pr.ts";
 import { autoMergeFor, checkSettings, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
+import { fixtureEnv } from "./fake-job.ts";
 import { revertTree } from "../src/revert-net.ts";
 import { gitTooOld } from "../src/git-base.ts";
 import { jobMetrics, totals, totalsLines } from "../src/metrics.ts";
@@ -461,7 +462,7 @@ describe("the revert net (#189)", { skip: process.platform === "win32" }, () => 
 		const real = s.d.exec;
 		s.d.exec = async (cmd, args, o) => (cmd === "gh" && args.includes("state,mergeCommit") ? (await real(cmd, args, o), { code: 0, out: `${g.merge}\n` }) : real(cmd, args, o));
 		recordDecisions(s.home, s.job, ["npm run build"], "granted", "person");
-		assert.deepEqual(precedentsFor(s.home, s.job).granted, ["npm run build"]);
+		assert.deepEqual(precedentsFor(s.home, s.job, fixtureEnv).granted, ["npm run build"]);
 		const job = await driveAutoMerge(s.d, s.job.id);
 		assert.equal(job.status, "needs_human", "a call at once");
 		assert.deepEqual(job.autoMerge?.revert, { failing: ["ci"], url: "https://github.com/o/r/pull/8" }, "lint was red before: not crew's");
@@ -473,7 +474,7 @@ describe("the revert net (#189)", { skip: process.platform === "win32" }, () => 
 		assert.match(s.prs[0].body, /Crew does not merge this PR/);
 		assert.deepEqual([s.prs[0].base, s.prs[0].draft], ["main", false]);
 		assert.equal(s.merges().length, 1, "crew merged its own PR once and never the revert");
-		assert.deepEqual(precedentsFor(s.home, s.job).granted, [], "markReverted drops the precedent");
+		assert.deepEqual(precedentsFor(s.home, s.job, fixtureEnv).granted, [], "markReverted drops the precedent");
 		assert.equal(listPrecedents(s.home)[0].outcome, "reverted");
 		recordOutcome(s.home, s.job.id, "rejected");
 		assert.equal(listPrecedents(s.home)[0].outcome, "reverted", "a later reject does not free it");

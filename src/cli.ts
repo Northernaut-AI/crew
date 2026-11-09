@@ -11,6 +11,9 @@ import { mergePr, readyPr } from "./pr.ts";
 import { catchesUp, catchUpAutoMerges, driveAutoMerge, mergeDeps } from "./auto-merge.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
+import { layersRulesProblem } from "./decisions.ts";
+import { rulesAgeProblem } from "./rules-age.ts";
+import { realExec } from "./panel/health.ts";
 import { keptLine, keptOnApprove } from "./decisions.ts";
 import { refusedInStep } from "./step-guard.ts"; // a crew step gets no person-only command (#78, ADR 0025)
 export { refusedInStep } from "./step-guard.ts";
@@ -21,7 +24,7 @@ import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
 import { operatorModels, parseModelArgs, piRepoDir, type RoleModels, withJobModels } from "./config.ts";
 import { createEngine, engineKind, jobEngine } from "./engines/select.ts";
-import { configModels, jobGateProven } from "./gate-proof.ts";
+import { configModels, gateRulesRepo, jobGateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
 import { GitTrialEnv } from "./improve/env.ts";
 import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
@@ -29,7 +32,7 @@ import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, SETTINGS_ENGINES, type SettingsEngine, settingsConfigFor } from "./settings.ts";
 import { proofOnlySkips } from "./run-options.ts";
 import { benchMain, realBench, statsMain } from "./stats-cli.ts";
-import { dropSentCap, withJobLock } from "./job-lock.ts";
+import { dropSentCap, dropUndenies, withJobLock } from "./job-lock.ts";
 import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
@@ -60,7 +63,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       person touches by cause, rounds, park rate, automatic answers, PRs, for jobs of the last --days (default 30)
   crew approve <job> [--base <branch>] [--asks <hash>] [--result "text"] [--post] [--once]   approve the plan, or the reviewed branch (push + PR into --base, default main); a parked job: allow its refused commands for the step that runs again
                                       (--asks: only if they are still the ones you saw), and keep them for later jobs of this repo (--once: keep none); --result: what you did or found, for the next step;
-                                      a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job
+                                      a board job's proposal: show the comment it would post on its issue; --post: post it with your gh login, and end the job;
+                                      --asks <deny id> (any status, also while it runs): undo a "denied without you" answer, approve nothing (#221)
   crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew precedents [--repo <path>] [--remove <id>[,<id>...]]   your earlier grants and rejects per repo, used before you are asked; --remove: you are asked again
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
@@ -96,6 +100,9 @@ const NEXT: Partial<Record<Job["status"], string>> = {
 
 const CI_PUSH_NEXT = "check the review (crew log <job> reviewer), then: crew approve <job>  (plain git push and a draft PR)";
 
+/** The answers `crew status` shows: the last 5, and every deny without you not undone, for its undo id (#221). */
+export const shownAnswers = (job: Pick<Job, "answers">): NonNullable<Job["answers"]> => (job.answers ?? []).filter((a, i, all) => i >= all.length - 5 || (a.cause === "deny" && a.result !== "failed"));
+
 function summary(job: Job): string {
 	const next = job.ci && job.status === "awaiting_push_approval" ? CI_PUSH_NEXT : NEXT[job.status];
 	const issues = issuesLine(job);
@@ -106,7 +113,7 @@ function summary(job: Job): string {
 		...(job.gateWarning && !["done", "cancelled"].includes(job.status) ? [`  warning: ${job.gateWarning}`] : []),
 		...fallbackNotes(job).map((n) => `  fallback: ${n}`),
 		...(job.repoCommands?.length ? [`  repo scripts: ${job.repoCommands.join(", ")}  (exact grants, where this job has an allowed list)`] : []),
-		...(job.answers ?? []).slice(-5).map((a) => `  answered without you (${a.kind}${a.result ? `, ${a.result}` : ""}): ${a.text}`),
+		...shownAnswers(job).map((a) => `  answered without you (${a.kind}${a.result ? `, ${a.result}` : ""}): ${a.text}`),
 		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
 		...(job.autoMerge?.result ? [`  auto merge: ${job.autoMerge.result}`] : []),
@@ -206,6 +213,7 @@ export async function deleteJob(store: Store, actions: Pick<GitActions, "removeW
 		if (found && DELETABLE.includes(found.status) && !holdsIssue(found) && found.baseRepo && found.repo !== found.baseRepo) await actions.removeWorktree(found.baseRepo, found.repo);
 		const gone = store.remove(id);
 		dropSentCap(store.dir, id); // a cap sent for it (#113): nothing will take it now
+		dropUndenies(store.dir, id); // and an undo (#221)
 		return gone;
 	});
 }
@@ -261,7 +269,10 @@ async function main(argv: string[]) {
 			process.exitCode = await publishMain(rest);
 			return;
 		case "status":
-			console.log(rest[0] ? summary(store.load(rest[0])) : [store.list().map(summary).join("\n\n") || "no jobs", ...summaryLines(summaryReport(home))].join("\n\n")); // the summary of calls that can wait (#182)
+			{
+				const old = [await rulesAgeProblem(realExec, gateRulesRepo()), await layersRulesProblem()].filter(Boolean); // review N2, I2: never silent
+				console.log([...old.map((w) => `warning: ${w}`), rest[0] ? summary(store.load(rest[0])) : [store.list().map(summary).join("\n\n") || "no jobs", ...summaryLines(summaryReport(home))].join("\n\n")].join("\n\n")); // the summary of calls that can wait (#182)
+			}
 			return;
 		case "stats": // and the outcome metrics (#177)
 			return void console.log(statsMain(rest, store, home));

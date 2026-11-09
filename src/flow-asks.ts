@@ -39,6 +39,21 @@ const actsForOthers = (job: Job) => job.issue !== undefined || !!job.pushTo;
 const noteLine = (command: string, why?: string) => (why === "too long" ? `${shownCommand(command.slice(0, 300))} ... (cut)` : shownCommand(command));
 
 /**
+ * The step's asks the gate refuses before any grant (`refused`) become ungrantable, `environment reader`: no approve can allow them. The
+ * others that still read the environment (`reads`: `bash -c env`, `node -p process.env`) stay grantable, marked `secrets` (review N4).
+ */
+export function markEnvReaders(step: Step, refused: (command: string) => boolean, reads: (command: string) => boolean = () => false): void {
+	const readers = (step.asks ?? []).filter((a) => refused(a.command));
+	for (const a of step.asks ?? []) if (!readers.includes(a) && reads(a.command)) a.secrets = true;
+	if (!readers.length) return;
+	step.asks = step.asks!.filter((a) => !readers.includes(a));
+	if (!step.asks.length) delete step.asks;
+	step.ungrantable = [...(step.ungrantable ?? []), ...readers.map((a) => ({ ...a, why: "environment reader" as const }))];
+}
+const SECRETS_NOTE = "These may print secrets: they read the environment, and approve lets them print what the step's environment holds (keys and tokens crew did not remove)";
+const ENV_READER_TODO = "The gate refuses a command that reads the environment before any grant, so approve cannot allow it: reject to deny it, or do that part by hand without printing a secret, then approve to go on without it";
+
+/**
  * A parked job's note: the exact commands, one per line in a fence, and what approve and reject do with them. The ones no grant can
  * allow (`why`) come in their own list, each with its reason: the person runs them, then approves to go on without them.
  */
@@ -47,13 +62,16 @@ export function parkNote(job: Job, pending: PendingCommand[]): string {
 	const reasons = [...new Set(pending.map((p) => p.reason))].join("; ");
 	const n = pending.length;
 	const grantable = pending.filter((p) => !p.why);
-	const ungrantable = pending.filter((p) => p.why);
+	const readers = pending.filter((p) => p.why === "environment reader");
+	const ungrantable = pending.filter((p) => p.why && p.why !== "environment reader");
 	const g = grantable.length;
 	return [
 		`the permission gate could not check ${plural(n, "command")} of the ${role} (round ${round}) and refused ${them(n)} (${reasons}):`,
+		...(grantable.some((p) => p.secrets) ? [`${SECRETS_NOTE}:`, ...fenced(grantable.filter((p) => p.secrets).map((p) => noteLine(p.command)))] : []),
 		...(g ? [...fenced(grantable.map((p) => noteLine(p.command))), `Approve allows exactly ${g === 1 ? "this command" : "these commands"} for one more ${role} step, which runs now. ${GRANT_RISK}${actsForOthers(job) ? ` ${OTHERS_RISK}` : ""} Later jobs of this repo may run ${g === 1 ? "it" : "them"} too, unless you approve with --once (Only this job in the panel).`] : []),
 		...(pending.some((p) => p.rejectedBefore) ? [`You rejected ${pending.filter((p) => p.rejectedBefore).map((p) => shownCommand(p.command).slice(0, 120)).join(", ")} before in this repo: approve allows ${pending.filter((p) => p.rejectedBefore).length === 1 ? "it" : "them"} now and replaces that answer.`] : []),
 		...(ungrantable.length ? [`Refused, cannot be granted: run ${ungrantable.length === 1 ? "it" : "each"} yourself, then approve to go on without ${them(ungrantable.length)}${g ? "" : ` (approve goes on from where the job stopped; it does not run the ${role} again)`}:`, ...fenced(ungrantable.map((p) => `[${p.why}] ${noteLine(p.command, p.why)}`))] : []),
+		...(readers.length ? [`${ENV_READER_TODO}${g || ungrantable.length ? "" : ` (approve goes on from where the job stopped; it does not run the ${role} again)`}:`, ...fenced(readers.map((p) => `[environment reader] ${noteLine(p.command)}`))] : []),
 		`Reject denies ${them(n)}, and later steps are told not to run ${them(n)}`,
 	].join("\n");
 }

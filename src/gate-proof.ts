@@ -244,6 +244,46 @@ function topLevelKeeps(s: Settings | undefined, base: string, gates: Set<string>
 	}
 }
 
+/** The gate's own package entries in a settings list (`gitRepoOf`, `isGate`), with their repos. */
+const gateEntries = (list: (Entry & { source: string })[]) => list.flatMap((entry) => {
+	const r = gitRepoOf(entry.source);
+	return r && r !== "other" && isGate(r) ? [{ entry, repo: r }] : [];
+});
+
+const hasRules = (dir: string) => existsSync(join(dir, "extensions", "lib", "gate-rules.ts"));
+/** A gate source by identity (#221 final review I2): its package.json names the gate package, and it has the gate rules. */
+const isGateRoot = (dir: string) => packageName(dir) === "northernaut-pi" && hasRules(dir);
+/** Where a gate-rules folder comes from: `CREW_PI_REPO`, the package Pi installed (or a local path in Pi's settings), or `~/dev/northernaut-pi`. */
+export type GateRulesFrom = "CREW_PI_REPO" | "package" | "dev";
+
+/**
+ * The gate packages Pi loads from its personal settings, in Pi's order (the first that adds the gate's files decides, as `gateProven`
+ * reads it): a git entry where Pi installs it (`rootOf`), or a local path entry (Pi's `resolvePath` from its agent folder), each only
+ * when it is the gate (`isGateRoot`: its package.json name and its gate rules). A project's `.pi/settings.json` is never read here.
+ */
+export function installedGateRoots(env: NodeJS.ProcessEnv = process.env): string[] {
+	const piDir = resolve(defaultPiDir(env));
+	const personal = read(join(piDir, "settings.json"));
+	const mine = personal && personal !== "broken" ? (packageEntries(personal) ?? []) : [];
+	return mine.flatMap((entry) => {
+		const r = gitRepoOf(entry.source);
+		if (r && r !== "other") return isGate(r) ? [rootOf(piDir, r)] : [];
+		return r === "other" && !entry.source.trim().startsWith("npm:") ? [piPath(entry.source, piDir)] : [];
+	}).filter(isGateRoot);
+}
+
+/**
+ * The one resolver for every place crew loads gate rules (#221: the durable engine's gate, the Claude Code hook, the layers, the repo
+ * scripts, the System tab), so crew's gate is the one Pi runs: `CREW_PI_REPO` when set; else the gate package Pi loads
+ * (`installedGateRoots`, by identity); else `~/dev/northernaut-pi` (`dev`). Whether that source is older: `rulesAgeProblem`.
+ */
+export function gateRulesSource(env: NodeJS.ProcessEnv = process.env, dev = join(homedir(), "dev", "northernaut-pi")): { dir: string; from: GateRulesFrom } {
+	if (env.CREW_PI_REPO) return { dir: resolve(env.CREW_PI_REPO), from: "CREW_PI_REPO" };
+	const [installed] = installedGateRoots(env);
+	return installed ? { dir: installed, from: "package" } : { dir: resolve(dev), from: "dev" };
+}
+export const gateRulesRepo = (env: NodeJS.ProcessEnv = process.env): string => gateRulesSource(env).dir;
+
 /** The proof for a run whose steps run in `repo` (the job's tree), or for no repo at all (the panel's defaults). */
 export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string): boolean {
 	if (extensionArgs(env).length || !/^pi(\.cmd|\.exe)?$/i.test((env.CREW_PI ?? defaultPiCommand()).split(/[\\/]/).pop() ?? "")) return false;
@@ -254,18 +294,14 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string):
 	const mine = packageEntries(personal);
 	const theirs = packageEntries(project);
 	if (!mine || !theirs || [...mine, ...theirs].some((e) => gitRepoOf(e.source) === undefined && mentionsGate(e.source))) return false;
-	const realOf = (list: (Entry & { source: string })[]) => list.flatMap((entry) => {
-		const r = gitRepoOf(entry.source);
-		return r && r !== "other" && isGate(r) ? [{ entry, repo: r }] : [];
-	});
-	const gates = realOf(mine);
+	const gates = gateEntries(mine);
 	const roots = gates.map(({ repo: r }) => rootOf(piDir, r));
 	const files = roots.flatMap((root) => GATE_FILES.map((f) => join(root, f)));
 	// The gate's own entries in Pi's settings, with its files where Pi loads them (fix round 4), each keeping it: by its filter, or (autoload: false) by naming it on.
 	if (!gates.length || !files.every((f) => existsSync(f))) return false;
 	if (!gates.every(({ entry }, i) => (entry.autoload === false ? deltaState(entry.extensions, roots[i]) === true : filterKeepsGate(entry.extensions, roots[i])))) return false;
 	// The repo's: only an `autoload: false` change of a personal entry (the same name), and one that does not turn the gate off.
-	const changes = realOf(theirs).every(({ entry, repo: r }) => {
+	const changes = gateEntries(theirs).every(({ entry, repo: r }) => {
 		const base = gates.find((m) => m.repo.host === r.host && m.repo.path === r.path);
 		const state = base && entry.autoload === false ? deltaState(entry.extensions, rootOf(piDir, r)) : "unknown";
 		return state !== false && state !== "unknown";

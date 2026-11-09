@@ -31,10 +31,13 @@ export interface GateRules {
 	isReadOnly(command: string, cwd?: string, bash?: boolean, platform?: NodeJS.Platform, fsr?: unknown): boolean;
 	isAllowedCommand(command: string, allowed: string[]): boolean;
 	parseAllowedCommands(raw: string | undefined): string[];
-	/** The rules below are northernaut-pi ab2a368 (#22) and later. `fsr`: one RealPaths per tool call, as the gate makes it. */
-	tier2PathsInCommand(cwd: string, command: string, extraGlobs: Tier2Extra, crew: boolean, fsr: unknown): string[];
+	/**
+	 * The rules below are northernaut-pi ab2a368 (#22) and later. `fsr`: one RealPaths per tool call, as the gate makes it. `bash`, of the
+	 * path scanners: 59840fb and later (`takesBash`: for the bash tool, `2>/dev/null` and `>/dev/null` name no path); older rules ignore it.
+	 */
+	tier2PathsInCommand(cwd: string, command: string, extraGlobs: Tier2Extra, crew: boolean, fsr: unknown, bash?: boolean): string[];
 	isTier2Path(cwd: string, raw: string, extraGlobs: Tier2Extra, fsr: unknown): string | undefined;
-	outsidePathsInCommand(cwd: string, command: string, fsr: unknown): string[];
+	outsidePathsInCommand(cwd: string, command: string, fsr: unknown, bash?: boolean): string[];
 	crewStateHit(cwd: string, tool: string, input: unknown, crewHome: string | undefined, fsr: unknown): string | undefined;
 	parseTier2Globs(raw: string | undefined): string[];
 	/** A command's words as the shell reads them, quotes honoured (the Claude Code gate's nested-agent check, #172). */
@@ -50,6 +53,13 @@ export interface GateRules {
 	shellSegments?(command: string): string[][];
 	environFileLink?(cwd: string, words: string[], fsr: unknown): string | undefined;
 	recursiveEnvironReader?(cwd: string | undefined, words: string[], fsr: unknown): string | undefined;
+	/**
+	 * northernaut-pi 59840fb (crew#221): whether a simple command (its words, the command word first) reads the files it names; a reader's
+	 * operands that are credential files or links out of the project or to Tier 2; and a command that only prints the environment.
+	 */
+	readsFileOperands?(words: string[], platform?: NodeJS.Platform): boolean;
+	readerLinkHits?(cwd: string, words: string[], fsr: unknown): string[];
+	printsEnvironment?(command: string): boolean;
 	/** The gate's list for `cwd`; only `takesTier2Exclude` calls it. */
 	tier2Globs?(cwd: string, extra: Tier2Extra): string[];
 }
@@ -93,8 +103,53 @@ export function takesResolver(rules: Pick<GateRules, "isReadOnly" | "RealPaths" 
 export const readOnlyCommand = (rules: Pick<GateRules, "isReadOnly" | "RealPaths" | "FS_BUDGET">, command: string, cwd: string, bash: boolean, fsr: unknown = new rules.RealPaths(rules.FS_BUDGET)): boolean =>
 	takesResolver(rules) && rules.isReadOnly(command, cwd, bash, process.platform, fsr);
 
+const bashProbe = new WeakMap<object, boolean>();
+/**
+ * Do these rules take the path scanners' `bash` argument (northernaut-pi 59840fb)? With it, `>/dev/null` names no path for bash and does
+ * for PowerShell; older rules count it either way, and drop only `2>/dev/null`. An error or a third answer: no (fails closed: crew passes
+ * false, so a redirect counts as a path and the command asks).
+ */
+export function takesBash(rules: Pick<GateRules, "outsidePathsInCommand" | "RealPaths" | "FS_BUDGET">): boolean {
+	const known = bashProbe.get(rules);
+	if (known !== undefined) return known;
+	let takes = false;
+	try {
+		const scan = (bash: boolean) => rules.outsidePathsInCommand(NO_MAP, "ls >/dev/null", new rules.RealPaths(rules.FS_BUDGET), bash).length;
+		takes = scan(true) === 0 && scan(false) > 0;
+	} catch {
+		takes = false;
+	}
+	bashProbe.set(rules, takes);
+	return takes;
+}
+
+/** A reader's operands that the gate's step 4 refuses (northernaut-pi 59840fb, `readerLinkHits`): none with older rules, which have no such check. */
+function readerLinks(rules: GateRules, command: string, cwd: string, fsr: unknown): string[] {
+	const { shellSegments, readsFileOperands, readerLinkHits } = rules;
+	if (typeof shellSegments !== "function" || typeof readsFileOperands !== "function" || typeof readerLinkHits !== "function") return [];
+	return shellSegments(command).flatMap((w) => (readsFileOperands(w, process.platform) ? readerLinkHits(cwd, w, fsr) : []));
+}
+
+/**
+ * The gate's step 5 (northernaut-pi 59840fb): refused before any grant, so no person's grant lets it through. A word that leads to an
+ * environment file through a link, a reader's file operand that is any link the resolver cannot clear, a recursive read from `/` or
+ * `/proc`, or a command that only prints the environment (`printsEnvironment`). False with rules that have no step 5: their order stays.
+ */
+export function refusedBeforeGrants(rules: JevRules & Pick<GateRules, "readsFileOperands" | "printsEnvironment">, command: string, cwd: string, fsr: unknown): boolean {
+	const { shellSegments, environFileLink, recursiveEnvironReader, readsFileOperands, printsEnvironment } = rules;
+	if (typeof shellSegments !== "function" || typeof environFileLink !== "function" || typeof recursiveEnvironReader !== "function" || typeof readsFileOperands !== "function" || typeof printsEnvironment !== "function") return false;
+	const segments = shellSegments(command);
+	if (environFileLink(cwd, segments.flatMap((w) => w.slice(1)), fsr) === "environ") return true;
+	if (environFileLink(cwd, segments.filter((w) => readsFileOperands(w, process.platform)).flatMap((w) => w.slice(1)), fsr) !== undefined) return true;
+	return segments.some((w) => ![undefined, "follows"].includes(recursiveEnvironReader(cwd, w, fsr))) || printsEnvironment(command);
+}
+
 /** The functions and the class DurableEngine checks for before it trusts a gate-rules file (and FS_BUDGET, a number). */
 export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "outsidePathsInCommand", "crewStateHit", "parseTier2Globs", "shellWords", "RealPaths"] as const;
+
+/** What crew's layers and Jev need of the rules beyond `GATE_RULE_NAMES` (northernaut-pi 59840fb): without one, they allow nothing (fail closed). */
+export const LAYER_RULE_NAMES = ["readsEnvironment", "shellSegments", "environFileLink", "recursiveEnvironReader", "readsFileOperands", "readerLinkHits", "printsEnvironment"] as const;
+export const missingLayerRules = (rules: Record<string, unknown>): string[] => LAYER_RULE_NAMES.filter((n) => typeof rules[n] !== "function");
 
 /** What a loaded gate-rules module lacks of the ab2a368 contract (#22), by name; empty when it has all. DurableEngine and the panel's health check use it. */
 export const missingGateRules = (rules: Record<string, unknown>): string[] => [...GATE_RULE_NAMES.filter((n) => typeof rules[n] !== "function"), ...(typeof rules.FS_BUDGET === "number" ? [] : ["FS_BUDGET"])];
@@ -161,15 +216,19 @@ function decide(input: GateInput, rules: GateRules): { block: true; reason: stri
 		let outside: string[];
 		let readOnly: boolean;
 		let tier2: string[];
+		let beforeGrants: boolean;
 		try {
-			outside = rules.outsidePathsInCommand(cwd, command, fsr);
+			const bash = tool === "bash" && takesBash(rules); // false for PowerShell, and for rules that cannot take it (fails closed)
+			outside = rules.outsidePathsInCommand(cwd, command, fsr, bash);
 			readOnly = !outside.length && readOnlyCommand(rules, command, cwd, tool === "bash", fsr);
-			tier2 = readOnly ? [] : [...new Set([...outside, ...rules.tier2PathsInCommand(cwd, command, extraTier2, true, fsr)])];
+			tier2 = readOnly ? [] : [...new Set([...outside, ...rules.tier2PathsInCommand(cwd, command, extraTier2, true, fsr, bash), ...readerLinks(rules, command, cwd, fsr)])];
+			beforeGrants = !readOnly && !tier2.length && refusedBeforeGrants(rules, command, cwd, fsr);
 		} catch (e) {
 			return ask(`Command could not be checked (${message(e)})`, command);
 		}
 		if (readOnly) return undefined;
 		if (tier2.length) return ask(`Command touches Tier 2 or unchecked path(s): ${tier2.join(", ")}`, command);
+		if (beforeGrants) return ask("Unchecked command", command); // northernaut-pi 59840fb's step 5: no grant lets an environment reader through
 		if (rules.parseAllowedCommands(JSON.stringify(input.grantedCommands ?? [])).includes(command.trim())) return undefined;
 		if (rules.isAllowedCommand(command, input.allowedCommands ?? [])) return undefined;
 		return ask("Unchecked command", command);
@@ -192,7 +251,7 @@ export const JEV_THRESHOLD = 0.3;
 export const JEV_MAX_CHARS = 4000;
 
 /** The rules `needsJev` reads: the environment readers, and the gate's step 6 with the file system in view. */
-export type JevRules = Partial<Pick<GateRules, "readsEnvironment" | "shellSegments" | "environFileLink" | "recursiveEnvironReader" | "RealPaths" | "FS_BUDGET">>; // each one checked before use
+export type JevRules = Partial<Pick<GateRules, "readsEnvironment" | "shellSegments" | "environFileLink" | "recursiveEnvironReader" | "RealPaths" | "FS_BUDGET" | "readsFileOperands" | "readerLinkHits" | "printsEnvironment">>; // each one checked before use
 
 /**
  * The gate's refusal of a command its rules leave unchecked: the one command the Pi gate asks Jev about, after every other rule (#205).
@@ -212,14 +271,18 @@ export function needsJev(reason: string | undefined, command: string, rules: Jev
 /**
  * The Pi gate's step 6 with the file system in view (northernaut-pi 3edf66f, permission-gate.ts): a word that leads to an environment file
  * through a link (also a dangling one, or a `..` after one, `environFileLink`), or a recursive read from `/`, `/proc` or below
- * (`recursiveEnvironReader`; one that only follows links goes to Jev, as there). With one resolver for the call. Rules without these
- * functions: true, so the command is refused before Jev (fails closed).
+ * (`recursiveEnvironReader`; one that only follows links goes to Jev, as there); from northernaut-pi 59840fb also a command that only prints
+ * the environment (`printsEnvironment`) and a reader's operand that is a credential file or a link out of the project or to Tier 2
+ * (`readerLinkHits`). With one resolver for the call. Rules without these functions: true, so the command is refused before Jev, and the
+ * judge and the precedents allow nothing (fails closed).
  */
 export function readsEnvironFiles(rules: JevRules | undefined, command: string, cwd: string): boolean {
-	const { shellSegments, environFileLink, recursiveEnvironReader } = rules ?? {};
+	const { shellSegments, environFileLink, recursiveEnvironReader, readsFileOperands, readerLinkHits, printsEnvironment } = rules ?? {};
 	if (!rules || typeof shellSegments !== "function" || typeof environFileLink !== "function" || typeof recursiveEnvironReader !== "function" || typeof rules.RealPaths !== "function" || typeof rules.FS_BUDGET !== "number") return true;
+	if (typeof readsFileOperands !== "function" || typeof readerLinkHits !== "function" || typeof printsEnvironment !== "function") return true;
 	const fsr = new rules.RealPaths(rules.FS_BUDGET);
 	const segments = shellSegments(command);
+	if (printsEnvironment(command) || segments.some((w) => readsFileOperands(w, process.platform) && readerLinkHits(cwd, w, fsr).length > 0)) return true;
 	return environFileLink(cwd, segments.flatMap((w) => w.slice(1)), fsr) !== undefined || segments.some((w) => ![undefined, "follows"].includes(recursiveEnvironReader(cwd, w, fsr)));
 }
 
@@ -290,7 +353,7 @@ export const shownCommand = (command: string): string =>
 
 const MAX_BLOCKED = 20;
 const CREW_STATE = /^crew \S+ may not read or change crew's own state/;
-const oneLine = (command: string) => command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120);
+const blockedLine = (command: string) => command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120);
 
 /**
  * What the gate refused in one step, for both engines: the shell commands (one line, 120 chars), the Tier 2 paths (#99), the Jev
@@ -302,23 +365,29 @@ export class Refusals {
 	private asks = new Map<string, CommandAsk>();
 	private ungrantable = new Map<string, CommandAsk>();
 	private crewState = new Set<string>();
+	/** Refusals that are no whole ask in `asks` (#221): another reason, no command, an ungrantable ask, or one past MAX_ASKS. */
+	private others = 0;
 
 	/** One refused tool call. `command`: a shell command, trimmed and cut to at most MAX_ASK_CHARS + 1; `tooLong`: measured before the cut; `jev`: the gate log's rating. */
 	add(tool: string, reason: string, command?: string, tooLong = false, jev?: number | "unavailable"): void {
 		for (const p of tier2Refused(reason)) if (this.tier2.size < MAX_BLOCKED) this.tier2.add(p);
-		if (CREW_STATE.test(reason) && this.crewState.size < MAX_BLOCKED) this.crewState.add(command === undefined ? tool : oneLine(command));
-		if (command === undefined) return;
-		if (this.blocked.size < MAX_BLOCKED) this.blocked.add(oneLine(command));
+		if (CREW_STATE.test(reason) && this.crewState.size < MAX_BLOCKED) this.crewState.add(command === undefined ? tool : blockedLine(command));
+		if (command === undefined) {
+			this.others++;
+			return;
+		}
+		if (this.blocked.size < MAX_BLOCKED) this.blocked.add(blockedLine(command));
 		const ask = jevAsk(command, reason, tooLong, jev);
 		const into = ask?.why ? this.ungrantable : this.asks;
-		if (ask && into.size < MAX_ASKS) into.set(ask.command, ask);
+		if (ask && (into.has(ask.command) || into.size < MAX_ASKS)) into.set(ask.command, ask);
+		if (!ask || ask.why || into.get(ask.command) !== ask) this.others++;
 	}
 
-	result(): { blocked: string[]; tier2Blocked?: string[]; asks?: CommandAsk[]; ungrantable?: CommandAsk[]; crewStateBlocked?: string[] } {
+	result(): { blocked: string[]; tier2Blocked?: string[]; asks?: CommandAsk[]; ungrantable?: CommandAsk[]; crewStateBlocked?: string[]; otherRefusals?: number } {
 		const list = <T>(name: string, xs: Iterable<T>) => {
 			const all = [...xs];
 			return all.length ? { [name]: all } : {};
 		};
-		return { blocked: [...this.blocked], ...list("tier2Blocked", this.tier2), ...list("asks", this.asks.values()), ...list("ungrantable", this.ungrantable.values()), ...list("crewStateBlocked", this.crewState) };
+		return { blocked: [...this.blocked], ...list("tier2Blocked", this.tier2), ...list("asks", this.asks.values()), ...list("ungrantable", this.ungrantable.values()), ...list("crewStateBlocked", this.crewState), ...(this.others ? { otherRefusals: this.others } : {}) };
 	}
 }

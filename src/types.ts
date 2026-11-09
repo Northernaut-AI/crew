@@ -39,7 +39,6 @@ export type JobStatus =
 	| "cancelled";
 
 export type StepStatus = "running" | "done" | "failed";
-
 /** What CREW_ENGINE names (src/engines/select.ts). */
 export type EngineKind = "pi" | "durable" | "claude";
 
@@ -58,9 +57,10 @@ export interface Step {
 	headBefore?: string;
 	/** Worker: branch head after the step (lets crew improve replay a round's exact result). Reviewer: the commit it looked at. */
 	headAfter?: string;
-	/** Tool calls Pi reported, and the commands the permission gate blocked (one line, at most 120 chars each). */
+	/** Tool calls Pi reported, the commands the permission gate blocked (one line, at most 120 chars each), and the refusals that are no whole ask (#221). */
 	toolCalls?: number;
 	blocked?: string[];
+	otherRefusals?: number;
 	/** Tier 2 paths the permission gate refused to let the step change (#99). */
 	tier2Blocked?: string[];
 	/** Commands the gate refused only for want of a Jev answer, as the gate compares them (#101). A person may grant them once. */
@@ -83,14 +83,14 @@ export interface Step {
 	modelWhy?: string;
 }
 
-/** Why a refused Jev ask cannot be granted (src/engines/durable-gate.ts jevAsk). "one word" and "ends with an option": only in job files saved before #158. */
-export type NotGrantable = "too long" | "hidden character" | "one word" | "ends with an option";
-
-/** A command the gate could not check, its reason's title ("Unchecked command (Jev unavailable)"), and `why` no grant is possible. */
+/** Why a refused Jev ask cannot be granted (jevAsk; "environment reader": the gate refuses it before any grant, `markEnvReaders`). "one word", "ends with an option": job files before #158. */
+export type NotGrantable = "too long" | "hidden character" | "one word" | "ends with an option" | "environment reader";
+/** A command the gate could not check, its reason's title ("Unchecked command (Jev unavailable)"), `why` no grant is possible, `secrets`: it reads the environment, so may print secrets (N4). */
 export interface CommandAsk {
 	command: string;
 	reason: string;
 	why?: NotGrantable;
+	secrets?: true;
 	/** Jev's rating, from the gate log or the refusal's percent, or "unavailable"; absent: no Jev was asked (#208's judge reads it). */
 	jev?: number | "unavailable";
 }

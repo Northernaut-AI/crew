@@ -7,7 +7,9 @@
  * The #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to the tables.
  */
 import { jobTier2Sources, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
+import { bare, notPlain, plainWords, type ScriptNames } from "./plain-shape.ts";
 import type { Actions, Job } from "./types.ts";
+export { notPlain } from "./plain-shape.ts";
 
 /** One file of a change: what happened to it, the lines it lost, and whether it is a gitlink (a repo inside the repo). */
 export interface FileChange {
@@ -186,34 +188,6 @@ export function listMergeJobStop(job: Job, head: string): string | undefined {
 	return undefined;
 }
 
-/**
- * The judge's stop list (#208, ADR 0023), fail closed: a denylist that shell syntax gets past is no list, so the judge may grant only a
- * command of a plain shape (`notPlain`), and then the stop words are checked on every word of each part, options skipped, so an option
- * before a subcommand (`npm -D i x`, `yarn --cwd x add y`, `git -C x -c ...`) still hits.
- */
-const SHELL_WORDS = new Set(["sh", "bash", "zsh", "dash", "ksh", "pwsh", "cmd", "eval", "exec", "xargs", "env", "sudo", "nohup", "time", "timeout", "nice"]);
-const SYNTAX = /['"\\$`(){}<>*?[!#~]/;
-
-/** The parts of a plain command (split on `&&`, `||`, `;`, `|`, `&`), each as its words. */
-const partsOf = (command: string): string[][] => command.split(/&&|\|\||;|\||&/).map((p) => p.trim().split(/\s+/).filter(Boolean));
-
-/**
- * Why a command is not of a plain shape, or undefined: printable ASCII only; no quote, backslash, `$`, backtick, bracket, brace, redirect,
- * glob, `!`, `#` or `~`; no shell, `eval`, `exec`, `xargs`, `env`, `sudo`, `nohup`, `time`, `timeout` or `nice` as any word; and the command
- * word of each part names no path. Anything else parks.
- */
-export function notPlain(command: string): string | undefined {
-	if (/[^\x20-\x7e]/.test(command)) return "it has a character outside printable ASCII (a newline, a tab, another script)";
-	const syntax = SYNTAX.exec(command)?.[0];
-	if (syntax) return `it has shell syntax crew does not read (${syntax})`;
-	const parts = partsOf(command);
-	if (parts.some((p) => !p.length)) return "it has an empty part";
-	const wrapper = parts.flat().find((w) => SHELL_WORDS.has(w));
-	if (wrapper) return `it runs another shell or a wrapper (${wrapper})`;
-	if (parts.some((p) => p[0].includes("/"))) return "its command word is a path";
-	return undefined;
-}
-
 const DELETE_WORDS = new Set(["rm", "rmdir", "unlink", "shred", "truncate"]);
 const NPM_LIKE: Record<string, string[]> = {
 	npm: ["i", "install", "add", "ci", "update", "upgrade", "up", "remove", "uninstall", "rm", "un", "dedupe", "audit", "x", "exec", "link"],
@@ -257,15 +231,23 @@ function partStop(words: string[]): string | undefined {
  * rows (a .env file, a Tier 2 path, CI config, a lockfile, crew's or the gate's rules, .gitmodules). The gate's own refusals (outbound,
  * dangerous, Tier 2, paths outside the project, crew's state) come first: the judge sees none of those.
  */
-export function commandStop(command: string, tier2: Tier2Glob[]): string | undefined {
-	const shape = notPlain(command);
-	if (shape) return shape;
-	for (const words of partsOf(command)) {
+export function commandStop(command: string, tier2: Tier2Glob[], scripts: ScriptNames = []): string | undefined {
+	const shape = notPlain(command, scripts);
+	let parts: string[][];
+	try {
+		parts = plainWords(command);
+	} catch {
+		return shape; // crew cannot read its words: `notPlain` says why
+	}
+	// The stop list's reason first, when it has one: it says more than "not a program crew knows" (both stop).
+	for (const words of parts) {
 		const stop = partStop(words);
 		if (stop) return stop;
 	}
-	if (MIGRATES.test(command)) return "it can run a migration";
-	const words = command.split(/[\s;&|=,]+/).filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
+	if (MIGRATES.test(bare(command))) return "it can run a migration";
+	if (shape) return shape;
+	// The words split further, and also whole as the shell reads them: a quoted path with a space is one path.
+	const words = [...bare(command).split(/[\s;&|=,]+/), ...parts.flat()].filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
 	const note = listStopNote(words.map((path) => ({ path, status: "modified" as const, removed: 0 })), tier2);
 	return note ? `it names a file on the stop list (${note.replace(/^list run stop: /, "").replace(/: a person decides$/, "")})` : undefined;
 }

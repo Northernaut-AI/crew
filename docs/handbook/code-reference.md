@@ -60,7 +60,9 @@ src/
   list-state.ts     list runs: the saved state
   list-pr.ts        list runs: what crew reads about the PR
   list-stops.ts     the stop list of every unattended change (#188), and a list run's table
+  plain-shape.ts    the judge's plain shape of a command, and the interpreter forms it allows (#221)
   gate-proof.ts     proof that the permission gate loads (#188)
+  rules-age.ts      whether the gate rules crew runs are older than ~/dev or crew's pin (#221)
   auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
   merge-gh.ts       what auto merge and the revert net read on GitHub
   revert-net.ts     the revert PR of crew's own merge
@@ -98,6 +100,7 @@ scripts/setup.sh    hooks and tests
 | --- | --- |
 | `main` | Reads the command and calls the matching code. |
 | `summary` | Formats a job for the terminal. A parked job also lists every pending command in full, and the `asks` hash for `crew approve --asks`. |
+| `shownAnswers` | The answers `summary` prints: the last 5, and every deny without you that is not undone, so its undo id stays on screen (#221). |
 | `runArgs` | Parses `crew run` flags, without `--ci`. A CI-only flag or an unknown flag is an error. |
 | `partsFor` | Gives a CI job its CI rules in any process that approves or resumes it. |
 | `deleteJob` | `crew delete`: under the job's lock, removes the job's worktree, then the job file. |
@@ -198,6 +201,8 @@ Park and ask (#101). See [Commands the gate could not check](how-it-works.md#com
 | Name | Purpose |
 | --- | --- |
 | `parkOn` | After a worker or reviewer step: the commands it asked for, grantable or not, become the job's `pendingCommands`, and the note (after a note the step already left). Never for a CI job, a command a person denied or went on without (`ranByPerson`), or one this very step was granted. |
+| `markEnvReaders` | After a step: its asks that the gate refuses before any grant (`beforeGrantsFor`) become ungrantable, `environment reader`, so no approve offers them (northernaut-pi 59840fb); the others that still read the environment (`secretReaderFor`) are marked `secrets`, and the note and the panel say they may print secrets (review N4). |
+| `secretReaderFor` | Whether a command reads the environment, for that warning: only when loaded rules with what the layers need (59840fb) say so; no rules, older rules or an error mark nothing, so the person keeps the Approve offer. It allows nothing. |
 | `parkNote`, `fenced` | The note of a parked job: the exact commands, one per line in a fence that none of them can close, shown with `shownCommand` and never cut (only a too-long one is), and what approve and reject do. The ones no grant can allow come in their own list, each with its reason: run it yourself, then approve to go on without it. |
 | `GRANT_RISK`, `OTHERS_RISK` | What a grant allows (only the exact command) and runs, and the line for a board or fix job. The panel says the same words. |
 | `workerStop` | Why a worker round stops: a base-branch merge stop first, then a park, then no commits. A parked round that made commits keeps `headAfter`. |
@@ -238,7 +243,10 @@ Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decis
 | `recordDecisions` | Appends the keepable commands as decided for a job's repo. Never for a CI job. |
 | `recordOutcome`, `markReverted` | A job ended (`stopped`: done is `merged`, cancelled `rejected`), or was reverted: a line, only for a job that has decisions. |
 | `listPrecedents` | The person's precedents, per repo and command, the newest answer first; a Remove drops what came before it. Judge lines never count. The panel lists them. |
-| `precedentsFor` | What a new step may use: the granted commands (not from a reverted job, not one that reads the environment, at most `MAX_PRECEDENTS` and 32 000 characters) and the rejected ones. |
+| `precedentsFor` | What a new step may use: the granted commands (not from a reverted job, not one that reads the environment by the reader it is given, crew's `readsEnv` by default, at most `MAX_PRECEDENTS` and 32 000 characters) and the rejected ones. |
+| `layersRulesProblem` | Why the layers and Jev allow nothing without you, in plain words (no rules at `gateRulesRepo`, or rules older than 59840fb), or nothing. `crew status` and the panel's health check show it; the behaviour stays fail-closed (review N2). |
+| `beforeGrantsFor` | Whether the gate refuses a command before any grant (`refusedBeforeGrants`), with the rules Pi runs, in the job's folder now; false with no rules or rules with no step 5. |
+| `EnvReader`, `readsEnvAny`, `envReaderFor` | Whether a command reads the environment, for a layer that allows or denies with no person (#217): crew's `readsEnv`, the gate's `readsEnvironment` and its step 6 on disk in the job's folder (`readsEnvironFiles`), as `needsJev` asks them; an error is a yes. `envReaderFor` loads the gate rules Pi runs (`gateRulesRepo`); with none that load, every command is a reader (fails closed). `precedentsFor` and `judgeRefusal` take the reader as an argument. The judge, the precedents of a step and deny and continue use it. |
 | `MAX_PRECEDENTS` | 50 granted precedents to one step at most. |
 | `removePrecedent` | A person's Remove: a removal line; false when there was none. |
 
@@ -253,8 +261,11 @@ The parts of the layers before a person that need no model (#208, #179, ADR 0023
 | `logAnswer` | One line in the job's `answers`; with `call`, also a call for the summary. |
 | `usePrecedents` | At each worker or reviewer step start: the repo's precedents, read fresh, on the job (`precedents`) and the step (the granted ones, which `stepRequest` passes as exact grants). |
 | `tryAuto`, `personAnswered` | Whether crew answers a cause itself now: once per cause until a person approves from `needs_human`. A second stop for the same cause goes to the person, and the first answer is marked `failed`. |
-| `answersWorked` | At a push approval or a job's end: the open automatic answers worked, and go into the summary. |
-| `workerAgain`, `reviewAgain`, `onJobBranch`, `baseAgain` | The automatic first answers: one more worker round for no commit, the reviewer again for no verdict (a new round, so a fresh session), the job branch checked out again, and for a base-branch hold what a person's approve would do (the resolve round, or one more merge). A conflict in a stop-list file stops at once. |
+| `answersWorked` | At a push approval or a job's end: the open automatic answers worked, and go into the summary; a deny without you is there already, once (#221). |
+| `workerAgain`, `reviewAgain`, `onJobBranch`, `baseAgain` | The automatic first answers: one more worker round for no commit (or the review, when the worker says `Task: done` and the branch has the job's work not yet reviewed at this commit, outside a test-fix round, #221), the reviewer again for no verdict (a new round, so a fresh session), the job branch checked out again, and for a base-branch hold what a person's approve would do (the resolve round, or one more merge). A conflict in a stop-list file stops at once. |
+| `workerSaysDone` | The worker's own word (#221): the last non-empty line of its report (without its crew-issues block) when it is `Task: done` or `Task: not done` (markdown around it is fine), or nothing. A `Task:` line anywhere else is no word. |
+| `denyAndGo` | Deny and continue (#221, layer 2): a worker round parked only on commands refused as unchecked (no `otherRefusals`: every refusal is an ask by its whole command; no Tier 2, crew-state or ungrantable refusal, fewer than `MAX_ASKS` asks, no Jev rating, no environment reader, no person-only command, not denied without you before), the worker not saying not done, a commit in the round (or done and work on the branch), and the stop list quiet on the diff. Only where `judgeApplies`. The commands join `deniedCommands` (no precedent), each gets an `auto` answer `denied without you` with its `command` and a summary call, and the review is next. |
+| `denyId`, `undoDeny`, `undoDenyOf`, `takeUndos` | The undo (#221): a deny's id (12 hex characters, as an asks hash); `undoDeny` takes the command out of `deniedCommands` and marks its answer failed; `undoDenyOf` is `crew approve <job> --asks <id>`, now under the lock when no process runs the job, else sent (`sendUndeny`) to the one that does, which takes it at the top of its loop (`takeUndos`); then the job comes back with a note that says the undo is sent, not done yet. |
 | `stopped` | A job stopped: its decisions get the outcome, and a stop that can wait is a call for the summary. |
 | `filedCall` | Re-exported from `src/calls.ts`. |
 
@@ -265,7 +276,7 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | Name | Purpose |
 | --- | --- |
 | `judgeGrant` | For a parked worker or reviewer step: checks what the judge may grant, the budget and the checkpoint action, makes the call (`tools: []`, `JUDGE_TIMEOUT_MS`, the cost on the parked step; on an engine that holds a step to its budget, reserved against the spending cap while it runs, #200), and on `grant` saves a checkpoint, runs the tests there when crew runs them, records the grant (by `judge`), and sets the same role in the next round with the grant. False: the job parks as before. At most `MAX_JUDGE_CALLS` per job. |
-| `judgeRefusal` | Why the judge may not grant a command: no grant can allow it, it reads the environment, it is on the stop list (`commandStop`), Jev rated it at or above `JUDGE_MAX_JEV`, or with no rating it is not one of the repo's own commands (`repoCommands`, `allowedCommands`). |
+| `judgeRefusal` | Why the judge may not grant a command: no grant can allow it, it reads the environment (crew's and the gate's readers, `envReaderFor`, #217), it is on the stop list (`commandStop`), Jev rated it at or above `JUDGE_MAX_JEV`, or with no rating it is not one of the repo's own commands (`repoCommands`, `allowedCommands`). |
 | `judgeModel` | The reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level (`higherLevel`); with why. |
 | `judgeAnswer` | The answer, only as exactly `{ "decision": "grant" \| "ask", "reason": "..." }` (a fence around it is fine). |
 | `checkJudged` | After the granted step: when crew runs the tests and they passed at the checkpoint, it runs them again; a failure restores the checkpoint and parks on the same commands, with both facts in the note. |
@@ -407,6 +418,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
 | `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
 | `dropSentCap` | Removes a sent cap; `crew delete` calls it. |
+| `sendUndeny`, `takeUndenies`, `dropUndenies` | A person's undo of a deny without them for a job another process runs (#221): `<jobs>/<id>.undeny`, one deny id a line, one append each (two senders lose none). Taken once by the lock holder: the file is moved aside to `.taken` first, and a `.taken` a crash left is read too; a line that is no deny id is dropped with a message. `crew delete` removes both. |
 | `sendCostCap`, `takeSentCap` | A person's new cost cap for a job another process runs (#113): `<jobs>/<id>.cap`, as the cancel request. The runner takes it once, at its next check. Writing the job file instead would be lost, because the runner saves its own copy after each step. |
 
 ## src/engine.ts
@@ -513,15 +525,18 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` and `ClaudeEngine` need before they start a step (`shellWords` for the Claude Code gate's nested-agent check, #172). |
 | `Tier2Extra`, `takesTier2Exclude` | Crew's changes to the gate's Tier 2 list, as the gate's `Tier2Extra` (a plain list adds; `{ add, exclude }` also leaves built-in entries out, northernaut-pi ADR 0004), and whether the loaded rules take the object (c07c3f6 or later). Older rules would read it as no added globs, so they get the plain list and the excludes do nothing (#143). |
 | `takesResolver`, `readOnlyCommand` | Whether the loaded rules check a read through the gate's resolver (northernaut-pi 3edf66f, #43: a word that leads to an environment file through a symlink, a recursive read from `/` or `/proc`), by a probe that sees whether they used the resolver it passed; and `isReadOnly` as the Pi gate calls it, `isReadOnly(command, cwd, bash, platform, fsr)` with this call's resolver (`bash` true for the bash tool, false for PowerShell; a read-only compound command, ADR 0007). Rules with no resolver check give no read-only shortcut: the command goes on to the Tier 2, allowed and Jev checks (fails closed). So Claude Code's `cd "<project>" && cat package.json` is a read, not a Tier 2 refusal. |
+| `LAYER_RULE_NAMES`, `missingLayerRules` | What the layers and Jev need of the rules beyond the gate contract (northernaut-pi 59840fb), and what a module lacks of it. |
 | `missingGateRules` | What a loaded gate-rules module lacks of the ab2a368 contract (`GATE_RULE_NAMES` and `FS_BUDGET`). `DurableEngine` and the panel's health check use it. |
 | `loadGateRules` | Imports a northernaut-pi `extensions/lib/gate-rules.ts` and checks it with `missingGateRules`; throws when the file is missing or lacks a rule. `DurableEngine` and `repoCommandsAt` (#176) use it. Moved here from `src/engines/durable.ts`. |
 | `gateDecision` | Runs the rules on one tool call, in the Pi gate's order for a crew role: crew's state by resolved path (`crewStateHit`) for every tool; then outbound, dangerous, read-only, outside and Tier 2 paths (`outsidePathsInCommand`, with the added globs), an exact grant and the allowed list. Returns the reason if the gate blocks it. An error in the rules blocks the call. |
 | `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
-| `Refusals` | What the gate refused in one step, for both engines: the blocked commands, the Tier 2 paths, the grantable and the ungrantable Jev asks, and the crew-state refusals. |
+| `Refusals` | What the gate refused in one step, for both engines: the blocked commands (one line, 120 characters), the Tier 2 paths, the grantable and the ungrantable Jev asks, the crew-state refusals, and `otherRefusals`: how many refusals are no whole ask (another reason, no command, ungrantable, past `MAX_ASKS`; #221). |
 | `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, or a hidden character ("one word" and "ends with an option" only in job files saved before #158). `grantableAsk` is one with no `why`. |
 | `JEV_THRESHOLD`, `JEV_MAX_CHARS` | The Pi gate's Jev threshold (0.3) and how much of a command Jev gets (4000 characters), #205. |
 | `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`, or that the loaded rules' `readsEnvironment` (northernaut-pi bfd6f12, crew's reader ported) calls a reader: either one refuses. Older rules without the gate's step 6 send nothing to Jev (fails closed). Also refused before Jev: what the gate's step 6 finds in the step's folder (`readsEnvironFiles`). |
-| `readsEnvironFiles`, `JevRules` | The Pi gate's step 6 with the file system in view (northernaut-pi 3edf66f): a word that leads to an environment file through a link (a dangling link and a `..` after a link too, `environFileLink`), or a recursive read from `/`, `/proc` or below (`recursiveEnvironReader`), in the step's folder with one resolver. Rules without these functions, or a check that throws: refused before Jev (fails closed). `JevRules`: the rules `needsJev` reads. |
+| `takesBash` | Whether the rules take the path scanners' `bash` argument (northernaut-pi 59840fb: for bash, `2>/dev/null` and `>/dev/null` name no path); probed once per rules object, an error is no (crew passes false: fails closed). |
+| `refusedBeforeGrants` | The gate's step 5 (59840fb): a link to an environment file, a reader's file operand that is a link crew cannot clear, a recursive read from `/` or `/proc`, or `printsEnvironment`. `gateDecision` refuses these before the exact grants, as the gate does; with rules that have no step 5, false. `gateDecision` also adds `readerLinkHits` (a reader's credential file, or a link out of the project or to Tier 2) to the Tier 2 refusal. |
+| `readsEnvironFiles`, `JevRules` | Also `printsEnvironment` and a reader's `readerLinkHits` from 59840fb; rules without them: true. The Pi gate's step 6 with the file system in view (northernaut-pi 3edf66f): a word that leads to an environment file through a link (a dangling link and a `..` after a link too, `environFileLink`), or a recursive read from `/`, `/proc` or below (`recursiveEnvironReader`), in the step's folder with one resolver. Rules without these functions, or a check that throws: refused before Jev (fails closed). `JevRules`: the rules `needsJev` reads. |
 | `jevProbability` | Jev's answer as a number from 0 to 1, else undefined (NaN too): no answer. |
 | `jevDecision` | The Pi gate's answer from Jev's rating: below `JEV_THRESHOLD` none; at or above `Jev: possibly destructive (N%)`; with no rating `Unchecked command (Jev unavailable)`. |
 | `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |
@@ -638,6 +653,7 @@ The one fact the metrics need that a job file did not keep (#177, ADR 0025). A j
 | `TouchCause`, `TOUCH_CAUSES`, `JobEvent` | The causes of a person touch, and one entry: a stop (`kind: "stop"`) or a person's answer (`kind: "person"`, `act`: approve, reject or resume). |
 | `stopCause` | Why a job waits now, from its status, `pendingCommands`, `syncMerge`, `verdict`, `triage` and note. |
 | `stopEvent` | `Crew.stop`: a status that waits for a person is a stop. At most 200 entries a job: the oldest stops go first, never a touch. |
+| `undoEvent` | A person's undo of a deny without them (#221) while the job waits: a touch of its own cause, `undo`; it answers no stop. |
 | `personEvent` | Approve, reject, and the resume of a `failed` or `over_budget` job that runs again: a person touch, with the cause of the stop it answers (the last stop no approve answered yet: a park keeps its cause through a deny), else `stopCause`. A reject of a running job is none. Every base-branch hold (`hold` in `src/base-sync.ts`) records its stop too. |
 
 ## src/metrics.ts
@@ -908,6 +924,16 @@ What a list run reads about its PR, through gh from a folder that is not the rep
 | `prFiles` | The PR's files as GitHub will merge them, for the stop table. A rename counts as a deleted old path. GitHub lists at most 3000: with the PR's own count, a shorter list throws. |
 | `ghFor` | The gh of one repo. `src/merge-gh.ts` uses it too. |
 
+## src/plain-shape.ts
+
+The judge's plain shape (#208, #221), moved out of `src/list-stops.ts` for its file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `notPlain` | Why a command is not of the plain shape the judge may grant: printable ASCII, no shell syntax outside double quotes, a double-quoted argument of literal text only (no `$`, backtick or backslash but `\"` and `\\`), no shell or wrapper word (as a program name: any case, no folder, no `.exe`, `.cmd`, `.bat`), no path as a command word. The command word of every part, in both readings, and the first word of every segment of a quoted argument that could be a command line (`--run "X=1 node -e 1"`, `"(node -e 1)"`; a quoted path with a space is a path), must be a program crew knows, in a plain form (`PROGRAMS`, fix round 5): `ls`, `cat`, `head`, `tail`, `wc`, `od`, `hexdump`, `xxd`, `grep`, `diff`, `uniq`, `cut`, `tr`, `echo`, `printf`, `pwd`, `which`, `test`, `true`, `false`, `cd`; `rg` (no `--pre`, `--hostname-bin`), `sort` (no `--compress-program`), `find` (no `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint*`, `-fls`); `git` (no option that runs a program: `-x`, `--exec`, `-O`, `--upload-pack`, `--receive-pack`, `--extcmd`, `--tool`, `--ext-diff`, nor `difftool`, `mergetool`, `bisect`) and `gh` read forms (`view`, `list`, `status`, `diff`, `checks`, `auth status`); `npm`, `pnpm`, `yarn` `test` or `run <name>` (pnpm and yarn also without `run`) for a name the repo-scripts rule grants; `tsc`, `eslint`, `prettier`, `vitest`, `jest`, `ruff`, `mypy`, `pytest` (no `-p`) with plain args; `go test`, `go vet`, `go build` (no `-exec`, `-toolexec`, `-vettool`, `-overlay`); `cargo test`, `cargo build`, `cargo clippy`, `cargo fmt` (no `--config`, `-Z`). Any other program (`pythonw`, `ts-node`, `tsx`, `ipython`, `nix-shell`, `tmux`, `python3.12`, ...) is not plain, nor is quoted text whose first word could be one, such as a commit message. The interpreters `node`, `python`, `python3`, `deno` and `bun` (no pipe into one) take only these forms (fix round 4): `--version`, `-V` or `--help`; `node --test [project paths]`; `node <project script> [plain args]`; `python -m <pytest, unittest, mypy, ruff, black, flake8 or pylint> [plain args]` (not coverage, tox or nox: they run other code, fix round 5); `python <project script> [plain args]`; `bun test`, `deno test`, `deno check` with project paths; `bun run <name>` for a script the repo-scripts rule grants. Plain args are project paths, or flags with no `=`. Any other option, a URL or `data:` operand, a pipe into it: not plain. Every word is read twice: as the shell reads the quotes, and with every quote and backslash taken out (PowerShell keeps a backslash literal). |
+| `scriptNames`, `ScriptNames` | The repo's own script names from a job's `repoCommands` (`npm run <name>`, `npm test`), for `bun run`. |
+| `plainWords`, `bare` | The words of each part of a plain command in both readings, and the command with its quotes and backslashes taken out, for `commandStop`. |
+
 ## src/list-stops.ts
 
 The stop list of every unattended change (#188, ADR 0024) and a list run's table (#96, ADR 0012), in one place for @oecer's decisions.
@@ -928,8 +954,15 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `planChanges`, `listPlanStop` | The paths a plan names, and the table on them, for a list job or a job that skips its plan. A path is deleted only when the planner wrote `(deleted)` after it in the Files cell; words in the Step cell never count (#139). |
 | `stopListPush` | The table on the diff before every unattended push (was `listPushStop`, list jobs only). A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
-| `notPlain` | Why a command is not of the plain shape the judge may grant (review round 2): printable ASCII, no shell syntax, no shell or wrapper word, no path as a command word. |
-| `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first, then the stop words on every word of each part, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
+| `notPlain` | Re-exported from `src/plain-shape.ts`. |
+| `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first (with the job's own script names), then the stop words on every word of each part in both readings, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
+
+## src/rules-age.ts
+
+| Name | Purpose |
+| --- | --- |
+| `PI_PIN` | The northernaut-pi commit crew is pinned to; a test keeps it equal to the `ref` in `.github/workflows/ci.yml`. |
+| `rulesAgeProblem` | Whether the gate rules crew's steps run (`gateRulesSource`) are older than `~/dev/northernaut-pi` or than `PI_PIN` (#221 final review I2), decided by git: older when the source's commit is an ancestor of the other (`git merge-base --is-ancestor`, in the repo that has both). A pin in neither repo is said too. No git checkout, or an answer that is no commit: nothing (crew cannot tell). `crew status` prints it as a warning first; the Permission gate and Claude Code gate rules checks of the System tab warn with it. |
 
 ## src/gate-proof.ts
 
@@ -937,6 +970,7 @@ Proof that a run's steps get the northernaut-pi gate (#188, ADR 0024). The gate 
 
 | Name | Purpose |
 | --- | --- |
+| `gateRulesSource`, `gateRulesRepo`, `GateRulesFrom`, `installedGateRoots` | The one resolver for every place crew loads gate rules (#221 N3): the durable engine's gate, the Claude Code hook's copy, the layers, the repo scripts and the System tab. `CREW_PI_REPO` when set; else the gate package Pi loads from its personal settings (a git entry where Pi installs it, or a local path entry, `installedGateRoots`, in Pi's order; each only when its `package.json` name is `northernaut-pi` and it has `extensions/lib/gate-rules.ts`, #221 final review I2); else `~/dev/northernaut-pi`. So crew's gate is the one Pi runs. `gateProven` reads the same settings entries. |
 | `gateProven` | Not crew-plain, plain `pi`, the gate's files installed where Pi loads them (fix round 4), the gate's own package source in Pi's settings (Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes, host and owner in any case; a source that only ends in `northernaut-pi` is another package), and every filter that applies keeps the gate's file `extensions/permission-gate.ts`, with Pi's own rules and globs: every entry of that source (not only the first) and its `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), every local path entry that is the gate's install folder or a folder whose `package.json` names `northernaut-pi` (a local path crew cannot resolve is no proof), the top-level `extensions` of Pi's settings and of the `.pi/settings.json` in the folder where the steps run, for the files they load (as in Pi, never a package's files: a person's own globs keep the proof; another path to the gate's file that they load and turn off outranks the package and is no proof). A real entry in that `.pi/settings.json` is proof only as an `autoload: false` change of a personal one that does not turn the gate off: any other loads the gate from inside the job's tree. A glob crew cannot read (braces, classes, extglobs), or a spelling of the source crew cannot read, is no proof. Unknown is no proof. The skips' default and auto merge (with the job's own tree) need it. |
 | `jobGateProven` | The proof on the job's engine (ADR 0024, combined branch): Pi and durable, `gateProven`; Claude Code, crew's own hook, proven by phase 1's live check on each Claude Code step, unless a step failed it (`gateUnseen`); a model that is not `anthropic/*` (`runsOnClaudeCode`) runs on Pi and needs `gateProven` too. `crew run`, `afterBranch`, auto merge and the panel's default skips (`defaultGateProven`) use it. |
 | `runsOnClaudeCode`, `LIVE_CHECK_FAILED`, `configModels`, `stepModels` | RouterEngine's rule for the models it runs on Claude Code; the refusals of the live hook check (src/engines/claude-json.ts), which set `gateUnseen` in `runWithFallback`; the models of a job's config (fallbacks included) and of its steps (their fallbacks included). |
@@ -1236,7 +1270,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `realExec` | Runs a command with no shell, for at most 5 seconds. |
 | `mcpServerNames` | Names only, never values. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
-| `gateRulesFile` | The installed gate's `extensions/lib/gate-rules.ts`: a local northernaut-pi package path, Pi's git install folder (`<piDir>/git/<host>/<owner>/northernaut-pi`), then the northernaut-pi checkout. |
+| `gateRulesFile` | The gate rules file crew loads (`gateRulesSource`), or nothing. The Permission gate and Claude Code gate rules checks name its source and commit (`git rev-parse`), and every other copy (an installed or local-path package, the dev checkout) whose commit differs, which crew does not use; a warning when the source is older than the dev checkout or crew's pin (`rulesAgeProblem`). |
 | `claudePluginsCheck` | The System tab's `claude-plugins` row (#195): `allowedSkills` (with no project) and `copyAllowedSkills` into a folder deleted after, with every crew tool; `ok` with your skills' names, or `fail` with the reason every step would refuse. |
 | `HealthCache` | Keeps the results for 30 seconds. |
 | `firstLine`, `readJson` | Helpers. |

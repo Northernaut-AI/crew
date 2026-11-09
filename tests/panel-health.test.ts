@@ -55,6 +55,7 @@ describe("panel health", () => {
 		const gateAt = (dir: string, old = false) => {
 			mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
 			const file = join(dir, "extensions", "lib", "gate-rules.ts");
+			writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "northernaut-pi" }));
 			if (old) writeFileSync(file, ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "touchesCrewState"].map((f) => `export const ${f} = () => false;`).join("\n"));
 			else copyFileSync(CURRENT, file);
 			return file;

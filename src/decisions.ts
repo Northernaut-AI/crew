@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
-import { grantableAsk } from "./engines/durable-gate.ts";
+import { grantableAsk, type JevRules, loadGateRules, missingLayerRules, readsEnvironFiles, refusedBeforeGrants } from "./engines/durable-gate.ts";
+import { gateRulesRepo } from "./gate-proof.ts";
 import { readsEnv } from "./engines/env-readers.ts";
 import type { Job } from "./types.ts";
 
@@ -182,23 +183,86 @@ export function listPrecedents(home: string, repo?: string): Precedent[] {
 		.map((r) => (outcomes.has(r.job) ? { ...r, outcome: outcomes.get(r.job) } : r));
 }
 
+/** Whether a command reads the environment, for a layer that may allow or deny it with no person (#217): true also when crew cannot read it. */
+export type EnvReader = (command: string) => boolean;
+
+/**
+ * Crew's `readsEnv`, the gate's `readsEnvironment` and its step 6 on disk in `cwd` (`readsEnvironFiles`), as `needsJev` asks them: a
+ * reader any one knows is one. No rules (none could load), or an error: true, so nothing is granted or replayed (fails closed, #217).
+ */
+export function readsEnvAny(command: string, rules: JevRules | undefined, cwd: string): boolean {
+	if (!rules) return true;
+	try {
+		return readsEnv(command) || (typeof rules.readsEnvironment === "function" && rules.readsEnvironment(command)) || readsEnvironFiles(rules, command, cwd);
+	} catch {
+		return true;
+	}
+}
+
+/** `readsEnvAny` with the gate rules Pi runs (`gateRulesRepo`: CREW_PI_REPO, else Pi's installed gate package), in the job's folder `cwd`. */
+export async function envReaderFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
+	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
+	return (command) => readsEnvAny(command, rules, cwd);
+}
+
+/**
+ * Whether a command reads the environment, to warn a person before a grant (review N4): only when loaded rules with what the layers need
+ * (59840fb, `missingLayerRules`) say so. No rules, older rules or an error mark nothing: nothing shows the command is a reader, and the
+ * person keeps the plain Approve offer. Unlike `envReaderFor` (which fails closed, as it allows), this only adds a warning.
+ */
+export async function secretReaderFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
+	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
+	if (!rules || missingLayerRules(rules as unknown as Record<string, unknown>).length) return () => false;
+	return (command) => {
+		try {
+			return readsEnv(command) || rules.readsEnvironment!(command) || readsEnvironFiles(rules, command, cwd);
+		} catch {
+			return false; // crew cannot read it: no warning it cannot back
+		}
+	};
+}
+
+/**
+ * Why crew's layers and Jev allow nothing without you (review N2), in plain words, or undefined: the rules Pi runs (`gateRulesRepo`) do
+ * not load, or are older than northernaut-pi 59840fb. The behaviour stays fail-closed; this only says so (`crew status`, the panel's health).
+ */
+export async function layersRulesProblem(piRepo = gateRulesRepo()): Promise<string | undefined> {
+	const file = join(piRepo, "extensions", "lib", "gate-rules.ts");
+	const update = `update it with \`pi update\` (or \`git pull\` in ${piRepo}), or set CREW_PI_REPO to a newer checkout`;
+	const rules = await loadGateRules(file).catch(() => undefined);
+	if (!rules) return `crew found no northernaut-pi gate rules at ${file}; crew asks you for every command it cannot check; install northernaut-pi in Pi, or ${update}`;
+	const missing = missingLayerRules(rules as unknown as Record<string, unknown>);
+	return missing.length ? `your northernaut-pi (${piRepo}) is older than crew needs (59840fb: no ${missing.join(", ")}); crew asks you for every command it cannot check; ${update}` : undefined;
+}
+
+/**
+ * Whether the gate refuses a command before any grant (northernaut-pi 59840fb's step 5, `refusedBeforeGrants`), with the rules Pi runs,
+ * in `cwd` as it is now. With no rules that load, or rules with no step 5: false, since a grant then still reaches the command.
+ */
+export async function beforeGrantsFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
+	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
+	return (command) => {
+		if (!rules) return false;
+		try {
+			return refusedBeforeGrants(rules, command, cwd, new rules.RealPaths(rules.FS_BUDGET));
+		} catch {
+			return true; // crew cannot read it: no grant is offered
+		}
+	};
+}
+
 /**
  * What a new step of `job` may use: the commands the person granted in this repo (exact grants), and the ones they rejected (refused
- * without asking). Not from a reverted job, nor a command that is not keepable now. A granted command that reads the environment is
- * never reused unattended (ADR 0022: Jev would rate printing a secret as safe), and the granted list stays within MAX_PRECEDENTS.
+ * without asking). Not from a reverted job, nor a command that is not keepable now. A granted command that reads the environment
+ * (`readsEnvironment`, #217: also the gate's readers, `envReaderFor`) is never reused unattended (ADR 0022: Jev would rate printing a secret as safe),
+ * and the granted list stays within MAX_PRECEDENTS.
  */
-export function precedentsFor(home: string, job: Pick<Job, "repo" | "baseRepo">): { granted: string[]; rejected: string[] } {
+export function precedentsFor(home: string, job: Pick<Job, "repo" | "baseRepo">, readsEnvironment: EnvReader): { granted: string[]; rejected: string[] } {
 	const usable = listPrecedents(home, jobRepo(job)).filter((p) => p.outcome !== "reverted" && keepable(p.command));
 	const granted: string[] = [];
 	let chars = 0;
 	for (const p of usable.filter((r) => r.decision === "granted").reverse()) { // newest first
-		let env = true;
-		try {
-			env = readsEnv(p.command);
-		} catch {
-			// a command crew cannot read is never reused
-		}
-		if (env || granted.length >= MAX_PRECEDENTS || chars + p.command.length > MAX_PRECEDENT_CHARS) continue;
+		if (readsEnvironment(p.command) || granted.length >= MAX_PRECEDENTS || chars + p.command.length > MAX_PRECEDENT_CHARS) continue;
 		granted.push(p.command);
 		chars += p.command.length;
 	}

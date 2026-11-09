@@ -6,7 +6,7 @@
 import { esc, folderName } from "./render.js";
 
 /** The words for each cause of a person touch (src/job-events.ts). */
-export const CAUSE_LABELS = { plan: "Plan approval", push: "Push approval", park: "Refused commands", tier2: "Tier 2", tests: "Tests still failed", verdict: "No verdict", rounds: "Round limit", conflict: "Base branch", commit: "No commit", branch: "Left the branch", cap: "Cost cap", failed: "Failed", triage: "Triage", revert: "Revert of crew's merge", other: "Other stop" };
+export const CAUSE_LABELS = { plan: "Plan approval", push: "Push approval", park: "Refused commands", tier2: "Tier 2", tests: "Tests still failed", verdict: "No verdict", rounds: "Round limit", conflict: "Base branch", commit: "No commit", branch: "Left the branch", cap: "Cost cap", failed: "Failed", triage: "Triage", revert: "Revert of crew's merge", undo: "Undo of a deny", other: "Other stop" };
 
 const pct = (r) => (r === undefined || r === null ? "unknown" : `${Math.round(Number(r) * 100)}%`);
 const money = (n) => `$${Number(n ?? 0).toFixed(2)}`;

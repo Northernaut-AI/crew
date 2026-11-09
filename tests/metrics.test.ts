@@ -52,7 +52,8 @@ describe("person touches by cause (#177, ADR 0025)", () => {
 		});
 	}
 
-	test("every cause is tested above", () => assert.deepEqual([...new Set(cases.map(([c]) => c))].sort(), [...TOUCH_CAUSES].sort()));
+	// `undo` is a person's act with no stop of its own (#221): tests/no-park.test.ts counts it.
+	test("every cause is tested above", () => assert.deepEqual([...new Set(cases.map(([c]) => c))].sort(), TOUCH_CAUSES.filter((c) => c !== "undo").sort()));
 
 	test("a stop is not a touch until a person answers it; a running job's resume is no touch", () => {
 		const j = job("j", { status: "awaiting_plan_approval" });
@@ -216,6 +217,6 @@ describe("the System page's Outcomes card", () => {
 		const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 		assert.match(ui("screens.js"), /\$\{outcomesHtml\(s\.metrics\)\}/);
 		assert.match(ui("sw.js"), /"\/metrics\.js"/);
-		assert.match(ui("sw.js"), /crew-panel-v30/);
+		assert.match(ui("sw.js"), /crew-panel-v33/);
 	});
 });

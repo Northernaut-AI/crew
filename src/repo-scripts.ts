@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { piRepoDir } from "./config.ts";
+import { gateRulesRepo } from "./gate-proof.ts";
 import { type GateRules, loadGateRules } from "./engines/durable-gate.ts";
 import { run } from "./run.ts";
 
@@ -109,9 +109,9 @@ async function packageJsonAt(repo: string, sha: string): Promise<string | undefi
 
 /**
  * The repo's script commands at its start commit `sha` (a full SHA), judged also by the gate rules of the northernaut-pi checkout
- * (CREW_PI_REPO), as the durable engine loads them. No rules, or a commit git cannot read: none (fail closed). `piRepo`: for tests.
+ * Pi runs (`gateRulesRepo`, #221), as the engines load them. No rules, or a commit git cannot read: none (fail closed). `piRepo`: for tests.
  */
-export async function repoCommandsAt(repo: string, sha: string, piRepo = piRepoDir()): Promise<string[]> {
+export async function repoCommandsAt(repo: string, sha: string, piRepo = gateRulesRepo()): Promise<string[]> {
 	let rules: GateRules;
 	try {
 		rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts"));

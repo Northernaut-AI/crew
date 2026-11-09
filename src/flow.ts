@@ -10,7 +10,7 @@ import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
 import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { roleStep } from "./flow-role-step.ts";
-import { baseAgain, filedCall, onJobBranch, reviewAgain, stopped, tryAuto, workerAgain } from "./flow-auto.ts";
+import { baseAgain, denyAndGo, filedCall, onJobBranch, reviewAgain, stopped, takeUndos, tryAuto, undoDenyOf, workerAgain } from "./flow-auto.ts";
 import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { afterReproducer } from "./flow-repro.ts";
 import { configModels } from "./gate-proof.ts";
@@ -123,6 +123,8 @@ export class Crew {
 	 * commands the person saw (#101). `result`: what the person did or found, for the next worker or reviewer prompt.
 	 */
 	async approve(id: string, base?: string, asks?: string, result?: string, post = false, once = false): Promise<Job> {
+		const undone = asks === undefined ? undefined : await undoDenyOf(this.store, id, asks); // `--asks <deny id>`: an undo, no approve (#221)
+		if (undone) return undone;
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
 			if (job.autoMerge?.revert) throw new Error(`Job ${id} waits on the revert of its merge: merge or close that PR on GitHub, then reject this job (#189)`);
@@ -227,6 +229,7 @@ export class Crew {
 			const engine = await this.engineOf(job);
 			while (true) {
 				if (cancelRequested(this.store.dir, job.id)) return job; // rejected from another process: it sets the status
+				takeUndos(job, this.store); // a person's undo of a deny without them, sent while this process runs the job (#221)
 				const over = budgetStop(job, this.store); // this job's cap, then crew's spending cap (#112); never at pushing, which spends nothing
 				if (over) return this.stop(Object.assign(job, { resumeFrom: job.status }), "over_budget", over);
 				switch (job.status) {
@@ -281,7 +284,7 @@ export class Crew {
 						if (undone) return this.stop(job, "needs_human", undone);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						const held = workerStop(job, step, await workerRoundStop(this.actions, job, step, head.sha, advanced), head.sha, advanced);
-						if (held && ((await judgeGrant(ctx(engine), job, step)) || workerAgain(home, job, held, advanced, !!mergeRoundMessage(job), save))) break; // before a person (#208, #179)
+						if (held && ((await denyAndGo(this.actions, home, job, step, head.sha, advanced, save)) || (await judgeGrant(ctx(engine), job, step)) || (await workerAgain(this.actions, home, job, step, held, head.sha, advanced, save)))) break; // before a person (#221, #208, #179)
 						if (held) return this.stop(job, "needs_human", held);
 						step.headAfter = head.sha;
 						job.status = "reviewing";
