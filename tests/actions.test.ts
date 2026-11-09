@@ -220,13 +220,13 @@ describe("git actions", () => {
 			assert.equal(git("branch", "--list", "crew/j1"), "");
 		});
 
-		test("a local base that diverged from origin: a worktree start from origin/main; your commit stays", async () => {
+		test("a local base that diverged from origin: a worktree start from origin/main; your commit stays, and the note says it is left out", async () => {
 			const { dir, git, originSha } = moved();
 			writeFileSync(join(dir, "mine.txt"), "mine");
 			git("add", ".");
 			git("commit", "-qm", "local only");
 			const mine = git("rev-parse", "main");
-			assert.deepEqual(await new GitActions().prepareBranch(dir, "crew/j1"), { from: "main", sha: originSha, note: behind(originSha) });
+			assert.deepEqual(await new GitActions().prepareBranch(dir, "crew/j1"), { from: "main", sha: originSha, note: `${behind(originSha)}; your 1 local commit on main is not in the job` });
 			assert.equal(git("rev-parse", "main"), mine, "your commit stays");
 			assert.equal(git("branch", "--list", "crew/j1"), "", "no job branch");
 		});
@@ -242,6 +242,15 @@ describe("git actions", () => {
 			assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "my edit");
 		});
 
+		test("a detached HEAD: a worktree start from origin/main, and the note says so", async () => {
+			const { dir, git, originSha, sha } = moved();
+			git("switch", "-q", "--detach", sha);
+			const at = await new GitActions().prepareBranch(dir, "crew/j1");
+			assert.equal(at?.sha, originSha);
+			assert.match(at?.note ?? "", /^your checkout is on a detached HEAD, not main: /);
+			assert.equal(git("rev-parse", "HEAD"), sha, "HEAD stays where you put it");
+		});
+
 		test("a local base ahead of origin is kept", async () => {
 			const { dir } = repo();
 			const g = (...a: string[]) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
@@ -255,8 +264,10 @@ describe("git actions", () => {
 		test("a fetch that fails: the job starts from your local base, and says so", async () => {
 			const { dir, git, sha } = moved();
 			git("remote", "set-url", "origin", join(tmp(), "gone.git"));
-			const note = `could not fetch main from origin: the job starts from your local main (${sha.slice(0, 7)})`;
-			assert.deepEqual(await new GitActions().prepareBranch(dir, "crew/j1"), { from: "main", note });
+			const first = await new GitActions().prepareBranch(dir, "crew/j1");
+			const note = first?.note ?? "";
+			assert.match(note, new RegExp(`^could not fetch main from origin \\(fatal: .*gone\\.git.*\\): the job starts from your local main \\(${sha.slice(0, 7)}\\)$`), "git's reason, so an expired login is not taken for an offline network");
+			assert.deepEqual(first, { from: "main", note });
 			assert.equal(git("rev-parse", "crew/j1"), sha, "on main: in the checkout");
 			git("switch", "-q", "-c", "feature");
 			assert.deepEqual(await new GitActions().prepareBranch(dir, "crew/j2"), { from: "main", sha, note: `${note} in its own worktree; your checkout is untouched` });

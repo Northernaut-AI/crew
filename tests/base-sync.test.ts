@@ -285,7 +285,7 @@ describe("a real job keeps up with main (#131)", () => {
 		const crew = new Crew(new Store(personHome()), engine(dir, () => {}, []), new GitActions(), () => DEFAULTS);
 		const job = await crew.start("t", dir);
 		assert.equal(job.status, "awaiting_plan_approval");
-		assert.match(job.note ?? "", new RegExp(`^could not fetch main from origin: the job starts from your local main \\(${local.slice(0, 7)}\\)$`));
+		assert.match(job.note ?? "", new RegExp(`^could not fetch main from origin \\(fatal: .*\\): the job starts from your local main \\(${local.slice(0, 7)}\\)$`));
 		assert.equal(job.startNote, undefined, "said once");
 		assert.equal(git("branch", "--show-current"), job.branch);
 	});
