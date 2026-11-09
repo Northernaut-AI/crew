@@ -9,6 +9,7 @@ import { MAX_ASKS, shownCommand } from "./engines/durable-gate.ts";
 import { lockHolder, sendUndeny, takeUndenies, withJobLock } from "./job-lock.ts";
 import { withoutFindings } from "./issues.ts";
 import { undoEvent } from "./job-events.ts";
+import { testsFail } from "./flow-steps.ts";
 import { PUSH_GUARD_GLOBS, stopListPush } from "./list-stops.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
 import { closeOnStop } from "./auto-merge.ts";
@@ -102,8 +103,7 @@ function again(job: Job, status: "working" | "reviewing", save: () => void): tru
  */
 export async function workerAgain(actions: Actions, home: string, job: Job, step: Step, held: string, head: string, advanced: boolean, save: () => void): Promise<boolean> {
 	if (advanced || mergeRoundMessage(job) || job.pendingCommands?.length) return false;
-	const testsFail = !!job.tested && job.tested.exitCode !== 0 && job.testsBefore === 0; // as flow-steps' testsFail: a test-fix round reviews nothing
-	if (autoAnswerOn(home, job) && !testsFail && workerSaysDone(step.output) && !job.steps.some((s) => s.role === "reviewer" && s.status === "done" && s.headAfter === head) && (await hasWork(actions, job, head))) {
+	if (autoAnswerOn(home, job) && !testsFail(job) && workerSaysDone(step.output) && !job.steps.some((s) => s.role === "reviewer" && s.status === "done" && s.headAfter === head) && (await hasWork(actions, job, head))) {
 		logAnswer(home, job, "auto", `the worker made no commit in round ${job.round} and said the task is done, and ${job.branch} has the job's work: crew went on to the review`, "done");
 		return toReview(job, step, head, save);
 	}
