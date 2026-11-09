@@ -199,7 +199,8 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const result = await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: commands }));
 		assert.equal(result.blocked?.length, 0, JSON.stringify(result.blocked));
 		const env = readFileSync(join(cwd, "e.out"), "utf8");
-		for (const k of Object.keys(access)) assert.doesNotMatch(env, new RegExp(`^${k}=`, "m"), k);
+		for (const k of Object.keys(access)) if (k !== "GIT_CONFIG_PARAMETERS") assert.doesNotMatch(env, new RegExp(`^${k}=`, "m"), k);
+		assert.ok(env.split("\n").includes("GIT_CONFIG_PARAMETERS='credential.helper='"), "crew's empty helper list, not yours (#211)");
 		assert.match(readFileSync(join(cwd, "s.out"), "utf8"), /M a\.txt/);
 		assert.match(readFileSync(join(cwd, "d.out"), "utf8"), /\+two/);
 		assert.match(readFileSync(join(cwd, "l.out"), "utf8"), /first/);

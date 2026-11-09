@@ -219,10 +219,12 @@ test("#209: a Pi step gets no ssh agent, askpass or credential helper, in any le
 		delete process.env.KEEP_ME;
 	}
 	const seen = readFileSync(join(dir, "env"), "utf8");
-	for (const k of Object.keys(LOGIN_ACCESS_ENV)) assert.doesNotMatch(seen, new RegExp(`^${k}=`, "m"), k);
+	const crewOwn: Record<string, string> = { GIT_CONFIG_PARAMETERS: "'credential.helper='", GCM_INTERACTIVE: "never" }; // #211: crew's no-login values, not yours
+	for (const k of Object.keys(LOGIN_ACCESS_ENV)) if (crewOwn[k]) assert.ok(seen.split("\n").includes(`${k}=${crewOwn[k]}`), k);
+	else assert.doesNotMatch(seen, new RegExp(`^${k}=`, "m"), k);
 	assert.match(seen, /^KEEP_ME=yes$/m);
 	const win = stepEnv({ role: "worker", sessionId: "s", model: "m/x", tools: [], prompt: "p", cwd: "/r", resume: false }, { ssh_auth_sock: "/a", Git_AskPass: "/b", gcm_x: "c", Path: "C:\\bin" }, [], "win32");
-	assert.deepEqual(Object.keys(win).sort(), ["CREW_ROLE", "Path"]);
+	assert.deepEqual(Object.keys(win).sort(), ["CREW_ROLE", "GCM_INTERACTIVE", "GIT_CONFIG_PARAMETERS", "GIT_TERMINAL_PROMPT", "Path"]);
 	const ci = stepEnv({ role: "worker", sessionId: "s", model: "m/x", tools: [], prompt: "p", cwd: "/r", resume: false }, LOGIN_ACCESS_ENV, ["GH_TOKEN"]);
 	assert.deepEqual([ci.GCM_INTERACTIVE, ci.GCM_CREDENTIAL_STORE, ci.SSH_AUTH_SOCK], ["never", undefined, undefined], "a step that drops tokens: crew's own no-login values only");
 	assert.match(ci.GIT_SSH_COMMAND ?? "", /IdentityAgent=none/);

@@ -191,26 +191,28 @@ function emptyDir(): string {
 }
 
 /**
- * No GitHub login of yours, for a step that drops tokens (CI, also run locally with --ci): dropping GH_TOKEN left gh's
- * keyring login and git's credential helpers working (#47). gh gets an empty config folder (not logged in), git an empty
- * credential helper list (an empty value resets it, at command-line scope, so it beats every config file, Apple's and
- * Git Credential Manager's included), no prompts and no ssh keys (every step already has no ssh agent or askpass, #209). Defence in depth: the gate still blocks outbound commands.
+ * Every step's git (#211, local steps as CI's, #47): an empty credential helper list (an empty value resets it, at command-line scope, so it
+ * beats every config file, Apple's and Git Credential Manager's included) and no prompts. Crew's own push runs in crew's process and keeps yours.
+ * One variable with a non-empty value: Windows and some shells drop an empty one. Crew's own: the step's own GIT_CONFIG_* are gone (#209).
+ */
+const NO_GIT_LOGIN = { GIT_CONFIG_PARAMETERS: "'credential.helper='", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+
+/**
+ * No GitHub login of yours, for a step that drops tokens (CI, also run locally with --ci): dropping GH_TOKEN left gh's keyring login
+ * working (#47). gh gets an empty config folder (not logged in), and no ssh keys (every step already has no ssh agent or askpass, #209,
+ * and no credential helper, `NO_GIT_LOGIN`). Defence in depth: the gate still blocks outbound commands.
  */
 function noGitHubLogin(rest: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	return {
 		...rest,
 		GH_CONFIG_DIR: (emptyGhConfig ??= emptyDir()),
-		// One variable with a non-empty value: Windows and some shells drop an empty one. Crew's own: the step's own GIT_CONFIG_* are gone (#209).
-		GIT_CONFIG_PARAMETERS: "'credential.helper='",
-		GIT_TERMINAL_PROMPT: "0",
-		GCM_INTERACTIVE: "never",
 		GIT_SSH_COMMAND: "ssh -F none -o IdentitiesOnly=yes -o IdentityFile=none -o IdentityAgent=none -o BatchMode=yes",
 	};
 }
 
 /**
  * The step's environment: crew's own minus `dropEnv` and every way to log in as you that is no secret by name (`isLoginAccess`, #209: the ssh agent,
- * askpass and credential helpers; every engine's steps come through here), plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
+ * askpass and credential helpers; every engine's steps come through here), with no git credential helper or prompt (`NO_GIT_LOGIN`, #211), plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
  * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE, CREW_SANDBOX/CREW_SANDBOX_ROOT and CREW_JEV_CHANNEL/CREW_JEV_TOKEN (the Claude Code engine's Jev broker, #205) come only from the job,
  * never from crew's own environment (a value in your shell would reach every step). A step with repo scripts (#176, `scriptShell`) gets
  * npm_config_script_shell set to npm's default shell (`npmScriptShell`), so no `.npmrc`, the worktree's or yours, can point `npm run` at another
@@ -226,6 +228,7 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 	const comSpec = Object.entries(base).find(([k]) => k.toLowerCase() === "comspec")?.[1];
 	return {
 		...(dropEnv.length ? noGitHubLogin(kept) : kept),
+		...NO_GIT_LOGIN,
 		CREW_ROLE: req.role,
 		...(req.allowedCommands ? { CREW_ALLOWED_COMMANDS: JSON.stringify(req.allowedCommands) } : {}),
 		...(req.grantedCommands?.length ? { CREW_GRANTED_COMMANDS: JSON.stringify(req.grantedCommands) } : {}),
