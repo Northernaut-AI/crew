@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import type { CrewConfig } from "./config.ts";
-import { envReaderFor } from "./decisions.ts";
-import { warnUnchecked } from "./flow-asks.ts";
+import { beforeGrantsFor, envReaderFor } from "./decisions.ts";
+import { markEnvReaders, warnUnchecked } from "./flow-asks.ts";
 import { usePrecedents } from "./flow-auto.ts";
 import { runWithFallback } from "./flow-fallback.ts";
 import { allowedFor } from "./flow-steps.ts";
@@ -45,6 +45,7 @@ export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewC
 	usePrecedents(job, step, dirname(d.store.dir), await envReaderFor(job.repo)); // the gate's environment readers too (#217)
 	d.store.save(job);
 	await runWithFallback(d.engine, d.store, job, step, cfg, prompt, resume); // once more on the role's fallback when its model cannot serve (#117)
+	markEnvReaders(step, await beforeGrantsFor(job.repo)); // the gate refuses these before any grant (northernaut-pi 59840fb): none to offer
 	await fileEnhancementsNow(d.actions, job, () => d.store.save(job), cancelRequested(d.store.dir, job.id)); // the step ended cleanly: its ideas go out now, with `fileEnhancements` (#118)
 	return step;
 }

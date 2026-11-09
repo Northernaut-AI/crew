@@ -79,6 +79,13 @@ describe("deny and continue (#221, ruling 1)", () => {
 			assert.equal(job.deniedCommands, undefined, why);
 		});
 
+	test("a reader the gate refuses before any grant parks as an environment reader, with no Approve offer (northernaut-pi 59840fb)", async () => {
+		const job = await makeJob({ rounds: [{ edit: true, asks: [UNCHECKED("printenv")] }] }).run();
+		assert.equal(job.status, "needs_human", job.note);
+		assert.deepEqual(job.pendingCommands?.map((p) => [p.command, p.why]), [["printenv", "environment reader"]]);
+		assert.doesNotMatch(job.note ?? "", /Approve allows/);
+	});
+
 	test("with no gate rules that load, every command counts as an environment reader: it parks (#217, fails closed)", async (t) => {
 		const was = process.env.CREW_PI_REPO;
 		process.env.CREW_PI_REPO = join(m0, "no-such-pi");

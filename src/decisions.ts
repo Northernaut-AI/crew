@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
-import { grantableAsk, type JevRules, loadGateRules, readsEnvironFiles } from "./engines/durable-gate.ts";
+import { grantableAsk, type JevRules, loadGateRules, readsEnvironFiles, refusedBeforeGrants } from "./engines/durable-gate.ts";
 import { gateRulesRepo } from "./gate-proof.ts";
 import { readsEnv } from "./engines/env-readers.ts";
 import type { Job } from "./types.ts";
@@ -203,6 +203,22 @@ export function readsEnvAny(command: string, rules: JevRules | undefined, cwd: s
 export async function envReaderFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
 	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
 	return (command) => readsEnvAny(command, rules, cwd);
+}
+
+/**
+ * Whether the gate refuses a command before any grant (northernaut-pi 59840fb's step 5, `refusedBeforeGrants`), with the rules Pi runs,
+ * in `cwd` as it is now. With no rules that load, or rules with no step 5: false, since a grant then still reaches the command.
+ */
+export async function beforeGrantsFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
+	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
+	return (command) => {
+		if (!rules) return false;
+		try {
+			return refusedBeforeGrants(rules, command, cwd, new rules.RealPaths(rules.FS_BUDGET));
+		} catch {
+			return true; // crew cannot read it: no grant is offered
+		}
+	};
 }
 
 /**

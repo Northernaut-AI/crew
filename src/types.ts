@@ -83,8 +83,8 @@ export interface Step {
 	modelWhy?: string;
 }
 
-/** Why a refused Jev ask cannot be granted (src/engines/durable-gate.ts jevAsk). "one word" and "ends with an option": only in job files saved before #158. */
-export type NotGrantable = "too long" | "hidden character" | "one word" | "ends with an option";
+/** Why a refused Jev ask cannot be granted (jevAsk; "environment reader": the gate refuses it before any grant, `markEnvReaders`). "one word", "ends with an option": job files before #158. */
+export type NotGrantable = "too long" | "hidden character" | "one word" | "ends with an option" | "environment reader";
 
 /** A command the gate could not check, its reason's title ("Unchecked command (Jev unavailable)"), and `why` no grant is possible. */
 export interface CommandAsk {
