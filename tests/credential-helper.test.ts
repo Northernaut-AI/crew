@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -66,4 +66,26 @@ test("#211: a step's git gets no credential helper of yours; crew's own push, in
 	assert.equal(existsSync(join(marks, "asked")), true, "crew's push asked your helper");
 	assert.equal(execFileSync("git", ["rev-parse", "refs/heads/crew/j1"], { cwd: join(root, "origin.git"), encoding: "utf8" }).trim(), sha);
 	assert.equal(await new GitActions().remoteSha(dir, "from-step", url), undefined, "the step pushed nothing");
+});
+
+test("review I3: a step's git never runs an askpass of yours: no core.askPass from your config, no GIT_ASKPASS or SSH_ASKPASS", { skip: process.platform === "win32" ? "the fake askpass is a shell script" : false }, async (t) => {
+	const root = tmp();
+	execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")]);
+	const dir = tmp();
+	execFileSync("git", ["init", "-q", "-b", "main", dir]);
+	execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], { cwd: dir });
+	const marks = tmp();
+	const askpass = join(marks, "askpass.sh");
+	writeFileSync(askpass, `#!/bin/sh\ntouch "${join(marks, "asked-$$")}"\necho F-pass-1\n`, { mode: 0o755 });
+	const global = join(marks, "gitconfig");
+	writeFileSync(global, `[core]\n\taskPass = ${askpass}\n`);
+	const { server, url } = await gitOverHttp(root, "crew", "F-pass-1");
+	t.after(() => server.close());
+	const env = stepEnv({ role: "worker", sessionId: "s", model: "m/x", tools: ["bash"], prompt: "p", cwd: dir, resume: false }, { ...process.env, GIT_CONFIG_GLOBAL: global, GIT_ASKPASS: askpass, SSH_ASKPASS: askpass }, []);
+	assert.deepEqual([env.GIT_ASKPASS, env.SSH_ASKPASS], [undefined, undefined]);
+	await assert.rejects(run("git", ["push", url, "HEAD:refs/heads/from-step"], dir, false, env));
+	assert.deepEqual(readdirSync(marks).filter((f) => f.startsWith("asked")), [], "the askpass never ran");
+	// Without crew's reset, the same git asks it: the test would catch a lost reset.
+	await run("git", ["push", url, "HEAD:refs/heads/plain"], dir, false, { ...env, GIT_CONFIG_PARAMETERS: "'credential.helper='" }).catch(() => undefined);
+	assert.ok(readdirSync(marks).some((f) => f.startsWith("asked")), "git does ask a core.askPass when nothing resets it");
 });

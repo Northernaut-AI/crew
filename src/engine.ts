@@ -192,10 +192,11 @@ function emptyDir(): string {
 
 /**
  * Every step's git (#211, local steps as CI's, #47): an empty credential helper list (an empty value resets it, at command-line scope, so it
- * beats every config file, Apple's and Git Credential Manager's included) and no prompts. Crew's own push runs in crew's process and keeps yours.
+ * beats every config file, Apple's and Git Credential Manager's included), no `core.askPass` from your config (review I3; GIT_ASKPASS and
+ * SSH_ASKPASS are dropped as `isLoginAccess`) and no terminal prompt. Crew's own push runs in crew's process and keeps yours.
  * One variable with a non-empty value: Windows and some shells drop an empty one. Crew's own: the step's own GIT_CONFIG_* are gone (#209).
  */
-const NO_GIT_LOGIN = { GIT_CONFIG_PARAMETERS: "'credential.helper='", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+const NO_GIT_LOGIN = { GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass='", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
 
 /**
  * No GitHub login of yours, for a step that drops tokens (CI, also run locally with --ci): dropping GH_TOKEN left gh's keyring login

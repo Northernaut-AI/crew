@@ -293,7 +293,7 @@ describe("ClaudeEngine (#172)", () => {
 		assert.equal(claudeEnv(req(), { claude_code_git_bash_path: "b" }, {}, "win32").claude_code_git_bash_path, "b");
 		for (const k of ["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"]) assert.equal(env[k], "1", k);
 		assert.equal(env.KEEP_ME, "yes");
-		for (const k of Object.keys(LOGIN_ACCESS)) assert.equal(env[k], k === "GIT_CONFIG_PARAMETERS" ? "'credential.helper='" : undefined, `${k}: no ssh agent, askpass or credential helper (#209); crew's empty helper list (#211)`);
+		for (const k of Object.keys(LOGIN_ACCESS)) assert.equal(env[k], k === "GIT_CONFIG_PARAMETERS" ? "'credential.helper=' 'core.askPass='" : undefined, `${k}: no ssh agent, askpass or credential helper (#209); crew's empty helper list (#211)`);
 	});
 
 	test("#205: Jev through the step's broker: a safe rating runs, a high one parks, none is Jev unavailable; the rest never reach Jev", async () => {
