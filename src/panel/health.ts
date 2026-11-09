@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { DEFAULTS, piRepoDir } from "../config.ts";
+import { DEFAULTS, layerModels, piRepoDir } from "../config.ts";
 import { defaultPiDir, gatePackageInstalled } from "../engine.ts";
 import { allowedSkills, CLAUDE_TOOLS, claudeLoginHint, claudeTools, defaultClaudeCommand, hasClaudeLogin } from "../engines/claude.ts";
 import { copyAllowedSkills } from "../engines/claude-skills.ts";
@@ -82,14 +82,18 @@ async function jevFrom(exec: Exec, env: Record<string, string | undefined>): Pro
 }
 
 /**
- * The providers of the models crew's settings configure (the defaults, the global models and every folder's, with their fallbacks), for
- * Pi's login row (#212). A repo's `.crew.json` is not read here. With the Claude Code engine, `anthropic` is left out: its steps log in
- * through Claude Code (the Claude Code login row).
+ * The providers of the models jobs run with by crew's settings, for Pi's login row (#212): each role's model and fallback after the global
+ * models, and after each folder's on top (`layerModels`), so a default that the settings replace for every role is not asked. A repo's
+ * `.crew.json` is not read here. A name with no `provider/` part names no provider. With the Claude Code engine, `anthropic` is left out:
+ * its steps log in through Claude Code (the Claude Code login row).
  */
 export function configuredProviders(settings: CrewSettings, claude: boolean): string[] {
-	const layers = [settings.models, ...Object.values(settings.repos ?? {}).map((r) => r.models)];
-	const models = [...Object.values(DEFAULTS.models), ...layers.flatMap((m) => Object.values(m ?? {}).flatMap((v) => (typeof v === "string" ? [v] : [v.model, v.fallback])))];
-	return [...new Set(models.flatMap((m) => (m ? [m.split("/")[0]] : [])))].filter((p) => !(claude && p === "anthropic")).sort();
+	const stacks = [[settings.models], ...Object.values(settings.repos ?? {}).map((r) => [settings.models, r.models])];
+	const models = stacks.flatMap((layers) => {
+		const { models, fallbacks } = layerModels(DEFAULTS.models, layers, "settings.json");
+		return [...Object.values(models), ...Object.values(fallbacks)];
+	});
+	return [...new Set(models.flatMap((m) => (m?.includes("/") ? [m.split("/")[0]] : [])))].filter((p) => !(claude && p === "anthropic")).sort();
 }
 
 /** The "Provider logins" row: Pi's login for each provider of the configured models, by name and ready or not only. */

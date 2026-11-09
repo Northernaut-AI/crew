@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { boardLockFile } from "../src/board.ts";
-import { checkHealth, type Exec, gateRulesFile, HealthCache } from "../src/panel/health.ts";
+import { checkHealth, configuredProviders, type Exec, gateRulesFile, HealthCache } from "../src/panel/health.ts";
 
 function fixture() {
 	const home = mkdtempSync(join(tmpdir(), "panel-health-"));
@@ -159,6 +159,14 @@ describe("panel health", () => {
 		await row({ CREW_ENGINE: "claude" });
 		assert.ok(!seen.includes("pi-fake auth check --provider anthropic --json --no-refresh"), "with the Claude Code engine, anthropic logs in through Claude Code");
 		assert.ok(seen.includes("pi-fake auth check --provider openai --json --no-refresh"));
+	});
+
+	test("review: Provider logins asks only the providers jobs run with: a default every role replaces is not asked, nor a name with no provider", () => {
+		const all = Object.fromEntries(["planner", "reproducer", "worker", "reviewer", "coach", "triager"].map((r) => [r, "openai/gpt-6-sol"]));
+		assert.deepEqual(configuredProviders({ models: all }, false), ["openai"]);
+		assert.deepEqual(configuredProviders({ models: { ...all, worker: { model: "local-model", fallback: "xai/grok-5" } } }, false), ["openai", "xai"], "a bare name names no provider; its fallback counts");
+		assert.deepEqual(configuredProviders({ models: all, repos: { "/r": { models: { reviewer: "google/gemini-3-pro" } } } }, false), ["google", "openai"], "a folder's models on top of the global ones");
+		assert.deepEqual(configuredProviders({}, true), ["openai"], "the defaults; anthropic logs in through Claude Code");
 	});
 
 	test("a command that hangs is cut off by the exec timeout, not by the check", async () => {
