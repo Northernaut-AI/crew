@@ -504,6 +504,34 @@ describe("auto-approve", () => {
 		assert.equal(github.actions.prsCreated, 1, "a GitHub host (also GitHub Enterprise) still gets its PR");
 	});
 
+	test("#223: any host gh is not logged in to (GitLab, Bitbucket, self-hosted, Git LFS) gets the push and no PR; an unreadable host list lets gh decide", async () => {
+		const cases: [string | undefined, string | undefined, string[] | undefined, boolean][] = [
+			["https://gitlab.com/o/r.git", undefined, ["github.com"], false],
+			["git@bitbucket.org:o/r.git", undefined, ["github.com"], false],
+			["ssh://git@git.example.com:2222/o/r.git", undefined, ["github.com", "ghe.example.com"], false],
+			[undefined, "https://gitlab.example.com/o/r.git", ["github.com"], false], // a Git LFS job saves no push URL: origin's URL now
+			["https://ghe.example.com/o/r.git", undefined, ["github.com", "ghe.example.com"], true],
+			["git@github.com:o/r.git", undefined, [], true],
+			["https://gitlab.com/o/r.git", undefined, undefined, true], // gh could not list its hosts
+		];
+		for (const [origin, now, hosts, pr] of cases) {
+			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			m.actions.origin = origin;
+			const acts: Actions = m.actions;
+			acts.originUrl = async () => now;
+			acts.githubHosts = async () => hosts;
+			const { id } = await m.crew.start("t", "/repo");
+			await m.crew.approve(id);
+			const job = await m.crew.approve(id);
+			const where = origin ?? now;
+			assert.equal(job.status, "done", where);
+			assert.equal(m.actions.pushes, 1, where);
+			assert.equal(m.actions.prsCreated, pr ? 1 : 0, where);
+			assert.equal(job.noPr, pr ? undefined : true, where);
+			assert.equal(job.note, pr ? undefined : `pushed \`${job.branch}\` to origin; no PR: origin is not a GitHub host`, where);
+		}
+	});
+
 	test("#223: a refused push on an origin that is no GitHub host fails as before", async () => {
 		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.origin = "/srv/git/r.git";

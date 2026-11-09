@@ -43,6 +43,7 @@ src/
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
   git-base.ts       fetching the base branch, the git version check
+  gh-hosts.ts       whether origin is a GitHub host: no PR, no auto merge, no issue filing when it is not (#223)
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
@@ -190,7 +191,7 @@ Helpers of the dispatcher.
 | `ciChecks` | The CI checks after an approving review. |
 | `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`), or it is a board job a person started for one issue with its own switches (`handPickedSkips`, #123; never a fix job). |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
-| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A job whose origin is no GitHub host (`notOnGitHub`, #223) pushes and makes no gh call: no PR lookup, no PR. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
+| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A job whose origin is no GitHub host (`notOnGitHub`, #223) pushes and makes no PR call: no PR lookup, no PR. It saves `noPr` on the job. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
 | `commitStep` | Crew commits what a step left on the host, with no repo hooks (CI: `runHooks`). Moved from `src/flow.ts`. |
@@ -712,6 +713,16 @@ The process runner. `src/actions.ts` exports these too.
 | `noHooks` | An empty folder for `core.hooksPath`, so no repo hook runs in crew's own git commands. |
 | `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. Moved here from `src/actions.ts` (which still exports it), so `src/review-gh.ts` can use it. |
 
+## src/gh-hosts.ts
+
+Whether a job's origin is a GitHub host (#223).
+
+| Name | Purpose |
+| --- | --- |
+| `notOnGitHub` | The job's origin is no GitHub host: its saved push URL, else origin's URL now (a Git LFS job saves none), is a URL `parseRemote` cannot read (a folder, `file://`), or its host is not `github.com` and not in `githubHosts`. Not known (no URL, or no host list): false, so gh decides, as before. Crew then pushes and opens no PR (`pushOnce`), does no auto merge, and files no issue (`fileFindings`). |
+| `readGithubHosts`, `githubHosts` | The hosts gh is logged in to, by name only: `gh auth status --json hosts --jq '.hosts \| keys \| .[]'` from a neutral folder, so no token is in the output. Undefined when gh fails. `githubHosts` asks once per process. |
+| `originUrl` | origin's push URL as the checkout's config says now, or none. `GitActions.pushUrl` uses it, except for a Git LFS repo. |
+
 ## src/git-base.ts
 
 The base branch (#131), for `src/actions.ts`.
@@ -990,7 +1001,7 @@ Opt-in auto merge (#116) and the revert net (#189), ADR 0024. Only crew's own pr
 | `MergeDeps` | The store, crew's home, gh and git (run from crew's home), the revert's push and PR, and a clock and sleep for tests. |
 | `mergesItself` | Crew will merge this job's PR itself: a local job of the person's own that needed no person, with `autoMerge` on. Its PR opens ready, not as a draft. |
 | `HOLD_LABEL` | The label `crew:hold` that stops a merge. |
-| `beginAutoMerge` | Starts the checks phase of a done local job when `autoMerge` is on for its folder. Never a CI, fix, list or board job, nor one whose origin is no GitHub host (`notOnGitHub`, #223); a job a person approved anything in, or one with no gate, gets the reason instead. |
+| `beginAutoMerge` | Starts the checks phase of a done local job when `autoMerge` is on for its folder. Never a CI, fix, list or board job, nor one that opened no PR because its origin is no GitHub host (`noPr`, #223); a job a person approved anything in, or one with no gate, gets the reason instead. |
 | `lookOnce` | One look at a job's phase, saved: the checks phase merges (`mergePr`, squash, `--match-head-commit`) or leaves the PR open with the reason; the watch phase compares the merge commit's check runs with its parent's and reverts on a new red. Past the phase's time, it ends. |
 | `driveAutoMerge` | `crew run` and `crew resume`: waits, merges and watches with the backoff, holding the job's lock only for each look. A panel run (`CREW_PANEL_RUN=1`) only starts the phase. |
 | `catchUpAutoMerges`, `catchesUp` | After a person's command (never before it, never after `reject`, `delete` or a list cancel, never in CI): one look at each open phase that no process holds and whose next look is due. |
@@ -1620,7 +1631,6 @@ Pull request rules for the Board and for `crew merge`. Every `gh` call names the
 |---|---|
 | `GhExec` | The way this file runs a command: `(cmd, args, { cwd, timeout })`. |
 | `SAFE_REMOTE`, `parseRemote`, `GitHubRepo` | The repo in an origin URL. Refuses a file path, `ext::` and a host that reads as an option. A token in the URL stays out. |
-| `notOnGitHub` | The job's saved push URL is no URL `parseRemote` reads (a folder, `file://`): crew pushes and opens no PR (#223). No saved URL (Git LFS, an older job): not known, so gh decides, as before. |
 | `originRepo` | The repo of a checkout. Reads only its origin URL. |
 | `ciState`, `CiState`, `Check`, `RollupEntry` | Check runs and commit statuses as passing, failing, running or none. A link that is not https is dropped. |
 | `PrView`, `PR_FIELDS`, `RepoInfo`, `REPO_FIELDS` | What crew asks `gh` for. |

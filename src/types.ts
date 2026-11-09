@@ -172,6 +172,8 @@ export interface Job {
 	startNote?: string;
 	/** Local jobs: `origin`'s push URL, read from the main checkout before any step, so a step cannot redirect the push (#80). */
 	pushUrl?: string;
+	/** Crew pushes this job and opens no PR: its origin is no GitHub host (#223, `notOnGitHub` in src/gh-hosts.ts). Decided once, at the push. */
+	noPr?: true;
 	/** The push URL crew last pushed to from this folder, when `pushUrl` differs from it: an unattended push stops (#80). */
 	pushUrlWas?: string;
 	/** Local jobs (#159): risk-map.yml's Tier 2 globs, read once from the main checkout at the start (`{}`: no file, the built-in list). Crew's checks and the gate use it for the whole job. */

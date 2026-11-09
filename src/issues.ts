@@ -1,5 +1,9 @@
+import { notOnGitHub } from "./gh-hosts.ts";
 import { redact, safeMarkdown } from "./ci-pr-body.ts";
 import type { Actions, Finding, Job } from "./types.ts";
+
+/** What filing needs: gh's issue calls, and whether origin is a GitHub host (#223). */
+type FilingActions = Pick<Actions, "findIssue" | "createIssue" | "searchIssues" | "originUrl" | "githubHosts">;
 
 /**
  * Bugs and ideas a step found outside its task. House rule 20 says to file them, but the permission gate stops
@@ -139,10 +143,13 @@ async function samePlaceIssue(actions: Pick<Actions, "searchIssues">, repo: stri
  * `samePlace` (automatic idea filing, #118) for an open issue at the same place for an idea; a crash between filing and saving is
  * then safe too. One failure never stops the rest. Returns a note when some of `which` is still not filed.
  */
-export async function fileFindings(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void, which = pendingFindings(job), samePlace = false): Promise<string | undefined> {
+export async function fileFindings(actions: FilingActions, job: Job, save: () => void, which = pendingFindings(job), samePlace = false): Promise<string | undefined> {
 	const repo = job.baseRepo ?? job.repo;
-	for (const f of which.filter((x) => !x.issueUrl).slice(0, MAX_PER_PASS)) {
+	const todo = which.filter((x) => !x.issueUrl).slice(0, MAX_PER_PASS);
+	const offGitHub = todo.length > 0 && !job.ci && (job.noPr || (await notOnGitHub(actions, job))); // #223: no gh call at all
+	for (const f of todo) {
 		try {
+			if (offGitHub) throw new Error("origin is not a GitHub host");
 			const existing = (await actions.findIssue(repo, f.title)) ?? (samePlace && f.kind === "enhancement" ? await samePlaceIssue(actions, repo, f) : undefined);
 			if (existing) f.duplicate = true;
 			f.issueUrl = existing ?? (await actions.createIssue(repo, f.title, issueBody(f, job.id), f.kind));
@@ -163,7 +170,7 @@ export async function fileFindings(actions: Pick<Actions, "findIssue" | "createI
  * Files what the job's steps reported, once each, and puts what is still not filed in the job's note. `auto` (a stop, not a
  * person's `crew issues --file`): a `fileEnhancements` job's ideas stay within MAX_ENHANCEMENTS_PER_JOB (#118).
  */
-export async function fileAll(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void, auto = false): Promise<void> {
+export async function fileAll(actions: FilingActions, job: Job, save: () => void, auto = false): Promise<void> {
 	if (job.findings) job.findings = uniqueFindings(job.findings);
 	const pending = pendingFindings(job);
 	const which = auto && job.fileEnhancements ? [...pending.filter((f) => f.kind === "bug"), ...ideasWithinCap(job)] : pending;
@@ -183,7 +190,7 @@ function ideasWithinCap(job: Job): Finding[] {
  * never a job that files nothing (`noIssues`). A filed idea keeps its URL on the job, so the stop's filing skips it and a reject
  * keeps it. A failure stays on the finding and in the note. Always saves the job.
  */
-export async function fileEnhancementsNow(actions: Pick<Actions, "findIssue" | "createIssue" | "searchIssues">, job: Job, save: () => void, cancelled = false): Promise<void> {
+export async function fileEnhancementsNow(actions: FilingActions, job: Job, save: () => void, cancelled = false): Promise<void> {
 	const on = job.fileEnhancements && !job.noIssues && (!job.ci || job.ci.fileIssues) && !cancelled; // a reject while the step ran: nothing more goes out
 	const ideas = on ? ideasWithinCap(job) : [];
 	if (ideas.length) job.note = withFilingNote(job.note, await fileFindings(actions, job, save, ideas, true));

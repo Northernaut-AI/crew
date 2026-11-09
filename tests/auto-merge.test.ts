@@ -336,7 +336,7 @@ describe("auto merge (#116)", () => {
 		["a board job (a stranger's issue)", { job: { issue: 12 } }],
 		["an issue job, even one crew opened for your task", { job: { issue: 12, issueOpened: true } }],
 		["a job that is not done", { job: { status: "awaiting_push_approval" } }],
-		["a job whose origin is no GitHub host: pushed, no PR (#223)", { job: { pushUrl: "/srv/git/r.git", prUrl: undefined } }],
+		["a job whose origin is no GitHub host: pushed, no PR (#223)", { job: { pushUrl: "https://gitlab.com/o/r.git", noPr: true, prUrl: undefined } }],
 	];
 	for (const [what, o] of never) {
 		test(`never: ${what}`, async () => {

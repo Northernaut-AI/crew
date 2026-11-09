@@ -5,7 +5,6 @@ import { extensionArgs } from "./engine.ts";
 import { replyPreview } from "./fix-review.ts";
 import { lastOutput, skipsPlan } from "./flow-steps.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
-import { notOnGitHub } from "./pr.ts";
 import { type Actions, type Job, PrBaseMismatch, type Step } from "./types.ts";
 
 /**
@@ -118,7 +117,7 @@ export function withPushUrlNote(job: Job, note?: string): string | undefined {
 
 /** A done job's note: a job whose origin is no GitHub host says it pushed and opened no PR (#223); a review fix names the threads GitHub refused its reply on (#132). */
 export function doneNote(job: Job): string | undefined {
-	if (!job.pushTo && job.pushedSha && notOnGitHub(job)) return `pushed \`${job.branch}\` to origin; no PR: origin is not a GitHub host`; // #223
+	if (job.noPr && job.pushedSha) return `pushed \`${job.branch}\` to origin; no PR: origin is not a GitHub host`; // #223
 	const skipped = job.reviewComments?.filter((c) => c.skipped) ?? [];
 	return skipped.length ? `pushed; crew could not reply on review thread${skipped.length === 1 ? "" : "s"} ${skipped.map((c) => `${c.id} (${c.skipped})`).join(", ")}` : undefined;
 }

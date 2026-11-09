@@ -331,7 +331,7 @@ A human `crew approve` from `awaiting_push_approval` starts a push, or an approv
 
 - A resume skips what already happened.
 - Worktree jobs push from the main checkout.
-- An origin that is no GitHub host (a folder, `file://`; read from the push URL saved at the start, before any `gh` call): crew pushes the branch as above, opens no PR and does no auto merge, and the job ends `done` with the note ``pushed `crew/<job>` to origin; no PR: origin is not a GitHub host`` (#223). The metrics count it as pushed. A refused or failed push fails the job as it does on GitHub. A Git LFS repo saves no push URL, so `gh` still decides there.
+- An origin that is no GitHub host (a host that is not `github.com` and not one gh is logged in to (`gh auth status`): GitLab, Bitbucket, a self-hosted server, a folder or `file://`; read from the push URL saved at the start, or origin's URL for a Git LFS repo, before any PR call): crew pushes the branch as above, opens no PR, does no auto merge and files no issue, and the job ends `done` with the note ``pushed `crew/<job>` to origin; no PR: origin is not a GitHub host`` (#223). The metrics count it as pushed. A refused or failed push fails the job as it does on GitHub. When gh cannot list its hosts, crew does not know, and gh decides, as before. Crew asks gh once per process, and only for host names, never a token.
 - The PR title is `crew: ` plus the first 60 characters of the task.
 - The PR body has the job id, `Closes #<issue>` for board jobs, the rounds, the verdict, the cost and the plan. If the job skips an approval, it also says which approval no person gave.
 - If the branch already has an open PR into the chosen base, crew uses it. An open PR into another branch stops the push with a note naming both branches: change its base on GitHub, or approve with that `--base` (#40).
@@ -403,6 +403,7 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `startNote` | Where the job's base came from when your checkout could not start it (#115): another branch checked out, a base behind origin, or a failed fetch. Joined to the first stop's note, then removed. |
 | `prUrl` | The PR. |
 | `prBase` | The branch that the PR goes into: `--base` at the start, or `crew approve --base`. Not set means the repo's default branch. A CI job saves the branch it started from here. |
+| `noPr` | Crew pushed this job and opened no PR: its origin is no GitHub host (#223). Set once, at the push. |
 | `pushUrlWas` | The push URL crew last pushed to from this folder, when this job's differs. An unattended push stops. |
 | `resumeFrom` | The status to return to, after `failed` or `over_budget`. |
 | `reviewedSha` | The commit that the last review looked at. Only this commit can be pushed. |
