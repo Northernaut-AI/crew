@@ -372,8 +372,9 @@ describe("the northernaut-pi pin at 3edf66f (#47)", () => {
 		const bash = (command: string, r: unknown = rules) => gateDecision({ tool: "bash", command, cwd, role: "worker", input: {} }, r as never);
 		assert.equal(takesResolver(rules as never), true);
 		assert.equal(bash("cat notes.txt"), undefined, "a plain read");
-		assert.match(bash("cat notes-link")?.reason ?? "", /^Unchecked command/, "the link leads to an environment file");
-		assert.match(bash(`cd "${cwd}" && cat notes-link`)?.reason ?? "", /^Unchecked command/, "also in a compound read");
+		// northernaut-pi 59840fb refuses a reader's link out of the project at step 4 (`readerLinkHits`), before the environment check.
+		assert.match(bash("cat notes-link")?.reason ?? "", /^(Unchecked command|Command touches Tier 2 or unchecked path\(s\): notes-link \(a link that leads outside the project\))/, "the link leads to an environment file");
+		assert.match(bash(`cd "${cwd}" && cat notes-link`)?.reason ?? "", /^(Unchecked command|Command touches Tier 2)/, "also in a compound read");
 		let used = 0;
 		const real = new rules.RealPaths(rules.FS_BUDGET);
 		const spy = new Proxy(real, { get: (t, p) => ((used += 1), typeof Reflect.get(t, p) === "function" ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });

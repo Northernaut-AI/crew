@@ -165,12 +165,14 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		}
 		const cwd = fresh("repo");
 		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async () => 0 });
-		// Granted, so they run (a grant comes before Jev); Jev at 0 would let `echo ok > h` run.
-		const models = faux({ fauxa: [bash("printenv TYPESAFE_API_KEY > f"), bash("env > g"), bash("echo ok > h"), text("done")] });
-		const result = await new DurableEngine({ home: fresh("home"), models, piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: ["printenv TYPESAFE_API_KEY > f", "env > g"] }));
+		// Granted, so they run (a grant comes before Jev); Jev at 0 would let `echo ok > h` run. Not `printenv` or a bare `env`: the gate
+		// refuses a command that only prints the environment before any grant (northernaut-pi 59840fb), so this reads it through node.
+		const readG = `node -p 'Object.entries(process.env).map((e) => e.join("=")).join("\\n")' > g`;
+		const models = faux({ fauxa: [bash(readG), bash("echo ok > h"), text("done")] });
+		const result = await new DurableEngine({ home: fresh("home"), models, piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: [readG] }));
 		assert.equal(result.blocked?.length, 0, JSON.stringify(result.blocked));
 		const env = Object.fromEntries(readFileSync(join(cwd, "g"), "utf8").split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-		const seen = `${readFileSync(join(cwd, "f"), "utf8")}${readFileSync(join(cwd, "g"), "utf8")}`;
+		const seen = readFileSync(join(cwd, "g"), "utf8");
 		for (const [k, v] of Object.entries(fake)) if (k !== "CREW_ALLOWED_COMMANDS") assert.ok(!seen.includes(v), `no ${k} in the step's commands`);
 		assert.equal(env.CREW_ALLOWED_COMMANDS, undefined, "never from crew's own environment");
 		assert.equal(env.CREW_ROLE, "worker", "the job's own variables are there");
