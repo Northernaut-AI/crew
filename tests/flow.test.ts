@@ -9,6 +9,7 @@ import { Crew } from "../src/flow.ts";
 import { noCommitsNote } from "../src/flow-stops.ts";
 import { skipsPlan, skipsPush } from "../src/flow-steps.ts";
 import { saveList } from "../src/list-state.ts";
+import { jobMetrics } from "../src/metrics.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { leftToPeople } from "../src/proposals-left.ts";
 import { Store } from "../src/store.ts";
@@ -478,6 +479,78 @@ describe("auto-approve", () => {
 		assert.equal((await ci.crew.start("t", "/repo", { ci: {} })).pushUrl, undefined, "CI pushes with its checkout's credentials");
 	});
 
+	test("#223: an origin that is no GitHub host gets the push and no PR: done, with no gh call, counted as pushed", async () => {
+		for (const origin of ["C:/Users/me/crew-smoke-origin.git", "/srv/git/r.git", "file:///srv/git/r.git"]) {
+			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			m.actions.origin = origin;
+			let gh = 0;
+			m.actions.findPr = async () => void gh++;
+			m.actions.createPr = async () => (gh++, "https://github.com/o/r/pull/1");
+			const { id } = await m.crew.start("t", "/repo");
+			await m.crew.approve(id);
+			const job = await m.crew.approve(id);
+			assert.equal(job.status, "done", origin);
+			assert.equal(job.note, `pushed \`${job.branch}\` to origin; no PR: origin is not a GitHub host`);
+			assert.deepEqual(m.actions.pushedUrls, [origin]);
+			assert.equal(gh, 0, "no PR lookup and no PR");
+			assert.equal(job.prUrl, undefined);
+			assert.equal(jobMetrics(job).pushed, true);
+		}
+		const github = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		github.actions.origin = "git@github.example.com:o/r.git";
+		const { id } = await github.crew.start("t", "/repo");
+		await github.crew.approve(id);
+		assert.equal((await github.crew.approve(id)).note, undefined);
+		assert.equal(github.actions.prsCreated, 1, "a GitHub host (also GitHub Enterprise) still gets its PR");
+	});
+
+	test("#223: any host gh is not logged in to (GitLab, Bitbucket, self-hosted, Git LFS) gets the push and no PR; an unreadable host list lets gh decide", async () => {
+		const cases: [string | undefined, string | undefined, string[] | undefined, boolean][] = [
+			["https://gitlab.com/o/r.git", undefined, ["github.com"], false],
+			["git@bitbucket.org:o/r.git", undefined, ["github.com"], false],
+			["ssh://git@git.example.com:2222/o/r.git", undefined, ["github.com", "ghe.example.com"], false],
+			[undefined, "https://gitlab.example.com/o/r.git", ["github.com"], false], // a Git LFS job saves no push URL: origin's URL now
+			["https://ghe.example.com/o/r.git", undefined, ["github.com", "ghe.example.com"], true],
+			["git@github.com:o/r.git", undefined, [], true],
+			["https://gitlab.com/o/r.git", undefined, undefined, true], // gh could not list its hosts
+			["git@github-work:o/r.git", undefined, ["github.com"], true], // review I2: an ssh alias for github.com (`ssh -G`)
+			["git@gitlab-work:o/r.git", undefined, ["github.com"], false], // an alias for gitlab.com
+			["git@no-ssh:o/r.git", undefined, ["github.com"], true], // ssh -G failed or is not installed: gh decides
+		];
+		const aliases: Record<string, string> = { "github-work": "github.com", "gitlab-work": "gitlab.com" };
+		for (const [origin, now, hosts, pr] of cases) {
+			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			m.actions.origin = origin;
+			const acts: Actions = m.actions;
+			acts.originUrls = async () => (now ? [now] : []);
+			acts.githubHosts = async () => hosts;
+			acts.sshHost = async (h) => (h === "no-ssh" ? undefined : (aliases[h] ?? h));
+			const { id } = await m.crew.start("t", "/repo");
+			await m.crew.approve(id);
+			const job = await m.crew.approve(id);
+			const where = origin ?? now;
+			assert.equal(job.status, "done", where);
+			assert.equal(m.actions.pushes, 1, where);
+			assert.equal(m.actions.prsCreated, pr ? 1 : 0, where);
+			assert.equal(job.noPr, pr ? undefined : true, where);
+			assert.equal(job.note, pr ? undefined : `pushed \`${job.branch}\` to origin; no PR: origin is not a GitHub host`, where);
+		}
+	});
+
+	test("#223: a refused push on an origin that is no GitHub host fails as before", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.origin = "/srv/git/r.git";
+		m.actions.push = async () => {
+			throw new Error("! [remote rejected] crew/x (pre-receive hook declined)");
+		};
+		const { id } = await m.crew.start("t", "/repo");
+		await m.crew.approve(id);
+		const job = await m.crew.approve(id);
+		assert.equal(job.status, "failed");
+		assert.match(job.note ?? "", /pre-receive hook declined/);
+		assert.equal(job.pushedSha, undefined);
+	});
+
 	test("an open PR into another branch stops before the push; approving with its base pushes into it (#40)", async () => {
 		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.pr = "https://github.com/x/y/pull/5";
@@ -502,6 +575,52 @@ describe("auto-approve", () => {
 		const plain = await run({ planner: ["PLAN"] }, {});
 		assert.equal(plain.actions.startedFrom, undefined, "origin's default branch");
 		assert.equal(plain.job.prBase, undefined);
+	});
+
+	test("#115: a checkout that cannot start the job: a worktree from where prepareBranch says, its note once at the first stop, after the stop's own cause", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const sha = "a".repeat(40);
+		const note = "Tier 2 words in a start note: your checkout is on feature, not develop: the job starts from origin/develop";
+		let given: unknown;
+		const acts: Actions = m.actions; // the fakes' own signatures take fewer arguments
+		acts.prepareBranch = async () => ({ from: "develop", sha, note });
+		const add = m.actions.prepareWorktree.bind(m.actions);
+		acts.prepareWorktree = async (repo, branch, fix, _checkMap, start) => ((given = start), add(repo, branch, fix));
+		const job = await m.crew.start("t", "/repo", { base: "develop" });
+		assert.deepEqual(given, { from: "develop", sha, note });
+		assert.deepEqual([job.baseRepo, job.repo, job.status, job.note, job.startNote], ["/repo", `/worktrees/${job.branch.replaceAll("/", "-")}`, "awaiting_plan_approval", `${note}; .crew.json sets no worktreeSetup, so no dependencies are installed there, and no worktreeCopy, so no git-ignored file such as .env is copied`, undefined]);
+		assert.deepEqual(job.events?.map((e) => e.cause), ["plan"], "the stop's own cause, not the start note's words");
+		const pushed = await m.crew.approve(job.id);
+		assert.equal(pushed.status, "awaiting_push_approval");
+		assert.doesNotMatch(pushed.note ?? "", /start note/);
+		assert.deepEqual(m.actions.pushedFrom, [], "nothing pushed yet");
+		const inPlace = make({ planner: ["PLAN"] });
+		(inPlace.actions as Actions).prepareBranch = async (_r, b) => ((inPlace.actions.branch = b), { from: "main", note: "could not fetch main from origin: the job starts from your local main (abc1234)" });
+		const local = await inPlace.crew.start("t", "/repo");
+		assert.deepEqual([local.baseRepo, local.repo, local.note], [undefined, "/repo", "could not fetch main from origin: the job starts from your local main (abc1234)"]);
+	});
+
+	test("review I4: in a worktree crew made for the job, tests that could not run before still gate it, and the next note says why", async () => {
+		const repo = join(home, "offbase-tests");
+		mkdirSync(repo, { recursive: true });
+		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+		const run = async (offBase: boolean) => {
+			const engine = new FakeEngine({ planner: ["P"], worker: ["w1", "w2"], reviewer: ["Verdict: APPROVE"] });
+			const actions = new FakeActions();
+			engine.actions = actions;
+			if (offBase) (actions as Actions).prepareBranch = async () => ({ from: "main", sha: "a".repeat(40), note: "your checkout is on feature, not main" });
+			const exits = [1, 1, 0]; // before the work (no dependencies there), after round 1, after round 2
+			const crew = new Crew(new Store(home), engine, actions, () => DEFAULTS, async () => ({ exitCode: exits.shift() ?? 0, output: "Cannot find module" }), new FakeDocker());
+			const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
+			return { job, workers: engine.calls.filter((c) => c.role === "worker").length };
+		};
+		const off = await run(true);
+		assert.equal(off.job.testsBefore, 1);
+		assert.equal(off.workers, 2, "the failing tests sent the job back to the worker: they still gate");
+		assert.equal(off.job.status, "awaiting_push_approval", off.job.note);
+		assert.match(off.job.note ?? "", /^the tests could not run before the change \(`npm test` exit 1 in the job's worktree; \.crew\.json sets no worktreeSetup, so no dependencies were installed there\): crew still requires them to pass/);
+		const inPlace = await run(false);
+		assert.equal(inPlace.workers, 1, "in your checkout a suite that failed before cannot block, as before");
 	});
 
 	test("a push URL that changed since crew last pushed from this folder stops an unattended push; a person's push pins it (#80)", async () => {

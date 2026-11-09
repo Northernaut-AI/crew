@@ -7,8 +7,8 @@ import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from ".
 import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
-import { doneNote, localPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
-import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, runTestsTidy, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { doneNote, localPlanStop, measureTestsBefore, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
+import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { roleStep } from "./flow-role-step.ts";
 import { baseAgain, denyAndGo, filedCall, onJobBranch, reviewAgain, stopped, takeUndos, tryAuto, undoDenyOf, workerAgain } from "./flow-auto.ts";
 import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
@@ -268,10 +268,7 @@ export class Crew {
 					}
 					case "working": {
 						if (await beforeWorker(this.actions, job, () => this.store.save(job))) break;
-						if (testsLocally(job) && job.testsBefore === undefined) {
-							job.testsBefore = (await runTestsTidy(this.actions, job.repo, job.testCommand!, testRunnerFor(job, this.runTests, this.docker))).exitCode;
-							this.store.save(job);
-						}
+						if (testsLocally(job) && job.testsBefore === undefined) await measureTestsBefore(this.actions, job, testRunnerFor(job, this.runTests, this.docker), cfg.worktreeSetup, () => this.store.save(job));
 						const feedback = testsFail(job) ? undefined : lastOutput(job, "reviewer"); // a test-fix round: only the failure, not a review already addressed (#81)
 						const step = await this.step(job, "worker", cfg, workerPrompt(job, lastOutput(job, "planner") ?? "", feedback, true));
 						let head = await onJobBranch(this.actions, home, job, await this.actions.head(job.repo)); // left it: back once (#179)
@@ -386,6 +383,8 @@ export class Crew {
 		if (status !== "failed" && status !== "over_budget") delete job.resumeFrom;
 		tidyAsks(job);
 		stopEvent(job); // for the outcome metrics (#177)
+		job.note = [job.startNote, job.note].filter(Boolean).join("; ") || undefined; // where its base came from (#115), once; after the event, which reads the stop's own words
+		delete job.startNote;
 		stopped(dirname(this.store.dir), job); // the outcome of its decisions, a call for the summary (#208, #182)
 		this.store.save(job);
 		return job;

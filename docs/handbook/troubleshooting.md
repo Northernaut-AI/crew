@@ -13,7 +13,10 @@ The `note` line says why the job stopped. The `next` line says what to do.
 
 | Message | Cause | Fix |
 | --- | --- | --- |
-| `Working tree in ... has uncommitted changes; commit or stash them first` | The checkout is dirty. The job is now `cancelled`. | Commit or stash, then start a new job. |
+| `Working tree in ... has uncommitted changes; commit or stash them first` | The checkout is on the base, up to date, and dirty. The job is now `cancelled`. | Commit or stash, then start a new job. Off the base or behind origin, the job runs in a worktree and a dirty checkout does not matter (#115). |
+| `your checkout is on <branch>, not <base>: the job starts from origin/<base> (...) in its own worktree; your checkout is untouched` | Not an error (#115). The job runs in a new worktree; your checkout, its branch and its files stay as they are. `your local <base> does not have origin/<base>'s latest commits: ...` is the same for a base behind or diverged from origin. | Nothing. To have the job in your checkout, switch to the base and bring it up to date first. `crew delete <job>` removes the worktree. |
+| `could not fetch <base> from origin: the job starts from your local <base> (...)` | Not an error (#115): origin could not be reached, so the job starts from your local base, which may be old. | If the base must be the latest, reject the job, fix the network or the remote, and start again. |
+| `branch setup failed: could not fetch <base> from origin, and there is no local <base> to start from` | The fetch failed and the base has no local branch. | Fix the remote, or start with `--base` set to a branch you have. |
 | `branch setup failed: ...` | Git could not create the branch. A common cause: the repo has no `main` branch. | Fix the cause, then start a new job. |
 | `branch setup never finished (on ...); refusing to plan here` | An older job stopped before its first step. | Start a new job. |
 | `worktree setup failed: ...` | `worktreeCopy` or `worktreeSetup` failed. | Fix `.crew.json`. A later board pass tries again. |
@@ -29,6 +32,7 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | `<role> step timed out after 45 min` | The step ran too long. | Find what hung, then `crew resume <job>`. |
 | `pi run did not finish cleanly (stopReason ...)` | The model stopped early. | `crew resume <job>`. |
 | `pi produced no assistant message` | Pi gave no answer. | Run `pi` by hand to check it, then resume. |
+| A test that needs git credentials, or sets up its own credential helper, askpass or `http.extraHeader`, fails only when crew or a step runs it (`Authentication failed`, `could not read Username`, `terminal prompts disabled`) | Crew clears git logins for every step and for its own test run (#211): `GIT_CONFIG_PARAMETERS='credential.helper=' 'core.askPass=' 'http.extraHeader='` at command-line scope, which beats the test's `GIT_CONFIG_GLOBAL` and repo config, and no `GIT_ASKPASS`, `SSH_ASKPASS` or `SSH_AUTH_SOCK`. | Make the test set its own config: in the env it gives its child git, drop `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/`GIT_CONFIG_VALUE_*` and the askpass variables, then set its own `GIT_CONFIG_GLOBAL` or `-c` options (crew's `tests/credential-helper.test.ts` does this in `ownGitConfig`). A test that needs your real login cannot pass under crew: run it yourself. |
 | `pi's final message was larger than 5 MB; refusing it` | The output is too big. | Resume, or reject. |
 | `Refusing MCP tools not on the Arc allowlist: ...` | `.crew.json` names another MCP tool. | Remove it. |
 
@@ -53,6 +57,7 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | `Base branch ... not found on origin` | `--base` names a missing branch. | Choose another branch. The job still waits. |
 | `... is this job's own branch; the PR needs another branch to go into` | `--base` is the job branch. | Choose another branch. |
 | `--base only applies when approving the push` | The job is not at push approval. | Remove `--base`. |
+| ``pushed `crew/<job>` to origin; no PR: origin is not a GitHub host`` | Not an error (#223): origin is a host that is not `github.com` and not one gh is logged in to (`gh auth status`): GitLab, Bitbucket, a self-hosted server, a local path (with spaces or without) or `file://`, so crew pushed the branch and opened no PR. For a GitHub Enterprise host, log gh in to it (`gh auth login --hostname <host>`): crew sees it within a minute, with no restart. The job is `done`. | Merge the branch yourself. |
 | `git push ... -> <code>: ...` | Git refused the push. | Read the message after the code (a repo hook or the credentials, for example), fix the cause, then `crew resume <job>`. |
 | `remote ... is ..., expected the reviewed ...` | Origin has another commit. | Check the branch on origin. |
 | The job stays in `pushing` | The push is slow, or nothing runs it. | Open the run output. If the job shows **Stuck?**, tap Resume. |

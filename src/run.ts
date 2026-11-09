@@ -6,14 +6,15 @@ import { join } from "node:path";
 /**
  * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
  * pipes, not the terminal, so nothing can wait for typing. A failure carries the exit code and stdout (`RunError`).
+ * `timeoutMs`: stopped after that long, and a failure that says "timed out" (a hung fetch, review minor).
  */
-export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv): Promise<string> {
+export function run(cmd: string, args: string[], cwd: string, echo = false, env?: NodeJS.ProcessEnv, timeoutMs?: number): Promise<string> {
 	// A repo's core.fsmonitor is a command; -c also reaches nested repos' git processes (GIT_CONFIG_PARAMETERS).
 	// ignoreSubmodules=dirty: status does not look inside a nested repo (status calls also pass the flag, which beats .gitmodules).
 	if (cmd === "git") args = ["-c", "core.fsmonitor=false", "-c", "diff.ignoreSubmodules=dirty", ...args];
 	if (cmd === "gh") env = noFsmonitorEnv(env ?? process.env); // gh runs git itself
 	return new Promise((resolve, reject) => {
-		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) });
+		const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}), ...(timeoutMs ? { timeout: timeoutMs } : {}) });
 		let out = "";
 		let err = "";
 		child.stdout?.on("data", (d) => {
@@ -25,7 +26,10 @@ export function run(cmd: string, args: string[], cwd: string, echo = false, env?
 			if (echo) process.stderr.write(d);
 		});
 		child.on("error", reject);
-		child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(Object.assign(new Error(`${cmd} ${args.join(" ")} -> ${code}: ${err.trim() || out.trim()}`), { exitCode: code, stdout: out }))));
+		child.on("close", (code, signal) => {
+			const why = code === null && signal && timeoutMs ? `timed out after ${timeoutMs / 1000} s` : code;
+			return code === 0 ? resolve(out.trim()) : reject(Object.assign(new Error(`${cmd} ${args.join(" ")} -> ${why}: ${err.trim() || out.trim()}`), { exitCode: code, stdout: out }));
+		});
 	});
 }
 

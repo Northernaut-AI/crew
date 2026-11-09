@@ -7,7 +7,7 @@
  * The #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to the tables.
  */
 import { jobTier2Sources, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
-import { bare, notPlain, plainWords, type ScriptNames } from "./plain-shape.ts";
+import { bare, CREDENTIAL_SUB, notPlain, plainWords, type ScriptNames } from "./plain-shape.ts";
 import type { Actions, Job } from "./types.ts";
 export { notPlain } from "./plain-shape.ts";
 
@@ -206,7 +206,7 @@ const GIT_WRITES = new Set(["rm", "clean", "restore", "update-ref", "symbolic-re
 const MIGRATES = /migrat|db:(migrate|reset|seed|drop|push|rollback)|\b(alembic|flyway|liquibase|seed)\b|prisma\s+(migrate|db\s+push)/i;
 
 /** Why one part of a plain command (its words) is on the stop list, or undefined. `ws`: its words with the options left out. */
-function partStop(words: string[]): string | undefined {
+export function partStop(words: string[]): string | undefined {
 	const ws = words.filter((w) => !w.startsWith("-"));
 	const opts = words.filter((w) => w.startsWith("-"));
 	const [cmd] = words;
@@ -218,6 +218,7 @@ function partStop(words: string[]): string | undefined {
 			return "it changes git state outside the job's tree (a branch, a ref, a tag, the stash, config, a worktree, a remote) or discards work";
 		// `-c` anywhere: git's own option and a subcommand's (`commit -c`) look alike, so both park.
 		if (opts.some((o) => /^-c|^--config-env|^--exec-path/.test(o))) return "it sets git config on the command line (git -c, --config-env)";
+		if (ws.some((w) => CREDENTIAL_SUB.test(w))) return "it reads or stores a git login (git credential, git credential-<helper>)"; // re-review I2
 		return undefined;
 	}
 	const subs = NPM_LIKE[cmd];

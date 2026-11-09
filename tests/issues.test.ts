@@ -132,6 +132,24 @@ describe("filing", () => {
 		assert.equal(saves, 2);
 	});
 
+	test("#223: an origin that is no GitHub host files nothing and calls no gh; the note says why, and a GitHub origin still files", async () => {
+		const hosts = async () => ["github.com", "ghe.example.com"];
+		for (const pushUrl of ["https://gitlab.com/o/r.git", "git@bitbucket.org:o/r.git", "/srv/git/r.git"]) {
+			const a = { ...fake(), githubHosts: hosts, sshHost: async (h: string) => h };
+			const j = { ...job([finding("Bug one")]), pushUrl };
+			const note = await fileFindings(a, j, () => {});
+			assert.deepEqual(a.order, [], `${pushUrl}: no gh call`);
+			assert.match(note ?? "", /^Issues not filed: 1 issue\(s\): origin is not a GitHub host, so file them by hand/);
+			assert.doesNotMatch(note ?? "", /Retry/, "a retry could never work");
+		}
+		const lfs = { ...fake(), githubHosts: hosts, originUrls: async () => ["https://gitlab.example.com/o/r.git"] }; // a Git LFS job saves no push URL
+		assert.match((await fileFindings(lfs, job([finding("Bug one")]), () => {})) ?? "", /origin is not a GitHub host/);
+		const ghe = { ...fake(), githubHosts: hosts };
+		assert.equal(await fileFindings(ghe, { ...job([finding("Bug one")]), pushUrl: "https://ghe.example.com/o/r.git" }, () => {}), undefined);
+		const unknown = { ...fake(), githubHosts: async () => undefined };
+		assert.equal(await fileFindings(unknown, { ...job([finding("Bug one")]), pushUrl: "https://gitlab.com/o/r.git" }, () => {}), undefined, "gh cannot list its hosts: gh decides, as before");
+	});
+
 	test("an existing issue with the same title is linked, not filed again", async () => {
 		const a = fake({ existing: { "Bug one": "https://github.com/o/r/issues/3" } });
 		const j = job([finding("Bug one")]);

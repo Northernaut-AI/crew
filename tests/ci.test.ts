@@ -859,6 +859,23 @@ describe("crew run --ci: entry point, gh, processes", () => {
 		assert.deepEqual(Object.keys(env), ["PATH", "HOME"]);
 	});
 
+	test("review I5: the host test run gets a step's git credential clearing: no helper, no askpass, no GIT_ASKPASS, no ssh agent", async () => {
+		const dir = repo();
+		const out = join(dir, "env.json");
+		writeFileSync(join(dir, "dump.cjs"), `require("fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`);
+		const mine = { GIT_ASKPASS: "/x/askpass.sh", SSH_ASKPASS: "/x/ssh-askpass", SSH_AUTH_SOCK: "/tmp/agent.sock", GIT_CONFIG_PARAMETERS: "'credential.helper=!evil'", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "!evil" };
+		const was = Object.fromEntries(Object.keys(mine).map((k) => [k, process.env[k]]));
+		Object.assign(process.env, mine);
+		try {
+			assert.equal((await shellTestRunner(dir, "node dump.cjs")).exitCode, 0);
+		} finally {
+			for (const [k, v] of Object.entries(was)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+		}
+		const seen = JSON.parse(readFileSync(out, "utf8")) as Record<string, string>;
+		for (const k of ["GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]) assert.equal(seen[k], undefined, k);
+		assert.deepEqual([seen.GIT_CONFIG_PARAMETERS, seen.GIT_TERMINAL_PROMPT, seen.CI], ["'credential.helper=' 'core.askPass=' 'http.extraHeader='", "0", "1"]);
+	});
+
 	test("PiEngine: CI drops the GitHub token from Pi's environment, sets CREW_ROLE and the job's allowlist, grants and Tier 2 globs (Windows and Linux)", async () => {
 		const dir = repo();
 		const script = join(dir, "fakepi.mjs");

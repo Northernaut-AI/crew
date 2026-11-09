@@ -43,12 +43,15 @@ src/
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
   git-base.ts       fetching the base branch, the git version check
+  git-push.ts       where crew pushes, and the push itself (#80)
+  gh-hosts.ts       whether origin is a GitHub host: no PR, no auto merge, no issue filing when it is not (#223)
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
   tier2-lists.ts    the built-in Tier 2 lists, and what tier2Exclude may remove
   types.ts          shared types
   ci-types.ts       the data of a CI job (CiState, Scenario, Handoff)
+  actions-types.ts  the Actions interface: git and GitHub side effects, swappable in tests
   ci.ts             headless mode
   ci-checks.ts      CI: test and Tier 2 checks
   ci-pack.ts        CI: product-pack.yml
@@ -86,7 +89,7 @@ scripts/setup.sh    hooks and tests
     v
   flow.ts  ---->  Engine   (types.ts)  <--  engine.ts: PiEngine
     |                                        engines/durable.ts: DurableEngine
-    |       ---->  Actions  (types.ts)  <--  actions.ts: GitActions
+    |       ---->  Actions  (actions-types.ts)  <--  actions.ts: GitActions
     |                                        ci.ts: CiGitActions
     v
   store.ts
@@ -125,7 +128,8 @@ Where a job stops, and the note it leaves.
 | `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
 | `withPushUrlNote` | The push approval note names a changed push URL, and the line a review fix will post on each thread after the push. |
-| `doneNote` | A done review fix names the threads GitHub refused its reply on. |
+| `measureTestsBefore` | The tests before the first worker step (`testsBefore`). In a job crew moved into a worktree (#115, review I4) a failure there does not turn the gate off (`testsFail`), and the next note says the tests could not run before and why. |
+| `doneNote` | A done job whose origin is no GitHub host says ``pushed `crew/<job>` to origin; no PR: origin is not a GitHub host`` (#223). A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, and in a sentence of its own what it refused for touching crew's own state. |
 | `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a changed push URL, a verdict crew rewrote, over the cap; then the stop list on the diff (`stopListPush`, #188). Moved here from `src/flow-steps.ts` for its file limit. |
@@ -177,7 +181,7 @@ Helpers of the dispatcher.
 | `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor`; the step's one-time grant (#101) goes in `grantedCommands` (`CREW_GRANTED_COMMANDS`, exact only), and the settings' Tier 2 globs for the job's folder in `tier2Globs` (`CREW_TIER2_GLOBS`, #145). It reads the settings from the crew home it is given. |
 | `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox or with `testsLocally` (#69). Where it gives a list, `stepRequest` adds the job's `repoCommands` (#176) to the exact grants, after a person's, and sets `scriptShell`. |
 | `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. A one-time grant ends with the step, success or not. |
-| `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job. |
+| `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job, or the job runs in a worktree crew made for it (#115, review I4). |
 | `isRunning` | Another process may be saving a job with this status. |
 | `filesOnStop` | This job files its findings at this stop. |
 | `afterHuman` | Where a job goes on from `needs_human`: the reviewer if the code changed, else the worker. |
@@ -189,7 +193,7 @@ Helpers of the dispatcher.
 | `ciChecks` | The CI checks after an approving review. |
 | `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`), or it is a board job a person started for one issue with its own switches (`handPickedSkips`, #123; never a fix job). |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
-| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
+| `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A job whose origin is no GitHub host (`notOnGitHub`, #223) pushes and makes no PR call: no PR lookup, no PR. It saves `noPr` on the job. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
 | `checkedPrBase` | Checks the branch that a human chose for the PR. |
 | `commitStep` | Crew commits what a step left on the host, with no repo hooks (CI: `runHooks`). Moved from `src/flow.ts`. |
@@ -351,7 +355,7 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); the worktree side's globs are passed in, and undefined means no file there, so the built-in list. Past the gate's limits it throws, naming the PR branch's or the base branch's map (or its worktree setup), and the job is cancelled; any other error passes through as it is. `prepareWorktree` calls it before `git worktree add` with the map of the commit it will check out, so a refused map leaves no worktree and no branch, and again on the new tree, where a refusal removes both (#163). |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 | `saveRepoCommands` | #176: the repo's script commands of the job's start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
-| `prepareTree` | The job's branch, or its worktree (`worktree`), moved out of `Crew.setUp` for its file limit. A worktree that cannot be made returns the note the job is cancelled with; a branch that cannot be made cancels the job, then throws. |
+| `prepareTree` | The job's branch, or its worktree (`worktree`), moved out of `Crew.setUp` for its file limit. A job asked for in your checkout gets a worktree too when `prepareBranch` returns a `StartAt` with a commit (#115): `baseRepo` is saved first, and the note becomes `startNote`, with what the worktree lacks when `.crew.json` sets no `worktreeSetup` or `worktreeCopy` (review I4). A worktree that cannot be made returns the note the job is cancelled with; a branch that cannot be made cancels the job, then throws. |
 | `dropProofSkips` | Drops the skips that only the proof of the gate turned on (`skipsByProof`): in `afterBranch` when the proof fails in the job's tree, and in `runWithFallback` when a Claude Code step fails its live check (`gateUnseen`). A skip the person chose stays. |
 | `afterBranch` | The end of `Crew.setUp`, once the branch or worktree exists, moved out of `src/flow.ts` for its file limit: the default skips that only the proof of the gate turned on are dropped when the proof on the job's engine (`jobGateProven`, with the models it runs on) fails in the job's tree, `saveRepoCommands` from the start commit, a conflict fix's `startSync` (#94), and a CI job's PR base and `baseSha`. Returns the note of a CI job with no test command. |
 
@@ -430,7 +434,8 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
-| `stepEnv` | The environment of one step, for every engine. It drops every `isLoginAccess` name (#209: the ssh agent, askpass and credential helpers); crew's own push runs in crew's process and keeps them. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment; on Windows a name in another letter case counts as the same, for these and `dropEnv` (#82). With `scriptShell` (repo commands, #176) it sets `npm_config_script_shell` to `npmScriptShell` (with the base's `ComSpec` on Windows) and drops crew's own value in any letter case, spelled with `_` or `-`. Pi engine only: DurableEngine does not set it. |
+| `stepEnv` | The environment of one step, for every engine. It drops every `isLoginAccess` name (#209: the ssh agent, askpass and credential helpers), and sets `NO_GIT_LOGIN` for every step (#211: `GIT_CONFIG_PARAMETERS='credential.helper=' 'core.askPass=' 'http.extraHeader='` (review I3), `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`); crew's own push runs in crew's process and keeps them. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment; on Windows a name in another letter case counts as the same, for these and `dropEnv` (#82). With `scriptShell` (repo commands, #176) it sets `npm_config_script_shell` to `npmScriptShell` (with the base's `ComSpec` on Windows) and drops crew's own value in any letter case, spelled with `_` or `-`. Pi engine only: DurableEngine does not set it. |
+| `withoutGitLogin` | An environment with no `isLoginAccess` name (the ssh agent, `GIT_ASKPASS`, `SSH_ASKPASS`, git's config from the environment) and with `NO_GIT_LOGIN`: for the host test run (review I5), which runs worker code outside the gate. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `defaultPiCommand` | Pi's command when `CREW_PI` is not set: `pi`, `pi.cmd` on Windows. `PiEngine`, Jev's key lookup and the panel (`piCommand`) use it. |
@@ -704,12 +709,34 @@ The process runner. `src/actions.ts` exports these too.
 
 | Name | Purpose |
 | --- | --- |
-| `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. |
+| `run` | Runs a command with no shell. Every git command gets `core.fsmonitor=false` and `diff.ignoreSubmodules=dirty`. With `timeoutMs`, it is stopped after that long and fails with "timed out after N s". |
 | `scrubbedEnv` | The environment without variables that look like secrets. For the test command and for hooks. |
 | `noFsmonitorEnv` | An environment with `core.fsmonitor=false`, for tools that run git themselves. |
 | `RunError` | The error `run` throws: it carries the exit code and stdout, since some exit codes are answers. |
 | `noHooks` | An empty folder for `core.hooksPath`, so no repo hook runs in crew's own git commands. |
 | `withBodyFile` | Writes a PR or issue body to a new private file for `gh --body-file`, and deletes it afterwards. Moved here from `src/actions.ts` (which still exports it), so `src/review-gh.ts` can use it. |
+
+## src/git-push.ts
+
+Where crew pushes and the push itself (#80), moved from `src/actions.ts` for its file limit; `GitActions` keeps them as methods. Tier 2.
+
+| Name | Purpose |
+| --- | --- |
+| `pushUrl` | origin's push URL as the checkout's config says at the job's start, saved on the job; a relative folder (`../origin.git`) as a full path, since the push runs from a temp relay (review minor). None for a Git LFS repo, or a URL with a space or one that starts with `-`. |
+| `remoteSha` | The commit of `refs/heads/<branch>` on origin; with the saved URL, read from no repository. |
+| `push` | The exact reviewed commit; with the saved URL, from a new bare repo that borrows the checkout's objects, so the checkout's config and hooks take no part. |
+
+## src/gh-hosts.ts
+
+Whether a job's origin is a GitHub host (#223). Tier 2: it decides that crew opens no PR.
+
+| Name | Purpose |
+| --- | --- |
+| `notOnGitHub` | The job's origin is no GitHub host: one of its URLs (the push URL saved at the start, and origin's push and fetch URLs now, since gh reads the fetch URL and a Git LFS job saves none) is a local path (`localPath`), or an https or ssh URL whose host (for ssh, the real host `sshHost` resolves) is not `github.com` and not in `githubHosts`. Not known (no URL, a URL crew cannot read, no host list): false, so gh decides, as before. Crew then pushes and opens no PR (`pushOnce`), does no auto merge, and files no issue (`fileFindings`). |
+| `sshHost` | The real host behind an ssh host or alias (`Host github-work` in `~/.ssh/config`), as gh resolves it (review I2): `ssh -G <host>`, which only prints the config, 5 seconds at most. Undefined when ssh fails or is not installed: gh decides. |
+| `localPath` | A local path origin (review I1): absolute, a Windows drive or UNC path, `file://`, or a relative path that exists, with spaces or without. |
+| `readGithubHosts`, `githubHosts` | The hosts gh is logged in to, by name only: `gh auth status --json hosts --jq '.hosts \| keys \| .[]'` from a neutral folder, so no token is in the output. Undefined when gh fails. `githubHosts` reuses a list for `HOSTS_TTL_MS` (1 minute) and never keeps a failure. |
+| `originUrls` | origin's push and fetch URLs as git reads them now (`insteadOf` applied), raw, so a path with a space stays whole. `GitActions.pushUrl` saves the first, unless it has a space or the repo uses Git LFS. |
 
 ## src/git-base.ts
 
@@ -719,7 +746,11 @@ The base branch (#131), for `src/actions.ts`.
 | --- | --- |
 | `hooksGlob` | The folder the checkout's `core.hooksPath` names inside the repo, as a glob, also when it is an absolute or `~/` path into the repo; a change there stops an unattended push. |
 | `ignoredPaths` | Which paths the checkout's ignore rules ignore (`git check-ignore --no-index`): a force-added git-ignored file stops an unattended push (#188). A name git quotes stops it too. |
-| `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws. |
+| `fetchOrigin` | Fetches a branch into `origin/<branch>` with no repo hooks, one more try on a ref lock, and returns its commit. A failure throws, and so does a fetch that takes longer than `FETCH_TIMEOUT_MS` (5 minutes), so a hung network or ssh prompt falls back as a failed fetch does. |
+| `FETCH_TIMEOUT_MS`, `LS_REMOTE_TIMEOUT_MS` | How long crew's own fetch (5 minutes) and `ls-remote` (1 minute: the default branch, `remoteSha`) may take. |
+| `startAt`, `StartAt` | Where a local job asked for in your checkout starts (#115), read without changing the checkout: in it when HEAD is on the base with every commit of `origin/<base>`; else a worktree from `origin/<base>`'s commit, with the note for the job's first stop, which counts your local commits on a diverged base that the job leaves out. A failed fetch: your local base, and the note says so with git's first line (redacted). `prepareBranch` returns it; `prepareTree` makes the worktree. |
+| `withCheckoutLock`, `checkoutLock` | One crew process at a time starts a job in one checkout (`<CREW_HOME>/checkout-locks/checkout-<hash>.lock`). The holder's lock has a heartbeat (every 5 s): crew waits as long as it beats, however long, and takes over a lock whose beat stopped (30 s); a lock it cannot take is reported as "crew could not take the start lock of <checkout>"; `prepareBranch` reads HEAD again under it and takes a worktree when another job switched the checkout (review minor). |
+| `SAFE_BRANCH` | The branch name pattern (no option, glob, shell character or `..`); `src/actions.ts` re-exports it. |
 | `gitTooOld`, `assertGitVersion` | Git 2.38 or later (`git merge-tree --write-tree`), checked at the start of a local job. |
 | `mergeHead` | The commit a merge in progress waits to conclude. |
 | `usesLfs` | A commit's tree routes a path through Git LFS (`filter=lfs` in a `.gitattributes`). Reads the tree, runs no filter. Moved from `src/actions.ts` for its file limit. |
@@ -930,7 +961,8 @@ The judge's plain shape (#208, #221), moved out of `src/list-stops.ts` for its f
 
 | Name | Purpose |
 | --- | --- |
-| `notPlain` | Why a command is not of the plain shape the judge may grant: printable ASCII, no shell syntax outside double quotes, a double-quoted argument of literal text only (no `$`, backtick or backslash but `\"` and `\\`), no shell or wrapper word (as a program name: any case, no folder, no `.exe`, `.cmd`, `.bat`), no path as a command word. The command word of every part, in both readings, and the first word of every segment of a quoted argument that could be a command line (`--run "X=1 node -e 1"`, `"(node -e 1)"`; a quoted path with a space is a path), must be a program crew knows, in a plain form (`PROGRAMS`, fix round 5): `ls`, `cat`, `head`, `tail`, `wc`, `od`, `hexdump`, `xxd`, `grep`, `diff`, `uniq`, `cut`, `tr`, `echo`, `printf`, `pwd`, `which`, `test`, `true`, `false`, `cd`; `rg` (no `--pre`, `--hostname-bin`), `sort` (no `--compress-program`), `find` (no `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint*`, `-fls`); `git` (no option that runs a program: `-x`, `--exec`, `-O`, `--upload-pack`, `--receive-pack`, `--extcmd`, `--tool`, `--ext-diff`, nor `difftool`, `mergetool`, `bisect`) and `gh` read forms (`view`, `list`, `status`, `diff`, `checks`, `auth status`); `npm`, `pnpm`, `yarn` `test` or `run <name>` (pnpm and yarn also without `run`) for a name the repo-scripts rule grants; `tsc`, `eslint`, `prettier`, `vitest`, `jest`, `ruff`, `mypy`, `pytest` (no `-p`) with plain args; `go test`, `go vet`, `go build` (no `-exec`, `-toolexec`, `-vettool`, `-overlay`); `cargo test`, `cargo build`, `cargo clippy`, `cargo fmt` (no `--config`, `-Z`). Any other program (`pythonw`, `ts-node`, `tsx`, `ipython`, `nix-shell`, `tmux`, `python3.12`, ...) is not plain, nor is quoted text whose first word could be one, such as a commit message. The interpreters `node`, `python`, `python3`, `deno` and `bun` (no pipe into one) take only these forms (fix round 4): `--version`, `-V` or `--help`; `node --test [project paths]`; `node <project script> [plain args]`; `python -m <pytest, unittest, mypy, ruff, black, flake8 or pylint> [plain args]` (not coverage, tox or nox: they run other code, fix round 5); `python <project script> [plain args]`; `bun test`, `deno test`, `deno check` with project paths; `bun run <name>` for a script the repo-scripts rule grants. Plain args are project paths, or flags with no `=`. Any other option, a URL or `data:` operand, a pipe into it: not plain. Every word is read twice: as the shell reads the quotes, and with every quote and backslash taken out (PowerShell keeps a backslash literal). |
+| `CREDENTIAL_SUB` | `git credential` or a `git credential-<helper>` subcommand (store, cache, osxkeychain, manager, libsecret, ...): never plain, since it prints or stores a login (re-review I2). |
+| `notPlain` | Why a command is not of the plain shape the judge may grant: printable ASCII, no shell syntax outside double quotes, a double-quoted argument of literal text only (no `$`, backtick or backslash but `\"` and `\\`), no shell or wrapper word (as a program name: any case, no folder, no `.exe`, `.cmd`, `.bat`), no path as a command word. The command word of every part, in both readings, and the first word of every segment of a quoted argument that could be a command line (`--run "X=1 node -e 1"`, `"(node -e 1)"`; a quoted path with a space is a path), must be a program crew knows, in a plain form (`PROGRAMS`, fix round 5): `ls`, `cat`, `head`, `tail`, `wc`, `od`, `hexdump`, `xxd`, `grep`, `diff`, `uniq`, `cut`, `tr`, `echo`, `printf`, `pwd`, `which`, `test`, `true`, `false`, `cd`; `rg` (no `--pre`, `--hostname-bin`), `sort` (no `--compress-program`), `find` (no `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint*`, `-fls`); `git` (no option that runs a program: `-x`, `--exec`, `-O`, `--upload-pack`, `--receive-pack`, `--extcmd`, `--tool`, `--ext-diff`, nor `difftool`, `mergetool`, `bisect`) and `gh` read forms (`view`, `list`, `status`, `diff`, `checks`), never `gh auth` in any form nor an option that prints a token or secret (`--show-token`, review I6); `npm`, `pnpm`, `yarn` `test` or `run <name>` (pnpm and yarn also without `run`) for a name the repo-scripts rule grants; `tsc`, `eslint`, `prettier`, `vitest`, `jest`, `ruff`, `mypy`, `pytest` (no `-p`) with plain args; `go test`, `go vet`, `go build` (no `-exec`, `-toolexec`, `-vettool`, `-overlay`); `cargo test`, `cargo build`, `cargo clippy`, `cargo fmt` (no `--config`, `-Z`). Any other program (`pythonw`, `ts-node`, `tsx`, `ipython`, `nix-shell`, `tmux`, `python3.12`, ...) is not plain, nor is quoted text whose first word could be one, such as a commit message. The interpreters `node`, `python`, `python3`, `deno` and `bun` (no pipe into one) take only these forms (fix round 4): `--version`, `-V` or `--help`; `node --test [project paths]`; `node <project script> [plain args]`; `python -m <pytest, unittest, mypy, ruff, black, flake8 or pylint> [plain args]` (not coverage, tox or nox: they run other code, fix round 5); `python <project script> [plain args]`; `bun test`, `deno test`, `deno check` with project paths; `bun run <name>` for a script the repo-scripts rule grants. Plain args are project paths, or flags with no `=`. Any other option, a URL or `data:` operand, a pipe into it: not plain. Every word is read twice: as the shell reads the quotes, and with every quote and backslash taken out (PowerShell keeps a backslash literal). |
 | `scriptNames`, `ScriptNames` | The repo's own script names from a job's `repoCommands` (`npm run <name>`, `npm test`), for `bun run`. |
 | `plainWords`, `bare` | The words of each part of a plain command in both readings, and the command with its quotes and backslashes taken out, for `commandStop`. |
 
@@ -955,6 +987,7 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `stopListPush` | The table on the diff before every unattended push (was `listPushStop`, list jobs only). A diff crew cannot read stops it. |
 | `listMergeJobStop` | Before a merge: the verdict is APPROVE, the cost is within the cap, and the PR's head is the commit crew pushed. |
 | `notPlain` | Re-exported from `src/plain-shape.ts`. |
+| `partStop` | Why one part of a plain command is on the stop list: a deletion, a network code runner, a git write outside the tree, `git -c`, `git credential`/`git credential-*` (re-review I2), a dependency change. |
 | `commandStop` | The judge's stop list for a command (#208), fail closed: `notPlain` first (with the job's own script names), then the stop words on every word of each part in both readings, options skipped: a deletion, a dependency or lockfile change, a migration, or a path word on this table's stop rows (a `.env` file, a Tier 2 path, CI config, a lockfile, the rules files, `.gitmodules`). |
 
 ## src/rules-age.ts
@@ -988,7 +1021,7 @@ Opt-in auto merge (#116) and the revert net (#189), ADR 0024. Only crew's own pr
 | `MergeDeps` | The store, crew's home, gh and git (run from crew's home), the revert's push and PR, and a clock and sleep for tests. |
 | `mergesItself` | Crew will merge this job's PR itself: a local job of the person's own that needed no person, with `autoMerge` on. Its PR opens ready, not as a draft. |
 | `HOLD_LABEL` | The label `crew:hold` that stops a merge. |
-| `beginAutoMerge` | Starts the checks phase of a done local job when `autoMerge` is on for its folder. Never a CI, fix, list or board job; a job a person approved anything in, or one with no gate, gets the reason instead. |
+| `beginAutoMerge` | Starts the checks phase of a done local job when `autoMerge` is on for its folder. Never a CI, fix, list or board job, nor one that opened no PR because its origin is no GitHub host (`noPr`, #223); a job a person approved anything in, or one with no gate, gets the reason instead. |
 | `lookOnce` | One look at a job's phase, saved: the checks phase merges (`mergePr`, squash, `--match-head-commit`) or leaves the PR open with the reason; the watch phase compares the merge commit's check runs with its parent's and reverts on a new red. Past the phase's time, it ends. |
 | `driveAutoMerge` | `crew run` and `crew resume`: waits, merges and watches with the backoff, holding the job's lock only for each look. A panel run (`CREW_PANEL_RUN=1`) only starts the phase. |
 | `catchUpAutoMerges`, `catchesUp` | After a person's command (never before it, never after `reject`, `delete` or a list cancel, never in CI): one look at each open phase that no process holds and whose next look is due. |
@@ -1061,7 +1094,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `ciResult`, `failedResult` | Build the result. |
 | `ciStepSummary` | One line for each step, for the run log. |
 | `CI_DROP_ENV`, `scrubbedEnv` | Variables that steps and tests do not get. |
-| `shellTestRunner` | Runs the test command. |
+| `shellTestRunner` | Runs the test command, with `scrubbedEnv` and `withoutGitLogin` (review I5): it runs code a worker wrote, outside the gate, so it gets a step's git credential clearing. |
 | `fetchIssue`, `readTaskFile`, `ciIssueTask` | Read the task. |
 | `checkHandoff`, `bundleHeads`, `publishHandoff` | Verify and publish a hand-off. |
 | `ciBase` | Finds the PR base. |
@@ -1084,7 +1117,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `GateLimitError` | What `gateTier2Globs` throws for a list the gate would cut, so `addWorktreeMap` names the branch only for that error (#163). |
 | `gateTier2Globs` | The gate's `CREW_TIER2_GLOBS` for a job's step (#159): every glob crew's own checks use (a CI job: its saved list and the settings). Throws when the list has more than 100 globs or one over 200 characters, the gate's limits; `newJob` calls it, so such a job does not start. |
 | `riskMapGlobs`, `riskMapAt`, `tier2Builtins` | The globs in a repo's `risk-map.yml` (`riskMapAt`: in a commit, read with `git show` before a worktree of it exists, #163; a file over 64 KB, or one that is not a blob, throws, as does a git error), the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144). |
-| `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. |
+| `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. `globToRegex` reads `**/` as zero or more whole folders, as the gate does from northernaut-pi 8f50549 (`**/.env*` is not `process.env`). |
 | `planFiles` | The paths in a plan row's Files cell, each with whether the planner marked it `(deleted)` (#139). The marker never hides a path from the Tier 2 check. |
 
 ## src/ci-pack.ts

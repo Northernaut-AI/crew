@@ -74,7 +74,7 @@ export const mergesItself = (home: string, job: Job): boolean => ownJob(job) && 
  * that is not the person's own never gets one; a job that needed a person gets the reason instead.
  */
 export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
-	if (job.status !== "done" || job.autoMerge || !ownJob(job) || !mergeOn(d, job)) return false;
+	if (job.status !== "done" || job.autoMerge || !ownJob(job) || job.noPr || !mergeOn(d, job)) return false; // no GitHub origin: no PR to merge (#223)
 	const pr = prOfUrl(job.prUrl)?.n ?? 0;
 	const why = !pr ? "crew saved no PR for it" : personNeeded(job);
 	job.autoMerge = { phase: why ? "end" : "checks", since: new Date(now(d)).toISOString(), polls: 0, pr, ...(why ? { result: `crew does not merge PR #${pr || "?"} itself: ${why}` } : {}) };

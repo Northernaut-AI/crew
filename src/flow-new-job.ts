@@ -1,12 +1,13 @@
 import { startSync } from "./base-sync.ts";
 import { GateLimitError, gateTier2Globs, riskMapGlobs, settingsTier2Exclude, tier2Builtins } from "./ci-checks.ts";
 import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./ci.ts";
-import type { CrewConfig, RoleModels } from "./config.ts";
+import { type CrewConfig, loadConfig, type RoleModels } from "./config.ts";
 import { repoCommandsAt } from "./repo-scripts.ts";
 import { engineKind } from "./engines/select.ts";
 import { jobGateProven } from "./gate-proof.ts";
 import { readSettings } from "./settings.ts";
 import { newJobId } from "./store.ts";
+import type { StartAt } from "./git-base.ts";
 import type { Actions, EngineKind, Job, ReviewComment } from "./types.ts";
 
 /** The start options a New job's setup needs after its triage (#114): `Crew.start`'s, without the ones newJob already saved. */
@@ -70,27 +71,40 @@ export async function saveRepoCommands(job: Job, sha: string, home: string): Pro
 
 /**
  * The job's own branch in `repo`, or its worktree (`opts.worktree`, crew board), moved from `Crew.setUp` (src/flow.ts) for its file limit.
- * A worktree that cannot be made: the note to cancel the job with (no worktree or branch is left). A branch that cannot be made: `cancel`
- * runs, then the error goes on, so the job is never left in planning, where a resume would plan on whatever is checked out.
+ * A job asked for in your checkout gets a worktree too when the checkout is off its base or behind origin (#115): `prepareBranch` says
+ * where it starts, and its note goes to the job's first stop (`startNote`). A worktree that cannot be made: the note to cancel the job
+ * with (no worktree or branch is left). A branch that cannot be made: `cancel` runs, then the error goes on, so the job is never left
+ * in planning, where a resume would plan on whatever is checked out.
  */
 export async function prepareTree(actions: Actions, job: Job, repo: string, opts: StartOptions, home: string, save: () => void, cancel: (note: string) => void): Promise<string | undefined> {
-	if (opts.worktree) {
+	let start: StartAt | void = undefined;
+	if (!opts.worktree) {
 		try {
-			// The worktree's own risk-map.yml too (#159), checked before the add (#163); over the gate's limits: cancelled, no worktree or branch left.
-			job.repo = await actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined, (globs, afterSetup) => addWorktreeMap(job, home, globs, afterSetup));
+			start = await actions.prepareBranch(repo, job.branch, opts.base);
 		} catch (err) {
-			return `worktree setup failed: ${err instanceof Error ? err.message : err}`;
+			cancel(`branch setup failed: ${err instanceof Error ? err.message : err}`);
+			throw err;
 		}
+		if (start?.note) job.note = job.startNote = start.note;
+		if (!start?.sha) return void save();
+		job.baseRepo = repo; // saved before the setup, as newJob does for a worktree job: a crash mid-setup leaves repo === baseRepo, which advance() refuses to run
 		save();
-		return undefined;
 	}
 	try {
-		await actions.prepareBranch(repo, job.branch, opts.base);
+		// The worktree's own risk-map.yml too (#159), checked before the add (#163); over the gate's limits: cancelled, no worktree or branch left.
+		job.repo = await actions.prepareWorktree(repo, job.branch, opts.fixBranch ? { from: opts.fixBranch, ...(opts.fixSha ? { sha: opts.fixSha } : {}) } : undefined, (globs, afterSetup) => addWorktreeMap(job, home, globs, afterSetup), start ?? undefined);
 	} catch (err) {
-		cancel(`branch setup failed: ${err instanceof Error ? err.message : err}`);
-		throw err;
+		return `worktree setup failed: ${err instanceof Error ? err.message : err}`;
 	}
+	if (start?.sha) job.note = job.startNote = [job.startNote, missingSetup(loadConfig(repo))].filter(Boolean).join("; "); // review I4: the same setup as a board job's worktree
+	save();
 	return undefined;
+}
+
+/** What a worktree lacks when .crew.json sets no setup for it (review I4): the person's checkout had both. */
+function missingSetup(cfg: Pick<CrewConfig, "worktreeSetup" | "worktreeCopy">): string | undefined {
+	const missing = [...(cfg.worktreeSetup.length ? [] : ["no worktreeSetup, so no dependencies are installed there"]), ...(cfg.worktreeCopy.length ? [] : ["no worktreeCopy, so no git-ignored file such as .env is copied"])];
+	return missing.length ? `.crew.json sets ${missing.join(", and ")}` : undefined;
 }
 
 /**

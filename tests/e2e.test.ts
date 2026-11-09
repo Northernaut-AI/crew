@@ -270,5 +270,11 @@ describe("crew against real Pi", () => {
 		assert.equal(job.costTotal, 0);
 		assert.equal(git(repo, "log", "-1", "--format=%s"), "t");
 		assert.ok(existsSync(agentDir));
+		// origin is a folder, no GitHub host (#223): the push, no PR, and done.
+		job = await crew.approve(job.id);
+		assert.equal(job.status, "done", job.note);
+		assert.equal(job.note, `pushed \`${job.branch}\` to origin; no PR: origin is not a GitHub host`);
+		assert.equal(git(origin, "rev-parse", `refs/heads/${job.branch}`), job.pushedSha);
+		assert.equal(job.prUrl, undefined);
 	});
 });

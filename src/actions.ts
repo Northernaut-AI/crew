@@ -1,13 +1,14 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { homedir, tmpdir } from "node:os";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { riskMapAt, riskMapGlobs } from "./ci-checks.ts";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
-import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, mergeHead, usesLfs } from "./git-base.ts";
+import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, LS_REMOTE_TIMEOUT_MS, mergeHead, SAFE_BRANCH, type StartAt, startAt, withCheckoutLock } from "./git-base.ts";
+import { push, pushUrl, remoteSha } from "./git-push.ts";
 import { branchTips, checkoutBranch, diffSummary, dropRefs, restoreCheckpoint, saveCheckpoint } from "./git-checkpoint.ts";
 import { GhBoard } from "./board.ts";
+import { githubHosts, originUrls, sshHost } from "./gh-hosts.ts";
 import { reviewGh } from "./review-gh.ts";
 import { noHooks, run, type RunError, scrubbedEnv, withBodyFile } from "./run.ts";
 import { type Actions, type IssueRef, type Job, PrBaseMismatch } from "./types.ts";
@@ -26,8 +27,8 @@ async function originRepo(repo: string): Promise<string> {
 	return `${m[1]}/${m[2]}`;
 }
 
-/** A branch name safe to pass to git and gh: no option, glob, shell character or `..`. */
-export const SAFE_BRANCH = /^(?!-)(?!.*\.\.)[\w./-]+$/;
+/** A branch name safe to pass to git and gh (src/git-base.ts), still importable from here. */
+export { SAFE_BRANCH } from "./git-base.ts";
 
 /** Author and committer of the commits crew makes for CI agents (the same identity fix-runner sets). */
 export const CREW_COMMITTER = { name: "Northernaut fix team", email: "fix-team@users.noreply.github.com" };
@@ -39,8 +40,6 @@ function crewCommit(runHooks = false): { cfg: string[]; env: NodeJS.ProcessEnv }
 	return { cfg, env: { ...(runHooks ? scrubbedEnv() : process.env), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email } };
 }
 
-/** A --git-dir that does not exist: git looks for no repository, so no repo config above the folder applies. */
-const missingGitDir = () => join(tmpdir(), `crew-no-git-${randomUUID()}`);
 
 /** Where job worktrees live: ~/.crew/worktrees (or $CREW_HOME/worktrees). */
 export const worktreesRoot = () => join(process.env.CREW_HOME ?? join(homedir(), ".crew"), "worktrees");
@@ -67,7 +66,7 @@ export function insideRoot(root: string, rel: string, mayNotExist = false): stri
  * else this checkout's `origin/HEAD`, else main. A repo whose default is not main works too (#41).
  */
 async function defaultBranch(repo: string): Promise<string> {
-	const live = await run("git", ["ls-remote", "--symref", "origin", "HEAD"], repo).catch(() => "");
+	const live = await run("git", ["ls-remote", "--symref", "origin", "HEAD"], repo, false, undefined, LS_REMOTE_TIMEOUT_MS).catch(() => "");
 	const known = /^ref: refs\/heads\/(\S+)\tHEAD/m.exec(live)?.[1] ?? (await run("git", ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], repo).catch(() => "")).replace(/^origin\//, "");
 	return known && SAFE_BRANCH.test(known) ? known : "main";
 }
@@ -83,37 +82,38 @@ export class GitActions implements Actions {
 	diffSummary = diffSummary;
 	branchTips = branchTips;
 	dropRefs = dropRefs;
-	async prepareBranch(repo: string, branch: string, base?: string): Promise<void> {
+	/** Starts the branch in your checkout only when HEAD is on the base with origin's latest commits (#115); else returns where its worktree starts and changes nothing here. */
+	async prepareBranch(repo: string, branch: string, base?: string): Promise<StartAt | void> {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to start from ${base}`);
-		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], repo); // a showUntrackedFiles=no config must not hide a file
-		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
-		const from = base ?? (await defaultBranch(repo));
 		await assertGitVersion(repo);
-		const { sha: origin } = await fetchOrigin(repo, from);
-		await run("git", ["switch", from], repo);
-		const local = await run("git", ["rev-parse", "HEAD"], repo);
-		// Behind: brought up to date. Ahead: kept. Diverged: only you know if its own commits belong there (#131).
-		if (!(await this.isAncestor(repo, origin, local))) {
-			if (!(await this.isAncestor(repo, local, origin))) throw new Error(`your local ${from} has diverged from origin/${from}: crew cannot tell if its own commits are meant to be there. Bring ${from} in line with origin/${from} (push, rebase or reset it), then start the job`);
-			await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--ff-only", "-q", origin], repo); // post-merge is repo code an earlier job's step could have written; filters keep their env (LFS needs it)
-		}
-		await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
-		await run("git", ["switch", "-c", branch], repo);
+		const from = base ?? (await defaultBranch(repo));
+		const at = await startAt(repo, from);
+		if (at.sha) return at; // never a switch or a reset of your checkout: the job gets a worktree
+		// Two jobs starting in one checkout (review minor): one at a time, and HEAD read again under the lock; another job took it: a worktree.
+		return withCheckoutLock(repo, async () => {
+			if ((await run("git", ["branch", "--show-current"], repo)) !== from) return startAt(repo, from);
+			const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], repo); // a showUntrackedFiles=no config must not hide a file
+			if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
+			await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
+			await run("git", ["switch", "-c", branch], repo);
+			return at.note ? at : undefined;
+		});
 	}
 
-	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined, afterSetup?: boolean) => void): Promise<string> {
-		const from = fix?.from ?? (await defaultBranch(repo));
-		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
+	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined, afterSetup?: boolean) => void, start?: StartAt): Promise<string> {
+		const from = fix?.from ?? start?.from ?? (await defaultBranch(repo));
+		const sha = fix?.sha ?? start?.sha;
+		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (sha !== undefined && !/^[0-9a-f]{40}$/.test(sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
-		if (!fix) await assertGitVersion(repo); // a fix job does not sync
-		const { sha: now } = await fetchOrigin(repo, from);
+		if (!fix && !start) await assertGitVersion(repo); // a fix job does not sync; `start`: prepareBranch checked it and fetched
+		const now = start?.sha ?? (await fetchOrigin(repo, from)).sha;
 		// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
 		if (fix?.sha && now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
-		checkMap?.(await riskMapAt(repo, fix?.sha ?? `origin/${from}`)); // before the add: a refused map leaves no worktree and no branch
+		checkMap?.(await riskMapAt(repo, sha ?? `origin/${from}`)); // before the add: a refused map leaves no worktree and no branch
 		try {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
-			await run("git", ["worktree", "add", "-b", branch, dir, fix?.sha ?? `origin/${from}`], repo);
+			await run("git", ["worktree", "add", "-b", branch, dir, sha ?? `origin/${from}`], repo);
 			// A fix job runs on someone's PR branch: its install scripts and the copied .env files wait for a person (#90).
 			if (fix) return (await pinConfig(gitIn, dir), checkMap?.(riskMapGlobs(dir)), dir); // inside the try: a failed pin or a refused map removes the worktree
 			for (const f of cfg.worktreeCopy) {
@@ -289,47 +289,22 @@ export class GitActions implements Actions {
 		return run("git", ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U0", from, to, "--", ...paths], repo);
 	}
 
-	/**
-	 * Where `origin` pushes, as the checkout's config says before any step ran: saved on the job, so a step cannot redirect the push.
-	 * None for a repo that uses Git LFS: LFS uploads its objects from the checkout's pre-push hook, so it pushes from the checkout, as
-	 * before. Decided here, at the start, because a worker could add `filter=lfs` to choose the old push.
-	 */
-	async pushUrl(repo: string): Promise<string | undefined> {
-		if (await usesLfs(repo, "HEAD")) return undefined;
-		const url = (await run("git", ["remote", "get-url", "--push", "origin"], repo).catch(() => "")).trim();
-		return url && !url.startsWith("-") && !/\s/.test(url) ? url : undefined;
+	/** Where crew pushes, and the push itself (#80): src/git-push.ts. Methods, so a subclass can replace them. */
+	pushUrl(repo: string): Promise<string | undefined> {
+		return pushUrl(repo);
 	}
 
-	/** `url`: the job's saved push URL, read from no repository, so the checkout's config (sshCommand, insteadOf, credential.helper) runs nothing. */
-	async remoteSha(repo: string, branch: string, url?: string): Promise<string | undefined> {
-		if (!SAFE_BRANCH.test(branch)) throw new Error(`refusing to look up branch ${branch}`);
-		// The full ref: a bare name also matches other/<name>.
-		const ref = `refs/heads/${branch}`;
-		const lines = url ? await run("git", [`--git-dir=${missingGitDir()}`, "ls-remote", "--heads", "--", url, ref], tmpdir()) : await run("git", ["ls-remote", "--heads", "origin", ref], repo);
-		// git matches the end of a ref, so x/refs/heads/<branch> comes back too.
-		return lines.split("\n").map((l) => l.split(/\s+/)).find(([, name]) => name === ref)?.[0];
+	remoteSha(repo: string, branch: string, url?: string): Promise<string | undefined> {
+		return remoteSha(repo, branch, url);
 	}
 
-	/**
-	 * The exact reviewed commit, not whatever the branch points at by the time of the push. Output is shown live.
-	 * With `url` (the job's saved push URL), from a new bare repo that borrows the checkout's objects: the checkout's
-	 * config and hooks, which a step can write, take no part (#80). Jobs saved before that push from the checkout.
-	 */
-	async push(repo: string, branch: string, sha: string, url?: string): Promise<void> {
-		if (!/^[0-9a-f]{40}$/.test(sha) || !SAFE_BRANCH.test(branch)) throw new Error(`refusing to push ${sha} to ${branch}`);
-		if (!url) return void (await run("git", ["push", "origin", `${sha}:refs/heads/${branch}`], repo, true));
-		if (url.startsWith("-")) throw new Error(`refusing to push to ${url}`);
-		const objects = join(resolve(repo, await run("git", ["rev-parse", "--git-common-dir"], repo)), "objects");
-		const relay = mkdtempSync(join(tmpdir(), "crew-push-"));
-		try {
-			await run("git", ["init", "-q", "--bare", relay], tmpdir());
-			writeFileSync(join(relay, "objects", "info", "alternates"), `${objects}\n`);
-			await run("git", ["cat-file", "-e", `${sha}^{commit}`], relay);
-			await run("git", ["-c", `core.hooksPath=${noHooks()}`, "push", "--", url, `${sha}:refs/heads/${branch}`], relay, true);
-		} finally {
-			rmSync(relay, { recursive: true, force: true });
-		}
+	push(repo: string, branch: string, sha: string, url?: string): Promise<void> {
+		return push(repo, branch, sha, url);
 	}
+
+	originUrls = originUrls; // #223: src/gh-hosts.ts
+	githubHosts = githubHosts;
+	sshHost = sshHost;
 
 	async findPr(repo: string, branch: string, base?: string): Promise<string | undefined> {
 		// Only an open PR counts: a closed or merged one is not this job's PR.
