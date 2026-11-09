@@ -18,7 +18,7 @@ import { baseAgain } from "../src/flow-auto.ts";
 import { checkJudged, dropCheckpoints, JUDGE_MAX_JEV, JUDGE_TIMEOUT_MS, judgeAnswer, judgeModel, judgePrompt, judgeRefusal, MAX_JUDGE_CALLS } from "../src/flow-judge.ts";
 import { Crew } from "../src/flow.ts";
 import { branchTips, checkoutBranch, dropRefs, restoreCheckpoint, saveCheckpoint } from "../src/git-checkpoint.ts";
-import { commandStop, notPlain } from "../src/list-stops.ts";
+import { commandStop, notPlain, partStop } from "../src/list-stops.ts";
 import { higherLevel, stepModel } from "../src/review-model.ts";
 import { Store } from "../src/store.ts";
 import { fakePiRepo, fixtureEnv } from "./fake-job.ts";
@@ -392,6 +392,12 @@ describe("layer 2: the judge (#208)", () => {
 		// I-C: coverage, tox and nox run other code.
 		for (const c of ["python3 -m coverage run -m pip install evilpkg", "python3 -m coverage run -m http.server 8000", "python3 -m coverage report", "python3 -m tox", "python3 -m nox"])
 			assert.match(commandStop(c, []) ?? "", /form crew does not read as plain/, c);
+		// re-review I2: never git credential or a git credential-<helper>, piped or not; partStop says so on its own too.
+		for (const c of ["git credential-store get", "echo host=github.com | git credential-store get", "git credential-osxkeychain get", "git credential fill", "printf 'protocol=https\nhost=github.com\n' | git credential fill", "git credential-cache get", "git credential-manager get", "git credential-libsecret get", "git -C src credential-store get", "git-credential-store get", "git Credential-Store get"])
+			assert.ok(commandStop(c, []), c);
+		assert.match(partStop(["git", "credential-store", "get"]) ?? "", /reads or stores a git login/);
+		assert.match(partStop(["git", "-C", "src", "credential", "fill"]) ?? "", /reads or stores a git login/);
+		assert.equal(partStop(["git", "status"]), undefined);
 		// review I6: never gh auth in any form, nor an option that prints a token or secret.
 		for (const c of ["gh auth status", "gh auth status --show-token", "gh auth status -t", "gh auth token", "gh auth token --hostname github.com", "gh auth login", "gh auth setup-git", "gh pr view 3 --show-token", "gh status --show-secret"])
 			assert.match(commandStop(c, []) ?? "", /form crew does not read as plain/, c);

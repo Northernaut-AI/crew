@@ -97,6 +97,8 @@ const plainArg = (word: string) => (word.startsWith("-") ? !word.includes("=") &
 type Form = (args: string[], scripts: ScriptNames) => boolean;
 const anyArgs: Form = () => true;
 const plainArgs: Form = (args) => args.every(plainArg);
+/** `credential` or a `credential-<helper>` subcommand of git: it reads or writes a stored login. */
+export const CREDENTIAL_SUB = /^credential(-|$)/i;
 const without = (bad: RegExp): Form => (args) => !args.some((a) => bad.test(a));
 const sub = (subs: string[], rest: Form = plainArgs): Form => ([first, ...args], scripts) => subs.includes(first ?? "") && rest(args, scripts);
 const both = (a: Form, b: Form): Form => (args, scripts) => a(args, scripts) && b(args, scripts);
@@ -108,8 +110,11 @@ const packageManager = (shorthand: boolean): Form => ([first, ...args], scripts)
 	if (first === "run") return grantedScript(args[0], scripts) && args.slice(1).every(plainArg);
 	return shorthand && grantedScript(first, scripts) && args.every(plainArg);
 };
-/** git: the stop list (src/list-stops.ts `partStop`) refuses its writes outside the tree and `-c`; here, the options that run a program. */
-const git: Form = (args) => !args.some((a) => /^(-x|--exec(=|$)|-O|--open-files-in-pager|--upload-pack|--receive-pack|--extcmd|--tool|--ext-diff)/.test(a) || ["difftool", "mergetool", "bisect"].includes(a));
+/**
+ * git: the stop list (src/list-stops.ts `partStop`) refuses its writes outside the tree and `-c`; here, the options that run a program, and
+ * `git credential` and every `git credential-*` helper (store, cache, osxkeychain, manager, libsecret, ...), which print a stored login (re-review I2).
+ */
+const git: Form = (args) => !args.some((a) => /^(-x|--exec(=|$)|-O|--open-files-in-pager|--upload-pack|--receive-pack|--extcmd|--tool|--ext-diff)/.test(a) || ["difftool", "mergetool", "bisect"].includes(a) || CREDENTIAL_SUB.test(a));
 /** gh: its read forms only (`gh pr view`, `gh run list`, ...). Never `gh auth` in any form, nor an option that prints a token or secret (review I6). */
 const gh: Form = (args) => {
 	const [group, action] = args;
