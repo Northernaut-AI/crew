@@ -386,6 +386,8 @@ export class Crew {
 		if (status !== "failed" && status !== "over_budget") delete job.resumeFrom;
 		tidyAsks(job);
 		stopEvent(job); // for the outcome metrics (#177)
+		job.note = [job.startNote, job.note].filter(Boolean).join("; ") || undefined; // where its base came from (#115), once; after the event, which reads the stop's own words
+		delete job.startNote;
 		stopped(dirname(this.store.dir), job); // the outcome of its decisions, a call for the summary (#208, #182)
 		this.store.save(job);
 		return job;

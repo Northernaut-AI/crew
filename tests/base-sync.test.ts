@@ -260,12 +260,42 @@ describe("a real job keeps up with main (#131)", () => {
 		};
 	};
 
-	test("a failed fetch stops the start, and the note says why", async () => {
+	test("a failed fetch: the job starts from your local main, and its first note says so (#115)", async () => {
 		const { dir, git } = setup();
+		const local = git("rev-parse", "main");
 		git("remote", "set-url", "origin", join(tmp(), "gone.git"));
 		const crew = new Crew(new Store(personHome()), engine(dir, () => {}, []), new GitActions(), () => DEFAULTS);
-		await assert.rejects(crew.start("t", dir), /could not fetch main from origin/);
-		assert.equal(git("branch", "--show-current"), "main", "no job branch");
+		const job = await crew.start("t", dir);
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.match(job.note ?? "", new RegExp(`^could not fetch main from origin: the job starts from your local main \\(${local.slice(0, 7)}\\)$`));
+		assert.equal(job.startNote, undefined, "said once");
+		assert.equal(git("branch", "--show-current"), job.branch);
+	});
+
+	test("your checkout off main, or behind it: the job runs in a worktree from origin/main, says so at its first stop, and never moves your checkout (#115)", async () => {
+		const { dir, git, onMain } = setup();
+		const mine = git("rev-parse", "main");
+		const moved = onMain("b.txt", "b\n", "add b");
+		git("switch", "-q", "-c", "feature");
+		writeFileSync(join(dir, "notes.txt"), "my notes\n"); // uncommitted: no reason to refuse, the job does not run here
+		const calls: StepRequest[] = [];
+		const crew = new Crew(new Store(personHome()), engine(dir, () => {}, calls), new GitActions(), () => DEFAULTS);
+		const started = await crew.start("edit a", dir);
+		assert.equal(started.status, "awaiting_plan_approval", started.note);
+		assert.equal(started.baseRepo, dir);
+		assert.notEqual(started.repo, dir);
+		assert.equal(gitAt(started.repo)("rev-parse", "HEAD"), moved, "origin's latest main");
+		assert.equal(started.syncedSha, moved);
+		assert.equal(calls[0].cwd, started.repo, "the planner ran in the worktree");
+		assert.match(started.note ?? "", new RegExp(`^your checkout is on feature, not main: the job starts from origin/main \\(${moved.slice(0, 7)}\\) in its own worktree; your checkout is untouched$`));
+		const job = await crew.approve(started.id);
+		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.doesNotMatch(job.note ?? "", /your checkout/, "only the first stop says it");
+		assert.deepEqual([git("branch", "--show-current"), git("rev-parse", "main"), readFileSync(join(dir, "notes.txt"), "utf8"), readFileSync(join(dir, "a.txt"), "utf8")], ["feature", mine, "my notes\n", "one\ntwo\nthree\n"], "your checkout as you left it");
+		git("switch", "-q", "main");
+		const behind = await new Crew(new Store(personHome()), engine(dir, () => {}, []), new GitActions(), () => DEFAULTS).start("edit a", dir);
+		assert.match(behind.note ?? "", /^your local main does not have origin\/main's latest commits: /);
+		assert.equal(git("rev-parse", "main"), mine, "no fast-forward of your main");
 	});
 
 	test("main moves during the review: crew merges it, a worker round checks it, the reviewer reads only the job's change", async () => {

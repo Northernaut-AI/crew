@@ -5,6 +5,7 @@ import type { IssueRef } from "./issues.ts";
 import type { ReviewComment } from "./fix-review.ts";
 import type { Answer, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
 import type { JobEvent } from "./job-events.ts";
+import type { StartAt } from "./git-base.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
@@ -27,16 +28,13 @@ export type JobStatus =
 	| "working"
 	| "reviewing"
 	| "awaiting_push_approval"
-	| "pushing"
-	| "done"
+	| "pushing" | "done"
 	| "needs_human"
 	/** Tier 2 work: a written proposal, no code pushed (CI, or `tier2: proposal`). */
 	| "proposal"
 	/** CI hand-off only: the reviewed, tested fix is in the hand-off folder; `crew publish` pushes it. */
 	| "ready"
-	| "over_budget"
-	| "failed"
-	| "cancelled";
+	| "over_budget" | "failed" | "cancelled";
 
 export type StepStatus = "running" | "done" | "failed";
 /** What CREW_ENGINE names (src/engines/select.ts). */
@@ -168,6 +166,8 @@ export interface Job {
 	assignedByCrew?: boolean;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
 	baseRepo?: string;
+	/** Where the job's base came from when your checkout could not start it (#115, `StartAt`): said once, at its first stop. */
+	startNote?: string;
 	/** Local jobs: `origin`'s push URL, read from the main checkout before any step, so a step cannot redirect the push (#80). */
 	pushUrl?: string;
 	/** The push URL crew last pushed to from this folder, when `pushUrl` differs from it: an unattended push stops (#80). */
@@ -285,14 +285,14 @@ export type TestRunner = (repo: string, command: string) => Promise<{ exitCode: 
 
 /** Side effects outside the model: git and GitHub. Swappable in tests. */
 export interface Actions {
-	/** A new branch from `base`, else origin's default branch, after fetching it: a local base behind origin is fast-forwarded, a diverged one refused (#131). */
-	prepareBranch(repo: string, branch: string, base?: string): Promise<void>;
+	/** A new branch in your checkout, on `base` (else origin's default branch) with origin's latest commits; else, changing nothing, where its worktree starts (#115, `startAt`). */
+	prepareBranch(repo: string, branch: string, base?: string): Promise<StartAt | void>;
 	/**
 	 * A new worktree on `branch` from origin's default branch, set up per .crew.json; returns its path. Your checkout is untouched. `fix`: a PR fix job: start
 	 * from that branch, at `sha` if given, with no setup and no copied files (the PR's code is not trusted yet). `checkMap` (#163) gets the Tier 2 globs of the
-	 * risk-map.yml the worktree will have (undefined: no file), before the add, then of the tree (`afterSetup` once a setup ran); it throws to refuse.
+	 * risk-map.yml the worktree will have (undefined: no file), before the add, then of the tree (`afterSetup` once a setup ran); it throws to refuse. `start`: what `prepareBranch` returned (#115), already fetched.
 	 */
-	prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined, afterSetup?: boolean) => void): Promise<string>;
+	prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined, afterSetup?: boolean) => void, start?: StartAt): Promise<string>;
 	/** Removes the assignment crew made on the job's issue. */
 	releaseIssue?(job: Job): Promise<void>;
 	/** A comment on issue `n` with the person's gh login, unless theirs already ends with `mark`; its URL either way (#137). `slug`: the issue's repo; none: gh's default repo, as GhBoard. */

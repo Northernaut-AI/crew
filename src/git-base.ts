@@ -20,6 +20,32 @@ export async function fetchOrigin(repo: string, branch: string): Promise<{ base:
 	return { base: branch, sha: await run("git", ["rev-parse", `refs/remotes/origin/${branch}^{commit}`], repo) };
 }
 
+/** Where a local job starts when your checkout cannot start it (#115): a worktree from commit `sha` of `from`; `note`, said at the job's first stop. */
+export interface StartAt {
+	from: string;
+	sha?: string;
+	note?: string;
+}
+
+/**
+ * Where a local job asked for in your checkout starts (#115), read without changing the checkout (no switch, no merge, no reset). No
+ * `sha`: in the checkout, since HEAD is on `from` and has every commit of origin/<from>. Else from origin/<from>'s commit, in a worktree.
+ * A failed fetch: from your local <from>, and the note says so (in the checkout when HEAD is on it).
+ */
+export async function startAt(repo: string, from: string): Promise<StartAt> {
+	const head = await run("git", ["branch", "--show-current"], repo);
+	const origin = await fetchOrigin(repo, from).then((r) => r.sha, () => undefined);
+	if (origin === undefined) {
+		const local = await run("git", ["rev-parse", "--verify", "-q", `refs/heads/${from}^{commit}`], repo).catch(() => Promise.reject(new Error(`could not fetch ${from} from origin, and there is no local ${from} to start from`)));
+		const note = `could not fetch ${from} from origin: the job starts from your local ${from} (${local.slice(0, 7)})`;
+		return head === from ? { from, note } : { from, sha: local, note: `${note} in its own worktree; your checkout is untouched` };
+	}
+	const fresh = head === from && (await run("git", ["merge-base", "--is-ancestor", origin, "HEAD"], repo).then(() => true, () => false)); // equal, or ahead: your commits stay (#131)
+	if (fresh) return { from };
+	const why = head === from ? `your local ${from} does not have origin/${from}'s latest commits` : `your checkout is on ${head ? head : "a detached HEAD"}, not ${from}`;
+	return { from, sha: origin, note: `${why}: the job starts from origin/${from} (${origin.slice(0, 7)}) in its own worktree; your checkout is untouched` };
+}
+
 /** `git merge-tree --write-tree`, which the base sync needs (#131), came with git 2.38. */
 export const gitTooOld = (version: string, minor = 38): boolean => {
 	const m = /(\d+)\.(\d+)/.exec(version);

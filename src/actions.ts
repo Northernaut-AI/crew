@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { riskMapAt, riskMapGlobs } from "./ci-checks.ts";
 import { loadConfig } from "./config.ts";
 import { assertConfig, type Git, pinConfig } from "./git-guard.ts";
-import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, mergeHead, usesLfs } from "./git-base.ts";
+import { assertGitVersion, diffChanges, fetchOrigin, hooksGlob, ignoredPaths, mergeHead, type StartAt, startAt, usesLfs } from "./git-base.ts";
 import { branchTips, checkoutBranch, diffSummary, dropRefs, restoreCheckpoint, saveCheckpoint } from "./git-checkpoint.ts";
 import { GhBoard } from "./board.ts";
 import { reviewGh } from "./review-gh.ts";
@@ -83,37 +83,33 @@ export class GitActions implements Actions {
 	diffSummary = diffSummary;
 	branchTips = branchTips;
 	dropRefs = dropRefs;
-	async prepareBranch(repo: string, branch: string, base?: string): Promise<void> {
+	/** Starts the branch in your checkout only when HEAD is on the base with origin's latest commits (#115); else returns where its worktree starts and changes nothing here. */
+	async prepareBranch(repo: string, branch: string, base?: string): Promise<StartAt | void> {
 		if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error(`refusing to start from ${base}`);
+		await assertGitVersion(repo);
+		const at = await startAt(repo, base ?? (await defaultBranch(repo)));
+		if (at.sha) return at; // never a switch or a reset of your checkout: the job gets a worktree
 		const dirty = await run("git", ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty"], repo); // a showUntrackedFiles=no config must not hide a file
 		if (dirty) throw new Error(`Working tree in ${repo} has uncommitted changes; commit or stash them first`);
-		const from = base ?? (await defaultBranch(repo));
-		await assertGitVersion(repo);
-		const { sha: origin } = await fetchOrigin(repo, from);
-		await run("git", ["switch", from], repo);
-		const local = await run("git", ["rev-parse", "HEAD"], repo);
-		// Behind: brought up to date. Ahead: kept. Diverged: only you know if its own commits belong there (#131).
-		if (!(await this.isAncestor(repo, origin, local))) {
-			if (!(await this.isAncestor(repo, local, origin))) throw new Error(`your local ${from} has diverged from origin/${from}: crew cannot tell if its own commits are meant to be there. Bring ${from} in line with origin/${from} (push, rebase or reset it), then start the job`);
-			await run("git", ["-c", `core.hooksPath=${noHooks()}`, "merge", "--ff-only", "-q", origin], repo); // post-merge is repo code an earlier job's step could have written; filters keep their env (LFS needs it)
-		}
 		await pinConfig(gitIn, repo); // the git config a person has when the job starts is what crew trusts (#80); before the switch, so a failed pin leaves you on your branch
 		await run("git", ["switch", "-c", branch], repo);
+		return at.note ? at : undefined;
 	}
 
-	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined, afterSetup?: boolean) => void): Promise<string> {
-		const from = fix?.from ?? (await defaultBranch(repo));
-		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (fix?.sha !== undefined && !/^[0-9a-f]{40}$/.test(fix.sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
+	async prepareWorktree(repo: string, branch: string, fix?: { from: string; sha?: string }, checkMap?: (globs: string[] | undefined, afterSetup?: boolean) => void, start?: StartAt): Promise<string> {
+		const from = fix?.from ?? start?.from ?? (await defaultBranch(repo));
+		const sha = fix?.sha ?? start?.sha;
+		if (!SAFE_BRANCH.test(branch) || !SAFE_BRANCH.test(from) || (sha !== undefined && !/^[0-9a-f]{40}$/.test(sha))) throw new Error(`refusing worktree for branch ${branch} from ${from}`);
 		const cfg = loadConfig(repo);
 		const dir = join(worktreesRoot(), branch.replaceAll("/", "-"));
-		if (!fix) await assertGitVersion(repo); // a fix job does not sync
-		const { sha: now } = await fetchOrigin(repo, from);
+		if (!fix && !start) await assertGitVersion(repo); // a fix job does not sync; `start`: prepareBranch checked it and fetched
+		const now = start?.sha ?? (await fetchOrigin(repo, from)).sha;
 		// The commit the person looked at: code pushed to the PR since then is not what gets planned and run (#90).
 		if (fix?.sha && now !== fix.sha) throw new Error(`${from} moved after you looked: it is now at ${now.slice(0, 7)}. Look again, then start the fix.`);
-		checkMap?.(await riskMapAt(repo, fix?.sha ?? `origin/${from}`)); // before the add: a refused map leaves no worktree and no branch
+		checkMap?.(await riskMapAt(repo, sha ?? `origin/${from}`)); // before the add: a refused map leaves no worktree and no branch
 		try {
 			// Inside the try: a half-finished add can leave a folder or the (job-unique) branch behind.
-			await run("git", ["worktree", "add", "-b", branch, dir, fix?.sha ?? `origin/${from}`], repo);
+			await run("git", ["worktree", "add", "-b", branch, dir, sha ?? `origin/${from}`], repo);
 			// A fix job runs on someone's PR branch: its install scripts and the copied .env files wait for a person (#90).
 			if (fix) return (await pinConfig(gitIn, dir), checkMap?.(riskMapGlobs(dir)), dir); // inside the try: a failed pin or a refused map removes the worktree
 			for (const f of cfg.worktreeCopy) {

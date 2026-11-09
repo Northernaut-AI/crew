@@ -544,6 +544,29 @@ describe("auto-approve", () => {
 		assert.equal(plain.job.prBase, undefined);
 	});
 
+	test("#115: a checkout that cannot start the job: a worktree from where prepareBranch says, its note once at the first stop, after the stop's own cause", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const sha = "a".repeat(40);
+		const note = "Tier 2 words in a start note: your checkout is on feature, not develop: the job starts from origin/develop";
+		let given: unknown;
+		const acts: Actions = m.actions; // the fakes' own signatures take fewer arguments
+		acts.prepareBranch = async () => ({ from: "develop", sha, note });
+		const add = m.actions.prepareWorktree.bind(m.actions);
+		acts.prepareWorktree = async (repo, branch, fix, _checkMap, start) => ((given = start), add(repo, branch, fix));
+		const job = await m.crew.start("t", "/repo", { base: "develop" });
+		assert.deepEqual(given, { from: "develop", sha, note });
+		assert.deepEqual([job.baseRepo, job.repo, job.status, job.note, job.startNote], ["/repo", `/worktrees/${job.branch.replaceAll("/", "-")}`, "awaiting_plan_approval", note, undefined]);
+		assert.deepEqual(job.events?.map((e) => e.cause), ["plan"], "the stop's own cause, not the start note's words");
+		const pushed = await m.crew.approve(job.id);
+		assert.equal(pushed.status, "awaiting_push_approval");
+		assert.doesNotMatch(pushed.note ?? "", /start note/);
+		assert.deepEqual(m.actions.pushedFrom, [], "nothing pushed yet");
+		const inPlace = make({ planner: ["PLAN"] });
+		(inPlace.actions as Actions).prepareBranch = async (_r, b) => ((inPlace.actions.branch = b), { from: "main", note: "could not fetch main from origin: the job starts from your local main (abc1234)" });
+		const local = await inPlace.crew.start("t", "/repo");
+		assert.deepEqual([local.baseRepo, local.repo, local.note], [undefined, "/repo", "could not fetch main from origin: the job starts from your local main (abc1234)"]);
+	});
+
 	test("a push URL that changed since crew last pushed from this folder stops an unattended push; a person's push pins it (#80)", async () => {
 		const jobsHome = mkdtempSync(join(tmpdir(), "crew-pins-"));
 		const fresh = () => {
