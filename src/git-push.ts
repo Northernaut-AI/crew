@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { originUrls } from "./gh-hosts.ts";
+import { isAbsolute, join, resolve } from "node:path";
+import { localPath, originUrls } from "./gh-hosts.ts";
 import { LS_REMOTE_TIMEOUT_MS, SAFE_BRANCH, usesLfs } from "./git-base.ts";
 import { noHooks, run } from "./run.ts";
 
@@ -17,7 +17,9 @@ const missingGitDir = () => join(tmpdir(), `crew-no-git-${randomUUID()}`);
  * before. Decided here, at the start, because a worker could add `filter=lfs` to choose the old push.
  */
 export async function pushUrl(repo: string): Promise<string | undefined> {
-	const url = (await usesLfs(repo, "HEAD")) ? undefined : (await originUrls(repo))[0];
+	const raw = (await usesLfs(repo, "HEAD")) ? undefined : (await originUrls(repo))[0];
+	// A relative folder (`../origin.git`) is relative to the checkout: crew pushes from a temp relay, where it would point elsewhere (review minor).
+	const url = raw && localPath(raw, repo) && !isAbsolute(raw) && !/^(file:|[A-Za-z]:|\\\\)/i.test(raw) ? resolve(repo, raw) : raw;
 	return url && !url.startsWith("-") && !/\s/.test(url) ? url : undefined;
 }
 

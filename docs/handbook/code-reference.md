@@ -722,7 +722,7 @@ Where crew pushes and the push itself (#80), moved from `src/actions.ts` for its
 
 | Name | Purpose |
 | --- | --- |
-| `pushUrl` | origin's push URL as the checkout's config says at the job's start, saved on the job. None for a Git LFS repo, or a URL with a space or one that starts with `-`. |
+| `pushUrl` | origin's push URL as the checkout's config says at the job's start, saved on the job; a relative folder (`../origin.git`) as a full path, since the push runs from a temp relay (review minor). None for a Git LFS repo, or a URL with a space or one that starts with `-`. |
 | `remoteSha` | The commit of `refs/heads/<branch>` on origin; with the saved URL, read from no repository. |
 | `push` | The exact reviewed commit; with the saved URL, from a new bare repo that borrows the checkout's objects, so the checkout's config and hooks take no part. |
 

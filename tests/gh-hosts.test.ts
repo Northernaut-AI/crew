@@ -76,3 +76,18 @@ test("review minor: the host list is reused for a minute, then asked again; a li
 	assert.deepEqual(await githubHosts(read, 1_001 + HOSTS_TTL_MS), ["github.com", "ghe.example.com"], "a host logged in to since counts");
 	assert.equal(asks, 3);
 });
+
+test("review minor: a relative folder origin is saved as a full path, so crew's push from its temp relay reaches it", async () => {
+	const root = mkdtempSync(join(tmpdir(), "crew-hosts-"));
+	execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")]);
+	const repo = join(root, "repo");
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], { cwd: repo });
+	execFileSync("git", ["remote", "add", "origin", "../origin.git"], { cwd: repo });
+	const a = new GitActions();
+	const url = await a.pushUrl(repo);
+	assert.equal(url, join(root, "origin.git"));
+	const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+	await a.push(repo, "crew/j1", sha, url);
+	assert.equal(await a.remoteSha(repo, "crew/j1", url), sha);
+});
