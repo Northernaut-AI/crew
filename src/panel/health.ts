@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { piRepoDir } from "../config.ts";
+import { DEFAULTS, layerModels, piRepoDir } from "../config.ts";
 import { defaultPiDir, gatePackageInstalled } from "../engine.ts";
 import { allowedSkills, CLAUDE_TOOLS, claudeLoginHint, claudeTools, defaultClaudeCommand, hasClaudeLogin } from "../engines/claude.ts";
 import { copyAllowedSkills } from "../engines/claude-skills.ts";
@@ -59,21 +59,50 @@ export const piCommandArgs = (command: string, args: string[]): [string, string[
 export const piVersionArgs = (command: string): [string, string[]] => piCommandArgs(command, ["--version"]);
 
 /**
- * Where Jev gets its key, as the engines find it (#205, #207): TYPESAFE_API_KEY, else Pi's login when `pi auth check --provider typesafe --json`
- * says `ready` (never `--credentials`; only the status is read, and Pi's output is never shown). Crew never opens Pi's auth file.
+ * Whether Pi has a login for `provider`: `pi auth check --provider <p> --json --no-refresh` says `ready` (#207, #212). Never `--credentials`.
+ * `--no-refresh`: Pi only reads its auth file (no lock, no write, no token refresh over the network, which a 5 s kill could cut off). Only the
+ * status is read, and Pi's output is never shown. Crew never opens Pi's auth file.
  */
-async function jevFrom(exec: Exec, env: Record<string, string | undefined>): Promise<"TYPESAFE_API_KEY" | "Pi's login" | undefined> {
-	if (env.TYPESAFE_API_KEY) return "TYPESAFE_API_KEY";
-	const r = await exec(...piCommandArgs(env.CREW_PI ?? piCommand("pi"), ["auth", "check", "--provider", "typesafe", "--json"]));
+async function piLoginReady(exec: Exec, env: Record<string, string | undefined>, provider: string): Promise<boolean> {
+	const r = await exec(...piCommandArgs(env.CREW_PI ?? piCommand("pi"), ["auth", "check", "--provider", provider, "--json", "--no-refresh"]));
 	// `out` has stderr too: a line of Pi's JSON must say ready.
-	const ready = r.code === 0 && r.out.split(/\r?\n/).some((l) => {
+	return r.code === 0 && r.out.split(/\r?\n/).some((l) => {
 		try {
 			return JSON.parse(l)?.status === "ready";
 		} catch {
 			return false;
 		}
 	});
-	return ready ? "Pi's login" : undefined;
+}
+
+/** Where Jev gets its key, as the engines find it (#205, #207): TYPESAFE_API_KEY, else Pi's TypeSafe login (`piLoginReady`). */
+async function jevFrom(exec: Exec, env: Record<string, string | undefined>): Promise<"TYPESAFE_API_KEY" | "Pi's login" | undefined> {
+	if (env.TYPESAFE_API_KEY) return "TYPESAFE_API_KEY";
+	return (await piLoginReady(exec, env, "typesafe")) ? "Pi's login" : undefined;
+}
+
+/**
+ * The providers of the models jobs run with by crew's settings, for Pi's login row (#212): each role's model and fallback after the global
+ * models, and after each folder's on top (`layerModels`), so a default that the settings replace for every role is not asked. A repo's
+ * `.crew.json` is not read here. A name with no `provider/` part names no provider. With the Claude Code engine, `anthropic` is left out:
+ * its steps log in through Claude Code (the Claude Code login row).
+ */
+export function configuredProviders(settings: CrewSettings, claude: boolean): string[] {
+	const stacks = [[settings.models], ...Object.values(settings.repos ?? {}).map((r) => [settings.models, r.models])];
+	const models = stacks.flatMap((layers) => {
+		const { models, fallbacks } = layerModels(DEFAULTS.models, layers, "settings.json");
+		return [...Object.values(models), ...Object.values(fallbacks)];
+	});
+	return [...new Set(models.flatMap((m) => (m?.includes("/") ? [m.split("/")[0]] : [])))].filter((p) => !(claude && p === "anthropic")).sort();
+}
+
+/** The "Provider logins" row: Pi's login for each provider of the configured models, by name and ready or not only. */
+async function providersCheck(exec: Exec, env: Record<string, string | undefined>, providers: string[]): Promise<Check> {
+	const ready = await Promise.all(providers.map((p) => piLoginReady(exec, env, p)));
+	const missing = providers.filter((_, i) => !ready[i]);
+	const [id, name] = ["providers", "Provider logins"];
+	if (!missing.length) return { id, name, status: "ok", detail: `ready in Pi: ${providers.join(", ") || "none needed"}` };
+	return { id, name, status: "warn", detail: `not ready in Pi: ${missing.join(", ")}${missing.length < providers.length ? `; ready: ${providers.filter((p) => !missing.includes(p)).join(", ")}` : ""}`, hint: `Steps on their models fail. Log in with \`pi\`, then /login, or set the provider's API key variable for crew.` };
 }
 
 const JEV_HINT = "Set TYPESAFE_API_KEY, or log in to TypeSafe in Pi (`pi`, then /login), so the gate can ask Jev about commands its rules cannot check.";
@@ -172,18 +201,22 @@ export function claudePluginsCheck(claude: ClaudeSettings | undefined, home: str
 	}
 }
 
+/** crew's settings; a broken settings.json does not stop the health check. */
+function settingsOrNone(home: string): CrewSettings {
+	try {
+		return readSettings(home);
+	} catch {
+		return {};
+	}
+}
+
 /**
  * Claude Code (#172, #195), when chosen (`CREW_ENGINE=claude` or `settings.json`) or `claude` runs: its version, whether crew's own config
  * folder has a login (by the file's existence only, never its content; macOS keeps it in the Keychain), the gate rules ClaudeEngine copies
  * from the northernaut-pi checkout, Jev, and the plugin folders by name.
  */
 async function claudeChecks(exec: Exec, env: Record<string, string | undefined>, home: string, piDir: string, dev: string, jev: string | undefined, userHome: string): Promise<Check[]> {
-	let settings: CrewSettings = {};
-	try {
-		settings = readSettings(home);
-	} catch {
-		// a broken settings.json does not stop the health check
-	}
+	const settings = settingsOrNone(home);
 	const r = await exec(...piVersionArgs(env.CREW_CLAUDE ?? defaultClaudeCommand(env)));
 	const chosen = env.CREW_ENGINE === "claude" || settings.engine === "claude" || Boolean(settings.claude?.skills?.length);
 	if (r.code !== 0 && !chosen) return [];
@@ -226,6 +259,8 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 
 	await tool("gh", "GitHub CLI", "gh", ["auth", "status"], "Run `gh auth login`.");
 	const jev = await jevFrom(exec, env);
+	const settings = settingsOrNone(o.home);
+	out.push(await providersCheck(exec, env, configuredProviders(settings, (env.CREW_ENGINE ?? settings.engine) === "claude")));
 	out.push(...(await claudeChecks(exec, env, o.home, piDir, dev, jev, o.userHome ?? homedir())));
 	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? `from ${jev}` : "missing", hint: jev ? undefined : JEV_HINT });
 

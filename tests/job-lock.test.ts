@@ -68,6 +68,42 @@ describe("one process per job (#44, #55, #75)", () => {
 		assert.equal(existsSync(join(dir, "j1.lock")), false);
 	});
 
+	test("review: a stale lock is taken over one process at a time (a takeover marker), so two takers never both hold it", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		lockAs(dir, "j1", 60_000);
+		const marker = join(dir, "j1.lock.takeover");
+		writeFileSync(marker, "other"); // another process is taking it over right now
+		await assert.rejects(withJobLock(dir, "j1", async () => "ran"), /could not take its lock/);
+		assert.equal(JSON.parse(readFileSync(join(dir, "j1.lock"), "utf8")).token, "other", "the lock it is taking over stays");
+		const old = new Date(Date.now() - 5_000);
+		utimesSync(marker, old, old); // that process died mid-takeover
+		assert.equal(await withJobLock(dir, "j1", async () => "ran"), "ran");
+		assert.equal(existsSync(marker), false, "no marker left");
+
+		// Eight processes take over one stale lock at once: one holder at a time, every one runs.
+		lockAs(dir, "j2", 60_000);
+		const src = JSON.stringify(new URL("../src/lock-wait.ts", import.meta.url).href);
+		const script = join(dir, "taker.mjs");
+		writeFileSync(script, `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { withWaitedLock } from ${src};
+const dir = ${JSON.stringify(dir)};
+while (!existsSync(join(dir, "go"))) await new Promise((r) => setTimeout(r, 1));
+await withWaitedLock(dir, "j2", "j2", async () => {
+	writeFileSync(join(dir, "owner"), String(process.pid));
+	await new Promise((r) => setTimeout(r, 30));
+	appendFileSync(join(dir, "ran"), readFileSync(join(dir, "owner"), "utf8") === String(process.pid) ? "ok\\n" : "overlap\\n");
+}, { pollMs: 5 });
+`);
+		const takers = Array.from({ length: 8 }, () => spawn(process.execPath, [script], { stdio: ["ignore", "ignore", "inherit"] }));
+		children.push(...takers);
+		const ended = Promise.all(takers.map((c) => new Promise((r) => (c.exitCode === null ? c.on("exit", r) : r(c.exitCode)))));
+		await new Promise((r) => setTimeout(r, 300));
+		writeFileSync(join(dir, "go"), "");
+		await ended;
+		assert.deepEqual(readFileSync(join(dir, "ran"), "utf8").split("\n").filter(Boolean), Array(8).fill("ok"));
+	});
+
 	test("a lock is released only if it is still ours", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
 		await withJobLock(dir, "j1", async () => lockAs(dir, "j1")); // another process took it over meanwhile

@@ -135,7 +135,7 @@ export const JEV_CHECK_TIMEOUT_MS = 5000;
 const jevChecks = new Map<string, { at: number; ready: boolean }>();
 
 /**
- * Jev has a key (#207): TYPESAFE_API_KEY, else Pi's own `pi auth check --provider typesafe --json` says `ready` (never `--credentials`; only
+ * Jev has a key (#207): TYPESAFE_API_KEY, else Pi's own `pi auth check --provider typesafe --json --no-refresh` says `ready` (never `--credentials`; `--no-refresh`: Pi only reads its auth file, with no lock, write or token refresh; only
  * the status is read). Crew never opens Pi's auth file. Per Pi command (CREW_PI, else `pi`) once per process; a "no" (not ready, no Pi, a
  * timeout) is asked again after PI_RETRY_MS. The #69 warning uses it when the engines' lookup has not run (`knownJevKey`).
  */
@@ -146,7 +146,7 @@ export function hasJevKey(env: NodeJS.ProcessEnv = process.env, timeoutMs = JEV_
 	if (seen && (seen.ready || Date.now() - seen.at < PI_RETRY_MS)) return seen.ready;
 	let ready = false;
 	if (!/["%!^&|<>]/.test(command)) {
-		const [cmd, args, opts] = piSpawn(command, ["auth", "check", "--provider", "typesafe", "--json"]);
+		const [cmd, args, opts] = piSpawn(command, ["auth", "check", "--provider", "typesafe", "--json", "--no-refresh"]);
 		const r = spawnSync(cmd, args, { ...opts, env, timeout: timeoutMs, encoding: "utf8", maxBuffer: 64 * 1024 });
 		try {
 			ready = r.status === 0 && JSON.parse(r.stdout).status === "ready";

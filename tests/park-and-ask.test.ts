@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -530,6 +530,31 @@ describe("park and ask: the rules", () => {
 			const quiet = job(o as Partial<Job>);
 			warnUnchecked(quiet, allowed as string[] | undefined, asksJev, key);
 			assert.equal(quiet.gateWarning, undefined, JSON.stringify(o));
+		}
+	});
+
+	test("#212: the Jev key is looked up only when it decides the warning: never for CI, crew-plain, an engine with no Jev or an allowed list", () => {
+		const dir = mkdtempSync(join(tmpdir(), "lazy-jev-"));
+		const log = join(dir, "calls.log");
+		const js = `require("node:fs").appendFileSync(${JSON.stringify(log)}, "auth check\\n"); process.exit(1);\n`;
+		writeFileSync(join(dir, "pi.cjs"), js);
+		if (process.platform === "win32") writeFileSync(join(dir, "pi.cmd"), `@"${process.execPath}" "${join(dir, "pi.cjs")}" %*\r\n`);
+		else writeFileSync(join(dir, "pi"), `#!${process.execPath}\n${js}`, { mode: 0o755 });
+		const was = process.env.CREW_PI;
+		process.env.CREW_PI = join(dir, process.platform === "win32" ? "pi.cmd" : "pi");
+		const calls = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0);
+		try {
+			for (const [o, allowed, asksJev] of [[{ ci: { tier2Globs: [], tests: {} } }, undefined, true], [{ plain: true }, undefined, true], [{}, undefined, false], [{}, ["npm test"], true]] as const) {
+				warnUnchecked(job(o as Partial<Job>), allowed as string[] | undefined, asksJev);
+				assert.equal(calls(), 0, JSON.stringify([o, allowed, asksJev]));
+			}
+			const j = job();
+			warnUnchecked(j, undefined, true);
+			assert.equal(calls(), 1, "a Pi job with no allowed list: asked");
+			assert.match(j.gateWarning ?? "", /no Jev key/);
+		} finally {
+			if (was === undefined) delete process.env.CREW_PI;
+			else process.env.CREW_PI = was;
 		}
 	});
 

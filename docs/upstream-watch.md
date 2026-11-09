@@ -49,8 +49,9 @@ The watch has three jobs (#198), so the code of the newest upstream release neve
 
 ## Adopting
 
-The workflow never changes a pin. To adopt, on the PC: bump the pins listed at the bottom of the issue
-(crew, northernaut-pi, fix-runner; for Claude Code only crew's `ci.yml`, after a real step on the PC as ADR 0021 asks), run each repo's tests with real Pi (`CREW_E2E_PI=pi.cmd`,
+The workflow never changes a pin. To adopt, on the PC: bump the pins listed at the bottom of the issue. The issue names only
+the repos that pin a package that moved (#212): `pi-coding-agent` in crew, northernaut-pi and fix-runner, `pi-ai` in crew and
+northernaut-pi, `pi-durable` in crew, Claude Code only in crew's `ci.yml` (after a real step on the PC as ADR 0021 asks). Then run each repo's tests with real Pi (`CREW_E2E_PI=pi.cmd`,
 `NPI_E2E_PI=pi.cmd`, `CREW_E2E_REQUIRED=1`), push and open the PRs with `Closes #<issue>`.
 
 ## Limits

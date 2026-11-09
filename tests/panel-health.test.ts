@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { boardLockFile } from "../src/board.ts";
-import { checkHealth, type Exec, gateRulesFile, HealthCache } from "../src/panel/health.ts";
+import { checkHealth, configuredProviders, type Exec, gateRulesFile, HealthCache } from "../src/panel/health.ts";
 
 function fixture() {
 	const home = mkdtempSync(join(tmpdir(), "panel-health-"));
@@ -121,7 +121,7 @@ describe("panel health", () => {
 		const { home, piDir } = fixture();
 		writeFileSync(join(piDir, "auth.json"), JSON.stringify({ typesafe: { type: "api_key", key: "SECRET-IN-FILE" } }));
 		const seen: string[] = [];
-		const check = "pi-fake auth check --provider typesafe --json";
+		const check = "pi-fake auth check --provider typesafe --json --no-refresh";
 		const run = async (out: { code: number; out: string } | undefined) => {
 			const exec: Exec = async (cmd, args) => (seen.push(`${cmd} ${args.join(" ")}`), (out && `${cmd} ${args.join(" ")}` === check ? out : { code: -1, out: "not found" }));
 			return byId(await checkHealth({ home, piDir, exec, env: { CREW_PI: "pi-fake" } }), "jev");
@@ -134,6 +134,39 @@ describe("panel health", () => {
 		assert.ok(seen.includes(check), seen.join("; "));
 		assert.ok(!seen.some((c) => /--credentials|print-api-key/.test(c)), "never a command that prints the key");
 		assert.doesNotMatch(JSON.stringify(ok), /SECRET/);
+	});
+
+	test("#212: Provider logins: Pi's `auth check` for each provider of the configured models, by name and ready only; never --credentials", { skip: process.platform === "win32" ? "the .cmd form is checked by the Claude Code Jev test" : false }, async () => {
+		const { home, piDir } = fixture();
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ models: { reviewer: "google/gemini-3-pro" }, repos: { [home]: { models: { worker: { model: "openai/gpt-6-sol", fallback: "xai/grok-5" } } } } }));
+		const seen: string[] = [];
+		const ready = new Set(["anthropic", "openai", "google", "xai"]);
+		const exec: Exec = async (cmd, args) => {
+			seen.push(`${cmd} ${args.join(" ")}`);
+			const p = /^auth check --provider (\S+) --json --no-refresh$/.exec(args.join(" "))?.[1];
+			return cmd === "pi-fake" && p && ready.has(p) ? { code: 0, out: `{"status":"ready","provider":"${p}","authType":"SECRET-TYPE"}` } : { code: 1, out: `{"status":"not_ready","provider":"${p}","reason":"credentials_not_configured"}` };
+		};
+		const row = async (env: Record<string, string> = {}) => byId(await checkHealth({ home, piDir, exec, env: { CREW_PI: "pi-fake", ...env }, piRepo: join(home, "no-pi") }), "providers");
+		assert.deepEqual(await row(), { id: "providers", name: "Provider logins", status: "ok", detail: "ready in Pi: anthropic, google, openai, xai" }, "the defaults' providers, the global models and a folder's, its fallback too");
+		ready.delete("google");
+		ready.delete("xai");
+		const some = await row();
+		assert.deepEqual([some.status, some.detail], ["warn", "not ready in Pi: google, xai; ready: anthropic, openai"]);
+		assert.match(some.hint ?? "", /\/login/);
+		assert.ok(!seen.some((c) => /--credentials|print-api-key/.test(c)), "never a command that prints a key");
+		assert.doesNotMatch(JSON.stringify(some), /SECRET|credentials_not_configured/, "Pi's output is never shown");
+		seen.length = 0;
+		await row({ CREW_ENGINE: "claude" });
+		assert.ok(!seen.includes("pi-fake auth check --provider anthropic --json --no-refresh"), "with the Claude Code engine, anthropic logs in through Claude Code");
+		assert.ok(seen.includes("pi-fake auth check --provider openai --json --no-refresh"));
+	});
+
+	test("review: Provider logins asks only the providers jobs run with: a default every role replaces is not asked, nor a name with no provider", () => {
+		const all = Object.fromEntries(["planner", "reproducer", "worker", "reviewer", "coach", "triager"].map((r) => [r, "openai/gpt-6-sol"]));
+		assert.deepEqual(configuredProviders({ models: all }, false), ["openai"]);
+		assert.deepEqual(configuredProviders({ models: { ...all, worker: { model: "local-model", fallback: "xai/grok-5" } } }, false), ["openai", "xai"], "a bare name names no provider; its fallback counts");
+		assert.deepEqual(configuredProviders({ models: all, repos: { "/r": { models: { reviewer: "google/gemini-3-pro" } } } }, false), ["google", "openai"], "a folder's models on top of the global ones");
+		assert.deepEqual(configuredProviders({}, true), ["openai"], "the defaults; anthropic logs in through Claude Code");
 	});
 
 	test("a command that hangs is cut off by the exec timeout, not by the check", async () => {
@@ -236,7 +269,7 @@ describe("panel health: the Claude Code engine (#172)", () => {
 		const key = await checkHealth({ home, piDir, exec: exec({}), env: { TYPESAFE_API_KEY: "SECRET-JEV" }, piRepo: join(home, "npi") });
 		assert.deepEqual([byId(key, "claude-jev").status, byId(key, "claude-jev").detail], ["ok", "Jev: from TYPESAFE_API_KEY"]);
 		assert.doesNotMatch(JSON.stringify(key), /SECRET/);
-		const check = process.platform === "win32" ? `cmd.exe /d /s /c ${pi} auth check --provider typesafe --json` : `${pi} auth check --provider typesafe --json`;
+		const check = process.platform === "win32" ? `cmd.exe /d /s /c ${pi} auth check --provider typesafe --json --no-refresh` : `${pi} auth check --provider typesafe --json --no-refresh`;
 		const login = await checkHealth({ home, piDir, exec: exec({ [check]: { code: 0, out: '{"status":"ready","provider":"typesafe","authType":"SECRET-PRINTED"}' } }), env: {}, piRepo: join(home, "npi") });
 		assert.deepEqual([byId(login, "claude-jev").status, byId(login, "claude-jev").detail], ["ok", "Jev: from Pi's login"]);
 		assert.doesNotMatch(JSON.stringify(login), /SECRET/, "Pi's output is never shown");

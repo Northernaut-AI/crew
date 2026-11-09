@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MAX_COST_CAP_USD } from "./config.ts";
-import { lockHolder, sendCostCap, takeSentCap, watchCancel, withJobLock } from "./job-lock.ts";
+import { lockHolder, sendCostCap, stillHeld, takeSentCap, watchCancel, withJobLock } from "./job-lock.ts";
+import { pause, withWaitedLock } from "./lock-wait.ts";
 import { readSettings, type CrewSettings, type SpendWindow } from "./settings.ts";
 import type { Store } from "./store.ts";
 import type { Job, Step } from "./types.ts";
@@ -131,6 +132,17 @@ function running(pid: number): boolean {
 
 export const reservationsFile = (home: string) => join(home, "spend-reservations.json");
 
+/**
+ * Reservations whose release could not take the lock (#225 review): `<CREW_HOME>/spend-reservations.drop`, one `job<TAB>step` a line, appended
+ * without the lock. They count as released at once for every reader; the next lock holder removes them from the file. `.taken`: the lines a
+ * holder is removing now (a crash can leave it; it is read too).
+ */
+export const dropFile = (home: string) => join(home, "spend-reservations.drop");
+const dropped = (home: string): Set<string> => {
+	const lines = [dropFile(home), `${dropFile(home)}.taken`].flatMap((f) => (existsSync(f) ? readFileSync(f, "utf8").split("\n") : []));
+	return new Set(lines.filter(Boolean));
+};
+
 /** The reservations that are still open. No file: none. A file crew cannot read stops the check (its amounts would be lost), with how to clear it. */
 export function openReservations(home: string, now = new Date()): Reservation[] {
 	const file = reservationsFile(home);
@@ -144,68 +156,84 @@ export function openReservations(home: string, now = new Date()): Reservation[] 
 	if (!Array.isArray(list) || !list.every((r: Partial<Reservation>) => typeof r?.job === "string" && typeof r.usd === "number" && Number.isFinite(r.usd) && typeof r.at === "string" && (r.pid === undefined || (Number.isInteger(r.pid) && r.pid > 0)))) {
 		throw new Error(`crew's spending reservations (${file}) are not a list of { job, step, usd, at, pid }. Delete the file when no job runs.`);
 	}
-	return (list as Reservation[]).filter((r) => now.getTime() - Date.parse(r.at) < RESERVATION_MAX_AGE_MS && (r.pid === undefined || running(r.pid)));
+	const drop = dropped(home);
+	return (list as Reservation[]).filter((r) => now.getTime() - Date.parse(r.at) < RESERVATION_MAX_AGE_MS && (r.pid === undefined || running(r.pid)) && !drop.has(`${r.job}\t${r.step}`));
 }
 
 /** What the open reservations hold, but `exceptJob`'s. */
 export const reservedUsd = (home: string, exceptJob?: string, now = new Date()): number => openReservations(home, now).filter((r) => r.job !== exceptJob).reduce((sum, r) => sum + r.usd, 0);
 
+const RESERVATIONS_LOCK = "spend-reservations";
+
+/** How long a step waits for another crew process's lock on the reservations (#225): it waits while that process beats, up to this. */
+export const RESERVATIONS_LOCK_WAIT_MS = 60_000;
+
 /**
- * Runs `work` under the reservations' lock, waiting while another crew process holds it (at most `waitMs`, then the lock's own error).
- * Any failure to take the lock is retried, not only one whose holder still shows: the holder can let go between the failed take and a
- * second look, and on Windows a create while the old file is still being deleted fails with EPERM. `work`'s own errors are never retried.
+ * Runs `work` under the reservations' lock (`withWaitedLock`): another crew process's lock is waited for while its heartbeat is fresh, up to
+ * `waitMs`, then a clear error; a stale one is taken over. A busy machine can keep a holder past a few seconds (#225), so no short limit.
  */
-async function withReservations<T>(dir: string, work: () => T, waitMs = 5_000): Promise<T> {
-	for (const until = Date.now() + waitMs; ; await new Promise((r) => setTimeout(r, 25))) {
-		let done: { value: T } | { error: unknown } | undefined;
-		try {
-			await withJobLock(dir, "spend-reservations", async () => {
-				try {
-					done = { value: work() };
-				} catch (error) {
-					done = { error };
-				}
-			});
-		} catch (e) {
-			if (!done && Date.now() < until) continue; // the lock was not taken: try again
-			if (!done) throw e;
-		}
-		if (!done) continue;
-		if ("error" in done) throw done.error;
-		return done.value;
+const withReservations = <T>(dir: string, work: () => T, waitMs = RESERVATIONS_LOCK_WAIT_MS, signal?: AbortSignal): Promise<T> =>
+	withWaitedLock(dir, RESERVATIONS_LOCK, "the lock of crew's spending reservations", async () => work(), { pollMs: 25, maxWaitMs: waitMs, signal });
+
+/**
+ * The reservations, but `job`'s (a crashed run of this job left it), plus `add`; written atomically, under the lock. Just before the write
+ * the lock must still be this process's (`stillHeld`): a holder paused past 30 s may have lost it to another process, which read the
+ * reservations meanwhile, so a write now could lose that one's reservation. Then nothing is written. The temporary file is this process's own.
+ */
+function replaceReservation(store: Store, job: string, add?: Reservation): void {
+	const home = dirname(store.dir);
+	const file = reservationsFile(home);
+	const tmp = `${file}.${process.pid}.tmp`;
+	const taken = `${dropFile(home)}.taken`;
+	try {
+		if (!existsSync(taken)) renameSync(dropFile(home), taken); // a release marked meanwhile goes to a new .drop, not lost
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
 	}
+	writeFileSync(tmp, JSON.stringify([...openReservations(home).filter((r) => r.job !== job), ...(add ? [add] : [])]));
+	if (!stillHeld(store.dir, RESERVATIONS_LOCK)) {
+		rmSync(tmp, { force: true });
+		throw new Error(`crew lost the lock of crew's spending reservations (${join(store.dir, `${RESERVATIONS_LOCK}.lock`)}) while it was paused: another crew process took it over. Nothing was reserved or released; try again.`);
+	}
+	renameRetried(tmp, file);
+	rmSync(taken, { force: true }); // written without them
 }
 
-/** The reservations, but `job`'s (a crashed run of this job left it), plus `add`; written atomically. */
-function replaceReservation(home: string, job: string, add?: Reservation): void {
-	const file = reservationsFile(home);
-	writeFileSync(`${file}.tmp`, JSON.stringify([...openReservations(home).filter((r) => r.job !== job), ...(add ? [add] : [])]));
-	renameSync(`${file}.tmp`, file);
+/** Windows refuses a rename over a file another process has open for a moment (Defender, the indexer, `crew stats`): tried again briefly. */
+function renameRetried(from: string, to: string): void {
+	for (let tries = 1; ; tries++) {
+		try {
+			return renameSync(from, to);
+		} catch (e) {
+			if (tries >= 10 || !["EPERM", "EACCES", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); // under the lock, which is held for this write only
+		}
+	}
 }
 
 /** How often a step that has no budget left after the others' reservations checks again, and how long it waits in all (#200). */
 export const RESERVE_POLL_MS = 30_000;
 export const RESERVE_WAIT_MS = 10 * 60_000;
 
-/** Waits `ms`, or rejects with the job's abort reason (a reject from another process). */
-const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-	if (signal.aborted) return reject(signal.reason);
-	const stop = () => (clearTimeout(timer), reject(signal.reason));
-	const timer = setTimeout(() => (signal.removeEventListener("abort", stop), resolve()), ms);
-	signal.addEventListener("abort", stop, { once: true });
-});
-
 /**
  * Reserves what this step may spend (`remainingUsd`, read under the lock, so a concurrent step gets only what is left after it) and
- * returns it with `release`, which removes the reservation once the step's real cost is saved. No spending cap: nothing is reserved.
+ * returns it with `release`, which removes the reservation once the step's real cost is saved (without the lock: marks it released, `dropFile`). No spending cap: nothing is reserved.
  * Under $0.01 left after the others' reservations while the real spend is still under the cap: it checks again every `pollMs` until they
- * release, at most `waitMs`, then fails with a message a resume clears; a reject stops the wait. Under $0.01 by real spend: returned as it
+ * release, at most `waitMs`, then fails with a message a resume clears; a reject stops the wait. `lockWaitMs`: the lock's own wait (60 s). Under $0.01 by real spend: returned as it
  * is (the step refuses to start; the next loop check stops the job as over budget).
  */
-export async function reserveBudget(job: Job, step: Step, store: Store, o: { signal?: AbortSignal; pollMs?: number; waitMs?: number } = {}): Promise<{ usd: number; release: () => Promise<void> }> {
+export async function reserveBudget(job: Job, step: Step, store: Store, o: { signal?: AbortSignal; pollMs?: number; waitMs?: number; lockWaitMs?: number } = {}): Promise<{ usd: number; release: () => Promise<void> }> {
 	const home = dirname(store.dir);
 	if (readSettings(home).spendCapUsd === undefined) return { usd: remainingUsd(job, store), release: async () => undefined };
-	const release = () => withReservations(store.dir, () => replaceReservation(home, job.id));
+	const release = async () => {
+		try {
+			await withReservations(store.dir, () => replaceReservation(store, job.id), o.lockWaitMs);
+		} catch (e) {
+			// No lock (its wait limit, or lost to a takeover): marked released, so no other job waits up to an hour on it.
+			appendFileSync(dropFile(home), `${job.id}\t${step.sessionId}\n`);
+			console.error(`crew: could not take the lock to release the spending reservation of ${step.sessionId} (${e instanceof Error ? e.message : e}); it is marked released in ${dropFile(home)}, and the next step that takes the lock removes it`);
+		}
+	};
 	const waitMs = o.waitMs ?? RESERVE_WAIT_MS;
 	const watch = o.signal ? undefined : watchCancel(store.dir, job.id);
 	const signal = o.signal ?? watch!.signal;
@@ -214,9 +242,9 @@ export async function reserveBudget(job: Job, step: Step, store: Store, o: { sig
 			const got = await withReservations(store.dir, () => {
 				const left = remainingUsd(job, store);
 				if (left < 0.01 && remainingUsd(job, store, new Date(), false) >= 0.01) return undefined; // the others' reservations: wait
-				replaceReservation(home, job.id, left > 0 ? { job: job.id, step: step.sessionId, usd: left, at: new Date().toISOString(), pid: process.pid } : undefined);
+				replaceReservation(store, job.id, left > 0 ? { job: job.id, step: step.sessionId, usd: left, at: new Date().toISOString(), pid: process.pid } : undefined);
 				return left;
-			});
+			}, o.lockWaitMs, signal); // a reject stops the lock's wait too
 			if (got !== undefined) return { usd: got, release };
 			if (Date.now() >= until) {
 				throw new Error(`${step.role}: waited ${Math.round(waitMs / 60_000)} min for other jobs' running Claude Code steps to release crew's spending cap: they reserved $${reservedUsd(home, job.id).toFixed(2)}, and less than $0.01 is left after them. Nothing was spent. Resume the job (crew resume ${job.id}) when they finish.`);
