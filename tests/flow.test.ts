@@ -9,6 +9,7 @@ import { Crew } from "../src/flow.ts";
 import { noCommitsNote } from "../src/flow-stops.ts";
 import { skipsPlan, skipsPush } from "../src/flow-steps.ts";
 import { saveList } from "../src/list-state.ts";
+import { jobMetrics } from "../src/metrics.ts";
 import { parseVerdict } from "../src/prompts.ts";
 import { leftToPeople } from "../src/proposals-left.ts";
 import { Store } from "../src/store.ts";
@@ -476,6 +477,45 @@ describe("auto-approve", () => {
 		const ci = make({ planner: ["PLAN"] });
 		ci.actions.origin = "https://github.com/o/r.git";
 		assert.equal((await ci.crew.start("t", "/repo", { ci: {} })).pushUrl, undefined, "CI pushes with its checkout's credentials");
+	});
+
+	test("#223: an origin that is no GitHub host gets the push and no PR: done, with no gh call, counted as pushed", async () => {
+		for (const origin of ["C:/Users/me/crew-smoke-origin.git", "/srv/git/r.git", "file:///srv/git/r.git"]) {
+			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			m.actions.origin = origin;
+			let gh = 0;
+			m.actions.findPr = async () => void gh++;
+			m.actions.createPr = async () => (gh++, "https://github.com/o/r/pull/1");
+			const { id } = await m.crew.start("t", "/repo");
+			await m.crew.approve(id);
+			const job = await m.crew.approve(id);
+			assert.equal(job.status, "done", origin);
+			assert.equal(job.note, `pushed \`${job.branch}\` to origin; no PR: origin is not a GitHub host`);
+			assert.deepEqual(m.actions.pushedUrls, [origin]);
+			assert.equal(gh, 0, "no PR lookup and no PR");
+			assert.equal(job.prUrl, undefined);
+			assert.equal(jobMetrics(job).pushed, true);
+		}
+		const github = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		github.actions.origin = "git@github.example.com:o/r.git";
+		const { id } = await github.crew.start("t", "/repo");
+		await github.crew.approve(id);
+		assert.equal((await github.crew.approve(id)).note, undefined);
+		assert.equal(github.actions.prsCreated, 1, "a GitHub host (also GitHub Enterprise) still gets its PR");
+	});
+
+	test("#223: a refused push on an origin that is no GitHub host fails as before", async () => {
+		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.origin = "/srv/git/r.git";
+		m.actions.push = async () => {
+			throw new Error("! [remote rejected] crew/x (pre-receive hook declined)");
+		};
+		const { id } = await m.crew.start("t", "/repo");
+		await m.crew.approve(id);
+		const job = await m.crew.approve(id);
+		assert.equal(job.status, "failed");
+		assert.match(job.note ?? "", /pre-receive hook declined/);
+		assert.equal(job.pushedSha, undefined);
 	});
 
 	test("an open PR into another branch stops before the push; approving with its base pushes into it (#40)", async () => {

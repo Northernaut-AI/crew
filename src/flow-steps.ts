@@ -12,6 +12,7 @@ import { runWatched } from "./job-lock.ts";
 import { listRunActive } from "./list-state.ts";
 import { sandboxRoot } from "./sandbox.ts";
 import { mergesItself } from "./auto-merge.ts";
+import { notOnGitHub } from "./pr.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
 import { type Actions, type CiState, type CommandAsk, type Engine, type Job, PrBaseMismatch, type Role, type Step, type StepRequest, type StepResult, type TestRunner } from "./types.ts";
 
@@ -268,17 +269,17 @@ export async function releaseIssue(actions: Actions, job: Job, save: () => void)
 	});
 }
 
-/** Push and open the PR, each at most once: a resume after a crash skips what already happened. */
-/** Returns why the push waits for a person instead (an open PR into another base, #40), else pushes. */
+/** Push and open the PR, each at most once: a resume after a crash skips what already happened. Returns why the push waits for a person instead (an open PR into another base, #40), else pushes. */
 export async function pushOnce(actions: Actions, job: Job, save: () => void, jobsDir?: string): Promise<string | undefined> {
 	const reviewed = await reviewedHead(actions, job);
 	// A PR fix pushes to the PR's own branch; the local job branch is only a worktree name.
 	const remote = job.pushTo ?? job.branch;
+	const noPr = !job.pushTo && notOnGitHub(job); // #223: a push and no PR, no gh call at all
 	let fixPr: string | undefined;
 	let open: string | undefined;
 	try {
 		// Before the push: once pushed, the commits are already in a hand-opened PR into another branch (#40).
-		if (!job.pushTo && !job.prUrl) open = await actions.findPr(job.repo, remote, job.prBase);
+		if (!job.pushTo && !job.prUrl && !noPr) open = await actions.findPr(job.repo, remote, job.prBase);
 	} catch (e) {
 		if (e instanceof PrBaseMismatch) return e.message;
 		throw e;
@@ -301,7 +302,7 @@ export async function pushOnce(actions: Actions, job: Job, save: () => void, job
 		if (!job.prUrl && (job.prUrl = fixPr ?? (await openFixPr(actions, job)))) save();
 		return void (await replyToReviews(actions, job, save)); // a review fix answers its threads, only once pushed (#132)
 	}
-	if (!job.prUrl) {
+	if (!job.prUrl && !noPr) {
 		// No person approved this push: a draft, so a merge queue or auto-merge cannot take it before someone looks. A list run merges its own (#96).
 		job.prUrl = open ?? (await actions.createPr(job.repo, remote, prTitle(job), prBody(job), job.prBase, !!job.autoPushed && !job.listRun && !(jobsDir && mergesItself(dirname(jobsDir), job))));
 		save();

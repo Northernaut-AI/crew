@@ -32,6 +32,12 @@ export function parseRemote(url: string): GitHubRepo | undefined {
 	return { host, owner, name, slug: host === "github.com" ? `${owner}/${name}` : `${host}/${owner}/${name}` };
 }
 
+/**
+ * The job's origin is no GitHub host (#223): its push URL, saved at the start before any step, is not one `parseRemote` reads (a folder,
+ * file://). Crew then pushes and opens no PR, before any gh call. No saved URL (Git LFS, a job from before): not known, so gh decides, as before.
+ */
+export const notOnGitHub = (job: { pushUrl?: string }): boolean => job.pushUrl !== undefined && !parseRemote(job.pushUrl);
+
 /** The repo of a checkout. Reads only the URL from it, as `prBases` does. */
 export async function originRepo(repo: string, exec: GhExec): Promise<GitHubRepo> {
 	const origin = await exec("git", ["-C", repo, "config", "--get", "remote.origin.url"]);
