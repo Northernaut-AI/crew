@@ -138,7 +138,7 @@ describe("ClaudeEngine (#172)", () => {
 		const settings = JSON.parse(readFileSync(value(ran().args, "--settings"), "utf8"));
 		const gate = join(s.home, "claude-steps", r.sessionId, "gate");
 		assert.deepEqual(settings.hooks, { PreToolUse: [{ matcher: "", hooks: [{ type: "command", command: process.execPath, args: [join(gate, "claude-gate-hook.ts")], timeout: 30, onFailure: "block" }] }] });
-		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts"]) assert.equal(readFileSync(join(gate, f), "utf8"), readFileSync(join(import.meta.dirname, "..", "src", "engines", f), "utf8"), `${f} is the snapshot`);
+		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"]) assert.equal(readFileSync(join(gate, f), "utf8"), readFileSync(join(import.meta.dirname, "..", "src", "engines", f), "utf8"), `${f} is the snapshot`);
 		assert.equal(readFileSync(join(gate, "gate-rules.ts"), "utf8"), readFileSync(join(s.piRepo, "extensions", "lib", "gate-rules.ts"), "utf8"), "the gate rules from the northernaut-pi checkout");
 		assert.equal(settings.disableBundledSkills, true);
 		assert.equal(settings.disableSkillShellExecution, true, "a skill's inline shell would run with no tool call");
