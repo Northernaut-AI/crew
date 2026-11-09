@@ -106,7 +106,7 @@ Crew's pin moved from 3edf66f to 59840fb (northernaut-pi #50, its side of #221),
 - `readsEnvironFiles` (Jev, the judge, the precedents) also asks `printsEnvironment` and a reader's `readerLinkHits`; rules without them fail closed.
 
 ### Fix round 3 (re-review of #221)
-- One plain-shape rule for interpreters: run wrappers unwrapped first, then plain only for a script file of the project given as a relative path, with no inline-code option (quoted or not), no `-`, no pipe into it (N1).
+- One plain-shape rule for interpreters: run wrappers unwrapped first, then plain only for a script file of the project given as a relative path, with no inline-code option (quoted or not), no `-`, no pipe into it (N1). After it, plain again with no inline code and no stdin: `--version`, `-V`, `--help`; `python -m <plain module> [args]` (its words checked as a command of their own); `bun test`, `bun run`, `deno test`, `deno check`, `deno run <project file>`; `node --test [project paths]`. `sed` and `awk` stay not plain.
 - Rules older than 59840fb, or none, are reported: `crew status` and the panel's System tab ("Answers before you") say that crew asks you for every command it cannot check and how to update (N2). The behaviour stays fail-closed.
 - A reader the gate leaves to a grant (`bash -c env`, `node -p process.env`) is marked "may print secrets" in the park note and the panel; the judge never grants it (N4).
 - An undo is a touch of its own cause, `undo` (N5). The undo hand-off survives a crash and a bad line (N6). `testsFail` is imported (N9).

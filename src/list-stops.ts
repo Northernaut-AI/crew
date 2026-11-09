@@ -297,26 +297,38 @@ function programOf(words: string[]): number | undefined {
 	const k = words.findIndex((w, i) => i > at && (INTERPRETERS.has(programName(w, true)) || SHELLS.includes(programName(w))));
 	return k < 0 ? undefined : k;
 }
-/** A script file of the project given as a path: a relative path (a `.` or a `/` in it) with no `..`, no root, home or drive. */
-const projectScript = (word: string) => /[./]/.test(word) && !/^([/\\~]|[A-Za-z]:)/.test(word) && !word.split(/[\\/]/).includes("..");
+/** A path in the project: relative, no `..`, no root, home, drive or URL. A script file: also a `.` or a `/` in it. */
+const projectPath = (word: string) => !/^([/\\~]|[A-Za-z]:)/.test(word) && !word.includes(":") && !word.split(/[\\/]/).includes("..");
+const projectScript = (word: string) => /[./]/.test(word) && projectPath(word);
 
 /**
  * Why a part that runs an interpreter (`programOf`) is not plain, or undefined (fix round 3, one rule): it is plain only when the
  * interpreter runs a script file of the project given as a path, with no inline-code option (quoted or not), no `-`, and no pipe into it.
- * An interpreter whose options crew cannot read (`inlineCode`) is never plain.
+ * Also plain, with no inline code and no stdin: `--version`, `-V` or `--help`; `python -m <plain module> [args]` (its words checked as a
+ * command of its own); `bun test`, `bun run`, `deno test`, `deno check`, `deno run <project file>`; `node --test [project paths]`. An
+ * interpreter whose options crew cannot read (`inlineCode`: awk, sed, ...) is never plain.
  */
 function codeRunner(part: Part): string | undefined {
 	const at = programOf(part.words);
 	if (at !== undefined && SHELL_RUNNERS.has(programName(part.words[at]))) return `it runs a shell string or as another user (${part.words[at]})`;
 	if (at === undefined || !INTERPRETERS.has(programName(part.words[at], true))) return undefined;
-	const [word, args] = [part.words[at], part.words.slice(at + 1)];
+	const [word, args, name] = [part.words[at], part.words.slice(at + 1), programName(part.words[at], true)];
 	if (part.piped) return `${word} reads code from a pipe`;
-	if (inlineCode(programName(word, true), args)) return `${word} runs inline code (an inline-code option, or crew cannot read its options)`;
+	if (inlineCode(name, args)) return `${word} runs inline code (an inline-code option, or crew cannot read its options)`; // the module's words too: fails closed
 	if (args.includes("-")) return `${word} reads code from stdin (-)`;
+	const m = PYTHONS.has(name) ? args.indexOf("-m") : -1;
+	if (m >= 0) return /^[A-Za-z_][\w.]*$/.test(args[m + 1] ?? "") ? partStop(args.slice(m + 1)) : `${word} -m needs a plain module name`; // `-m pip install` stops as `pip install`
+	if (args.length && args.every((w) => VERSION_FLAGS.has(w))) return undefined;
 	if (part.bare) return undefined; // the script operand is checked whole, as the shell reads it
-	const script = args.find((w) => !w.startsWith("-"));
+	const ops = args.filter((w) => !w.startsWith("-"));
+	if ((name === "bun" && (ops[0] === "test" || ops[0] === "run")) || (name === "deno" && (ops[0] === "test" || ops[0] === "check"))) return undefined;
+	if (name === "deno" && ops[0] === "run") return projectScript(ops[1] ?? "") ? undefined : `${word} run needs a script file of the project given as a path`;
+	if ((name === "node" || name === "nodejs") && args.includes("--test")) return ops.every(projectPath) ? undefined : `${word} --test runs only test files of the project given as paths`;
+	const script = ops[0];
 	return script !== undefined && projectScript(script) ? undefined : `${word} runs no script file of the project given as a path`;
 }
+const PYTHONS = new Set(["python", "py", "pypy"]);
+const VERSION_FLAGS = new Set(["--version", "-V", "--help"]);
 const bare = (command: string) => command.replace(/["\\]/g, "");
 
 /**
