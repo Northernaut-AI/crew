@@ -203,10 +203,7 @@ const INTERPRETERS = new Set(["node", "nodejs", "deno", "bun", "python", "py", "
 /** The options that take inline code (fix round 2), for every interpreter whose options crew reads. */
 const INLINE = ["-e", "--eval", "-p", "--print", "-c", "-r", "--require", "--import", "--loader"];
 /** More per interpreter; one not here (awk, sed, tclsh, ...) takes code with no option, so crew cannot tell: never plain with a quote. */
-const INLINE_MORE: Record<string, string[]> = {
-	node: [], nodejs: [], deno: [], bun: [], python: [], py: [], pypy: [], ruby: ["-E", "-n"], perl: ["-E", "-n"], php: ["-R", "-B", "-E", "-F"],
-	lua: ["-l"], luajit: ["-l", "-b"], osascript: [], rscript: [], r: [], julia: [], elixir: [], erl: ["-eval", "-s", "-run"], groovy: [],
-};
+const INLINE_MORE: Record<string, string[]> = { node: [], nodejs: [], deno: [], bun: [], python: [], py: [], pypy: [], ruby: ["-E", "-n"], perl: ["-E", "-n"], php: ["-R", "-B", "-E", "-F"], lua: ["-l"], luajit: ["-l", "-b"], osascript: [], rscript: [], r: [], julia: [], elixir: [], erl: ["-eval", "-s", "-run"], groovy: [] };
 
 /** Whether the words after interpreter `name` hold an inline-code option: a long one by its name (`--eval=x`), a short cluster by each letter (`-pe`). */
 function inlineCode(name: string, args: string[]): boolean {
@@ -228,11 +225,7 @@ const programName = (word: string, version = false): string => {
 const SYNTAX = /['"\\$`(){}<>*?[!#~]/;
 
 /** One part of a command: its words, whether a pipe feeds it (`a | b`: b), and whether it is the bare reading's (its words cut at spaces in quotes). */
-interface Part {
-	words: string[];
-	piped: boolean;
-	bare?: true;
-}
+type Part = { words: string[]; piped: boolean; bare?: true };
 /** The parts of a plain command (split on `&&`, `||`, `;`, `|`, `&`), each as its words. */
 const partsOf = (command: string): Part[] => {
 	const bits = command.split(/(&&|\|\||;|\||&)/);
@@ -247,10 +240,7 @@ function shellParts(command: string): Part[] | string {
 	const parts: Part[] = [{ words: [], piped: false }];
 	let word: string | undefined;
 	let quoted = false;
-	const end = () => {
-		if (word !== undefined) parts.at(-1)!.words.push(word);
-		word = undefined;
-	};
+	const end = () => { if (word !== undefined) parts.at(-1)!.words.push(word); word = undefined; }; // the word so far ends
 	for (let i = 0; i < command.length; i++) {
 		const c = command[i];
 		if (quoted) {
@@ -327,8 +317,7 @@ function codeRunner(part: Part): string | undefined {
 	const script = ops[0];
 	return script !== undefined && projectScript(script) ? undefined : `${word} runs no script file of the project given as a path`;
 }
-const PYTHONS = new Set(["python", "py", "pypy"]);
-const VERSION_FLAGS = new Set(["--version", "-V", "--help"]);
+const [PYTHONS, VERSION_FLAGS] = [new Set(["python", "py", "pypy"]), new Set(["--version", "-V", "--help"])];
 const bare = (command: string) => command.replace(/["\\]/g, "");
 
 /**
