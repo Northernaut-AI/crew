@@ -1,0 +1,40 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { lockHolder, withJobLock } from "./job-lock.ts";
+
+/**
+ * How long a take may keep failing while no live process holds the lock before it is an error, not a wait: a holder that let go between
+ * the failed take and the look, or a create that Windows refuses while the old file is still being deleted, clears far sooner.
+ */
+const LOST_MS = 2_000;
+
+/**
+ * Runs `work` under the lock `<dir>/<id>.lock` (the job lock's file lock, src/job-lock.ts) for the checkout start lock (#223) and the
+ * spending reservations (#225). Another crew process's lock is waited for while its heartbeat is fresh (it is touched every 5 s), however
+ * long the holder takes, up to `maxWaitMs`; a lock whose beat stopped (30 s: a crashed process) is taken over. `name` goes in the errors:
+ * one take that fails for `LOST_MS` with no live holder, or the wait limit. An error of `work` itself is never retried.
+ */
+export async function withWaitedLock<T>(dir: string, id: string, name: string, work: () => Promise<T>, o: { pollMs: number; maxWaitMs?: number }): Promise<T> {
+	const file = join(dir, `${id}.lock`);
+	const cannot = (e: unknown) => new Error(`crew could not take ${name} (${file}): ${e instanceof Error ? e.message : e}`);
+	try {
+		mkdirSync(dir, { recursive: true });
+	} catch (e) {
+		throw cannot(e);
+	}
+	const start = Date.now();
+	for (let lostSince: number | undefined; ; await new Promise((done) => setTimeout(done, o.pollMs))) {
+		let ran = false;
+		try {
+			return await withJobLock(dir, id, () => ((ran = true), work()));
+		} catch (e) {
+			if (ran) throw e;
+			const holder = lockHolder(dir, id);
+			if (holder !== undefined) lostSince = undefined;
+			else if (Date.now() - (lostSince ??= Date.now()) >= LOST_MS) throw cannot(e);
+			if (o.maxWaitMs !== undefined && Date.now() - start >= o.maxWaitMs) {
+				throw new Error(`crew waited ${o.maxWaitMs / 1000} s for ${name} (${file}): another crew process${holder && holder > 0 ? ` (pid ${holder})` : ""} holds it and keeps it fresh. Nothing was changed; try again when it is done.`);
+			}
+		}
+	}
+}

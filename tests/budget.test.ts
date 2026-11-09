@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { type BoardIssue, type GhBoard, runBoard, startIssue } from "../src/board.ts";
-import { askCostCap, capHandedOver, capReached, checkCostCap, openReservations, remainingUsd, RESERVATION_MAX_AGE_MS, reservationsFile, reservedUsd, reserveBudget, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, windowStart } from "../src/budget.ts";
+import { askCostCap, capHandedOver, capReached, checkCostCap, openReservations, remainingUsd, RESERVATION_MAX_AGE_MS, RESERVATIONS_LOCK_WAIT_MS, reservationsFile, reservedUsd, reserveBudget, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, windowStart } from "../src/budget.ts";
 import { ciMain } from "../src/ci.ts";
 import { deleteJob, refusedInStep } from "../src/cli.ts";
 import { sendCostCap } from "../src/job-lock.ts";
@@ -463,37 +463,84 @@ describe("spending reservations: concurrent steps and the spending cap (#200)", 
 		await ended;
 	});
 
-	test("across processes: four crew processes that reserve at once get together at most what is left (the lock's file)", async () => {
+	test("across processes (#225): four crew processes that reserve at once never reserve together more than what is left", async () => {
 		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
 		m.store.save(spent("j202611080000sp06", 7));
 		const script = join(m.home, "reserve.ts");
-		// Each holds its reservation for 2 s, so they overlap; one with nothing left after the others says so at once (waitMs 0).
-		writeFileSync(script, `import { reserveBudget } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "budget.ts")).href)};
+		// All start at one signal (go). One that got a reservation holds it until all have tried, so every reservation is open at once,
+		// however slow the machine. One with nothing left after the others says so at once (waitMs 0). The test reads amounts, not times.
+		writeFileSync(script, `import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { reserveBudget } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "budget.ts")).href)};
 import { Store } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "store.ts")).href)};
-const id = process.argv[2];
+const [id, all] = [process.argv[2], Number(process.argv[3])];
+const home = ${JSON.stringify(m.home)};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+writeFileSync(join(home, "ready-" + id), "");
+while (!existsSync(join(home, "go"))) await sleep(2);
 const job = { id, task: "x", repo: "/repo", branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 50, createdAt: "", updatedAt: "" };
 try {
-	const r = await reserveBudget(job, { role: "planner", round: 1, sessionId: id + "-planner-r1", model: "m", status: "running", startedAt: "", cost: 0 }, new Store(${JSON.stringify(m.home)}), { waitMs: 0 });
+	const r = await reserveBudget(job, { role: "planner", round: 1, sessionId: id + "-planner-r1", model: "m", status: "running", startedAt: "", cost: 0 }, new Store(home), { waitMs: 0 });
 	console.log(r.usd);
-	await new Promise((r) => setTimeout(r, 2000));
 } catch (e) {
-	console.log(/waited/.test(e.message) ? "waited" : e.message);
+	console.log(/waited 0 min/.test(e.message) ? "waited" : e.message);
 }
+writeFileSync(join(home, "done-" + id), "");
+for (const end = Date.now() + 90_000; readdirSync(home).filter((f) => f.startsWith("done-")).length < all && Date.now() < end; ) await sleep(20);
 `);
 		const ids = ["j202611080000pa01", "j202611080000pa02", "j202611080000pa03", "j202611080000pa04"];
-		const got = (await Promise.all(ids.map((id) => run(process.execPath, [script, id])))).map((o) => o.stdout.trim());
-		assert.deepEqual(got.filter((u) => u !== "waited"), ["3"], got.join(", "));
-		assert.equal(got.filter((u) => u === "waited").length, 3, "the others had nothing left after it");
-		assert.deepEqual(openReservations(m.home), [], "its process exited: its reservation is gone at once (pid), not after an hour");
+		const runs = ids.map((id) => run(process.execPath, [script, id, String(ids.length)]));
+		while (ids.some((id) => !existsSync(join(m.home, `ready-${id}`)))) await new Promise((r) => setTimeout(r, 10));
+		writeFileSync(join(m.home, "go"), "");
+		const got = (await Promise.all(runs)).map((o) => o.stdout.trim());
+		assert.ok(got.every((u) => u === "waited" || /^\d+(\.\d+)?$/.test(u)), `each reserved or had nothing left, none failed on the lock: ${got.join(", ")}`);
+		const total = got.filter((u) => u !== "waited").reduce((sum, u) => sum + Number(u), 0);
+		assert.ok(total <= 3 + 1e-9, `the cap: together at most the $3 left, not $${total} (${got.join(", ")})`);
+		assert.ok(total > 0, "and what was left was reserved");
+		assert.deepEqual(openReservations(m.home), [], "their processes exited: their reservations are gone at once (pid), not after an hour");
 		// Another process holds the lock (fresh): a reservation waits for it.
 		const lock = join(m.store.dir, "spend-reservations.lock");
 		writeFileSync(lock, JSON.stringify({ token: "other", pid: 1, startedAt: new Date().toISOString() }));
 		let done = false;
-		const waiting = run(process.execPath, [script, "j202611080000pa05"]).then((o) => ((done = true), o));
+		const waiting = run(process.execPath, [script, "j202611080000pa05", "1"]).then((o) => ((done = true), o));
 		await new Promise((r) => setTimeout(r, 1500));
 		assert.equal(done, false, "it waits while the lock is held");
 		rmSync(lock);
 		assert.equal((await waiting).stdout.trim(), "3");
+	});
+
+	test("#225: a holder that is slow but alive (7 s, past the old 5 s limit) is waited for while it beats, and the step gets its reservation", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		m.store.save(spent("j202611080000sp09", 7));
+		const lock = join(m.store.dir, "spend-reservations.lock");
+		// Another crew process holds the reservations lock through crew's own lock, with its heartbeat, for 7 s.
+		const holder = execFile(process.execPath, ["--input-type=module", "-e", `import { withJobLock } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "src", "job-lock.ts")).href)}; await withJobLock(${JSON.stringify(m.store.dir)}, "spend-reservations", () => new Promise((r) => setTimeout(r, 7000)));`]);
+		const ended = new Promise((r) => holder.on("exit", r));
+		while (!existsSync(lock)) await new Promise((r) => setTimeout(r, 10));
+		const start = Date.now();
+		const got = await reserveBudget(job("j202611080000aaaa"), planner("a"), m.store);
+		assert.ok(Date.now() - start >= 5_000, "it waited past 5 s");
+		assert.equal(got.usd, 3);
+		await got.release();
+		await ended;
+	});
+
+	test("#225: a lock whose heartbeat stopped (a crashed process) is taken over at once; a live one past the wait limit is a clear error", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const lock = join(m.store.dir, "spend-reservations.lock");
+		writeFileSync(lock, JSON.stringify({ token: "dead", pid: 1, startedAt: "2026-01-01T00:00:00Z" }));
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(lock, old, old);
+		const start = Date.now();
+		const got = await reserveBudget(job("j202611080000aaaa"), planner("a"), m.store, { lockWaitMs: 5_000 });
+		assert.ok(Date.now() - start < 5_000, "taken over, not waited for");
+		assert.equal(got.usd, 10);
+		await got.release();
+		writeFileSync(lock, JSON.stringify({ token: "other", pid: 1, startedAt: new Date().toISOString() }));
+		await assert.rejects(reserveBudget(job("j202611080000bbbb"), planner("b"), m.store, { lockWaitMs: 300 }), (e: Error) => e.message === `crew waited 0.3 s for the lock of crew's spending reservations (${lock}): another crew process (pid 1) holds it and keeps it fresh. Nothing was changed; try again when it is done.`);
+		assert.deepEqual(openReservations(m.home), [], "nothing reserved");
+		assert.equal(RESERVATIONS_LOCK_WAIT_MS, 60_000, "the limit: 60 s");
+		rmSync(lock);
 	});
 
 	test("crew stats shows the reservations next to the spend, in its line and its JSON", async () => {
