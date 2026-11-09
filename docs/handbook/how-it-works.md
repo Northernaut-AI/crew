@@ -258,7 +258,7 @@ The judge makes at most 3 model calls in a job, never for a CI, fix or board job
 - the stop list needs no person on the job's diff;
 - the job is one the judge may run for (not CI, a fix job or a board job) and `autoAnswer` is on.
 
-Once per job per command. The job's answers, `crew status` and the job page show `denied without you: <command>` with the undo: `crew approve <job> --asks <id>`, also while the job runs (the running process takes it before its next step). After an undo, later steps may run the command again, and its next refusal parks for you. The metrics count it as an automatic answer, never as a touch; your undo of a job that waits for you is a touch.
+Once per job per command. The job's answers, `crew status` and the job page show `denied without you: <command>` with the undo: `crew approve <job> --asks <id>`, also while the job runs (the running process takes it before its next step). After an undo, later steps may run the command again, and its next refusal parks for you. The metrics count it as an automatic answer, never as a touch; your undo of a job that waits for you is a touch of its own cause, `undo`, and the approve after it still counts for the stop it answers.
 
 **A reviewer on the model that wrote the code (#181).** When the reviewer's model is the model of a worker step in this job, the review runs on the reviewer's fallback, else the planner's model or fallback, else the worker's fallback, and the step says why (`modelWhy`). With no other model, it runs on the same model at a higher reasoning level, and the PR body has one line that says so.
 

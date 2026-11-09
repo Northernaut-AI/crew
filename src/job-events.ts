@@ -6,8 +6,8 @@ import type { Job } from "./types.ts";
  * `events`: its person touches are unknown, never zero. In the job file, crew's state, which the gate keeps steps out of.
  */
 
-export type TouchCause = "plan" | "push" | "park" | "tier2" | "tests" | "verdict" | "rounds" | "conflict" | "commit" | "branch" | "cap" | "failed" | "triage" | "revert" | "other";
-export const TOUCH_CAUSES: TouchCause[] = ["plan", "push", "park", "tier2", "tests", "verdict", "rounds", "conflict", "commit", "branch", "cap", "failed", "triage", "revert", "other"];
+export type TouchCause = "plan" | "push" | "park" | "tier2" | "tests" | "verdict" | "rounds" | "conflict" | "commit" | "branch" | "cap" | "failed" | "triage" | "revert" | "undo" | "other";
+export const TOUCH_CAUSES: TouchCause[] = ["plan", "push", "park", "tier2", "tests", "verdict", "rounds", "conflict", "commit", "branch", "cap", "failed", "triage", "revert", "undo", "other"];
 
 export interface JobEvent {
 	time: string;
@@ -67,6 +67,11 @@ export function stopEvent(job: Job, now = new Date()): void {
 	if (WAITS.includes(job.status)) push(job, { time: now.toISOString(), kind: "stop", cause: stopCause(job) });
 }
 
+/** A person's undo of a deny without them (#221) while the job waits: a touch of its own cause, `undo`, not of the stop it waits at. */
+export function undoEvent(job: Job, now = new Date()): void {
+	if (WAITS.includes(job.status)) push(job, { time: now.toISOString(), kind: "person", cause: "undo", act: "approve" });
+}
+
 /**
  * A person answered the stop `job` waits at (call before the status changes); the job, for a call inside an expression. Its cause is the
  * last stop's: a park keeps its cause through a deny, when its commands are gone. Not a touch: a reject of a job that did not wait (it was
@@ -76,7 +81,7 @@ export function personEvent(job: Job, act: NonNullable<JobEvent["act"]>, now = n
 	if (!WAITS.includes(job.status)) return job;
 	if (act === "resume" && !(job.resumeFrom && (job.status === "failed" || job.costTotal <= job.costCap))) return job;
 	// The last stop, while no person answered it yet: a deny leaves the park's stop open, so the approve after it is a park too.
-	const last = job.events?.findLast((e) => e.kind === "stop" || (e.kind === "person" && e.act !== "reject"));
+	const last = job.events?.findLast((e) => e.kind === "stop" || (e.kind === "person" && e.act !== "reject" && e.cause !== "undo")); // an undo answers no stop
 	push(job, { time: now.toISOString(), kind: "person", cause: last?.kind === "stop" ? last.cause : stopCause(job), act });
 	return job;
 }
