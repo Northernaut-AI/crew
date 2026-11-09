@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeGrantsFor } from "../src/decisions.ts";
+import { beforeGrantsFor, secretReaderFor } from "../src/decisions.ts";
+import { pathToFileURL } from "node:url";
 import { DurableEngine } from "../src/engines/durable.ts";
 import { markEnvReaders, parkNote } from "../src/flow-asks.ts";
 import { parkedConfirm, parkedWhy } from "../src/panel/ui/asks.js";
@@ -18,6 +19,39 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 const root = join(tmp, "repo");
 mkdirSync(root, { recursive: true });
 writeFileSync(join(root, "README.md"), "# demo\n");
+
+describe("secretReaderFor: a warning only when loaded rules say so (Windows run at 9ba3f50)", () => {
+	/** A checkout whose rules are the ab2a368 fixture: none of what the layers need. */
+	const oldRepo = () => {
+		const dir = mkdtempSync(join(tmp, "old-pi-"));
+		mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
+		copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules-ab2a368.ts"), join(dir, "extensions", "lib", "gate-rules.ts"));
+		return dir;
+	};
+
+	test("no rules, older rules or rules that throw mark nothing; current rules mark a reader only", async () => {
+		for (const repo of [join(tmp, "no-pi"), oldRepo()]) {
+			const reads = await secretReaderFor(root, repo);
+			for (const c of ["npm test", "bun run lint", "node -p process.env"]) assert.equal(reads(c), false, `${repo}: ${c}`);
+		}
+		const current = await secretReaderFor(root, fakePiRepo());
+		assert.equal(current("npm test"), false);
+		assert.equal(current("bun run lint"), false);
+		assert.equal(current("node -p process.env"), true);
+		const throwing = mkdtempSync(join(tmp, "throwing-pi-"));
+		mkdirSync(join(throwing, "extensions", "lib"), { recursive: true });
+		const fixture = JSON.stringify(pathToFileURL(join(import.meta.dirname, "fixtures", "gate-rules.ts")).href);
+		writeFileSync(join(throwing, "extensions", "lib", "gate-rules.ts"), `export * from ${fixture};\nexport function readsEnvironment() { throw new Error("boom"); }\n`);
+		assert.equal((await secretReaderFor(root, throwing))("npm test"), false, "an error marks nothing");
+	});
+
+	test("in a park with older rules: no command is marked, and the Approve offer stays", () => {
+		const step = { role: "worker", round: 1, asks: [{ command: "npm test", reason: "Unchecked command (Jev unavailable)" }] } as Step;
+		markEnvReaders(step, () => false, () => false);
+		assert.equal(step.asks?.[0].secrets, undefined);
+		assert.match(parkNote({ id: "j1", status: "needs_human", round: 1, steps: [] } as unknown as Job, step.asks!.map((a) => ({ ...a, role: "worker" as const, round: 1 }))), /Approve allows exactly this command/);
+	});
+});
 
 describe("beforeGrantsFor", () => {
 	test("the gate's step 5 with the rules Pi runs; no rules: nothing marked", async () => {

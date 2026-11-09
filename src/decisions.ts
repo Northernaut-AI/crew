@@ -206,17 +206,18 @@ export async function envReaderFor(cwd: string, piRepo = gateRulesRepo()): Promi
 }
 
 /**
- * Whether a command reads the environment, to warn a person before a grant (review N4): the rules Pi runs (`readsEnvAny`), else crew's
- * own word rules. Unlike `envReaderFor`, no rules is no yes: this only adds a warning, it allows nothing.
+ * Whether a command reads the environment, to warn a person before a grant (review N4): only when loaded rules with what the layers need
+ * (59840fb, `missingLayerRules`) say so. No rules, older rules or an error mark nothing: nothing shows the command is a reader, and the
+ * person keeps the plain Approve offer. Unlike `envReaderFor` (which fails closed, as it allows), this only adds a warning.
  */
 export async function secretReaderFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
 	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
+	if (!rules || missingLayerRules(rules as unknown as Record<string, unknown>).length) return () => false;
 	return (command) => {
-		if (rules) return readsEnvAny(command, rules, cwd);
 		try {
-			return readsEnv(command);
+			return readsEnv(command) || rules.readsEnvironment!(command) || readsEnvironFiles(rules, command, cwd);
 		} catch {
-			return true;
+			return false; // crew cannot read it: no warning it cannot back
 		}
 	};
 }
