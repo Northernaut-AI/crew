@@ -7,7 +7,7 @@ import { type BoardIssue, GhBoard, issueTask } from "./board.ts";
 import { refuseNewJob } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
 import { MAX_COST_CAP_USD, parseModelArgs, type RoleModels, TEST_TIMEOUT_MS } from "./config.ts";
-import { killOrphans, killTree } from "./engine.ts";
+import { killOrphans, killTree, withoutGitLogin } from "./engine.ts";
 import type { Crew } from "./flow.ts";
 import type { Handoff, Job, TestRunner } from "./types.ts";
 
@@ -177,7 +177,7 @@ export const shellTestRunner: TestRunner = (repo, command) =>
 		const child = spawn(command, {
 			cwd: repo, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
 			// CI=1: runners that watch for changes outside CI (react-scripts, jest/vitest --watch) exit after one run.
-			detached: process.platform !== "win32", env: { ...scrubbedEnv(), CI: "1" },
+			detached: process.platform !== "win32", env: { ...withoutGitLogin(scrubbedEnv()), CI: "1" }, // worker code on the host: no git login of yours (review I5)
 		});
 		// Shown as it runs. The end is kept: a local job hands it to the worker.
 		let output = "";

@@ -197,6 +197,8 @@ function emptyDir(): string {
  * One variable with a non-empty value: Windows and some shells drop an empty one. Crew's own: the step's own GIT_CONFIG_* are gone (#209).
  */
 const NO_GIT_LOGIN = { GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass='", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+/** Code a worker wrote that crew runs on the host, outside the gate (the test command, review I5): no way to log in as you that a step lacks, `NO_GIT_LOGIN`. */
+export const withoutGitLogin = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...Object.fromEntries(Object.entries(env).filter(([k]) => !isLoginAccess(k))), ...NO_GIT_LOGIN });
 
 /**
  * No GitHub login of yours, for a step that drops tokens (CI, also run locally with --ci): dropping GH_TOKEN left gh's keyring login

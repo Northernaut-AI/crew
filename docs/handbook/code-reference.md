@@ -434,6 +434,7 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
 | `stepEnv` | The environment of one step, for every engine. It drops every `isLoginAccess` name (#209: the ssh agent, askpass and credential helpers), and sets `NO_GIT_LOGIN` for every step (#211: `GIT_CONFIG_PARAMETERS='credential.helper=' 'core.askPass='` (review I3), `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`); crew's own push runs in crew's process and keeps them. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment; on Windows a name in another letter case counts as the same, for these and `dropEnv` (#82). With `scriptShell` (repo commands, #176) it sets `npm_config_script_shell` to `npmScriptShell` (with the base's `ComSpec` on Windows) and drops crew's own value in any letter case, spelled with `_` or `-`. Pi engine only: DurableEngine does not set it. |
+| `withoutGitLogin` | An environment with no `isLoginAccess` name (the ssh agent, `GIT_ASKPASS`, `SSH_ASKPASS`, git's config from the environment) and with `NO_GIT_LOGIN`: for the host test run (review I5), which runs worker code outside the gate. |
 | `extensionArgs` | `--no-extensions` when `CREW_PI_NO_EXTENSIONS` is `1`. |
 | `StepError`, `withCost` | A step's error that carries what the step cost before it failed (a timeout, a reject, a non-zero exit), from Pi's own events. |
 | `defaultPiCommand` | Pi's command when `CREW_PI` is not set: `pi`, `pi.cmd` on Windows. `PiEngine`, Jev's key lookup and the panel (`piCommand`) use it. |
@@ -1077,7 +1078,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `ciResult`, `failedResult` | Build the result. |
 | `ciStepSummary` | One line for each step, for the run log. |
 | `CI_DROP_ENV`, `scrubbedEnv` | Variables that steps and tests do not get. |
-| `shellTestRunner` | Runs the test command. |
+| `shellTestRunner` | Runs the test command, with `scrubbedEnv` and `withoutGitLogin` (review I5): it runs code a worker wrote, outside the gate, so it gets a step's git credential clearing. |
 | `fetchIssue`, `readTaskFile`, `ciIssueTask` | Read the task. |
 | `checkHandoff`, `bundleHeads`, `publishHandoff` | Verify and publish a hand-off. |
 | `ciBase` | Finds the PR base. |
