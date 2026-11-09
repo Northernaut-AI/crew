@@ -47,14 +47,18 @@ test("upstream watch: Claude Code's CHANGELOG (`## x.y.z`, no subheadings) is re
 	assert.match(r.body, /- \*\*2\.1\.321:\*\* Renamed `--include-hook-events`/);
 	assert.match(r.body, /\*\*2\.1\.320:\*\* Security/);
 	assert.doesNotMatch(r.body, /typo in \/help/);
-	assert.match(r.body, /- Claude Code: crew's `\.github\/workflows\/ci\.yml` \(`claude-code@`\)/);
+	assert.match(r.body, /^- crew: `\.github\/workflows\/ci\.yml` \(`claude-code@`\), the version `tests\/claude-engine\.test\.ts` and ADR 0021 name; the flag contract test ran on the new one above$/m);
+	assert.doesNotMatch(r.body, /pi-coding-agent@|pi-durable|pi-ai/, "review: a Claude Code update lists no Pi pins");
 	assert.match(r.body, /adopting means bumping the pins in crew \(list below\)/, "#212: a Claude Code update names only crew");
 	assert.doesNotMatch(r.body, /northernaut-pi:|fix-runner/, "nor lists their pins");
 	const ai = report([{ name: "@earendil-works/pi-ai", ours: "1.5.0", latest: "1.6.0" }, ...u], "pass", { "@anthropic-ai/claude-code": cc }, GATE_PASS);
 	assert.match(ai.body, /bumping the pins in crew and northernaut-pi \(list below\)/, "pi-ai: its peer range in northernaut-pi too");
-	assert.match(ai.body, /- northernaut-pi: `package\.json` peer ranges/);
+	assert.match(ai.body, /^- crew: `package\.json` and `package-lock\.json` \(`pi-ai`\); `\.github\/workflows\/ci\.yml` \(`claude-code@`\)/m, "each package's pins, in order");
 	assert.doesNotMatch(ai.body, /fix-runner/);
-	assert.doesNotMatch(report([{ name: "@earendil-works/pi-ai", ours: "1.5.0", latest: "1.6.0" }], "pass", {}, GATE_PASS).body, /- Claude Code:/);
+	const piAi = report([{ name: "@earendil-works/pi-ai", ours: "1.5.0", latest: "1.6.0" }], "pass", {}, GATE_PASS).body;
+	assert.doesNotMatch(piAi, /claude-code@/);
+	assert.match(piAi, /^- crew: `package\.json` and `package-lock\.json` \(`pi-ai`\)$/m, "review: only the pins of what moved");
+	assert.match(piAi, /^- northernaut-pi: `package\.json` peer range \(`~x\.y\.0`\) and `\.github\/workflows\/ci\.yml` \(`pi-ai@`\)$/m, "its release.yml pins no pi-ai");
 	assert.equal(issueTitle([{ name: "@earendil-works/pi-ai", latest: "1.6.0" }]), "Upstream: pi-ai 1.6.0", "Pi's titles stay as before");
 });
 
@@ -109,6 +113,7 @@ test("upstream watch: report opens on failing tests or relevant entries, closes 
 	assert.match(ok.body, /tests pass on the new versions/);
 	assert.match(ok.body, /bumping the pins in crew, northernaut-pi and fix-runner \(list below\)/);
 	assert.match(ok.body, /- fix-runner: `\.github\/workflows\/fix\.yml`/);
+	assert.match(ok.body, /^- crew: `\.github\/workflows\/ci\.yml` and `release\.yml` \(`pi-coding-agent@`\)$/m, "review: no pi-durable or pi-ai pins for a pi-coding-agent update");
 	assert.match(ok.body, /\*\*1\.6\.0, Breaking Changes:\*\* Removed the old renderer/);
 	assert.doesNotMatch(ok.body, /welcome screen/);
 

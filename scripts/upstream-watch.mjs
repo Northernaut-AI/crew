@@ -10,12 +10,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
  * The packages we pin, where each pin lives (`ci`: an `<name>@x.y.z` install line in `.github/workflows/ci.yml`, else `package.json`),
- * the CHANGELOG file the watch downloads (`file`), the words in it that touch our code, and the repos that pin it (`repos`, #212).
+ * the CHANGELOG file the watch downloads (`file`), the words in it that touch our code, and where each repo pins it (`pins`, #212).
  */
 export const PACKAGES = [
 	{
 		name: "@earendil-works/pi-coding-agent",
-		repos: ["crew", "northernaut-pi", "fix-runner"],
+		pins: { crew: "`.github/workflows/ci.yml` and `release.yml` (`pi-coding-agent@`)", "northernaut-pi": "`package.json` peer range (`~x.y.0`), `.github/workflows/ci.yml` and `release.yml` (`pi-coding-agent@`)", "fix-runner": "`.github/workflows/fix.yml` (`PI_VERSION`)" },
 		ci: true,
 		file: "coding-agent", // earendil-works/pi packages/coding-agent/CHANGELOG.md
 		// crew reads `pi --mode json` events; northernaut-pi's gate and sandbox-bash use the extension API.
@@ -23,21 +23,21 @@ export const PACKAGES = [
 	},
 	{
 		name: "@earendil-works/pi-durable",
-		repos: ["crew"],
+		pins: { crew: "`package.json` and `package-lock.json` (`pi-durable`)" },
 		file: "durable",
 		// src/engines/durable.ts and durable-gate.ts.
 		watch: /Harness\.open|beforeTool|SqliteStorage|sqlite|checkpoint|interrupted|crash|registry\.install|CodingTools|NodeExecutionEnv|BACKGROUND_CONTEXT|pi\.usage|security|vulnerab|advisor/i,
 	},
 	{
 		name: "@earendil-works/pi-ai",
-		repos: ["crew", "northernaut-pi"],
+		pins: { crew: "`package.json` and `package-lock.json` (`pi-ai`)", "northernaut-pi": "`package.json` peer range (`~x.y.0`) and `.github/workflows/ci.yml` (`pi-ai@`)" },
 		file: "ai",
 		// DurableEngine's models and auth; the faux provider in tests.
 		watch: /builtinModels|providers\/all|getAuth|getModel|API_KEY|createFauxCore|fauxAssistantMessage|fauxToolCall|security|vulnerab|advisor/i,
 	},
 	{
 		name: "@anthropic-ai/claude-code",
-		repos: ["crew"],
+		pins: { crew: "`.github/workflows/ci.yml` (`claude-code@`), the version `tests/claude-engine.test.ts` and ADR 0021 name; the flag contract test ran on the new one above" },
 		ci: true,
 		file: "claude-code", // anthropics/claude-code CHANGELOG.md
 		// The Claude Code engine (#172): the flags claudeArgs passes, its settings, the PreToolUse hook and the stream crew reads.
@@ -153,8 +153,9 @@ export function report(updates, tests, changelogs, gate) {
 	}
 	const pass = tests === "pass";
 	const gateOk = gatePassed(gate);
-	// Only the repos that pin a package that moved (#212): a Claude Code update is crew's alone.
-	const repos = [...new Set(updates.flatMap((u) => PACKAGES.find((p) => p.name === u.name)?.repos ?? []))];
+	// Only the repos that pin a package that moved, and only those pins (#212): a Claude Code update is crew's alone.
+	const moved = updates.map((u) => PACKAGES.find((p) => p.name === u.name)?.pins ?? {});
+	const repos = ["crew", "northernaut-pi", "fix-runner"].filter((r) => moved.some((p) => p[r]));
 	const named = repos.length > 1 ? `${repos.slice(0, -1).join(", ")} and ${repos.at(-1)}` : repos[0];
 	const verdict = tests === "nogate"
 		? "**The pinned northernaut-pi could not be checked out** (the pin step or the checkout failed: no `NORTHERNAUT_PI_TOKEN`, or no full-SHA pin in `.github/workflows/ci.yml`), so the real-gate tests could not run and crew's result says nothing about the new versions. Fix that and run the watch again."
@@ -173,10 +174,7 @@ export function report(updates, tests, changelogs, gate) {
 		...lines,
 		"### Where the pins live",
 		"",
-		"- crew: `.github/workflows/ci.yml` and `release.yml` (`pi-coding-agent@`), `package.json` and `package-lock.json` (`pi-durable`, `pi-ai`)",
-		...(repos.includes("northernaut-pi") ? ["- northernaut-pi: `package.json` peer ranges (`~x.y.0`), `.github/workflows/ci.yml` and `release.yml`"] : []),
-		...(repos.includes("fix-runner") ? ["- fix-runner: `.github/workflows/fix.yml` (`PI_VERSION`)"] : []),
-		...(updates.some((u) => u.name === "@anthropic-ai/claude-code") ? ["- Claude Code: crew's `.github/workflows/ci.yml` (`claude-code@`), the version `tests/claude-engine.test.ts` and ADR 0021 name; `crew`'s flag contract test ran on the new one above"] : []),
+		...repos.map((r) => `- ${r}: ${moved.flatMap((p) => (p[r] ? [p[r]] : [])).join("; ")}`),
 	].join("\n");
 	return { title, body, open: !pass || !gateOk || found > 0 };
 }
