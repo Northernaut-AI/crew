@@ -36,9 +36,16 @@ export async function readGithubHosts(gh: (args: string[]) => Promise<string> = 
 	);
 }
 
-let hosts: Promise<string[] | undefined> | undefined;
-/** `readGithubHosts`, asked once per process. */
-export const githubHosts = (): Promise<string[] | undefined> => (hosts ??= readGithubHosts());
+/** How long a host list is reused: a `gh auth login --hostname <host>` counts within a minute, also in a long-running panel (review minor). */
+export const HOSTS_TTL_MS = 60_000;
+let cached: { at: number; hosts: string[] } | undefined;
+/** `readGithubHosts`, reused for `HOSTS_TTL_MS`; a list gh could not give is never kept. */
+export async function githubHosts(read: () => Promise<string[] | undefined> = readGithubHosts, now = Date.now()): Promise<string[] | undefined> {
+	if (cached && now - cached.at < HOSTS_TTL_MS) return cached.hosts;
+	const hosts = await read();
+	cached = hosts ? { at: now, hosts } : undefined;
+	return hosts;
+}
 
 const sshG = (host: string) =>
 	new Promise<string>((done, fail) => execFile("ssh", ["-G", host], { timeout: 5000, windowsHide: true }, (e, out) => (e ? fail(e) : done(out))));

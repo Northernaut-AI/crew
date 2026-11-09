@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { GitActions } from "../src/actions.ts";
-import { localPath, notOnGitHub, readGithubHosts, sshHost } from "../src/gh-hosts.ts";
+import { githubHosts, HOSTS_TTL_MS, localPath, notOnGitHub, readGithubHosts, sshHost } from "../src/gh-hosts.ts";
 
 test("#223: the hosts gh is logged in to, by name only: no --show-token, a filter that prints only the keys; a failure is not known", async () => {
 	const asked: string[][] = [];
@@ -64,4 +64,15 @@ test("review I2: an ssh alias resolves through `ssh -G` (hostname only, no conne
 
 test("review I2: the real `ssh -G` reads the hostname, when ssh is installed", { skip: (() => { try { execFileSync("ssh", ["-V"], { stdio: "ignore" }); return false; } catch { return "no ssh"; } })() }, async () => {
 	assert.equal(await sshHost("gitlab.com"), "gitlab.com");
+});
+
+test("review minor: the host list is reused for a minute, then asked again; a list gh could not give is never kept", async () => {
+	let asks = 0;
+	const answers: (string[] | undefined)[] = [undefined, ["github.com"], ["github.com", "ghe.example.com"]];
+	const read = async () => (asks++, answers.shift());
+	assert.equal(await githubHosts(read, 1_000), undefined);
+	assert.deepEqual(await githubHosts(read, 1_001), ["github.com"], "a failure was not cached");
+	assert.deepEqual(await githubHosts(read, 1_001 + HOSTS_TTL_MS - 1), ["github.com"], "within the minute: no new gh call");
+	assert.deepEqual(await githubHosts(read, 1_001 + HOSTS_TTL_MS), ["github.com", "ghe.example.com"], "a host logged in to since counts");
+	assert.equal(asks, 3);
 });
