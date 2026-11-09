@@ -510,7 +510,7 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		writeFileSync(join(agent, "auth.json"), JSON.stringify({ typesafe: { type: "api_key", key: "never-read" } }));
 		const ready = fakePi({ status: "ready", provider: "typesafe", authType: "api_key" }, 0);
 		assert.equal(hasJevKey({ CREW_PI: ready.CREW_PI, PI_CODING_AGENT_DIR: agent }), true);
-		assert.equal(ready.calls(), "auth check --provider typesafe --json\n", "never --credentials");
+		assert.equal(ready.calls(), "auth check --provider typesafe --json --no-refresh\n", "never --credentials; --no-refresh: Pi only reads (review I1)");
 		assert.equal(hasJevKey({ CREW_PI: ready.CREW_PI }), true);
 		assert.equal(ready.calls().split("\n").length, 2, "a key found is kept for the process");
 		const notReady = fakePi({ status: "not_ready", provider: "typesafe", reason: "credentials_not_configured" }, 1);

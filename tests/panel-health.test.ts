@@ -121,7 +121,7 @@ describe("panel health", () => {
 		const { home, piDir } = fixture();
 		writeFileSync(join(piDir, "auth.json"), JSON.stringify({ typesafe: { type: "api_key", key: "SECRET-IN-FILE" } }));
 		const seen: string[] = [];
-		const check = "pi-fake auth check --provider typesafe --json";
+		const check = "pi-fake auth check --provider typesafe --json --no-refresh";
 		const run = async (out: { code: number; out: string } | undefined) => {
 			const exec: Exec = async (cmd, args) => (seen.push(`${cmd} ${args.join(" ")}`), (out && `${cmd} ${args.join(" ")}` === check ? out : { code: -1, out: "not found" }));
 			return byId(await checkHealth({ home, piDir, exec, env: { CREW_PI: "pi-fake" } }), "jev");
@@ -143,7 +143,7 @@ describe("panel health", () => {
 		const ready = new Set(["anthropic", "openai", "google", "xai"]);
 		const exec: Exec = async (cmd, args) => {
 			seen.push(`${cmd} ${args.join(" ")}`);
-			const p = /^auth check --provider (\S+) --json$/.exec(args.join(" "))?.[1];
+			const p = /^auth check --provider (\S+) --json --no-refresh$/.exec(args.join(" "))?.[1];
 			return cmd === "pi-fake" && p && ready.has(p) ? { code: 0, out: `{"status":"ready","provider":"${p}","authType":"SECRET-TYPE"}` } : { code: 1, out: `{"status":"not_ready","provider":"${p}","reason":"credentials_not_configured"}` };
 		};
 		const row = async (env: Record<string, string> = {}) => byId(await checkHealth({ home, piDir, exec, env: { CREW_PI: "pi-fake", ...env }, piRepo: join(home, "no-pi") }), "providers");
@@ -157,8 +157,8 @@ describe("panel health", () => {
 		assert.doesNotMatch(JSON.stringify(some), /SECRET|credentials_not_configured/, "Pi's output is never shown");
 		seen.length = 0;
 		await row({ CREW_ENGINE: "claude" });
-		assert.ok(!seen.includes("pi-fake auth check --provider anthropic --json"), "with the Claude Code engine, anthropic logs in through Claude Code");
-		assert.ok(seen.includes("pi-fake auth check --provider openai --json"));
+		assert.ok(!seen.includes("pi-fake auth check --provider anthropic --json --no-refresh"), "with the Claude Code engine, anthropic logs in through Claude Code");
+		assert.ok(seen.includes("pi-fake auth check --provider openai --json --no-refresh"));
 	});
 
 	test("a command that hangs is cut off by the exec timeout, not by the check", async () => {
@@ -261,7 +261,7 @@ describe("panel health: the Claude Code engine (#172)", () => {
 		const key = await checkHealth({ home, piDir, exec: exec({}), env: { TYPESAFE_API_KEY: "SECRET-JEV" }, piRepo: join(home, "npi") });
 		assert.deepEqual([byId(key, "claude-jev").status, byId(key, "claude-jev").detail], ["ok", "Jev: from TYPESAFE_API_KEY"]);
 		assert.doesNotMatch(JSON.stringify(key), /SECRET/);
-		const check = process.platform === "win32" ? `cmd.exe /d /s /c ${pi} auth check --provider typesafe --json` : `${pi} auth check --provider typesafe --json`;
+		const check = process.platform === "win32" ? `cmd.exe /d /s /c ${pi} auth check --provider typesafe --json --no-refresh` : `${pi} auth check --provider typesafe --json --no-refresh`;
 		const login = await checkHealth({ home, piDir, exec: exec({ [check]: { code: 0, out: '{"status":"ready","provider":"typesafe","authType":"SECRET-PRINTED"}' } }), env: {}, piRepo: join(home, "npi") });
 		assert.deepEqual([byId(login, "claude-jev").status, byId(login, "claude-jev").detail], ["ok", "Jev: from Pi's login"]);
 		assert.doesNotMatch(JSON.stringify(login), /SECRET/, "Pi's output is never shown");

@@ -59,11 +59,12 @@ export const piCommandArgs = (command: string, args: string[]): [string, string[
 export const piVersionArgs = (command: string): [string, string[]] => piCommandArgs(command, ["--version"]);
 
 /**
- * Whether Pi has a login for `provider`: `pi auth check --provider <p> --json` says `ready` (#207, #212). Never `--credentials`; only the
+ * Whether Pi has a login for `provider`: `pi auth check --provider <p> --json --no-refresh` says `ready` (#207, #212). Never `--credentials`.
+ * `--no-refresh`: Pi only reads its auth file (no lock, no write, no token refresh over the network, which a 5 s kill could cut off). Only the
  * status is read, and Pi's output is never shown. Crew never opens Pi's auth file.
  */
 async function piLoginReady(exec: Exec, env: Record<string, string | undefined>, provider: string): Promise<boolean> {
-	const r = await exec(...piCommandArgs(env.CREW_PI ?? piCommand("pi"), ["auth", "check", "--provider", provider, "--json"]));
+	const r = await exec(...piCommandArgs(env.CREW_PI ?? piCommand("pi"), ["auth", "check", "--provider", provider, "--json", "--no-refresh"]));
 	// `out` has stderr too: a line of Pi's JSON must say ready.
 	return r.code === 0 && r.out.split(/\r?\n/).some((l) => {
 		try {
