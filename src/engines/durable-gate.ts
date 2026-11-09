@@ -147,6 +147,10 @@ export function refusedBeforeGrants(rules: JevRules & Pick<GateRules, "readsFile
 /** The functions and the class DurableEngine checks for before it trusts a gate-rules file (and FS_BUDGET, a number). */
 export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "outsidePathsInCommand", "crewStateHit", "parseTier2Globs", "shellWords", "RealPaths"] as const;
 
+/** What crew's layers and Jev need of the rules beyond `GATE_RULE_NAMES` (northernaut-pi 59840fb): without one, they allow nothing (fail closed). */
+export const LAYER_RULE_NAMES = ["readsEnvironment", "shellSegments", "environFileLink", "recursiveEnvironReader", "readsFileOperands", "readerLinkHits", "printsEnvironment"] as const;
+export const missingLayerRules = (rules: Record<string, unknown>): string[] => LAYER_RULE_NAMES.filter((n) => typeof rules[n] !== "function");
+
 /** What a loaded gate-rules module lacks of the ab2a368 contract (#22), by name; empty when it has all. DurableEngine and the panel's health check use it. */
 export const missingGateRules = (rules: Record<string, unknown>): string[] => [...GATE_RULE_NAMES.filter((n) => typeof rules[n] !== "function"), ...(typeof rules.FS_BUDGET === "number" ? [] : ["FS_BUDGET"])];
 

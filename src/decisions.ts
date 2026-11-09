@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
-import { grantableAsk, type JevRules, loadGateRules, readsEnvironFiles, refusedBeforeGrants } from "./engines/durable-gate.ts";
+import { grantableAsk, type JevRules, loadGateRules, missingLayerRules, readsEnvironFiles, refusedBeforeGrants } from "./engines/durable-gate.ts";
 import { gateRulesRepo } from "./gate-proof.ts";
 import { readsEnv } from "./engines/env-readers.ts";
 import type { Job } from "./types.ts";
@@ -203,6 +203,19 @@ export function readsEnvAny(command: string, rules: JevRules | undefined, cwd: s
 export async function envReaderFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
 	const rules = await loadGateRules(join(piRepo, "extensions", "lib", "gate-rules.ts")).catch(() => undefined);
 	return (command) => readsEnvAny(command, rules, cwd);
+}
+
+/**
+ * Why crew's layers and Jev allow nothing without you (review N2), in plain words, or undefined: the rules Pi runs (`gateRulesRepo`) do
+ * not load, or are older than northernaut-pi 59840fb. The behaviour stays fail-closed; this only says so (`crew status`, the panel's health).
+ */
+export async function layersRulesProblem(piRepo = gateRulesRepo()): Promise<string | undefined> {
+	const file = join(piRepo, "extensions", "lib", "gate-rules.ts");
+	const update = `update it with \`pi update\` (or \`git pull\` in ${piRepo}), or set CREW_PI_REPO to a newer checkout`;
+	const rules = await loadGateRules(file).catch(() => undefined);
+	if (!rules) return `crew found no northernaut-pi gate rules at ${file}; crew asks you for every command it cannot check; install northernaut-pi in Pi, or ${update}`;
+	const missing = missingLayerRules(rules as unknown as Record<string, unknown>);
+	return missing.length ? `your northernaut-pi (${piRepo}) is older than crew needs (59840fb: no ${missing.join(", ")}); crew asks you for every command it cannot check; ${update}` : undefined;
 }
 
 /**

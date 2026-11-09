@@ -11,6 +11,7 @@ import { mergePr, readyPr } from "./pr.ts";
 import { catchesUp, catchUpAutoMerges, driveAutoMerge, mergeDeps } from "./auto-merge.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
+import { layersRulesProblem } from "./decisions.ts";
 import { keptLine, keptOnApprove } from "./decisions.ts";
 import { refusedInStep } from "./step-guard.ts"; // a crew step gets no person-only command (#78, ADR 0025)
 export { refusedInStep } from "./step-guard.ts";
@@ -266,7 +267,10 @@ async function main(argv: string[]) {
 			process.exitCode = await publishMain(rest);
 			return;
 		case "status":
-			console.log(rest[0] ? summary(store.load(rest[0])) : [store.list().map(summary).join("\n\n") || "no jobs", ...summaryLines(summaryReport(home))].join("\n\n")); // the summary of calls that can wait (#182)
+			{
+				const old = await layersRulesProblem(); // review N2: never silent
+				console.log([...(old ? [`warning: ${old}`] : []), rest[0] ? summary(store.load(rest[0])) : [store.list().map(summary).join("\n\n") || "no jobs", ...summaryLines(summaryReport(home))].join("\n\n")].join("\n\n")); // the summary of calls that can wait (#182)
+			}
 			return;
 		case "stats": // and the outcome metrics (#177)
 			return void console.log(statsMain(rest, store, home));

@@ -412,6 +412,7 @@ Open it from **More**. The tab is read-only. It shows names and yes or no, never
 | --- | --- | --- |
 | Pi | `pi --version` works | fail |
 | Permission gate | The northernaut-pi package is in Pi's `settings.json`, and its gate is northernaut-pi ab2a368 or later | fail, or warn if `CREW_PI` is set, because crew cannot see what that command loads. warn when the gate is older than ab2a368: a crew step could then read crew's state by a relative path, grants are ignored, and the settings' Tier 2 paths stop only crew's own checks. Crew finds the gate's `extensions/lib/gate-rules.ts` in a local package path, in the folder where Pi installs a git package (`<Pi's folder>/git/<host>/<owner>/northernaut-pi`), or else in `CREW_PI_REPO`, and checks it as the durable engine does. When it finds none (an npm package, say), the row stays ok and says crew could not check the version. The check never stops a step. |
+| Answers before you | The gate rules Pi runs (`CREW_PI_REPO`, else Pi's installed package, else `~/dev/northernaut-pi`) load and are northernaut-pi 59840fb or later (#221) | warn, in plain words: "your northernaut-pi is older than crew needs; crew asks you for every command it cannot check; update it with `pi update` ..." (`crew status` prints the same line) |
 | MCP servers | `mcp.json` names a server with `arc` | warn |
 | GitHub CLI | `gh auth status` works | fail |
 | Claude Code | Shown with `CREW_ENGINE=claude`, `engine: "claude"` or `claude.skills` in `settings.json`, or when `claude --version` (`CREW_CLAUDE`) works (#172, #195) | fail |

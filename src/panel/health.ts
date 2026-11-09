@@ -11,6 +11,7 @@ import { missingGateRules } from "../engines/durable-gate.ts";
 import type { GhExec } from "../pr.ts";
 import { type ClaudeSettings, type CrewSettings, readSettings } from "../settings.ts";
 import { STEP_VARS } from "../step-guard.ts";
+import { layersRulesProblem } from "../decisions.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
 export type Exec = GhExec;
@@ -32,6 +33,8 @@ export interface HealthOptions {
 	env?: Record<string, string | undefined>;
 	/** The northernaut-pi checkout, where the gate's rules are looked for last. Default `piRepoDir()`. */
 	piRepo?: string;
+	/** The northernaut-pi folder whose rules the layers read. Default `gateRulesRepo()`. */
+	layersRepo?: string;
 	/** Where `~/.claude` is, for your allowlisted Claude Code skills (#195). Default: your home. */
 	userHome?: string;
 }
@@ -194,6 +197,8 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	if (gatePackageInstalled(piDir)) out.push(await gateCheck(piDir, o.piRepo ?? piRepoDir()));
 	else if (env.CREW_PI) out.push({ id: "gate", name: "Permission gate", status: "warn", detail: "no package in Pi's settings; CREW_PI is set", hint: "Crew cannot see if your CREW_PI command loads the gate. Check it in a terminal." });
 	else out.push({ id: "gate", name: "Permission gate", status: "fail", detail: "no northernaut-pi package in Pi's settings", hint: "Install the northernaut-pi package in Pi. Without it, the crew profile has no permission gate." });
+	const old = await layersRulesProblem(o.layersRepo); // review N2: too old or missing rules turn the layers and Jev off, never silently
+	out.push(old ? { id: "layers", name: "Answers before you", status: "warn", detail: old, hint: "With these rules crew's judge, your earlier answers, deny and continue and Jev allow nothing: every command the gate cannot read waits for you." } : { id: "layers", name: "Answers before you", status: "ok", detail: "the gate rules Pi runs are northernaut-pi 59840fb or later" });
 
 	const servers = mcpServerNames(piDir);
 	if (!servers) out.push({ id: "mcp", name: "MCP servers", status: "warn", detail: "no mcp.json", hint: "Add servers to mcp.json in Pi's agent folder (Arc for UI work)." });

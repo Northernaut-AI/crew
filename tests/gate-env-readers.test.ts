@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { envReaderFor, precedentsFor, readsEnvAny, recordDecisions } from "../src/decisions.ts";
+import { envReaderFor, layersRulesProblem, precedentsFor, readsEnvAny, recordDecisions } from "../src/decisions.ts";
+import { checkHealth } from "../src/panel/health.ts";
+import { pathToFileURL } from "node:url";
 import { judgeRefusal } from "../src/flow-judge.ts";
 import { gateRulesRepo } from "../src/gate-proof.ts";
 import type { Job } from "../src/types.ts";
@@ -79,5 +81,35 @@ describe("#217: the judge and the precedents ask the gate's environment readers 
 		assert.equal(readsEnvAny("cat notes.txt", fixtureRules, cwd), true);
 		const none = await envReaderFor(cwd, join(tmpdir(), "no-such-pi"));
 		for (const c of ["cat notes.txt", "npm test", "git status"]) assert.equal(none(c), true, `no rules: every command counts as a reader, so nothing is granted or replayed (${c})`);
+	});
+});
+
+describe("review N2: rules too old for the layers are reported, not silent", () => {
+	/** A checkout whose gate rules are the ab2a368 fixture: the gate contract, none of what the layers need. */
+	function oldPiRepo(): string {
+		const dir = mkdtempSync(join(tmpdir(), "crew-old-pi-"));
+		mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
+		writeFileSync(join(dir, "extensions", "lib", "gate-rules.ts"), `export * from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "fixtures", "gate-rules-ab2a368.ts")).href)};\n`);
+		return dir;
+	}
+
+	test("layersRulesProblem: none for 59840fb rules; plain words for older or missing ones", async () => {
+		assert.equal(await layersRulesProblem(fakePiRepo()), undefined);
+		const old = oldPiRepo();
+		assert.match((await layersRulesProblem(old)) ?? "", new RegExp(`^your northernaut-pi \\(${old.replaceAll("\\", "\\\\")}\\) is older than crew needs \\(59840fb: no .*printsEnvironment.*\\); crew asks you for every command it cannot check; update it with \`pi update\``));
+		assert.match((await layersRulesProblem(join(tmpdir(), "no-such-pi"))) ?? "", /^crew found no northernaut-pi gate rules at .*; crew asks you for every command it cannot check/);
+		const env = await envReaderFor(mkdtempSync(join(tmpdir(), "crew-cwd-")), old);
+		assert.equal(env("npm test"), true, "the behaviour stays fail-closed");
+	});
+
+	test("the panel's System health check says so", async () => {
+		const home = mkdtempSync(join(tmpdir(), "crew-health-"));
+		const exec = async () => ({ code: 0, out: "pi 1.4.0", err: "" });
+		const checks = await checkHealth({ home, piDir: join(home, "pi"), exec, env: { CREW_PI: "pi" }, piRepo: join(home, "no-pi"), layersRepo: oldPiRepo() });
+		const layers = checks.find((c) => c.id === "layers");
+		assert.equal(layers?.status, "warn");
+		assert.match(layers?.detail ?? "", /older than crew needs/);
+		const fresh = await checkHealth({ home, piDir: join(home, "pi"), exec, env: { CREW_PI: "pi" }, piRepo: join(home, "no-pi"), layersRepo: fakePiRepo() });
+		assert.equal(fresh.find((c) => c.id === "layers")?.status, "ok");
 	});
 });
