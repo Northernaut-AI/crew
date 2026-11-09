@@ -6,7 +6,7 @@ import { describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { type BoardIssue, type GhBoard, runBoard, startIssue } from "../src/board.ts";
-import { askCostCap, capHandedOver, capReached, checkCostCap, openReservations, remainingUsd, RESERVATION_MAX_AGE_MS, RESERVATIONS_LOCK_WAIT_MS, reservationsFile, reservedUsd, reserveBudget, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, windowStart } from "../src/budget.ts";
+import { askCostCap, capHandedOver, capReached, checkCostCap, dropFile, openReservations, remainingUsd, RESERVATION_MAX_AGE_MS, RESERVATIONS_LOCK_WAIT_MS, reservationsFile, reservedUsd, reserveBudget, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, windowStart } from "../src/budget.ts";
 import { ciMain } from "../src/ci.ts";
 import { deleteJob, refusedInStep } from "../src/cli.ts";
 import { sendCostCap, withJobLock } from "../src/job-lock.ts";
@@ -570,6 +570,26 @@ for (const end = Date.now() + 90_000; readdirSync(home).filter((f) => f.startsWi
 		assert.equal(existsSync(reservationsFile(m.home)), false, "nothing written");
 		assert.deepEqual(readdirSync(m.home).filter((f) => f.endsWith(".tmp")), [], "no temporary file left");
 		if (other && other.exitCode === null) await new Promise((r) => other?.on("exit", r));
+	});
+
+	test("#225 review: a release that cannot take the lock marks the reservation released; others see it free at once, and the next holder removes it", async (t) => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const lock = join(m.store.dir, "spend-reservations.lock");
+		const a = await reserveBudget(job("j202611080000aaaa"), planner("a"), m.store, { lockWaitMs: 300 });
+		assert.equal(a.usd, 10);
+		writeFileSync(lock, JSON.stringify({ token: "other", pid: 1, startedAt: new Date().toISOString() })); // held past the wait limit
+		const errors = t.mock.method(console, "error", () => undefined);
+		await a.release();
+		assert.match(String(errors.mock.calls[0]?.arguments[0]), /could not take the lock to release the spending reservation of a-planner-r1 .*marked released/);
+		assert.deepEqual(openReservations(m.home), [], "released for every reader at once");
+		assert.equal(remainingUsd(job("j202611080000bbbb"), m.store), 10, "another job's step is not held back");
+		assert.match(readFileSync(reservationsFile(m.home), "utf8"), /aaaa/, "still in the file: no lock to write it");
+		rmSync(lock);
+		const b = await reserveBudget(job("j202611080000bbbb"), planner("b"), m.store);
+		assert.equal(b.usd, 10);
+		assert.deepEqual(JSON.parse(readFileSync(reservationsFile(m.home), "utf8")).map((r: { job: string }) => r.job), ["j202611080000bbbb"], "the next holder removed it");
+		assert.deepEqual([existsSync(dropFile(m.home)), existsSync(`${dropFile(m.home)}.taken`)], [false, false], "and the marks");
+		await b.release();
 	});
 
 	test("crew stats shows the reservations next to the spend, in its line and its JSON", async () => {
