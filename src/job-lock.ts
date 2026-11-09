@@ -39,6 +39,39 @@ export function lockHolder(dir: string, id: string): number | undefined {
 	}
 }
 
+/** A takeover marker older than this was left by a process that died while it took a lock over; it is removed. */
+const TAKEOVER_STALE_MS = 1_000;
+
+/**
+ * Removes a stale lock, one process at a time: under `<id>.lock.takeover`, created exclusively, the lock is looked at again and removed only
+ * if it is still stale. Without the marker, a process that saw the old lock stale could remove the fresh lock another process had just
+ * created in its place, and both would hold it (review: take() race). A process that finds the marker taken just tries again.
+ */
+function takeOverStale(dir: string, id: string, token: string): void {
+	const marker = `${lockFile(dir, id)}.takeover`;
+	try {
+		writeFileSync(marker, token, { flag: "wx" });
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+		try {
+			// shortcut: two processes that both find an old marker can both remove it; only after a crash mid-takeover. Upgrade with an OS lock.
+			if (Date.now() - statSync(marker).mtimeMs >= TAKEOVER_STALE_MS) rmSync(marker, { force: true });
+		} catch {
+			// it went meanwhile
+		}
+		return;
+	}
+	try {
+		if (lockHolder(dir, id) === undefined) rmSync(lockFile(dir, id), { force: true });
+	} finally {
+		try {
+			if (readFileSync(marker, "utf8") === token) rmSync(marker, { force: true });
+		} catch {
+			// removed as old by another process: not ours to remove any more
+		}
+	}
+}
+
 function take(dir: string, id: string, token: string): void {
 	const file = lockFile(dir, id);
 	for (let attempt = 0; attempt < 3; attempt++) {
@@ -49,13 +82,7 @@ function take(dir: string, id: string, token: string): void {
 			if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
 			const pid = lockHolder(dir, id);
 			if (pid) throw new Error(`Job ${id} is being run by another crew process${pid > 0 ? ` (pid ${pid})` : ""}. Wait for it to stop, or reject the job to stop it.`);
-			// Stale: move it aside first. Of two processes that both saw it stale, only one rename succeeds, and the file it creates is new.
-			try {
-				renameSync(file, `${file}.${token}.stale`);
-				rmSync(`${file}.${token}.stale`, { force: true });
-			} catch {
-				// the other process moved it: try to create ours again
-			}
+			takeOverStale(dir, id, token);
 		}
 	}
 	throw new Error(`Job ${id}: could not take its lock`);
