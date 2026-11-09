@@ -136,6 +136,31 @@ describe("panel health", () => {
 		assert.doesNotMatch(JSON.stringify(ok), /SECRET/);
 	});
 
+	test("#212: Provider logins: Pi's `auth check` for each provider of the configured models, by name and ready only; never --credentials", { skip: process.platform === "win32" ? "the .cmd form is checked by the Claude Code Jev test" : false }, async () => {
+		const { home, piDir } = fixture();
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ models: { reviewer: "google/gemini-3-pro" }, repos: { [home]: { models: { worker: { model: "openai/gpt-6-sol", fallback: "xai/grok-5" } } } } }));
+		const seen: string[] = [];
+		const ready = new Set(["anthropic", "openai", "google", "xai"]);
+		const exec: Exec = async (cmd, args) => {
+			seen.push(`${cmd} ${args.join(" ")}`);
+			const p = /^auth check --provider (\S+) --json$/.exec(args.join(" "))?.[1];
+			return cmd === "pi-fake" && p && ready.has(p) ? { code: 0, out: `{"status":"ready","provider":"${p}","authType":"SECRET-TYPE"}` } : { code: 1, out: `{"status":"not_ready","provider":"${p}","reason":"credentials_not_configured"}` };
+		};
+		const row = async (env: Record<string, string> = {}) => byId(await checkHealth({ home, piDir, exec, env: { CREW_PI: "pi-fake", ...env }, piRepo: join(home, "no-pi") }), "providers");
+		assert.deepEqual(await row(), { id: "providers", name: "Provider logins", status: "ok", detail: "ready in Pi: anthropic, google, openai, xai" }, "the defaults' providers, the global models and a folder's, its fallback too");
+		ready.delete("google");
+		ready.delete("xai");
+		const some = await row();
+		assert.deepEqual([some.status, some.detail], ["warn", "not ready in Pi: google, xai; ready: anthropic, openai"]);
+		assert.match(some.hint ?? "", /\/login/);
+		assert.ok(!seen.some((c) => /--credentials|print-api-key/.test(c)), "never a command that prints a key");
+		assert.doesNotMatch(JSON.stringify(some), /SECRET|credentials_not_configured/, "Pi's output is never shown");
+		seen.length = 0;
+		await row({ CREW_ENGINE: "claude" });
+		assert.ok(!seen.includes("pi-fake auth check --provider anthropic --json"), "with the Claude Code engine, anthropic logs in through Claude Code");
+		assert.ok(seen.includes("pi-fake auth check --provider openai --json"));
+	});
+
 	test("a command that hangs is cut off by the exec timeout, not by the check", async () => {
 		const { home, piDir } = fixture();
 		const exec: Exec = async () => ({ code: -1, out: "timeout" });
