@@ -16,6 +16,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { CommandAsk, NotGrantable } from "../types.ts";
 import { readsEnv } from "./env-readers.ts";
+import { takesBash, takesCrew } from "./gate-probes.ts";
+
+export { takesBash, takesCrew };
 
 /** Crew's changes to the gate's Tier 2 list (northernaut-pi `Tier2Extra`, ADR 0004): a plain list adds globs; `{ add, exclude }` also leaves built-in entries out. */
 export type Tier2Extra = string[] | { add: string[]; exclude: string[] };
@@ -26,9 +29,10 @@ export interface GateRules {
 	isDangerous(command: string): boolean;
 	/**
 	 * `cwd` and `bash`: northernaut-pi bfd6f12 and later (ADR 0007). `platform` and `fsr`, the gate's resolver: 3edf66f and later (#43: a
-	 * link to an environment file, a recursive read from `/` or `/proc`; `takesResolver`). Older rules ignore the arguments.
+	 * link to an environment file, a recursive read from `/` or `/proc`; `takesResolver`). `crew`: 6438b4f and later (#48: a recursive read
+	 * that reaches a credential file in the project is not read-only; `takesCrew`). Older rules ignore the arguments.
 	 */
-	isReadOnly(command: string, cwd?: string, bash?: boolean, platform?: NodeJS.Platform, fsr?: unknown): boolean;
+	isReadOnly(command: string, cwd?: string, bash?: boolean, platform?: NodeJS.Platform, fsr?: unknown, crew?: boolean): boolean;
 	isAllowedCommand(command: string, allowed: string[]): boolean;
 	parseAllowedCommands(raw: string | undefined): string[];
 	/**
@@ -60,6 +64,8 @@ export interface GateRules {
 	readsFileOperands?(words: string[], platform?: NodeJS.Platform): boolean;
 	readerLinkHits?(cwd: string, words: string[], fsr: unknown): string[];
 	printsEnvironment?(command: string): boolean;
+	/** northernaut-pi 6438b4f (#48): the first credential file a recursive read (`grep -r`, `rg -uu`...) reaches below its starts, or `unchecked`. */
+	recursiveCredentialRead?(cwd: string, words: string[], fsr: unknown): string | undefined;
 	/** The gate's list for `cwd`; only `takesTier2Exclude` calls it. */
 	tier2Globs?(cwd: string, extra: Tier2Extra): string[];
 }
@@ -96,32 +102,12 @@ export function takesResolver(rules: Pick<GateRules, "isReadOnly" | "RealPaths" 
 }
 
 /**
- * `isReadOnly` as the Pi gate calls it: with `cwd`, `bash` (true for the bash tool, false for PowerShell), the platform and this call's
- * resolver `fsr`. Rules with no resolver check (`takesResolver`) give no read-only shortcut at all: they cannot see a link to an
- * environment file, so the command goes on to the Tier 2, allowed and Jev checks (fails closed).
+ * `isReadOnly` as the Pi gate calls it for a crew role: with `cwd`, `bash` (true for the bash tool, false for PowerShell), the platform,
+ * this call's resolver `fsr` and `crew`. Rules with no resolver check (`takesResolver`) or no `crew` (`takesCrew`) give no read-only
+ * shortcut at all: they cannot see a link to an environment file or a recursive read of a `.env`, so the command goes on (fails closed).
  */
 export const readOnlyCommand = (rules: Pick<GateRules, "isReadOnly" | "RealPaths" | "FS_BUDGET">, command: string, cwd: string, bash: boolean, fsr: unknown = new rules.RealPaths(rules.FS_BUDGET)): boolean =>
-	takesResolver(rules) && rules.isReadOnly(command, cwd, bash, process.platform, fsr);
-
-const bashProbe = new WeakMap<object, boolean>();
-/**
- * Do these rules take the path scanners' `bash` argument (northernaut-pi 59840fb)? With it, `>/dev/null` names no path for bash and does
- * for PowerShell; older rules count it either way, and drop only `2>/dev/null`. An error or a third answer: no (fails closed: crew passes
- * false, so a redirect counts as a path and the command asks).
- */
-export function takesBash(rules: Pick<GateRules, "outsidePathsInCommand" | "RealPaths" | "FS_BUDGET">): boolean {
-	const known = bashProbe.get(rules);
-	if (known !== undefined) return known;
-	let takes = false;
-	try {
-		const scan = (bash: boolean) => rules.outsidePathsInCommand(NO_MAP, "ls >/dev/null", new rules.RealPaths(rules.FS_BUDGET), bash).length;
-		takes = scan(true) === 0 && scan(false) > 0;
-	} catch {
-		takes = false;
-	}
-	bashProbe.set(rules, takes);
-	return takes;
-}
+	takesResolver(rules) && takesCrew(rules) && rules.isReadOnly(command, cwd, bash, process.platform, fsr, true);
 
 /** A reader's operands that the gate's step 4 refuses (northernaut-pi 59840fb, `readerLinkHits`): none with older rules, which have no such check. */
 function readerLinks(rules: GateRules, command: string, cwd: string, fsr: unknown): string[] {
@@ -133,7 +119,8 @@ function readerLinks(rules: GateRules, command: string, cwd: string, fsr: unknow
 /**
  * The gate's step 5 (northernaut-pi 59840fb): refused before any grant, so no person's grant lets it through. A word that leads to an
  * environment file through a link, a reader's file operand that is any link the resolver cannot clear, a recursive read from `/` or
- * `/proc`, or a command that only prints the environment (`printsEnvironment`). False with rules that have no step 5: their order stays.
+ * `/proc`, or a command that only prints the environment (`printsEnvironment`); from 6438b4f a recursive read that reaches a credential
+ * file in the project (`recursiveCredentialRead`, crew roles only). False with rules that have no step 5: their order stays.
  */
 export function refusedBeforeGrants(rules: JevRules & Pick<GateRules, "readsFileOperands" | "printsEnvironment">, command: string, cwd: string, fsr: unknown): boolean {
 	const { shellSegments, environFileLink, recursiveEnvironReader, readsFileOperands, printsEnvironment } = rules;
@@ -141,14 +128,15 @@ export function refusedBeforeGrants(rules: JevRules & Pick<GateRules, "readsFile
 	const segments = shellSegments(command);
 	if (environFileLink(cwd, segments.flatMap((w) => w.slice(1)), fsr) === "environ") return true;
 	if (environFileLink(cwd, segments.filter((w) => readsFileOperands(w, process.platform)).flatMap((w) => w.slice(1)), fsr) !== undefined) return true;
+	if (typeof rules.recursiveCredentialRead === "function" && segments.some((w) => rules.recursiveCredentialRead!(cwd, w, fsr) !== undefined)) return true;
 	return segments.some((w) => ![undefined, "follows"].includes(recursiveEnvironReader(cwd, w, fsr))) || printsEnvironment(command);
 }
 
 /** The functions and the class DurableEngine checks for before it trusts a gate-rules file (and FS_BUDGET, a number). */
 export const GATE_RULE_NAMES = ["isOutbound", "isDangerous", "isReadOnly", "isAllowedCommand", "parseAllowedCommands", "tier2PathsInCommand", "isTier2Path", "outsidePathsInCommand", "crewStateHit", "parseTier2Globs", "shellWords", "RealPaths"] as const;
 
-/** What crew's layers and Jev need of the rules beyond `GATE_RULE_NAMES` (northernaut-pi 59840fb): without one, they allow nothing (fail closed). */
-export const LAYER_RULE_NAMES = ["readsEnvironment", "shellSegments", "environFileLink", "recursiveEnvironReader", "readsFileOperands", "readerLinkHits", "printsEnvironment"] as const;
+/** What crew's layers and Jev need of the rules beyond `GATE_RULE_NAMES` (northernaut-pi 6438b4f): without one, they allow nothing (fail closed). */
+export const LAYER_RULE_NAMES = ["readsEnvironment", "shellSegments", "environFileLink", "recursiveEnvironReader", "readsFileOperands", "readerLinkHits", "printsEnvironment", "recursiveCredentialRead"] as const;
 export const missingLayerRules = (rules: Record<string, unknown>): string[] => LAYER_RULE_NAMES.filter((n) => typeof rules[n] !== "function");
 
 /** What a loaded gate-rules module lacks of the ab2a368 contract (#22), by name; empty when it has all. DurableEngine and the panel's health check use it. */
@@ -251,7 +239,7 @@ export const JEV_THRESHOLD = 0.3;
 export const JEV_MAX_CHARS = 4000;
 
 /** The rules `needsJev` reads: the environment readers, and the gate's step 6 with the file system in view. */
-export type JevRules = Partial<Pick<GateRules, "readsEnvironment" | "shellSegments" | "environFileLink" | "recursiveEnvironReader" | "RealPaths" | "FS_BUDGET" | "readsFileOperands" | "readerLinkHits" | "printsEnvironment">>; // each one checked before use
+export type JevRules = Partial<Pick<GateRules, "readsEnvironment" | "shellSegments" | "environFileLink" | "recursiveEnvironReader" | "RealPaths" | "FS_BUDGET" | "readsFileOperands" | "readerLinkHits" | "printsEnvironment" | "recursiveCredentialRead">>; // each one checked before use
 
 /**
  * The gate's refusal of a command its rules leave unchecked: the one command the Pi gate asks Jev about, after every other rule (#205).
@@ -273,16 +261,17 @@ export function needsJev(reason: string | undefined, command: string, rules: Jev
  * through a link (also a dangling one, or a `..` after one, `environFileLink`), or a recursive read from `/`, `/proc` or below
  * (`recursiveEnvironReader`; one that only follows links goes to Jev, as there); from northernaut-pi 59840fb also a command that only prints
  * the environment (`printsEnvironment`) and a reader's operand that is a credential file or a link out of the project or to Tier 2
- * (`readerLinkHits`). With one resolver for the call. Rules without these functions: true, so the command is refused before Jev, and the
+ * (`readerLinkHits`); from 6438b4f a recursive read that reaches a credential file in the project (`recursiveCredentialRead`). With one
+ * resolver for the call. Rules without these functions: true, so the command is refused before Jev, and the
  * judge and the precedents allow nothing (fails closed).
  */
 export function readsEnvironFiles(rules: JevRules | undefined, command: string, cwd: string): boolean {
-	const { shellSegments, environFileLink, recursiveEnvironReader, readsFileOperands, readerLinkHits, printsEnvironment } = rules ?? {};
+	const { shellSegments, environFileLink, recursiveEnvironReader, readsFileOperands, readerLinkHits, printsEnvironment, recursiveCredentialRead } = rules ?? {};
 	if (!rules || typeof shellSegments !== "function" || typeof environFileLink !== "function" || typeof recursiveEnvironReader !== "function" || typeof rules.RealPaths !== "function" || typeof rules.FS_BUDGET !== "number") return true;
-	if (typeof readsFileOperands !== "function" || typeof readerLinkHits !== "function" || typeof printsEnvironment !== "function") return true;
+	if (typeof readsFileOperands !== "function" || typeof readerLinkHits !== "function" || typeof printsEnvironment !== "function" || typeof recursiveCredentialRead !== "function") return true;
 	const fsr = new rules.RealPaths(rules.FS_BUDGET);
 	const segments = shellSegments(command);
-	if (printsEnvironment(command) || segments.some((w) => readsFileOperands(w, process.platform) && readerLinkHits(cwd, w, fsr).length > 0)) return true;
+	if (printsEnvironment(command) || segments.some((w) => (readsFileOperands(w, process.platform) && readerLinkHits(cwd, w, fsr).length > 0) || recursiveCredentialRead(cwd, w, fsr) !== undefined)) return true;
 	return environFileLink(cwd, segments.flatMap((w) => w.slice(1)), fsr) !== undefined || segments.some((w) => ![undefined, "follows"].includes(recursiveEnvironReader(cwd, w, fsr)));
 }
 

@@ -35,7 +35,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const PLUGIN = "crew-roles";
 
 /** The files of the gate's snapshot, from this folder: the hook and what it imports. The gate rules come from northernaut-pi. */
-const GATE_FILES = ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts"];
+const GATE_FILES = ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"];
 
 /** Phase 1 is Anthropic's own service only: these point Claude Code at another endpoint or vendor. */
 const REFUSED_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
