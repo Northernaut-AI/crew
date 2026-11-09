@@ -389,6 +389,9 @@ describe("layer 2: the judge (#208)", () => {
 		for (const c of ['nix-shell --run "X=1 node -e 1"', 'nix-shell --run "(node -e 1)"', 'tmux new "X=1 python3 -c 1"', 'echo "X=1 node -e 1"', 'echo "(node -e 1)"', 'git log --grep "X=1 python3 -c 1"', 'rg "a; pythonw -c 1" src'])
 			assert.ok(commandStop(c, []), c);
 		assert.match(commandStop('echo "X=1 node -e 1"', []) ?? "", /quoted argument could run a program/);
+		// I-C: coverage, tox and nox run other code.
+		for (const c of ["python3 -m coverage run -m pip install evilpkg", "python3 -m coverage run -m http.server 8000", "python3 -m coverage report", "python3 -m tox", "python3 -m nox"])
+			assert.match(commandStop(c, []) ?? "", /form crew does not read as plain/, c);
 		// The options of known programs that run another program.
 		for (const c of ["rg --pre ./x.sh foo src", "rg --pre=x foo", "sort --compress-program x a.txt", "find . -exec node {} +", "find . -execdir x", "go test -exec x ./...", "go vet -vettool x", "cargo test --config x", "gh api repos/x", "gh pr merge 1", "git difftool", "git rebase -x x main", "git grep -O x foo", "pytest -p x", "npm test -- --import=data:x", "pnpm add x", "yarn watch"])
 			assert.ok(commandStop(c, []), c);

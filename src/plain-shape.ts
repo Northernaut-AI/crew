@@ -16,8 +16,8 @@ const SHELLS = ["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "pwsh
 const SHELL_WORDS = new Set([...SHELLS, "eval", "exec", "xargs", "env", "sudo", "doas", "nohup", "time", "timeout", "nice", "builtin"]);
 /** The interpreters on the program list: code from a pipe into one is not plain. */
 const INTERPRETERS = new Set(["node", "python", "python3", "deno", "bun"]);
-/** The Python tool modules `python -m` may run (fix round 4, review M1): no server, no archive tool, no file rewriter. */
-const PY_MODULES = new Set(["pytest", "unittest", "mypy", "ruff", "black", "flake8", "pylint", "coverage", "tox", "nox"]);
+/** The Python tool modules `python -m` may run (review M1, fix round 5): no server, no archive tool, no file rewriter, no runner of other code (coverage, tox, nox). */
+const PY_MODULES = new Set(["pytest", "unittest", "mypy", "ruff", "black", "flake8", "pylint"]);
 const VERSION_FLAGS = new Set(["--version", "-V", "--help"]);
 
 /** The repo's own script names (`<pm> run <name>`): those the repo-scripts rule grants (src/repo-scripts.ts), from a job's `repoCommands`. */
