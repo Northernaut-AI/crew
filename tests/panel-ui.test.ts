@@ -486,6 +486,8 @@ describe("panel UI files", () => {
 		for (const l of lines) assert.ok(l.length <= 75, `${l.length} characters, over two lines beside a switch on a phone: ${l}`);
 		assert.match(autoMergeSection({}), /<p class="when-on warn" id="s-merge-on">Crew merges its own PRs when checks pass\. Label crew:hold to stop one\.<\/p>/, "M6: how to stop one merge, next to the switch");
 		assert.match(autoMergeSection({}), /<p class="when-on" id="s-merge-scope">Not issue, CI, fix or list jobs, nor one you approved a step in\.<\/p>/, "#262: the on-text names what auto merge leaves out");
+		assert.match(autoMergeSection({}), /<p class="when-on" id="s-merge-skip">Unless you chose Merge it for me on that job\.<\/p>/, "#276 review M3, ADR 0028: a job set to Merge it for me is merged although you approved a step");
+		assert.match(autoMergeSection({}), /aria-describedby="s-merge-off s-merge-on s-merge-scope s-merge-skip"/);
 		assert.doesNotMatch(autoMergeSection({}) + layersSection({}), /<details/, "the rules are in the handbook now, not folded into the form");
 		const chapter = (c: string) => readFileSync(new URL(`../docs/handbook/${c}.md`, import.meta.url), "utf8");
 		const links = new Set(files.flatMap((f) => [...f.matchAll(/(?:learnMore\("|\/docs#|doc: ")([\w-]+)\/([\w-]+)"/g)].map((m) => `${m[1]}/${m[2]}`)));
@@ -1297,7 +1299,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	});
 
 	test("Merge my PRs: on by default, a folder's own value first, saved only when it changed, keyboard and label", () => {
-		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on s-merge-scope" data-initial="1" checked>/);
+		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on s-merge-scope s-merge-skip" data-initial="1" checked>/);
 		assert.match(autoMergeSection({ autoMerge: false }), /data-initial="0" >/);
 		assert.match(autoMergeSection({ autoMerge: true }), /data-initial="1" checked/);
 		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", { autoMerge: false }), /Merge my PRs in app<\/label>[\s\S]*data-initial="0" >/);
