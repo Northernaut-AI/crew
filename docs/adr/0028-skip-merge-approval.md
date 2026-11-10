@@ -60,4 +60,4 @@ The PR body and the job page say "merged with no person approving" when crew mer
 ## Consequences
 Easier: a person can get one job merged with no tap, even after they approved its plan, and every refusal says why on the job page.
 Harder: the flag is a new route to `main`. Tests pin the sources: the flag from `.crew.json`, issue text or a worker step is ignored, and each refusal (failing check, new head commit, Tier 2, cost over the cap, issue job) was broken once in a mutation run to prove its test fails.
-Risk that remains: a reviewer model that approves bad code and checks that do not cover it. The flag is off by default and shows a red warning on the New job form. The code owner watches `src/auto-merge.ts`, `src/flow-new-job.ts` and `src/run-options.ts` (Tier 2).
+Risk that remains: a reviewer model that approves bad code and checks that do not cover it. The flag is off by default and shows a red warning on the New job form. The code owner watches `src/auto-merge.ts` and `src/flow-new-job.ts` (Tier 2).
