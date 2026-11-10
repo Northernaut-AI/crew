@@ -129,7 +129,7 @@ Where a job stops, and the note it leaves.
 | `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
 | `withPushUrlNote` | The push approval note names a changed push URL, and the line a review fix will post on each thread after the push. |
-| `measureTestsBefore` | The tests before the first worker step (`testsBefore`). In a job crew moved into a worktree (#115, review I4) a failure there does not turn the gate off (`testsFail`), and the next note says the tests could not run before and why. |
+| `measureTestsBefore` | The tests before the planner step (`testsBefore`, which the planner prompt states, #184); for a job saved before, before the first worker step. In a job crew moved into a worktree (#115, review I4) a failure there does not turn the gate off (`testsFail`), and the next note says the tests could not run before and why. |
 | `doneNote` | A done job whose origin is no GitHub host says ``pushed `crew/<job>` to origin; no PR: origin is not a GitHub host`` (#223). A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, and in a sentence of its own what it refused for touching crew's own state. |
@@ -789,7 +789,7 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
-| `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. |
+| `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. The planner gets the tests' result from before the change with `runTests`; the reviewer the plan's `Out of scope:` and `Verify:` lines, fenced as data (#184). |
 | `triagerPrompt` | The triager's text (#114): the task, and every issue and PR crew listed (number, kind, state, title, the start of the body) as data, and the one `crew-triage` block it answers with. |
 | `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |

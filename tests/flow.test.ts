@@ -600,7 +600,7 @@ describe("auto-approve", () => {
 		assert.deepEqual([local.baseRepo, local.repo, local.note], [undefined, "/repo", "could not fetch main from origin: the job starts from your local main (abc1234)"]);
 	});
 
-	test("review I4: in a worktree crew made for the job, tests that could not run before still gate it, and the next note says why", async () => {
+	test("review I4: in a worktree crew made for the job, tests that could not run before still gate it, and the next note (the plan's, #184) says why", async () => {
 		const repo = join(home, "offbase-tests");
 		mkdirSync(repo, { recursive: true });
 		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
@@ -611,14 +611,15 @@ describe("auto-approve", () => {
 			if (offBase) (actions as Actions).prepareBranch = async () => ({ from: "main", sha: "a".repeat(40), note: "your checkout is on feature, not main" });
 			const exits = [1, 1, 0]; // before the work (no dependencies there), after round 1, after round 2
 			const crew = new Crew(new Store(home), engine, actions, () => DEFAULTS, async () => ({ exitCode: exits.shift() ?? 0, output: "Cannot find module" }), new FakeDocker());
-			const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
-			return { job, workers: engine.calls.filter((c) => c.role === "worker").length };
+			const started = await crew.start("t", repo, { runTests: true });
+			const job = await crew.approve(started.id);
+			return { started, job, workers: engine.calls.filter((c) => c.role === "worker").length };
 		};
 		const off = await run(true);
 		assert.equal(off.job.testsBefore, 1);
 		assert.equal(off.workers, 2, "the failing tests sent the job back to the worker: they still gate");
 		assert.equal(off.job.status, "awaiting_push_approval", off.job.note);
-		assert.match(off.job.note ?? "", /^the tests could not run before the change \(`npm test` exit 1 in the job's worktree; \.crew\.json sets no worktreeSetup, so no dependencies were installed there\): crew still requires them to pass/);
+		assert.match(off.started.note ?? "", /; the tests could not run before the change \(`npm test` exit 1 in the job's worktree; \.crew\.json sets no worktreeSetup, so no dependencies were installed there\): crew still requires them to pass/);
 		const inPlace = await run(false);
 		assert.equal(inPlace.workers, 1, "in your checkout a suite that failed before cannot block, as before");
 	});

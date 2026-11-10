@@ -133,8 +133,9 @@ export async function openFixPr(actions: Actions, job: Job): Promise<string | un
 }
 
 /**
- * The tests before the first worker step (`testsBefore`). In a job crew moved into a worktree (#115, review I4) they may not run there
- * (no `worktreeSetup`: no dependencies), so a failure does not turn the gate off (`testsFail`); the job's next note says so and why.
+ * The tests before the planner step (`testsBefore`, #184; a job saved before: before the first worker step). In a job crew moved into a
+ * worktree (#115, review I4) they may not run there (no `worktreeSetup`: no dependencies), so a failure does not turn the gate off
+ * (`testsFail`); the job's next note says so and why.
  */
 export async function measureTestsBefore(actions: Actions, job: Job, runner: TestRunner, worktreeSetup: string[], save: () => void): Promise<void> {
 	job.testsBefore = (await runTestsTidy(actions, job.repo, job.testCommand!, runner)).exitCode;

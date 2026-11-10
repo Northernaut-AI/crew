@@ -30,7 +30,7 @@ A reviewer gets the plan, the task, the test result, and the last review. Crew a
 | After the first review, less can block. | An open `[must]` item of the last review, or a problem that the new changes caused. A new point on code the last review read goes to an issue, unless it is a security problem. |
 | All other points go to `crew-issues`. | Crew files them as issues. See [Issues a job finds](issues.md). |
 
-These rules are text for the model, except the first: crew enforces the first rule itself.
+These rules are text for the model, except the first: crew enforces the first rule itself. The reviewer also gets the approved plan's `Out of scope:` and `Verify:` lines, fenced as data (#184).
 
 ## Local jobs: commits and tests
 
@@ -38,7 +38,7 @@ The permission gate can block `git commit` and test commands in a step, so crew 
 
 - Crew commits what each worker round leaves, as the fixed crew identity, with repo hooks off. A worker that committed leaves nothing to commit.
 - Crew reads the test command once at the start (`product-pack.yml` `commands.test`, else the `test` script in `package.json`).
-- Crew runs the test command before the first worker step. If it fails there, the suite cannot block the job, and the reviewer is told.
+- Crew runs the test command before the planner step, and the planner is told the result (#184). If it fails there, the suite cannot block the job, and the reviewer is told.
 - Crew runs it again on each new commit, before the review. A failure goes back to the worker, with the end of the output, at most 2 times. Then the job stops at `needs_human`.
 - A job with a `sandbox` does not get these test runs: they would run the worker's code on the host.
 
