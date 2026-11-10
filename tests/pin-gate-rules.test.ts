@@ -220,6 +220,29 @@ describe("the northernaut-pi pin on both engines", () => {
 		for (const [tool, input] of cases(noEnv)) assert.equal(cc(noEnv, tool, tool === "Read" ? { file_path: String(input.file_path).replace(".env", "a.ts") } : input), undefined, `${tool} ${JSON.stringify(input)}`);
 	});
 
+	test("a Grep with a positive glob on a path the rules would rewrite keeps grep's other checks: .git, a token URL, /proc (review C2)", () => {
+		const repo = join(tmp, "c2");
+		for (const f of ["a\u00A0b", "[c]"]) {
+			mkdirSync(join(repo, f, "x"), { recursive: true });
+			writeFileSync(join(repo, f, "x", "a.ts"), "export const foo = 1;\n");
+			gitIn(join(repo, f), "init", "-q");
+			gitIn(join(repo, f), "remote", "add", "origin", "https://x-access-token:not-a-real-token@example.com/o/c.git");
+		}
+		mkdirSync(join(repo, "[d]"), { recursive: true });
+		writeFileSync(join(repo, "[d]", "a.ts"), "export const foo = 1;\n");
+		gitIn(repo, "init", "-q");
+		const cc = (input: Record<string, unknown>) => claudeDecision({ tool: "Grep", input: { pattern: "x", ...input }, cwd: repo }, ctx([], repo), gate);
+		for (const path of ["a\u00A0b/.git", "[c]/.git"]) assert.match(cc({ path, glob: "config" }) ?? "", /^Credential file \(blocked: no UI to confirm\): .*\(a recursive read inside \.git\) \(the path as Claude Code reads it\)$/, path);
+		for (const path of ["a\u00A0b", "[c]"]) assert.match(cc({ path, glob: "*.ts" }) ?? "", /URLs hold a token\) \(the path as Claude Code reads it\)$/, path);
+		assert.equal(cc({ path: "[d]", glob: "*.ts" }), undefined, "a plain literal folder");
+		// A project at `/`, the one place a /proc path is inside it: a link with a rewritten name that leads to /proc/self.
+		if (process.platform !== "win32") {
+			symlinkSync("/proc/self", join(repo, "p\u00A0q"));
+			const atRoot = claudeDecision({ tool: "Grep", input: { pattern: "PATH", path: join(repo, "p\u00A0q"), glob: "environ" }, cwd: "/" }, ctx([], "/"), gate);
+			assert.match(atRoot ?? "", /\(a process environment file\) \(the path as Claude Code reads it\)$/);
+		}
+	});
+
 	test("a path with glob characters is checked as written only: a .env in the folder the rules would expand it to does not refuse it (M4)", () => {
 		const repo = join(tmp, "m4");
 		mkdirSync(join(repo, "app", "[sl]"), { recursive: true });

@@ -154,15 +154,16 @@ function claudePaths(raw: string, root: string): string[] {
 
 /**
  * What the pinned rules rewrite in a tool path that Claude Code reads as written (89befc8): glob characters, which `globPaths` expands
- * (`{` too, to fail closed), the Unicode spaces `piPath` makes a plain space, and a leading `@`, which it drops (moot for the absolute
- * paths crew hands it, kept to fail closed). Its other rewrites (`~`, `file://`, `/c/` on Windows) need a start an absolute path never has.
+ * (`{` too, to fail closed), the Unicode spaces `piPath` makes a plain space, and a leading `@`, which it drops: never on the absolute
+ * paths crew hands it, but on the file name `literalPathHit` hands it as a word (`@x` would be checked as `x`). Its other rewrites (`~`,
+ * `file://`, `/c/` on Windows) need a start that neither has.
  */
 const PATH_REWRITES = /[*?[{\u00A0\u2000-\u200A\u202F\u205F\u3000]|^@/;
 
 /**
  * Reviews I2 and C1 of #243 (northernaut-pi #67): the rules rewrite such a path (`app/[slug]/.env` was checked as `app/s/.env`), while
  * Claude Code reads it as written. So it is checked from its own real folder instead, where the word the rules see has nothing to rewrite:
- * a folder as Pi's tool on `.` (a Grep with a positive glob: crew's walk of `.` with its filters), a file as Pi's tool on its name, as given
+ * a folder as Pi's tool on `.` (a Grep with a positive glob: its other checks, then crew's walk of `.` with its filters), a file as Pi's tool on its name, as given
  * and as its link's target. A file name the rules would rewrite counts when it may be a credential name (`.env*`, `.npmrc*`), which fails
  * closed. Throws when the rules lack a check.
  */
@@ -170,6 +171,9 @@ function literalPathHit(tool: string, abs: string, input: Record<string, unknown
 	const check = (dir: string, word: string) => rules.toolReadsCredential!(dir, PI_READ_TOOLS[tool], { ...input, path: word, glob: undefined }, fsr, true);
 	if (isFolder(abs)) {
 		if (!filters.length) return check(realOf(abs), ".");
+		// Every other grep check first (a token URL, `.git`, /proc): `crew` false leaves out only the rules' walk; crew's walk replaces it.
+		const other = rules.toolReadsCredential!(realOf(abs), "grep", { ...input, path: ".", glob: undefined }, fsr, false);
+		if (other !== undefined) return other;
 		const hit = rules.recursiveCredentialRead!(realOf(abs), ["grep", "-r", ...filters, "-e", String(input.pattern ?? ""), "--", "."], fsr);
 		return hit === undefined ? undefined : `${hit} (a Grep glob reads ignored files too)`;
 	}
