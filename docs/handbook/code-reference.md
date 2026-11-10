@@ -181,7 +181,7 @@ Helpers of the dispatcher.
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
 | `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor`; the step's one-time grant (#101) goes in `grantedCommands` (`CREW_GRANTED_COMMANDS`, exact only), and the settings' Tier 2 globs for the job's folder in `tier2Globs` (`CREW_TIER2_GLOBS`, #145). It reads the settings from the crew home it is given. |
-| `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox its step really runs in (`inSandbox`, #186 review C1) or with `testsLocally` (#69). Where it gives a list, `stepRequest` adds the job's `repoCommands` (#176) to the exact grants, after a person's, and sets `scriptShell`. |
+| `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox its step really runs in (`sandboxWidens`, #186 review C1 and I1) or with `testsLocally` (#69). Where it gives a list, `stepRequest` adds the job's `repoCommands` (#176) to the exact grants, after a person's, and sets `scriptShell`. |
 | `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. A one-time grant ends with the step, success or not. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job, or the job runs in a worktree crew made for it (#115, review I4). |
 | `isRunning` | Another process may be saving a job with this status. |
@@ -635,6 +635,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `trialSandbox` | The container of one `crew improve` trial. |
 | `testRunnerFor` | Where crew runs a job's test command: in the job's container for a sandbox job (`docker exec`, `CI=1`), else on the host. `timeoutMs`: `TEST_TIMEOUT_MS` by default; crew improve's test check passes `TRIAL_STEP_TIMEOUT_MS`. |
 | `inSandbox` | Whether the job's next step really runs in a container (#186 review C1): one was started for it (`job.sandbox`) and `sandboxBashProven` holds in the job's folder. The allowed list (`allowedFor`) keys on it, never on `sandboxCfg` alone. |
+| `sandboxWidens` | Whether the sandbox widens the gate's list for this step: `inSandbox` with no network. A sandbox crew chose (`sandboxFrom`: the default, or settings `on`) widens it for `crew run` jobs only; a board or fix job gets the list only when its repo's `.crew.json` chose the sandbox, as before #186 (review I1). |
 
 ## src/budget.ts
 

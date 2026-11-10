@@ -154,6 +154,24 @@ describe("the default sandbox (#186)", () => {
 		assert.equal(dockerProblem(0, ""), undefined);
 	});
 
+	test("the default widens the list for crew run jobs only; a board or fix job runs in the container with no list unless its repo chose the sandbox (review I1)", async () => {
+		const docker = new FakeDocker();
+		const cmds = { allowedCommands: ["npm test"] };
+		const run = job({ id: "j1", ...cmds });
+		const board = job({ id: "j2", issue: 7, ...cmds });
+		const fix = job({ id: "j3", pushTo: "feature-x", ...cmds });
+		for (const j of [run, board, fix]) await prepareSandbox(j, auto, docker, engineWith());
+		assert.deepEqual([run, board, fix].map((j) => [j.sandboxFrom, j.sandbox]), [["default", "crew-j1"], ["default", "crew-j2"], ["default", "crew-j3"]], "all three in the container");
+		assert.deepEqual([run, board, fix].map(allowedFor), [["npm test"], undefined, undefined]);
+		const settingsOn = job({ id: "j4", issue: 7, ...cmds });
+		await prepareSandbox(settingsOn, loadConfig(settingsOn.repo, undefined, { sandbox: "on" }), docker, engineWith());
+		assert.deepEqual([settingsOn.sandboxFrom, settingsOn.sandbox, allowedFor(settingsOn)], ["settings", "crew-j4", undefined], "settings on is not the repo's choice");
+		const repoChose = job({ id: "j5", issue: 7, ...cmds });
+		writeFileSync(join(repoChose.repo, ".crew.json"), JSON.stringify({ sandbox: { image: "node:24-bookworm-slim" } }));
+		await prepareSandbox(repoChose, loadConfig(repoChose.repo, undefined, { sandbox: "on" }), docker, engineWith());
+		assert.deepEqual([repoChose.sandboxFrom, allowedFor(repoChose)], [undefined, ["npm test"]], "the repo's .crew.json: as before #186");
+	});
+
 	test("only crew's settings choose the default: never .crew.json, never the panel; the value is on or off", () => {
 		const repo = checkout();
 		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandboxDefault: "off" }));
@@ -161,6 +179,8 @@ describe("the default sandbox (#186)", () => {
 		assert.equal(loadConfig(repo, undefined, { sandbox: "auto" }).sandboxDefault, "auto");
 		assert.deepEqual(loadConfig(checkout(), undefined, { sandbox: "on" }).sandbox, DEFAULT_SANDBOX);
 		assert.equal(loadConfig(checkout(), undefined, { sandbox: "on" }).sandboxDefault, undefined);
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandbox: { image: "x/y" }, sandboxFrom: "settings" }));
+		assert.equal(loadConfig(repo, undefined, { sandbox: "auto" }).sandboxFrom, undefined, "nor say its sandbox came from the settings");
 		assert.deepEqual(checkSettings({ sandbox: "off" }), { sandbox: "off" });
 		assert.throws(() => checkSettings({ sandbox: false }), /sandbox must be "on" or "off"/);
 		assert.throws(() => updateSettings({}, { sandbox: "off" } as never), /unknown field: sandbox/, "the panel's token must not lower the guard");

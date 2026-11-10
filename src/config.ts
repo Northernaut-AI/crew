@@ -27,6 +27,8 @@ export interface CrewConfig {
 	 * `off` never. Absent (no settings read, as in tests): off, the opt-in from before.
 	 */
 	sandboxDefault?: "auto" | "off";
+	/** `settings`: `sandbox` is DEFAULT_SANDBOX because crew's settings say `on` (#186), not the repo's `.crew.json`. From the settings only. */
+	sandboxFrom?: "settings";
 }
 
 /** A model per role, for the roles it names. */
@@ -202,9 +204,11 @@ export function loadConfig(repo: string, models?: Record<Role, string>, layers: 
 		tools: { ...DEFAULTS.tools, ...(local?.tools ?? {}) },
 	};
 	if (cfg.sandbox && typeof cfg.sandbox === "object") cfg.sandbox = { ...cfg.sandbox, network: "network" in cfg.sandbox ? cfg.sandbox.network : "none" }; // .crew.json may leave it out
-	delete cfg.sandboxDefault; // a worker can write .crew.json: only crew's settings choose the default (#186)
-	if (layers.sandbox === "on") cfg.sandbox ??= { ...DEFAULT_SANDBOX }; // settings `on`: as a `.crew.json` sandbox, so Docker missing fails the job
-	else if (layers.sandbox) cfg.sandboxDefault = layers.sandbox;
+	// A worker can write .crew.json: only crew's settings choose the default, and say where a sandbox came from (#186).
+	delete cfg.sandboxDefault;
+	delete cfg.sandboxFrom;
+	if (layers.sandbox === "on" && !cfg.sandbox) Object.assign(cfg, { sandbox: { ...DEFAULT_SANDBOX }, sandboxFrom: "settings" }); // as a `.crew.json` sandbox: Docker missing fails the job
+	else if (layers.sandbox && layers.sandbox !== "on") cfg.sandboxDefault = layers.sandbox;
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
 	return validateConfig(cfg, source);
 }

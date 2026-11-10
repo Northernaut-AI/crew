@@ -214,6 +214,7 @@ export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCl
 	if (!job.sandboxCfg) {
 		if (!cfg.sandbox) return defaultSandbox(job, cfg, docker, engine);
 		job.sandboxCfg = { image: cfg.sandbox.image, network: cfg.sandbox.network };
+		if (cfg.sandboxFrom) job.sandboxFrom = cfg.sandboxFrom;
 		delete job.sandboxOff;
 	}
 	if (engine) assertSandboxEngine(engine);
@@ -238,10 +239,12 @@ async function defaultSandbox(job: Job, cfg: CrewConfig, docker: DockerCli, engi
 	const probe = await probeDocker(docker);
 	if ("problem" in probe) return runsOnHost(job, probe.problem, "Start Docker Desktop, or set");
 	job.sandboxCfg = { ...DEFAULT_SANDBOX };
+	job.sandboxFrom = "default";
 	try {
 		job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
 	} catch (e) {
 		delete job.sandboxCfg; // nothing ran in it yet: the host, as with Docker down
+		delete job.sandboxFrom;
 		runsOnHost(job, `the sandbox could not start (${e instanceof Error ? e.message : e})`, "Fix that, or set");
 	}
 }
@@ -256,6 +259,13 @@ function runsOnHost(job: Job, why: string, fix: string): void {
  * the proof that Pi's `bash` runs there. Never `sandboxCfg` alone: what widens the gate's list keys on this.
  */
 export const inSandbox = (job: Job, env: NodeJS.ProcessEnv = process.env): boolean => !!job.sandbox && !!job.sandboxCfg && sandboxBashProven(env, job.repo);
+
+/**
+ * Whether the sandbox widens the gate's list for this step (#69): `inSandbox`, with no network. A sandbox crew chose (the default, or
+ * settings `on`) widens it for `crew run` jobs only; a board or fix job acts on other people's text and code, so it gets the list only
+ * when its repo chose the sandbox in `.crew.json`, as before #186 (review I1). It still runs in the container.
+ */
+export const sandboxWidens = (job: Job): boolean => inSandbox(job) && job.sandboxCfg?.network === "none" && (!job.sandboxFrom || (job.issue === undefined && !job.pushTo));
 
 /** An improve trial's container: one per trial worktree, named after its folder. */
 export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<{ name: string; root: string }> {

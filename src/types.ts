@@ -225,6 +225,8 @@ export interface Job {
 	sandboxCfg?: { image: string; network: "none" | "bridge" };
 	/** Why a local job runs without the default sandbox (#186: Docker down, its engine, settings `off`), decided at its first step. */
 	sandboxOff?: string;
+	/** Who chose `sandboxCfg` (#186): crew's default, or settings `on`. Absent: the repo's `.crew.json` (and every job saved before #186). */
+	sandboxFrom?: "default" | "settings";
 	/**
 	 * Local jobs, not fix jobs (#131): at the start, the commit the branch starts from (HEAD after setup: origin/<base>, or your local base when it is
 	 * ahead); then the newest commit of origin/<base> the branch has. A job saved before has none until its next sync point (`git merge-base HEAD origin/<base>`).
