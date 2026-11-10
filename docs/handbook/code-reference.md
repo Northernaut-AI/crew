@@ -1444,6 +1444,7 @@ What the other page files share.
 | `notify` | The message at the bottom: results and errors. |
 | `chip`, `stuckChip`, `short`, `time` | Small render helpers. |
 | `isSplit`, `SPLIT` | Two panes (the inbox and the job) from 768 px up. |
+| `markTab` | Marks the nav item of a screen (`navTab`), and marks it again when the window crosses `RAIL`, where Tools shows or hides. Moved from `app.js`. |
 | `viewHeading` | The screen's first heading, made focusable: a refresh moves the focus there when the control that had it is gone (a card that left Needs you). |
 | `showWaiting` | The tab's waiting count and the page title; a change of the count is said once in the `#live` region. |
 | `sheet`, `closeSheet` | The sheets: native `<dialog>` elements. |
@@ -1576,6 +1577,7 @@ The rows of that section: **Add path** (the button or Enter), **Remove**, the **
 | Name | Purpose |
 | --- | --- |
 | `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab: the list of sections and every section page, as one form (`part` puts each control in the sections it shows on; `#view[data-sec]` and `settings.css` show one section). Its Save button reads every field, as before the split, and **Save paths** of Files that need a person. |
+| `unsavedSections`, `routeFocus` | The sections whose Save changes fields you changed and did not save (the landing marks them **Not saved**, and **Also saves** next to Save changes names the others); while there is one, a refresh or a move between sections keeps the page on screen (`state.settingsShown`). `routeFocus`: what gets the focus after a route change: the field a failed save named (on its own section), else the section's title, else Tools' title. |
 | `jobDefaults` | What the New job boxes start from (`engine` too, #195). |
 | `engineSwitched`, `skipFlags` | The engine select of New job or Settings changed: the skip switches (`checked` and `data-initial`), their note and the proof text under **What proof crew needs** follow that engine's proof. `skipFlags`: what the sheet sends for the skips (`skipsToSend`). |
 | `ENGINE_OPTIONS` | The **Agent engine** choices (`pi`, `claude`) for Settings and New job (#195). |
@@ -1608,7 +1610,7 @@ The panel page: drawing, the address, events and live updates.
 
 | Name | Purpose |
 | --- | --- |
-| `render`, `markTab`, `showWaiting` | Draws the current tab and the count of jobs that wait. |
+| `render`, `showWaiting` | Draws the current tab and the count of jobs that wait. `markTab` is in `core.js` (it marks the nav again when the window crosses `RAIL`). |
 | `paint`, `focusKey` | Puts a screen on the page, and keeps your focus and typing through a refresh. |
 | `showRoute`, `go` | The address names the screen. |
 | `followRun` | Polls a run and shows its output. |
