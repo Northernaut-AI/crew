@@ -43,15 +43,19 @@ export interface HealthOptions {
 
 export { defaultPiDir };
 
-/** Runs a command with no shell and a short time limit. */
+/** Runs a command with no shell and a short time limit. A spawn that throws at once (a .cmd on Windows: EINVAL, #227) is a failed result, never a rejection. */
 export const realExec: Exec = (cmd, args, o = {}) =>
 	new Promise((resolve) => {
-		execFile(cmd, args, { timeout: o.timeout ?? 5000, windowsHide: true, shell: false, maxBuffer: 16 * 1024 * 1024, ...(o.cwd ? { cwd: o.cwd } : {}) }, (err, stdout, stderr) => {
-			const out = `${stdout}${stderr}`;
-			if (!err) return resolve({ code: 0, out });
-			const code = typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : -1;
-			resolve({ code, out: out || err.message });
-		});
+		try {
+			execFile(cmd, args, { timeout: o.timeout ?? 5000, windowsHide: true, shell: false, maxBuffer: 16 * 1024 * 1024, ...(o.cwd ? { cwd: o.cwd } : {}) }, (err, stdout, stderr) => {
+				const out = `${stdout}${stderr}`;
+				if (!err) return resolve({ code: 0, out });
+				const code = typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : -1;
+				resolve({ code, out: out || err.message });
+			});
+		} catch (e) {
+			resolve({ code: -1, out: e instanceof Error ? e.message : String(e) });
+		}
 	});
 
 /** `execFile` cannot start a .cmd by itself. Known limit: a .cmd path with spaces shows as failed here only; jobs are not affected. */
@@ -111,7 +115,7 @@ const JEV_HINT = "Set TYPESAFE_API_KEY, or log in to TypeSafe in Pi (`pi`, then 
 const claudeJevCheck = (from: string | undefined): Check => from ? { id: "claude-jev", name: "Claude Code Jev", status: "ok", detail: `Jev: from ${from}` }
 	: { id: "claude-jev", name: "Claude Code Jev", status: "warn", detail: "Jev: not available (steps park on unchecked commands)", hint: JEV_HINT };
 
-const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";
+export const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";
 
 function readJson(file: string): Record<string, unknown> | undefined {
 	try {

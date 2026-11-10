@@ -52,6 +52,14 @@ describe("repo hygiene", () => {
 		assert.deepEqual(ciAllowedCommands(root, resolveTestCommand(root)), ["npm test", "npm run typecheck"]);
 	});
 
+	test("CI runs the panel's browser check as its own job, and there a missing Playwright fails it (#228)", () => {
+		assert.equal(JSON.parse(read("package.json")).scripts["test:ui"], "node scripts/ui-check.mjs");
+		const ui = read(".github/workflows/ci.yml").split(/^  ui:$/m)[1] ?? "";
+		assert.match(ui, /^\s+- run: npm run test:ui$/m);
+		assert.match(ui, /^\s+CREW_UI_REQUIRED: "1"$/m);
+		assert.match(read("scripts/ui-check.mjs"), /CREW_UI_REQUIRED === "1"/);
+	});
+
 	test("no source file over 400 lines", () => {
 		const big = (readdirSync(new URL("../src", import.meta.url), { recursive: true }) as string[])
 			.filter((f) => f.endsWith(".ts") || /^panel[\\/]ui[\\/].*\.js$/.test(f))

@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
+import { stopText, actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
@@ -212,7 +212,8 @@ describe("panel UI helpers", () => {
 		const jobs = ui("jobs.js");
 		assert.match(jobs, /const active = \[status, q, folder && !byFolder\]\.filter\(Boolean\)\.length;/);
 		assert.match(jobs, /id="filter-toggle" aria-expanded="\$\{!!state\.filtersOpen\}" aria-controls="filter-body">Filter\$\{active \? ` <span class="count">\$\{active\}<span class="sr"> active<\/span><\/span>` : ""\}/);
-		assert.match(jobs, /headRow\(g, i \? "" : toggle\)/, "the button sits in the first heading only");
+		assert.match(jobs, /headRow\(g, `\$\{clearButton\(g\.jobs, g\.path\)\}\$\{i \? "" : toggle\}`\)/, "the button sits in the first heading only (folder view)");
+		assert.match(jobs, /groupHtml\(g, i \? "" : toggle\)/, "and in the status view");
 		assert.match(jobs, /groupHtml\(g, i \? "" : toggle\)/);
 		assert.match(jobs, /<div id="filter-body" class="filter-body\$\{state\.filtersOpen \? " open" : ""\}">[^]*id="f-q"[^]*id="f-status"[^]*viewBtn\("status", "By status"\)[^]*<\/div>\n\t\t<\/div>\n\t\t<button class="fab"/, "search, status, grouping and folders are behind it; New job is not");
 		assert.ok(jobs.indexOf('id="filter-body"') < jobs.indexOf("data-results>"), "the filters stay outside the parts a refresh replaces, so typing keeps the focus");
@@ -243,6 +244,10 @@ describe("panel UI helpers", () => {
 		assert.match(waitReason(parked([{ command: "npm run build", reason: "r", role: "worker", round: 1 }])), /^Asks to run 1 command: npm run build/);
 		assert.equal(waitReason({ status: "awaiting_push_approval", verdict: "APPROVE" }), "The review says APPROVE. Ready to push.");
 		assert.equal(waitReason({ status: "failed", note: "boom\nsecond line" }), "Failed: boom");
+		const stepFailed = { status: "failed", steps: [{ role: "planner", round: 1, status: "done" }, { role: "worker", round: 1, status: "failed", error: "Provider error: 529 overloaded" }] };
+		assert.equal(waitReason(stepFailed), "Failed: Provider error: 529 overloaded", "#228: the step's error, not \"no error text\"");
+		assert.match(explainStop(stepFailed)?.points[0] ?? "", /model provider did not answer \(Provider error: 529 overloaded\)/);
+		assert.equal(waitReason({ status: "failed", steps: [] }), "Failed: no error text");
 		assert.equal(waitReason({ status: "working" }), "No process runs it. Resume or reject it on the job page.");
 		const jobs = ui("jobs.js");
 		assert.match(jobs, /data-confirm="\$\{act\.action\}" data-id="\$\{esc\(j\.id\)\}"/, "the card's button is the job page's confirm button");
@@ -348,19 +353,88 @@ describe("panel UI files", () => {
 		assert.match(allCss(), /\.top-docs \{ display: none; \}\n@media \(min-width: 768px\) \{ \.top-docs \{ display: inline-flex; \} \}/, "the header's Docs link only from 768 px; on a phone it is under More");
 	});
 
+	test("#228: a failed System check shows a line above the Jobs list, read from /api/health at most every five minutes and never waited for", () => {
+		const jobs = ui("jobs.js");
+		assert.match(jobs, /const HEALTH_EVERY_MS = 5 \* 60_000;/);
+		assert.match(jobs, /api\("\/api\/health"\)\.then\(\(\{ checks \}\) => Object\.assign\(mine, \{ failed: checks\.filter\(\(c\) => c\.status === "fail"\)/);
+		assert.match(jobs, /Could not read the setup checks: \$\{esc\(error\)\}/, "fix round 1 (M3): a failed read says so");
+		assert.doesNotMatch(jobs, /class="health-line"[^>]*role=/, "fix round 1 (M11): not a live region, it is drawn at every refresh");
+		assert.match(jobs, /\.finally\(\(\) => window\.dispatchEvent\(new Event\("crew:render"\)\)\)/, "the list shows first; the line comes with the answer");
+		assert.match(jobs, /const names = n > 3 \? `\$\{failed\.slice\(0, 2\)\.join\(", "\)\} and \$\{n - 2\} more` : failed\.join\(", "\);/, "a long list is cut: the line stays short on a phone");
+		assert.match(jobs, /: \$\{esc\(names\)\}\./, "check names go through esc");
+		assert.match(jobs, /<a class="btn small" href="#system">Open System<\/a>/);
+		assert.match(jobs, /<div class="stack">\n\t\t\$\{healthLine\(\)\}/, "first on the page");
+	});
+
+	test("#228: Logs rows name the job by its title, with the id after it; a deleted job by its id", () => {
+		const js = ui("screens.js");
+		assert.match(js, /const jobLink = \(id, titles\) => `<a href="\$\{esc\(routeFor\(\{ tab: "jobs", jobId: id \}\)\)\}">\$\{esc\(titles\.get\(id\) \?\? id\)\}<\/a>/);
+		assert.match(js, /const titles = new Map\(jobs\.map\(\(j\) => \[j\.id, taskParts\(j\.task\)\.title\]\)\);/);
+		assert.match(js, /\$\{jobLink\(e\.jobId, titles\)\}/, "a step row");
+		assert.match(js, /\$\{jobLink\(r\.jobId, titles\)\}/, "a running row");
+	});
+
+	test("#228: Run benchmark on System shows crew bench's estimate first, then a confirm sheet, then runs exactly those jobs as a followed panel run", () => {
+		const bench = ui("bench.js");
+		assert.match(ui("screens.js"), /\$\{outcomesHtml\(s\.metrics\)\}\n\t\t\$\{benchSection\(\)\}/);
+		assert.match(bench, /api\("\/api\/bench"\)\.then\(benchSheet, \(e\) => notify\(e\.message, true\)\)/, "the estimate before any spend");
+		assert.match(bench, /<dt>Estimate<\/dt>[^]*<dt>Cap<\/dt>/);
+		assert.match(bench, /plan\.estimateUsd > plan\.capUsd \?/, "the CLI's warning above the cap");
+		assert.match(bench, /plan\.testsOnHost\.length \?/, "and its warning for tests on this machine");
+		assert.match(bench, /<code>crew bench --jobs \$\{esc\(ids\)\} --yes<\/code>/, "the same command, for a terminal");
+		assert.match(bench, /<button class="btn" data-close autofocus>Cancel<\/button><button class="btn primary" data-do="bench" data-bench-jobs="\$\{esc\(ids\)\}">Run benchmark<\/button>/, "Cancel has the focus: the run costs money");
+		assert.match(bench, /Nothing to replay yet/, "an empty state, not an empty sheet");
+		assert.match(ui("app.js"), /\.\.\.\(d\.benchJobs && \{ jobs: d\.benchJobs\.split\(","\) \}\) \}\);\n\t\tif \(!run\) return;\n\t\tawait followRun\(run\.id\);/, "the job actions' path: perform, then follow the output");
+	});
+
+	test("#228: Clear finished per folder (and for the list), with a confirm; archived jobs hide until Show archived, and Put back undoes it", () => {
+		const jobs = ui("jobs.js");
+		assert.match(jobs, /const clearable = \(j\) => j\.next === "none" \|\| j\.status === "failed" \|\| j\.status === "over_budget";/, "same rule as the server");
+		assert.match(readFileSync(new URL("../src/panel/archive.ts", import.meta.url), "utf8"), /export const clearable = \(j: Pick<JobView, "next" \| "status">\) => j\.next === "none" \|\| j\.status === "failed" \|\| j\.status === "over_budget";/);
+		assert.match(jobs, /failed or over-budget job\$\{failed\.length === 1 \? "" : "s"\} will be hidden; \$\{failed\.length === 1 \? "it" : "they"\} will not be resumed or rejected/, "fix round 1 (I3): the sheet says how many failed");
+		assert.match(jobs, /failed\.slice\(0, 10\)\.map\(\(t\) => `<li>\$\{esc\(t\)\}<\/li>`\)[^\n]*and \$\{failed\.length - 10\} more/, "N2: the sheet lists the failed jobs by title, 10 at most");
+		assert.match(jobs, /archive\(\{ all: true, archived: false \}\)/, "fix round 1 (I1): Put all back sends one small body");
+		assert.equal(isWaiting({ next: "resume", archived: true }), false, "an archived failed job is out of Needs you and the count");
+		assert.equal(isWaiting({ next: "resume" }), true);
+		assert.deepEqual(inboxGroups([{ id: "a", next: "resume", archived: true, status: "failed" }]).map((g) => [g.key, g.jobs.length]), [["needs", 0], ["earlier", 1]], "Show archived puts it with the finished jobs");
+		assert.equal(stopText({ steps: [{ error: "old" }, { status: "done" }] }), "no error text", "fix round 1 (M9): only the last step's error");
+		assert.match(jobs, /\$\{headRow\(g, `\$\{clearButton\(g\.jobs, g\.path\)\}/, "one per folder in the folder view");
+		assert.match(jobs, /const visible = state\.showArchived \? jobs : jobs\.filter\(\(j\) => !j\.archived\);/);
+		assert.match(jobs, /Nothing is deleted: their files stay/, "the sheet says what happens");
+		assert.match(jobs, /<button class="btn" data-close autofocus>Cancel<\/button><button class="btn primary" data-archive-now>Clear finished<\/button>/);
+		assert.match(jobs, /api\("\/api\/archive", body\)/);
+		assert.match(jobs, /Every job is archived\. Show archived brings them back\./, "an empty list says why");
+	});
+
+	test("#228 design review: Merge my PRs and Answer before asking me say it in one line; the details fold out; System lists failed checks first", () => {
+		const merge = autoMergeSection({});
+		assert.match(merge, /<p class="when-on warn" id="s-merge-on">Crew merges a PR it opened with no person, once its checks are green\. On unless you turn it off\.<\/p>\n\t+<details class="more when-on"><summary>When crew merges, and how to stop it<\/summary>/);
+		assert.match(merge, /<details class="more when-on">[^]*crew:hold[^]*<\/details>/, "the details keep every rule");
+		assert.match(ui("layers.js"), /<p class="when-on" id="s-auto-on">[^<]{0,200}<\/p>\n\t+<details class="more when-on"><summary>What crew may answer, and what never<\/summary>/);
+		assert.match(ui("screens.js"), /\[\.\.\.s\.checks\]\.sort\(\(a, b\) => CHECK_ORDER\[a\.status\] - CHECK_ORDER\[b\.status\]\)/);
+		assert.match(ui("screens.js"), /const CHECK_ORDER = \{ fail: 0, warn: 1, ok: 2 \};/);
+	});
+
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
 		const css = allCss();
 		assert.match(css, /env\(safe-area-inset-bottom\)/);
 		assert.match(css, /--bg: light-dark\(/);
 		assert.match(css, /:root\[data-theme="dark"\] \{ color-scheme: dark; \}/);
 		assert.match(css, /--tap: 44px/);
-		assert.match(css, /\.fab \{[^}]*min-height: var\(--fab\)/);
-		assert.match(css, /\n\.jobs-list \{ padding-bottom: calc\(var\(--fab\) \+ 1\.5rem \+ env\(safe-area-inset-bottom\)\); \}/, "the last card scrolls clear of the floating New job button");
+		assert.match(css, /\n\.fab \{ width: 100%; min-height: var\(--tap\);/);
+		assert.doesNotMatch(css, /\.fab \{[^}]*position: fixed/, "#228: New job is in the page's flow, so it never covers a card's buttons");
+		assert.match(css, /@media \(max-width: 639px\) \{ \.action-bar \{ position: static; box-shadow: none; \} \}/, "#228: on a phone the decision box is under its text, not over it");
+		assert.match(css, /\nmain:focus, \[tabindex="-1"\]:focus \{ outline: none; \}/, "#228: no ring on a heading only code focuses; :focus-visible keeps it for every control");
+		assert.match(css, /\n:focus-visible \{ outline: 3px solid var\(--active\);/);
+		assert.match(css, /\.form-2 \{ display: grid; grid-template-columns: minmax\(0, 1fr\);/, "#228: a long menu option does not widen the New job form");
+		assert.match(css, /\.sheet-body:has\(> \.sheet-foot\) \{ padding-bottom: 0; \}/, "#228: no text under the sticky footer");
 		const fixed = [...css.matchAll(/(?<=[\s;{])(?:min-)?width:\s*(\d+)px/g)].map((m) => Number(m[1]));
 		assert.ok(fixed.every((w) => w <= 320), `fixed widths: ${fixed}`);
 		assert.doesNotMatch(css, /width:\s*\d+vw/);
 		assert.match(css, /\n\.theme-seg \.seg-btn \{[^}]*min-width: var\(--tap\)/, "the theme buttons are 44 px wide");
 		assert.doesNotMatch(css, /theme-seg \.seg-btn[^{]*\{[^}]*min-height: 2\.25rem/, "and 44 px high, also with a mouse");
+		assert.doesNotMatch(css, /min-height: 2\.25rem|button\.bcard-title \{ min-height: 0/, "#228: no control below 44 px high, with a mouse either");
+		assert.match(css, /\.role-suggest button\.link \{ min-height: var\(--tap\);/, "#228: the models' Use buttons");
 	});
 
 	test("app.js: branch picker has a label, the chosen branch is sent, run output goes through linkify", () => {
@@ -1164,6 +1238,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("the service worker caches the new module under a new name", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
-		assert.match(sw, /crew-panel-v33/);
+		assert.match(sw, /crew-panel-v34/);
 	});
 });

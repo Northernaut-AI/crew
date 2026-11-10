@@ -63,6 +63,9 @@ export const MAX_COST_CAP_USD = 50;
 /** Crew refuses a new cap for a CI job, and for an older job that never saved where to continue. */
 export const canRaiseCap = (job) => job.status === "over_budget" && !job.ci && !!job.resumeFrom;
 
+/** Why a job failed in crew's words: its note, else the error of its last step: an older round may have recovered (#228: a card said "no error text" while the step had it). */
+export const stopText = (job) => job.note ?? job.steps?.at(-1)?.error ?? "no error text";
+
 const PROVIDER_DOWN = /connection error|network|econn|etimedout|enotfound|fetch failed|timed? ?out|overloaded|rate.?limit|\b5\d\d\b/i;
 
 /**
@@ -77,7 +80,7 @@ export function explainStop(job) {
 	const todo = [];
 	if (job.status === "failed") {
 		const where = last ? `${last.role} step, round ${last.round}` : "setup";
-		const note = job.note ?? "no error text";
+		const note = stopText(job);
 		if (PROVIDER_DOWN.test(note)) {
 			points.push(`The ${where} stopped because the model provider did not answer (${note}). This is a network or provider problem. It says nothing about your code.`);
 			todo.push("Check your connection, then Resume.");
@@ -241,8 +244,8 @@ export function formatElapsed(ms) {
 	return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
-/** The server's `next` says a person must act. */
-export const isWaiting = (j) => j.next === "approve" || j.next === "resume" || j.next === "reject";
+/** The server's `next` says a person must act. An archived job (a failed one you cleared, fix round 1 of #228) never does: it stays out of Needs you and the count. */
+export const isWaiting = (j) => !j.archived && (j.next === "approve" || j.next === "resume" || j.next === "reject");
 
 /** The folder a job works for: a Board job runs in a worktree, but it belongs to the checkout it came from. */
 export const jobFolder = (job) => job.baseRepo ?? job.repo;

@@ -3,6 +3,7 @@ import { answersHtml, grantScope, summaryHtml } from "/layers.js";
 import { autoMergeHtml } from "/merge.js";
 import { outcomesHtml } from "/metrics.js";
 import { boardScreen } from "/board.js";
+import { benchSection } from "/bench.js";
 import { canChangeCap, capCopy } from "/budget.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, formatElapsed, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
 import { autoSelect, moreScreen, stageBar } from "/inbox.js";
@@ -81,8 +82,8 @@ async function newJobSheet() {
 			<div><label for="nj-base">Start from branch (optional, not for CI mode)</label>
 			<input id="nj-base" class="field" autocapitalize="off" autocorrect="off" placeholder="origin's default branch" aria-describedby="nj-base-help"><p id="nj-base-help" class="muted">The review and the PR go against this branch.</p></div>
 			<div id="nj-engine-wrap"><label for="nj-engine">Agent engine (not for CI mode)</label>
-			<select id="nj-engine" class="field" aria-describedby="nj-engine-help"><option value="" selected>Default (crew's CREW_ENGINE, else Settings: ${esc(ENGINE_OPTIONS.find(([v]) => v === (defaults.engine ?? "pi"))?.[1] ?? "northernaut-pi")})</option>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>
-			<p id="nj-engine-help" class="muted">The job keeps this engine for Approve and Resume. Default sends no engine, so the crew process decides as for crew run.</p></div>
+			<select id="nj-engine" class="field" aria-describedby="nj-engine-help"><option value="" selected>Default (Settings: ${esc(ENGINE_OPTIONS.find(([v]) => v === (defaults.engine ?? "pi"))?.[1].replace(/ \(.*/, "") ?? "northernaut-pi")})</option>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>
+			<p id="nj-engine-help" class="muted">Default sends no engine: the crew process decides as for crew run, so its CREW_ENGINE beats Settings. The job keeps this engine for Approve and Resume.</p></div>
 		</div>
 		<div class="flag"><div class="row"><input type="checkbox" id="nj-ci" aria-describedby="nj-ci-help"><label for="nj-ci">Run in CI mode (crew run --ci)</label></div>
 		<div id="nj-ci-help" class="flag-help">
@@ -209,7 +210,7 @@ async function jobDetail(id) {
 		<div class="row">${chip(j.status)}${stuckChip(j)}${j.verdict ? `<span class="chip">${esc(j.verdict)}</span>` : ""}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${skipChip(j)}</div>
 		<h2 id="job-title" class="job-title" tabindex="-1">${esc(task.title)}</h2>
 		${stageBar(j)}
-		${why ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="What happened"><h2>What happened</h2><ul>${why.points.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${why.todo.length ? `<h3>What to do</h3><ul>${why.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</section>` : ""}
+		${why ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="What happened"><h2>What happened</h2><ul>${why.points.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>${why.commands ? `<ul class="park-cmds">${why.commands.map((c) => `<li><pre class="cmd-block"><code>${esc(c.command)}</code></pre><p class="meta">${esc(c.note)}</p></li>`).join("")}</ul>` : ""}${why.todo.length ? `<h3>What to do</h3><ul>${why.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</section>` : ""}
 		${nextStep.trim() ? `<section class="next ${tone === "attention" || tone === "bad" ? tone : ""}" aria-label="Next step">${nextStep}</section>` : ""}
 		${decision}
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd>${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}${j.repoCommands?.length ? `<dt>Repo scripts</dt><dd class="mono">${esc(j.repoCommands.join(", "))}</dd>` : ""}</dl>
@@ -227,10 +228,13 @@ async function jobDetail(id) {
 	</article>`;
 }
 
-function logEntry(e, opened) {
+/** A job as a log row names it: its title as the link, its id after it (#228: rows showed only the id). A job deleted since shows its id. */
+const jobLink = (id, titles) => `<a href="${esc(routeFor({ tab: "jobs", jobId: id }))}">${esc(titles.get(id) ?? id)}</a>${titles.has(id) ? ` <span class="mono">${esc(id)}</span>` : ""}`;
+
+function logEntry(e, opened, titles) {
 	const key = `log:${e.jobId}:${e.role}:${e.round}`;
 	const head = `<h3>${esc(e.role)} · round ${e.round}</h3> <span class="chip ${STEP_TONE[e.status] ?? ""}">${esc(e.status)}</span>
-		<span class="meta"><a href="${esc(routeFor({ tab: "jobs", jobId: e.jobId }))}" class="mono">${esc(e.jobId)}</a> · ${esc(short(e.repo))} · ${esc(time(e.ts))}</span>`;
+		<span class="meta">${jobLink(e.jobId, titles)} · ${esc(short(e.repo))} · ${esc(time(e.ts))}</span>`;
 	if (!e.text) return `<div class="entry ${esc(e.status)}">${head}</div>`;
 	return `<details class="entry ${esc(e.status)}" data-step="${esc(key)}" ${state.openSteps[key] ?? opened ? "open" : ""}><summary>${head}</summary><div class="doc md">${agentMarkdown(e.text.slice(0, 4000))}</div></details>`;
 }
@@ -238,21 +242,22 @@ function logEntry(e, opened) {
 async function logsScreen() {
 	const f = state.logFilters;
 	const p = new URLSearchParams({ limit: "300", ...(f.role && { role: f.role }), ...(f.jobId && { jobId: f.jobId }), ...(f.repo && { repo: f.repo }) });
-	const [entries, running, runs] = await Promise.all([api(`/api/log?${p}`), api("/api/running"), api("/api/runs")]);
+	const [entries, running, runs, jobs] = await Promise.all([api(`/api/log?${p}`), api("/api/running"), api("/api/runs"), state.allJobs ?? api("/api/jobs")]);
 	const shown = filterLog(entries, { q: f.q }).reverse();
+	const titles = new Map(jobs.map((j) => [j.id, taskParts(j.task).title]));
 	return `<div class="stack">
 		<div class="row"><select id="l-role" class="field grow" aria-label="Agent"><option value="">All agents</option>${["planner", "reproducer", "worker", "reviewer", "coach", "triager"].map((r) => `<option ${f.role === r ? "selected" : ""}>${r}</option>`).join("")}</select>
 		<input id="l-q" class="field grow" type="search" placeholder="Search text" value="${esc(f.q)}" aria-label="Search logs">
 		<input id="l-job" class="field grow" placeholder="Job id" value="${esc(f.jobId)}" aria-label="Job id" autocapitalize="off"><input id="l-repo" class="field grow" placeholder="Repo path" value="${esc(f.repo)}" aria-label="Repo" autocapitalize="off"></div>
 		<div class="columns" data-results>
 			<div class="stack">
-				${running.length ? `<h2>Running now</h2>${running.map((r) => `<div class="entry running"><h3>${esc(r.role)} · round ${r.round}</h3><span class="meta"><a href="${esc(routeFor({ tab: "jobs", jobId: r.jobId }))}" class="mono">${esc(r.jobId)}</a> · ${formatElapsed(r.elapsedMs)}</span></div>`).join("")}` : ""}
+				${running.length ? `<h2>Running now</h2>${running.map((r) => `<div class="entry running"><h3>${esc(r.role)} · round ${r.round}</h3><span class="meta">${jobLink(r.jobId, titles)} · ${formatElapsed(r.elapsedMs)}</span></div>`).join("")}` : ""}
 				<h2>Steps</h2>
-				${shown.length ? shown.map((e) => logEntry(e, Boolean(f.q))).join("") : `<p class="empty">No log entries match.</p>`}
+				${shown.length ? shown.map((e) => logEntry(e, Boolean(f.q), titles)).join("") : `<p class="empty">No log entries match.</p>`}
 			</div>
 			<div class="stack">
 				<h2>Panel runs</h2>
-				${runs.slice(0, 15).map((r) => `<button class="card" data-run="${esc(r.id)}"><div class="row"><span class="chip ${r.endedAt ? (r.exitCode === 0 ? "good" : "bad") : "active"}">${r.endedAt ? (r.exitCode === 0 ? "ok" : `exit ${r.exitCode ?? "?"}`) : "running"}</span><b>${esc(r.action)}${r.argv?.includes("--ci") ? " --ci" : ""}</b><span class="muted">${esc(r.profile)}</span><span class="when" title="${esc(time(r.startedAt))}">${esc(relTime(r.startedAt))}</span></div>${r.jobId ? `<div class="meta mono">${esc(r.jobId)}</div>` : ""}</button>`).join("") || `<p class="muted">None yet.</p>`}
+				${runs.slice(0, 15).map((r) => `<button class="card" data-run="${esc(r.id)}"><div class="row"><span class="chip ${r.endedAt ? (r.exitCode === 0 ? "good" : "bad") : "active"}">${r.endedAt ? (r.exitCode === 0 ? "ok" : `exit ${r.exitCode ?? "?"}`) : "running"}</span><b>${esc(r.action)}${r.argv?.includes("--ci") ? " --ci" : ""}</b><span class="muted">${esc(r.profile)}</span><span class="when" title="${esc(time(r.startedAt))}">${esc(relTime(r.startedAt))}</span></div>${r.jobId ? `<div class="meta">${esc(titles.get(r.jobId) ?? "")} <span class="mono">${esc(r.jobId)}</span></div>` : ""}</button>`).join("") || `<p class="muted">None yet.</p>`}
 			</div>
 		</div>
 	</div>`;
@@ -278,16 +283,20 @@ async function improveScreen() {
 	</div>`;
 }
 
+/** What a person must fix first: failed checks, then warnings, then the rest, each in the server's order (#228). */
+const CHECK_ORDER = { fail: 0, warn: 1, ok: 2 };
+
 async function systemScreen() {
 	const s = await api("/api/system");
 	return `<div class="stack"><h2 style="margin-top:0">Connections</h2>
-		<div class="grid">${s.checks.map((c) => `<div class="card plain"><div><span class="dot ${c.status}" aria-hidden="true"></span><b>${esc(c.name)}</b> <span class="muted">${esc(c.status)}</span></div><div class="meta">${esc(c.detail)}</div>${c.hint ? `<p class="muted">Fix: ${esc(c.hint)}</p>` : ""}</div>`).join("")}</div>
+		<div class="grid">${[...s.checks].sort((a, b) => CHECK_ORDER[a.status] - CHECK_ORDER[b.status]).map((c) => `<div class="card plain"><div><span class="dot ${c.status}" aria-hidden="true"></span><b>${esc(c.name)}</b> <span class="muted">${esc(c.status)}</span></div><div class="meta">${esc(c.detail)}</div>${c.hint ? `<p class="muted">Fix: ${esc(c.hint)}</p>` : ""}</div>`).join("")}</div>
 		<h2>northernaut-pi</h2>
 		<p class="muted">Branch: ${esc(s.branches.current ?? "unknown")}</p>
 		${s.branches.improve.length ? `<p>Waiting for review:</p>${s.branches.improve.map((b) => `<div class="cmd"><code>${esc(b)}</code></div>`).join("")}` : `<p class="muted">No improve/* branches.</p>`}
 		<h2>Skills (${s.skills.length})</h2>
 		<div class="grid">${s.skills.map((k) => `<div class="card plain"><b>${esc(k.name)}</b><div class="meta">${esc(k.description)}</div></div>`).join("") || `<p class="muted">Not found.</p>`}</div>
 		${outcomesHtml(s.metrics)}
+		${benchSection()}
 		<h2>Pi sessions</h2>
 		<div class="grid">${s.sessions.slice(0, 20).map((x) => `<div class="card plain">${esc(x.name)}<div class="meta">${esc(time(x.modifiedAt))} · ${Math.round(x.bytes / 1024)} KB</div></div>`).join("") || `<p class="muted">None.</p>`}</div>
 	</div>`;

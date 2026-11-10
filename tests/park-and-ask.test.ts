@@ -630,10 +630,12 @@ describe("park and ask: the panel (#101)", () => {
 	test("the job page, the confirm sheets and the Board card name the exact commands, as plain text the page escapes", () => {
 		const shown = `echo "<img src=x onerror=alert(1)>"\\nls`;
 		const why = parkedWhy(parked)!;
-		assert.ok(why.points.some((p) => p.includes(shown)));
+		assert.deepEqual(why.commands, [{ command: shown, note: "Unchecked command (Jev unavailable)" }], "#228: each command apart, for its own code block");
+		assert.ok(!why.points.some((p) => p.includes(shown)), "not inside a sentence");
 		assert.match(why.todo[0], /exactly the commands that can be granted for one more worker step/);
 		assert.ok(why.todo.includes(GRANT_RISK));
-		assert.match(esc(why.points[1]), /&lt;img src=x onerror=alert\(1\)&gt;/);
+		assert.match(esc(why.commands[0].command), /&lt;img src=x onerror=alert\(1\)&gt;/);
+		assert.match(readFileSync(new URL("../src/panel/ui/screens.js", import.meta.url), "utf8"), /<pre class="cmd-block"><code>\$\{esc\(c\.command\)\}<\/code><\/pre><p class="meta">\$\{esc\(c\.note\)\}<\/p>/, "the page escapes both");
 		assert.deepEqual(parkedConfirm("approve", parked)?.list, [shown]);
 		assert.ok(parkedConfirm("approve", parked)?.body.includes(GRANT_RISK));
 		assert.ok(!parkedConfirm("approve", parked)?.body.includes(OTHERS_RISK));
@@ -643,7 +645,7 @@ describe("park and ask: the panel (#101)", () => {
 		assert.match(parkedConfirm("reject", parked)?.body ?? "", /not cancelled/);
 		assert.match(parkedLine(parked), /^Asks to run 1 command: echo .*\\nls$/);
 		const mixed = { ...parked, pendingCommands: [...parked.pendingCommands, { command: "git add -A", reason: "Unchecked command (Jev unavailable)", why: "ends with an option", role: "worker", round: 2 }] };
-		assert.ok(parkedWhy(mixed)!.points.includes("Cannot be granted (ends with an option): git add -A"));
+		assert.deepEqual(parkedWhy(mixed)!.commands[1], { command: "git add -A", note: "Cannot be granted: ends with an option" });
 		assert.ok(parkedConfirm("approve", mixed)?.list.includes("Cannot be granted (ends with an option): git add -A"));
 		const onlyRefused = { ...parked, pendingCommands: [mixed.pendingCommands[1]] };
 		assert.equal(parkedConfirm("approve", onlyRefused)?.confirm, "Go on");

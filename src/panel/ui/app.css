@@ -22,14 +22,14 @@
 	--bar: 64px;
 	--top: calc(57px + env(safe-area-inset-top));
 	--tap: 44px;
-	--fab: 52px;
 	--mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 /* The theme buttons in the header set this. With no attribute, the system decides. */
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+/* A focused control scrolled into view stays clear of the sticky header and the tab bar. */
+html { -webkit-text-size-adjust: 100%; scroll-padding: calc(var(--top) + 0.5rem) 0 calc(var(--bar) + env(safe-area-inset-bottom) + 0.5rem); }
 body {
 	margin: 0;
 	background: var(--bg);
@@ -60,7 +60,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
 
 main { padding: 0.75rem 1rem 1.5rem; max-width: 760px; margin: 0 auto; }
 /* Only code moves the focus here, to start the next Tab from the page: no ring around everything. */
-main:focus, .doc [tabindex="-1"]:focus { outline: none; }
+/* Nor around a heading code focuses (tabindex -1: no Tab ever reaches it), which Chrome rings when no pointer came first (#228). */
+main:focus, [tabindex="-1"]:focus { outline: none; }
 /* Only after a moment, so a fast answer shows no flash. */
 main[aria-busy="true"] { opacity: 0.6; transition: opacity 0.1s linear 0.15s; }
 .stack > * + * { margin-top: 0.75rem; }
@@ -136,7 +137,7 @@ pre, .log {
 details.entry > summary { display: list-item; min-height: var(--tap); padding: 0.35rem 0; cursor: pointer; }
 .entry h3 { display: inline; }
 .entry .meta { display: block; color: var(--muted); font-size: 0.85rem; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 0.6rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 0.6rem; align-items: start; }
 .dot { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 50%; margin-right: 0.4rem; background: var(--muted); }
 .dot.ok { background: var(--good); }
 .dot.warn { background: var(--attn); }
@@ -158,6 +159,8 @@ details.entry > summary { display: list-item; min-height: var(--tap); padding: 0
 }
 .action-bar .btn { flex: 1 1 auto; }
 .action-bar .btn.primary { flex: 1 1 100%; }
+/* A phone: in the flow, right under what it decides on; sticky, it covered that text (#228). */
+@media (max-width: 639px) { .action-bar { position: static; box-shadow: none; } }
 
 /* ---- navigation: tab bar on a phone, side rail on a wide screen ---- */
 .tabs {
@@ -186,15 +189,20 @@ details.entry > summary { display: list-item; min-height: var(--tap); padding: 0
 .sheet pre { max-height: 55dvh; }
 .sheet .row { margin-top: 1rem; }
 .sheet .row .btn { flex: 1; }
-.sheet-foot { position: sticky; bottom: 0; margin: 1rem -1rem calc(-1rem - env(safe-area-inset-bottom)); padding: 0.6rem 1rem calc(0.6rem + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
+/* A button beside a field keeps its words whole: shrunk to its 44 px minimum, "Choose folder" ran out of it (#228). */
+.sheet .row .grow + .btn { flex: none; }
+/* Flush with the sheet's bottom edge: with the body's padding under it, text scrolled out below the buttons (#228). */
+.sheet-body:has(> .sheet-foot) { padding-bottom: 0; }
+.sheet-foot { position: sticky; bottom: 0; margin: 1rem -1rem 0; padding: 0.6rem 1rem calc(0.6rem + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
 .sheet-foot p { margin: 0; font-size: 0.9rem; }
 .sheet-foot .row { margin-top: 0.5rem; }
-.form-2 { display: grid; gap: 0 0.75rem; align-items: end; }
+/* minmax(0, ...): a long option in a menu must not widen the column past the sheet (#228: Choose folder was cut). */
+.form-2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 0.75rem; align-items: end; }
 
 /* ---- New job options: both states are always written; the one that applies now reads stronger. ---- */
 .flag { margin-top: 0.75rem; }
 .sheet .flag > .row { margin-top: 0; flex-wrap: nowrap; }
-.flag input[type="checkbox"] { flex: none; width: 1.35rem; height: 1.35rem; margin: 0; accent-color: var(--accent); }
+.flag input:is([type="checkbox"], [type="radio"]) { flex: none; width: 1.35rem; height: 1.35rem; margin: 0; accent-color: var(--accent); }
 .flag label { flex: 1; display: flex; align-items: center; min-height: var(--tap); margin: 0; font-size: 1rem; color: var(--text); font-weight: 600; cursor: pointer; }
 .approvals { border: 0; padding: 0; margin: 0.75rem 0 0; min-width: 0; }
 .approvals legend { padding: 0; font-weight: 600; font-size: 1rem; }
@@ -227,12 +235,8 @@ p.warn { color: var(--attn); }
 .switch:checked::before { left: auto; right: 3px; background: var(--bg); }
 .indent { margin-left: 1.85rem; padding-left: 0.75rem; border-left: 2px solid var(--line); }
 
-.fab {
-	position: fixed; right: calc(1rem + env(safe-area-inset-right)); bottom: calc(var(--bar) + env(safe-area-inset-bottom) + 1rem); z-index: 3;
-	min-height: var(--fab); padding: 0 1.3rem; border-radius: 999px; border: 0; background: var(--accent); color: var(--bg); font-weight: 700; box-shadow: 0 6px 20px rgb(0 0 0 / 0.3); cursor: pointer;
-}
-/* The last card can scroll clear of the button. */
-.jobs-list { padding-bottom: calc(var(--fab) + 1.5rem + env(safe-area-inset-bottom)); }
+/* In the page's flow, above the list: a floating button covered a card's buttons (#228). */
+.fab { width: 100%; min-height: var(--tap); padding: 0 1.3rem; border-radius: 12px; border: 0; background: var(--accent); color: var(--bg); font-weight: 700; cursor: pointer; }
 .ptr { position: fixed; top: calc(var(--top) + 0.5rem); left: 50%; transform: translateX(-50%); z-index: 15; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 1rem; font-size: 0.85rem; }
 .toast {
 	position: fixed; left: calc(1rem + env(safe-area-inset-left)); right: calc(1rem + env(safe-area-inset-right)); bottom: calc(var(--bar) + env(safe-area-inset-bottom) + 0.75rem); z-index: 12;
@@ -280,7 +284,7 @@ p.warn { color: var(--attn); }
 .doc blockquote { margin: 0.75rem 0; padding: 0.5rem 0.75rem; background: var(--attn-bg); border-left: 3px solid var(--attn); border-radius: 0 10px 10px 0; }
 .doc blockquote p { margin: 0; }
 .doc details { margin: 0.5rem 0 1rem; }
-.doc summary { padding: 0.7rem 0; cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+.doc summary { padding: 0.75rem 0; cursor: pointer; color: var(--muted); font-size: 0.9rem; }
 /* Text from an agent or an issue: the handbook's styles, in a box of its own. pre-line keeps the line breaks that agentMarkdown keeps. */
 .doc.md { max-height: 22rem; overflow: auto; margin-top: 0.3rem; padding: 0.3rem 0.8rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-size: 0.92rem; overflow-wrap: anywhere; }
 .sheet .doc.md { max-height: none; }
@@ -303,7 +307,7 @@ p.warn { color: var(--attn); }
 	.sheet, .sheet.wide { margin: auto; border-radius: 20px; }
 	.sheet.wide { max-width: 46rem; }
 	.sheet-body { padding: 1.25rem 1.5rem 1rem; }
-	.sheet-foot { margin: 1rem -1.5rem -1rem; padding: 0.75rem 1.5rem; }
+	.sheet-foot { margin: 1rem -1.5rem 0; padding: 0.75rem 1.5rem; }
 	.form-2 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 	.sheet.wide .flag-help { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
 	.sheet.wide .flag-help p:not(.when-on, .when-off) { grid-column: 1 / -1; }
@@ -329,10 +333,6 @@ p.warn { color: var(--attn); }
 	.columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 2rem; align-items: start; max-width: 90rem; }
 	.columns > * + * { margin-top: 0; }
 	.columns h2:first-child { margin-top: 0; }
-	/* A button in the toolbar: nothing floats over the list on a wide screen. */
-	.jobs-list { padding-bottom: 0; }
-	.fab { position: static; min-height: var(--tap); border-radius: 12px; box-shadow: none; }
-	.toolbar .fab { margin-left: auto; }
 }
 /* List and job side by side. The list scrolls by itself, so you keep your place in it while you read a job. */
 @media (min-width: 768px) {
@@ -350,7 +350,6 @@ p.warn { color: var(--attn); }
 	.btn.primary:not([disabled]):hover, .fab:hover { filter: brightness(1.08); }
 	.tabs button:hover, .doc-nav a:hover, .doc-toc a:hover, .top-link:hover { color: var(--text); }
 	.top-link:hover { background: var(--surface-2); }
-	.doc-nav a, .doc-toc a { min-height: 2.25rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
 	.btn, .card { transition: transform 0.08s ease, border-color 0.12s ease; }
