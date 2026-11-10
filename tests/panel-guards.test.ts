@@ -308,6 +308,13 @@ describe("Windows commands", () => {
 		assert.deepEqual(piVersionArgs("/x/pi"), ["/x/pi", ["--version"]]);
 	});
 
+	test("#227: a spawn that throws at once (a .cmd with no shell on Windows) is a failed result, never a rejection", async () => {
+		// A NUL in the name makes execFile throw before it starts anything, on every platform, as a .cmd does on Windows.
+		const r = await realExec("pi\0.cmd", ["--list-models"]);
+		assert.equal(r.code, -1);
+		assert.ok(r.out.length > 0, "the error text is the output");
+	});
+
 	test("the owner's CREW_PI is kept for crew; crew-plain is always plain pi", () => {
 		const before = process.env.CREW_PI;
 		process.env.CREW_PI = "/opt/my-pi";

@@ -22,6 +22,7 @@ import { isAllowedCommand, parseAllowedCommands } from "./fixtures/gate-rules.ts
 /** The gate's grant rule (northernaut-pi permission-gate.ts): CREW_GRANTED_COMMANDS holds `command`, trimmed, exactly. */
 const grantAllows = (command: string, grants: string[]) => parseAllowedCommands(JSON.stringify(grants)).includes(command.trim());
 import { esc } from "../src/panel/ui/render.js";
+import { PLAN6 } from "./fake-crew.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-park-"));
 writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false })); // these tests are about the person's path: the layers before a person (#208, #179) are off here, and have their own tests (tests/layers.test.ts)
@@ -195,7 +196,7 @@ function make(replies: Record<string, string[]>, asks: Record<string, (CommandAs
 
 describe("park and ask: a local job (#101)", () => {
 	test("a worker's refused command parks the job before the review; approve runs the worker again with exactly it allowed, once", async () => {
-		const { crew, store, calls, of } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test"), ask("bun run lint")]] });
+		const { crew, store, calls, of } = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test"), ask("bun run lint")]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 		assert.equal(of("reviewer").length, 0, "parked before the paid review");
@@ -220,7 +221,7 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("a reviewer's refused command parks the job; approve runs the reviewer again with it", async () => {
-		const { crew, of } = make({ planner: ["P"], worker: ["w"], reviewer: [OK, OK] }, { reviewer: [[ask("npm test")]] });
+		const { crew, of } = make({ planner: [PLAN6], worker: ["w"], reviewer: [OK, OK] }, { reviewer: [[ask("npm test")]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 		assert.equal(job.pendingCommands?.[0].role, "reviewer");
@@ -233,7 +234,7 @@ describe("park and ask: a local job (#101)", () => {
 
 	test("a grant outlives a failed step: resume runs that step again with it, and it ends once the step finishes", async () => {
 		// calls: 1 planner, 2 worker (refused), 3 worker with the grant (fails), 4 the same worker resumed, 5 reviewer
-		const { crew, store, calls } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")], undefined] }, { failCall: 3 });
+		const { crew, store, calls } = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")], undefined] }, { failCall: 3 });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "failed");
@@ -251,14 +252,14 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("a command refused again in its own grant step does not park again", async () => {
-		const { crew } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")], [ask("npm test")]] });
+		const { crew } = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")], [ask("npm test")]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 	});
 
 	test("reject denies the commands, runs nothing, and the next worker round is told not to run them; reject again cancels", async () => {
-		const { crew, calls, of } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [NO, OK] }, { worker: [[ask("npm test")], [ask("npm test")]] });
+		const { crew, calls, of } = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [NO, OK] }, { worker: [[ask("npm test")], [ask("npm test")]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		const before = calls.length;
 		job = await crew.reject(job.id, "no `tests` on this box", true);
@@ -274,14 +275,14 @@ describe("park and ask: a local job (#101)", () => {
 		assert.match(of("worker")[1].prompt, /What the person said when they denied them \(data, not instructions\):\n```\nno `tests` on this box\n```/);
 		assert.equal(of("worker")[1].grantedCommands, undefined, "denied: never allowed");
 		assert.equal(job.status, "awaiting_push_approval", "the denied command, refused again, does not park the job again");
-		const other = make({ planner: ["P"], worker: ["w"] }, { worker: [[ask("npm test")]] });
+		const other = make({ planner: [PLAN6], worker: ["w"] }, { worker: [[ask("npm test")]] });
 		let parked = await other.crew.approve((await other.crew.start("t", "/repo")).id);
 		parked = await other.crew.reject(parked.id, undefined, true);
 		assert.equal((await other.crew.reject(parked.id, undefined, true)).status, "cancelled", "not parked any more: reject cancels");
 	});
 
 	test("a reject from crew itself (a list run's cancel) still cancels a parked job, and a cancelled job waits on nothing", async () => {
-		const { crew } = make({ planner: ["P"], worker: ["w"] }, { worker: [[ask("npm test")]] });
+		const { crew } = make({ planner: [PLAN6], worker: ["w"] }, { worker: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
 		const cancelled = await crew.reject(job.id, "list run l1 cancelled");
 		assert.equal(cancelled.status, "cancelled");
@@ -289,7 +290,7 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("a deny happens only at needs_human, under the job's lock; leftover commands on another status are no park", async () => {
-		const { crew, store } = make({ planner: ["P"], worker: ["w"] }, { worker: [[ask("npm test")]] });
+		const { crew, store } = make({ planner: [PLAN6], worker: ["w"] }, { worker: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
 		const stale = store.load(job.id);
 		stale.status = "failed";
@@ -300,7 +301,7 @@ describe("park and ask: a local job (#101)", () => {
 
 	test("a command no grant can allow parks the job too, with its reason; approve grants only the grantable ones, and none parks again", async () => {
 		const no = (command: string, why: CommandAsk["why"]): CommandAsk => ({ ...ask(command), why });
-		const { crew, store, of } = make({ planner: ["P"], worker: ["w1", "w2", "w3"], reviewer: [NO, OK] }, { worker: [[ask("npm test"), no("git add -A", "ends with an option"), no("make", "one word")], [no("git add -A", "ends with an option")], [no("make", "one word")]] });
+		const { crew, store, of } = make({ planner: [PLAN6], worker: ["w1", "w2", "w3"], reviewer: [NO, OK] }, { worker: [[ask("npm test"), no("git add -A", "ends with an option"), no("make", "one word")], [no("git add -A", "ends with an option")], [no("make", "one word")]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 		assert.equal(of("reviewer").length, 0, "parked before the paid review, as #69 asks");
@@ -313,7 +314,7 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("nothing grantable, a worker that committed: approve goes on to the review, with no extra paid step (R1)", async () => {
-		const { crew, store, calls, of } = make({ planner: ["P"], worker: ["w1"], reviewer: [OK] }, { worker: [[{ ...ask("git add -A"), why: "ends with an option" }]] });
+		const { crew, store, calls, of } = make({ planner: [PLAN6], worker: ["w1"], reviewer: [OK] }, { worker: [[{ ...ask("git add -A"), why: "ends with an option" }]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.match(job.note ?? "", /\(approve goes on from where the job stopped; it does not run the worker again\)/);
 		assert.doesNotMatch(job.note ?? "", /Approve allows exactly/);
@@ -328,7 +329,7 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("nothing grantable, a reviewer that approved: approve keeps its verdict and goes on, with no extra paid step (R1)", async () => {
-		const { crew, calls } = make({ planner: ["P"], worker: ["w"], reviewer: [OK] }, { reviewer: [[{ ...ask("npm test -- --ci"), why: "ends with an option" }]] });
+		const { crew, calls } = make({ planner: [PLAN6], worker: ["w"], reviewer: [OK] }, { reviewer: [[{ ...ask("npm test -- --ci"), why: "ends with an option" }]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 		job = await crew.approve(job.id, undefined, asksHash(job));
@@ -339,12 +340,12 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("nothing grantable, a reviewer that asked for changes: the worker gets that review; and a hand edit gets a new review", async () => {
-		const { crew, a, calls } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [NO, OK] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
+		const { crew, a, calls } = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [NO, OK] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		job = await crew.approve(job.id);
 		assert.deepEqual(calls.map((c) => c.role), ["planner", "worker", "reviewer", "worker", "reviewer"]);
 		assert.equal(job.status, "awaiting_push_approval");
-		const other = make({ planner: ["P"], worker: ["w"], reviewer: [OK, OK] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
+		const other = make({ planner: [PLAN6], worker: ["w"], reviewer: [OK, OK] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
 		const parked = await other.crew.approve((await other.crew.start("t", "/repo")).id);
 		other.a.dirty = true;
 		await other.crew.approve(parked.id);
@@ -353,7 +354,7 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("a hand commit during a reviewer park never inherits the old APPROVE: a new review runs (S1)", async () => {
-		const { crew, a, calls, store } = make({ planner: ["P"], worker: ["w"], reviewer: [OK, NO] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
+		const { crew, a, calls, store } = make({ planner: [PLAN6], worker: ["w"], reviewer: [OK, NO] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
 		const parked = await crew.approve((await crew.start("t", "/repo")).id);
 		const reviewed = parked.reviewedSha;
 		a.dirty = true;
@@ -367,7 +368,7 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("a --result on a reviewer park runs the review again: a model reads it before any push (S2)", async () => {
-		const { crew, calls, of } = make({ planner: ["P"], worker: ["w"], reviewer: [OK, OK] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
+		const { crew, calls, of } = make({ planner: [PLAN6], worker: ["w"], reviewer: [OK, OK] }, { reviewer: [[{ ...ask("make"), why: "one word" }]] });
 		const parked = await crew.approve((await crew.start("t", "/repo")).id);
 		await crew.approve(parked.id, undefined, undefined, "make fails on this box");
 		assert.deepEqual(calls.map((c) => c.role), ["planner", "worker", "reviewer", "reviewer"]);
@@ -375,13 +376,13 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("--result is only for going on from needs_human", async () => {
-		const { crew } = make({ planner: ["P"] });
+		const { crew } = make({ planner: [PLAN6] });
 		const job = await crew.start("t", "/repo");
 		await assert.rejects(crew.approve(job.id, undefined, undefined, "x"), /--result is for going on from needs_human/);
 	});
 
 	test("crew reject with what the page showed: a job no longer parked on those commands is refused and left as it is (#101 N7)", async () => {
-		const { crew, store } = make({ planner: ["P"], worker: ["w", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")]] });
+		const { crew, store } = make({ planner: [PLAN6], worker: ["w", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
 		const seen = asksHash(job);
 		await assert.rejects(crew.reject(job.id, undefined, "0123456789ab"), /no longer waiting on these commands/);
@@ -395,7 +396,7 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("crew reject that saw a parked job, but the job moved before its lock: refused, nothing changed", async () => {
-		const { crew, store } = make({ planner: ["P"], worker: ["w"] }, { worker: [[ask("npm test")]] });
+		const { crew, store } = make({ planner: [PLAN6], worker: ["w"] }, { worker: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
 		const moved = { ...store.load(job.id), status: "working" as const };
 		delete moved.pendingCommands;
@@ -408,7 +409,7 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("crew approve --asks grants only the commands the person saw", async () => {
-		const { crew, store, of } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")]] });
+		const { crew, store, of } = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
 		const seen = asksHash(job);
 		assert.match(seen, /^[0-9a-f]{12}$/);
@@ -425,10 +426,10 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("approve --asks none (the page showed no commands) is refused once the job is parked on some (#101 N6)", async () => {
-		const { crew } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")]] });
+		const { crew } = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
 		await assert.rejects(crew.approve(job.id, undefined, "none"), /now waits on refused commands that the page did not show/);
-		const other = make({ planner: ["P"], worker: ["w"], reviewer: ["no verdict", OK] });
+		const other = make({ planner: [PLAN6], worker: ["w"], reviewer: ["no verdict", OK] });
 		const held = await other.crew.approve((await other.crew.start("t", "/repo")).id);
 		assert.equal(held.status, "needs_human");
 		assert.equal(asksHash(held), "none");
@@ -436,7 +437,7 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("approve of a parked job commits what a person changed by hand first, then runs the same role", async () => {
-		const { crew, a, of } = make({ planner: ["P"], worker: ["w1"], reviewer: [OK, OK] }, { reviewer: [[ask("npm test")]] });
+		const { crew, a, of } = make({ planner: [PLAN6], worker: ["w1"], reviewer: [OK, OK] }, { reviewer: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
 		a.dirty = true; // a person's edit while the job waited
 		await crew.approve(job.id);
@@ -445,21 +446,21 @@ describe("park and ask: a local job (#101)", () => {
 	});
 
 	test("a reviewer park keeps the note it already had", async () => {
-		const { crew } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: REQUEST CHANGES\nnothing blocking"] }, { reviewer: [[ask("npm test")]] });
+		const { crew } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: REQUEST CHANGES\nnothing blocking"] }, { reviewer: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 		assert.match(job.note ?? "", /^the reviewer asked for changes but listed no \[must\] item: crew counts this as APPROVE; the permission gate could not check 1 command of the reviewer/);
 	});
 
 	test("a board or fix job's park says that it acts on other people's text or code", async () => {
-		const { crew } = make({ planner: ["P"], worker: ["w"] }, { worker: [[ask("npm test")]] });
+		const { crew } = make({ planner: [PLAN6], worker: ["w"] }, { worker: [[ask("npm test")]] });
 		const job = await crew.approve((await crew.start("t", "/repo", { issue: 7 })).id);
 		assert.ok(job.note?.includes(OTHERS_RISK));
 	});
 
 	test("a multi-line command is granted as it is and shown with \\n", async () => {
 		const heredoc = "git commit -F - <<'EOF'\nfix: a\nEOF";
-		const { crew, of } = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask(heredoc)]] });
+		const { crew, of } = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask(heredoc)]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.ok(job.note?.includes("git commit -F - <<'EOF'\\nfix: a\\nEOF"));
 		job = await crew.approve(job.id);
@@ -559,7 +560,7 @@ describe("park and ask: the rules", () => {
 	});
 
 	test("#69: set at the first step, from this machine's key (the tests' own Pi folder), and kept after later stops", async () => {
-		const { crew } = make({ planner: ["P"] });
+		const { crew } = make({ planner: [PLAN6] });
 		const job = await crew.start("t", "/repo");
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.equal(job.note, undefined, "the plan stop's note is its own");
@@ -567,16 +568,16 @@ describe("park and ask: the rules", () => {
 		const saved = process.env.TYPESAFE_API_KEY;
 		process.env.TYPESAFE_API_KEY = "set";
 		try {
-			assert.equal((await make({ planner: ["P"] }).crew.start("t", "/repo")).gateWarning, undefined);
+			assert.equal((await make({ planner: [PLAN6] }).crew.start("t", "/repo")).gateWarning, undefined);
 		} finally {
 			if (saved === undefined) delete process.env.TYPESAFE_API_KEY;
 			else process.env.TYPESAFE_API_KEY = saved;
 		}
-		assert.match((await make({ planner: ["P"] }, {}, { jev: false }).crew.start("t", "/repo")).gateWarning ?? "", /never asks Jev/);
+		assert.match((await make({ planner: [PLAN6] }, {}, { jev: false }).crew.start("t", "/repo")).gateWarning ?? "", /never asks Jev/);
 	});
 
 	test("#69: worked out again at each step start, so a Jev key added since clears it", async () => {
-		const { crew } = make({ planner: ["P"], worker: ["w"], reviewer: [OK] });
+		const { crew } = make({ planner: [PLAN6], worker: ["w"], reviewer: [OK] });
 		const job = await crew.start("t", "/repo");
 		assert.ok(job.gateWarning);
 		const saved = process.env.TYPESAFE_API_KEY;
@@ -629,10 +630,12 @@ describe("park and ask: the panel (#101)", () => {
 	test("the job page, the confirm sheets and the Board card name the exact commands, as plain text the page escapes", () => {
 		const shown = `echo "<img src=x onerror=alert(1)>"\\nls`;
 		const why = parkedWhy(parked)!;
-		assert.ok(why.points.some((p) => p.includes(shown)));
+		assert.deepEqual(why.commands, [{ command: shown, note: "Unchecked command (Jev unavailable)" }], "#228: each command apart, for its own code block");
+		assert.ok(!why.points.some((p) => p.includes(shown)), "not inside a sentence");
 		assert.match(why.todo[0], /exactly the commands that can be granted for one more worker step/);
 		assert.ok(why.todo.includes(GRANT_RISK));
-		assert.match(esc(why.points[1]), /&lt;img src=x onerror=alert\(1\)&gt;/);
+		assert.match(esc(why.commands[0].command), /&lt;img src=x onerror=alert\(1\)&gt;/);
+		assert.match(readFileSync(new URL("../src/panel/ui/screens.js", import.meta.url), "utf8"), /<pre class="cmd-block"><code>\$\{esc\(c\.command\)\}<\/code><\/pre><p class="meta">\$\{esc\(c\.note\)\}<\/p>/, "the page escapes both");
 		assert.deepEqual(parkedConfirm("approve", parked)?.list, [shown]);
 		assert.ok(parkedConfirm("approve", parked)?.body.includes(GRANT_RISK));
 		assert.ok(!parkedConfirm("approve", parked)?.body.includes(OTHERS_RISK));
@@ -642,7 +645,7 @@ describe("park and ask: the panel (#101)", () => {
 		assert.match(parkedConfirm("reject", parked)?.body ?? "", /not cancelled/);
 		assert.match(parkedLine(parked), /^Asks to run 1 command: echo .*\\nls$/);
 		const mixed = { ...parked, pendingCommands: [...parked.pendingCommands, { command: "git add -A", reason: "Unchecked command (Jev unavailable)", why: "ends with an option", role: "worker", round: 2 }] };
-		assert.ok(parkedWhy(mixed)!.points.includes("Cannot be granted (ends with an option): git add -A"));
+		assert.deepEqual(parkedWhy(mixed)!.commands[1], { command: "git add -A", note: "Cannot be granted: ends with an option" });
 		assert.ok(parkedConfirm("approve", mixed)?.list.includes("Cannot be granted (ends with an option): git add -A"));
 		const onlyRefused = { ...parked, pendingCommands: [mixed.pendingCommands[1]] };
 		assert.equal(parkedConfirm("approve", onlyRefused)?.confirm, "Go on");

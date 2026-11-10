@@ -72,8 +72,8 @@ src/
   revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
   improve/          crew improve
-  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
+  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, health.ts, pi.ts
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -129,7 +129,8 @@ Where a job stops, and the note it leaves.
 | `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
 | `withPushUrlNote` | The push approval note names a changed push URL, and the line a review fix will post on each thread after the push. |
-| `measureTestsBefore` | The tests before the first worker step (`testsBefore`). In a job crew moved into a worktree (#115, review I4) a failure there does not turn the gate off (`testsFail`), and the next note says the tests could not run before and why. |
+| `shapedPlanStop` | `localPlanStop` after the plan-shape check (#231): a plan `planShapeErrors` cannot read gets one automatic first answer (cause `plan`, `planFixPrompt` in the planner's session), then waits at `awaiting_plan_approval`. Before the answer it checks the caps (`over_budget`, `resumeFrom: planning`, the answer kept) and saves `planFix` (the message and the first plan's stop) on the planner step, set running, so a resume goes on with both. What the first plan stops for still stops the job; each part of the note once. |
+| `measureTestsBefore` | The tests before the planner step (`testsBefore`, which the planner prompt states, #184); for a job saved before, before the first worker step. In a job crew moved into a worktree (#115, review I4) a failure there does not turn the gate off (`testsFail`), and the next note says the tests could not run before and why. |
 | `doneNote` | A done job whose origin is no GitHub host says ``pushed `crew/<job>` to origin; no PR: origin is not a GitHub host`` (#223). A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, and in a sentence of its own what it refused for touching crew's own state. |
@@ -165,7 +166,7 @@ A fallback model per role (#117): when a step's model cannot serve it, the step 
 | --- | --- |
 | `FALLBACK_PATTERNS` | The one list of "this model cannot serve me" errors, in order: quota, credit or billing, rate limit, model not found, auth. Matched against Pi's `errorMessage` when Pi's `stopReason` is `error`. A test per pattern. |
 | `fallbackReason` | Which kind an error is, or undefined (then crew does not fall back): a gate block, a failed test, bad output, a cancel or a timeout never is. |
-| `runWithFallback` | Runs the step (`runCounted`; for an engine that `holdsBudget`, with its budget reserved by `reserveBudget` while it runs and released after its cost is saved, #200), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with that fallback and the error in `fallbackFailed`. |
+| `runWithFallback` | Runs the step (`runCounted`; for an engine that `holdsBudget`, with its budget reserved by `reserveBudget` while it runs and released after its cost is saved, #200), and once more on the fallback when `fallbackReason` says so: a new session with the whole prompt, `model` set to the fallback and `fallbackFrom` to the model and the reason (provider text redacted, one line). Not over the job's cap or crew's spending cap: the step fails with the reason. Both fail: one error that names both; the step goes back to its own model and session, with that fallback and the error in `fallbackFailed`. Each session switch saves `sessionCostFrom`. With `followUp` (#231) the request is a resume with `followUp` and `countedUsd`, what crew counted for the session, and the whole prompt plus the message as `startPrompt`. |
 | `PROOF_SKIPS_DROPPED` | The note a failed live check adds when it drops the proof-only skips: a person now approves the job's plan and push. |
 | `fallbackNotes` | One line per step that used its fallback, and one per fallback that failed, for `crew status`. |
 
@@ -323,7 +324,7 @@ One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond t
 
 | Name | Purpose |
 | --- | --- |
-| `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. |
+| `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. A running step with a `planFix` goes on in its session with that message (`followUp` on the request: Pi continues the session, the durable engine submits it and counts only the spend above `countedUsd`, Claude Code `--resume`s), as the plan-shape answer does (#231). |
 
 ## src/improve-cli.ts
 
@@ -668,6 +669,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | Name | Purpose |
 | --- | --- |
 | `statsMain` | `crew stats [--days N] [--folder X] [--json]`: the step table, the spending cap and the outcome metrics; `--json` has them under `outcomes`. |
+| `benchPlan` | What `crew bench` would replay and may cost: the job ids, the estimate (their own cost), the cap, and the jobs whose tests run on this machine. `benchMain` prints it; the panel's Run benchmark sheet shows it (#228). |
 | `benchMain` | `crew bench`: picks the jobs, prints the estimate and the cap, and runs only with `--yes` (and not while crew's spending cap is reached). Returns the exit code: 1 when the run did not finish. |
 | `realBench` | The bench `--yes` runs: CREW_ENGINE's engine, `GitTrialEnv`, the settings' config, the host test runner. |
 
@@ -795,7 +797,8 @@ The base branch (#131), for `src/actions.ts`.
 
 | Name | Purpose |
 | --- | --- |
-| `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. |
+| `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. The planner gets the tests' result from before the change with `runTests`; the reviewer the plan's `Out of scope:` and `Verify:` lines, fenced as data (#184). |
+| `planFixPrompt` | The message that goes on in the planner's session with the plan-shape errors (#231). |
 | `triagerPrompt` | The triager's text (#114): the task, and every issue and PR crew listed (number, kind, state, title, the start of the body) as data, and the one `crew-triage` block it answers with. |
 | `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
@@ -1141,6 +1144,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `gateTier2Globs` | The gate's `CREW_TIER2_GLOBS` for a job's step (#159): every glob crew's own checks use (a CI job: its saved list and the settings). Throws when the list has more than 100 globs or one over 200 characters, the gate's limits; `newJob` calls it, so such a job does not start. |
 | `riskMapGlobs`, `riskMapAt`, `tier2Builtins` | The globs in a repo's `risk-map.yml` (`riskMapAt`: in a commit, read with `git show` before a worktree of it exists, #163; a file over 64 KB, or one that is not a blob, throws, as does a git error), the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144). |
 | `globToRegex`, `tier2Hits`, `plannedTier2` | Tier 2 checks. `globToRegex` reads `**/` as zero or more whole folders, as the gate does from northernaut-pi 8f50549 (`**/.env*` is not `process.env`). |
+| `planShapeErrors`, `PLAN_LINES` | Why crew cannot read a plan as the planner template (#231): no numbered row, a row without 6 cells, a Tier other than 0, 1 or 2, an empty Files, Test or Done when cell, no `Out of scope:` or `Verify:` line. `PLAN_LINES` finds those two lines, also for the reviewer prompt. The Tier error does not repeat the cell's text, so a note never says Tier 2 for it; a row whose `|` is in backticks or escaped gets a hint, since crew splits cells on every `|`. |
 | `planFiles` | The paths in a plan row's Files cell, each with whether the planner marked it `(deleted)` (#139). The marker never hides a path from the Tier 2 check. |
 
 ## src/ci-pack.ts
@@ -1303,6 +1307,28 @@ The panel's PR actions, moved from `src/panel/runner.ts` for its file limit.
 | --- | --- |
 | `prCommand` | The argv of `merge`, `pr-ready` and `fix-pr`: the PR number and full commit id checked, `--reviews` or `--conflicts` (one at most) for a fix job. |
 
+## src/panel/bench-command.ts
+
+The panel's Run benchmark (#228), moved out of `runner.ts` and `server.ts` for their file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `benchEstimate` | `GET /api/bench`: `benchPlan` of the jobs `crew bench` replays by default, at its default cap. |
+| `benchCommand` | The `bench` action's argv: `crew bench --jobs <ids> --yes`, exactly the jobs the sheet showed (1 to 50 checked ids). |
+
+## src/panel/archive.ts
+
+Clear finished on the Jobs tab (#228): the panel's own list of hidden job ids, `<CREW_HOME>/panel/archived.json`. A job file never changes.
+
+| Name | Purpose |
+| --- | --- |
+| `ARCHIVE_BODY_MAX` | `POST /api/archive`'s body limit: room for its 2000 ids (the default 16 KB holds about 800). |
+| `clearable` | What Clear finished may hide: `next` is `none`, or a failed or over-budget job; never one that waits on a decision. `ui/jobs.js` has the same rule. |
+| `archivedIds` | The archived ids. A file that is not a list of job ids (or not JSON) is an error that says to fix or remove it. |
+| `markArchived` | `GET /api/jobs`: each archived job with `archived: true`. A broken file hides nothing. |
+| `archiveChecks` | The failed check **Cleared jobs list** for a broken file, added to `/api/health` and `/api/system`; none when it reads. |
+| `setArchived` | `POST /api/archive`: archive `clearable` jobs, put jobs back, or all of them (`all: true`); drops ids whose job file is gone; writes through a rename. |
+
 ## src/panel/list-command.ts
 
 The panel's `list` action (#96), and Start job's `board --issue` (#123).
@@ -1343,14 +1369,15 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `defaultPiDir` | Pi's folder. |
 | `piVersionArgs`, `piCommandArgs` | The command that asks Pi for its version, and any Pi command with its arguments. A `.cmd` goes through `cmd.exe`. |
 | `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
-| `realExec` | Runs a command with no shell, for at most 5 seconds. |
+| `realExec` | Runs a command with no shell, for at most 5 seconds. A spawn that throws at once (a `.cmd` on Windows, #227) is a failed result, never a rejection. |
 | `mcpServerNames` | Names only, never values. |
 | `configuredProviders` | The providers of the models jobs run with by `settings.json`, for the Provider logins row (#212): each role's model and fallback after the global models, and after each folder's on top (`layerModels`), so a default every role replaces is not asked; a name with no `provider/` part is skipped; no `.crew.json`. With the Claude Code engine, `anthropic` is left out. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
 | `gateRulesFile` | The gate rules file crew loads (`gateRulesSource`), or nothing. The Permission gate and Claude Code gate rules checks name its source and commit (`git rev-parse`), and every other copy (an installed or local-path package, the dev checkout) whose commit differs, which crew does not use; a warning when the source is older than the dev checkout or crew's pin (`rulesAgeProblem`). |
 | `claudePluginsCheck` | The System tab's `claude-plugins` row (#195): `allowedSkills` (with no project) and `copyAllowedSkills` into a folder deleted after, with every crew tool; `ok` with your skills' names, or `fail` with the reason every step would refuse. |
 | `HealthCache` | Keeps the results for 30 seconds. |
-| `firstLine`, `readJson` | Helpers. |
+| `firstLine` | The first line with text, at most 120 characters. `server.ts` uses it for `modelsError`, so the cause (EINVAL, "not recognized") reaches Settings. |
+| `readJson` | Helper. |
 
 ## src/panel/pi.ts
 
@@ -1379,7 +1406,8 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `canRaiseCap` | True if a job can continue with a higher cap. |
 | `nextHint` | The next-step sentence. |
 | `explainStop` | Why a failed or needs-you job stopped, and what to do: provider error, commands the gate blocked, failing tests. |
-| `isWaiting` | True when the job's `next` says that a person must act. |
+| `stopText` | Why a job failed: its note, else the error of its last step, else "no error text" (#228). |
+| `isWaiting` | True when the job's `next` says that a person must act, and the job is not archived (a cleared failed job is out of Needs you and the count). |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
 | `pathArg` | A path from a job file, ready to paste into a shell, or nothing if it holds shell characters. |
 | `STATUSES` | Every job status, for the status filter. A test keeps it equal to `JobStatus`. |
@@ -1614,6 +1642,14 @@ The System page's **Outcomes** card (#177). No DOM access: the tests import it. 
 | `CAUSE_LABELS` | The words for each cause of a person touch. |
 | `outcomeRows` | The rows of one total; unknown stays unknown. |
 | `outcomesHtml` | The card: a table for all folders, and a `<details>` per folder. |
+
+## src/panel/ui/bench.js
+
+The System page's **Benchmark** (#228).
+
+| Name | Purpose |
+| --- | --- |
+| `benchSection` | The section and its **Run benchmark** button. The button reads `GET /api/bench` and opens the sheet: the jobs, the estimate, the cap, the CLI's warnings and the command; its confirm is a `data-do="bench"` button, so `app.js` runs it and follows the output. |
 
 ## src/panel/ui/docs.js
 

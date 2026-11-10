@@ -12,7 +12,7 @@ import { addWorktreeMap, newJob } from "../src/flow-new-job.ts";
 import { stepRequest } from "../src/flow-steps.ts";
 import { Store } from "../src/store.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
-import { ScriptEngine } from "./fake-crew.ts";
+import { ScriptEngine, PLAN6 } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
 /** #159: crew's own Tier 2 checks and the permission gate use one risk map for the whole job, read from the main checkout at its start. */
@@ -109,7 +109,7 @@ describe("a job's Tier 2 globs (#159)", () => {
 
 	test("a step gets the settings' Tier 2 globs from the crew home, not from its jobs folder (#145, #159)", async () => {
 		const h = home({ tier2Paths: ["web/**"] });
-		const engine = new ScriptEngine({ planner: ["PLAN"] });
+		const engine = new ScriptEngine({ planner: [PLAN6] });
 		const { TinyActions } = await import("./fake-crew.ts");
 		const crew = new Crew(new Store(h), engine, new TinyActions(), () => DEFAULTS, undefined, new FakeDocker());
 		await crew.start("t", folder());
@@ -170,7 +170,7 @@ describe("a worktree's own risk-map.yml past the gate's limits (#163)", () => {
 		const saved = process.env.CREW_HOME;
 		process.env.CREW_HOME = h;
 		try {
-			const engine = new ScriptEngine({ planner: ["PLAN"] });
+			const engine = new ScriptEngine({ planner: [PLAN6] });
 			const crew = new Crew(new Store(h), engine, new GitActions(), () => DEFAULTS, undefined, new FakeDocker());
 			const job = await crew.start("fix it", repo, opts.fix === false ? { worktree: true } : { worktree: true, fixBranch: "feature/x", fixSha: sha, fixPr: 7 });
 			const left = { worktrees: existsSync(join(h, "worktrees")) ? readdirSync(join(h, "worktrees")) : "never made", branch: git(repo, "branch", "--list", "--format=%(refname:short)", job.branch), listed: git(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).length };
@@ -253,7 +253,7 @@ describe("a worktree's own risk-map.yml past the gate's limits (#163)", () => {
 		const saved = process.env.CREW_HOME;
 		process.env.CREW_HOME = h;
 		try {
-			const crew = new Crew(new Store(h), new ScriptEngine({ planner: ["PLAN"] }), new GitActions(), () => DEFAULTS, undefined, new FakeDocker());
+			const crew = new Crew(new Store(h), new ScriptEngine({ planner: [PLAN6] }), new GitActions(), () => DEFAULTS, undefined, new FakeDocker());
 			const job = await crew.start("t", repo, { worktree: true });
 			assert.equal(job.status, "cancelled");
 			assert.match(job.note ?? "", /the base branch's risk-map\.yml, or its worktree setup, with the main checkout's and the settings, breaks the permission gate's limit: .*113 Tier 2 globs together/);

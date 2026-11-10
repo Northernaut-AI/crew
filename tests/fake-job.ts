@@ -10,6 +10,7 @@ import { Store } from "../src/store.ts";
 import type { StartOptions } from "../src/flow-new-job.ts";
 import type { Actions, CommandAsk, Engine, StepRequest, StepResult } from "../src/types.ts";
 import * as fixtureRules from "./fixtures/gate-rules.ts";
+import { PLAN6 } from "./fake-crew.ts";
 
 /**
  * Job j202611081954g293 (#221, crew-smoke, Claude Code 2.1.319 on Windows), as fake engines: "Add one line at the end of README.md". It
@@ -65,7 +66,7 @@ export function makeJob(o: { rounds: Round[]; replies?: Record<string, Reply[]>;
 		async runStep(req: StepRequest): Promise<StepResult> {
 			calls.push(req);
 			if (req.role !== "worker") {
-				const next = o.replies?.[req.role]?.shift() ?? (req.role === "reviewer" ? OK : "PLAN");
+				const next = o.replies?.[req.role]?.shift() ?? (req.role === "reviewer" ? OK : PLAN6);
 				return typeof next === "function" ? next(req) : { text: next, cost: 0.1 };
 			}
 			const r = rounds.shift() ?? { text: "nothing to do" };

@@ -231,7 +231,7 @@ document.addEventListener("click", async (ev) => {
 		const costCap = $("#cost-cap")?.value;
 		closeSheet();
 		const once = $('input[name="grant-scope"]:checked')?.value === "once"; // a parked job's grant for this job only (#180)
-		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }) });
+		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }), ...(d.benchJobs && { jobs: d.benchJobs.split(",") }) });
 		if (!run) return;
 		await followRun(run.id);
 		if (d.do === "delete") go("#jobs");

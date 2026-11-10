@@ -15,6 +15,7 @@ import { leftToPeople } from "../src/proposals-left.ts";
 import { Store } from "../src/store.ts";
 import { type Actions, type Engine, type Job, PrBaseMismatch, type StepRequest, type StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { PLAN6 } from "./fake-crew.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-"));
 writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false })); // these tests are about the person's path: the layers before a person (#208, #179) are off here, and have their own tests (tests/layers.test.ts)
@@ -241,13 +242,13 @@ describe("auto-approve", () => {
 	};
 
 	test("off by default: the job stops at the plan", async () => {
-		const { job, actions } = await run({ planner: ["PLAN"] }, {});
+		const { job, actions } = await run({ planner: [PLAN6] }, {});
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.equal(actions.pushes, 0);
 	});
 
 	test("on: plan, work, an approving review, one push and a PR, with no human", async () => {
-		const { job, actions, engine } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const { job, actions, engine } = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		assert.equal(job.status, "done");
 		assert.deepEqual(engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
 		assert.equal(actions.pushes, 1);
@@ -257,7 +258,7 @@ describe("auto-approve", () => {
 	});
 
 	test("skipPlanApproval alone: the plan passes, the push still waits for a person", async () => {
-		const { crew, job, actions, engine } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
+		const { crew, job, actions, engine } = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.deepEqual(engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
 		assert.equal(actions.pushes, 0);
@@ -268,16 +269,16 @@ describe("auto-approve", () => {
 
 	test("a skip that only the proof of the gate turned on is proven again in the job's tree; one the person chose stays (fix round 4)", async () => {
 		// The tests run with no proof (CREW_PI is no `pi`): the job's tree gives none.
-		const byProof = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true, skipPushApproval: true, skipsByProof: ["plan"] });
+		const byProof = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true, skipPushApproval: true, skipsByProof: ["plan"] });
 		assert.equal(byProof.job.status, "awaiting_plan_approval", "the plan's default skip is gone");
 		assert.equal(byProof.job.skipPlanApproval, undefined);
 		assert.equal(byProof.job.skipPushApproval, true, "the push skip came from the person");
-		const chosen = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
+		const chosen = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
 		assert.equal(chosen.job.status, "awaiting_push_approval", "an explicit skip passes the plan");
 	});
 
 	test("skipPushApproval alone: a person reads the plan, then an approving review pushes", async () => {
-		const { crew, job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPushApproval: true });
+		const { crew, job, actions } = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPushApproval: true });
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.equal((await crew.approve(job.id)).status, "done");
 		assert.equal(actions.pushes, 1);
@@ -286,7 +287,7 @@ describe("auto-approve", () => {
 
 	for (const [kind, opts] of [["board", { issue: 7 }], ["fix", { worktree: true, fixBranch: "feature/x" }]] as const) {
 		test(`a ${kind} job never skips, even one saved with the skips (#90)`, async () => {
-			const { crew, job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { ...opts, autoApprove: true, skipPlanApproval: true, skipPushApproval: true });
+			const { crew, job, actions } = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { ...opts, autoApprove: true, skipPlanApproval: true, skipPushApproval: true });
 			assert.equal(job.status, "awaiting_plan_approval");
 			const after = await crew.approve(job.id);
 			assert.equal(after.status, "awaiting_push_approval");
@@ -297,13 +298,13 @@ describe("auto-approve", () => {
 	}
 
 	test("a board job a person started for one issue skips what they turned on, and opens a draft PR (#123)", async () => {
-		const { job, actions, engine } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { issue: 7, worktree: true, skipPlanApproval: true, skipPushApproval: true, handPickedSkips: true });
+		const { job, actions, engine } = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { issue: 7, worktree: true, skipPlanApproval: true, skipPushApproval: true, handPickedSkips: true });
 		assert.equal(job.status, "done", job.note);
 		assert.equal(job.handPickedSkips, true);
 		assert.deepEqual(engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
 		assert.equal(actions.prDraft, true, "an unattended push opens a draft PR (#77)");
 		assert.match(actions.prBody, /Plan and push approved automatically/);
-		const planOnly = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { issue: 7, worktree: true, skipPlanApproval: true, handPickedSkips: true });
+		const planOnly = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { issue: 7, worktree: true, skipPlanApproval: true, handPickedSkips: true });
 		assert.equal(planOnly.job.status, "awaiting_push_approval", "the push still waits: only the plan switch was on");
 	});
 
@@ -319,7 +320,7 @@ describe("auto-approve", () => {
 	});
 
 	test("a hand-picked board job's skipped push still stops for a protected file (#77, #123)", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.changed = [".github/workflows/ci.yml"];
 		const job = await m.crew.start("t", "/repo", { issue: 7, worktree: true, skipPushApproval: true, handPickedSkips: true });
 		assert.equal(job.status, "awaiting_plan_approval");
@@ -330,16 +331,16 @@ describe("auto-approve", () => {
 	});
 
 	test("the hand-picked mark never reaches a fix job, a list job or a job with no issue (#123)", async () => {
-		const fix = await run({ planner: ["PLAN"] }, { worktree: true, fixBranch: "feature/x", issue: 7, skipPlanApproval: true, handPickedSkips: true });
+		const fix = await run({ planner: [PLAN6] }, { worktree: true, fixBranch: "feature/x", issue: 7, skipPlanApproval: true, handPickedSkips: true });
 		assert.equal(fix.job.handPickedSkips, undefined);
 		assert.equal(fix.job.status, "awaiting_plan_approval", "a fix job pushes to someone's branch: it asks (#90)");
-		assert.equal((await run({ planner: ["PLAN"] }, { skipPlanApproval: true, handPickedSkips: true })).job.handPickedSkips, undefined);
-		const ci = make({ planner: ["PLAN"] });
+		assert.equal((await run({ planner: [PLAN6] }, { skipPlanApproval: true, handPickedSkips: true })).job.handPickedSkips, undefined);
+		const ci = make({ planner: [PLAN6] });
 		assert.equal((await ci.crew.start("t", "/repo", { ci: {}, issue: 7, handPickedSkips: true })).handPickedSkips, undefined);
 	});
 
 	test("a CI job stores no skip, even when asked for one (#77)", async () => {
-		const m = make({ planner: ["PLAN"] });
+		const m = make({ planner: [PLAN6] });
 		const job = await m.crew.start("t", "/repo", { ci: {}, autoApprove: true, skipPlanApproval: true, skipPushApproval: true });
 		assert.deepEqual([job.skipPlanApproval, job.skipPushApproval, job.autoApprove], [undefined, undefined, undefined]);
 	});
@@ -352,7 +353,7 @@ describe("auto-approve", () => {
 		assert.deepEqual(engine.calls.map((c) => c.role), ["planner"], "no worker round spent on work that cannot land");
 		const asked = await run({ planner: [plan] }, {});
 		assert.match(asked.job.note ?? "", /plan touches Tier 2/, "also said when the plan waits anyway");
-		const plain = await run({ planner: ["1. Edit the readme"], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
+		const plain = await run({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
 		assert.notEqual(plain.job.status, "awaiting_plan_approval", "a plan with no Tier 2 still passes");
 	});
 
@@ -411,7 +412,7 @@ describe("auto-approve", () => {
 	});
 
 	test("a worker round the gate stopped from changing Tier 2 files stops at once, with the paths (#99)", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["could not edit"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["could not edit"], reviewer: ["Verdict: APPROVE"] });
 		const runStep = m.engine.runStep.bind(m.engine);
 		m.engine.runStep = async (req) => ({ ...(await runStep(req)), ...(req.role === "worker" ? { tier2Blocked: ["src/auth/login.ts"] } : {}) });
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
@@ -422,14 +423,14 @@ describe("auto-approve", () => {
 	});
 
 	test("an own skip beats the autoApprove shorthand", async () => {
-		const { job } = await run({ planner: ["PLAN"] }, { autoApprove: true, skipPlanApproval: false });
+		const { job } = await run({ planner: [PLAN6] }, { autoApprove: true, skipPlanApproval: false });
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.equal(job.skipPlanApproval, undefined);
 		assert.equal(job.skipPushApproval, true);
 	});
 
 	test("a job saved with the old autoApprove still skips both", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const job = await m.crew.start("t", "/repo", { skipPlanApproval: false });
 		assert.equal(job.status, "awaiting_plan_approval");
 		const store = new Store(home);
@@ -439,14 +440,14 @@ describe("auto-approve", () => {
 	});
 
 	test("the PR of a job a person approved does not say that", async () => {
-		const { crew, job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {});
+		const { crew, job, actions } = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {});
 		await crew.approve(job.id);
 		await crew.approve(job.id);
 		assert.doesNotMatch(actions.prBody, /approved automatically/i);
 	});
 
 	test("REQUEST CHANGES still loops, and only the approving round pushes", async () => {
-		const { job, actions } = await run({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
+		const { job, actions } = await run({ planner: [PLAN6], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
 		assert.equal(job.status, "done");
 		assert.equal(job.round, 2);
 		assert.equal(actions.pushes, 1);
@@ -459,14 +460,14 @@ describe("auto-approve", () => {
 	];
 	for (const [name, reviewer, status] of stops) {
 		test(name, async () => {
-			const { job, actions } = await run({ planner: ["PLAN"], worker: ["a", "b", "c"], reviewer });
+			const { job, actions } = await run({ planner: [PLAN6], worker: ["a", "b", "c"], reviewer });
 			assert.equal(job.status, status);
 			assert.equal(actions.pushes, 0);
 		});
 	}
 
 	test("the push goes to origin's push URL as saved at the start, not as the checkout says later (#80)", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.origin = "https://github.com/o/r.git";
 		const job = await m.crew.start("t", "/repo");
 		assert.equal(job.pushUrl, "https://github.com/o/r.git");
@@ -474,14 +475,14 @@ describe("auto-approve", () => {
 		await m.crew.approve(job.id);
 		assert.equal((await m.crew.approve(job.id)).status, "done");
 		assert.deepEqual(m.actions.pushedUrls, ["https://github.com/o/r.git"]);
-		const ci = make({ planner: ["PLAN"] });
+		const ci = make({ planner: [PLAN6] });
 		ci.actions.origin = "https://github.com/o/r.git";
 		assert.equal((await ci.crew.start("t", "/repo", { ci: {} })).pushUrl, undefined, "CI pushes with its checkout's credentials");
 	});
 
 	test("#223: an origin that is no GitHub host gets the push and no PR: done, with no gh call, counted as pushed", async () => {
 		for (const origin of ["C:/Users/me/crew-smoke-origin.git", "/srv/git/r.git", "file:///srv/git/r.git"]) {
-			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 			m.actions.origin = origin;
 			let gh = 0;
 			m.actions.findPr = async () => void gh++;
@@ -496,7 +497,7 @@ describe("auto-approve", () => {
 			assert.equal(job.prUrl, undefined);
 			assert.equal(jobMetrics(job).pushed, true);
 		}
-		const github = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const github = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		github.actions.origin = "git@github.example.com:o/r.git";
 		const { id } = await github.crew.start("t", "/repo");
 		await github.crew.approve(id);
@@ -519,7 +520,7 @@ describe("auto-approve", () => {
 		];
 		const aliases: Record<string, string> = { "github-work": "github.com", "gitlab-work": "gitlab.com" };
 		for (const [origin, now, hosts, pr] of cases) {
-			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 			m.actions.origin = origin;
 			const acts: Actions = m.actions;
 			acts.originUrls = async () => (now ? [now] : []);
@@ -538,7 +539,7 @@ describe("auto-approve", () => {
 	});
 
 	test("#223: a refused push on an origin that is no GitHub host fails as before", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.origin = "/srv/git/r.git";
 		m.actions.push = async () => {
 			throw new Error("! [remote rejected] crew/x (pre-receive hook declined)");
@@ -552,7 +553,7 @@ describe("auto-approve", () => {
 	});
 
 	test("an open PR into another branch stops before the push; approving with its base pushes into it (#40)", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.pr = "https://github.com/x/y/pull/5";
 		m.actions.prInto = "release";
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
@@ -568,17 +569,17 @@ describe("auto-approve", () => {
 	});
 
 	test("a job started from a chosen branch starts there and opens its PR into it (#41)", async () => {
-		const { job, actions } = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { autoApprove: true, base: "develop" });
+		const { job, actions } = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { autoApprove: true, base: "develop" });
 		assert.equal(actions.startedFrom, "develop");
 		assert.equal(job.prBase, "develop");
 		assert.equal(actions.prBase, "develop");
-		const plain = await run({ planner: ["PLAN"] }, {});
+		const plain = await run({ planner: [PLAN6] }, {});
 		assert.equal(plain.actions.startedFrom, undefined, "origin's default branch");
 		assert.equal(plain.job.prBase, undefined);
 	});
 
 	test("#115: a checkout that cannot start the job: a worktree from where prepareBranch says, its note once at the first stop, after the stop's own cause", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const sha = "a".repeat(40);
 		const note = "Tier 2 words in a start note: your checkout is on feature, not develop: the job starts from origin/develop";
 		let given: unknown;
@@ -594,31 +595,32 @@ describe("auto-approve", () => {
 		assert.equal(pushed.status, "awaiting_push_approval");
 		assert.doesNotMatch(pushed.note ?? "", /start note/);
 		assert.deepEqual(m.actions.pushedFrom, [], "nothing pushed yet");
-		const inPlace = make({ planner: ["PLAN"] });
+		const inPlace = make({ planner: [PLAN6] });
 		(inPlace.actions as Actions).prepareBranch = async (_r, b) => ((inPlace.actions.branch = b), { from: "main", note: "could not fetch main from origin: the job starts from your local main (abc1234)" });
 		const local = await inPlace.crew.start("t", "/repo");
 		assert.deepEqual([local.baseRepo, local.repo, local.note], [undefined, "/repo", "could not fetch main from origin: the job starts from your local main (abc1234)"]);
 	});
 
-	test("review I4: in a worktree crew made for the job, tests that could not run before still gate it, and the next note says why", async () => {
+	test("review I4: in a worktree crew made for the job, tests that could not run before still gate it, and the next note (the plan's, #184) says why", async () => {
 		const repo = join(home, "offbase-tests");
 		mkdirSync(repo, { recursive: true });
 		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
 		const run = async (offBase: boolean) => {
-			const engine = new FakeEngine({ planner: ["P"], worker: ["w1", "w2"], reviewer: ["Verdict: APPROVE"] });
+			const engine = new FakeEngine({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: ["Verdict: APPROVE"] });
 			const actions = new FakeActions();
 			engine.actions = actions;
 			if (offBase) (actions as Actions).prepareBranch = async () => ({ from: "main", sha: "a".repeat(40), note: "your checkout is on feature, not main" });
 			const exits = [1, 1, 0]; // before the work (no dependencies there), after round 1, after round 2
 			const crew = new Crew(new Store(home), engine, actions, () => DEFAULTS, async () => ({ exitCode: exits.shift() ?? 0, output: "Cannot find module" }), new FakeDocker());
-			const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
-			return { job, workers: engine.calls.filter((c) => c.role === "worker").length };
+			const started = await crew.start("t", repo, { runTests: true });
+			const job = await crew.approve(started.id);
+			return { started, job, workers: engine.calls.filter((c) => c.role === "worker").length };
 		};
 		const off = await run(true);
 		assert.equal(off.job.testsBefore, 1);
 		assert.equal(off.workers, 2, "the failing tests sent the job back to the worker: they still gate");
 		assert.equal(off.job.status, "awaiting_push_approval", off.job.note);
-		assert.match(off.job.note ?? "", /^the tests could not run before the change \(`npm test` exit 1 in the job's worktree; \.crew\.json sets no worktreeSetup, so no dependencies were installed there\): crew still requires them to pass/);
+		assert.match(off.started.note ?? "", /; the tests could not run before the change \(`npm test` exit 1 in the job's worktree; \.crew\.json sets no worktreeSetup, so no dependencies were installed there\): crew still requires them to pass/);
 		const inPlace = await run(false);
 		assert.equal(inPlace.workers, 1, "in your checkout a suite that failed before cannot block, as before");
 	});
@@ -626,7 +628,7 @@ describe("auto-approve", () => {
 	test("a push URL that changed since crew last pushed from this folder stops an unattended push; a person's push pins it (#80)", async () => {
 		const jobsHome = mkdtempSync(join(tmpdir(), "crew-pins-"));
 		const fresh = () => {
-			const engine = new FakeEngine({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			const engine = new FakeEngine({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 			const actions = new FakeActions();
 			engine.actions = actions;
 			return { crew: new Crew(new Store(jobsHome), engine, actions, () => DEFAULTS, undefined, new FakeDocker()), actions };
@@ -653,11 +655,11 @@ describe("auto-approve", () => {
 	});
 
 	test("an unattended push opens a draft PR; a person's approval does not", async () => {
-		const auto = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const auto = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		assert.equal(auto.job.status, "done");
 		assert.equal(auto.actions.prDraft, true);
 		assert.equal(auto.actions.changedFrom, "base", "changes are measured from where the worker started");
-		const asked = await run({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {});
+		const asked = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {});
 		await asked.crew.approve(asked.job.id);
 		await asked.crew.approve(asked.job.id);
 		assert.equal(asked.actions.prDraft, false);
@@ -665,7 +667,7 @@ describe("auto-approve", () => {
 
 	describe("a skipped push still waits for a person when the change needs one (#77)", () => {
 		const stopsAt = async (opts: object, set: (m: ReturnType<typeof make>) => void, reviewer = ["Verdict: APPROVE"]) => {
-			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer });
+			const m = make({ planner: [PLAN6], worker: ["did it"], reviewer });
 			set(m);
 			const job = await m.crew.start("t", "/repo", opts);
 			assert.equal(job.status, "awaiting_push_approval", job.note);
@@ -700,7 +702,7 @@ describe("auto-approve", () => {
 			assert.match(job.note ?? "", /stop list: crew could not list the change \(git failed\): a person decides/);
 		});
 		test("a resume with no permission gate, for the plan and for the push", async () => {
-			const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 			process.env.CREW_PI_NO_EXTENSIONS = "1";
 			try {
 				const job = await m.crew.start("t", "/repo", { autoApprove: true });
@@ -718,13 +720,13 @@ describe("auto-approve", () => {
 	});
 
 	test("the cost cap still stops it", async () => {
-		const { job, actions } = await run({ planner: ["PLAN"] }, { autoApprove: true, costCap: 0.05 });
+		const { job, actions } = await run({ planner: [PLAN6] }, { autoApprove: true, costCap: 0.05 });
 		assert.equal(job.status, "over_budget");
 		assert.equal(actions.pushes, 0);
 	});
 
 	test("a branch that moved after the review is not pushed", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const runStep = m.engine.runStep.bind(m.engine);
 		m.engine.runStep = async (req) => {
 			const r = await runStep(req);
@@ -737,13 +739,13 @@ describe("auto-approve", () => {
 	});
 
 	test("a repo can never turn it on: a worker can write .crew.json", async () => {
-		const { job } = await run({ planner: ["PLAN"] }, {}, { ...DEFAULTS, autoApprove: true } as typeof DEFAULTS);
+		const { job } = await run({ planner: [PLAN6] }, {}, { ...DEFAULTS, autoApprove: true } as typeof DEFAULTS);
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.equal(job.skipPlanApproval, undefined);
 	});
 
 	test("a saved job keeps it across a restart", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		m.engine.crashOn = "worker";
 		const job = await m.crew.start("t", "/repo", { autoApprove: true });
 		assert.equal(job.status, "failed");
@@ -753,7 +755,7 @@ describe("auto-approve", () => {
 
 describe("models for one job", () => {
 	test("the job's choice reaches its steps, the others keep the config's", async () => {
-		const { crew, engine } = make({ planner: ["PLAN"] });
+		const { crew, engine } = make({ planner: [PLAN6] });
 		const job = await crew.start("t", "/repo", { models: { planner: "zai/glm-5.3:max" } });
 		assert.equal(engine.calls[0].model, "zai/glm-5.3:max");
 		assert.equal(job.steps[0].model, "zai/glm-5.3:max");
@@ -761,7 +763,7 @@ describe("models for one job", () => {
 	});
 
 	test("it holds for later steps, in a later process, over any .crew.json change", async () => {
-		const { crew, engine } = make({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, engine } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		const job = await crew.start("t", "/repo", { models: { worker: "zai/glm-5.3" } });
 		await crew.approve(job.id);
 		assert.equal(engine.calls.find((c) => c.role === "worker")?.model, "zai/glm-5.3");
@@ -769,7 +771,7 @@ describe("models for one job", () => {
 	});
 
 	test("a choice no job could run with is refused before anything is saved; same model for reviewer and worker works (#170)", async () => {
-		const { crew, engine, actions } = make({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, engine, actions } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		await assert.rejects(crew.start("t", "/repo", { models: { reviewer: "-x" } }), /job models: invalid model name for reviewer/);
 		assert.equal(engine.calls.length, 0);
 		assert.equal(actions.branch, "");
@@ -783,7 +785,7 @@ describe("models for one job", () => {
 	test("the config is asked with the job's checkout and the folder it came from", async () => {
 		const asked: [string, string | undefined][] = [];
 		const actions = new FakeActions();
-		const engine = new FakeEngine({ planner: ["PLAN"] });
+		const engine = new FakeEngine({ planner: [PLAN6] });
 		const crew = new Crew(new Store(home), engine, actions, (repo, base) => {
 			asked.push([repo, base]);
 			return DEFAULTS;
@@ -796,7 +798,7 @@ describe("models for one job", () => {
 
 describe("crew flow", () => {
 	test("plan waits for approval; approve runs work+review; second approval pushes once", async () => {
-		const { crew, engine, actions } = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, engine, actions } = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("add README section", "/repo");
 		assert.equal(job.status, "awaiting_plan_approval");
 		job = await crew.approve(job.id);
@@ -810,7 +812,7 @@ describe("crew flow", () => {
 	});
 
 	const reviewed = async () => {
-		const made = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const made = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		const job = await made.crew.approve((await made.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
 		return { ...made, job };
@@ -856,7 +858,7 @@ describe("crew flow", () => {
 	});
 
 	test("a base only applies to the push approval, not the plan approval", async () => {
-		const { crew } = make({ planner: ["P"] });
+		const { crew } = make({ planner: [PLAN6] });
 		const job = await crew.start("t", "/repo");
 		await assert.rejects(crew.approve(job.id, "develop"), /--base/);
 		assert.equal(new Store(home).load(job.id).status, "awaiting_plan_approval");
@@ -864,7 +866,7 @@ describe("crew flow", () => {
 
 	test("REQUEST CHANGES loops back with feedback, capped at maxReviewRounds", async () => {
 		const no = "Verdict: REQUEST CHANGES\n- [must] fix x";
-		const { crew, engine } = make({ planner: ["P"], worker: ["w1", "w2", "w3"], reviewer: [no, no, no] });
+		const { crew, engine } = make({ planner: [PLAN6], worker: ["w1", "w2", "w3"], reviewer: [no, no, no] });
 		let job = await crew.start("t", "/repo");
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "needs_human");
@@ -874,7 +876,7 @@ describe("crew flow", () => {
 
 	test("needs_human approval goes through a fresh review; it never pushes directly (review round 1)", async () => {
 		const no = "Verdict: REQUEST CHANGES\n- [must] fix x";
-		const { crew, actions } = make({ planner: ["P"], worker: ["w", "w", "w", "w"], reviewer: [no, no, no, "Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["w", "w", "w", "w"], reviewer: [no, no, no, "Verdict: APPROVE"] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 		job = await crew.approve(job.id);
@@ -884,7 +886,7 @@ describe("crew flow", () => {
 	});
 
 	test("crash mid-step: resume continues the same session and clears the error", async () => {
-		const { crew, engine } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, engine } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		engine.crashOn = "worker";
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "failed");
@@ -902,7 +904,7 @@ describe("crew flow", () => {
 	});
 
 	test("crash after push: resume does not push again and reuses the PR (review round 1)", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		actions.crashAfterPush = true;
 		job = await crew.approve(job.id);
@@ -912,7 +914,7 @@ describe("crew flow", () => {
 		assert.equal(actions.pushes, 1, "pushed exactly once");
 		assert.equal(actions.prsCreated, 1);
 		actions.pr = "https://github.com/x/y/pull/9";
-		const again = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const again = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		again.actions.pr = "https://github.com/x/y/pull/9";
 		let j2 = await again.crew.approve((await again.crew.start("t", "/repo")).id);
 		j2 = await again.crew.approve(j2.id);
@@ -921,22 +923,22 @@ describe("crew flow", () => {
 	});
 
 	test("NEEDS HUMAN and missing verdict stop for a human", async () => {
-		const a = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: NEEDS HUMAN (Tier 2)"] });
+		const a = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: NEEDS HUMAN (Tier 2)"] });
 		let job = await a.crew.approve((await a.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.match(job.note ?? "", /Tier 2/);
-		const b = make({ planner: ["P"], worker: ["w"], reviewer: ["looks fine"] });
+		const b = make({ planner: [PLAN6], worker: ["w"], reviewer: ["looks fine"] });
 		job = await b.crew.approve((await b.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 	});
 
 	test("worker with no new commits this round, or on the wrong branch, stops", async () => {
-		const a = make({ planner: ["P"], worker: ["w"] });
+		const a = make({ planner: [PLAN6], worker: ["w"] });
 		a.engine.commits = false;
 		let job = await a.crew.approve((await a.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
 		assert.match(job.note ?? "", /no new commits/);
-		const b = make({ planner: ["P"], worker: ["w"] });
+		const b = make({ planner: [PLAN6], worker: ["w"] });
 		job = await b.crew.start("t", "/repo");
 		b.actions.branch = "main";
 		job = await b.crew.approve(job.id);
@@ -945,7 +947,7 @@ describe("crew flow", () => {
 
 	test("sandbox job: crew commits each worker round on the host (it counts as progress); the worker is told not to commit", async () => {
 		const no = "Verdict: REQUEST CHANGES\n- [must] fix x";
-		const m = make({ planner: ["P"], worker: ["w1", "w2"], reviewer: [no, "Verdict: APPROVE"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
+		const m = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [no, "Verdict: APPROVE"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
 		m.engine.commits = false;
 		m.engine.leavesChanges = true;
 		const job = await m.crew.approve((await m.crew.start("t", sbxRepo)).id);
@@ -958,7 +960,7 @@ describe("crew flow", () => {
 			assert.doesNotMatch(w.prompt, /Commit your changes there/);
 		}
 
-		const idle = make({ planner: ["P"], worker: ["w"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
+		const idle = make({ planner: [PLAN6], worker: ["w"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
 		idle.engine.commits = false;
 		const stuck = await idle.crew.approve((await idle.crew.start("t", sbxRepo)).id);
 		assert.equal(stuck.status, "needs_human");
@@ -970,7 +972,7 @@ describe("crew flow", () => {
 		const repo = join(home, "sbx-tests");
 		mkdirSync(join(repo, ".git"), { recursive: true });
 		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
-		const engine = new FakeEngine({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const engine = new FakeEngine({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		const actions = new FakeActions();
 		engine.actions = actions;
 		Object.assign(engine, { commits: false, leavesChanges: true });
@@ -987,7 +989,7 @@ describe("crew flow", () => {
 	});
 
 	test("an agent that cannot commit: crew commits each worker round; the worker is told not to commit", async () => {
-		const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		Object.assign(m.engine, { commits: false, leavesChanges: true });
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
@@ -998,7 +1000,7 @@ describe("crew flow", () => {
 	});
 
 	test("no sandbox, no CI: a worker that committed leaves crew nothing to commit", async () => {
-		const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.deepEqual(m.actions.crewCommits, []);
@@ -1007,7 +1009,7 @@ describe("crew flow", () => {
 	});
 
 	test("a commit added after the review is never pushed; it goes back for review (review round 2)", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
 		actions.commit("sneaky");
@@ -1024,7 +1026,7 @@ describe("crew flow", () => {
 	});
 
 	test("a PR fix starts from the PR's branch and pushes back to it, not to its own branch", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x" });
 		assert.equal(actions.worktreeFrom, "feature/x");
 		assert.equal(job.pushTo, "feature/x");
@@ -1038,7 +1040,7 @@ describe("crew flow", () => {
 	});
 
 	test("a review fix keeps its threads, asks for both approvals, and replies on each only after the push (#132)", async () => {
-		const { crew, actions, engine } = make({ planner: ["P"], worker: ["done\ncomment 10: renamed it, token ghp_abcdefghijklmnopqrstuvwxyz0123\ncomment 20: kept, it is used by @bob"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, actions, engine } = make({ planner: [PLAN6], worker: ["done\ncomment 10: renamed it, token ghp_abcdefghijklmnopqrstuvwxyz0123\ncomment 20: kept, it is used by @bob"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("Fix the review comments on PR #9", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }, { id: 20 }] });
 		assert.deepEqual([job.status, job.pushTo, job.fixPr], ["awaiting_plan_approval", "feature/x", 9]);
 		assert.deepEqual(job.reviewComments, [{ id: 10 }, { id: 20 }]);
@@ -1060,7 +1062,7 @@ describe("crew flow", () => {
 	});
 
 	test("a review fix's plan stop carries what the person must know; the worker gets the task with only a review body (#132)", async () => {
-		const { crew, engine } = make({ planner: ["P"], worker: ["w"] });
+		const { crew, engine } = make({ planner: [PLAN6], worker: ["w"] });
 		let job = await crew.start("Fix the review comments on PR #9", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [], reviewNote: "crew could not read which review threads are resolved" });
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.equal(job.note, "crew could not read which review threads are resolved");
@@ -1069,7 +1071,7 @@ describe("crew flow", () => {
 	});
 
 	test("a review fix whose reply failed after the push resumes with the replies, not a second push, even if the author pushed since (#132)", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["comment 10: done"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["comment 10: done"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }, { id: 20 }] });
 		job = await crew.approve(job.id);
 		actions.replyErrors = [undefined, "gh api -> 1: HTTP 502"];
@@ -1084,7 +1086,7 @@ describe("crew flow", () => {
 	});
 
 	test("a resume whose PR branch lost crew's commit (a force push) claims no commit: the replies are skipped and named (#132)", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["comment 10: done"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["comment 10: done"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }] });
 		job = await crew.approve(job.id);
 		actions.replyErrors = ["gh api -> 1: gh: Server Error (HTTP 502)"];
@@ -1098,7 +1100,7 @@ describe("crew flow", () => {
 	});
 
 	test("a reply GitHub refuses (deleted comment, locked PR) does not block the job: it is named in the done note (#132)", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9, reviewComments: [{ id: 10 }, { id: 20 }] });
 		job = await crew.approve(job.id);
 		actions.replyErrors = ["gh api -> 1: gh: Validation Failed (HTTP 422)"];
@@ -1109,13 +1111,13 @@ describe("crew flow", () => {
 	});
 
 	test("a PR fix starts at the commit the person looked at (#90)", async () => {
-		const { crew, actions } = make({ planner: ["P"] });
+		const { crew, actions } = make({ planner: [PLAN6] });
 		await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x", fixSha: "a".repeat(40) });
 		assert.equal(actions.worktreeSha, "a".repeat(40));
 	});
 
 	test("a PR fix whose push landed before a crash finishes on resume, even if its PR closed since (#90)", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x", fixPr: 9 });
 		assert.equal(job.fixPr, 9);
 		assert.deepEqual(actions.openPrCalls, [], "nothing checked before a push is due");
@@ -1131,7 +1133,7 @@ describe("crew flow", () => {
 	});
 
 	test("a PR fix does not push once its PR is merged or closed (#90)", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("fix it", "/repo", { worktree: true, fixBranch: "feature/x" });
 		job = await crew.approve(job.id);
 		actions.fixPr = undefined;
@@ -1143,13 +1145,13 @@ describe("crew flow", () => {
 	});
 
 	test("pushes the exact reviewed commit and verifies the remote (review round 3)", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		const reviewed = job.reviewedSha;
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "done");
 		assert.deepEqual(actions.pushedShas, [reviewed]);
-		const b = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const b = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let j2 = await b.crew.approve((await b.crew.start("t", "/repo")).id);
 		b.actions.moveDuringPush = "someone-elses-commit";
 		j2 = await b.crew.approve(j2.id);
@@ -1159,7 +1161,7 @@ describe("crew flow", () => {
 	});
 
 	test("resetting the branch to an older commit is not new work (review round 2)", async () => {
-		const { crew, engine, actions } = make({ planner: ["P"], worker: ["w"] });
+		const { crew, engine, actions } = make({ planner: [PLAN6], worker: ["w"] });
 		engine.commits = false;
 		const job0 = await crew.start("t", "/repo");
 		actions.commit("later");
@@ -1174,7 +1176,7 @@ describe("crew flow", () => {
 	});
 
 	test("a review that crosses the cap can still be accepted: a push costs no model money", async () => {
-		const { crew, actions } = make({ planner: ["P"], worker: ["W"], reviewer: ["Verdict: APPROVE"] }, { ...DEFAULTS, costCapUsd: 0.25 });
+		const { crew, actions } = make({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: APPROVE"] }, { ...DEFAULTS, costCapUsd: 0.25 });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
 		assert.ok(job.costTotal > job.costCap);
@@ -1184,7 +1186,7 @@ describe("crew flow", () => {
 	});
 
 	test("over budget: a human's higher cap continues from where it stopped; a refused cap changes nothing", async () => {
-		const { crew, engine } = make({ planner: ["P"], worker: ["W"], reviewer: ["Verdict: APPROVE"] }, { ...DEFAULTS, costCapUsd: 0.05 });
+		const { crew, engine } = make({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: APPROVE"] }, { ...DEFAULTS, costCapUsd: 0.05 });
 		const stopped = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(stopped.status, "over_budget");
 		assert.equal(stopped.resumeFrom, "working");
@@ -1209,7 +1211,7 @@ describe("crew flow", () => {
 	});
 
 	test("a new cap is refused for a CI job, and for an over-budget job that does not know where to continue; a waiting job takes it (#113)", async () => {
-		const { crew } = make({ planner: ["P"] });
+		const { crew } = make({ planner: [PLAN6] });
 		const waiting = await crew.start("t", "/repo");
 		assert.deepEqual([(await crew.resume(waiting.id, 10)).costCap, new Store(home).load(waiting.id).status], [10, "awaiting_plan_approval"]);
 		const store = new Store(home);
@@ -1223,10 +1225,10 @@ describe("crew flow", () => {
 	});
 
 	test("cost cap stops; approve is refused in the wrong state", async () => {
-		const a = make({ planner: ["P"] }, { ...DEFAULTS, costCapUsd: 0.05 });
+		const a = make({ planner: [PLAN6] }, { ...DEFAULTS, costCapUsd: 0.05 });
 		let job = await a.crew.approve((await a.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "over_budget");
-		const b = make({ planner: ["P"] });
+		const b = make({ planner: [PLAN6] });
 		job = await b.crew.reject((await b.crew.start("t", "/repo")).id);
 		await assert.rejects(b.crew.approve(job.id), /nothing to approve/);
 	});
@@ -1309,7 +1311,7 @@ describe("engine and config guards (review round 1)", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 	test("worktree job: runs in its own worktree, keeps the issue, PR closes it", async () => {
-		const { crew, engine, actions } = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, engine, actions } = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		let job = await crew.start("#3 fix lint", "/repo", { issue: 3, worktree: true });
 		assert.equal(job.baseRepo, "/repo");
 		assert.equal(job.repo, `/worktrees/${job.branch.replaceAll("/", "-")}`);
@@ -1322,7 +1324,7 @@ describe("engine and config guards (review round 1)", () => {
 		assert.deepEqual(actions.pushedFrom, ["/repo"], "pushed from the main checkout");
 	});
 	test("worktree setup failure cancels the job (never falls back to your checkout)", async () => {
-		const { crew, engine, actions } = make({ planner: ["PLAN"] });
+		const { crew, engine, actions } = make({ planner: [PLAN6] });
 		actions.worktreeFails = true;
 		const job = await crew.start("#4 x", "/repo", { issue: 4, worktree: true });
 		assert.equal(job.status, "cancelled");
@@ -1330,7 +1332,7 @@ describe("engine and config guards (review round 1)", () => {
 		assert.equal(engine.calls.length, 0);
 	});
 	test("crash during worktree setup: resume refuses to run in your checkout", async () => {
-		const { crew, engine } = make({ planner: ["PLAN"] });
+		const { crew, engine } = make({ planner: [PLAN6] });
 		const store = new Store(home);
 		const now = new Date().toISOString();
 		store.save({ id: "jcrash", task: "#5 x", repo: "/repo", baseRepo: "/repo", branch: "crew/jcrash", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: now, updatedAt: now, issue: 5 });
@@ -1340,7 +1342,7 @@ describe("engine and config guards (review round 1)", () => {
 		assert.equal(engine.calls.length, 0);
 	});
 	test("branch setup fails (dirty checkout): the job is cancelled with the reason, and the caller still gets the error", async () => {
-		const { crew, engine, actions } = make({ planner: ["PLAN"] });
+		const { crew, engine, actions } = make({ planner: [PLAN6] });
 		actions.prepareBranch = async () => {
 			throw new Error("Working tree has uncommitted changes");
 		};
@@ -1351,7 +1353,7 @@ describe("engine and config guards (review round 1)", () => {
 		assert.equal(engine.calls.length, 0);
 	});
 	test("a job an older setup failure left in planning: resume cancels it instead of planning on the wrong branch", async () => {
-		const { crew, engine, actions } = make({ planner: ["PLAN"] });
+		const { crew, engine, actions } = make({ planner: [PLAN6] });
 		actions.branch = "main";
 		const now = new Date().toISOString();
 		new Store(home).save({ id: "jstuck", task: "x", repo: "/repo", branch: "crew/jstuck", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: now, updatedAt: now });
@@ -1361,7 +1363,7 @@ describe("engine and config guards (review round 1)", () => {
 		assert.equal(engine.calls.length, 0);
 	});
 	test("a planner cut off after setup still resumes: the guard only covers a job with no steps", async () => {
-		const { crew, engine, actions } = make({ planner: ["PLAN"] });
+		const { crew, engine, actions } = make({ planner: [PLAN6] });
 		engine.crashOn = "planner";
 		const first = await crew.start("cut off", "/repo");
 		assert.equal(first.status, "failed");
@@ -1378,14 +1380,14 @@ describe("engine and config guards (review round 1)", () => {
 
 describe("the assignment crew made", () => {
 	test("start saves the job before its first await, so a claim can cover it", () => {
-		const { crew } = make({ planner: ["PLAN"] });
+		const { crew } = make({ planner: [PLAN6] });
 		void crew.start("t", "/repo", { issue: 98765, assignedByCrew: true });
 		const saved = (crew as unknown as { store: Store }).store.list().find((j) => j.issue === 98765);
 		assert.equal(saved?.assignedByCrew, true);
 	});
 
 	test("reject gives the issue back only if crew assigned it", async () => {
-		const { crew, actions } = make({ planner: ["PLAN", "PLAN"] });
+		const { crew, actions } = make({ planner: [PLAN6, PLAN6] });
 		const released: string[] = [];
 		(actions as unknown as { releaseIssue: (j: Job) => Promise<void> }).releaseIssue = async (j) => void released.push(j.id);
 		const mine = await crew.start("t", "/repo", { issue: 5, assignedByCrew: true });
@@ -1396,7 +1398,7 @@ describe("the assignment crew made", () => {
 	});
 
 	test("crew gives an issue back once: a second reject does not remove a person who assigned themselves since (#78)", async () => {
-		const { crew, actions } = make({ planner: ["PLAN"] });
+		const { crew, actions } = make({ planner: [PLAN6] });
 		let released = 0;
 		(actions as unknown as { releaseIssue: () => Promise<void> }).releaseIssue = async () => void released++;
 		const j = await crew.start("t", "/repo", { issue: 5, assignedByCrew: true });
@@ -1406,7 +1408,7 @@ describe("the assignment crew made", () => {
 	});
 
 	test("a release that fails is noted, and the job is still cancelled", async () => {
-		const { crew, actions } = make({ planner: ["PLAN"] });
+		const { crew, actions } = make({ planner: [PLAN6] });
 		(actions as unknown as { releaseIssue: () => Promise<void> }).releaseIssue = async () => Promise.reject(new Error("gh down"));
 		const j = await crew.start("t", "/repo", { issue: 5, assignedByCrew: true });
 		const done = await crew.reject(j.id);
@@ -1418,7 +1420,7 @@ describe("the assignment crew made", () => {
 
 describe("a failed step's cost counts (#54)", () => {
 	test("the cost a failed step reported goes to the step and the job, so the cap stops a resume", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const runStep = m.engine.runStep.bind(m.engine);
 		m.engine.runStep = async (req) => {
 			if (req.role === "worker") throw withCost(new Error("pi exited 1: quota"), 0.4);
@@ -1456,7 +1458,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	const prompts = (m: ReturnType<typeof make>, role: string) => m.engine.calls.filter((c) => c.role === role).map((c) => c.prompt);
 
 	test("the start saves the commit the branch starts from; the first worker round does not fetch again", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		const job = await m.crew.start("t", "/repo");
 		assert.equal(job.syncedSha, "base");
 		const after = await m.crew.approve(job.id);
@@ -1468,7 +1470,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("main moved, no conflict, runTests off: a merge commit, a worker round that tests it, then a review", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w", "tests pass, nothing to fix"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w", "tests pass, nothing to fix"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		moveAfter(m, "reviewer", "m2", () => (m.engine.commits = false)); // the check round finds nothing to fix
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
@@ -1491,7 +1493,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		const repo = join(home, "sync-tests");
 		mkdirSync(repo, { recursive: true });
 		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
-		const engine = new FakeEngine({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const engine = new FakeEngine({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		const actions = new FakeActions().syncing();
 		engine.actions = actions;
 		const tested: string[] = [];
@@ -1507,7 +1509,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("before a worker round after the first: main moved, so crew merges it and the round tests it with the review's points", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
 		moveAfter(m, "reviewer", "m2");
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
@@ -1520,7 +1522,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("main moved after the push was approved: the job goes back through a worker round and a review, then waits again; the push is a fast-forward", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
 		m.actions.crashAfterPush = true; // the branch is on origin already
@@ -1540,7 +1542,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("an unattended push syncs too", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		moveAfter(m, "reviewer", "m2");
 		const job = await m.crew.start("t", "/repo", { autoApprove: true });
 		assert.equal(job.status, "done", job.note);
@@ -1550,7 +1552,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("a conflict: needs_human with the files and main's commits; approve: crew starts the merge, a worker resolves it, the reviewer checks it", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w", "resolved"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w", "resolved"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		m.actions.conflictsWith.add("m2");
 		moveAfter(m, "reviewer", "m2");
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
@@ -1572,7 +1574,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("a conflict resolved by hand: approve finds the merge done and goes to the review", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		m.actions.conflictsWith.add("m2");
 		moveAfter(m, "reviewer", "m2");
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
@@ -1588,7 +1590,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("a resolution that kept conflict markers stops for a person", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w", "done"], reviewer: ["Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w", "done"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.conflictsWith.add("m2");
 		m.actions.changed = ["src/a.ts", "src/b.ts"];
 		m.actions.diff = async () => "diff --git a/src/a.ts b/src/a.ts\n+fine\ndiff --git a/src/b.ts b/src/b.ts\n+<<<<<<< HEAD\n+mine\n+=======\n+theirs\n+>>>>>>> m2\n";
@@ -1601,7 +1603,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("a busy main: after 2 merges the next move stops for a person; each approve buys one more merge", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w", "c1", "c2", "c3"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE", "Verdict: APPROVE", "Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w", "c1", "c2", "c3"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE", "Verdict: APPROVE", "Verdict: APPROVE"] });
 		let reviews = 0;
 		const runStep = m.engine.runStep.bind(m.engine);
 		m.engine.runStep = async (req) => {
@@ -1624,7 +1626,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("uncommitted changes in the tree at a sync merge stop the job with the files, before git merge", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
 		moveAfter(m, "reviewer", "m2", () => (m.actions.dirty = true)); // the reviewer left a file
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
@@ -1633,7 +1635,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("approve --base <branch> at push approval: the push syncs with that branch, merges it, and waits for a person again", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
 		m.actions.originOf.develop = "d1";
@@ -1648,7 +1650,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("a reject while a worker resolves a conflict aborts crew's merge", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.conflictsWith.add("m2");
 		moveAfter(m, "reviewer", "m2");
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
@@ -1664,18 +1666,18 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("PR fix jobs and CI jobs never sync", async () => {
-		const fix = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const fix = synced({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		fix.actions.originMain = "m2";
 		let job = await fix.crew.approve((await fix.crew.start("t", "/repo", { worktree: true, fixBranch: "feature/x" })).id);
 		assert.equal((await fix.crew.approve(job.id)).status, "done");
 		assert.deepEqual([fix.actions.fetches, fix.actions.merges.length, job.syncedSha], [0, 0, undefined]);
-		const ci = synced({ planner: ["PLAN"] });
+		const ci = synced({ planner: [PLAN6] });
 		job = await ci.crew.start("t", "/repo", { ci: {} });
 		assert.deepEqual([ci.actions.fetches, job.syncedSha], [0, undefined]);
 	});
 
 	test("a job saved before #131 has no syncedSha: crew uses the merge-base", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		m.actions.conflictsWith.add("m2");
 		const started = await m.crew.start("t", "/repo");
 		const store = new Store(home);
@@ -1691,7 +1693,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 	});
 
 	test("a fetch that fails mid-job fails the job; a resume tries again", async () => {
-		const m = synced({ planner: ["PLAN"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const m = synced({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		const fetchBase = m.actions.fetchBase!;
 		m.actions.fetchBase = async () => {
 			throw new Error("could not fetch main from origin");
@@ -1707,7 +1709,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 
 describe("the note says why a worker left nothing (#68)", () => {
 	test("commands the gate blocked are named; without any, the note stays short", async () => {
-		const m = make({ planner: ["PLAN"], worker: ["could not"], reviewer: [] });
+		const m = make({ planner: [PLAN6], worker: ["could not"], reviewer: [] });
 		m.engine.commits = false; // the gate blocked every edit and commit
 		const runStep = m.engine.runStep.bind(m.engine);
 		m.engine.runStep = async (req) => {
@@ -1764,7 +1766,7 @@ describe("a list run's job (#96)", () => {
 		assert.equal((await make(reply()).crew.start("t", "/repo", { ...list, listRun: "l202611060000none" })).status, "awaiting_plan_approval");
 	});
 
-	const reply = () => ({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }); // the engine takes replies off these lists
+	const reply = () => ({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }); // the engine takes replies off these lists
 	const withDiff = (m: ReturnType<typeof make>, files: { path: string; status: "added" | "deleted" | "modified"; removed: number }[]) => (m.actions.diffChanges = async () => files);
 
 	test("skips the plan and push approvals a board job never skips, and opens a PR ready to merge", async () => {
@@ -1829,13 +1831,13 @@ test("a new job saves the engine CREW_ENGINE names, so its approve and resume ru
 	const saved = process.env.CREW_ENGINE;
 	try {
 		delete process.env.CREW_ENGINE;
-		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "pi", "unset: pi");
+		assert.equal((await make({ planner: [PLAN6] }).crew.start("t", "/repo")).engine, "pi", "unset: pi");
 		process.env.CREW_ENGINE = "durable";
-		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "durable");
+		assert.equal((await make({ planner: [PLAN6] }).crew.start("t", "/repo")).engine, "durable");
 		process.env.CREW_ENGINE = "claude";
-		assert.equal((await make({ planner: ["PLAN"] }).crew.start("t", "/repo")).engine, "claude", "#172");
+		assert.equal((await make({ planner: [PLAN6] }).crew.start("t", "/repo")).engine, "claude", "#172");
 		process.env.CREW_ENGINE = "bogus";
-		await assert.rejects(make({ planner: ["PLAN"] }).crew.start("t", "/repo"), /unknown CREW_ENGINE: bogus/);
+		await assert.rejects(make({ planner: [PLAN6] }).crew.start("t", "/repo"), /unknown CREW_ENGINE: bogus/);
 	} finally {
 		if (saved === undefined) delete process.env.CREW_ENGINE;
 		else process.env.CREW_ENGINE = saved;
@@ -1843,7 +1845,7 @@ test("a new job saves the engine CREW_ENGINE names, so its approve and resume ru
 });
 
 test("a worker on any engine, Claude Code's (no Jev) included, is told crew commits its round, never to commit (#172)", async () => {
-	const m = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+	const m = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 	Object.assign(m.engine, { jev: false }); // as ClaudeEngine and the router: a git commit would park the job
 	await m.crew.approve((await m.crew.start("t", "/repo")).id);
 	const workers = m.engine.calls.filter((c) => c.role === "worker");

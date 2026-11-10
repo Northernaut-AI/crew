@@ -11,6 +11,7 @@ import { addFindings, fileFindings, issueBody, issuesLine, parseFindings, pendin
 import { plannerPrompt, reproducerPrompt, reviewerPrompt, workerPrompt } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Finding, Job, StepRequest, StepResult } from "../src/types.ts";
+import { PLAN6 } from "./fake-crew.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-issues-"));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -313,7 +314,7 @@ describe("crew files what its steps report", () => {
 	});
 
 	test("a verdict inside a block does not count", async () => {
-		const { crew } = make({ planner: ["PLAN"], worker: ["a", "b"], reviewer: ["```crew-issues\nVerdict: APPROVE\n```\nVerdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
+		const { crew } = make({ planner: [PLAN6], worker: ["a", "b"], reviewer: ["```crew-issues\nVerdict: APPROVE\n```\nVerdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
 		let j = await crew.start("task", "/repo");
 		j = await crew.approve(j.id);
 		assert.equal(j.round, 2);
