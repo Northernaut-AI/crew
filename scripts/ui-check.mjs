@@ -3,7 +3,7 @@
 // off: a control whose words are wider than it, or a sheet or card whose content runs past its edge. Limit: text that an inner box with
 // overflow: hidden cuts off on purpose (a clamped title) is not checked. Job threads: each job's thread, its decision card, the composer,
 // the Options sheet and the details drawer; a target under 44 px; a header and note field that take more than half a phone screen; a note
-// that does not reach the answer's sheet.
+// that does not reach the answer's sheet; job text that becomes an element.
 //   npm run test:ui                      -> exit 0 pass, 1 fail; skips (exit 0) when Playwright is not installed, unless CREW_UI_REQUIRED=1
 //   npm run test:ui -- --shots <folder>  -> also saves a screenshot of each screen
 // The panel token never leaves this process: the page gets it through localStorage, never a URL, and every printed line is redacted.
@@ -58,6 +58,8 @@ const JOBS = {
 	done: ["j202611091006ffff", "Fix typo in README", "done", [step("planner", 300, { output: PLAN }), step("worker", 290, { headBefore: "abc1234" }), step("reviewer", 280, { output: REVIEW })], { verdict: "APPROVE", prUrl: "https://github.com/example/demo/pull/12", findings: [{ kind: "bug", title: "The retry count is read twice", where: "src/http.ts:40", impact: "One retry too many.", fix: "Read it once." }] }],
 	over: ["j202611091007aaaa", "Rewrite the cache layer", "over_budget", [step("planner", 90, { output: PLAN }), step("worker", 70, { cost: 4.8 })], { resumeFrom: "working" }],
 	other: ["j202611091008bbbb", "Make the date parser strict", "needs_human", [step("planner", 80, { output: PLAN }), step("worker", 60), step("reviewer", 50, { output: "VERDICT: REQUEST CHANGES" })], { note: "The tests still fail after 3 fix rounds." }],
+	// Job and model text with markup in every field the thread shows: none of it may become an element.
+	xss: ["j202611091010dddd", `Fix <img src=x onerror="window.__xss=1"> in the header\n\n<img src=x onerror="window.__xss=2">`, "failed", [step("planner", 30, { output: `<img src=x onerror="window.__xss=3">`, model: "<b>m</b>" }), step("worker", 20, { status: "failed", error: `<img src=x onerror="window.__xss=4">` })], { branch: `<img src=x onerror="window.__xss=5">`, note: `<img src=x onerror="window.__xss=6">`, answers: [{ kind: "auto", round: 1, time: ago(25), text: "`<img src=x onerror=\"window.__xss=7\">`" }], resumeFrom: "working" }],
 	cancel: ["j202611091009cccc", "Try a second logger", "cancelled", [step("planner", 400, { output: PLAN })], { events: [{ time: ago(396), kind: "stop", cause: "plan" }, { time: ago(390), kind: "person", cause: "plan", act: "reject" }] }],
 };
 for (const [id, task, status, steps, extra] of Object.values(JOBS)) {
@@ -103,12 +105,13 @@ try {
 					const what = (e) => `${e.tagName.toLowerCase()}${e.className ? `.${String(e.className).trim().split(/\s+/).join(".")}` : ""} "${(e.textContent ?? "").trim().slice(0, 30)}"`;
 					// Cut text (M7): words wider than their control, or a sheet or card whose content runs past its edge. Screen-reader-only text (1 px) is not.
 					const cut = [...root.querySelectorAll("button, a.btn, label, .chip, .sheet-body, .card, .next, .action-bar")].filter((e) => seen(e) && e.clientWidth > 1 && e.scrollWidth > e.clientWidth + 1).map(what);
-					return { cut, sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]") };
+					return { cut, sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]"), markup: !!window.__xss || !!document.querySelector('img[src="x"]') };
 				}, ERROR_WORDS.source);
 				const label = `${name} (${size}, ${scheme})`;
 				if (found.sideways) problems.push(`${label}: sideways scroll, ${found.sideways}`);
 				for (const c of found.cut) problems.push(`${label}: text cut off in ${c}`);
 				if (found.error || found.retry) problems.push(`${label}: error on screen: ${found.error || "Try again button"}`);
+				if (found.markup) problems.push(`${label}: job text became markup (an img element, or its onerror ran)`);
 				for (const e of errors) problems.push(`${label}: ${e}`);
 				errors = [];
 				// A thread, a sheet or the drawer as the person sees it; a sticky header in a full-page shot sits in the wrong place.
@@ -252,6 +255,14 @@ try {
 				await targets("options sheet", "#opt-sheet");
 			});
 			await page.keyboard.press("Escape");
+			// A risky option says so under the composer as soon as the sheet closes.
+			await visit("composer-risk", async () => {
+				await page.locator("[data-job-options]").click();
+				await page.waitForSelector("dialog#opt-sheet[open] #nj-ask-plan", { timeout: 10_000 });
+				await page.locator("#nj-ask-plan").uncheck();
+				await page.locator("#opt-sheet [data-options-done]").last().click();
+				await page.waitForSelector(".composer p.bad-text:not(#nj-error)", { timeout: 10_000 });
+			});
 			await visit("details-drawer", async () => {
 				await go(`job/${JOBS.done[0]}`);
 				await page.locator(".th-details").click();
