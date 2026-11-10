@@ -96,7 +96,6 @@ export function inputDigest(input: unknown): Record<string, string> {
  * (`--include-hook-events`): ClaudeEngine stops a step whose tool runs with no such answer for its id (#172).
  */
 export const gateMark = (id: string): string => ` (crew gate: ${id})`;
-
 /** The tool_use id a hook answer (its stdout) carries in its mark, or undefined. */
 export function markedId(stdout: unknown): string | undefined {
 	try {
@@ -120,13 +119,10 @@ export function gateLogLine(id: string, tool: string, reason: string | undefined
 
 /** The step's Jev broker, from CREW_JEV_CHANNEL and CREW_JEV_TOKEN (set by ClaudeEngine when Jev has a key), or undefined. */
 export const jevChannelFromEnv = (env: NodeJS.ProcessEnv): { channel: string; token: string } | undefined => (env.CREW_JEV_CHANNEL ? { channel: env.CREW_JEV_CHANNEL, token: env.CREW_JEV_TOKEN ?? "" } : undefined);
-
 /** How long the hook waits for the broker: a turn in its queue (4 Jev calls at a time) and Jev's own 5 s, inside Claude Code's 30 s hook limit. */
 export const JEV_HOOK_TIMEOUT_MS = 12_000;
-
 /** A rating to 3 decimals for the gate log, never rounded across JEV_THRESHOLD (0.2996 is 0.299, not 0.3). */
 export const logRating = (p: number): number => (p < JEV_THRESHOLD ? Math.min(Math.round(p * 1000), Math.round(JEV_THRESHOLD * 1000) - 1) : Math.round(p * 1000)) / 1000;
-
 /** The broker's MAC of one answer (#205): HMAC-SHA256 under the step's token of the request's nonce, the command and the answer. */
 export const jevMac = (token: string, nonce: string, command: string, answer: string): string => createHmac("sha256", token).update(`${nonce}\n${command}\n${answer}`).digest("hex");
 
@@ -215,10 +211,8 @@ const GLOB_CHARS = /[*?[{]/;
 
 /** Agents a step must never start (#172): one would run with crew's Claude Code login and none of this gate. */
 const AGENTS = new Set(["claude", "pi"]);
-
 /** The program names an agent can have, with and without a Windows program extension. */
 const AGENT_NAMES = [...AGENTS].flatMap((a) => [a, ...["exe", "cmd", "bat", "ps1"].map((x) => `${a}.${x}`)]);
-
 /** A glob word as bash matches a name: `*`, `?` and `[...]` (`[!...]` too). A glob that does not compile counts as a match: fail closed. */
 function globMatches(glob: string, name: string): boolean {
 	try {
@@ -241,7 +235,6 @@ const isAgent = (token: string) => {
 
 /** The refusal's words for a command that names an agent itself. */
 const NAMES_AGENT = "names a nested agent (claude or pi)";
-
 /**
  * Why a shell command may start a nested agent, or undefined: it names `claude` or `pi` as a word, or Claude Code's package (`NAMES_AGENT`),
  * or it uses syntax crew cannot check for one (`uncheckable`). The words are the shell's (`shellWords`: `cl''aude` is `claude`), each
@@ -317,6 +310,7 @@ function readPaths(tool: string, input: Record<string, unknown>, ctx: ClaudeGate
 	const at = tool === "Read" ? input.file_path : (input.path ?? ctx.root);
 	if (typeof at !== "string" || !at) return `${tool} call with no path`;
 	if (tool !== "Glob") {
+		if (tool === "Grep" && input.glob !== undefined && typeof input.glob !== "string") return `a Grep glob that is not a string cannot be checked: ${JSON.stringify(input.glob)}`;
 		if (tool === "Grep" && typeof input.glob === "string" && (DOTDOT.test(input.glob) || badBraces(input.glob))) return `a Grep glob with .. or a brace group crew cannot check is refused: ${input.glob}`;
 		return [at];
 	}
@@ -332,19 +326,24 @@ function readPaths(tool: string, input: Record<string, unknown>, ctx: ClaudeGate
 }
 
 /**
- * A Grep `glob` as Claude Code passes it to rg: split at whitespace, and at commas in a part with no `{...}`, each as a `--glob`. rg's
- * `--glob` overrides every ignore rule, so the Grep is also checked as reading ignored files (`--no-ignore`): a gitignored `.env` the glob
- * may name is a credential read. Fails closed: rules with no check, or a check that throws, refuse.
+ * A Grep `glob` as grep filters on base names, none with no positive part. Claude Code gives rg each part (split at spaces, and at commas
+ * in a part with no braces) as a `--glob`; once one is positive, rg reads exactly the files whose last matching glob is positive, ignored
+ * ones too. The gate's walk applies `--include`/`--exclude` by that rule; `--include=/` first leaves out files no glob names. Fails closed:
+ * a glob with a `/` counts by its last segment when positive, never when negative; a part fnmatch may read otherwise than rg (a `\`, an
+ * empty segment, an odd class) counts as `*` when positive and is dropped when negative, as is any negative class (`*` in it is a wildcard).
  */
-function grepGlobCredential(glob: string, pattern: unknown, path: string, root: string, rules: GateRules): string | undefined {
-	const globs = glob.split(/\s+/).filter(Boolean).flatMap((g) => (g.includes("{") && g.includes("}") ? [g] : g.split(",").filter(Boolean)));
-	try {
-		if (typeof rules.recursiveCredentialRead !== "function") throw new Error("the gate rules have no recursiveCredentialRead");
-		const hit = rules.recursiveCredentialRead(root, ["rg", "--hidden", "--no-ignore", ...globs.flatMap((g) => ["--glob", g]), "-e", String(pattern ?? ""), path], new rules.RealPaths(rules.FS_BUDGET));
-		return hit === undefined ? undefined : `Credential file (blocked: no UI to confirm): ${hit} (a Grep glob reads ignored files too)`;
-	} catch (e) {
-		return `Path could not be checked (${e instanceof Error ? e.message : String(e)}) (blocked: no UI to confirm): Grep`;
+function grepFilters(glob: string): string[] {
+	const expand = (g: string): string[] => { const m = /\{([^{}]*)\}/.exec(g); return m ? m[1].split(",").flatMap((a) => expand(g.slice(0, m.index) + a + g.slice(m.index + m[0].length))) : [g]; }; // flat groups only: badBraces refused the rest
+	const out: string[] = [];
+	for (const part of glob.split(/\s+/).filter(Boolean).flatMap((g) => (g.includes("{") && g.includes("}") ? [g] : g.split(",").filter(Boolean)))) {
+		const neg = part.startsWith("!");
+		const body = (neg ? part.slice(1) : part).replace(/^(\*\*\/)+/, "");
+		const seg = body.slice(body.lastIndexOf("/") + 1).replace(/\[\^/g, "[!"); // fnmatch reads `[!x]` as rg reads `[^x]`
+		const sure = seg !== "" && !body.includes("\\") && !seg.replace(/\[!?[^\][\\][^\][\\]*\]/g, "").includes("[");
+		if (!neg) out.push(...(sure ? expand(seg) : ["*"]).map((g) => `--include=${g}`));
+		else if (sure && !body.includes("/") && !seg.includes("[")) out.push(...expand(seg).map((g) => `--exclude=${g}`));
 	}
+	return out.some((f) => f.startsWith("--include=")) ? ["--include=/", ...out] : [];
 }
 
 /**
@@ -380,12 +379,21 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 		if (out !== undefined) return `crew ${ctx.role} may read only inside the project (${ctx.root}) and crew's skills: ${tool}: ${out}`;
 		if (places.every((p) => p === "plugin")) return undefined; // crew's own copy of the skills: none of crew's state is there
 		if (places.includes("plugin")) return `${tool} call reads the project and crew's skills at once: ${paths.join(", ")}`;
-		// As Pi's read, grep and find tools, for each folder it reads: the gate's credential checks (northernaut-pi 3d637f0, #53).
+		// Pi's read, grep and find checks for each folder (3d637f0, #53); a Grep with a positive glob as Pi's find, with crew's walk for grep's.
+		const filters = tool === "Grep" && typeof input.glob === "string" ? grepFilters(input.glob) : [];
+		const fsr = new rules.RealPaths(rules.FS_BUDGET);
 		for (const path of paths) {
-			const reason = gateDecision({ ...base, tool: PI_READ_TOOLS[tool], input: { ...input, path } }, rules)?.reason;
+			const reason = gateDecision({ ...base, tool: filters.length ? "find" : PI_READ_TOOLS[tool], input: { ...input, path } }, rules, fsr)?.reason;
 			if (reason) return reason;
 		}
-		return tool === "Grep" && typeof input.glob === "string" ? grepGlobCredential(input.glob, input.pattern, paths[0], ctx.root, rules) : undefined;
+		if (!filters.length) return undefined;
+		try { // the call's one walk, with its resolver; rules with no check, or a check that throws, refuse
+			if (typeof rules.recursiveCredentialRead !== "function") throw new Error("the gate rules have no recursiveCredentialRead");
+			const hit = rules.recursiveCredentialRead(ctx.root, ["grep", "-r", ...filters, "-e", String(input.pattern ?? ""), "--", paths[0]], fsr);
+			return hit === undefined ? undefined : `Credential file (blocked: no UI to confirm): ${hit} (a Grep glob reads ignored files too)`;
+		} catch (e) {
+			return `Path could not be checked (${e instanceof Error ? e.message : String(e)}) (blocked: no UI to confirm): Grep`;
+		}
 	}
 	if (tool === "Skill") return typeof input.skill === "string" && ctx.skills.includes(input.skill) ? undefined : `crew ${ctx.role} may load only crew's skills (${ctx.skills.join(", ") || "none"}): ${String(input.skill)}`;
 	return `tool not allowed in a crew step: ${tool}`;

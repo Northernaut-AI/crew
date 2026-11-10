@@ -167,19 +167,21 @@ export interface GateInput {
 const ask = (title: string, detail: string) => ({ block: true as const, reason: `${title} (blocked: no UI to confirm): ${detail}` });
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The gate's decision on one tool call. Fails closed: an error in the rules blocks the call, never allows it. */
-export function gateDecision(input: GateInput, rules: GateRules): { block: true; reason: string } | undefined {
+/**
+ * The gate's decision on one tool call. Fails closed: an error in the rules blocks the call, never allows it. `fsr`: the tool call's
+ * resolver, when the caller checks more of the same call with it (Claude Code's Grep glob walk).
+ */
+export function gateDecision(input: GateInput, rules: GateRules, fsr?: unknown): { block: true; reason: string } | undefined {
 	try {
-		return decide(input, rules);
+		// One resolver per tool call, with the gate's file-system budget: each folder is read once for all checks.
+		return decide(input, rules, fsr ?? new rules.RealPaths(rules.FS_BUDGET));
 	} catch (e) {
 		return ask(`Tool call could not be checked (${message(e)})`, input.tool);
 	}
 }
 
-function decide(input: GateInput, rules: GateRules): { block: true; reason: string } | undefined {
+function decide(input: GateInput, rules: GateRules, fsr: unknown): { block: true; reason: string } | undefined {
 	const { tool, cwd, role } = input;
-	// One resolver per tool call, with the gate's file-system budget: each folder is read once for all checks.
-	const fsr = new rules.RealPaths(rules.FS_BUDGET);
 	// Any tool, not only bash: a read of the panel token is enough to approve or merge through the panel.
 	const state = rules.crewStateHit(cwd, tool, input.input ?? {}, input.crewHome, fsr);
 	if (state) return { block: true, reason: `crew ${role} may not read or change crew's own state (the panel token, settings, job and run files): ${tool}: ${state}` };

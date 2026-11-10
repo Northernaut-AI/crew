@@ -81,7 +81,7 @@ describe("northernaut-pi 3d637f0 on both engines", () => {
 		assert.equal(cc("Read", { file_path: join(root, "src", "a.ts") }), undefined);
 	});
 
-	test("Claude Code's Grep: a .env alone refuses it; a gitignored one only with a glob, which rg lets past every ignore rule (fails closed)", () => {
+	test("Claude Code's Grep: a .env alone refuses it; with a positive glob, a .env the globs name, ignored or not (rg's rule: the last matching glob wins)", () => {
 		const repo = join(tmp, "plain"); // no token URL here: only the .env decides
 		mkdirSync(join(repo, "src"), { recursive: true });
 		writeFileSync(join(repo, "src", "a.ts"), "export const foo = 1;\n");
@@ -89,11 +89,35 @@ describe("northernaut-pi 3d637f0 on both engines", () => {
 		writeFileSync(join(repo, ".env"), "FAKE=dummy\n");
 		execFileSync("git", ["init", "-q"], { cwd: repo, stdio: "ignore" });
 		const cc = (input: Record<string, unknown>) => claudeDecision({ tool: "Grep", input: { pattern: "FAKE", ...input }, cwd: repo }, ctx([], repo), gate);
+		const refused = /^Credential file .*\.env \(a Grep glob reads ignored files too\)/;
 		assert.match(cc({}) ?? "", /^Credential file .*\.env/, "a .env git does not ignore");
+		for (const glob of ["!*.ts", " "]) assert.match(cc({ glob }) ?? "", /^Credential file .*\.env/, `${glob}: no positive glob, rg's own rules`);
+		assert.equal(cc({ glob: "*.md" }), undefined, "rg reads only the files a positive glob names: never this .env");
 		writeFileSync(join(repo, ".gitignore"), ".env\n");
 		assert.equal(cc({}), undefined, "a gitignored .env: rg --hidden skips it");
 		assert.equal(cc({ path: "src", glob: "*.ts" }), undefined, "no credential file below src");
-		for (const glob of [".env", "*", "*.md,.env", "*.md"]) assert.match(cc({ glob }) ?? "", /^Credential file .*\.env \(a Grep glob reads ignored files too\)/, glob);
+		assert.equal(cc({ pattern: "foo", glob: "*.ts" }), undefined, "oecer's repro on #243: rg --glob '*.ts' never opens .env");
+		for (const glob of ["*.md", "*.ts,!*.d.ts", "*.ts !.env", "!*.ts", "* !.env", "* !**/.env", "src/*.ts", "{src,docs}/*.ts", "*.{md,ts}"]) assert.equal(cc({ glob }), undefined, glob);
+		for (const glob of [".env", "*", "*.md,.env", "**/.env", ".env !*.ts", "* !*.ts", "!.env *", "*.{md,env}", "[.]env", ".e[!x]v", ".e[^x]v", "\\.env", "src/", "* ![.]env", "* !/.env"]) assert.match(cc({ glob }) ?? "", refused, glob);
+		assert.match(cc({ path: ".env", glob: "*.ts" }) ?? "", refused, "rg reads a file it is given, whatever the globs");
+	});
+
+	test("Claude Code's Grep: a glob that is not a string is refused; one resolver and one walk per call", () => {
+		for (const glob of [["*.ts"], { a: 1 }, 1, null]) assert.match(claudeDecision({ tool: "Grep", input: { pattern: "x", path: "src", glob }, cwd: root }, ctx(), gate) ?? "", /^a Grep glob that is not a string cannot be checked: /, JSON.stringify(glob));
+		const seen: string[] = [];
+		class Counted extends rules.RealPaths {
+			constructor(budget: number) {
+				super(budget);
+				seen.push("resolver");
+			}
+		}
+		// toolReadsCredential walks for `grep` only (crew's role); for `find` crew's own call is the walk.
+		const counted = { ...rules, RealPaths: Counted, toolReadsCredential: (...a: Parameters<typeof rules.toolReadsCredential>) => (seen.push(a[1]), rules.toolReadsCredential(...a)), recursiveCredentialRead: (...a: Parameters<typeof rules.recursiveCredentialRead>) => (seen.push("walk"), rules.recursiveCredentialRead(...a)) } as unknown as GateRules;
+		for (const [glob, calls] of [[undefined, ["resolver", "grep"]], ["!*.ts", ["resolver", "grep"]], ["*.ts", ["resolver", "find", "walk"]]] as const) {
+			seen.length = 0;
+			assert.equal(claudeDecision({ tool: "Grep", input: { pattern: "x", path: "src", ...(glob === undefined ? {} : { glob }) }, cwd: root }, ctx(), counted), undefined, String(glob));
+			assert.deepEqual(seen, calls, String(glob));
+		}
 	});
 
 	test("older rules without the #53 checks give no read-only shortcut, no layers and no read tool (fails closed)", () => {
