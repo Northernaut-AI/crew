@@ -98,7 +98,8 @@ const SCREENS = ["jobs", ...Object.keys(JOBS).map((k) => `job/${JOBS[k][0]}`), "
 /** Words that only an error shows: the error view (Try again), a spawn failure, a server error, no token. */
 const ERROR_WORDS = /\bTry again\b|spawn E[A-Z]+|\bE(INVAL|NOENT|ACCES)\b|Cannot reach the panel|HTTP 5\d\d|Token missing or wrong|token required|is not defined|Cannot read propert/;
 /** The one failed request the page expects: the branch list of a review-ready job whose folder has no origin. The page says so in its own words. */
-const expected = (url) => /\/api\/jobs\/j\d{12}[a-z0-9]{4}\/branches$/.test(url ?? "");
+let refusedSave = false; // the Rules visit saves a refused allowed command on purpose: the 400 is its proof
+const expected = (url) => (refusedSave && /\/api\/settings$/.test(url ?? "")) || /\/api\/jobs\/j\d{12}[a-z0-9]{4}\/branches$/.test(url ?? "");
 
 const problems = [];
 let checked = 0;
@@ -206,6 +207,24 @@ try {
 				await page.getByText("Could not read models. Type a model name.").waitFor({ timeout: 5000 });
 				await page.fill("#s-worker-model", "anthropic/claude-sonnet-5-5");
 				if ((await page.inputValue("#s-worker-model")) !== "anthropic/claude-sonnet-5-5") throw new Error("the model field does not take a typed name");
+			});
+			// #278, #273: the Rules page lists the gate's rules locked, warns when the list mode is chosen, and refuses a bad allowed command with its reason.
+			await visit("settings-rules", async () => {
+				await go("settings/rules");
+				await page.locator("#s-approvals").waitFor({ timeout: 5000 });
+				await page.locator("details.more summary", { hasText: "Gate, locked" }).click();
+				const locked = await page.locator('[data-rule^="dangerous:"]').first().innerText();
+				if (!locked.includes("Locked")) throw new Error(`a gate row is not shown locked: ${locked}`);
+				if (!(await page.locator("#s-approvals-warn").isHidden())) throw new Error("the list-mode warning shows with Ask me as usual");
+				await page.selectOption("#s-approvals", "list");
+				await page.locator("#s-approvals-warn").waitFor({ state: "visible", timeout: 5000 });
+				await page.selectOption("#s-approvals", "ask");
+				await page.fill("#s-allowed", "echo $HOME");
+				refusedSave = true;
+				await page.click("[data-save-settings]");
+				await page.getByText("variable", { exact: false }).first().waitFor({ timeout: 10_000 });
+				refusedSave = false;
+				await page.fill("#s-allowed", "");
 			});
 			await visit("tools-nav", async () => {
 				await go("logs");

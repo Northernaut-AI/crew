@@ -3,6 +3,9 @@
  * Plain text only: the page escapes all of it, since the commands are model text.
  */
 
+/** The list mode of a job (#273, ADR 0029) in one plain line for the details, or null when the job asks as usual. */
+export const approvalsText = (job) => (Array.isArray(job.askOnly) ? `list: a person is asked only for ${job.askOnly.length ? job.askOnly.join(", ") : "nothing"}; a command the gate cannot check and that matches none of them is refused, not asked` : null);
+
 /** The commands a parked job waits on, or null. */
 export const parkedOn = (job) => (job.status === "needs_human" && Array.isArray(job.pendingCommands) && job.pendingCommands.length ? job.pendingCommands : null);
 
@@ -25,7 +28,7 @@ const commands = (n) => `${n} command${n === 1 ? "" : "s"}`;
 const line = (ask) => (ask.why ? `Cannot be granted (${ask.why}): ${shownCommand(ask.command)}` : `${shownCommand(ask.command)}  (${ask.reason}${ask.secrets ? "; may print secrets: it reads the environment" : ""}${ask.rejectedBefore ? "; you rejected it before in this repo: Approve replaces that answer" : ""})`);
 
 /** Why a command waits, without the command: no grant can allow it (`why`), or the gate's reason. */
-const askNote = (ask) => (ask.why ? `Cannot be granted: ${ask.why}` : [ask.reason, ...(ask.secrets ? ["may print secrets: it reads the environment"] : []), ...(ask.rejectedBefore ? ["you rejected it before in this repo: Approve replaces that answer"] : [])].join("; "));
+const askNote = (ask) => (ask.why ? `Cannot be granted: ${ask.why}` : [ask.reason, ...(ask.askOnly ? [`asked because it matches your askOnly entry ${ask.askOnly}`] : []), ...(ask.secrets ? ["may print secrets: it reads the environment"] : []), ...(ask.rejectedBefore ? ["you rejected it before in this repo: Approve replaces that answer"] : [])].join("; "));
 
 /** What happened and what to do, in place of explainStop for a parked job. `commands`: each one apart, so the page shows it in a code block, not inside a sentence (#228). */
 export function parkedWhy(job) {

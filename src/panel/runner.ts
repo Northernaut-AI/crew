@@ -6,12 +6,13 @@ import { SAFE_BRANCH } from "../actions.ts";
 import { ISSUE_REF } from "../ci.ts";
 import { capHandedOver } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
-import { JOB_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
+import { JOB_ROLES, validModelName } from "../config.ts";
 import { asksArgs, MAX_RESULT_CHARS } from "../flow-asks.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
 import { boardIssueCommand, listBusyKey, listCommand, listRecord, listRunEnded } from "./list-command.ts";
 import { prCommand } from "./pr-command.ts";
 import { benchCommand } from "./bench-command.ts";
+import { approvalsArgs, costCapArgs } from "./run-args.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
@@ -20,7 +21,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list", "bench"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipMergeApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipMergeApproval", "approvals", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs"];
 
 export interface ActionRequest {
 	action: string;
@@ -51,6 +52,7 @@ export interface ActionRequest {
 	/** run, not with ci: same, for the push approval alone. Beats autoApprove. */
 	skipPushApproval?: boolean;
 	skipMergeApproval?: boolean; // run, not with ci or crew-plain: crew merges this job's PR through auto merge's checks (#267, ADR 0028)
+	approvals?: string; // run, not with ci or crew-plain: ask or list for this job, over the settings (#273, ADR 0029)
 	/** run: this job's models, by role. */
 	models?: Record<string, string>;
 	/** run, not with ci: this job's agent engine (#195): pi or claude. */
@@ -125,12 +127,6 @@ function modelArgs(v: unknown): string[] {
 	});
 }
 
-function costCapArgs(v: unknown): string[] {
-	if (v === undefined) return [];
-	if (typeof v !== "number" || !(v > 0 && v <= MAX_COST_CAP_USD)) throw new Error(`costCap must be a number above 0 and at most ${MAX_COST_CAP_USD}`);
-	return ["--cost-cap", String(v)];
-}
-
 /** Turns a request into the exact argv for the CLI. Throws on anything outside the allowlist. */
 export function buildCommand(r: ActionRequest): Command {
 	const unknown = Object.keys(r).filter((k) => !FIELDS.includes(k));
@@ -145,7 +141,7 @@ export function buildCommand(r: ActionRequest): Command {
 	if (profile === "crew-plain" && r.action === "bench") throw new Error("a bench replays jobs with today's agents, so it needs the permission gate");
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
-	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipMergeApproval", "models", "issue", "engine"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
+	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipMergeApproval", "approvals", "models", "issue", "engine"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
 	for (const k of ["skipPlanApproval", "skipPushApproval"] as const) if (r[k] !== undefined && r.action !== "run" && !(r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for run, and for board with issueNumber (one issue you picked, #123)`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	const onPr = r.action === "merge" || r.action === "pr-ready" || r.action === "fix-pr";
@@ -188,7 +184,7 @@ export function buildCommand(r: ActionRequest): Command {
 			if (r.base !== undefined && ci) throw new Error("base is for local jobs; a CI job starts from its checkout");
 			if (r.engine !== undefined && (ci || (r.engine !== "pi" && r.engine !== "claude") || (r.engine === "claude" && profile === "crew-plain"))) throw new Error(ci ? "engine is for local jobs; a CI job runs on pi" : r.engine === "claude" ? "the Claude Code engine always runs crew's permission gate, so it does not run with crew-plain" : "engine must be pi or claude");
 			const startBase = r.base === undefined ? [] : ["--base", baseBranch(r.base)]; // the branch the job starts from (#41)
-			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...startBase, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...skipArgs, ...(r.engine ? ["--engine", r.engine] : []), ...modelArgs(r.models), ...costCapArgs(r.costCap)], undefined, undefined);
+			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...startBase, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...skipArgs, ...approvalsArgs(r.approvals, ci, profile), ...(r.engine ? ["--engine", r.engine] : []), ...modelArgs(r.models), ...costCapArgs(r.costCap)], undefined, undefined);
 		}
 		case "merge":
 		case "pr-ready":
