@@ -108,7 +108,7 @@ describe("owner rules: settings", () => {
 		const a = updateSettings({}, { allowedCommands: ["ls"], approvals: "list", askOnly: ["plan"] });
 		assert.deepEqual([a.allowedCommands, a.approvals, a.askOnly], [["ls"], "list", ["plan"]]);
 		const b = updateSettings(a, { repo: "/r", allowedCommands: ["pwd"] });
-		assert.deepEqual(b.repos?.[folderKey(resolve("/r"))]?.allowedCommands, ["pwd"]); // updateSettings stores the resolved folder (C:\\r on Windows)
+		assert.deepEqual(b.repos?.[resolve("/r")]?.allowedCommands, ["pwd"]); // updateSettings keys the entry by the resolved folder (C:\\r on Windows)
 	});
 });
 
