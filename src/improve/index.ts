@@ -94,7 +94,7 @@ export class Improver {
 		this.save(run);
 		try {
 			if (cfg.sandbox) {
-				assertSandboxEngine(this.engine);
+				assertSandboxEngine(this.engine, cfg.sandboxFrom);
 				await assertDocker(this.docker);
 				const swept = await sweepDeadRuns(this.dir, run.id, this.docker);
 				if (swept) run.note = swept;

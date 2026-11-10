@@ -130,3 +130,6 @@ export function cardButtons(job, msg) {
 	const label = (a) => (a === "approve" && msg.kind === "plan" ? "Approve plan" : a === "accept" ? "Create PR" : actionLabel(a, job));
 	return [...acts.filter((a) => a === "approve" || a === "accept" || a === "resume").map((a, i) => b(a, label(a), i ? "outline" : "primary")), ...deny];
 }
+
+/** Whether the job's steps ran in the Docker sandbox (#186), and why not; undefined for a CI job, or a local one saved before #186 that had none. */
+export const sandboxText = (j) => (j.sandboxCfg ? `on: ${j.sandboxCfg.image}, ${j.sandboxCfg.network === "none" ? "no network" : "with network"}` : j.sandboxOff ? `off: ${j.sandboxOff}` : undefined);

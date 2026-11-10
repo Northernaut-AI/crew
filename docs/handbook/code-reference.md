@@ -31,6 +31,7 @@ src/
   job-lock.ts       one process per job
   lock-wait.ts      waits for a lock while its holder beats (start lock, spending reservations)
   engine.ts         runs Pi
+  pi-json.ts        reads Pi's JSON event stream (PiJsonCollector)
   engines/          select.ts, durable.ts, durable-gate.ts, claude*.ts, jev.ts, jev-broker.ts
   sandbox.ts        Docker sandbox for local jobs
   git-guard.ts      filter-driver pins for crew's own git commands
@@ -49,7 +50,7 @@ src/
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
-  tier2-lists.ts    the built-in Tier 2 lists, and what tier2Exclude may remove
+  tier2-lists.ts    the built-in Tier 2 lists, what tier2Exclude may remove, the Tier 2 glob checks
   types.ts          shared types
   ci-types.ts       the data of a CI job (CiState, Scenario, Handoff)
   actions-types.ts  the Actions interface: git and GitHub side effects, swappable in tests
@@ -181,7 +182,7 @@ Helpers of the dispatcher.
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
 | `reviewCount` | Reviews that finished. `maxReviewRounds` counts these. |
 | `stepRequest`, `recordStep` | The engine request for a step, and what a finished step adds to the step and the job (output, findings, tool counts, cost, the commands a person may grant). The request's allowed list is `allowedFor`; the step's one-time grant (#101) goes in `grantedCommands` (`CREW_GRANTED_COMMANDS`, exact only), and the settings' Tier 2 globs for the job's folder in `tier2Globs` (`CREW_TIER2_GLOBS`, #145). It reads the settings from the crew home it is given. |
-| `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox or with `testsLocally` (#69). Where it gives a list, `stepRequest` adds the job's `repoCommands` (#176) to the exact grants, after a person's, and sets `scriptShell`. |
+| `allowedFor` | The commands the gate allows a job with no Jev and no person: CI's list, or a local job's list in a `network: none` sandbox its step really runs in (`sandboxWidens`, #186 review C1 and I1) or with `testsLocally` (#69). Where it gives a list, `stepRequest` adds the job's `repoCommands` (#176) to the exact grants, after a person's, and sets `scriptShell`. |
 | `runCounted` | Runs a step (stopped on a reject) and records it. A failed step's cost so far still goes to the step and the job. A one-time grant ends with the step, success or not. |
 | `testsLocally`, `testsFail` | Crew runs this job's tests itself. The tests fail, and they passed before the job, or the job runs in a worktree crew made for it (#115, review I4). |
 | `isRunning` | Another process may be saving a job with this status. |
@@ -237,7 +238,7 @@ Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decis
 
 | Name | Purpose |
 | --- | --- |
-| `Decision`, `DecidedBy`, `Outcome`, `DecisionRow`, `Precedent` | A line: the repo (the job's main checkout), the exact command, `granted` or `rejected`, by `person`, `judge` or `precedent`, the job and the time; a job's `outcome` (`merged`, `rejected`, `reverted`) is a line of its own. A precedent is the person's latest answer on a command in a repo, with its job's outcome. |
+| `Decision`, `DecidedBy`, `Outcome`, `DecisionRow`, `Precedent` | A line: the repo (the job's main checkout), the exact command, `granted` or `rejected`, by `person`, `judge` or `precedent`, the job and the time, and `sandboxed` for one given in a job that ran in the sandbox (#186 review I4; absent on every line written before); a job's `outcome` (`merged`, `rejected`, `reverted`) is a line of its own. A precedent is the person's latest answer on a command in a repo, with its job's outcome. |
 | `decisionsFile` | The file's path. |
 | `PERSON_ONLY` | The crew commands that act for a person (`approve`, `merge`, `run`, ...): a step gets none (`refusedInStep`), and no decision keeps one. Moved here from `src/cli.ts`. |
 | `personOnly` | A crew command that acts for a person at a command position (after `;`, `&&`, `\|`, assignments and wrappers such as `env -u X`, `xargs -I {}`, `time -o f`, `npx`, `npm exec`, `node <path>/cli.ts`, `sh -c`, `env -S`): never kept, never the judge's to grant. Text that only mentions one (`git commit -m "crew run fixes"`) is not one. |
@@ -246,10 +247,10 @@ Layer 1 of the layers before a person (#180, #208, ADR 0023): `<CREW_HOME>/decis
 | `precedentRepo` | One key per repo: git's top level, its real path, lower case on Windows and macOS; a line written before is keyed the same way when read. |
 | `precedentId` | A precedent's short id for `crew precedents --remove`. |
 | `keptOnApprove`, `keptLine` | What `crew approve` of a parked job keeps for later jobs (none with `--once`, for a CI or fix job), and the line it prints with the undo command. |
-| `recordDecisions` | Appends the keepable commands as decided for a job's repo. Never for a CI job. |
+| `recordDecisions` | Appends the keepable commands as decided for a job's repo, marked `sandboxed` when the job ran in the sandbox (`sandboxCfg`). Never for a CI or fix job. |
 | `recordOutcome`, `markReverted` | A job ended (`stopped`: done is `merged`, cancelled `rejected`), or was reverted: a line, only for a job that has decisions. |
 | `listPrecedents` | The person's precedents, per repo and command, the newest answer first; a Remove drops what came before it. Judge lines never count. The panel lists them. |
-| `precedentsFor` | What a new step may use: the granted commands (not from a reverted job, not one that reads the environment by the reader it is given, crew's `readsEnv` by default, at most `MAX_PRECEDENTS` and 32 000 characters) and the rejected ones. |
+| `precedentsFor` | What a new step may use: the granted commands (not from a reverted job, not one that reads the environment by the reader it is given, crew's `readsEnv` by default, at most `MAX_PRECEDENTS` and 32 000 characters; a `sandboxed` grant only when this step runs in a container with no network, `inSandboxNoNetwork`, review I4 and fix round 2 N3) and the rejected ones. |
 | `layersRulesProblem` | Why the layers and Jev allow nothing without you, in plain words (no rules at `gateRulesRepo`, or rules older than 3d637f0; without the #53 checks it also says every read, grep, find and ls tool call is refused), or nothing. `crew status` and the panel's health check show it; the behaviour stays fail-closed (review N2). |
 | `beforeGrantsFor` | Whether the gate refuses a command before any grant (`refusedBeforeGrants`), with the rules Pi runs, in the job's folder now; false with no rules or rules with no step 5. |
 | `EnvReader`, `readsEnvAny`, `envReaderFor` | Whether a command reads the environment, for a layer that allows or denies with no person (#217): crew's `readsEnv`, the gate's `readsEnvironment` and its step 6 on disk in the job's folder (`readsEnvironFiles`), as `needsJev` asks them; an error is a yes. `envReaderFor` loads the gate rules Pi runs (`gateRulesRepo`); with none that load, every command is a reader (fails closed). `precedentsFor` and `judgeRefusal` take the reader as an argument. The judge, the precedents of a step and deny and continue use it. |
@@ -265,7 +266,7 @@ The parts of the layers before a person that need no model (#208, #179, ADR 0023
 | `autoAnswerOn` | The layers apply: `autoAnswer` (the folder's value, else the global one, else on) and a permission gate. The automatic answers that grant no command need only this, also for a CI or fix job. |
 | `precedentsApply`, `judgeApplies` | Precedents: never a CI job or a fix job (someone else's PR). The judge: also never a board or issue job (it would read a stranger's text). |
 | `logAnswer` | One line in the job's `answers`; with `call`, also a call for the summary. |
-| `usePrecedents` | At each worker or reviewer step start: the repo's precedents, read fresh, on the job (`precedents`) and the step (the granted ones, which `stepRequest` passes as exact grants). |
+| `usePrecedents` | At each worker or reviewer step start: the repo's precedents, read fresh (with `inSandboxNoNetwork` for the sandbox-only grants), on the job (`precedents`) and the step (the granted ones, which `stepRequest` passes as exact grants). |
 | `tryAuto`, `personAnswered` | Whether crew answers a cause itself now: once per cause until a person approves from `needs_human`. A second stop for the same cause goes to the person, and the first answer is marked `failed`. |
 | `answersWorked` | At a push approval or a job's end: the open automatic answers worked, and go into the summary; a deny without you is there already, once (#221). |
 | `workerAgain`, `reviewAgain`, `onJobBranch`, `baseAgain` | The automatic first answers: one more worker round for no commit (or the review, when the worker says `Task: done` and the branch has the job's work not yet reviewed at this commit, outside a test-fix round, #221), the reviewer again for no verdict (a new round, so a fresh session), the job branch checked out again, and for a base-branch hold what a person's approve would do (the resolve round, or one more merge). A conflict in a stop-list file stops at once. |
@@ -283,6 +284,7 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | --- | --- |
 | `judgeGrant` | For a parked worker or reviewer step: checks what the judge may grant, the budget and the checkpoint action, makes the call (`tools: []`, `JUDGE_TIMEOUT_MS`, the cost on the parked step; on an engine that holds a step to its budget, reserved against the spending cap while it runs, #200), and on `grant` saves a checkpoint, runs the tests there when crew runs them, records the grant (by `judge`), and sets the same role in the next round with the grant. False: the job parks as before. At most `MAX_JUDGE_CALLS` per job. |
 | `judgeRefusal` | Why the judge may not grant a command: no grant can allow it, it reads the environment (crew's and the gate's readers, `envReaderFor`, #217), it is on the stop list (`commandStop`), Jev rated it at or above `JUDGE_MAX_JEV`, or with no rating it is not one of the repo's own commands (`repoCommands`, `allowedCommands`). |
+| `judgePrompt` | The judge's prompt, data only and fenced: the task, the plan, the diff, the commands with Jev's rating, and up to 20 of the person's earlier answers; a grant given in the sandbox only for a step in a sandbox with no network (`inSandboxNoNetwork`, fix round 2 N2). |
 | `judgeModel` | The reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level (`higherLevel`); with why. |
 | `judgeAnswer` | The answer, only as exactly `{ "decision": "grant" \| "ask", "reason": "..." }` (a fence around it is fine). |
 | `checkJudged` | After the granted step: when crew runs the tests and they passed at the checkpoint, it runs them again; a failure restores the checkpoint and parks on the same commands, with both facts in the note. |
@@ -448,7 +450,7 @@ The one wait for a lock that another crew process may hold (#225): the checkout 
 | --- | --- |
 | `piArgs` | Builds Pi's arguments. Refuses MCP tools outside the Arc list, and a model name Pi would read as a flag (#82). |
 | `isClosedPipe` | A write to a Pi that already exited (EPIPE, and EOF or ECONNRESET on Windows, #82): the exit code reports the failure, so the write error is ignored. |
-| `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. |
+| `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. A step with a sandbox gets `--no-approve` (#186 fix round 2 N1): Pi loads none of the checkout's `.pi` settings, extensions, skills, prompts or `mcp.json`, which a command in the container can write. |
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |
 | `stepEnv` | The environment of one step, for every engine. It drops every `isLoginAccess` name (#209: the ssh agent, askpass and credential helpers) and `RIPGREP_CONFIG_PATH` (an rg config with `--no-ignore` would make Claude Code's Grep, in system-rg mode, read ignored files the gate counts as skipped), and sets `NO_GIT_LOGIN` for every step (#211: `GIT_CONFIG_PARAMETERS='credential.helper=' 'core.askPass=' 'http.extraHeader='` (review I3), `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`); crew's own push runs in crew's process and keeps them. `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS`, `CREW_TIER2_EXCLUDE` (#143), `CREW_SANDBOX` and `CREW_SANDBOX_ROOT` come only from the request, never from crew's own environment; on Windows a name in another letter case counts as the same, for these and `dropEnv` (#82). With `scriptShell` (repo commands, #176) it sets `npm_config_script_shell` to `npmScriptShell` (with the base's `ComSpec` on Windows) and drops crew's own value in any letter case, spelled with `_` or `-`. Pi engine only: DurableEngine does not set it. |
@@ -458,6 +460,14 @@ The one wait for a lock that another crew process may hold (#225): the checkout 
 | `defaultPiCommand` | Pi's command when `CREW_PI` is not set: `pi`, `pi.cmd` on Windows. `PiEngine`, Jev's key lookup and the panel (`piCommand`) use it. |
 | `defaultPiDir`, `gatePackageInstalled`, `gatePackageSources` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), whether its `settings.json` lists the northernaut-pi package, and those package sources. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
+| `SANDBOX_UNPROVEN` | Why `PiEngine` refuses a step that has a sandbox when `sandboxBashProven` fails in the step's folder (#186 review C1), for an explicit or a default sandbox: the step never falls back to the host, where bash would run with the allowed list. `prepareSandbox` throws it too, before Docker is asked (fix round 2 N4). |
+
+## src/pi-json.ts
+
+Reads Pi's JSON event stream (moved from `src/engine.ts`, which re-exports `PiJsonCollector` and `parsePiJson`).
+
+| Name | Purpose |
+| --- | --- |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
 | `textOf` | The text of a message's content. |
@@ -640,12 +650,17 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `sandboxRunArgs` | The arguments of `docker run`. |
 | `isGitDirName`, `nestedGitDirs` | Find a git repository below the checkout, in any spelling that opens as `.git`. |
 | `hostUser` | Your user id for the container. |
-| `assertSandboxEngine`, `assertDocker` | Refuse a sandbox job if the engine or Docker cannot run it. |
+| `assertSandboxEngine`, `assertDocker` | Refuse a sandbox job if the engine or Docker cannot run it; the engine's refusal names where the sandbox was set (`sandboxSetBy`). |
+| `dockerProblem` | Why Docker cannot run a sandbox, from `docker info`'s exit code and error ("Docker is not installed" for ENOENT, else "Docker is not running"), or nothing. The System tab's Sandbox row uses it too. |
+| `probeDocker`, `DockerProbe` | Docker's server version, or `dockerProblem`: `docker info --format {{.ServerVersion}}` within 5 seconds, asked once per process for each `DockerCli` (#186). With no version there (podman as `docker`, or an empty answer), a plain `docker info` decides ("version unknown" when it exits 0). A `docker` that could not be asked at all is not kept: the next job asks again (review M3). |
 | `sandboxRoot` | The host folder of the sandbox. |
 | `ensureSandbox`, `removeSandbox`, `releaseSandbox` | Start a container, remove it, and give up the container of a stopped job. |
-| `prepareSandbox` | Sets up the sandbox of a job before a step. |
+| `prepareSandbox` | Sets up the sandbox of a job before a step. With no `.crew.json` sandbox, the default one (#186), decided once at the job's first step (a triager step does not count; a job decided off, or past its first step on the host, never adopts a sandbox from `.crew.json` later, review I2): `DEFAULT_SANDBOX` when `sandboxDefault` is `auto`, the engine can use it, the profile is not `crew-plain`, crew can prove Pi loads sandbox-bash (`sandboxBashProven`, #186 review C1), Docker answers (`probeDocker`), its container starts (with a note on stderr first when Docker must pull the image, review M7), and one write probe through the container in `/work` succeeds (review I3: rootless Docker or podman, or a Mac's file sharing, #60); else the container is removed and the job runs on the host with the reason in `sandboxOff` and in `startNote` (none for settings `off`). A job saved before (it has steps) and a config with no `sandboxDefault` never get one. A fix job (`pushTo`) takes `DEFAULT_SANDBOX`, or the settings' sandbox with `sandboxFrom: "settings"`, never the PR head's image or network (fix round 3 N5). A job with a sandbox (explicit, or one decided earlier) throws `SANDBOX_UNPROVEN` before Docker is asked when `sandboxBashProven` fails (fix round 2 N4), so no image is pulled for a step `PiEngine` would refuse. |
 | `trialSandbox` | The container of one `crew improve` trial. |
 | `testRunnerFor` | Where crew runs a job's test command: in the job's container for a sandbox job (`docker exec`, `CI=1`), else on the host. `timeoutMs`: `TEST_TIMEOUT_MS` by default; crew improve's test check passes `TRIAL_STEP_TIMEOUT_MS`. |
+| `inSandbox` | Whether the job's next step really runs in a container (#186 review C1): one was started for it (`job.sandbox`) and `sandboxBashProven` holds in the job's folder. The allowed list (`allowedFor`) keys on it, never on `sandboxCfg` alone. |
+| `inSandboxNoNetwork` | `inSandbox` with `network: "none"` (fix round 2 N3): where a grant given in the sandbox replays with no Jev, and what the judge's prompt lists it for (N2); `sandboxWidens` builds on it. |
+| `sandboxWidens` | Whether the sandbox widens the gate's list for this step: `inSandboxNoNetwork`. A sandbox crew chose (`sandboxFrom`: the default, or settings `on`) widens it for `crew run` jobs only; a board job gets the list only when its repo's `.crew.json` chose the sandbox, as before #186 (review I1). A fix job (`pushTo`) reads `.crew.json` from the PR's head, so only settings `on` widens it (fix round 2 O1); a `sandbox` there still runs it in a container. |
 
 ## src/budget.ts
 
@@ -723,12 +738,12 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `BENCH_LAST` | How many finished jobs it replays when you name none: 5. |
 | `BenchEnv` | The trial work it needs: `TrialEnv`'s, and `removeWorktree`. |
 | `BenchTrial` | A job's trial as its run records it before the worktree exists: repo, name, branch and the tip the run last saw. Only these are ever removed. |
-| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. |
+| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. A job that ran in the sandbox and cannot replay in one now has `notComparable` ("not comparable: no sandbox (why)"), no replay and no part in the totals (#186 review I5). |
 | `startCommit` | The commit a job started from (its first worker step's `headBefore`). |
 | `pickBenchJobs` | The jobs you named, each a finished local job (not a fix job) with a plan and a start commit, or the newest of them. |
 | `benchTotals` | The totals of one side; the touches only over the jobs known on both sides. |
-| `testsWhere` | Where a replay runs the job's tests, as the job flow would: `sandbox`, `host`, `none` (it ran in a sandbox, today's config has none), or no tests. |
-| `Bench` | The run. Methods: `run`, `replay`, `sweep` (before a run: the trials that a run whose process is gone recorded in its file, never a branch found by name), `removeTrial`, `load`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
+| `testsWhere` | Where a replay runs the job's tests, as the job ran them: `sandbox` (it has a saved `sandboxCfg`), `host`, or no tests. |
+| `Bench` | The run. Each job replays with its own sandbox decision: in a container with its saved `sandboxCfg` (checked first by `noSandbox`: the engine, `sandboxBashProven`, `probeDocker`), else on the host, whatever today's config says (#186 review I5). Methods: `run`, `replay`, `noSandbox`, `sweep` (before a run: the trials that a run whose process is gone recorded in its file, never a branch found by name), `removeTrial`, `load`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
 | `formatBench` | What `crew bench` prints: each job now and before, and the totals. |
 
 ## src/git-guard.ts
@@ -833,9 +848,6 @@ The base branch (#131), for `src/actions.ts`.
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them: a global models save is checked with every folder's override and `.crew.json` (#82). A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
 | `folderKey`, `repoKey`, `repoEntry` | How `repos` keys match a folder (#82): resolved, no trailing separator, and on Windows `/` as `\` in any letter case. `repoKey` is the key as written, `repoEntry` its entry. Every lookup of a folder's override uses them. |
-| `cleanGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs. A glob that could never match a repo path is an error. |
-| `MAX_SETTINGS_TIER2_GLOBS` | The settings' share of the gate's `MAX_TIER2_GLOBS` (77): a list, and a folder's list with the global one, hold at most this, since a job with no `risk-map.yml` sends the gate the built-in list (`DEFAULT_TIER2`, with `ALWAYS_TIER2` in it) and `CREW_ALWAYS_TIER2` in `CREW_TIER2_GLOBS` too, 23 globs (#193). A settings file near the limit gets this error, not the gate's limit at a job's start. |
-| `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
 | `settingsTier2` | The Tier 2 lists that apply to a folder: its own and the global globs (`checkSettings` keeps them at most `MAX_SETTINGS_TIER2_GLOBS` together), and the built-in entries both scopes leave out (`exclude`, #143). |
 | `isLocalPath` | An absolute local path without `..`. |
 | `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
@@ -843,6 +855,7 @@ The base branch (#131), for `src/actions.ts`.
 | `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `proofOnlySkips` | The skips of a new job that only the proof of the gate turned on. The job saves them (`skipsByProof`) and drops them after its branch or worktree exists when the proof fails in that tree. |
+| `cleanGlobs`, `globProblem`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH`, `MAX_SETTINGS_TIER2_GLOBS` | The Tier 2 glob checks, in `src/tier2-lists.ts` for the file limit and re-exported here. |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. Both are in `src/run-options.ts` for the file limit; `src/settings.ts` re-exports them. |
 | `SETTINGS_ENGINES`, `SettingsEngine`, `ClaudeSettings`, `checkEngine`, `checkClaudeSettings` | The agent engines in `settings.json` (`pi`, `claude`), your skills allowlist `claude.skills` (`<plugin>:<skill>` or `user:<skill>`, `SKILL_PART`; a bare name is refused) with `claude.pluginDirs` and `claude.skillDirs` (none that is or holds `~/.claude`) (#195), and their checks. In `src/run-options.ts`, re-exported here. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
@@ -858,6 +871,9 @@ The base branch (#131), for `src/actions.ts`.
 | `excludeProblem`, `cleanExclude` | Why an entry cannot be in `tier2Exclude` (not an exact built-in entry, or one of the gate's own rules), and the checked list. |
 | `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`, `.npmrc` with `**/.npmrc`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |
 | `orphanHalves`, `dropOrphans` | The entries of a folder's list that are half a pair once the global list applies with it, and the `repos` with those taken out (an entry left empty goes). A save that only puts protection back uses them (#167). |
+| `cleanGlobs`, `checkGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs (`checkGlobs`: the file's own list must already be trimmed and listed once). A glob that could never match a repo path is an error. |
+| `MAX_SETTINGS_TIER2_GLOBS` | The settings' share of the gate's `MAX_TIER2_GLOBS` (77): a list, and a folder's list with the global one, hold at most this, since a job with no `risk-map.yml` sends the gate the built-in list (`DEFAULT_TIER2`, with `ALWAYS_TIER2` in it) and `CREW_ALWAYS_TIER2` in `CREW_TIER2_GLOBS` too, 23 globs (#193). A settings file near the limit gets this error, not the gate's limit at a job's start. |
+| `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
 
 ## src/config.ts
 
@@ -865,6 +881,8 @@ The base branch (#131), for `src/actions.ts`.
 | --- | --- |
 | `CrewConfig` | The settings type. |
 | `SandboxConfig` | The type of the `sandbox` key. |
+| `DEFAULT_SANDBOX` | The default sandbox (#186): `node:24-bookworm-slim`, no network. `CrewConfig.sandboxDefault` (`auto` or `off`) and `CrewConfig.sandboxFrom` (`settings`: settings `on` set the sandbox) come only from crew's settings, never `.crew.json`. |
+| `sandboxSetBy` | How to turn a sandbox off where it was set (#186 review M1): settings `on`, crew's default, or the repo's `.crew.json`. Every refusal of an engine that cannot use the sandbox says it. |
 | `RoleModels` | A model for each role that it names. |
 | `ModelSetting`, `ModelSettings` | A role's model in the settings or `.crew.json`: a name, or `{ model, fallback }` (#117). |
 | `checkModelSetting` | One role's model setting as written: a safe name, or exactly `{ model, fallback }` with two safe names that are not the same model (the reasoning level does not count). |
@@ -878,7 +896,7 @@ The base branch (#131), for `src/actions.ts`.
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
 | `validateConfig` | Checks settings, tools, model names, fallbacks and limits. |
 | `repoConfig` | Reads `.crew.json`, with no checks. |
-| `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. |
+| `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. `layers.sandbox` (settings `sandbox`, #186): `on` sets `DEFAULT_SANDBOX` (with `sandboxFrom: "settings"`) where `.crew.json` has no `sandbox`; `auto` or `off` goes to `sandboxDefault`; `sandboxDefault` and `sandboxFrom` keys in `.crew.json` are dropped. |
 | `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
 | `jobConfig` | A job's config for its steps: `withJobModels`, then a Claude Code job's models and fallbacks as saved at its start (`startModels`), so a worker's edit of `.crew.json` cannot move a step to Pi or change the proof (fix-INT1). |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
@@ -1046,6 +1064,7 @@ Proof that a run's steps get the northernaut-pi gate (#188, ADR 0024). The gate 
 | `gateRulesSource`, `gateRulesRepo`, `GateRulesFrom`, `installedGateRoots` | The one resolver for every place crew loads gate rules (#221 N3): the durable engine's gate, the Claude Code hook's copy, the layers, the repo scripts and the System tab. `CREW_PI_REPO` when set; else the gate package Pi loads from its personal settings (a git entry where Pi installs it, or a local path entry, `installedGateRoots`, in Pi's order; each only when its `package.json` name is `northernaut-pi` and it has `extensions/lib/gate-rules.ts`, #221 final review I2); else `~/dev/northernaut-pi`. So crew's gate is the one Pi runs. `gateProven` reads the same settings entries. |
 | `gateProven` | Not crew-plain, plain `pi`, the gate's files installed where Pi loads them (fix round 4), the gate's own package source in Pi's settings (Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes, host and owner in any case; a source that only ends in `northernaut-pi` is another package), and every filter that applies keeps the gate's file `extensions/permission-gate.ts`, with Pi's own rules and globs: every entry of that source (not only the first) and its `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), every local path entry that is the gate's install folder or a folder whose `package.json` names `northernaut-pi` (a local path crew cannot resolve is no proof), the top-level `extensions` of Pi's settings and of the `.pi/settings.json` in the folder where the steps run, for the files they load (as in Pi, never a package's files: a person's own globs keep the proof; another path to the gate's file that they load and turn off outranks the package and is no proof). A real entry in that `.pi/settings.json` is proof only as an `autoload: false` change of a personal one that does not turn the gate off: any other loads the gate from inside the job's tree. A glob crew cannot read (braces, classes, extglobs), or a spelling of the source crew cannot read, is no proof. Unknown is no proof. The skips' default and auto merge (with the job's own tree) need it. |
 | `jobGateProven` | The proof on the job's engine (ADR 0024, combined branch): Pi and durable, `gateProven`; Claude Code, crew's own hook, proven by phase 1's live check on each Claude Code step, unless a step failed it (`gateUnseen`); a model that is not `anthropic/*` (`runsOnClaudeCode`) runs on Pi and needs `gateProven` too. `crew run`, `afterBranch`, auto merge and the panel's default skips (`defaultGateProven`) use it. |
+| `sandboxBashProven` | `gateProven` with `extensions/sandbox-bash.ts` among the package's files that must load (#186 review C1): false for crew-plain, a `CREW_PI` of your own, a filter in Pi's settings or in the repo's `.pi/settings.json` that drops sandbox-bash, or a source crew cannot read. `PiEngine` refuses a sandboxed step without it, and the default sandbox falls back to the host. A static proof: another package that registers its own `bash` is past it. |
 | `runsOnClaudeCode`, `LIVE_CHECK_FAILED`, `configModels`, `stepModels` | RouterEngine's rule for the models it runs on Claude Code; the refusals of the live hook check (src/engines/claude-json.ts), which set `gateUnseen` in `runWithFallback`; the models of a job's config (fallbacks included) and of its steps (their fallbacks included). |
 | `filterKeepsGate` | Pi's `applyPatterns` for the gate's file in a package entry: absent all, `[]` none, plain globs select, then every `!glob` drops, `+path` adds back, `-path` drops, whatever their order (what `pi config` writes). |
 | `gitRepoOf` | A package source as Pi reads it: a git repo (host, `owner/repo`), `other` (npm, or a local path), or undefined for a git spelling crew does not read. |
@@ -1389,6 +1408,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `configuredProviders` | The providers of the models jobs run with by `settings.json`, for the Provider logins row (#212): each role's model and fallback after the global models, and after each folder's on top (`layerModels`), so a default every role replaces is not asked; a name with no `provider/` part is skipped; no `.crew.json`. With the Claude Code engine, `anthropic` is left out. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
 | `gateRulesFile` | The gate rules file crew loads (`gateRulesSource`), or nothing. The Permission gate and Claude Code gate rules checks name its source and commit (`git rev-parse`), and every other copy (an installed or local-path package, the dev checkout) whose commit differs, which crew does not use; a warning when the source is older than the dev checkout or crew's pin (`rulesAgeProblem`). |
+| `sandboxCheck` | The System tab's `sandbox` row (#186), as a job's first step decides: "off: set in Settings" for settings `off`; a warn "off: the Claude Code engine cannot use the sandbox" when new jobs start on another engine than Pi, or "off: crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings" when `sandboxBashProven` fails for Pi's folder (review M2), both with no Docker call; else `probeDocker` (the jobs' own probe): "on (Docker <version>)", or a warn "off: <problem>". Each "off" is a fail when settings say `on`. |
 | `claudePluginsCheck` | The System tab's `claude-plugins` row (#195): `allowedSkills` (with no project) and `copyAllowedSkills` into a folder deleted after, with every crew tool; `ok` with your skills' names, or `fail` with the reason every step would refuse. |
 | `HealthCache` | Keeps the results for 30 seconds. |
 | `firstLine` | The first line with text, at most 120 characters. `server.ts` uses it for `modelsError`, so the cause (EINVAL, "not recognized") reaches Settings. |
@@ -1578,6 +1598,7 @@ A job as one conversation (Job threads), built from the job file alone. No DOM a
 | `threadMessages` | The thread, oldest first: the task (from the person), each step (`step-done` with its cost and time, or `step-running` with the time so far), what crew answered without you (`answers`), your answers (`events` of kind `person`), then the card of now: a `decision` (`kind` plan, command, review or other), `failed` (failed or over budget) or `result`. Each message has `from`, `time` and a one-line `text`, the thread list's preview. A job saved before `events` shows its steps only. |
 | `cardButtons` | The last card's buttons, each a `data-confirm` action: a parked job's **Allow once** (`scope: "once"`), **Allow for this repo…** and **Deny**, or **Go on without them**; **Approve plan**, **Create PR**, the approve or resume of another stop; **Reject**; a result's **File issues (N)**. |
 | `verdictOf` | The reviewer's verdict line (`VERDICT: APPROVE`) in a step's output. |
+| `sandboxText` | The details drawer's Sandbox row (#186): on with the image and network (`sandboxCfg`), or off and why (`sandboxOff`); nothing for a CI job or one saved before. |
 
 ## src/panel/ui/thread-view.js
 

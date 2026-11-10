@@ -14,6 +14,7 @@ tier2:
   - "src/run.ts"
   - "src/git-base.ts"
   - "src/engine.ts"
+  - "src/pi-json.ts"
   - "src/config.ts"
   - "src/settings.ts"
   - "src/flow-steps.ts"

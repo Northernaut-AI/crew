@@ -3,10 +3,12 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
-import { MAX_ASK_CHARS, Refusals } from "./engines/durable-gate.ts";
 import { isLoginAccess } from "./engines/secrets.ts";
 import { npmScriptShell } from "./repo-scripts.ts";
+import { sandboxBashProven } from "./gate-proof.ts";
 import { STEP_VARS } from "./step-guard.ts";
+import { PiJsonCollector } from "./pi-json.ts";
+export { parsePiJson, PiJsonCollector } from "./pi-json.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
 /**
@@ -22,6 +24,9 @@ export function piArgs(sessionId: string, model: string, tools: readonly string[
 	if (!validModelName(model)) throw new Error(`Refusing unsafe model name for pi: ${model}`); // a leading - would be read as a flag (#82)
 	return ["--mode", "json", "--session-id", sessionId, "--model", model, ...(tools.length ? ["--tools", tools.join(",")] : ["--no-tools"]), ...(mcp.length ? [] : ["--no-mcp"]), "--print"];
 }
+
+/** #186 review C1: why a sandboxed step (explicit or default; role steps, fallbacks, bench, improve) does not start without `sandboxBashProven`. */
+export const SANDBOX_UNPROVEN = "This step runs in the sandbox, but crew cannot see that Pi loads northernaut-pi's sandbox-bash extension (crew-plain, a CREW_PI of your own, or Pi's settings or .pi/settings.json in the checkout turn it off), so bash would run on this machine. Crew refuses the step: install northernaut-pi in Pi with sandbox-bash on, and use the crew profile.";
 
 /** The panel's crew-plain profile: Pi loads no package, so also not the permission gate. */
 export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW_PI_NO_EXTENSIONS === "1" ? ["--no-extensions"] : []);
@@ -74,7 +79,6 @@ export function gatePackageSources(piDir: string): string[] {
 /** Is the northernaut-pi package in Pi's settings? */
 export const gatePackageInstalled = (piDir: string): boolean => gatePackageSources(piDir).length > 0;
 
-
 /**
  * Why a step must not start with no permission gate (#48), or undefined. Plain `pi` loads the gate only through the package in
  * Pi's settings, so without it every step would run ungated while crew still reports a gate. Allowed: crew-plain on purpose
@@ -121,7 +125,9 @@ export class PiEngine implements Engine {
 		if (req.noContext) args.push("--no-context-files"); // the judge (#208): no AGENTS.md or CLAUDE.md (Pi 1.4.0 and 1.5.0 have the flag)
 		const noGate = missingGate(this.command);
 		if (noGate) return Promise.reject(new Error(noGate));
-		if (req.sandbox && extensionArgs().length) return Promise.reject(new Error("This repo sets a sandbox, and the sandbox needs northernaut-pi's sandbox-bash extension. With extensions off (crew-plain), bash would run on the host, so crew refuses to start the step. Use the crew profile."));
+		if (req.sandbox && !sandboxBashProven(process.env, req.cwd)) return Promise.reject(new Error(SANDBOX_UNPROVEN));
+		// #186 fix round 2 (N1): the container writes this folder, so Pi must not load its .pi settings, extensions, skills, prompts or mcp.json on the host.
+		if (req.sandbox) args.push("--no-approve");
 		args.push(...extensionArgs());
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.
@@ -266,133 +272,4 @@ export function killTree(pid: number | undefined): void {
 			// already gone
 		}
 	}
-}
-
-interface PiEvent {
-	type?: string;
-	message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string; usage?: { cost?: { total?: number } } };
-}
-
-function textOf(content: unknown): string {
-	if (typeof content === "string") return content;
-	if (!Array.isArray(content)) return "";
-	return content.filter((b: { type?: string }) => b?.type === "text").map((b: { text?: string }) => b.text ?? "").join("");
-}
-
-/**
- * A tool call the northernaut-pi permission gate refused. Pi (agent-loop prepareToolCall) turns a `tool_call`
- * block into an error result before running anything, so its tool_execution_end has no durationMs, and the
- * text is the gate's reason ("... (blocked: no UI to confirm): ...", "crew <role> may not send work outside ...").
- */
-const GATE_BLOCK = /blocked|may not send work outside|may not read or change crew's own state|not approved/i;
-
-/**
- * Reads Pi's JSON event stream incrementally. Keeps only completed assistant messages
- * (message_end), the running cost, the number of tool calls, the shell commands the permission gate
- * blocked (one line, 120 chars), the full ones a person may grant (#101), and a short tail for error reports.
- */
-export class PiJsonCollector {
-	private buf = "";
-	private cost = 0;
-	/** What Pi reported so far, for a step that does not finish. A message cut off before its end has no cost yet. */
-	get spent(): number {
-		return this.cost;
-	}
-	private last: PiEvent["message"] | undefined;
-	private tooLarge = false;
-	private toolCalls = 0;
-	/** Shell commands started and not yet ended, by tool call id: at most one character past what a grant may hold, and whether the whole was longer. */
-	private commands = new Map<string, { command: string; tooLong: boolean }>();
-	private refusals = new Refusals();
-	/** Every tool call started and not yet ended, so a Tier 2 refusal of a file change is seen too. */
-	private open = new Set<string>();
-	tail = "";
-
-	push(chunk: string): void {
-		this.buf += chunk;
-		let nl = this.buf.indexOf("\n");
-		while (nl >= 0) {
-			this.line(this.buf.slice(0, nl));
-			this.buf = this.buf.slice(nl + 1);
-			nl = this.buf.indexOf("\n");
-		}
-		// A single huge line is never kept: streaming updates are dropped, and an oversized final message fails the step.
-		if (this.buf.length > 5_000_000) {
-			if (this.buf.startsWith('{"type":"message_end"')) this.tooLarge = true;
-			this.buf = "";
-		}
-	}
-
-	private line(raw: string): void {
-		if (raw.length > 5_000_000) {
-			if (raw.includes('"type":"message_end"')) this.tooLarge = true;
-			return;
-		}
-		const line = raw.trim();
-		if (line) this.tail = line.slice(-500);
-		if (line.startsWith('{"type":"tool_execution_')) return this.tool(line);
-		if (!line.startsWith('{"type":"message_end"') && !line.includes('"type":"message_end"')) return;
-		let ev: PiEvent;
-		try {
-			ev = JSON.parse(line);
-		} catch {
-			return;
-		}
-		if (ev.type !== "message_end" || ev.message?.role !== "assistant") return;
-		this.cost += ev.message.usage?.cost?.total ?? 0;
-		this.last = ev.message;
-	}
-
-	private tool(line: string): void {
-		const start = line.startsWith('{"type":"tool_execution_start"');
-		if (!start && (!line.startsWith('{"type":"tool_execution_end"') || !this.open.size)) return;
-		let ev: { toolCallId?: string; toolName?: string; args?: { command?: unknown }; isError?: boolean; durationMs?: number; result?: { content?: unknown } };
-		try {
-			ev = JSON.parse(line);
-		} catch {
-			return;
-		}
-		const id = String(ev.toolCallId);
-		if (start) {
-			this.toolCalls++;
-			this.open.add(id);
-			const command = ev.args?.command;
-			if ((ev.toolName === "bash" || ev.toolName === "powershell") && typeof command === "string") {
-				const trimmed = command.trim(); // as the gate compares it; measured before the cut (#101)
-				this.commands.set(id, { command: trimmed.slice(0, MAX_ASK_CHARS + 1), tooLong: trimmed.length > MAX_ASK_CHARS });
-			}
-			return;
-		}
-		if (!this.open.delete(id)) return;
-		const open = this.commands.get(id);
-		this.commands.delete(id);
-		const reason = textOf(ev.result?.content);
-		if (ev.isError && ev.durationMs === undefined && GATE_BLOCK.test(reason)) this.refusals.add(String(ev.toolName), reason, open?.command, open?.tooLong);
-	}
-
-	result(): StepResult {
-		if (this.buf) this.line(this.buf);
-		this.buf = "";
-		if (this.tooLarge) throw new Error("pi's final message was larger than 5 MB; refusing it");
-		const last = this.last;
-		if (!last) throw new Error("pi produced no assistant message");
-		if (last.stopReason !== "stop") {
-			const err: StepError = new Error(`pi run did not finish cleanly (stopReason ${last.stopReason ?? "missing"}${last.errorMessage ? `: ${last.errorMessage}` : ""})`);
-			throw Object.assign(err, { stopReason: last.stopReason ?? "missing", ...(last.errorMessage ? { modelError: last.errorMessage } : {}) });
-		}
-		const text = textOf(last.content);
-		if (!text.trim()) throw new Error("pi's final message has no text");
-		return { text, cost: this.cost, toolCalls: this.toolCalls, ...this.refusals.result() };
-	}
-}
-
-/**
- * Final assistant text and total cost from Pi's JSON event stream.
- * Throws when the run did not finish cleanly: the final assistant message must exist,
- * have text, and end with stopReason "stop" (not error, aborted or length).
- */
-export function parsePiJson(stream: string): StepResult {
-	const c = new PiJsonCollector();
-	c.push(stream);
-	return c.result();
 }

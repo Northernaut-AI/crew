@@ -9,7 +9,7 @@ import { autoMergeHtml } from "/merge.js";
 import { fallbackNotes } from "/models.js";
 import { actionLabel, actionsFor, costPercent, esc, explainStop, findingsHtml, folderName, formatElapsed, jobFolder, jobIssue, nextHint } from "/render.js";
 import { api, skipChip, state, stuckChip, time } from "/core.js";
-import { cardButtons, threadMessages } from "/thread.js";
+import { cardButtons, sandboxText, threadMessages } from "/thread.js";
 
 export const STEP_TONE = { done: "good", failed: "bad", running: "active" };
 /** A number from a job file, which a step can write: never markup on the page (#36). */
@@ -131,7 +131,7 @@ function drawer(j) {
 	const notes = [j.note, ...fallbackNotes(j)].filter(Boolean).map((n) => `<p class="job-note">${esc(n)}</p>`).join("");
 	return `<aside class="drawer" id="details-${esc(j.id)}" aria-labelledby="details-title" data-results ${state.detailsOpen ? "" : "hidden"}>
 		<div class="drawer-head"><h2 id="details-title" tabindex="-1">Details</h2><button type="button" class="icon-btn" data-details aria-expanded="true" aria-label="Close details">${icon(ICON.close)}</button></div>
-		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd><dt>Engine</dt><dd>${esc(j.engine ?? "default")}</dd>${models.length ? `<dt>Models</dt><dd>${models.map(([r, m]) => `${esc(r)}: <span class="mono">${esc(m)}</span>`).join("<br>")}</dd>` : ""}${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}${j.repoCommands?.length ? `<dt>Repo scripts</dt><dd class="mono">${esc(j.repoCommands.join(", "))}</dd>` : ""}</dl>
+		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd><dt>Engine</dt><dd>${esc(j.engine ?? "default")}</dd>${sandboxText(j) ? `<dt>Sandbox</dt><dd>${esc(sandboxText(j))}</dd>` : ""}${models.length ? `<dt>Models</dt><dd>${models.map(([r, m]) => `${esc(r)}: <span class="mono">${esc(m)}</span>`).join("<br>")}</dd>` : ""}${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}${j.repoCommands?.length ? `<dt>Repo scripts</dt><dd class="mono">${esc(j.repoCommands.join(", "))}</dd>` : ""}</dl>
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${notes}${j.gateWarning && !["done", "cancelled"].includes(j.status) ? `<p class="bad-text">${esc(j.gateWarning)}</p>` : ""}
 		<div class="row drawer-acts" role="group" aria-label="Actions">${allActions(j)}</div>

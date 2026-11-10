@@ -12,8 +12,9 @@ import type { GhExec } from "../pr.ts";
 import { type ClaudeSettings, type CrewSettings, readSettings } from "../settings.ts";
 import { STEP_VARS } from "../step-guard.ts";
 import { layersRulesProblem } from "../decisions.ts";
-import { type GateRulesFrom, gateRulesSource, installedGateRoots } from "../gate-proof.ts";
+import { type GateRulesFrom, gateRulesSource, installedGateRoots, sandboxBashProven } from "../gate-proof.ts";
 import { rulesAgeProblem } from "../rules-age.ts";
+import { type DockerCli, probeDocker } from "../sandbox.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
 export type Exec = GhExec;
@@ -238,6 +239,30 @@ async function claudeChecks(exec: Exec, env: Record<string, string | undefined>,
 	];
 }
 
+/**
+ * The "Sandbox" row (#186): whether new local jobs get the Docker sandbox, as a job's first step decides: settings.json `sandbox`, the engine
+ * new jobs start on (`engine`: Claude Code and durable have none), the proof that Pi loads sandbox-bash (`proven`, review M2; a repo's own
+ * `.pi/settings.json` can still turn it off there), and Docker (`probeDocker`, the jobs' own probe).
+ */
+export async function sandboxCheck(exec: Exec, setting: CrewSettings["sandbox"], engine = "pi", proven = true): Promise<Check> {
+	const [id, name] = ["sandbox", "Sandbox"];
+	if (setting === "off") return { id, name, status: "ok", detail: "off: set in Settings (a repo's .crew.json sandbox still turns it on there)" };
+	const off = (why: string, fix: string): Check => setting === "on"
+		? { id, name, status: "fail", detail: `on in Settings, but ${why}: local jobs fail before their first step`, hint: `${fix}, or remove "sandbox": "on" from crew's settings.json.` }
+		: { id, name, status: "warn", detail: `off: ${why}`, hint: `Local jobs run without the sandbox, each with a note. ${fix}, or set "sandbox": "off" in crew's settings.json.` };
+	if (engine !== "pi") return off(`the ${engine === "claude" ? "Claude Code" : engine} engine cannot use the sandbox`, "Start new jobs on the northernaut-pi engine");
+	if (!proven) return off("crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings", "Install northernaut-pi in Pi with sandbox-bash on (no filter that drops extensions/sandbox-bash.ts)");
+	const docker: DockerCli = {
+		run: async (args) => {
+			const r = await exec("docker", args); // stdout then stderr in one: the version is its first line
+			return { code: r.code, stdout: firstLine(r.out), stderr: r.out };
+		},
+	};
+	const probe = await probeDocker(docker);
+	if ("version" in probe) return { id, name, status: "ok", detail: `on (Docker ${probe.version})` };
+	return off(probe.problem, probe.problem === "Docker is not installed" ? "Install Docker Desktop (on Windows with the WSL 2 backend)" : "Start Docker Desktop (on Windows with the WSL 2 backend)");
+}
+
 export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	const exec = o.exec ?? realExec;
 	const env = o.env ?? process.env;
@@ -264,6 +289,7 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	await tool("gh", "GitHub CLI", "gh", ["auth", "status"], "Run `gh auth login`.");
 	const jev = await jevFrom(exec, env);
 	const settings = settingsOrNone(o.home);
+	out.push(await sandboxCheck(exec, settings.sandbox, env.CREW_ENGINE ?? settings.engine, sandboxBashProven({ ...env, PI_CODING_AGENT_DIR: piDir })));
 	out.push(await providersCheck(exec, env, configuredProviders(settings, (env.CREW_ENGINE ?? settings.engine) === "claude")));
 	out.push(...(await claudeChecks(exec, env, o.home, piDir, dev, jev, o.userHome ?? homedir())));
 	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? `from ${jev}` : "missing", hint: jev ? undefined : JEV_HINT });
