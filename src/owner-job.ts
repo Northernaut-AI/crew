@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { splitAllowed } from "./owner-rules.ts";
 import { jobRepo } from "./decisions.ts";
 import { ownerRulesOf, readSettings } from "./settings.ts";
@@ -12,6 +10,5 @@ import type { Job } from "./types.ts";
  */
 export function ownerCommandsFor(job: Job, home: string): { exact: string[]; prefix: string[] } {
 	if (job.ci || job.pushTo || job.plain) return { exact: [], prefix: [] };
-	const fromRepo = (() => { try { return JSON.parse(readFileSync(join(job.repo, ".crew.json"), "utf8")).allowedCommands ?? []; } catch { return []; } })();
-	return splitAllowed([...ownerRulesOf(readSettings(home), jobRepo(job)).allowedCommands, ...fromRepo], job.askOnly);
+	return splitAllowed(ownerRulesOf(readSettings(home), jobRepo(job)).allowedCommands, job.askOnly);
 }
