@@ -44,7 +44,7 @@ export function precedentsSection(precedents) {
 	const folders = new Map();
 	for (const p of precedents) folders.set(p.repo, [...(folders.get(p.repo) ?? []), p]);
 	const row = (p) => `<li class="precedent"><div class="grow"><code class="mono">${esc(shownCommand(p.command))}</code>
-		<p class="meta">${p.decision === "granted" ? "Allowed" : "Refused"} by you, ${esc(when(p.time))} UTC, in <a href="${esc(routeFor({ tab: "jobs", jobId: p.job }))}" class="mono">${esc(p.job)}</a>${p.sandboxed ? ", in the sandbox: used again only in jobs that run in the sandbox" : ""}${p.outcome === "reverted" ? `. <b class="bad-text">That job was reverted: crew does not use this answer.</b>` : ""}</p></div>
+		<p class="meta">${p.decision === "granted" ? "Allowed" : "Refused"} by you, ${esc(when(p.time))} UTC, in <a href="${esc(routeFor({ tab: "jobs", jobId: p.job }))}" class="mono">${esc(p.job)}</a>${p.sandboxed ? ", in the sandbox: used again only in jobs that run in a sandbox with no network" : ""}${p.outcome === "reverted" ? `. <b class="bad-text">That job was reverted: crew does not use this answer.</b>` : ""}</p></div>
 		<button class="btn" type="button" data-remove-precedent data-repo="${esc(p.repo)}" data-command="${esc(p.command)}" aria-label="Remove: ${esc(shownCommand(p.command).slice(0, 80))}">Remove</button></li>`;
 	return folders.size ? [...folders].map(([repo, list]) => `<h3>${esc(folderName(repo))} <span class="mono meta">${esc(repo)}</span></h3><ul class="precedents" aria-label="Earlier answers in ${esc(folderName(repo))}">${list.map(row).join("")}</ul>`).join("") : `<p class="muted">None yet.</p>`;
 }

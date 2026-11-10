@@ -82,12 +82,15 @@ A repo picks its own image and network in `.crew.json`:
   each worker round (the worker cannot commit there), a checkout with submodules or vendored repos always stops
   for you, commands have no network (`npm install` fails in a step), and for `crew run` jobs the allowed list of
   `product-pack.yml` commands applies (#69). `crew board` and fix jobs also run in the container, but get the
-  allowed list (and the repo's scripts) only when the repo's `.crew.json` sets the `sandbox`, as before: they act on
-  other people's issue text and code. Jobs that were running keep running as before. To keep the old way, set
-  `"sandbox": "off"` in crew's `settings.json`.
+  allowed list (and the repo's scripts) only when the repo's `.crew.json` sets the `sandbox` (a board job), or your
+  settings say `"on"` (a fix job, whose `.crew.json` comes from the PR's author): they act on other people's issue
+  text and code. A `.crew.json` sandbox with no proof that Pi loads `sandbox-bash` (a `CREW_PI` of your own, for
+  example) now refuses every step at once, before Docker starts anything. Jobs that were running keep running as
+  before. To keep the old way, set `"sandbox": "off"` in crew's `settings.json`.
 - **Allow for this repo** given in a job that ran in the sandbox is kept as given in the sandbox: a later job runs
-  it with no Jev check only when that job runs in the sandbox too; on the host the command goes through the gate's
-  checks. Answers kept before keep their meaning.
+  it with no Jev check only when that job runs in a sandbox with no network too; on the host, or with
+  `network: "bridge"`, the command goes through the gate's checks, and the judge does not see it as an earlier
+  answer. Answers kept before keep their meaning.
 - **Windows:** install Docker Desktop with the WSL 2 backend (Settings, General, "Use the WSL 2 based engine"),
   start it, and check that `docker info` works in the terminal you start crew from. Your checkout can stay on the
   Windows drive.
@@ -102,8 +105,11 @@ A repo picks its own image and network in `.crew.json`:
   a `CREW_PI` of your own, and no filter in Pi's settings or in the checkout's `.pi/settings.json` that drops it.
   Without that, a step with a sandbox does not start (every step, explicit or default: a `.pi/settings.json` that a
   step writes stops the next one), and the default sandbox steps aside with a note. The allowed list follows only a
-  step that runs in a started container with that proof. Limit: the proof is static; another package that
-  registers its own `bash` after `sandbox-bash` is past it.
+  step that runs in a started container with that proof. A step with a sandbox runs Pi with `--no-approve`: Pi
+  loads none of the checkout's own `.pi` settings, extensions, skills, prompts or `mcp.json`, which a command in the
+  container can write (crew needs none of them: the gate, `sandbox-bash`, Arc and the role skills come from your Pi
+  folder and northernaut-pi). Pi itself still runs on your machine. Limit: the proof is static; another package in
+  your Pi settings that registers its own `bash` after `sandbox-bash` is past it.
 - `crew bench` replays each job with its own decision: in a container with the image and network it ran with, or on
   the host when it ran there. A job that ran in the sandbox and cannot replay in one now is "not comparable: no
   sandbox" and is left out of the totals. `crew improve` trials use a `.crew.json` sandbox (or settings `"on"`)

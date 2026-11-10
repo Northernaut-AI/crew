@@ -93,7 +93,8 @@ Changes after review (fix round 1), all fail closed:
   past it, until northernaut-pi gives a marker crew can check.
 - **The default widens the list for `crew run` jobs only.** A board job (an issue author's text) or a fix job (a PR
   author's code) runs in the default sandbox, which only adds protection, but gets the allowed list and the repo's
-  scripts only when its repo's `.crew.json` chose the sandbox, as before #186. The job records who chose its sandbox
+  scripts only when its repo's `.crew.json` chose the sandbox, as before #186 (a fix job: only settings `"on"`, fix
+  round 2). The job records who chose its sandbox
   (`sandboxFrom`: `default`, `settings`, absent for `.crew.json` and every older job).
 - **Decided once, enforced.** A job decided off, or past its first step on the host, never adopts a `sandbox` that
   appears in `.crew.json` later; `sandboxOff` is never removed.
@@ -105,6 +106,24 @@ Changes after review (fix round 1), all fail closed:
   keep their meaning.
 - **Bench.** `crew bench` replays a job with its own decision (its saved `sandboxCfg`, else the host). One that ran
   in the sandbox and cannot replay in one now is "not comparable: no sandbox" and left out of the totals.
+
+Changes after review (fix round 2), all fail closed:
+
+- **No project files in Pi on the host.** A sandboxed step runs Pi on the host in the folder the container writes.
+  In a folder Pi trusts, Pi would load the checkout's `.pi/extensions` (code in Pi's process, which can register its
+  own `bash`), `.pi/mcp.json` (a command Pi starts), project skills, prompts and settings, and the static proof does
+  not read them (nor can it see a background process change them after the check). `PiEngine` now passes
+  `--no-approve` on every step with a sandbox (Pi 1.4.0 and 1.5.0: no project resources for the run). Crew needs none
+  of them there: the gate and `sandbox-bash` come from the packages in the person's Pi settings, Arc from the
+  person's Pi `mcp.json`, the role skills from `--skill`. The proof already needs the gate in the person's settings,
+  so what Pi loads is what the proof checked. Host steps are unchanged.
+- **Grants need no network.** A grant given in the sandbox replays with no Jev only where the list widens too, in a
+  sandbox with `network: "none"` (`inSandboxNoNetwork`), also in `crew bench`; the judge's prompt lists it only for
+  such a step.
+- **The proof before the container.** `prepareSandbox` checks `sandboxBashProven` before it asks Docker, so an
+  explicit sandbox with no proof is refused at once, not after an image pull.
+- **Fix jobs.** A fix job reads `.crew.json` from the PR's head, which the PR's author wrote; a `sandbox` there runs
+  the job in a container but widens nothing. Only the person's settings `"on"` widen a fix job.
 
 Consequences: with Docker running and `sandbox-bash` proven, a person who upgrades gets the sandbox's behaviour on
 every local job on the Pi engine (crew commits each worker round; a nested `.git` stops the job; no network for
