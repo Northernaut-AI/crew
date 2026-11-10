@@ -73,7 +73,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -1447,6 +1447,7 @@ What the other page files share.
 | `notify` | The message at the bottom: results and errors. |
 | `chip`, `stuckChip`, `short`, `time` | Small render helpers. |
 | `isSplit`, `SPLIT` | Two panes (the inbox and the job) from 768 px up. |
+| `markTab` | Marks the nav item of a screen (`navTab`), and marks it again when the window crosses `RAIL`, where Tools shows or hides. Moved from `app.js`. |
 | `viewHeading` | The screen's first heading, made focusable: a refresh moves the focus there when the control that had it is gone (a card that left Needs you). |
 | `showWaiting` | The tab's waiting count and the page title; a change of the count is said once in the `#live` region. |
 | `sheet`, `closeSheet` | The sheets: native `<dialog>` elements. |
@@ -1487,9 +1488,9 @@ The layers before a person on the page (#208, #180, #182). No DOM access: the te
 
 | Name | Purpose |
 | --- | --- |
-| `layersSection` | Settings, under the approvals: the **Answer before asking me** switch (`autoAnswer`) and **Summary every (minutes)**. |
+| `layersSection` | Settings, **Answers before asking**: the **Answer before asking me** switch (`autoAnswer`), its two lines and **Learn more**, and **Summary every (minutes)**. |
 | `summaryUpdate`, `DEFAULT_SUMMARY_MINUTES`, `MAX_SUMMARY_MINUTES` | What **Save changes** sends for the interval, or the error. The same limits as `src/settings.ts` and `src/calls.ts`; a test keeps them equal. |
-| `precedentsSection` | **Your earlier answers**: the precedents per folder, each with **Remove** (`removePrecedent` in `settings.js` posts it). A reverted job's answer says crew does not use it. |
+| `precedentsSection` | Settings, **Your earlier answers**: the precedents per folder, each with **Remove** (`removePrecedent` in `settings.js` posts it). A reverted job's answer says crew does not use it. |
 | `answersHtml` | The job page's **Answered without you**: the answers and the judge's checkpoints. |
 | `grantScope` | The park sheet's choice: **This repo from now on** (the default) or **Only this job** (`once`). |
 | `summaryHtml` | The Jobs page: one row that folds out (**crew answered N things for you since HH:MM UTC · Show**) to the newest summary that is due, with links, and when the next is. The waiting count (`showWaiting` in `core.js`) leaves out held push approvals. |
@@ -1501,10 +1502,10 @@ Fewer approvals on the page (#188, #116, #189). No DOM access: the tests import 
 | Name | Purpose |
 | --- | --- |
 | `settingsSkips` | The skips as Settings and New job show them: on unless set off. |
-| `gateProofText`, `skipsNote` | The proof of the gate crew looks for on an engine, in plain words (Claude Code: crew's own hook and its live check; Pi and durable: the gate package in Pi's settings), and the line under the skips that names it when there is no proof. Merge my PRs names the same proof. |
+| `gateProofText`, `skipsNote` | The proof of the gate crew looks for on an engine, in plain words (Claude Code: crew's own hook and its live check; Pi and durable: the gate package in Pi's settings), and the one line under the skips: on with the proof, else off. The proof folds out under it (**What proof crew needs**). |
 | `engineProof`, `skipsToSend` | The proof for the engine a sheet has selected (`""`: the default one); the skips a sheet sends: the ones you changed, and with an engine other than the default both as shown, so `crew run` decides what the sheet showed. |
-| `STOP_LIST`, `stopListNote` | The stop list in plain words, under the skips. |
-| `autoMergeSection` | The **Merge my PRs** switch of the scope on screen (`autoMerge`); `autoMergeChange` in `settings.js` sends it only when it changed. |
+| `STOP_LIST`, `stopListNote` | The stop list in one line under the skips, one short phrase per row of `localStops` (a test keeps the count equal), with **Learn more** to the full list in the handbook. |
+| `autoMergeSection` | The **Merge my PRs** switch of the scope on screen (`autoMerge`), with **Learn more** for when crew merges and `crew:hold`; `autoMergeChange` in `settings.js` sends it only when it changed. |
 | `autoMergeHtml` | The job page's **Auto merge**: the phase, the result, and the revert PR's link (https only). |
 
 ## src/panel/ui/inbox.js
@@ -1519,7 +1520,7 @@ The Jobs page as an inbox, the stage bar and the navigation. No DOM access: the 
 | `cardStale` | True when a card's button (its `data-status` and `data-asks`) no longer matches the job: the page then says "This job changed. Check it first." and redraws, instead of opening a sheet for something the card did not say. |
 | `autoSelect` | The job a wide screen opens when the address names none: the one already shown while it exists, else the first in **Needs you**. |
 | `STAGES`, `stageOf`, `stageBar` | The stage bar: Plan, Work, Review, Push. `stageOf` gives the stage and its mark (current, waits, stopped, done); `stageBar` draws it with each stage's state in words for a screen reader. |
-| `NAV`, `MORE`, `navTab`, `moreScreen` | The five navigation items; More holds Improve, System and Docs, and is marked on their screens. A test keeps `index.html` equal to `NAV`. |
+| `NAV`, `RAIL`, `TOOLS`, `navTab`, `toolsScreen` | The navigation (ui-review S6, P12): Threads (`jobs`), Board, Settings, and Tools on the rail only (from `RAIL`, 960 px). **Tools** lists Logs, Improve, System, Board auto-pick (the Board's Auto-pick sheet) and Docs. `navTab(tab, rail)` marks Tools on a tool's screen on the rail, and Settings on a phone, where Tools opens from Settings. A test keeps `index.html` equal to `NAV`. |
 
 ## src/panel/ui/jobs.js
 
@@ -1535,8 +1536,8 @@ Pure helpers for money on the page: the spending cap for all jobs on the Setting
 | --- | --- |
 | `MAX_SPEND_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
 | `SPEND_WINDOWS` | The window choices and their labels. |
-| `spendNow` | One sentence: the cap and the spend in its window. |
-| `spendSection` | The Settings section: the cap, the window, the spend now. |
+| `spendNow`, `spendShort` | One sentence: the cap and the spend in its window; and the same in a few words for the row on the Settings list. |
+| `spendSection` | Settings, **Spending cap**: the cap, the window, the spend now. |
 | `spendUpdate` | What **Save changes** sends for the cap, or the error to show. Blank removes the cap; a number the browser could not read is an error. |
 | `canChangeCap`, `capCopy` | Whether the job page offers **Change cost cap** (a running or waiting local job, not at a push), and its sheet. It sends `resume` with `costCap` (#113). |
 
@@ -1578,11 +1579,23 @@ The rows of that section: **Add path** (the button or Enter), **Remove**, the **
 
 | Name | Purpose |
 | --- | --- |
-| `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab, its Save button, and **Save paths** of Files that need a person. |
+| `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab: the list of sections and every section page, as one form (`part` puts each control in the sections it shows on; `#view[data-sec]` and `settings.css` show one section). Its Save button reads every field, as before the split, and **Save paths** of Files that need a person. |
+| `unsavedSections`, `routeFocus` | The sections whose Save changes fields you changed and did not save (the landing marks them **Not saved**, and **Also saves** next to Save changes names the others); while there is one, a refresh or a move between sections keeps the page on screen (`state.settingsShown`). `routeFocus`: what gets the focus after a route change: the field a failed save named (on its own section), else the section's title, else Tools' title. |
 | `jobDefaults` | What the New job boxes start from (`engine` too, #195). |
-| `engineSwitched`, `skipFlags` | The engine select of New job or Settings changed: the skip switches (`checked` and `data-initial`), their note and Merge my PRs' proof text follow that engine's proof. `skipFlags`: what the sheet sends for the skips (`skipsToSend`). |
+| `engineSwitched`, `skipFlags` | The engine select of New job or Settings changed: the skip switches (`checked` and `data-initial`), their note and the proof text under **What proof crew needs** follow that engine's proof. `skipFlags`: what the sheet sends for the skips (`skipsToSend`). |
 | `ENGINE_OPTIONS` | The **Agent engine** choices (`pi`, `claude`) for Settings and New job (#195). |
 | `JOB_ROLES`, `modelChoicesList`, `readModelRows` | The model rows, shared with New job. |
+
+## src/panel/ui/settings-sections.js
+
+Settings as short sections (ui-review S6, P3). No DOM access: the tests import it.
+
+| Name | Purpose |
+| --- | --- |
+| `SECTIONS`, `sectionOf` | The section pages in list order, each with its title, one-line intro and the handbook heading of its **Learn more**; and the section an address names, or `home` (the list) for none or an unknown name. |
+| `sectionValues`, `settingsHome` | Each section's current value in a few words, and the list of rows (title and value) with **Health** (`#system`) and **Tools** (`#tools`) under it. |
+| `sectionHeads` | Each section page's head: **← Settings**, the title (it gets the focus after a route change) and the intro with **Learn more**. |
+| `learnMore` | A link to a handbook heading, opened beside the panel, named for a screen reader. |
 
 ## src/panel/ui/screens.js
 
@@ -1592,7 +1605,7 @@ The rows of that section: **Add path** (the button or Enter), **Remove**, the **
 | `prBasePicker` | The branch choice for a reviewed job. |
 | `newJobSheet`, `updateJobNotice` | The New job dialog. |
 | `jobsScreen`, `jobDetail`, `stepBlock` | The Jobs tab: one pane on a phone, the inbox beside the job from 768 px. The job page puts its decision box after the plan, the review, or a parked job's commands. |
-| `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen`, `SCREENS` | The other tabs (More is `moreScreen` in `inbox.js`), and the list of all screens. |
+| `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen`, `SCREENS` | The other tabs (Tools is `toolsScreen` in `inbox.js`), and the list of all screens. |
 
 ## src/panel/ui/app.js
 
@@ -1600,7 +1613,7 @@ The panel page: drawing, the address, events and live updates.
 
 | Name | Purpose |
 | --- | --- |
-| `render`, `markTab`, `showWaiting` | Draws the current tab and the count of jobs that wait. |
+| `render`, `showWaiting` | Draws the current tab and the count of jobs that wait. `markTab` is in `core.js` (it marks the nav again when the window crosses `RAIL`). |
 | `paint`, `focusKey` | Puts a screen on the page, and keeps your focus and typing through a refresh. |
 | `showRoute`, `go` | The address names the screen. |
 | `followRun` | Polls a run and shows its output. |

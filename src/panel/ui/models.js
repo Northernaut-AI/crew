@@ -48,21 +48,22 @@ export function collectModels(rows) {
 function suggestion(prefix, role, [label, model], current) {
 	const { id, level } = splitModel(model);
 	const name = level ? `${id}, ${level}` : id;
-	if (model === current) return `<p>${esc(label)}: ${esc(name)}. In use.</p>`;
-	return `<p>${esc(label)}: ${esc(name)} <button type="button" class="link" data-use-model="${esc(model)}" data-use-field="${prefix}-${role}" aria-label="Use ${esc(name)} for ${esc(role)}">Use</button></p>`;
+	const shown = esc(name).replace("/", "/<wbr>"); // a narrow column breaks at the provider, not inside the model's name (M4)
+	if (model === current) return `<p>${esc(label)}: ${shown}. In use.</p>`;
+	return `<p>${esc(label)}: ${shown} <button type="button" class="link" data-use-model="${esc(model)}" data-use-field="${prefix}-${role}" aria-label="Use ${esc(name)} for ${esc(role)}">Use</button></p>`;
 }
 
 const levelOptions = (level, none) => `<option value="">${none}</option>${REASONING_LEVELS.map((l) => `<option value="${l}"${l === level ? " selected" : ""}>${l}</option>`).join("")}`;
 
-/** The fallback fields of a row (#117): ids `<prefix>-<role>fb-model` and `-level`, so a suggestion's Use button can fill them too. */
+/** The fallback fields of a row (#117), folded until one is set: ids `<prefix>-<role>fb-model` and `-level`, so a suggestion's Use button can fill them too. */
 function fallbackFields(prefix, role, fallback) {
 	const f = splitModel(fallback);
 	const key = `${prefix}-${role}fb`;
-	return `<p class="role-fb-head" id="${key}-help">Fallback, if this model cannot run. Optional.</p>
-			<div class="role-fb"><label for="${key}-model" class="col-label"><span class="sr">${esc(role)} </span>Fallback model</label>
+	return `<details class="role-fb"${f.id ? " open" : ""}><summary id="${key}-help">Fallback, if this model cannot run</summary>
+			<div class="role-fb-fields"><div><label for="${key}-model" class="col-label"><span class="sr">${esc(role)} </span>Fallback model</label>
 			<input id="${key}-model" class="field" list="model-choices" value="${esc(f.id)}" placeholder="None" aria-describedby="${key}-help" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
-			<div class="role-fblevel"><label for="${key}-level" class="col-label"><span class="sr">${esc(role)} </span>Fallback reasoning</label>
-			<select id="${key}-level" class="field">${levelOptions(f.level, "Default")}</select></div>`;
+			<div><label for="${key}-level" class="col-label"><span class="sr">${esc(role)} </span>Fallback reasoning</label>
+			<select id="${key}-level" class="field">${levelOptions(f.level, "Default")}</select></div></div></details>`;
 }
 
 /**

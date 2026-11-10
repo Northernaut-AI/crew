@@ -9,9 +9,11 @@ import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effecti
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
-import { autoSelect, cardStale, inboxGroups, MORE, moreScreen, NAV, navTab, primaryAction, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
+import { autoSelect, cardStale, inboxGroups, NAV, navTab, primaryAction, RAIL, STAGES, stageBar, stageOf, TOOLS, toolsScreen, waitReason } from "../src/panel/ui/inbox.js";
 import { autoMergeHtml, autoMergeSection, gateProofText, settingsSkips, skipsNote, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
 import { localStops } from "../src/list-stops.ts";
+import { layersSection } from "../src/panel/ui/layers.js";
+import { learnMore, SECTIONS, sectionHeads, sectionOf, sectionValues, settingsHome } from "../src/panel/ui/settings-sections.js";
 
 /** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -318,7 +320,11 @@ describe("panel UI helpers", () => {
 	});
 
 	test("the address is the screen: tabs and jobs round-trip, and anything else is the job list", () => {
-		for (const tab of ["jobs", "board", "logs", "improve", "system", "settings", "more"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
+		for (const tab of ["jobs", "board", "logs", "improve", "system", "tools"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
+		assert.deepEqual(parseRoute("#more"), { tab: "tools", jobId: null }, "an old More link opens Tools");
+		assert.deepEqual(parseRoute("#settings"), { tab: "settings", jobId: null, section: "" }, "the list of sections");
+		assert.deepEqual(parseRoute("#settings/models"), { tab: "settings", jobId: null, section: "models" });
+		for (const odd of ["#settings/", "#settings/A", "#settings/../system", "#settings/a/b", "#settings/<img>"]) assert.deepEqual(parseRoute(odd), { tab: "jobs", jobId: null }, odd);
 		assert.deepEqual(parseRoute(`#job/${ID}`), { tab: "jobs", jobId: ID });
 		assert.equal(routeFor({ tab: "logs", jobId: null }), "#logs");
 		assert.equal(routeFor({ tab: "jobs", jobId: ID }), `#job/${ID}`);
@@ -341,16 +347,22 @@ describe("panel UI files", () => {
 		assert.deepEqual([...html.matchAll(/data-tab="(\w+)"/g)].map((m) => m[1]), NAV, "the navigation is NAV, in order");
 	});
 
-	test("the navigation has at most five items; More holds Improve, System and Docs, and is marked on their screens", () => {
-		assert.deepEqual(NAV, ["jobs", "board", "logs", "settings", "more"]);
-		assert.ok(NAV.length <= 5);
-		assert.deepEqual(MORE.map((m: { title: string }) => m.title), ["Improve", "System", "Docs"]);
-		for (const m of MORE) assert.match(moreScreen(), new RegExp(`href="${m.href}"`));
-		assert.deepEqual(["jobs", "board", "logs", "settings", "more", "improve", "system"].map(navTab), ["jobs", "board", "logs", "settings", "more", "more", "more"]);
+	test("the navigation: Threads, Board, Settings on a phone, the rail adds Tools; Tools holds Logs, Improve, System, Board auto-pick and Docs (S6, P12)", () => {
+		assert.deepEqual(NAV, ["jobs", "board", "settings", "tools"]);
+		assert.match(ui("index.html"), /data-tab="jobs"[^>]*>.*Threads<span id="waiting"/, "the job list is called Threads");
+		assert.deepEqual(TOOLS.map((m: { title: string }) => m.title), ["Logs", "Improve", "System", "Board auto-pick", "Docs"]);
+		for (const m of TOOLS) assert.match(toolsScreen(), m.href ? new RegExp(`href="${m.href}"`) : /<button type="button" class="set-row" data-board-auto>/);
+		const tabs = ["jobs", "board", "settings", "tools", "logs", "improve", "system"];
+		assert.deepEqual(tabs.map((t) => navTab(t, true)), ["jobs", "board", "settings", "tools", "tools", "tools", "tools"], "the rail marks Tools on a tool's screen");
+		assert.deepEqual(tabs.map((t) => navTab(t, false)), ["jobs", "board", "settings", "settings", "settings", "settings", "settings"], "a phone marks Settings, where Tools opens");
 		for (const tab of NAV) assert.equal(parseRoute(`#${tab}`).tab, tab, "every item is a screen");
-		assert.match(ui("app.js"), /b\.dataset\.tab === navTab\(tab\)/);
+		assert.match(ui("core.js"), /b\.dataset\.tab === navTab\(tab, matchMedia\(RAIL\)\.matches\)/);
+		assert.match(ui("core.js"), /matchMedia\(RAIL\)\.addEventListener\("change", \(\) => markTab\(state\.tab\)\);/, "M1: marked again when the window crosses RAIL");
+		assert.equal(RAIL, "(min-width: 960px)");
+		assert.match(allCss(), /@media \(max-width: 959px\) \{ \.tabs \[data-tab="tools"\] \{ display: none; \} \}/, "Tools is on the rail only");
+		assert.match(allCss(), /@media \(min-width: 960px\) \{\n\t:root \{ --bar: 0px; --rail: 12\.5rem; \}/, "the rail starts at RAIL");
 		assert.match(ui("index.html"), /<a class="top-link top-docs" href="\/docs">Docs<\/a>/);
-		assert.match(allCss(), /\.top-docs \{ display: none; \}\n@media \(min-width: 768px\) \{ \.top-docs \{ display: inline-flex; \} \}/, "the header's Docs link only from 768 px; on a phone it is under More");
+		assert.match(allCss(), /\.top-docs \{ display: none; \}\n@media \(min-width: 768px\) \{ \.top-docs \{ display: inline-flex; \} \}/, "the header's Docs link only from 768 px; on a phone it is under Settings > Tools");
 	});
 
 	test("#228: a failed System check shows a line above the Jobs list, read from /api/health at most every five minutes and never waited for", () => {
@@ -406,13 +418,74 @@ describe("panel UI files", () => {
 		assert.match(jobs, /Every job is archived\. Show archived brings them back\./, "an empty list says why");
 	});
 
-	test("#228 design review: Merge my PRs and Answer before asking me say it in one line; the details fold out; System lists failed checks first", () => {
-		const merge = autoMergeSection({});
-		assert.match(merge, /<p class="when-on warn" id="s-merge-on">Crew merges a PR it opened with no person, once its checks are green\. On unless you turn it off\.<\/p>\n\t+<details class="more when-on"><summary>When crew merges, and how to stop it<\/summary>/);
-		assert.match(merge, /<details class="more when-on">[^]*crew:hold[^]*<\/details>/, "the details keep every rule");
-		assert.match(ui("layers.js"), /<p class="when-on" id="s-auto-on">[^<]{0,200}<\/p>\n\t+<details class="more when-on"><summary>What crew may answer, and what never<\/summary>/);
+	test("#228 design review: System lists failed checks first", () => {
 		assert.match(ui("screens.js"), /\[\.\.\.s\.checks\]\.sort\(\(a, b\) => CHECK_ORDER\[a\.status\] - CHECK_ORDER\[b\.status\]\)/);
 		assert.match(ui("screens.js"), /const CHECK_ORDER = \{ fail: 0, warn: 1, ok: 2 \};/);
+	});
+
+	test("Settings as short sections (S6, P3): a list of rows with values, each opening a page; unknown names show the list", () => {
+		assert.deepEqual(SECTIONS.map((x: { id: string }) => x.id), ["approvals", "answers", "issues", "models", "spend", "tier2", "earlier"]);
+		assert.equal(sectionOf("models"), "models");
+		for (const odd of ["", undefined, "home", "constructor", "nope"]) assert.equal(sectionOf(odd), "home", String(odd));
+		const values = sectionValues({ skips: { plan: true, push: false }, merge: false, auto: true, summaryMinutes: 0, settings: { fileEnhancements: true }, engineLabel: "Claude Code", ownModels: 1, spendLine: "No cap", tier2Label: "Ask me", ownPaths: 2, answers: 0 });
+		assert.deepEqual(values, { approvals: "Claude Code · Asks before the push · Merge my PRs off", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "1 role set", spend: "No cap", tier2: "Ask me · 2 paths of your own", earlier: "None yet" });
+		const home = settingsHome({ ...values, approvals: `<img src=x>` });
+		for (const x of SECTIONS) assert.match(home, new RegExp(`href="#settings/${x.id}"><span class="grow"><b>${x.title}</b> <span class="chip attention" data-unsaved="${x.id}" hidden>Not saved</span>`), "each section row has its Not saved mark (I1)");
+		assert.doesNotMatch(home, /Applies to/, "all folders: no folder note");
+		assert.match(settingsHome(values, "<b>app"), /<p class="muted">Merge my PRs, Answers and Models show the values for &lt;b&gt;app \(Applies to\)\.<\/p>/, "M5: a folder scope says so");
+		assert.match(home, /href="#system">[^]*Health/);
+		assert.match(home, /href="#tools">[^]*Tools/);
+		assert.ok(!home.includes("<img"), "values are escaped");
+		const heads = sectionHeads();
+		for (const x of SECTIONS) assert.match(heads, new RegExp(`<div data-part="${x.id}"><a class="back-link" href="#settings">← Settings</a><h2 id="s-head-${x.id}" tabindex="-1">`));
+		assert.match(ui("app.js"), /\(r\.jobId \? \$\("#job-title"\) : routeFocus\(r\.tab, r\.section\)\)\?\.focus/, "a section's title gets the focus: the row you tapped is hidden");
+		const js = ui("settings.js");
+		assert.match(js, /if \(tab === "settings"\) return pending \?\? \$\(`#s-head-\$\{sectionOf\(section\)\}`\);/, "M2: an unknown section focuses the list's title");
+		assert.match(js, /return tab === "tools" \? \$\("#tools-head"\) : null;/);
+		assert.match(toolsScreen(), /<h2 class="group-title" id="tools-head" tabindex="-1">Tools<\/h2>/);
+	});
+
+	test("Settings keeps one form: every section's controls are on the page, and the CSS shows only the parts of the section in the address", () => {
+		const js = ui("settings.js");
+		assert.match(js, /view\.dataset\.sec = sectionOf\(state\.section\)/);
+		const parts = new Set([...js.matchAll(/part\("([a-z0-9 ]+)"/g)].flatMap((m) => m[1].split(" ")));
+		assert.deepEqual([...parts].sort(), SECTIONS.map((x: { id: string }) => x.id).filter((x: string) => x !== "home").sort(), "every section has parts, and no part names an unknown one");
+		const css = ui("settings.css");
+		assert.match(css, /\.settings \[data-part\] \{ display: none; \}/);
+		for (const id of ["home", ...SECTIONS.map((x: { id: string }) => x.id)]) assert.match(css, new RegExp(`#view\\[data-sec="${id}"\\] \\[data-part~="${id}"\\]`), id);
+		assert.match(js, /part\("approvals answers issues models spend tier2", `<p id="s-error" class="bad-text" role="alert"><\/p>\n\t\t<div class="row save-row"><button class="btn primary" data-save-settings>Save changes<\/button><p id="s-also" class="muted" aria-live="polite" hidden><\/p><\/div>`\)/, "one Save changes, on every page with a field it saves, with Also saves beside it (I1)");
+		assert.match(js, /if \(state\.settingsShown\?\.key === `\$\{scope\}\\n\$\{riskScope\}` && unsavedSections\(\)\.size\) return state\.settingsShown\.html;/, "I2: with an unsaved change, a refresh or a section change keeps the page on screen");
+		for (const f of ["saveSettingsForm", "saveRiskMapForm", "removePrecedent"]) assert.match(new RegExp(`export async function ${f}\\([^]*?\\n\\}`).exec(js)![0], /state\.settingsShown = null;/, `${f}: drawn again after its own save`);
+		assert.match(ui("riskmap-edit.js"), /state\.settingsShown = null;[^\n]*\n\twindow\.dispatchEvent\(new Event\("crew:render"\)\);\n\}\nlet saving/, "Remove and Put back draw again too");
+		assert.match(js, /if \(spend\.error\) return failOn\(spend\.error, "#s-spend-cap"\);/, "a failed save goes to its field's section and field");
+		assert.match(js, /part\("approvals answers models", `<label for="s-scope">Applies to<\/label>/, "Applies to on the pages it scopes");
+	});
+
+	test("Settings help: at most 2 short lines per control, the rest behind Learn more, and every Learn more opens a real heading", () => {
+		const files = ["settings.js", "merge.js", "layers.js", "budget.js", "riskmap.js", "settings-sections.js"].map(ui);
+		const lines = files.flatMap((f) => [...f.matchAll(/<p class="when-(?:on|off)[^"]*" id="[^"]+">([^<$]*)<\/p>/g), ...f.matchAll(/switchRow\("[^"]+", "[^"]+", "([^"]+)", "([^"]+)"/g)].flatMap((m) => m.slice(1)));
+		assert.ok(lines.length >= 14, `found ${lines.length} lines`);
+		assert.match(ui("settings.css"), /\.learn-row a \{ display: inline-flex; align-items: center; min-height: var\(--tap\); \}/, "M3: a Learn more on its own line is 44 px");
+		for (const f of files) assert.doesNotMatch(f, /<p>\$\{learnMore/, "a Learn more alone in its paragraph has the learn-row class");
+		for (const l of lines) assert.ok(l.length <= 75, `${l.length} characters, over two lines beside a switch on a phone: ${l}`);
+		assert.match(autoMergeSection({}), /<p class="when-on warn" id="s-merge-on">Crew merges its own PRs when checks pass\. Label crew:hold to stop one\.<\/p>/, "M6: how to stop one merge, next to the switch");
+		assert.doesNotMatch(autoMergeSection({}) + layersSection({}), /<details/, "the rules are in the handbook now, not folded into the form");
+		const chapter = (c: string) => readFileSync(new URL(`../docs/handbook/${c}.md`, import.meta.url), "utf8");
+		const links = new Set(files.flatMap((f) => [...f.matchAll(/(?:learnMore\("|\/docs#|doc: ")([\w-]+)\/([\w-]+)"/g)].map((m) => `${m[1]}/${m[2]}`)));
+		assert.ok(links.size >= 12, [...links].join(" "));
+		for (const l of links) {
+			const [c, id] = l.split("/");
+			assert.ok([...chapter(c).matchAll(/^#{1,4} (.+)$/gm)].some((m) => headingId(m[1].replace(/[`*]/g, "")) === id), `no heading for ${l}`);
+		}
+		assert.match(learnMore("panel/models", "Models"), /^<a href="\/docs#panel\/models" target="_blank" rel="noopener">Learn more<span class="sr"> about Models<\/span><\/a>$/);
+		assert.match(chapter("panel"), /`crew:hold`/, "how to stop one merge moved to the handbook");
+		assert.match(chapter("how-it-works"), /Deny and continue \(#221\)/);
+	});
+
+	test("#227 soft fail: with no model list, Models says so in one line and the fields still take a typed name", () => {
+		const js = ui("settings.js");
+		assert.match(js, /\$\{modelsError \? `<p class="note warn" id="s-models-error" role="status">Could not read models\. Type a model name\.<\/p>` : ""\}/);
+		assert.match(js, /modelChoicesList\(modelChoices\)/, "the list is empty, the fields stay text fields");
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
@@ -546,7 +619,7 @@ describe("panel UI files", () => {
 		assert.match(uiCode(), /<a class="card-link" href="\$\{href\}"/);
 		assert.match(ui("jobs.js"), /const href = esc\(routeFor\(/);
 		const html = ui("index.html");
-		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, 5);
+		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, 4);
 		assert.doesNotMatch(html, /[▤◫≡⚙]/);
 		const css = allCss();
 		assert.match(css, /@media \(min-width: 960px\)[^]*--rail/);
@@ -818,11 +891,14 @@ describe("panel board cards", () => {
 		assert.match(code, /\.\.\.\(Object\.keys\(skips\)\.length && \{ seen: seenFor\(\[n\]\) \}\)/, "seen only with a skip");
 	});
 
-	test("Settings says next to its skip switches that Board jobs still ask, and where the one-job switch is (#123)", () => {
+	test("Settings says next to its skip switches that Board jobs still ask; the handbook says where the one-job switch is (#123)", () => {
 		const settings = ui("settings.js");
-		assert.match(settings, /<p class="note" id="s-skip-board">[^<]*Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask[^<]*Check for duplicates first[^<]*asks as well[^<]*Start job sheet[^<]*<\/p>/);
-		assert.match(settings, /aria-describedby="s-skip-plan-off s-skip-plan-on s-skip-board"/);
-		assert.match(settings, /aria-describedby="s-skip-push-off s-skip-push-on s-skip-board"/);
+		assert.match(settings, /<p class="note" id="s-skip-board">For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both\.<\/p>/);
+		assert.match(settings, /switchRow\("s-skip-plan", [^\n]*also: " s-skip-board" \}\)/);
+		assert.match(settings, /switchRow\("s-skip-push", [^\n]*also: " s-skip-board" \}\)/);
+		assert.match(settings, /aria-describedby="\$\{id\}-off \$\{id\}-on\$\{also\}"/);
+		const panel = readFileSync(new URL("../docs/handbook/panel.md", import.meta.url), "utf8");
+		assert.match(panel, /Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask[^\n]*Check for duplicates first[^\n]*asks as well[^\n]*Start job[^\n]*sheet/);
 	});
 
 	test("text from GitHub goes through esc, and links through httpsUrl", () => {
@@ -935,20 +1011,23 @@ test("a hand-off job's next step is the publish command, as the CLI says (#51)",
 	assert.equal(nextHint({ id: "j1", status: "ready", repo: "/w/r" }).command, undefined, "no hand-off folder saved: no placeholder to copy");
 });
 
-test("Settings explains each Tier 2 choice: what the job does and what the Board does, with a link that opens a real section (#136)", () => {
+test("Settings explains each Tier 2 choice in one line, and Learn more opens what the Board does (#136)", () => {
 	const settings = ui("settings.js");
 	const table = /const TIER2_OPTIONS = \[([^]*?)\n\];/.exec(settings)![1];
-	const rows = [...table.matchAll(/^\t\["(\w+)", "([^"]+)", "([^"]+)", "([^"]+)"\],$/gm)];
+	const rows = [...table.matchAll(/^\t\["(\w+)", "([^"]+)", "([^"]+)"\],$/gm)];
 	assert.deepEqual(rows.map((r) => r[1]), ["ask", "proposal", "skip"], "one row per value crew accepts");
 	assert.match(rows[0][3], /even when Skip plan approval is on/);
 	assert.match(rows[1][3], /No code is written and nothing is pushed/);
-	assert.match(rows[1][4], /Accept proposal posts the plan on the issue\. Auto-pick does not pick that issue again/, "the Board since #137");
-	assert.match(rows[2][4], /Auto-pick leaves risk:tier2 issues alone\. Start job on one still works and asks/);
+	assert.match(rows[2][3], /Auto-pick leaves risk:tier2 issues alone/);
+	for (const r of rows) assert.ok(r[3].length <= 110, r[3]);
+	assert.match(rows[0][3], /Approve only if a person makes the change\./, "M6: the advice for an Ask me stop");
+	assert.match(settings, /<p id="s-tier2-help">Tier 2: risky files such as secrets, dependencies, auth and payments\.<\/p>/, "what Tier 2 means, next to the menu");
 	assert.match(settings, /<dl class="options" id="s-tier2-options">/);
 	assert.match(settings, /aria-describedby="s-tier2-help s-tier2-options"/);
-	const link = /href="\/docs#configuration\/([\w-]+)"/.exec(settings)![1];
-	const heads = [...readFileSync(new URL("../docs/handbook/configuration.md", import.meta.url), "utf8").matchAll(/^#{2,4} (.+)$/gm)].map((m) => headingId(m[1]));
-	assert.ok(heads.includes(link), `no heading for #${link}`);
+	const link = /learnMore\("configuration\/([\w-]+)", "the Tier 2 choices on the Board"\)/.exec(settings)![1];
+	const config = readFileSync(new URL("../docs/handbook/configuration.md", import.meta.url), "utf8");
+	assert.ok([...config.matchAll(/^#{2,4} (.+)$/gm)].map((m) => headingId(m[1])).includes(link), `no heading for #${link}`);
+	assert.match(config, /Accept proposal\*\* \(`crew approve <job> --post`\) posts the plan on the issue/, "the Board since #137, in the handbook");
 });
 
 describe("panel Risk map section", () => {
@@ -986,20 +1065,23 @@ describe("panel Risk map section", () => {
 
 	test("the section says what it does, explains the tiers and the badges, and says why only Tier 2 is here (#149)", () => {
 		const html = section();
-		assert.match(html, /<h2 id="s-risk-title">Files that need a person <span class="chip muted">Tier 2<\/span><\/h2>\s*<p>Crew stops for you before a plan or a push that touches one of these files\. A repo's risk-map\.yml calls them Tier 2\.<\/p>/, "the hint is text, not a hover title");
-		assert.doesNotMatch(html, / title="/);
+		assert.match(html, /^<h3 id="s-risk-title">Files that need a person<\/h3>/, "under the Tier 2 files page's own title and intro");
+		assert.doesNotMatch(html, / title="/, "the hint is text, not a hover title");
 		assert.doesNotMatch(html, /never changes these files/, "says no more than the code does: an older gate does not read settings paths (#145)");
-		for (const t of ["Tier 0", "Tier 1", "Tier 2"]) assert.match(html, new RegExp(`<li><b>${t}</b>[^<]*[^]*?for example`));
-		assert.match(html, /Only Tier 2 is set here, because it is the only tier crew acts on/);
-		assert.match(html, /<dt><span class="chip">Always<\/span><\/dt><dd>[^<]+<\/dd>/);
-		assert.match(html, /<dt><span class="chip">Built-in<\/span><\/dt><dd>[^<]+<\/dd>/);
+		const panel = readFileSync(new URL("../docs/handbook/panel.md", import.meta.url), "utf8");
+		for (const t of ["Tier 0", "Tier 1", "Tier 2"]) assert.match(panel, new RegExp(`\\*\\*${t}\\*\\*[^\\n]*for example`), `${t}: the tiers moved to the handbook (Learn more)`);
+		assert.match(panel, /Only Tier 2 is set here, because crew acts on no other tier/);
+		assert.match(panel, /\*\*Always\*\* needs a person in every folder[^\n]*\*\*Built-in\*\* is crew's starting list/, "the labels too");
+		assert.match(html, /<a href="\/docs#panel\/files-that-need-a-person" target="_blank" rel="noopener">Learn more/);
 	});
 
 	test("the gate note is a visible note next to the list, and the built-in list is open with its reasons (#145, #149)", () => {
 		const html = section();
-		assert.match(html, /<\/ul>\s*<p class="muted" id="rm-note">[^<]*<\/p>\s*<p class="note" id="rm-gate"><b>The permission gate uses your paths too\.<\/b> Crew stops at the plan and before a push, and crew gives your paths to the gate for each step, so the gate refuses a worker step's edit of such a file\. This needs northernaut-pi ab2a368 or later: an older gate uses only the repo's risk-map\.yml\.<\/p>/);
+		assert.match(html, /<\/ul><\/details>\s*<p class="muted" id="rm-note">[^<]*<\/p>\s*<p class="note" id="rm-gate">The permission gate refuses a worker's edit of these paths too \(northernaut-pi ab2a368 or later\)\.<\/p>/);
 		assert.doesNotMatch(html, /the permission gate does not/, "#145: the gate reads them now");
-		assert.doesNotMatch(html, /<details/, "nothing here is folded away");
+		assert.match(html, /<details class="more" id="rm-apply"><summary>Paths that apply \(3\)<\/summary><ul class="risk-list" aria-label="Paths that need a person here">/, "only the list of paths that apply folds, with its count (the page stays under 3 phone screens)");
+		assert.equal((html.match(/<details/g) ?? []).length, 1, "the built-in list stays open");
+		assert.match(html, /<p class="muted" id="rm-legend">Always: every folder\. Built-in: only where no risk-map\.yml\. All folders and This folder: your paths\.<\/p>\s*<h3>The built-in list<\/h3>/, "M7: the chips are explained on the page");
 		assert.match(html, /<h3>The built-in list<\/h3>\s*<p class="muted">In use in every folder with no risk-map\.yml\./);
 		assert.match(section({}, map, "/r", ["/r"]), /<p class="muted">In use here: this folder has no risk-map\.yml\./);
 		assert.match(html, /<ul class="risk-list" aria-label="The built-in list"><li><code>risk-map\.yml<\/code> <span class="chip">Always<\/span> <span class="muted">crew&#39;s own rules/);
@@ -1043,7 +1125,7 @@ describe("panel Risk map section", () => {
 		const one = section({}, map, "/r", ["/r"]);
 		assert.match(one, /id="rm-scope-folder" name="rm-scope-kind" value="folder" checked> This folder/);
 		assert.match(one, /<div class="row scope-row" ><select id="rm-scope"/);
-		assert.match(all, /The lists add up: a folder uses its repo's risk-map\.yml \(or the built-in list, when it has none\), the paths for all folders and its own paths together\. Your paths never remove a path\./);
+		assert.match(all, /The lists add up: your paths never remove a path\. <a href="\/docs#panel\/files-that-need-a-person"/);
 		assert.doesNotMatch(all, /replace the built-in list/, "#153: they only add");
 		assert.match(one, /<h3>Your paths for this folder<\/h3>/);
 		assert.match(all, /<h3>Your paths for all folders<\/h3>/);
@@ -1065,7 +1147,8 @@ describe("panel Risk map section", () => {
 		assert.match(inherited, /Removed for all folders<\/span>.*Put it back under All folders\./);
 		assert.doesNotMatch(inherited, /<button/, "a folder cannot put back what all folders removed");
 		assert.match(builtinRow(rows[4], [".github/**"], [".github/**"], "", 4), /data-rm-putback=/, "under All folders it can");
-		assert.match(html, /<p class="note warn" id="rm-exclude-note">Remove takes a built-in entry out for all folders: a job can then change those files with no person approving, in folders with no risk-map\.yml\./);
+		assert.match(html, /<p class="note warn" id="rm-exclude-note">Remove lets a job change those files with no person approving in all folders with no risk-map\.yml\. Crew asks you first\.<\/p>/);
+		assert.match(section({}, map, "/r", ["/r"]), /approving in this folder with no risk-map\.yml/);
 	});
 
 	test("the confirm sheet says what a removal does, names the risk, and starts on Cancel (#143)", () => {
@@ -1162,38 +1245,36 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.match(ui("app.js"), /\.\.\.\(ci \? \{\} : skipFlags\("nj", state\.jobDefaults\.api\)\)/, "New job sends a skip only when changed, or both on another engine");
 		assert.match(ui("screens.js"), /id="nj-skip-plan" aria-describedby="nj-skip-plan-help" data-initial=/);
 		assert.match(ui("core.js"), /export const changedSwitch = \(id, key\) => \(\$\(`#\$\{id\}`\)\.checked === \(\$\(`#\$\{id\}`\)\.dataset\.initial === "1"\) \? \{\} :/);
-		assert.match(ui("settings.js"), /\$\{esc\(skipsNote\(gateProven, proofEngine\)\)\}/, "the text follows the proof, on the engine new jobs start on");
-		assert.equal(skipsNote(true, "claude"), "Both are on until you turn them off: crew has proof of the permission gate.");
-		assert.match(autoMergeSection({}), /proof of the permission gate: <span id="s-merge-proof">plain pi with the northernaut-pi package/, "the panel names the gate proof");
+		assert.match(ui("settings.js"), /<span id="s-skips-note">\$\{esc\(skipsNote\(gateProven\)\)\}<\/span>/, "the line follows the proof");
+		assert.equal(skipsNote(true), "Both are on until you turn them off: crew has proof of the permission gate.");
+		assert.equal(skipsNote(false), "Both are off unless you turn them on: crew has no proof of the permission gate.");
+		assert.match(ui("settings.js"), /<details class="more"><summary>What proof crew needs<\/summary><p id="s-gate-proof">\$\{esc\(gateProofText\(proofEngine\)\)\}<\/p><\/details>/, "the proof crew needs folds out, for the engine new jobs start on");
 		assert.match(ui("settings.js"), /return \{ skips: settingsSkips\(settings, gateProven\)/, "New job starts from the same defaults");
 	});
 
-	test("no proof on Pi: the panel names the gate package in Pi's settings (combined branch, ADR 0024)", () => {
+	test("no proof on Pi: the proof names the gate package in Pi's settings (combined branch, ADR 0024)", () => {
 		for (const engine of ["pi", "durable", undefined]) {
-			const note = skipsNote(false, engine);
-			assert.match(note, /^Both are off unless you turn them on: crew has no proof of the permission gate \(plain pi with the northernaut-pi package in Pi's settings, its permission gate not filtered out/, String(engine));
-			assert.doesNotMatch(note, /hook|Claude Code/, String(engine));
+			const proof = gateProofText(engine);
+			assert.match(proof, /^plain pi with the northernaut-pi package in Pi's settings, its permission gate not filtered out/, String(engine));
+			assert.doesNotMatch(proof, /hook|Claude Code/, String(engine));
 		}
-		assert.match(autoMergeSection({}, "", {}, "pi"), /proof of the permission gate: <span id="s-merge-proof">plain pi with the northernaut-pi package in Pi&#39;s settings/);
 	});
 
-	test("no proof on Claude Code: the panel names crew's live hook check, and the Pi package only for the models that run on Pi", () => {
-		const note = skipsNote(false, "claude");
-		assert.match(note, /crew has no proof of the permission gate \(on Claude Code, crew's own hook, checked live on every step: it answered each tool call before the call ran, and its log has every call\./);
-		assert.match(note, /A model that is not anthropic\/\* runs on Pi, which needs the northernaut-pi package in Pi's settings\)\.$/);
-		assert.doesNotMatch(note, /plain pi with/);
-		const merge = autoMergeSection({}, "", {}, "claude");
-		assert.match(merge, /proof of the permission gate: <span id="s-merge-proof">on Claude Code, crew&#39;s own hook, checked live on every step/);
-		assert.doesNotMatch(merge, /plain pi with/);
+	test("no proof on Claude Code: the proof names crew's live hook check, and the Pi package only for the models that run on Pi", () => {
+		const proof = gateProofText("claude");
+		assert.match(proof, /^on Claude Code, crew's own hook, checked live on every step: it answered each tool call before the call ran, and its log has every call\./);
+		assert.match(proof, /A model that is not anthropic\/\* runs on Pi, which needs the northernaut-pi package in Pi's settings$/);
+		assert.doesNotMatch(proof, /plain pi with/);
 		assert.notEqual(gateProofText("claude"), gateProofText("pi"));
-		assert.match(ui("settings.js"), /\$\{autoMergeSection\(settings, scope, modelsEntry, proofEngine\)\}/, "Settings passes the engine new jobs start on");
 	});
 
-	test("the stop list in plain words: one line for each row crew checks", () => {
-		assert.equal(STOP_LIST.length, localStops([]).length, "one line per row");
+	test("the stop list in one line: one phrase for each row crew checks; the handbook has every file", () => {
+		assert.equal(STOP_LIST.length, localStops([]).length, "one phrase per row");
 		const note = stopListNote();
-		for (const words of ["Tier 2", ".env", "secret", "deleted", "risk-map.yml", "changes how crew or your tools run", ".crew.json", "git hooks", "AGENTS.md", "hook managers", ".vscode/tasks.json", ".devcontainer", ".envrc", ".agents"]) assert.ok(note.includes(words), words);
+		assert.match(note, /^<p class="note" id="s-stop-list">Crew still stops for Tier 2 files, crew and tool config, unplanned deletions and secrets\. Nothing else stops it\. <a href="\/docs#configuration\/the-stop-list"/);
 		assert.doesNotMatch(note, /lines changed|lines removed|binary/, "a big change alone never stops a local job");
+		const config = readFileSync(new URL("../docs/handbook/configuration.md", import.meta.url), "utf8");
+		for (const words of ["Tier 2", ".env", "secret", "deleted", "risk-map.yml", "changes how crew or your tools run", ".crew.json", "git hooks", "AGENTS.md", "hook managers", ".vscode/tasks.json", ".devcontainer", ".envrc", ".agents"]) assert.ok(config.includes(words), words);
 		assert.match(ui("settings.js"), /\$\{stopListNote\(\)\}/);
 	});
 
@@ -1204,7 +1285,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", { autoMerge: false }), /Merge my PRs in app<\/label>[\s\S]*data-initial="0" >/);
 		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", {}), /data-initial="1" checked/);
 		assert.match(autoMergeSection({}), /<label for="s-merge"/);
-		assert.match(autoMergeSection({}), /crew:hold/, "the panel says how to stop one merge");
+		assert.match(autoMergeSection({}), /<a href="\/docs#configuration\/auto-merge"/, "Learn more says when crew merges and how to stop one merge (crew:hold)");
 		assert.match(ui("settings.js"), /\.\.\.autoMergeChange\(\)/);
 		assert.match(ui("settings.js"), /\$\("#s-merge"\)\.dataset\.initial === "1"/);
 		assert.ok(!autoMergeSection({}, evil).includes("<img"), "the folder name is escaped");
@@ -1238,6 +1319,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("the service worker caches the new module under a new name", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
-		assert.match(sw, /crew-panel-v34/);
+		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
+		assert.match(sw, /crew-panel-v35/);
 	});
 });

@@ -231,9 +231,9 @@ describe("new job notice", () => {
 	test("a suggestion can be used with one button, and says so when it is already in use", () => {
 		const info = { worker: { does: "x", suggest: [["Suggested", "c/d:low"], ["No balance", "e/f:high"]] } };
 		const html = modelRows("s", ["worker"], { worker: "e/f:high" }, {}, info);
-		assert.match(html, /Suggested: c\/d, low/);
+		assert.match(html, /Suggested: c\/<wbr>d, low/, "a narrow column breaks after the provider (M4)");
 		assert.match(html, /<button type="button"[^>]*data-use-model="c\/d:low"[^>]*data-use-field="s-worker"[^>]*aria-label="Use c\/d, low for worker"/);
-		assert.match(html, /No balance: e\/f, high/);
+		assert.match(html, /No balance: e\/<wbr>f, high\. In use\./);
 		assert.doesNotMatch(html, /data-use-model="e\/f:high"/, "already in use: no button");
 		const js = readFileSync(new URL("../src/panel/ui/app.js", import.meta.url), "utf8");
 		assert.match(js, /d\.useModel/, "the button fills the row");
@@ -253,10 +253,8 @@ describe("new job notice", () => {
 
 	test("the Settings flags are named switches, and show only the words for their state", () => {
 		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
-		for (const id of ["s-skip-plan", "s-skip-push", "s-issues"]) {
-			assert.match(js, new RegExp(`<input type="checkbox" role="switch" id="${id}"`));
-			assert.match(js, new RegExp(`<label for="${id}">`));
-		}
+		for (const id of ["s-skip-plan", "s-skip-push", "s-issues", "s-ideas", "s-triage", "s-scripts"]) assert.match(js, new RegExp(`switchRow\\("${id}", "[^"]+"`), id);
+		assert.match(js, /<label for="\$\{id\}">\$\{label\}<\/label>[^]*<input type="checkbox" role="switch" id="\$\{id\}" class="switch"/, "each one a labelled switch");
 		const css = readFileSync(new URL("../src/panel/ui/app.css", import.meta.url), "utf8");
 		assert.match(css, /\.setting:has\(\.switch:checked\) \.when-off/);
 		assert.match(css, /\.setting:not\(:has\(\.switch:checked\)\) \.when-on/);

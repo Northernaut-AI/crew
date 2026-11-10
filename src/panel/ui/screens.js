@@ -6,7 +6,7 @@ import { boardScreen } from "/board.js";
 import { benchSection } from "/bench.js";
 import { canChangeCap, capCopy } from "/budget.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, formatElapsed, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
-import { autoSelect, moreScreen, stageBar } from "/inbox.js";
+import { autoSelect, stageBar, toolsScreen } from "/inbox.js";
 import { jobList } from "/jobs.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { fallbackNotes, modelRows, ROLE_INFO } from "/models.js";
@@ -302,6 +302,6 @@ async function systemScreen() {
 	</div>`;
 }
 
-const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen, settings: settingsScreen, more: async () => moreScreen() };
+const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen, settings: settingsScreen, tools: async () => toolsScreen() };
 
 export { confirm, newJobSheet, SCREENS, updateJobNotice };

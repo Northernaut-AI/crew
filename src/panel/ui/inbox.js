@@ -101,16 +101,21 @@ export function inboxGroups(jobs, held = [], now = Date.now()) {
  */
 export const autoSelect = (jobs, held = [], kept = null) => (jobs.some((j) => j.id === kept) ? kept : (jobs.find((j) => isWaiting(j) && !held.includes(j.id))?.id ?? null));
 
-/** The navigation: at most five items. More holds the rest. A test keeps index.html equal to NAV. */
-export const NAV = ["jobs", "board", "logs", "settings", "more"];
-export const MORE = [
-	{ href: "#improve", tab: "improve", title: "Improve", text: "Let crew learn from a finished job: it tries skill edits and keeps the winners on a branch." },
-	{ href: "#system", tab: "system", title: "System", text: "Connections, northernaut-pi, skills and Pi sessions." },
+/** The navigation (ui-review S6, P12). A phone shows the first three; the PC rail adds Tools. A test keeps index.html equal to NAV. */
+export const NAV = ["jobs", "board", "settings", "tools"];
+/** The width at which the tab bar becomes the rail and shows Tools; app.css hides Tools below it. */
+export const RAIL = "(min-width: 960px)";
+export const TOOLS = [
+	{ href: "#logs", tab: "logs", title: "Logs", text: "Every step and every panel run, newest first." },
+	{ href: "#improve", tab: "improve", title: "Improve", text: "Let crew learn from a finished job: it tries skill edits on a branch." },
+	{ href: "#system", tab: "system", title: "System", text: "Health checks: Pi, the permission gate, GitHub and logins." },
+	{ board: true, title: "Board auto-pick", text: "Start the ready issues of the Board's folder, or try a dry run." },
 	{ href: "/docs", title: "Docs", text: "The handbook: how crew works, the CLI, the panel and security." },
 ];
 
-/** The navigation item marked as current for a screen: Improve and System sit under More. */
-export const navTab = (tab) => (MORE.some((m) => m.tab === tab) ? "more" : tab);
+/** The navigation item marked for a screen: a tool's is Tools on the rail, and Settings on a phone, where Tools opens from Settings. */
+export const navTab = (tab, rail = true) => (tab === "tools" || TOOLS.some((m) => m.tab === tab) ? (rail ? "tools" : "settings") : tab);
 
-export const moreScreen = () => `<div class="stack"><h2 class="group-title">More</h2>
-	<ul class="more-list">${MORE.map((m) => `<li><a class="card" href="${m.href}"><span class="title">${m.title}</span><span class="meta">${m.text}</span></a></li>`).join("")}</ul></div>`;
+const toolRow = (m) => `<span class="grow"><b>${m.title}</b><span class="meta">${m.text}</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+export const toolsScreen = () => `<div class="stack settings"><h2 class="group-title" id="tools-head" tabindex="-1">Tools</h2>
+	<ul class="set-list">${TOOLS.map((m) => `<li>${m.board ? `<button type="button" class="set-row" data-board-auto>${toolRow(m)}</button>` : `<a class="set-row" href="${m.href}">${toolRow(m)}</a>`}</li>`).join("")}</ul></div>`;
