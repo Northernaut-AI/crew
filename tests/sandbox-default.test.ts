@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULT_SANDBOX, DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
+import { sandboxCheck, type Exec } from "../src/panel/health.ts";
+import { sandboxText } from "../src/panel/ui/thread.js";
 import { type DockerCli, dockerProblem, prepareSandbox, probeDocker } from "../src/sandbox.ts";
 import { checkSettings, settingsConfigFor, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
@@ -156,5 +158,30 @@ describe("the default sandbox (#186)", () => {
 		assert.deepEqual(checkSettings({ sandbox: "off" }), { sandbox: "off" });
 		assert.throws(() => checkSettings({ sandbox: false }), /sandbox must be "on" or "off"/);
 		assert.throws(() => updateSettings({}, { sandbox: "off" } as never), /unknown field: sandbox/, "the panel's token must not lower the guard");
+	});
+});
+
+describe("where the person sees it (#186)", () => {
+	const exec = (r: { code: number; out: string }, seen: string[] = []): Exec => async (cmd, args) => (seen.push(`${cmd} ${args.join(" ")}`), r);
+	test("the Health row: on with Docker's version, off with the reason, off when set, a failure when on is set and Docker is down", async () => {
+		const seen: string[] = [];
+		assert.deepEqual(await sandboxCheck(exec({ code: 0, out: "27.3.1\n" }, seen), undefined), { id: "sandbox", name: "Sandbox", status: "ok", detail: "on (Docker 27.3.1)" });
+		assert.deepEqual(seen, ["docker info --format {{.ServerVersion}}"]);
+		const off = await sandboxCheck(exec({ code: 1, out: "Cannot connect to the Docker daemon" }), undefined);
+		assert.deepEqual([off.status, off.detail], ["warn", "off: Docker is not running"]);
+		assert.match(off.hint ?? "", /WSL 2/);
+		assert.equal((await sandboxCheck(exec({ code: -1, out: "spawn docker ENOENT" }), undefined)).detail, "off: Docker is not installed");
+		const set: string[] = [];
+		assert.match((await sandboxCheck(exec({ code: 0, out: "27" }, set), "off")).detail, /^off: set in Settings/);
+		assert.equal(set.length, 0, "no docker call when it is off");
+		assert.equal((await sandboxCheck(exec({ code: 1, out: "" }), "on")).status, "fail");
+	});
+
+	test("the job's details say whether it ran in the sandbox, and why not; the drawer escapes it", () => {
+		assert.equal(sandboxText({ sandboxCfg: DEFAULT_SANDBOX }), "on: node:24-bookworm-slim, no network");
+		assert.equal(sandboxText({ sandboxCfg: { image: "my/img", network: "bridge" } }), "on: my/img, with network");
+		assert.equal(sandboxText({ sandboxOff: "Docker is not running" }), "off: Docker is not running");
+		assert.equal(sandboxText({}), undefined, "a CI job, or one saved before #186");
+		assert.match(readFileSync(new URL("../src/panel/ui/thread-view.js", import.meta.url), "utf8"), /<dt>Engine<\/dt><dd>\$\{esc\(j\.engine \?\? "default"\)\}<\/dd>\$\{sandboxText\(j\) \? `<dt>Sandbox<\/dt><dd>\$\{esc\(sandboxText\(j\)\)\}<\/dd>` : ""\}/);
 	});
 });

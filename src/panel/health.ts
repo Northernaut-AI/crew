@@ -14,6 +14,7 @@ import { STEP_VARS } from "../step-guard.ts";
 import { layersRulesProblem } from "../decisions.ts";
 import { type GateRulesFrom, gateRulesSource, installedGateRoots } from "../gate-proof.ts";
 import { rulesAgeProblem } from "../rules-age.ts";
+import { dockerProblem } from "../sandbox.ts";
 import { boardState, listWorktrees, piCommand } from "./data.ts";
 
 export type Exec = GhExec;
@@ -238,6 +239,17 @@ async function claudeChecks(exec: Exec, env: Record<string, string | undefined>,
 	];
 }
 
+/** The "Sandbox" row (#186): whether new local jobs get the Docker sandbox, by settings.json `sandbox` and `docker info`, as a job's first step decides. */
+export async function sandboxCheck(exec: Exec, setting: CrewSettings["sandbox"]): Promise<Check> {
+	const [id, name] = ["sandbox", "Sandbox"];
+	if (setting === "off") return { id, name, status: "ok", detail: "off: set in Settings (a repo's .crew.json sandbox still turns it on there)" };
+	const r = await exec("docker", ["info", "--format", "{{.ServerVersion}}"]);
+	const problem = dockerProblem(r.code, r.out);
+	if (!problem) return { id, name, status: "ok", detail: `on (Docker ${firstLine(r.out) || "version unknown"})` };
+	if (setting === "on") return { id, name, status: "fail", detail: `on in Settings, but ${problem}: local jobs fail before their first step`, hint: "Start Docker Desktop, or remove \"sandbox\": \"on\" from crew's settings.json." };
+	return { id, name, status: "warn", detail: `off: ${problem}`, hint: "Local jobs run without the sandbox, each with a note. Start Docker Desktop (on Windows with the WSL 2 backend), or set \"sandbox\": \"off\" in crew's settings.json." };
+}
+
 export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	const exec = o.exec ?? realExec;
 	const env = o.env ?? process.env;
@@ -264,6 +276,7 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	await tool("gh", "GitHub CLI", "gh", ["auth", "status"], "Run `gh auth login`.");
 	const jev = await jevFrom(exec, env);
 	const settings = settingsOrNone(o.home);
+	out.push(await sandboxCheck(exec, settings.sandbox));
 	out.push(await providersCheck(exec, env, configuredProviders(settings, (env.CREW_ENGINE ?? settings.engine) === "claude")));
 	out.push(...(await claudeChecks(exec, env, o.home, piDir, dev, jev, o.userHome ?? homedir())));
 	out.push({ id: "jev", name: "Jev key", status: jev ? "ok" : "warn", detail: jev ? `from ${jev}` : "missing", hint: jev ? undefined : JEV_HINT });

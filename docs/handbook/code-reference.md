@@ -1377,6 +1377,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `configuredProviders` | The providers of the models jobs run with by `settings.json`, for the Provider logins row (#212): each role's model and fallback after the global models, and after each folder's on top (`layerModels`), so a default every role replaces is not asked; a name with no `provider/` part is skipped; no `.crew.json`. With the Claude Code engine, `anthropic` is left out. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
 | `gateRulesFile` | The gate rules file crew loads (`gateRulesSource`), or nothing. The Permission gate and Claude Code gate rules checks name its source and commit (`git rev-parse`), and every other copy (an installed or local-path package, the dev checkout) whose commit differs, which crew does not use; a warning when the source is older than the dev checkout or crew's pin (`rulesAgeProblem`). |
+| `sandboxCheck` | The System tab's `sandbox` row (#186): "off: set in Settings" for settings `off` (no Docker call); else `docker info --format {{.ServerVersion}}`: "on (Docker <version>)", or a warn "off: <dockerProblem>", or a fail when settings say `on`. |
 | `claudePluginsCheck` | The System tab's `claude-plugins` row (#195): `allowedSkills` (with no project) and `copyAllowedSkills` into a folder deleted after, with every crew tool; `ok` with your skills' names, or `fail` with the reason every step would refuse. |
 | `HealthCache` | Keeps the results for 30 seconds. |
 | `firstLine` | The first line with text, at most 120 characters. `server.ts` uses it for `modelsError`, so the cause (EINVAL, "not recognized") reaches Settings. |
@@ -1566,6 +1567,7 @@ A job as one conversation (Job threads), built from the job file alone. No DOM a
 | `threadMessages` | The thread, oldest first: the task (from the person), each step (`step-done` with its cost and time, or `step-running` with the time so far), what crew answered without you (`answers`), your answers (`events` of kind `person`), then the card of now: a `decision` (`kind` plan, command, review or other), `failed` (failed or over budget) or `result`. Each message has `from`, `time` and a one-line `text`, the thread list's preview. A job saved before `events` shows its steps only. |
 | `cardButtons` | The last card's buttons, each a `data-confirm` action: a parked job's **Allow once** (`scope: "once"`), **Allow for this repo…** and **Deny**, or **Go on without them**; **Approve plan**, **Create PR**, the approve or resume of another stop; **Reject**; a result's **File issues (N)**. |
 | `verdictOf` | The reviewer's verdict line (`VERDICT: APPROVE`) in a step's output. |
+| `sandboxText` | The details drawer's Sandbox row (#186): on with the image and network (`sandboxCfg`), or off and why (`sandboxOff`); nothing for a CI job or one saved before. |
 
 ## src/panel/ui/thread-view.js
 
