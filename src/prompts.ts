@@ -215,7 +215,7 @@ export function reviewerPrompt(job: Job, plan = ""): string {
 const REVIEW_RULES = [
 	"Every required step of the approved plan below must be done; a required step skipped without a good reason is a [must] item. An optional step may be skipped.",
 	"With no [must] item, crew counts a REQUEST CHANGES verdict as APPROVE.",
-	"A problem the task is about is part of this change, also in code the diff does not touch: it is never a [nit].", // the skill's step 10 holds only the first half of "outside this change" (#183 review I1)
+	"A problem the task is about is part of this change, also in code the diff does not touch: it is never a [nit], and a [must] item if the diff leaves it unfixed.", // the skill's step 10 holds only the first half of "outside this change" (#183 review I1)
 	"Never report one problem both as an item and in the crew-issues block.",
 ];
 

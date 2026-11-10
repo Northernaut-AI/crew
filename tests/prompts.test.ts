@@ -71,7 +71,7 @@ describe("the reviewer prompt (#183)", () => {
 		assert.match(p, /a required step skipped without a good reason is a \[must\] item\. An optional step may be skipped\./);
 		assert.match(p, /With no \[must\] item, crew counts a REQUEST CHANGES verdict as APPROVE\./);
 		assert.match(p, /Never report one problem both as an item and in the crew-issues block\./);
-		const outside = /A problem the task is about is part of this change, also in code the diff does not touch: it is never a \[nit\]\./;
+		const outside = /A problem the task is about is part of this change, also in code the diff does not touch: it is never a \[nit\], and a \[must\] item if the diff leaves it unfixed\./;
 		assert.match(p, outside, "the skill's step 10 says only 'code the diff does not touch is a [nit]'");
 		assert.match(reviewerPrompt(ci, PLAN6), outside, "CI reviewers get it too");
 		assert.match(p, /```crew-issues/);
