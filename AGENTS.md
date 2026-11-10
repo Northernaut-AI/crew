@@ -11,7 +11,7 @@ crew runs durable planner, worker and reviewer jobs on Pi, with human approvals.
 | End-to-end tests on real Pi | `CREW_E2E_PI=<path to pi> npm test` |
 | Panel in a real browser (#228) | `npm run test:ui` (needs Playwright outside the repo: `NODE_PATH=<dir>/node_modules`; skips without it; CI runs it with `CREW_UI_REQUIRED=1`) |
 | Real-gate tests | also `CREW_PI_REPO=<northernaut-pi checkout>`; `CREW_E2E_REQUIRED=1` fails a missing Pi or gate instead of skipping it; `CREW_E2E_DOCKER_REQUIRED=1` does the same for Docker (the macOS CI job has none) |
-| Claude Code flag contract | `claude` on `PATH` (or `CREW_CLAUDE`): `tests/claude-engine.test.ts` checks every flag crew passes against `claude --help`. It never starts a model session. It skips when no `claude` is found, and fails instead when `CREW_CLAUDE` is set. CI installs the pinned Claude Code (`@anthropic-ai/claude-code@2.1.321` in `.github/workflows/ci.yml`, with `--ignore-scripts`) and sets `CREW_CLAUDE` to its native binary, so there the test is required (#202). The upstream watch reports a new Claude Code and runs the test on it. |
+| Claude Code flag contract | `claude` on `PATH` (or `CREW_CLAUDE`): `tests/claude-engine.test.ts` checks every flag crew passes against `claude --help`. It never starts a model session. It skips when no `claude` is found, and fails instead when `CREW_CLAUDE` is set. CI installs the pinned Claude Code (`@anthropic-ai/claude-code@2.1.322` in `.github/workflows/ci.yml`, with `--ignore-scripts`) and sets `CREW_CLAUDE` to its native binary, so there the test is required (#202). The upstream watch reports a new Claude Code and runs the test on it. |
 
 The two tests in `tests/sandbox.integration.test.ts` need Docker. There is no lint script.
 
