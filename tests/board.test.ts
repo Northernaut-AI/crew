@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, insideRoot } from "../src/actions.ts";
@@ -11,6 +10,7 @@ import { markProposed } from "../src/flow-proposal.ts";
 import { leaveToPeople, leftToPeople } from "../src/proposals-left.ts";
 import { holdsIssue, Store } from "../src/store.ts";
 import type { Actions, Job } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({
 	number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`,
@@ -72,7 +72,7 @@ describe("crew board", () => {
 	});
 
 	test("one board pass per repo at a time (lock), released afterwards; another repo is not held up (#61)", async () => {
-		const home = mkdtempSync(join(tmpdir(), "crew-board-"));
+		const home = tempDir("crew-board-");
 		const store = new Store(home);
 		const github = { issues: async () => [], setStatus: async () => {} } as unknown as GhBoard;
 		const lock = boardLockFile(home, "/repo");
@@ -83,7 +83,6 @@ describe("crew board", () => {
 		const r = await runBoard({} as Crew, store, {} as Actions, github, "/repo", 2);
 		assert.equal(r.started.length, 0);
 		assert.equal(existsSync(lock), false);
-		rmSync(home, { recursive: true, force: true });
 	});
 
 	test("boardLockFile: one file per folder, whatever its spelling", () => {
@@ -94,8 +93,8 @@ describe("crew board", () => {
 	});
 
 	test("worktreeCopy refuses symlinks and paths that resolve outside the root", () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-root-"));
-		const outside = mkdtempSync(join(tmpdir(), "crew-out-"));
+		const root = tempDir("crew-root-");
+		const outside = tempDir("crew-out-");
 		writeFileSync(join(root, ".env.test"), "x");
 		writeFileSync(join(outside, "secret"), "s");
 		assert.equal(insideRoot(root, ".env.test"), realpathSync(join(root, ".env.test")));
@@ -107,13 +106,11 @@ describe("crew board", () => {
 			linked = false; // Windows without symlink rights
 		}
 		if (linked) assert.throws(() => insideRoot(root, "link.env"), /symlink/);
-		rmSync(root, { recursive: true, force: true });
-		rmSync(outside, { recursive: true, force: true });
 	});
 
 	test("removeWorktree only ever deletes a folder directly inside the worktrees folder", async () => {
-		const home = mkdtempSync(join(tmpdir(), "crew-home-"));
-		const outside = mkdtempSync(join(tmpdir(), "crew-precious-"));
+		const home = tempDir("crew-home-");
+		const outside = tempDir("crew-precious-");
 		const before = process.env.CREW_HOME;
 		process.env.CREW_HOME = home;
 		try {
@@ -136,8 +133,6 @@ describe("crew board", () => {
 		} finally {
 			if (before === undefined) delete process.env.CREW_HOME;
 			else process.env.CREW_HOME = before;
-			rmSync(home, { recursive: true, force: true });
-			rmSync(outside, { recursive: true, force: true });
 		}
 	});
 
@@ -153,7 +148,7 @@ describe("crew board", () => {
 describe("start one issue", () => {
 	/** A crew that saves its job at once, as the real start does, then "plans" until released. */
 	function setup(issues: BoardIssue[], o: { assign?: () => Promise<boolean> } = {}) {
-		const home = mkdtempSync(join(tmpdir(), "crew-start-"));
+		const home = tempDir("crew-start-");
 		const store = new Store(home);
 		const log: string[] = [];
 		const gates: (() => void)[] = [];
@@ -269,7 +264,6 @@ describe("start one issue", () => {
 		const r = await run;
 		assert.deepEqual(r.started.map((j) => j.issue).sort(), [1, 2]);
 		assert.deepEqual(s.starts.map((x) => [x.opts.issue, x.opts.assignedByCrew, x.opts.skipPlanApproval, x.opts.handPickedSkips]).sort(), [[1, true, undefined, undefined], [2, true, undefined, undefined]]);
-		rmSync(s.home, { recursive: true, force: true });
 	});
 
 	test("tier2: skip keeps a pass off risk:tier2 issues; proposal goes on the job; a proposal holds its issue but no slot (#100)", async () => {
@@ -289,7 +283,6 @@ describe("start one issue", () => {
 		const proposal = { ...job(3, "proposal") };
 		assert.equal(holdsSlot(proposal), false);
 		assert.deepEqual(readyIssues([issue(3)], [proposal]), [], "and no second job for it");
-		rmSync(s.home, { recursive: true, force: true });
 	});
 
 	test("a board pass does not pick again an issue whose newest job ended as a proposal, accepted or rejected; a person can start it by hand (#137)", async () => {
@@ -312,7 +305,6 @@ describe("start one issue", () => {
 			s.gates.at(-1)!();
 			assert.equal((await run).job.issue, n, "Start job by hand still works");
 		}
-		rmSync(s.home, { recursive: true, force: true });
 	});
 
 	test("the proposal record outlives a deleted job; a start by hand clears it (#137)", async () => {
@@ -326,18 +318,16 @@ describe("start one issue", () => {
 		s.gates.at(-1)!();
 		await run;
 		assert.deepEqual([...leftToPeople(s.home, "/repo")], [], "starting it by hand clears the record: the new job decides now");
-		rmSync(s.home, { recursive: true, force: true });
 	});
 
 	test("a proposal record crew cannot read stops the pass with the file's name; one it cannot write is said in the job's note (#137)", () => {
-		const home = mkdtempSync(join(tmpdir(), "crew-left-"));
+		const home = tempDir("crew-left-");
 		writeFileSync(join(home, "proposals.json"), "[1]");
 		assert.throws(() => leftToPeople(home, "/repo"), /proposals\.json is not a JSON object: fix it, or delete it/);
 		const j = { ...job(3, "planning"), status: "planning" as const };
 		assert.match(markProposed(j, "proposal", home) ?? "", /could not record that issue #3 is left to people .*: a board pass may plan it again/);
 		assert.equal(j.proposed, true);
 		assert.equal(markProposed({ ...job(3, "working") }, "cancelled", home), undefined, "not a proposal: nothing to record");
-		rmSync(home, { recursive: true, force: true });
 	});
 
 	test("a broken proposal record never blocks a start by hand: it warns; the board pass stops naming the file (#137)", async () => {
@@ -350,7 +340,6 @@ describe("start one issue", () => {
 		const { job: started, warnings } = await run;
 		assert.equal(started.issue, 1);
 		assert.match(warnings.join("\n"), /#1: started, but its proposal record was not cleared \(.*proposals\.json is not a JSON object/);
-		rmSync(s.home, { recursive: true, force: true });
 	});
 
 	test("a board job saves the repo its issue came from, from the issue's URL: upstream in a fork clone (#137)", async () => {
@@ -364,7 +353,6 @@ describe("start one issue", () => {
 		assert.deepEqual(s.starts.map((x) => (x.opts as { issueRepo?: string }).issueRepo), ["github.com/upstream/r", undefined], "a URL crew cannot read saves none: gh's default repo, as the board");
 		assert.equal(issueRepoOf("https://github.com/o/r/issues/7", 8), undefined, "the URL must name this issue");
 		assert.equal(issueRepoOf("https://github.com/-R/r/issues/7", 7), undefined);
-		rmSync(s.home, { recursive: true, force: true });
 	});
 
 	test("the same issue started twice at once gets one job", async () => {
@@ -496,7 +484,7 @@ describe("start one issue", () => {
 
 // A shell-script gh: not on Windows.
 test("GhBoard.issue: an open issue of this repo, else nothing: closed, a PR, gone, or moved to another repo (#78)", { skip: process.platform === "win32" }, async () => {
-	const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
+	const bin = tempDir("crew-gh-");
 	const here = "https://api.github.com/repos/o/r";
 	const one = (o: object) => JSON.stringify({ number: 5, state: "open", title: "t", body: "b", html_url: "https://github.com/o/r/issues/5", labels: [{ name: "bug" }], repository_url: here, ...o });
 	writeFileSync(join(bin, "gh"), `#!/bin/sh

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { envReaderFor } from "../src/decisions.ts";
 import { claudeDecision, type ClaudeGateContext } from "../src/engines/claude-gate.ts";
 import { gateDecision, type GateRules, needsJev, readsEnvironFiles, refusedBeforeGrants, takesBash } from "../src/engines/durable-gate.ts";
@@ -10,10 +9,10 @@ import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import { fakePiRepo } from "./fake-job.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 import * as rulesAb2a368 from "./fixtures/gate-rules-ab2a368.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** The northernaut-pi pin at 59840fb (crew#221 on the gate's side): what crew follows of it, on both engines. */
-const tmp = mkdtempSync(join(tmpdir(), "crew-pin-59840fb-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-pin-59840fb-");
 const root = join(tmp, "repo");
 mkdirSync(join(root, "src"), { recursive: true });
 writeFileSync(join(root, "README.md"), "# demo\nOne line.\n");
@@ -23,7 +22,7 @@ const gate = rules as unknown as GateRules;
 /** Windows without Developer Mode cannot make a file symlink: that test skips there, and says why; elsewhere it always runs. */
 function canLinkFiles(): boolean {
 	if (process.platform !== "win32") return true;
-	const dir = mkdtempSync(join(tmpdir(), "crew-link-probe-"));
+	const dir = tempDir("crew-link-probe-");
 	try {
 		writeFileSync(join(dir, "a"), "");
 		symlinkSync(join(dir, "a"), join(dir, "b"));
@@ -32,7 +31,6 @@ function canLinkFiles(): boolean {
 		if ((e as NodeJS.ErrnoException).code === "EPERM") return false;
 		throw e;
 	} finally {
-		rmSync(dir, { recursive: true, force: true });
 	}
 }
 const NO_FILE_LINKS = canLinkFiles() ? false : "Windows without the privilege to make a file symlink (Developer Mode, or SeCreateSymbolicLinkPrivilege)";

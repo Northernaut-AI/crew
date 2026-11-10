@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { startFixJob } from "../src/fix-pr.ts";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 test("two quick Fix checks taps on one PR start one fix job (#90)", async () => {
-	const home = mkdtempSync(join(tmpdir(), "crew-fix-"));
+	const home = tempDir("crew-fix-");
 	const store = new Store(home);
 	let n = 0;
 	// As the real start: the job is saved before the first await, then planning takes a while.
@@ -24,7 +22,7 @@ test("two quick Fix checks taps on one PR start one fix job (#90)", async () => 
 });
 
 test("with no permission gate, every fix job is refused, a conflict fix too, as the panel refuses it (#94)", async () => {
-	const home = mkdtempSync(join(tmpdir(), "crew-fix-plain-"));
+	const home = tempDir("crew-fix-plain-");
 	const store = new Store(home);
 	const saved = process.env.CREW_PI_NO_EXTENSIONS;
 	process.env.CREW_PI_NO_EXTENSIONS = "1";

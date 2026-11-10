@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { gateRulesSource } from "../src/gate-proof.ts";
 import { checkHealth, type Exec, realExec } from "../src/panel/health.ts";
 import { PI_PIN, rulesAgeProblem } from "../src/rules-age.ts";
 import { personEnv } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #221 final review I2: the gate rules by identity, and a source older than `~/dev` or crew's pin said with its commits. */
-const tmp = mkdtempSync(join(tmpdir(), "crew-rules-age-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-rules-age-");
 
 const git = (dir: string, ...args: string[]) => {
 	const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
@@ -87,14 +86,14 @@ describe("the System tab and crew status say so", () => {
 		const piDir = join(tmp, "pi-tab");
 		mkdirSync(piDir, { recursive: true });
 		writeFileSync(join(piDir, "settings.json"), JSON.stringify({ packages: [stale] }));
-		const home = mkdtempSync(join(tmp, "crew-"));
+		const home = tempDir("crew-", tmp);
 		const gate = (await checkHealth({ home, piDir, exec: gitOnly, env: {}, piRepo: dev })).find((c) => c.id === "gate")!;
 		assert.equal(gate.status, "warn", gate.detail);
 		assert.match(gate.detail, new RegExp(`commit ${older.slice(0, 7)}\\) are older than your checkout .*\\(commit ${newer.slice(0, 7)}\\)`));
 	});
 
 	test("crew status: a warning first, with the commits", () => {
-		const r = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "status"], { cwd: tmp, env: { ...personEnv(), CREW_HOME: mkdtempSync(join(tmp, "home-")), CREW_PI_REPO: stale, HOME: tmp, USERPROFILE: tmp }, encoding: "utf8" });
+		const r = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "status"], { cwd: tmp, env: { ...personEnv(), CREW_HOME: tempDir("home-", tmp), CREW_PI_REPO: stale, HOME: tmp, USERPROFILE: tmp }, encoding: "utf8" });
 		assert.equal(r.status, 0, r.stderr);
 		const first = r.stdout.split("\n")[0];
 		assert.ok(first.startsWith(`warning: the gate rules crew's steps run (${resolve(stale)}, commit ${older.slice(0, 7)}) are older than your checkout ${dev} (commit ${newer.slice(0, 7)})`), r.stdout);

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import {
 	CiGitActions, ciAllowedCommands, ciCostCap, ciExitCode, ciMain, ciPlan, ciResult, ciStatus, fetchIssue, parseCiArgs, plannedTier2, publishMain, readTaskFile, redact, reproTestEdits,
 	planScenarios, resolveTestCommand, safeMarkdown, scenarioProblems, scrubbedEnv, shellTestRunner, splitPrSummary, TEST_FILE, tier2Builtins, tier2Globs, tier2Hits, settingsTier2Globs, tier2Sources, yamlValue,
@@ -20,9 +19,9 @@ import { Store } from "../src/store.ts";
 import { type CrewSettings, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, saveSettings } from "../src/settings.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const tmp = mkdtempSync(join(tmpdir(), "crew-ci-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-ci-");
 let n = 0;
 /** A target repo folder with the given files. */
 function repo(files: Record<string, string> = {}): string {
@@ -1142,7 +1141,7 @@ describe("CI flags", () => {
 	test("ciMain passes the flags to the job", async () => {
 		let opts: unknown;
 		const crew = {
-			store: new Store(mkdtempSync(join(tmpdir(), "crew-ci-flags-"))), // ciMain checks crew's spending cap with it (#112)
+			store: new Store(tempDir("crew-ci-flags-")), // ciMain checks crew's spending cap with it (#112)
 			start: async (_t: string, _r: string, o: unknown) => {
 				opts = o;
 				return { status: "done", prUrl: "u", steps: [], costTotal: 0 } as unknown as Job;

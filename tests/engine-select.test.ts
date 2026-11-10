@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { personEnv, PLAN6 } from "./fake-crew.ts";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { PiEngine } from "../src/engine.ts";
@@ -17,6 +17,7 @@ import { newJob } from "../src/flow-new-job.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { assertSandboxEngine } from "../src/sandbox.ts";
 import { checkClaudeSettings, checkSettings, readSettings, resolveRunOptions, saveSettings, updateSettings } from "../src/settings.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const saved = process.env.CREW_ENGINE;
@@ -74,8 +75,7 @@ describe("createEngine", () => {
 	});
 
 	test("#195: settings.json engine, --engine flag, and precedence (job.engine > --engine > CREW_ENGINE > settings.json > pi)", async (t) => {
-		const home = mkdtempSync(join(tmpdir(), "crew-eng-home-"));
-		t.after(() => rmSync(home, { recursive: true, force: true }));
+		const home = tempDir("crew-eng-home-");
 		delete process.env.CREW_ENGINE;
 		saveSettings(home, updateSettings({}, { engine: "claude" }));
 		assert.deepEqual(readSettings(home), { engine: "claude" });
@@ -100,8 +100,7 @@ describe("createEngine", () => {
 	});
 
 	test("#195: a job keeps its engine through a board or list run: a settings change moves no job, and a new job starts on the new engine", async (t) => {
-		const home = mkdtempSync(join(tmpdir(), "crew-job-engine-"));
-		t.after(() => rmSync(home, { recursive: true, force: true }));
+		const home = tempDir("crew-job-engine-");
 		delete process.env.CREW_ENGINE;
 		const replies = () => ({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: APPROVE"] });
 		const engines = { pi: new ScriptEngine(replies()), claude: new ScriptEngine(replies()) };
@@ -223,11 +222,9 @@ describe("dependency fence", () => {
 	});
 
 	test("CLI starts without node_modules; a bad CREW_ENGINE fails only commands that need the engine", (t) => {
-		const tmp = mkdtempSync(join(tmpdir(), "crew-nomod-"));
-		const home = mkdtempSync(join(tmpdir(), "crew-home-"));
+		const tmp = tempDir("crew-nomod-");
+		const home = tempDir("crew-home-");
 		t.after(() => {
-			rmSync(tmp, { recursive: true, force: true });
-			rmSync(home, { recursive: true, force: true });
 		});
 		cpSync(join(root, "src"), join(tmp, "src"), { recursive: true });
 		cpSync(join(root, "package.json"), join(tmp, "package.json"));

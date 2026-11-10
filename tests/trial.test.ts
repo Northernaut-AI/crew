@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spendingLeftUsd } from "../src/budget.ts";
 import { Store } from "../src/store.ts";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { ClaudeEngine } from "../src/engines/claude.ts";
 import { BudgetExceeded, TrialRunner } from "../src/improve/trial.ts";
 import type { StepRequest } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import { fakeClaudeSetup, STEP_STREAM } from "./fake-claude.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** crew improve's and crew bench's trial step on the Claude Code engine (review B): it gets what is left of the cap as its budget. */
 const s = fakeClaudeSetup();
-after(() => rmSync(s.dir, { recursive: true, force: true }));
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|CREW_)/.test(k))), FAKE_CLAUDE_OUT: s.out, FAKE_CLAUDE_STREAM: STEP_STREAM };
 const req = (n: number): StepRequest => ({ role: "planner", sessionId: `b1-planner-r${n}`, model: "anthropic/claude-sonnet-5-5", tools: ["read", "grep"], prompt: "plan it", cwd: s.project, resume: false });
 
@@ -29,7 +28,7 @@ test("a trial step on Claude Code runs with the rest of the cap as --max-budget-
 });
 
 test("a trial step never gets more than crew's spending cap for all jobs has left (review B2)", async () => {
-	const home = mkdtempSync(join(tmpdir(), "crew-trial-"));
+	const home = tempDir("crew-trial-");
 	const store = new Store(home);
 	writeFileSync(join(home, "settings.json"), JSON.stringify({ spendCapUsd: 3, spendWindow: "total" }));
 	store.save({ id: "j202611080000tr01", task: "t", repo: "/r", branch: "b", status: "done", round: 1, costTotal: 1.8, costCap: 5, createdAt: "", updatedAt: "", steps: [{ role: "worker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: new Date().toISOString(), cost: 1.8 }] });

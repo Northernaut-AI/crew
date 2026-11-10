@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,6 +11,7 @@ import type { StartOptions } from "../src/flow-new-job.ts";
 import type { Actions, CommandAsk, Engine, StepRequest, StepResult } from "../src/types.ts";
 import * as fixtureRules from "./fixtures/gate-rules.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /**
  * Job j202611081954g293 (#221, crew-smoke, Claude Code 2.1.319 on Windows), as fake engines: "Add one line at the end of README.md". It
@@ -34,7 +35,7 @@ export interface Round { edit?: boolean; asks?: CommandAsk[]; other?: string[]; 
  * (the stop list reads it). `start`: the job's start options (default: no person approves the plan or the push).
  */
 export function makeJob(o: { rounds: Round[]; replies?: Record<string, Reply[]>; settings?: object; files?: string[]; start?: StartOptions }) {
-	const home = mkdtempSync(join(tmpdir(), "crew-fake-job-"));
+	const home = tempDir("crew-fake-job-");
 	writeFileSync(join(home, "settings.json"), JSON.stringify(o.settings ?? {}));
 	const calls: StepRequest[] = [];
 	const files = o.files ?? ["README.md"];
@@ -90,7 +91,7 @@ export function makeJob(o: { rounds: Round[]; replies?: Record<string, Reply[]>;
  * judge and the precedents allow nothing (#217). `extraReader`: one more command the gate's `readsEnvironment` knows. `dir`: where
  * (Pi's install folder of the package, for a fake Pi home).
  */
-export function fakePiRepo(extraReader?: string, dir = mkdtempSync(join(tmpdir(), "crew-pi-"))): string {
+export function fakePiRepo(extraReader?: string, dir = tempDir("crew-pi-")): string {
 	mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
 	// A file URL, never a bare path: on Windows `C:\...` is no import specifier (Node reads `c:` as a URL scheme), and the rules would not load.
 	const fixture = JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "fixtures", "gate-rules.ts")).href);

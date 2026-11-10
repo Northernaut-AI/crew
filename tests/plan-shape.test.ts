@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { plannedTier2, planShapeErrors } from "../src/ci-checks.ts";
@@ -13,6 +12,7 @@ import { Store } from "../src/store.ts";
 import type { Job } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import { PLAN6, ScriptEngine, TinyActions, tinyCrew } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #184 and #231: the planner template's 6-column table, the plan-shape check and its one automatic answer, and the plan data to the reviewer. */
 
@@ -80,7 +80,7 @@ describe("the 6-column table (#184)", () => {
 		assert.doesNotMatch(plannerPrompt({ ...job, testsBefore: 0 }), /not part of the task/);
 		assert.match(plannerPrompt({ ...job, baseRepo: "/main" }), /The job runs in its own worktree, which may have no dependencies installed\./);
 		assert.doesNotMatch(plannerPrompt(job), /own worktree/);
-		const [home, repo] = [mkdtempSync(join(tmpdir(), "crew-plan-tests-")), mkdtempSync(join(tmpdir(), "crew-plan-repo-"))];
+		const [home, repo] = [tempDir("crew-plan-tests-"), tempDir("crew-plan-repo-")];
 		const engine = new ScriptEngine({ planner: [PLAN6] });
 		const runs: string[] = [];
 		const crew = new Crew(new Store(home), engine, new TinyActions(), () => DEFAULTS, async (_r, c) => (runs.push(c), { exitCode: 3, output: "" }), new FakeDocker());
@@ -186,7 +186,7 @@ describe("the plan-shape check after the planner step (#231)", () => {
 		const job = await m.crew.start("t", "/repo", skip);
 		assert.doesNotMatch(job.note ?? "", /Tier 2/);
 		assert.deepEqual(job.events?.map((e) => e.cause), ["plan"]);
-		const home = mkdtempSync(join(tmpdir(), "crew-shape-"));
+		const home = tempDir("crew-shape-");
 		const planner = { role: "planner", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0, output: "1. edit risk-map.yml **TIER 2 - needs human approval**" };
 		const fixing = { id: "j1", repo: home, steps: [planner], reviewNote: "Tier 2 conflict files: x" } as unknown as Job;
 		const saved: string[] = [];

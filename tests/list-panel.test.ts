@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { listsDir, saveList } from "../src/list-state.ts";
 import { listBusyKey, listCommand, listRunEnded, resumeLists } from "../src/panel/list-command.ts";
 import { buildCommand, PanelRunner, repoPath } from "../src/panel/runner.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 describe("panel: list runs (#96)", () => {
 	test("the panel's list action", () => {
@@ -24,7 +24,7 @@ describe("panel: list runs (#96)", () => {
 	});
 
 	test("the panel resumes a running list whose process is gone; never a paused one or one a process drives", async () => {
-		const home = mkdtempSync(join(tmpdir(), "crew-list-panel-"));
+		const home = tempDir("crew-list-panel-");
 		const now = new Date().toISOString();
 		const mk = (id: string, status: "running" | "paused") => saveList(home, { id, repo: "/repo", status, index: 0, issues: [], createdAt: now, updatedAt: now });
 		mk("l202611060000aaaa", "running");
@@ -43,7 +43,7 @@ describe("panel: list runs (#96)", () => {
 	});
 
 	test("busy: a live driver of a run that ended blocks nothing; a dead cancel record is closed (#138)", async () => {
-		const home = mkdtempSync(join(tmpdir(), "crew-list-busy-"));
+		const home = tempDir("crew-list-busy-");
 		const cli = join(home, "fake-cli.js");
 		writeFileSync(cli, "process.exit(0)");
 		const runner = new PanelRunner(home, { cli });

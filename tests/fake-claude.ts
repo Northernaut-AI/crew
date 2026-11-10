@@ -1,6 +1,6 @@
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tempDir } from "./helpers/temp.ts";
 
 /**
  * A fake `claude` for the Claude Code engine's tests (#172), no real Claude Code needed. It writes its argv, env and stdin to
@@ -101,7 +101,7 @@ export const STEP_STREAM = join(import.meta.dirname, "fixtures", "claude-2.1.319
  * script with a #! line. `script`: the script itself, for a test that starts it with Node.
  */
 export function fakeClaudeSetup(): { dir: string; claude: string; script: string; piRepo: string; project: string; home: string; out: string } {
-	const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "crew-fake-claude-")));
+	const dir = realpathSync.native(tempDir("crew-fake-claude-"));
 	const script = join(dir, "claude.mjs");
 	writeFileSync(script, SCRIPT);
 	const claude = join(dir, process.platform === "win32" ? "claude.cmd" : "claude");

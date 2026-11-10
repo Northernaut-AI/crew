@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, beforeEach, describe, test } from "node:test";
+import { beforeEach, describe, test } from "node:test";
 import { DEFAULTS, loadConfig, MAX_COST_CAP_USD, operatorModels } from "../src/config.ts";
 import { parsePiJson, PiEngine, withCost } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
@@ -16,10 +15,10 @@ import { Store } from "../src/store.ts";
 import { type Actions, type Engine, type Job, PrBaseMismatch, type StepRequest, type StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const home = mkdtempSync(join(tmpdir(), "crew-"));
+const home = tempDir("crew-");
 writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false })); // these tests are about the person's path: the layers before a person (#208, #179) are off here, and have their own tests (tests/layers.test.ts)
-after(() => rmSync(home, { recursive: true, force: true }));
 const sbxRepo = join(home, "sbx-repo"); // a sandbox job needs the repository's top folder (a .git there)
 mkdirSync(join(sbxRepo, ".git"), { recursive: true });
 
@@ -626,7 +625,7 @@ describe("auto-approve", () => {
 	});
 
 	test("a push URL that changed since crew last pushed from this folder stops an unattended push; a person's push pins it (#80)", async () => {
-		const jobsHome = mkdtempSync(join(tmpdir(), "crew-pins-"));
+		const jobsHome = tempDir("crew-pins-");
 		const fresh = () => {
 			const engine = new FakeEngine({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 			const actions = new FakeActions();
@@ -1265,7 +1264,7 @@ describe("engine and config guards (review round 1)", () => {
 		assert.throws(() => new PiEngine('pi.cmd" & calc'), /Unsafe/);
 	});
 	test("config: role tools can only narrow; any valid model vendor; sane limits", () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-cfg-"));
+		const dir = tempDir("crew-cfg-");
 		const bad = [
 			{ tools: { planner: ["read", "codemode"] } },
 			{ tools: { reviewer: ["read", "edit"] } },
@@ -1286,7 +1285,6 @@ describe("engine and config guards (review round 1)", () => {
 		assert.equal(ok.costCapUsd, 2);
 		assert.equal(ok.models.reviewer, "anthropic/claude-sonnet-5-5");
 		assert.deepEqual(ok.tools.worker, ["read", "edit"]);
-		rmSync(dir, { recursive: true, force: true });
 		assert.equal(loadConfig(home), DEFAULTS);
 	});
 	test("CI operator models (CREW_MODELS): all CI roles, safe names; replace the repo's", () => {
@@ -1297,7 +1295,7 @@ describe("engine and config guards (review round 1)", () => {
 		for (const bad of ["", "nope", "[]", "null", JSON.stringify({ ...ops, planner: "-x" }), JSON.stringify({ ...ops, worker: undefined }), JSON.stringify({ ...ops, planner: "x & calc" }), JSON.stringify({ ...ops, coach: "a/b" }), JSON.stringify({ ...ops, extra: "a/b" })]) {
 			assert.throws(() => operatorModels(bad), /CREW_MODELS/, bad);
 		}
-		const dir = mkdtempSync(join(tmpdir(), "crew-cfg-"));
+		const dir = tempDir("crew-cfg-");
 		assert.deepEqual(loadConfig(dir, models).models, models, "no .crew.json");
 		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ models: { worker: "x & calc", reviewer: "anthropic/claude-sonnet-5-5" }, maxReviewRounds: 5, tools: { worker: ["read", "edit"] } }));
 		const cfg = loadConfig(dir, models);
@@ -1308,7 +1306,6 @@ describe("engine and config guards (review round 1)", () => {
 		assert.equal(loadConfig(dir, models).maxReviewRounds, 1, "lowering is fine");
 		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ tools: { worker: ["powershell"] } }));
 		assert.throws(() => loadConfig(dir, models), /worker may not have/);
-		rmSync(dir, { recursive: true, force: true });
 	});
 	test("worktree job: runs in its own worktree, keeps the issue, PR closes it", async () => {
 		const { crew, engine, actions } = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
@@ -1727,7 +1724,7 @@ test("the gate's allowed list reaches a local job only in a sandbox with no netw
 	const { stepRequest } = await import("../src/flow-steps.ts");
 	const base = { id: "j1", task: "t", repo: "/r", branch: "crew/j1", status: "working", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", allowedCommands: ["npm test"], testCommand: "npm test" } as Job;
 	const step = { role: "worker", round: 1, model: "m", status: "running", cost: 0 } as Job["steps"][number];
-	const home = mkdtempSync(join(tmpdir(), "crew-allowed-"));
+	const home = tempDir("crew-allowed-");
 	const allowed = (over: Partial<Job>) => stepRequest({ ...base, ...over }, step, DEFAULTS, "p", false, home).allowedCommands;
 	assert.equal(allowed({}), undefined);
 	assert.deepEqual(allowed({ runTests: true }), ["npm test"]);
@@ -1740,7 +1737,7 @@ test("a person's grant goes to the gate as its own exact list, never in the allo
 	const { stepRequest } = await import("../src/flow-steps.ts");
 	const base = { id: "j1", task: "t", repo: "/r/.worktrees/j1", baseRepo: "/r", branch: "crew/j1", status: "working", round: 2, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", allowedCommands: ["npm ci"], testCommand: "npm ci", runTests: true } as Job;
 	const step = { role: "worker", round: 2, model: "m", status: "running", cost: 0 } as Job["steps"][number];
-	const home = mkdtempSync(join(tmpdir(), "crew-grants-"));
+	const home = tempDir("crew-grants-");
 	writeFileSync(join(home, "settings.json"), JSON.stringify({ tier2Paths: ["web/**"], repos: { "/r": { tier2Paths: ["infra/**", "web/**"] } } }));
 	const req = (over: Partial<Job>) => stepRequest({ ...base, ...over }, step, DEFAULTS, "p", false, home);
 	const granted = req({ grants: { role: "worker", round: 2, commands: ["npm test"] } });

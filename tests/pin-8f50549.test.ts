@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { claudeDecision, type ClaudeGateContext } from "../src/engines/claude-gate.ts";
 import { gateDecision, type GateRules, missingGateRules, missingLayerRules } from "../src/engines/durable-gate.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** The northernaut-pi pin at 8f50549 (#51: search patterns are not paths, Tier 2 globs read whole folders): what crew follows of it, on both engines. */
-const tmp = mkdtempSync(join(tmpdir(), "crew-pin-8f50549-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-pin-8f50549-");
 const root = join(tmp, "repo");
 mkdirSync(join(root, "src"), { recursive: true });
 writeFileSync(join(root, "src", "a.ts"), "export const x = process.env.X;\n");

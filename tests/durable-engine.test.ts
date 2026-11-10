@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { GitActions } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
@@ -13,6 +12,7 @@ import { Store } from "../src/store.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import type { StepRequest } from "../src/types.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 // The pinned packages come from `npm ci`; a plain checkout skips these tests (CI, with CREW_E2E_REQUIRED=1, fails instead).
 // Any other load error (a broken durable.ts) fails loudly.
@@ -21,8 +21,7 @@ if (!installed && process.env.CREW_E2E_REQUIRED === "1") throw new Error("requir
 const loaded = installed ? await Promise.all([import("@earendil-works/pi-ai/models"), import("@earendil-works/pi-ai/providers/faux"), import("../src/engines/durable.ts")]) : undefined;
 const [{ createModels, createProvider }, { createFauxCore, fauxAssistantMessage, fauxProvider, fauxToolCall }, { DurableEngine }] = loaded ?? ([{}, {}, {}] as never);
 
-const tmp = mkdtempSync(join(tmpdir(), "crew-durable-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-durable-");
 let n = 0;
 const fresh = (name: string) => {
 	const dir = join(tmp, `${name}-${n++}`);

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeGrantsFor, secretReaderFor } from "../src/decisions.ts";
@@ -12,10 +11,10 @@ import { markEnvReaders, parkNote } from "../src/flow-asks.ts";
 import { parkedConfirm, parkedWhy } from "../src/panel/ui/asks.js";
 import type { Job, PendingCommand, Step } from "../src/types.ts";
 import { fakePiRepo } from "./fake-job.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** Item (b) of the 59840fb pin: an environment reader the gate refuses before any grant is no ask a person can grant. */
-const tmp = mkdtempSync(join(tmpdir(), "crew-env-reader-park-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-env-reader-park-");
 const root = join(tmp, "repo");
 mkdirSync(root, { recursive: true });
 writeFileSync(join(root, "README.md"), "# demo\n");
@@ -23,7 +22,7 @@ writeFileSync(join(root, "README.md"), "# demo\n");
 describe("secretReaderFor: a warning only when loaded rules say so (Windows run at 9ba3f50)", () => {
 	/** A checkout whose rules are the ab2a368 fixture: none of what the layers need. */
 	const oldRepo = () => {
-		const dir = mkdtempSync(join(tmp, "old-pi-"));
+		const dir = tempDir("old-pi-", tmp);
 		mkdirSync(join(dir, "extensions", "lib"), { recursive: true });
 		copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules-ab2a368.ts"), join(dir, "extensions", "lib", "gate-rules.ts"));
 		return dir;
@@ -38,7 +37,7 @@ describe("secretReaderFor: a warning only when loaded rules say so (Windows run 
 		assert.equal(current("npm test"), false);
 		assert.equal(current("bun run lint"), false);
 		assert.equal(current("node -p process.env"), true);
-		const throwing = mkdtempSync(join(tmp, "throwing-pi-"));
+		const throwing = tempDir("throwing-pi-", tmp);
 		mkdirSync(join(throwing, "extensions", "lib"), { recursive: true });
 		const fixture = JSON.stringify(pathToFileURL(join(import.meta.dirname, "fixtures", "gate-rules.ts")).href);
 		writeFileSync(join(throwing, "extensions", "lib", "gate-rules.ts"), `export * from ${fixture};\nexport function readsEnvironment() { throw new Error("boom"); }\n`);
@@ -107,7 +106,7 @@ describe("item (b): an environment reader gets no Approve offer", () => {
 		const f = fauxProvider({ provider: "fauxa", models: [{ id: "m1" }] });
 		f.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command: "printenv" }), { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
 		models.setProvider(f.provider);
-		const home = mkdtempSync(join(tmp, "home-"));
+		const home = tempDir("home-", tmp);
 		const result = await new DurableEngine({ home, models, piRepo, jev: async () => ({ unavailable: "none in this test" }) }).runStep({ role: "worker", sessionId: "j1-worker-r1", model: "fauxa/m1", tools: ["bash"], prompt: "p", cwd: root, resume: false, grantedCommands: ["printenv"] });
 		assert.deepEqual(result.blocked, ["printenv"], "a grant does not let it through");
 		const step = { role: "worker", round: 1, ...(result.asks ? { asks: result.asks } : {}) } as Step;

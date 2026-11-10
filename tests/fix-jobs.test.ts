@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, gitIn } from "../src/actions.ts";
@@ -9,6 +8,7 @@ import { pinConfig } from "../src/git-guard.ts";
 import { runTestsTidy, testOnce } from "../src/flow-steps.ts";
 import { reviewBase, reviewerPrompt } from "../src/prompts.ts";
 import type { Job } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const savedHome = process.env.CREW_HOME;
 const restoreHome = () => (savedHome === undefined ? delete process.env.CREW_HOME : (process.env.CREW_HOME = savedHome));
@@ -16,7 +16,7 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user
 
 /** origin with `main` and a PR branch `feature/x`, and a clone of it. */
 function repos() {
-	const root = mkdtempSync(join(tmpdir(), "crew-fixjob-"));
+	const root = tempDir("crew-fixjob-");
 	const origin = join(root, "origin");
 	git(root, "init", "-q", "-b", "main", origin);
 	writeFileSync(join(origin, "a.txt"), "a\n");
@@ -151,7 +151,7 @@ describe("a host test run (#76, #81)", () => {
 
 // A shell-script gh: not on Windows.
 test("openPr: the URL only for that PR, open, from this repo and from that branch (#90)", { skip: process.platform === "win32" }, async () => {
-	const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
+	const bin = tempDir("crew-gh-");
 	const pr = (o: object) => JSON.stringify({ state: "OPEN", url: "https://github.com/o/r/pull/9", headRefName: "feature/x", isCrossRepository: false, ...o });
 	writeFileSync(join(bin, "gh"), `#!/bin/sh
 case "$3" in

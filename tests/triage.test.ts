@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { ALLOWED_TOOLS, DEFAULTS, loadConfig } from "../src/config.ts";
@@ -17,6 +16,7 @@ import { Store } from "../src/store.ts";
 import type { IssueRef, Job, StepRequest } from "../src/types.ts";
 import { type Reply, ScriptEngine, TinyActions, PLAN6 } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #114: New job's duplicate check by a read-only triager, then crew files and assigns the task's issue. */
 
@@ -66,7 +66,7 @@ class GitHubActions extends TinyActions {
 }
 
 function crewWith(replies: Record<string, Reply[]>, settings?: object) {
-	const home = mkdtempSync(join(tmpdir(), "crew-triage-"));
+	const home = tempDir("crew-triage-");
 	if (settings) writeFileSync(join(home, "settings.json"), JSON.stringify(settings));
 	const engine = new ScriptEngine(replies);
 	const actions = new GitHubActions();
@@ -219,7 +219,7 @@ describe("New job with the duplicate check (#114)", () => {
 		assert.ok(job.costTotal >= 0.4, "counted toward the job's cap and crew's spending cap");
 		assert.equal(job.findings, undefined, "only the verdict is read from the triager's answer");
 		assert.deepEqual(ALLOWED_TOOLS.triager, ["read", "grep", "find", "ls"]);
-		const dir = mkdtempSync(join(tmpdir(), "crew-triage-cfg-"));
+		const dir = tempDir("crew-triage-cfg-");
 		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ tools: { ...DEFAULTS.tools, triager: ["read", "bash"] } }));
 		assert.throws(() => loadConfig(dir), /triager may not have bash/, "a repo cannot give it more");
 	});
@@ -279,7 +279,7 @@ describe("review fixes for the duplicate check (#114)", () => {
 	});
 
 	test("GitActions: the PR's repo from gh repo view, and the issue created, assigned and released there", { skip: process.platform === "win32" }, async () => {
-		const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
+		const bin = tempDir("crew-gh-");
 		const log = join(bin, "calls");
 		writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> ${log}\ncase "$1 $2" in "repo view") echo https://github.com/upstream/r ;; "issue create") echo https://github.com/upstream/r/issues/41 ;; "api user") echo me ;; "issue view") echo '{"assignees":[]}' ;; esac\n`);
 		chmodSync(join(bin, "gh"), 0o755);
@@ -287,7 +287,7 @@ describe("review fixes for the duplicate check (#114)", () => {
 		process.env.PATH = `${bin}${delimiter}${saved}`;
 		try {
 			const a = new GitActions();
-			const dir = mkdtempSync(join(tmpdir(), "crew-gh-repo-"));
+			const dir = tempDir("crew-gh-repo-");
 			assert.equal(await a.prRepo(dir), "github.com/upstream/r");
 			await a.createIssue(dir, "t", "b", undefined, "github.com/upstream/r");
 			assert.equal(await a.assignIssue(dir, 41, "github.com/upstream/r"), true);

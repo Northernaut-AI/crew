@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import fs, { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { deleteJob } from "../src/cli.ts";
@@ -11,6 +10,7 @@ import { lockHolder, requestStop, withJobLock } from "../src/job-lock.ts";
 import { actionsFor, stalled } from "../src/panel/ui/render.js";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const children: ChildProcess[] = [];
 after(() => children.forEach((c) => c.kill("SIGKILL")));
@@ -35,7 +35,7 @@ const until = async (ok: () => boolean, ms = 20_000) => {
  */
 function otherCrew(home: string, n: number): void {
 	const src = (f: string) => JSON.stringify(new URL(`../src/${f}`, import.meta.url).href);
-	const file = join(mkdtempSync(join(tmpdir(), "crew-other-")), "other.mjs");
+	const file = join(tempDir("crew-other-"), "other.mjs");
 	writeFileSync(file, `
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -59,7 +59,7 @@ setInterval(() => {}, 1000);
 
 describe("one process per job (#44, #55, #75)", () => {
 	test("a lock another process keeps fresh is refused; a stale one is taken over and freed; nested calls share it", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		lockAs(dir, "j1");
 		assert.equal(lockHolder(dir, "j1"), 4242);
 		await assert.rejects(withJobLock(dir, "j1", async () => "ran"), /being run by another crew process \(pid 4242\)/);
@@ -70,7 +70,7 @@ describe("one process per job (#44, #55, #75)", () => {
 	});
 
 	test("review: a stale lock is taken over one process at a time (a takeover marker), so two takers never both hold it", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		lockAs(dir, "j1", 60_000);
 		const marker = join(dir, "j1.lock.takeover");
 		writeFileSync(marker, "other"); // another process is taking it over right now
@@ -106,7 +106,7 @@ await withWaitedLock(dir, "j2", "j2", async () => {
 	});
 
 	test("#239: a lock file that does not parse yet (its taker is writing it) is held for 2 s, then stale", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		const file = join(dir, "j1.lock");
 		writeFileSync(file, ""); // created, not written yet: a reader between the create and the write
 		assert.equal(lockHolder(dir, "j1"), -1);
@@ -119,7 +119,7 @@ await withWaitedLock(dir, "j2", "j2", async () => {
 	});
 
 	test("#239: crew's lock file is never seen half written: a reader that reads it all the time sees only whole locks", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		const file = join(dir, "j1.lock");
 		const reader = spawn(process.execPath, ["-e", `const fs = require("node:fs"); let reads = 0, half = 0;
 for (let i = 0; ; i++) {
@@ -141,7 +141,7 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 	});
 
 	test("#239: a lock another process creates just after crew found none is never removed (no two holders)", async (t) => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		const file = join(dir, "j1.lock");
 		lockAs(dir, "j1");
 		// A fake file system: each time crew looks at the lock, the other process lets go of it, crew finds no file, and the other process takes it again.
@@ -168,7 +168,7 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 	});
 
 	test("#239: on a file system without hard links the lock is created exclusively as before", async (t) => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		t.mock.method(fs, "linkSync", () => {
 			throw Object.assign(new Error("ENOTSUP: operation not supported on socket, link"), { code: "ENOTSUP" });
 		});
@@ -186,7 +186,7 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 	});
 
 	test("#239 review: the temporary file is gone after the link, and a removal that fails never turns a taken lock into an error", async (t) => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		assert.deepEqual(await withJobLock(dir, "j1", async () => readdirSync(dir)), ["j1.lock"], "linked: only the lock is left while held");
 		assert.deepEqual(readdirSync(dir), [], "and nothing after");
 		const real = fs.rmSync;
@@ -215,7 +215,7 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 	});
 
 	test("#239 review: a temporary file that a failed write left half written is removed", async (t) => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		const real = fs.writeFileSync;
 		t.mock.method(fs, "writeFileSync", (path: string, data: string, o?: fs.WriteFileOptions) => {
 			if (!String(path).endsWith(".tmp")) return real(path, data, o);
@@ -233,13 +233,13 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 	});
 
 	test("a lock is released only if it is still ours", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		await withJobLock(dir, "j1", async () => lockAs(dir, "j1")); // another process took it over meanwhile
 		assert.equal(JSON.parse(readFileSync(join(dir, "j1.lock"), "utf8")).token, "other");
 	});
 
 	test("reject asks the process that runs the job to stop it: only that job's step stops, and it ends cancelled", async () => {
-		const home = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const home = tempDir("crew-lock-");
 		const store = new Store(home);
 		otherCrew(home, 2); // a board pass: two jobs in one process
 		await until(() => store.list().length === 2 && store.list().every((j) => j.steps.length === 1 && lockHolder(store.dir, j.id) !== undefined));
@@ -255,7 +255,7 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 	});
 
 	test("a process that does not let go in time: reject says so, and leaves the request for it", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const dir = tempDir("crew-lock-");
 		lockAs(dir, "j1");
 		assert.equal(await requestStop(dir, "j1", 300), false);
 		assert.equal(existsSync(join(dir, "j1.cancel")), true);
@@ -270,7 +270,7 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 	});
 
 	test("crew delete holds the job's lock while it deletes, and an id that is a path writes no lock outside (#79)", async () => {
-		const store = new Store(mkdtempSync(join(tmpdir(), "crew-lock-")));
+		const store = new Store(tempDir("crew-lock-"));
 		const id = "j202601010000dele";
 		store.save({ ...job(id, "failed"), baseRepo: "/b", repo: "/b/wt" });
 		let heldDuring = false;
@@ -282,7 +282,7 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 	});
 
 	test("crew delete refuses a job another process runs", async () => {
-		const store = new Store(mkdtempSync(join(tmpdir(), "crew-lock-")));
+		const store = new Store(tempDir("crew-lock-"));
 		store.save(job("j202601010000dele", "failed"));
 		lockAs(store.dir, "j202601010000dele");
 		await assert.rejects(deleteJob(store, { removeWorktree: async () => {} }, "j202601010000dele"), /being run by another crew process/);
