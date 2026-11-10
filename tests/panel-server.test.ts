@@ -319,6 +319,20 @@ describe("panel server", () => {
 		assert.deepEqual(await (await archive({ all: true, archived: false })).json(), { archived: [] }, "Put all back repairs it");
 	});
 
+	test("fix round 2 (N1): an archived failed job that waits for a decision again shows again and counts in Needs you", async () => {
+		const { home, base, auth } = await boot();
+		const failed = { ...job, id: "j202611021908ef56", status: "failed" };
+		const file = join(home, "jobs", `${failed.id}.json`);
+		writeFileSync(file, JSON.stringify(failed));
+		await fetch(`${base}/api/archive`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ ids: [failed.id], archived: true }) });
+		const list = async () => ((await (await fetch(`${base}/api/jobs`, { headers: auth })).json()) as { id: string; archived?: boolean; next: string }[]).find((j) => j.id === failed.id);
+		assert.equal((await list())?.archived, true);
+		writeFileSync(file, JSON.stringify({ ...failed, status: "awaiting_push_approval", verdict: "APPROVE" }));
+		const back = await list();
+		assert.equal(back?.archived, undefined);
+		assert.equal(back?.next, "approve");
+	});
+
 	test("fix round 1 (I1): Clear finished takes 900 jobs and Put back takes MAX_IDS ids in one body; one more is refused", async () => {
 		const { home, base, auth } = await boot();
 		const archive = (body: unknown) => fetch(`${base}/api/archive`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(body) });

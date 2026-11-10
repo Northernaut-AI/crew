@@ -166,7 +166,7 @@ Every job has a **stage bar**: Plan, Work, Review, Push. The stages before the j
 
 A running job that nothing drives ([stuck](#stuck-jobs)) is marked as needing you.
 
-A failed job's card and job page say the error: the job's note, else the error of its newest step that has one (#228).
+A failed job's card and job page say the error: the job's note, else the error of its last step (#228).
 
 **New job** is a button above the list. It does not float, so it never covers a card's buttons.
 

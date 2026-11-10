@@ -30,7 +30,7 @@ export function archivedIds(home: string): Set<string> {
 	return new Set(ids);
 }
 
-/** The jobs, each archived one marked `archived: true`. A broken file hides nothing, so Jobs, Logs and Improve still load; `archiveChecks` says why. */
+/** The jobs, each archived one marked (only while still `clearable`: a cleared job that runs again and waits for a decision shows again, N1) `archived: true`. A broken file hides nothing, so Jobs, Logs and Improve still load; `archiveChecks` says why. */
 export function markArchived(home: string, jobs: JobView[]): (JobView & { archived?: true })[] {
 	let ids: Set<string>;
 	try {
@@ -38,7 +38,7 @@ export function markArchived(home: string, jobs: JobView[]): (JobView & { archiv
 	} catch {
 		return jobs;
 	}
-	return jobs.map((j) => (ids.has(j.id) ? { ...j, archived: true } : j));
+	return jobs.map((j) => (ids.has(j.id) && clearable(j) ? { ...j, archived: true } : j));
 }
 
 /** A System check (and so the Jobs tab's line) for a broken archived.json; none when it reads. */

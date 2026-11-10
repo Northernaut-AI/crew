@@ -391,7 +391,8 @@ describe("panel UI files", () => {
 		const jobs = ui("jobs.js");
 		assert.match(jobs, /const clearable = \(j\) => j\.next === "none" \|\| j\.status === "failed" \|\| j\.status === "over_budget";/, "same rule as the server");
 		assert.match(readFileSync(new URL("../src/panel/archive.ts", import.meta.url), "utf8"), /export const clearable = \(j: Pick<JobView, "next" \| "status">\) => j\.next === "none" \|\| j\.status === "failed" \|\| j\.status === "over_budget";/);
-		assert.match(jobs, /failed or over-budget job\$\{failed === 1 \? "" : "s"\} will be hidden; \$\{failed === 1 \? "it" : "they"\} will not be resumed or rejected/, "fix round 1 (I3): the sheet names the failed ones");
+		assert.match(jobs, /failed or over-budget job\$\{failed\.length === 1 \? "" : "s"\} will be hidden; \$\{failed\.length === 1 \? "it" : "they"\} will not be resumed or rejected/, "fix round 1 (I3): the sheet says how many failed");
+		assert.match(jobs, /failed\.slice\(0, 10\)\.map\(\(t\) => `<li>\$\{esc\(t\)\}<\/li>`\)[^\n]*and \$\{failed\.length - 10\} more/, "N2: the sheet lists the failed jobs by title, 10 at most");
 		assert.match(jobs, /archive\(\{ all: true, archived: false \}\)/, "fix round 1 (I1): Put all back sends one small body");
 		assert.equal(isWaiting({ next: "resume", archived: true }), false, "an archived failed job is out of Needs you and the count");
 		assert.equal(isWaiting({ next: "resume" }), true);

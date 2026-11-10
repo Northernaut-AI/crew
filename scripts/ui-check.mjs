@@ -90,7 +90,7 @@ try {
 				const found = await page.evaluate((words) => {
 					const el = document.documentElement;
 					// No Pi in the scratch home, so Settings says why it lists no models, with the spawn error (fix round 1, I2): expected here.
-					const text = document.body.innerText.replace(/pi --list-models gave no models \(exit -?\d+\): .*/g, "");
+					const text = document.body.innerText.replace(/pi --list-models gave no models \(exit -?\d+\): spawn pi ENOENT/g, "");
 					const root = document.querySelector("dialog[open]") ?? document;
 					const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
 					const what = (e) => `${e.tagName.toLowerCase()}${e.className ? `.${String(e.className).trim().split(/\s+/).join(".")}` : ""} "${(e.textContent ?? "").trim().slice(0, 30)}"`;

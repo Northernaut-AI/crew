@@ -61,7 +61,7 @@ const failedJob = (j) => j.status === "failed" || j.status === "over_budget";
 function clearButton(jobs, path = "") {
 	const shown = jobs.filter((j) => clearable(j) && !j.archived);
 	const ids = shown.map((j) => j.id);
-	state.clearIds.set(path, { ids, failed: shown.filter(failedJob).length });
+	state.clearIds.set(path, { ids, failed: shown.filter(failedJob).map((j) => taskParts(j.task).title) });
 	return ids.length ? `<button type="button" class="btn small" data-clear-finished="${esc(path)}">Clear finished (${ids.length})</button>` : "";
 }
 
@@ -135,10 +135,10 @@ const archive = (body) => api("/api/archive", body).then(() => {
 document.addEventListener("click", (ev) => {
 	const t = ev.target.closest?.("button");
 	if (t?.dataset.clearFinished !== undefined) {
-		const { ids, failed } = (state.archiveIds = state.clearIds?.get(t.dataset.clearFinished) ?? { ids: [], failed: 0 });
+		const { ids, failed } = (state.archiveIds = state.clearIds?.get(t.dataset.clearFinished) ?? { ids: [], failed: [] });
 		const where = t.dataset.clearFinished ? ` in ${folderName(t.dataset.clearFinished)}` : "";
 		sheet(`<h2 id="sheet-title">Clear ${ids.length} job${ids.length === 1 ? "" : "s"}${esc(where)}?</h2>
-			${failed ? `<p class="warn">${failed} failed or over-budget job${failed === 1 ? "" : "s"} will be hidden; ${failed === 1 ? "it" : "they"} will not be resumed or rejected, and ${failed === 1 ? "leaves" : "leave"} Needs you.</p>` : ""}
+			${failed.length ? `<p class="warn">${failed.length} failed or over-budget job${failed.length === 1 ? "" : "s"} will be hidden; ${failed.length === 1 ? "it" : "they"} will not be resumed or rejected, and ${failed.length === 1 ? "leaves" : "leave"} Needs you.</p><ul>${failed.slice(0, 10).map((t) => `<li>${esc(t)}</li>`).join("")}${failed.length > 10 ? `<li>and ${failed.length - 10} more</li>` : ""}</ul>` : ""}
 			<p>They leave the Jobs list. Nothing is deleted: their files stay, so crew status, Logs, stats and bench still have them, and Show archived brings them back.</p>
 			<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-archive-now>Clear finished</button></div>`);
 	}
