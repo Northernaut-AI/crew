@@ -38,13 +38,15 @@ Errors have the body `{ "error": "<message>" }`.
 | Path | Query | Answer |
 | --- | --- | --- |
 | `GET /api/config` | | `{ host, allowPlain, profiles, repos }` |
-| `GET /api/jobs` | `status`, `repo`, `q`, `issue`, `profile` | List of jobs, newest first |
+| `GET /api/jobs` | `status`, `repo`, `q`, `issue`, `profile` | List of jobs, newest first. A job you cleared from the list has `archived: true` (#228). |
 | `GET /api/jobs/<job>` | | One job |
 | `GET /api/jobs/<job>/branches` | | `{ branches }`: origin's branches, `main` first, without the job's own branch |
 | `GET /api/log` | `jobId`, `role`, `repo`, `limit` | All steps as one list, oldest first. `limit`: default 200, at most 1000. |
 | `GET /api/running` | | Steps with status `running`, with `elapsedMs` |
 | `GET /api/improve` | | Improve runs, newest first |
 | `GET /api/board` | `repo` (absolute path), `fresh=1` skips the 30 second cache | `{ lock, worktrees, lists, jobs, github }`. `lists`: this folder's list runs, newest first, each with `driver`, the pid of the process that drives it now. `jobs`: this folder's jobs. `github`: `{ slug, url, issues, prs, methods }`, or `{ error }` when it cannot be read (still status 200). Each PR has `ci`, `sha`, `blockers`, the reasons it cannot merge, and `conflicted`: it has conflicts with its base or is behind it, so **Fix conflicts** can help (#94). |
+| `GET /api/health` | | `{ checks }`: the System checks alone (cached 30 seconds), for the Jobs tab's line about failed checks (#228) |
+| `GET /api/bench` | | `{ jobs, estimateUsd, capUsd, testsOnHost }`: what `crew bench` would replay by default (the job ids), what they cost, the bench's cap, and the jobs whose tests run on this machine (#228) |
 | `GET /api/system` | | `{ checks, sessions, skills, branches, metrics }`. `metrics`: the outcome metrics of the last 30 days (#177), as `crew stats --json` has them under `outcomes`: `{ days, from, all, byFolder, jobs }`. |
 | `GET /api/settings` | `repo` (the Risk map's scope) and `models` (the models' scope), each optional, an absolute path without `..`; 400 otherwise | `{ settings, defaults, spend, riskMap, modelsEntry, modelChoices, modelsError, gateProven, proofEngine }`. `gateProven`: the skips' default, crew's proof of the gate on the engine new jobs start on (ADR 0024). `proofEngine`: that engine (`pi`, `durable` or `claude`), so the page names the proof it needs: crew's live hook check on Claude Code, the gate package in Pi's settings on Pi. `gateProofs`: `{ pi, durable, claude }`, the proof on each engine: New job and Settings show the skips for the engine you select, and send both skips as shown when it is not the default one. `modelsEntry`: the `repos` entry of the `models` folder, matched as crew matches keys (#82: trailing slash, and on Windows `/` and letter case), `{}` with none. `spend`: `{ capUsd, window, since, spentUsd }`, the spending cap for all jobs and the spend in its window (`capUsd` absent with no cap, `since` absent for `total`). `modelChoices` comes from `pi --list-models`. `modelsError` is there when Pi lists none. `riskMap`: `{ defaults, always, sources, excluded, own }` for all folders, or for `repo`. `excluded`: the built-in entries left out, `{ global, folder }` (#143). `own`: the `repo` folder's entry, matched the same way (`{}` for all folders); the page reads a folder's paths and excludes only from it. `defaults` and `always` are the built-in lists. `sources` is the list that crew's checks use, as `{ glob, source }` where `source` is `always`, `risk-map.yml`, `folder`, `global` or `defaults`. For a `repo`, it reads only that folder's `risk-map.yml` `tier2:` globs. |
 | `GET /api/decisions` | | `{ precedents }`: your earlier answers in every folder (#180), each `{ repo, command, decision, by, job, time, outcome? }`, the newest answer per folder and command. |
@@ -63,6 +65,7 @@ A job from the API is the [job file](how-it-works.md#the-job-file), plus these c
 | `next` | `approve`, `resume`, `reject`, `watch` or `none` |
 | `profile` | `crew` or `crew-plain`, if the panel started an action for this job |
 | `liveRun` | Running statuses only: the id of the live panel run that may drive this job |
+| `archived` | `true` when you cleared the job from the Jobs tab (`POST /api/archive`, #228); absent otherwise |
 
 ## Event stream
 
@@ -110,7 +113,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Field | Values |
 | --- | --- |
-| `action` | `run`, `approve`, `reject`, `delete`, `resume`, `log`, `board`, `improve`, `issues`, `merge`, `pr-ready`, `fix-pr`, `list` |
+| `action` | `run`, `approve`, `reject`, `delete`, `resume`, `log`, `board`, `improve`, `issues`, `merge`, `pr-ready`, `fix-pr`, `list`, `bench` |
 | `profile` | `crew` or `crew-plain`. See [Profiles](panel.md#profiles). Optional. For `run` and `board`, the default is `crew`, and `crew-plain` needs `--allow-plain`. `board` and `list` refuse `crew-plain`. A job keeps its own profile, and another value here is refused. |
 
 ### Fields for each action
@@ -128,8 +131,13 @@ Every body needs `action`. Crew refuses a field that it does not know.
 | `resume` | `jobId`, `costCap` (optional) | `crew resume <job> [--cost-cap <usd>]` |
 | `log` | `jobId`, `role` (optional) | `crew log <job> [<role>]` |
 | `improve` | `jobId` | `crew improve <job>` |
+| `bench` | `jobs` (1 to 50 job ids: the ones the Run benchmark sheet showed, #228) | `crew bench --jobs <ids> --yes`. One at a time. Not with `crew-plain`. |
 | `board` | `repo`, `max` (optional), `dryRun` (optional). Or `repo` and `issueNumber`, one issue, with `skipPlanApproval` and `skipPushApproval` (optional, `true` or `false`) for that one job, and with a skip `seen` (the issue's `updatedAt` as the page showed it) (#123). The two skips and `seen` are refused without `issueNumber`. | `crew board --repo <repo> --max <n> [--dry-run]`, or `crew board --repo <repo> --issue <n> [--skip-plan-approval] [--skip-push-approval] [--seen <n>=<time>]` |
 | `list` | `repo` and `issues` (1 to 20 issue numbers, in order, none twice): a new list run. Or `listRun` (a run id) and `listDo` (optional: `resume`, `skip`, `cancel` or `dismiss`). Both take `seen` (optional): issue number to GitHub's `updatedAt` as the page showed it (UTC). | `crew board --repo <repo> --issues <n,...> [--seen <n>=<time>,...]`, or `crew board --list <run> [--skip \| --cancel \| --dismiss] [--seen ...]`. Not with `crew-plain`. See [List runs](board.md#list-runs). |
+
+### POST /api/archive
+
+`{ "ids": [<job id>, ...], "archived": true }` hides finished jobs from the Jobs tab; `"archived": false` shows them again (#228). At most 2000 ids. Only a job whose `next` is `none` can be archived; another one, an unknown job or a bad body is a 400. The answer is `{ archived }`, every archived id. The panel keeps the list in `<CREW_HOME>/panel/archived.json` and never changes a job file.
 
 ### POST /api/decisions
 

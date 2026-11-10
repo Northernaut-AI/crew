@@ -166,6 +166,23 @@ Every job has a **stage bar**: Plan, Work, Review, Push. The stages before the j
 
 A running job that nothing drives ([stuck](#stuck-jobs)) is marked as needing you.
 
+A failed job's card and job page say the error: the job's note, else the error of its newest step that has one (#228).
+
+**New job** is a button above the list. It does not float, so it never covers a card's buttons.
+
+When a System check fails, a red line above the list names the failed checks (at most two, then "and N more") and has **Open System** (#228). The page reads the checks from `GET /api/health` at most every five minutes, and does not wait for them: the line shows when the answer comes. Warnings do not show here, only on System.
+
+### Clear finished
+
+Finished jobs (done, cancelled, proposal, hand-off ready: nothing left for a person) stay in the list until you clear them (#228).
+
+| Where | Button | Clears |
+| --- | --- | --- |
+| **By folder** | **Clear finished (N)** in each folder's heading | That folder's finished jobs |
+| **By status** | **Clear finished (N)** under the list | The finished jobs the list shows (only the folder you picked, if you picked one) |
+
+The button opens a confirm sheet. Nothing is deleted: the panel keeps a list of the hidden job ids in `<CREW_HOME>/panel/archived.json`, and never moves or changes a job file. `crew status`, Logs, `crew stats` and `crew bench` still see every job. **Show archived (N)** under the list shows them again, with an **Archived** chip; **Put all back** ends the archive. A failed or over-budget job still waits for you: reject or delete it first. If `archived.json` is not a list of job ids, the Jobs tab says so: fix the file or remove it.
+
 The search box, the status filter, **By status** or **By folder**, and the folder pills sit above the inbox from 768 px. On a phone they wait behind the **Filter** button at the right of the first heading, so **Needs you** is the first thing under the header; the button shows how many filters are on. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its card shows the checkout it came from, and the job page shows both.
 
 With `summaryMinutes` above 0 (default 60), the row after **Needs you** says how many things crew answered for you in the newest summary that is due. **Show** folds it out: the push approvals, finished jobs, filed issues, judge's grants and automatic answers of that window, each linked to its job, and when the next summary is due (#182). With no summary due yet, the row says when the next one is. The waiting count on the tab and in the page title leaves out a push approval until its summary is due. Every other stop counts at once. Crew has no other channel to tell you: no mail or chat.
@@ -187,9 +204,9 @@ With `summaryMinutes` above 0 (default 60), the row after **Needs you** says how
 
 ### Job page
 
-The job page shows the stage bar, the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests; for a parked job, the exact commands the gate could not check, with every character shown (a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`), the ones that cannot be granted marked with why, and what Approve and Reject do with them; and the #69 warning when every unchecked command will park the job), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, **Answered without you** (your earlier answers crew used, the judge's calls, automatic answers and whether they worked, and the judge's checkpoints with their commands, #208), proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
+The job page shows the stage bar, the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests; for a parked job, the exact commands the gate could not check, each in a code block of its own with the gate's reason under it (#228), with every character shown (a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`), the ones that cannot be granted marked with why, and what Approve and Reject do with them; and the #69 warning when every unchecked command will park the job), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, **Answered without you** (your earlier answers crew used, the judge's calls, automatic answers and whether they worked, and the judge's checkpoints with their commands, #208), proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
 
-The buttons (the decision box) sit next to what they decide on: after the plan for a plan approval, after the review for a push approval, and after the commands for a parked job. On a wide screen the box stays beside the plan or the review while you scroll. That step's entry under Steps is one line, **Shown above, next to the buttons**, which takes you there. For any other job they are at the end of the page.
+The buttons (the decision box) sit next to what they decide on: after the plan for a plan approval, after the review for a push approval, and after the commands for a parked job. On a phone (below 640 px) the box sits in the page under that text, so it never covers it (#228); from 640 px it stays at the bottom of the screen while you scroll, and on a wide screen beside the plan or the review. That step's entry under Steps is one line, **Shown above, next to the buttons**, which takes you there. For any other job they are at the end of the page.
 
 ### Buttons
 
@@ -266,7 +283,7 @@ The page shows the proposal and says what to do next. A board job (one with an i
 
 ### New job
 
-Tap **+ New job**. The dialog asks for the task (at most 4000 characters) and the folder, and optionally the branch to start from (origin's default branch if empty; not for CI mode). Tap **Choose folder** to open the [folder picker](#folder-picker), or type an absolute path. The field starts with the last folder you chose on this device. Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
+Tap **+ New job** above the list. The dialog asks for the task (at most 4000 characters) and the folder, and optionally the branch to start from (origin's default branch if empty; not for CI mode). Tap **Choose folder** to open the [folder picker](#folder-picker), or type an absolute path. The field starts with the last folder you chose on this device. Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
 
 If crew refuses the start, the dialog stays open, shows the reason and keeps what you typed. If you close the dialog, the panel keeps the task text until you reload the page.
 
@@ -279,7 +296,7 @@ If crew refuses the start, the dialog stays open, shows the reason and keeps wha
 
 **Cost cap** is an optional number, at most $50. It is `--cost-cap`.
 
-**Agent engine** is `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest), starting at **Default**, which sends no engine, so the job gets crew's `CREW_ENGINE`, else the one in [Settings](#settings-tab), else `pi` (#195). Hidden in CI mode, and refused (`claude`) with Skip permissions. It is `--engine`.
+**Agent engine** is `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest), starting at **Default (Settings: <engine>)**, which sends no engine, so the job gets crew's `CREW_ENGINE`, else the one in [Settings](#settings-tab), else `pi` (#195). Hidden in CI mode, and refused (`claude`) with Skip permissions. It is `--engine`.
 
 **Models for this job** opens a row for each role: a model, and a reasoning level. A blank row uses the settings. Each filled row is `--model`.
 
@@ -355,8 +372,8 @@ A folder with no GitHub origin shows a message. So does `gh` when it is not logg
 | Section | Content |
 | --- | --- |
 | Filters | Agent, text, job id, repo |
-| Running now | Steps with status `running`, with the elapsed time |
-| Steps | Up to 300 newest steps. Tap one to show at most 4000 characters of it. A text search opens them all. The job id is a link to the job. |
+| Running now | Steps with status `running`, with the job's title and the elapsed time |
+| Steps | Up to 300 newest steps. Tap one to show at most 4000 characters of it. A text search opens them all. Each row names its job by its title, as a link to the job, with the job id after it (#228). A deleted job shows its id. |
 | Panel runs | The 15 newest panel actions. Tap one to read its output. |
 
 ## Improve tab
@@ -406,7 +423,7 @@ A job that skips an approval shows a chip on its page: **no approvals** when it 
 
 ## System tab
 
-Open it from **More**. The tab is read-only. It shows names and yes or no, never a secret value. Results are cached for 30 seconds.
+Open it from **More**. It shows names and yes or no, never a secret value. Results are cached for 30 seconds. Failed checks come first, then warnings, then the rest (#228). The only button is **Run benchmark** (below).
 
 | Check | Good when | Otherwise |
 | --- | --- | --- |
@@ -429,6 +446,21 @@ Open it from **More**. The tab is read-only. It shows names and yes or no, never
 The tab also shows the northernaut-pi branch, the `improve/*` branches that wait for review, the skills, and the 20 newest Pi sessions (names only).
 
 **Outcomes** (#177) shows how often crew needed you in the last 30 days, and how its jobs ended: person touches by cause (your approve, reject or resume of a job that waited for you), the done jobs with none, the park rate, rounds per job, the jobs that stopped at the round limit, automatic answers and judge grants that worked or failed, PRs pushed, merged by crew and reverted, and the cost per merged PR. One table for all folders, then one per folder in a section that opens with Enter or Space. A job from before crew counted touches shows as unknown, never 0. For another window or one folder: [`crew stats`](cli.md#crew-stats).
+
+### Run benchmark
+
+**Benchmark** on System replays your newest finished jobs (at most 5) with today's skills, prompts, models and engine, as [`crew bench`](cli.md#crew-bench) does (#178, #228). **Run benchmark** first reads what `crew bench` would replay (`GET /api/bench`) and opens a sheet:
+
+| Sheet shows | From |
+| --- | --- |
+| The jobs, by id | `crew bench`'s own choice: finished, approved local jobs with a plan and a start commit |
+| **Estimate** | What those jobs cost when they ran |
+| **Cap** | The bench's cap ($5): the run stops there |
+| A red line | The estimate is above the cap |
+| A warning | Jobs whose tests run on this machine, outside the permission gate |
+| The command | `crew bench --jobs <ids> --yes` |
+
+Nothing is spent until you tap **Run benchmark** in the sheet. Then the panel runs exactly the jobs the sheet showed, and the sheet follows the output. One bench runs at a time, and never with `crew-plain`. Crew's spending cap still applies. With no job to replay, the sheet says **Nothing to replay yet**.
 
 ## Docs
 
