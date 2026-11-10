@@ -63,20 +63,24 @@ function personNeeded(job: Job): string | undefined {
 	return undefined;
 }
 
-/** A local job of the person's own (never CI, a fix job, a list run's job, which merges its own, or a board or issue job). */
-const ownJob = (job: Job): boolean => !job.ci && !job.pushTo && !job.listRun && job.issue === undefined;
+/** Why a job is not the person's own, one text per class (#262), or undefined for a local job of the person's own. */
+const notOwn = (job: Job): string | undefined =>
+	job.ci ? "a CI job: a person merges its draft PR"
+	: job.pushTo ? "a fix job: it pushes to someone else's branch"
+	: job.listRun ? "a list run's job: the list run merges its own PRs"
+	: job.issue !== undefined ? "an issue job: other people write issues" : undefined;
 
 /** Crew will merge this job's PR itself, so it opens the PR ready for review, not as a draft (owner's ruling, fix round 1). */
-export const mergesItself = (home: string, job: Job): boolean => ownJob(job) && !personNeeded(job) && autoMergeFor(readSettings(home), jobRepo(job));
+export const mergesItself = (home: string, job: Job): boolean => !notOwn(job) && !personNeeded(job) && autoMergeFor(readSettings(home), jobRepo(job));
 
 /**
  * Starts the checks phase for a done job, once, when `autoMerge` is on for its folder (on by default): true when crew may merge. A job
- * that is not the person's own never gets one; a job that needed a person gets the reason instead.
+ * that is not the person's own, or that needed a person, never gets one: it gets the reason instead (#262).
  */
 export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
-	if (job.status !== "done" || job.autoMerge || !ownJob(job) || job.noPr || !mergeOn(d, job)) return false; // no GitHub origin: no PR to merge (#223)
+	if (job.status !== "done" || job.autoMerge || job.noPr || !mergeOn(d, job)) return false; // no GitHub origin: no PR to merge (#223)
 	const pr = prOfUrl(job.prUrl)?.n ?? 0;
-	const why = !pr ? "crew saved no PR for it" : personNeeded(job);
+	const why = notOwn(job) ?? (!pr ? "crew saved no PR for it" : personNeeded(job));
 	job.autoMerge = { phase: why ? "end" : "checks", since: new Date(now(d)).toISOString(), polls: 0, pr, ...(why ? { result: `crew does not merge PR #${pr || "?"} itself: ${why}` } : {}) };
 	if (why) recordCall(d.home, job, "merge", job.autoMerge.result!);
 	d.store.save(job);

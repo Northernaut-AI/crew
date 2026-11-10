@@ -21,6 +21,7 @@ import { jobMetrics, totals, totalsLines } from "../src/metrics.ts";
 import type { Actions, Job } from "../src/types.ts";
 import { readFileSync } from "node:fs";
 import { tempDir } from "./helpers/temp.ts";
+import { autoMergeHtml } from "../src/panel/ui/merge.js";
 
 /** #116 and #189 (ADR 0024): crew merges its own PR behind green required checks, and opens a revert PR when its merge turns the base red. */
 /** Pi's settings with the gate package, so crew has its proof of the gate (`gateProven`); one test takes it away. */
@@ -330,11 +331,6 @@ describe("auto merge (#116)", () => {
 
 	const never: [string, Setup][] = [
 		["autoMerge set off", { settings: { autoMerge: false } }],
-		["a CI job", { job: { ci: { tests: {} } as Job["ci"] } }],
-		["a fix job", { job: { pushTo: "their-branch" } }],
-		["a list run's job (it merges its own)", { job: { listRun: "l202611080000abcd" } }],
-		["a board job (a stranger's issue)", { job: { issue: 12 } }],
-		["an issue job, even one crew opened for your task", { job: { issue: 12, issueOpened: true } }],
 		["a job that is not done", { job: { status: "awaiting_push_approval" } }],
 		["a job whose origin is no GitHub host: pushed, no PR (#223)", { job: { pushUrl: "https://gitlab.com/o/r.git", noPr: true, prUrl: undefined } }],
 	];
@@ -344,6 +340,28 @@ describe("auto merge (#116)", () => {
 			const job = await driveAutoMerge(s.d, s.job.id);
 			assert.equal(job.autoMerge, undefined);
 			assert.deepEqual(s.gh.calls, [], "no gh call at all");
+		});
+	}
+
+	// #262: a job that is not the person's own gets a reason on its job page and in the summary, one text per class, and no gh call.
+	const notOwn: [string, Partial<Job>, RegExp][] = [
+		["a CI job", { ci: { tests: {} } as Job["ci"] }, /a CI job: a person merges its draft PR/],
+		["a fix job", { pushTo: "their-branch" }, /a fix job: it pushes to someone else's branch/],
+		["a list run's job (it merges its own)", { listRun: "l202611080000abcd" }, /a list run's job: the list run merges its own PRs/],
+		["a board job (a stranger's issue)", { issue: 12 }, /an issue job: other people write issues/],
+		["an issue job, even one crew opened for your task", { issue: 12, issueOpened: true }, /an issue job: other people write issues/],
+	];
+	for (const [what, j, why] of notOwn) {
+		test(`records why it does not merge: ${what} (#262)`, async () => {
+			const s = setup({ job: j });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.deepEqual(s.gh.calls, [], "no gh call at all");
+			assert.equal(job.autoMerge?.phase, "end");
+			assert.match(job.autoMerge?.result ?? "", new RegExp(`^crew does not merge PR #7 itself: `));
+			assert.match(job.autoMerge?.result ?? "", why);
+			if (!j.ci) assert.match(s.calls(), /"kind":"merge","text":"crew does not merge PR #7 itself: /, "in the summary"); // a CI job has no summary (recordCall)
+			assert.match(autoMergeHtml(job), /<b>Done<\/b>: crew does not merge PR #7 itself: /, "the job page renders it");
+			assert.equal(job.status, "done");
 		});
 	}
 
