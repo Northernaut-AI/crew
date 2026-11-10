@@ -97,8 +97,8 @@ A repo picks its own image and network in `.crew.json`:
   Windows drive.
 - **macOS:** install Docker Desktop, start it, and check `docker info`. Keep your checkouts under a folder Docker
   Desktop shares (`/Users` is shared by default; Settings, Resources, File sharing). Use VirtioFS file sharing
-  (Settings, General). Not yet verified on a Mac: two sandbox integration tests fail there with "Permission denied
-  on /work" (#60). Where the container cannot write the folder, the write probe at a job's first step sends the
+  (Settings, General). The two sandbox integration tests pass on a Mac (Docker Engine 29.8.2, macOS 27.2.1, #60).
+  Where the container cannot write the folder (another file sharing, rootless Docker, podman), the write probe at a job's first step sends the
   job to the host with a note; add what the note says to #60, or set `"sandbox": "off"` to hide it.
 - Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension installed in Pi. Without
   that extension Pi ignores `CREW_SANDBOX` and bash runs on the host, with the allowed list. So crew reads what Pi

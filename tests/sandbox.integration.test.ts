@@ -8,7 +8,7 @@ import { skipOrFail } from "./e2e/pi-env.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const docker = (args: string[], timeout = 30_000) => spawnSync("docker", args, { encoding: "utf8", timeout, windowsHide: true });
-/** Only for a failure message: who the container runs as and what it sees of its mounts (#60 is not verified on macOS). */
+/** Only for a failure message: who the container runs as and what it sees of its mounts (a failure on another setup, #60). */
 const seenIn = (name: string) => docker(["exec", name, "sh", "-c", "id; ls -lnd /work /work/.git /repo.git 2>&1"]).stdout;
 
 /** Real Docker: a container started with crew's own arguments sees only its folder, at /work, with no network. */
