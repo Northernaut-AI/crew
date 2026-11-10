@@ -1,5 +1,7 @@
 // The panel in a real browser (#228): every screen at phone (390x844) and PC (1440x900) size, light and dark, against a scratch crew home
-// with one fake job per state. Fails on a console error, an error banner (spawn EINVAL, Try again) and sideways scroll.
+// with one fake job per state. Fails on a console error, an error banner (spawn EINVAL, Try again), sideways scroll of the page, and text cut
+// off: a control whose words are wider than it, or a sheet or card whose content runs past its edge. Limit: text that an inner box with
+// overflow: hidden cuts off on purpose (a clamped title) is not checked.
 //   npm run test:ui                      -> exit 0 pass, 1 fail; skips (exit 0) when Playwright is not installed, unless CREW_UI_REQUIRED=1
 //   npm run test:ui -- --shots <folder>  -> also saves a screenshot of each screen
 // The panel token never leaves this process: the page gets it through localStorage, never a URL, and every printed line is redacted.
@@ -15,7 +17,7 @@ try {
 	// require, not import: it also finds a Playwright installed outside this repo through NODE_PATH (CI installs it with --prefix).
 	({ chromium } = require("playwright"));
 } catch {
-	const msg = "ui check: Playwright is not installed. Install it outside the repo (npm install --prefix <dir> playwright, then <dir>/node_modules/.bin/playwright install chromium) and set NODE_PATH=<dir>/node_modules.";
+	const msg = "ui check: Playwright is not installed. Install it outside the repo (npm install --prefix <dir> playwright@1.63.0, as CI, then <dir>/node_modules/.bin/playwright install chromium) and set NODE_PATH=<dir>/node_modules.";
 	if (process.env.CREW_UI_REQUIRED === "1") {
 		console.error(`${msg} CREW_UI_REQUIRED=1, so this fails.`);
 		process.exit(1);
@@ -28,13 +30,17 @@ const shotsAt = process.argv.indexOf("--shots");
 const shots = shotsAt > 0 ? resolve(process.argv[shotsAt + 1] ?? "") : undefined;
 if (shots) mkdirSync(shots, { recursive: true });
 
-// A scratch home for crew, Pi and gh: no real setting, login or credential is read.
+// A scratch home for crew, Pi, gh and Claude Code: no real setting, login or credential is read (gh reads GH_CONFIG_DIR, else %APPDATA% on
+// Windows or XDG_CONFIG_HOME, not HOME). Your CREW_* variables (CREW_PI, CREW_ENGINE, CREW_CLAUDE...) are dropped too.
 const tmp = mkdtempSync(join(tmpdir(), "crew-ui-check-"));
 const home = join(tmp, "crew");
 const repo = join(tmp, "repo");
 for (const d of [join(home, "jobs"), repo, join(tmp, "user"), join(tmp, "pi-agent")]) mkdirSync(d, { recursive: true });
+for (const k of Object.keys(process.env)) if (k.startsWith("CREW_") && k !== "CREW_UI_REQUIRED") delete process.env[k];
+const user = join(tmp, "user");
+Object.assign(process.env, { GH_CONFIG_DIR: join(user, "gh"), XDG_CONFIG_HOME: join(user, "config"), APPDATA: join(user, "appdata"), LOCALAPPDATA: join(user, "localappdata"), CLAUDE_CONFIG_DIR: join(user, "claude") });
 Object.assign(process.env, { CREW_HOME: home, HOME: join(tmp, "user"), USERPROFILE: join(tmp, "user"), PI_CODING_AGENT_DIR: join(tmp, "pi-agent") });
-for (const k of ["TYPESAFE_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"]) delete process.env[k];
+for (const k of ["TYPESAFE_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) delete process.env[k];
 
 const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const PLAN = "## Plan\n\n1. Read `src/auth/login.ts` and find where the session cookie is set.\n2. Add `SameSite=Lax` and `Secure` to the cookie options.\n3. Add a test in `tests/login.test.ts`.\n4. Run `npm test`.\n\n**Risk:** low.";
@@ -72,7 +78,7 @@ const browser = await chromium.launch();
 try {
 	for (const scheme of ["light", "dark"]) {
 		for (const [size, [width, height]] of Object.entries(SIZES)) {
-			const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, deviceScaleFactor: 1 });
+			const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, reducedMotion: "reduce", deviceScaleFactor: 1 }); // no sheet animation: a check or a screenshot sees the sheet as it stays
 			await ctx.addInitScript((t) => localStorage.setItem("crew.token", t), panel.token);
 			const page = await ctx.newPage();
 			let errors = [];
@@ -83,11 +89,18 @@ try {
 			const check = async (name) => {
 				const found = await page.evaluate((words) => {
 					const el = document.documentElement;
-					const text = document.body.innerText;
-					return { sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]") };
+					// No Pi in the scratch home, so Settings says why it lists no models, with the spawn error (fix round 1, I2): expected here.
+					const text = document.body.innerText.replace(/pi --list-models gave no models \(exit -?\d+\): .*/g, "");
+					const root = document.querySelector("dialog[open]") ?? document;
+					const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
+					const what = (e) => `${e.tagName.toLowerCase()}${e.className ? `.${String(e.className).trim().split(/\s+/).join(".")}` : ""} "${(e.textContent ?? "").trim().slice(0, 30)}"`;
+					// Cut text (M7): words wider than their control, or a sheet or card whose content runs past its edge. Screen-reader-only text (1 px) is not.
+					const cut = [...root.querySelectorAll("button, a.btn, label, .chip, .sheet-body, .card, .next, .action-bar")].filter((e) => seen(e) && e.clientWidth > 1 && e.scrollWidth > e.clientWidth + 1).map(what);
+					return { cut, sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]") };
 				}, ERROR_WORDS.source);
 				const label = `${name} (${size}, ${scheme})`;
 				if (found.sideways) problems.push(`${label}: sideways scroll, ${found.sideways}`);
+				for (const c of found.cut) problems.push(`${label}: text cut off in ${c}`);
 				if (found.error || found.retry) problems.push(`${label}: error on screen: ${found.error || "Try again button"}`);
 				for (const e of errors) problems.push(`${label}: ${e}`);
 				errors = [];
@@ -157,4 +170,4 @@ if (problems.length) {
 	for (const p of problems) console.error(`- ${redact(p)}`);
 	process.exit(1);
 }
-console.log(`ui check: ${checked} screens, no console error, error banner or sideways scroll.${shots ? ` Screenshots in ${shots}.` : ""}`);
+console.log(`ui check: ${checked} screens, no console error, error banner, sideways scroll or cut text.${shots ? ` Screenshots in ${shots}.` : ""}`);
