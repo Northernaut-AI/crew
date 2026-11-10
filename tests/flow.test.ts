@@ -944,48 +944,50 @@ describe("crew flow", () => {
 		assert.match(job.note ?? "", /left branch/);
 	});
 
-	test("sandbox job: crew commits each worker round on the host (it counts as progress); the worker is told not to commit", async () => {
-		const no = "Verdict: REQUEST CHANGES\n- [must] fix x";
-		const m = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [no, "Verdict: APPROVE"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
-		m.engine.commits = false;
-		m.engine.leavesChanges = true;
-		const job = await m.crew.approve((await m.crew.start("t", sbxRepo)).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
-		assert.deepEqual(m.actions.crewCommits, ["crew: t", "fix: worker round 2 (crew)"]);
-		assert.equal(job.reviewedSha, "crew2", "the reviewer saw crew's commit");
-		const workers = m.engine.calls.filter((c) => c.role === "worker");
-		for (const w of workers) {
-			assert.match(w.prompt, /Do NOT run git add or git commit: the crew commits every change you leave/);
-			assert.doesNotMatch(w.prompt, /Commit your changes there/);
-		}
+	test("sandbox job: crew commits each worker round on the host (it counts as progress); the worker is told not to commit", () =>
+		withSandboxPi(async () => {
+			const no = "Verdict: REQUEST CHANGES\n- [must] fix x";
+			const m = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [no, "Verdict: APPROVE"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
+			m.engine.commits = false;
+			m.engine.leavesChanges = true;
+			const job = await m.crew.approve((await m.crew.start("t", sbxRepo)).id);
+			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.deepEqual(m.actions.crewCommits, ["crew: t", "fix: worker round 2 (crew)"]);
+			assert.equal(job.reviewedSha, "crew2", "the reviewer saw crew's commit");
+			const workers = m.engine.calls.filter((c) => c.role === "worker");
+			for (const w of workers) {
+				assert.match(w.prompt, /Do NOT run git add or git commit: the crew commits every change you leave/);
+				assert.doesNotMatch(w.prompt, /Commit your changes there/);
+			}
 
-		const idle = make({ planner: [PLAN6], worker: ["w"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
-		idle.engine.commits = false;
-		const stuck = await idle.crew.approve((await idle.crew.start("t", sbxRepo)).id);
-		assert.equal(stuck.status, "needs_human");
-		assert.match(stuck.note ?? "", /worker made no new commits in round 1/);
-		assert.deepEqual(idle.actions.crewCommits, []);
-	});
+			const idle = make({ planner: [PLAN6], worker: ["w"] }, { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
+			idle.engine.commits = false;
+			const stuck = await idle.crew.approve((await idle.crew.start("t", sbxRepo)).id);
+			assert.equal(stuck.status, "needs_human");
+			assert.match(stuck.note ?? "", /worker made no new commits in round 1/);
+			assert.deepEqual(idle.actions.crewCommits, []);
+		}));
 
-	test("sandbox job with runTests: crew runs the tests in the job's container, never on the host (#76)", async () => {
-		const repo = join(home, "sbx-tests");
-		mkdirSync(join(repo, ".git"), { recursive: true });
-		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
-		const engine = new FakeEngine({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
-		const actions = new FakeActions();
-		engine.actions = actions;
-		Object.assign(engine, { commits: false, leavesChanges: true });
-		const docker = new FakeDocker();
-		const host: string[] = [];
-		const crew = new Crew(new Store(home), engine, actions, () => ({ ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "bridge" } }), async (_r, c) => (host.push(c), { exitCode: 0 }), docker);
-		const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
-		assert.deepEqual(host, [], "nothing ran on the host");
-		const execs = docker.calls.filter((c) => c[0] === "exec");
-		assert.equal(execs.length, 2, "before the worker and before the review");
-		for (const e of execs) assert.deepEqual(e, ["exec", "-e", "CI=1", "-w", "/work", `crew-${job.id}`, "sh", "-c", "exec 2>&1\nnpm test"]);
-		assert.equal(job.tested?.exitCode, 0);
-	});
+	test("sandbox job with runTests: crew runs the tests in the job's container, never on the host (#76)", () =>
+		withSandboxPi(async () => {
+			const repo = join(home, "sbx-tests");
+			mkdirSync(join(repo, ".git"), { recursive: true });
+			writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+			const engine = new FakeEngine({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+			const actions = new FakeActions();
+			engine.actions = actions;
+			Object.assign(engine, { commits: false, leavesChanges: true });
+			const docker = new FakeDocker();
+			const host: string[] = [];
+			const crew = new Crew(new Store(home), engine, actions, () => ({ ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "bridge" } }), async (_r, c) => (host.push(c), { exitCode: 0 }), docker);
+			const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
+			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.deepEqual(host, [], "nothing ran on the host");
+			const execs = docker.calls.filter((c) => c[0] === "exec");
+			assert.equal(execs.length, 2, "before the worker and before the review");
+			for (const e of execs) assert.deepEqual(e, ["exec", "-e", "CI=1", "-w", "/work", `crew-${job.id}`, "sh", "-c", "exec 2>&1\nnpm test"]);
+			assert.equal(job.tested?.exitCode, 0);
+		}));
 
 	test("an agent that cannot commit: crew commits each worker round; the worker is told not to commit", async () => {
 		const m = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });

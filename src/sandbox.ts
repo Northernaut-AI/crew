@@ -3,7 +3,7 @@ import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { run } from "./actions.ts";
 import { DEFAULT_SANDBOX, SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig, sandboxSetBy, TEST_TIMEOUT_MS } from "./config.ts";
-import { extensionArgs } from "./engine.ts";
+import { extensionArgs, SANDBOX_UNPROVEN } from "./engine.ts";
 import { sandboxBashProven } from "./gate-proof.ts";
 import type { Engine, Job, TestRunner } from "./types.ts";
 
@@ -235,6 +235,8 @@ export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCl
 		if (cfg.sandboxFrom) job.sandboxFrom = cfg.sandboxFrom;
 	}
 	if (engine) assertSandboxEngine(engine, job.sandboxFrom);
+	// Fix round 2 N4: PiEngine refuses an unproven sandboxed step anyway; say so before a container starts (an image pull can take minutes).
+	if (!sandboxBashProven(process.env, job.repo)) throw new Error(SANDBOX_UNPROVEN);
 	job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
 }
 

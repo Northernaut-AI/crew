@@ -308,6 +308,25 @@ describe("proof that bash runs in the container (#186 review C1)", () => {
 		assert.equal(allowedFor(j), undefined);
 	});
 
+	test("an explicit sandbox with no proof is refused before Docker is asked, not after an image pull (fix round 2 N4)", async () => {
+		await withSandboxPi(async () => {
+			for (const how of ["crew.json", "settings on"] as const) {
+				const docker = new FakeDocker();
+				const j = job({ allowedCommands: ["npm test"] });
+				if (how === "crew.json") writeFileSync(join(j.repo, ".crew.json"), JSON.stringify({ sandbox: { image: "node:24-bookworm-slim" } }));
+				const cfg = loadConfig(j.repo, undefined, { sandbox: how === "settings on" ? "on" : "auto" });
+				await assert.rejects(prepareSandbox(j, cfg, docker, engineWith()), (e: Error) => e.message === SANDBOX_UNPROVEN, how);
+				assert.deepEqual([docker.calls, j.sandbox], [[], undefined], `${how}: no container, no pull`);
+			}
+		}, sandboxPi(GATE_ONLY));
+		const docker = new FakeDocker();
+		const later = job({ sandboxCfg: { ...DEFAULT_SANDBOX }, sandboxFrom: "default", steps: [{ role: "worker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0 }] });
+		mkdirSync(join(later.repo, ".pi"));
+		writeFileSync(join(later.repo, ".pi", "settings.json"), JSON.stringify({ packages: [{ source: "git:github.com/Northernaut-AI/northernaut-pi", autoload: false, extensions: ["-extensions/sandbox-bash.ts"] }] }));
+		await assert.rejects(prepareSandbox(later, auto, docker, engineWith()), (e: Error) => e.message === SANDBOX_UNPROVEN, "a later step of a default job, once the proof is gone");
+		assert.deepEqual(docker.calls, []);
+	});
+
 	test("a sandboxed step's Pi ignores the checkout's own .pi files (--no-approve, fix round 2 N1); a host step's arguments are unchanged", async () => {
 		const repo = checkout();
 		mkdirSync(join(repo, ".pi", "extensions"), { recursive: true });

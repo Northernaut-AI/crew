@@ -11,7 +11,7 @@ import { Crew } from "../src/flow.ts";
 import { ensureSandbox, gitMount, isGitDirName, nestedGitDirs, prepareSandbox, removeSandbox, sandboxRoot, sandboxRunArgs, testRunnerFor } from "../src/sandbox.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
-import { FakeDocker } from "./fake-docker.ts";
+import { FakeDocker, sandboxPi } from "./fake-docker.ts";
 import { PLAN6 } from "./fake-crew.ts";
 import { tempDir } from "./helpers/temp.ts";
 
@@ -110,6 +110,10 @@ const git = (cwd: string, ...args: string[]) => {
 	return r.stdout.trim();
 };
 const SAFE_DIR = ["-e", "GIT_CONFIG_COUNT=1", "-e", "GIT_CONFIG_KEY_0=safe.directory", "-e", "GIT_CONFIG_VALUE_0=*"];
+
+/** Pi with the gate and sandbox-bash: crew refuses a sandboxed step without that proof, before the container starts (#186 fix round 2 N4). */
+process.env.PI_CODING_AGENT_DIR = sandboxPi();
+process.env.CREW_PI = join(process.env.PI_CODING_AGENT_DIR, "no-bin", "pi");
 
 describe("sandbox (local jobs)", () => {
 	test("run args: exact array; a Windows path with spaces stays one -v element", () => {
