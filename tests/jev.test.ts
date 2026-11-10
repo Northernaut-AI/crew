@@ -278,7 +278,7 @@ describe("the Claude Code gate asks Jev last (#205)", () => {
 
 	test("the hook process: Jev's answer through CREW_JEV_CHANNEL and CREW_JEV_TOKEN, logged; a broker gone or silent refuses in time", async (t) => {
 		const snap = tempDir("crew-jev-snap-");
-		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"]) copyFileSync(join(import.meta.dirname, "..", "src", "engines", f), join(snap, f));
+		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "claude-read.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"]) copyFileSync(join(import.meta.dirname, "..", "src", "engines", f), join(snap, f));
 		copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(snap, "gate-rules.ts"));
 		writeFileSync(join(snap, "package.json"), '{ "type": "module" }\n');
 		const log = join(tmp, "hook-log.jsonl");
