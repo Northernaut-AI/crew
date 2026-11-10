@@ -235,6 +235,8 @@ export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCl
 		job.sandboxCfg = job.pushTo && cfg.sandboxFrom !== "settings" ? { ...DEFAULT_SANDBOX } : { image: cfg.sandbox.image, network: cfg.sandbox.network };
 		if (cfg.sandboxFrom) job.sandboxFrom = cfg.sandboxFrom;
 	}
+	// Review N7: a fix job saved before the N5 rule may hold the PR's image and network; only those two change, the job stays in the sandbox.
+	if (job.pushTo && job.sandboxFrom !== "settings") job.sandboxCfg = { ...DEFAULT_SANDBOX };
 	if (engine) assertSandboxEngine(engine, job.sandboxFrom);
 	// Fix round 2 N4: PiEngine refuses an unproven sandboxed step anyway; say so before a container starts (an image pull can take minutes).
 	if (!sandboxBashProven(process.env, job.repo)) throw new Error(SANDBOX_UNPROVEN);

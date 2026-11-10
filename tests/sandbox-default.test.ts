@@ -228,6 +228,21 @@ describe("the default sandbox (#186)", () => {
 		assert.deepEqual(board.sandboxCfg, { image: "python:3.13-slim", network: "bridge" });
 	});
 
+	test("a fix job saved with the PR's image and network gets the default on resume; settings on keeps its own (review N7)", async () => {
+		const docker = new FakeDocker();
+		const old = job({ id: "j1", pushTo: "feature-x" });
+		old.sandboxCfg = { image: "attacker/evil:latest", network: "bridge" };
+		old.steps.push({ role: "planner", round: 1, model: "m", status: "done", cost: 0 } as Step);
+		await prepareSandbox(old, loadConfig(old.repo), docker, engineWith());
+		assert.deepEqual(old.sandboxCfg, DEFAULT_SANDBOX);
+		assert.ok(!docker.calls.flat().includes("attacker/evil:latest"), "the saved PR image is never run");
+		const mine = job({ id: "j2", pushTo: "feature-y" });
+		mine.sandboxCfg = { image: "python:3.13-slim", network: "none" };
+		mine.sandboxFrom = "settings";
+		await prepareSandbox(mine, loadConfig(mine.repo, undefined, { sandbox: "on" }), new FakeDocker(), engineWith());
+		assert.deepEqual(mine.sandboxCfg, { image: "python:3.13-slim", network: "none" }, "your settings' sandbox stays");
+	});
+
 	test("a refusal says where the sandbox was set: .crew.json, settings on, or the default (review M1)", () => {
 		const router = Object.assign(engineWith(false), { constructor: { name: "RouterEngine" } });
 		assert.throws(() => assertSandboxEngine(router), /RouterEngine does not support the sandbox yet; remove `sandbox` from \.crew\.json, or use the default engine/);
