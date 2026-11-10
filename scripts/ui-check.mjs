@@ -6,7 +6,7 @@
 //   npm run test:ui -- --shots <folder>  -> also saves a screenshot of each screen
 // The panel token never leaves this process: the page gets it through localStorage, never a URL, and every printed line is redacted.
 // No shell and no POSIX path: it runs on Windows too.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -40,7 +40,7 @@ for (const k of Object.keys(process.env)) if (k.startsWith("CREW_") && k !== "CR
 const user = join(tmp, "user");
 Object.assign(process.env, { GH_CONFIG_DIR: join(user, "gh"), XDG_CONFIG_HOME: join(user, "config"), APPDATA: join(user, "appdata"), LOCALAPPDATA: join(user, "localappdata"), CLAUDE_CONFIG_DIR: join(user, "claude") });
 Object.assign(process.env, { CREW_HOME: home, HOME: join(tmp, "user"), USERPROFILE: join(tmp, "user"), PI_CODING_AGENT_DIR: join(tmp, "pi-agent") });
-for (const k of ["TYPESAFE_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) delete process.env[k];
+for (const k of ["TYPESAFE_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "CREW_PI", "CREW_ENGINE"]) delete process.env[k];
 
 const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const PLAN = "## Plan\n\n1. Read `src/auth/login.ts` and find where the session cookie is set.\n2. Add `SameSite=Lax` and `Secure` to the cookie options.\n3. Add a test in `tests/login.test.ts`.\n4. Run `npm test`.\n\n**Risk:** low.";
@@ -152,6 +152,60 @@ try {
 				await page.waitForSelector("dialog[open] [data-board]", { timeout: 10_000 });
 			});
 			await page.keyboard.press("Escape");
+			// C1: Agent engine sits over the skips it changes. Here every role runs on anthropic/*, so Claude Code has its gate proof, and Pi
+			// (the saved engine) has none: picking Claude Code turns both skips on, a line under the menu says so, and Save writes no skip.
+			const settingsFile = join(home, "settings.json");
+			await visit("settings-engine-skips", async () => {
+				const { DEFAULTS } = await import("../src/config.ts");
+				writeFileSync(settingsFile, JSON.stringify({ models: Object.fromEntries(Object.keys(DEFAULTS.models).map((r) => [r, "anthropic/claude-sonnet-5-5"])) }));
+				try {
+					await go("jobs");
+					await go("settings/approvals");
+					if (await page.isChecked("#s-skip-plan")) throw new Error("Pi has no proof here, so the skips start off");
+					await page.selectOption("#s-engine", "claude");
+					const line = page.locator("#s-engine-skips");
+					await line.waitFor({ state: "visible", timeout: 5000 });
+					if (!/plan approval skipped, push approval skipped/.test(await line.textContent())) throw new Error(`the line under the engine says: ${await line.textContent()}`);
+					if (!(await page.isChecked("#s-skip-plan")) || !(await page.isChecked("#s-skip-push"))) throw new Error("the switches did not follow Claude Code's proof");
+					await page.click("[data-save-settings]");
+					await page.getByText("Changes saved.").waitFor({ timeout: 10_000 });
+					const saved = JSON.parse(readFileSync(settingsFile, "utf8"));
+					if (saved.engine !== "claude" || "skipPlanApproval" in saved || "skipPushApproval" in saved) throw new Error(`settings.json after the save: ${JSON.stringify({ ...saved, models: "..." })}`);
+				} finally {
+					rmSync(settingsFile, { force: true });
+				}
+			});
+			// I1 and I2: a change you did not save is marked, named next to Save changes, and kept through a data change and a section change.
+			const doneFile = join(home, "jobs", `${JOBS.done[0]}.json`);
+			const doneJob = readFileSync(doneFile, "utf8");
+			await visit("settings-unsaved-kept", async () => {
+				await go("jobs");
+				await go("settings/spend");
+				await page.fill("#s-spend-cap", "7");
+				writeFileSync(doneFile, JSON.stringify({ ...JSON.parse(doneJob), costTotal: 3.3 })); // the spend changes: the panel gets a change event
+				await page.waitForTimeout(1500);
+				await go("settings/approvals");
+				const also = page.locator("#s-also");
+				await also.waitFor({ state: "visible", timeout: 5000 });
+				if (!/Also saves: Spending cap/.test(await also.textContent())) throw new Error(`next to Save changes: ${await also.textContent()}`);
+				await go("settings");
+				await page.locator('[data-unsaved="spend"]').waitFor({ state: "visible", timeout: 5000 });
+				await go("settings/spend");
+				const cap = await page.inputValue("#s-spend-cap");
+				if (cap !== "7") throw new Error(`the cap you typed is gone: "${cap}"`);
+			});
+			writeFileSync(doneFile, doneJob);
+			await visit("settings-error-goes-to-field", async () => {
+				await go("jobs");
+				await go("settings/answers");
+				await page.fill("#s-summary", "5000");
+				await go("settings/issues");
+				await page.click("[data-save-settings]");
+				await page.waitForFunction(() => location.hash === "#settings/answers" && document.activeElement?.id === "s-summary", null, { timeout: 10_000 });
+				if (!/whole number of minutes/.test(await page.locator("#s-error").textContent())) throw new Error("no reason under Save changes");
+				if (existsSync(settingsFile)) throw new Error("a refused save wrote settings.json");
+			});
+			await go("jobs");
 			// The sheets: New job and the plan's Approve, the ones a person opens most; Run benchmark with its estimate; Clear finished.
 			await visit("new-job", async () => {
 				await go("jobs");
