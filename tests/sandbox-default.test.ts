@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -10,7 +10,7 @@ import { Crew } from "../src/flow.ts";
 import { usePrecedents } from "../src/flow-auto.ts";
 import { allowedFor } from "../src/flow-steps.ts";
 import { gateProven, sandboxBashProven } from "../src/gate-proof.ts";
-import { sandboxCheck, type Exec } from "../src/panel/health.ts";
+import { checkHealth, sandboxCheck, type Exec } from "../src/panel/health.ts";
 import { sandboxText } from "../src/panel/ui/thread.js";
 import { newJob } from "../src/flow-new-job.ts";
 import { assertSandboxEngine, type DockerCli, dockerProblem, prepareSandbox, probeDocker } from "../src/sandbox.ts";
@@ -348,13 +348,36 @@ describe("where the person sees it (#186)", () => {
 		assert.match((await sandboxCheck(exec({ code: 0, out: "27" }, set), "off")).detail, /^off: set in Settings/);
 		assert.equal(set.length, 0, "no docker call when it is off");
 		assert.equal((await sandboxCheck(exec({ code: 1, out: "" }), "on")).status, "fail");
+		assert.match((await sandboxCheck(exec({ code: -1, out: "spawn docker ENOENT" }), undefined)).hint ?? "", /^Local jobs run without the sandbox, each with a note\. Install Docker Desktop/, "not installed: install it (review M4)");
 	});
 
-	test("the job's details say whether it ran in the sandbox, and why not; the drawer escapes it", () => {
+	test("the Health row follows the engine new jobs start on and the proof that Pi loads sandbox-bash, before Docker (review M2)", async () => {
+		const seen: string[] = [];
+		const up = exec({ code: 0, out: "27.3.1\n" }, seen);
+		const claude = await sandboxCheck(up, undefined, "claude");
+		assert.deepEqual([claude.status, claude.detail], ["warn", "off: the Claude Code engine cannot use the sandbox"]);
+		assert.match(claude.hint ?? "", /Start new jobs on the northernaut-pi engine, or set "sandbox": "off"/);
+		const unproven = await sandboxCheck(up, undefined, "pi", false);
+		assert.deepEqual([unproven.status, unproven.detail], ["warn", "off: crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings"]);
+		assert.equal((await sandboxCheck(up, "on", "pi", false)).status, "fail", "settings on: its steps would be refused");
+		assert.deepEqual(seen, [], "no docker call when the sandbox could not be used anyway");
+	});
+
+	test("the Sandbox row in the System tab's checks: on, the engine, the proof (review M8)", async () => {
+		const home = tmp("crew-sbxdef-health-");
+		for (const d of ["jobs", "worktrees", "panel/runs"]) mkdirSync(join(home, d), { recursive: true });
+		const docker: Exec = async (cmd, args) => (cmd === "docker" && args[0] === "info" ? { code: 0, out: "27.3.1\n" } : { code: -1, out: "not found" });
+		const row = async (piDir: string) => (await checkHealth({ home, piDir, exec: docker, env: { CREW_PI: "pi" }, piRepo: join(home, "no-pi") })).find((c) => c.id === "sandbox");
+		assert.deepEqual(await row(sandboxPi()), { id: "sandbox", name: "Sandbox", status: "ok", detail: "on (Docker 27.3.1)" });
+		assert.match((await row(sandboxPi({ source: "git:github.com/Northernaut-AI/northernaut-pi", extensions: ["extensions/permission-gate.ts"] })))?.detail ?? "", /^off: crew cannot see northernaut-pi's sandbox-bash/);
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ engine: "claude" }));
+		assert.equal((await row(sandboxPi()))?.detail, "off: the Claude Code engine cannot use the sandbox");
+	});
+
+	test("the job's details say whether it ran in the sandbox, and why not (the drawer itself: scripts/ui-check.mjs, review M8)", () => {
 		assert.equal(sandboxText({ sandboxCfg: DEFAULT_SANDBOX }), "on: node:24-bookworm-slim, no network");
 		assert.equal(sandboxText({ sandboxCfg: { image: "my/img", network: "bridge" } }), "on: my/img, with network");
 		assert.equal(sandboxText({ sandboxOff: "Docker is not running" }), "off: Docker is not running");
 		assert.equal(sandboxText({}), undefined, "a CI job, or one saved before #186");
-		assert.match(readFileSync(new URL("../src/panel/ui/thread-view.js", import.meta.url), "utf8"), /<dt>Engine<\/dt><dd>\$\{esc\(j\.engine \?\? "default"\)\}<\/dd>\$\{sandboxText\(j\) \? `<dt>Sandbox<\/dt><dd>\$\{esc\(sandboxText\(j\)\)\}<\/dd>` : ""\}/);
 	});
 });

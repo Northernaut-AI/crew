@@ -274,11 +274,25 @@ try {
 				await page.locator("#opt-sheet [data-options-done]").last().click();
 				await page.waitForSelector(".composer p.bad-text:not(#nj-error)", { timeout: 10_000 });
 			});
+			/** The open drawer's facts must say `want`: whether the job ran in the sandbox (#186), as plain text. */
+			const drawerSays = async (label, want) => {
+				const facts = await page.locator(".drawer:not([hidden]) dl.facts").innerText();
+				if (!facts.replace(/\s+/g, " ").includes(want)) problems.push(`${label} (${size}, ${scheme}): the details do not say "${want}"`);
+			};
 			await visit("details-drawer", async () => {
 				await go(`job/${JOBS.done[0]}`);
 				await page.locator(".th-details").click();
 				await page.waitForSelector(".drawer:not([hidden]) #details-title", { timeout: 10_000 });
 				await targets("details drawer", ".drawer");
+				await drawerSays("details drawer", "Sandbox on: node:24-bookworm-slim, no network");
+			});
+			await page.keyboard.press("Escape");
+			// The off reason is shown as text: the markup check flags an img element.
+			await visit("details-drawer-sandbox-off", async () => {
+				await go(`job/${JOBS.xss[0]}`);
+				await page.locator(".th-details").click();
+				await page.waitForSelector(".drawer:not([hidden]) #details-title", { timeout: 10_000 });
+				await drawerSays("details drawer, sandbox off", 'Sandbox off: <img src=x onerror="window.__xss=8">');
 			});
 			await page.keyboard.press("Escape");
 			// Ruling: a typed note goes only with a button answer. It must reach the Deny sheet's reason, and Allow once must start on Only this job.
