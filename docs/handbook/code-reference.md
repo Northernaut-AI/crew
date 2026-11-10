@@ -72,8 +72,8 @@ src/
   revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
   improve/          crew improve
-  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
+  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, health.ts, pi.ts
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -662,6 +662,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | Name | Purpose |
 | --- | --- |
 | `statsMain` | `crew stats [--days N] [--folder X] [--json]`: the step table, the spending cap and the outcome metrics; `--json` has them under `outcomes`. |
+| `benchPlan` | What `crew bench` would replay and may cost: the job ids, the estimate (their own cost), the cap, and the jobs whose tests run on this machine. `benchMain` prints it; the panel's Run benchmark sheet shows it (#228). |
 | `benchMain` | `crew bench`: picks the jobs, prints the estimate and the cap, and runs only with `--yes` (and not while crew's spending cap is reached). Returns the exit code: 1 when the run did not finish. |
 | `realBench` | The bench `--yes` runs: CREW_ENGINE's engine, `GitTrialEnv`, the settings' config, the host test runner. |
 
@@ -1276,6 +1277,25 @@ The panel's PR actions, moved from `src/panel/runner.ts` for its file limit.
 | --- | --- |
 | `prCommand` | The argv of `merge`, `pr-ready` and `fix-pr`: the PR number and full commit id checked, `--reviews` or `--conflicts` (one at most) for a fix job. |
 
+## src/panel/bench-command.ts
+
+The panel's Run benchmark (#228), moved out of `runner.ts` and `server.ts` for their file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `benchEstimate` | `GET /api/bench`: `benchPlan` of the jobs `crew bench` replays by default, at its default cap. |
+| `benchCommand` | The `bench` action's argv: `crew bench --jobs <ids> --yes`, exactly the jobs the sheet showed (1 to 50 checked ids). |
+
+## src/panel/archive.ts
+
+Clear finished on the Jobs tab (#228): the panel's own list of hidden job ids, `<CREW_HOME>/panel/archived.json`. A job file never changes.
+
+| Name | Purpose |
+| --- | --- |
+| `archivedIds` | The archived ids. A file that is not a list of job ids is an error that says to fix or remove it. |
+| `markArchived` | `GET /api/jobs`: each archived job with `archived: true`. |
+| `setArchived` | `POST /api/archive`: archive finished jobs (`next` is `none`), or put jobs back; the file is written through a rename. |
+
 ## src/panel/list-command.ts
 
 The panel's `list` action (#96), and Start job's `board --issue` (#123).
@@ -1316,7 +1336,7 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `defaultPiDir` | Pi's folder. |
 | `piVersionArgs`, `piCommandArgs` | The command that asks Pi for its version, and any Pi command with its arguments. A `.cmd` goes through `cmd.exe`. |
 | `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
-| `realExec` | Runs a command with no shell, for at most 5 seconds. |
+| `realExec` | Runs a command with no shell, for at most 5 seconds. A spawn that throws at once (a `.cmd` on Windows, #227) is a failed result, never a rejection. |
 | `mcpServerNames` | Names only, never values. |
 | `configuredProviders` | The providers of the models jobs run with by `settings.json`, for the Provider logins row (#212): each role's model and fallback after the global models, and after each folder's on top (`layerModels`), so a default every role replaces is not asked; a name with no `provider/` part is skipped; no `.crew.json`. With the Claude Code engine, `anthropic` is left out. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
@@ -1352,6 +1372,7 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `canRaiseCap` | True if a job can continue with a higher cap. |
 | `nextHint` | The next-step sentence. |
 | `explainStop` | Why a failed or needs-you job stopped, and what to do: provider error, commands the gate blocked, failing tests. |
+| `stopText` | Why a job failed: its note, else the error of its newest step that has one, else "no error text" (#228). |
 | `isWaiting` | True when the job's `next` says that a person must act. |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
 | `pathArg` | A path from a job file, ready to paste into a shell, or nothing if it holds shell characters. |
@@ -1587,6 +1608,14 @@ The System page's **Outcomes** card (#177). No DOM access: the tests import it. 
 | `CAUSE_LABELS` | The words for each cause of a person touch. |
 | `outcomeRows` | The rows of one total; unknown stays unknown. |
 | `outcomesHtml` | The card: a table for all folders, and a `<details>` per folder. |
+
+## src/panel/ui/bench.js
+
+The System page's **Benchmark** (#228).
+
+| Name | Purpose |
+| --- | --- |
+| `benchSection` | The section and its **Run benchmark** button. The button reads `GET /api/bench` and opens the sheet: the jobs, the estimate, the cap, the CLI's warnings and the command; its confirm is a `data-do="bench"` button, so `app.js` runs it and follows the output. |
 
 ## src/panel/ui/docs.js
 
