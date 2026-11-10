@@ -2,6 +2,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "
 import { join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
+import { applyOwnerRules, checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRulesFor } from "./owner-rules.ts";
 import { checkGlobs, cleanExclude, cleanGlobs, dropOrphans, MAX_SETTINGS_TIER2_GLOBS, pairProblem } from "./tier2-lists.ts";
 export { cleanGlobs, globProblem, MAX_GLOB_LENGTH, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
@@ -10,7 +11,7 @@ import type { Role } from "./types.ts";
  * Your own settings for this machine: `<CREW_HOME>/settings.json`. Outside every checkout on purpose, because a
  * worker can write `.crew.json`, so nothing that removes an approval may ever be read from a repo.
  */
-export interface CrewSettings {
+export interface CrewSettings extends OwnerRules {
 	/** New local jobs pass the plan with no person. A job's own flag beats it. */
 	skipPlanApproval?: boolean;
 	/** New local jobs push and open a PR on an approving review with no person. A job's own flag beats it. */
@@ -88,7 +89,7 @@ export interface CrewSettings {
 }
 
 /** One folder's settings under `repos`. */
-export interface RepoSettings {
+export interface RepoSettings extends OwnerRules {
 	models?: ModelSettings;
 	tier2Paths?: string[];
 	/** Added to the global `tier2Exclude` for this folder: both lists apply. */
@@ -103,7 +104,7 @@ export const SPEND_WINDOWS = ["day", "month", "total"] as const;
 export type SpendWindow = (typeof SPEND_WINDOWS)[number];
 
 /** What the panel may send to change the settings. */
-export interface SettingsUpdate {
+export interface SettingsUpdate extends OwnerRules {
 	skipPlanApproval?: boolean;
 	skipPushApproval?: boolean;
 	autoApprove?: boolean;
@@ -178,7 +179,8 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
+	checkOwnerRules(v, "");
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
 	checkTier2(v.tier2);
@@ -199,8 +201,9 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 		for (const [repo, entry] of Object.entries(v.repos)) {
 			if (!isLocalPath(repo)) throw new Error(`repos: ${repo} must be an absolute local path without ..`);
 			if (!isPlainObject(entry)) throw new Error(`repos: ${repo} must be an object`);
-			for (const key of Object.keys(entry)) if (!["models", "tier2Paths", "tier2Exclude", "autoAnswer", "autoMerge"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
+			for (const key of Object.keys(entry)) if (![...OWNER_KEYS, "models", "tier2Paths", "tier2Exclude", "autoAnswer", "autoMerge"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
 			for (const key of ["autoAnswer", "autoMerge"]) if (entry[key] !== undefined && typeof entry[key] !== "boolean") throw new Error(`repos: ${repo}: ${key} must be true or false`);
+			checkOwnerRules(entry, `repos: ${repo}: `);
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
 			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
 			if (entry.tier2Exclude !== undefined) cleanExclude(entry.tier2Exclude, `repos: ${repo}: tier2Exclude`, true);
@@ -232,6 +235,9 @@ export function settingsTier2(settings: CrewSettings, repo: string, platform: No
 /** `autoAnswer` for a job's main checkout: the folder's own value, else the global one, else on (#208). */
 export const autoAnswerFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoAnswer ?? settings.autoAnswer ?? true;
 
+/** The owner's rules that apply to a job's main checkout (ADR 0029). */
+export const ownerRulesOf = (settings: CrewSettings, folder: string) => ownerRulesFor(settings, repoEntry(settings, folder));
+
 /** `autoMerge` for a job's main checkout: the folder's own value, else the global one, else on (#116, owner's ruling; it still needs proof of the gate). */
 export const autoMergeFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoMerge ?? settings.autoMerge ?? true;
 
@@ -261,7 +267,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine"].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", ...OWNER_KEYS].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.engine !== undefined) {
@@ -294,13 +300,14 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	}
 	if (update.repo !== undefined) {
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
-		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined && update.autoMerge === undefined) throw new Error("repo needs models, tier2Paths, tier2Exclude, autoAnswer or autoMerge");
+		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined && update.autoMerge === undefined && !OWNER_KEYS.some((k) => update[k] !== undefined)) throw new Error("repo needs models, tier2Paths, tier2Exclude, autoAnswer, autoMerge, allowedCommands, approvals or askOnly");
 		const repo = resolve(update.repo);
 		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models. A key written another way (#82) is that entry.
 		const { [repoKey(next, repo) ?? repo]: old, ...others } = next.repos ?? {};
 		const entry: RepoSettings = { ...old };
 		if (update.autoAnswer !== undefined) entry.autoAnswer = update.autoAnswer; // the folder's own value (#208)
 		if (update.autoMerge !== undefined) entry.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
+		applyOwnerRules(entry, update, true); // the owner's rules (ADR 0029)
 		const models = update.models === undefined ? undefined : checkModels(update.models, "models");
 		if (models) {
 			if (Object.keys(models).length) entry.models = models;
@@ -322,6 +329,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	} else {
 		if (update.autoAnswer !== undefined) next.autoAnswer = update.autoAnswer; // the layers before a person (#208): the panel can already grant
 		if (update.autoMerge !== undefined) next.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
+		applyOwnerRules(next, update, false);
 		if (update.models !== undefined) {
 			const models = checkModels(update.models, "models");
 			if (Object.keys(models).length) next.models = models;

@@ -6,6 +6,7 @@ import { hasJevKey, hasWrapper, knownJevKey } from "./engines/jev.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { recordDecisions } from "./decisions.ts";
 import { personAnswered } from "./flow-auto.ts";
+import { refuseUnlisted } from "./list-mode.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
 import { personEvent } from "./job-events.ts";
 import { withJobLock } from "./job-lock.ts";
@@ -87,7 +88,8 @@ export function parkOn(job: Job, step: Step, before?: string): string | undefine
 	if (job.ci) return undefined;
 	const done = new Set([...(job.deniedCommands ?? []), ...(job.ranByPerson ?? []), ...(step.granted ?? [])]);
 	const rejected = new Set(job.precedents?.rejected ?? []);
-	const all = [...(step.asks ?? []), ...(step.ungrantable ?? [])].filter((a) => !done.has(a.command));
+	const asked = [...(step.asks ?? []), ...(step.ungrantable ?? [])].filter((a) => !done.has(a.command));
+	const all = job.askOnly ? refuseUnlisted(job, step, asked) : asked; // the list mode parks only what `askOnly` names (ADR 0029)
 	if (!all.length) return undefined;
 	if (all.every((a) => rejected.has(a.command))) { // only commands you rejected before: denied, no park
 		job.deniedCommands = [...new Set([...(job.deniedCommands ?? []), ...all.map((a) => a.command)])];
