@@ -83,10 +83,11 @@ A repo picks its own image and network in `.crew.json`:
   for you, commands have no network (`npm install` fails in a step), and for `crew run` jobs the allowed list of
   `product-pack.yml` commands applies (#69). `crew board` and fix jobs also run in the container, but get the
   allowed list (and the repo's scripts) only when the repo's `.crew.json` sets the `sandbox` (a board job), or your
-  settings say `"on"` (a fix job, whose `.crew.json` comes from the PR's author): they act on other people's issue
-  text and code. A `.crew.json` sandbox with no proof that Pi loads `sandbox-bash` (a `CREW_PI` of your own, for
-  example) now refuses every step at once, before Docker starts anything. Jobs that were running keep running as
-  before. To keep the old way, set `"sandbox": "off"` in crew's `settings.json`.
+  settings say `"on"` (a fix job, whose `.crew.json` comes from the PR's author; its container always has the
+  default image and no network): they act on other people's issue text and code. A `.crew.json` sandbox with no proof that Pi loads `sandbox-bash` (a `CREW_PI` of your own, for
+  example) now refuses every step at once, before Docker starts anything; settings `"off"` does not change that:
+  remove `sandbox` from `.crew.json`, or install `sandbox-bash`. Jobs that were running keep running as before. To
+  keep the old way for the default sandbox, set `"sandbox": "off"` in crew's `settings.json`.
 - **Allow for this repo** given in a job that ran in the sandbox is kept as given in the sandbox: a later job runs
   it with no Jev check only when that job runs in a sandbox with no network too; on the host, or with
   `network: "bridge"`, the command goes through the gate's checks, and the judge does not see it as an earlier

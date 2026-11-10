@@ -125,6 +125,12 @@ Changes after review (fix round 2), all fail closed:
 - **Fix jobs.** A fix job reads `.crew.json` from the PR's head, which the PR's author wrote; a `sandbox` there runs
   the job in a container but widens nothing. Only the person's settings `"on"` widen a fix job.
 
+Fix round 3: a fix job's container never takes its image or network from the PR head either. It gets the person's
+settings sandbox (`sandboxFrom: "settings"`), else `DEFAULT_SANDBOX` (the default image, `network: "none"`). Before,
+the PR's author could name an image (its ENTRYPOINT runs at `docker run`, its programs run every gated command) and
+`network: "bridge"`, with the worktree and the shared git folder mounted, before any approval. A repo that needs
+another image gets the default one for fix jobs.
+
 Consequences: with Docker running and `sandbox-bash` proven, a person who upgrades gets the sandbox's behaviour on
 every local job on the Pi engine (crew commits each worker round; a nested `.git` stops the job; no network for
 commands; for `crew run` jobs the allowed list applies, #69). Error texts name where the sandbox was set (the
