@@ -23,6 +23,8 @@ export interface BoardIssue {
 	updatedAt?: string;
 	/** Issues this one is blocked by, with their state. */
 	blockers: { number: number; open: boolean }[];
+	/** Logins assigned on GitHub (#275). Absent: not read. */
+	assignees?: string[];
 }
 
 /** When the person last looked at each issue: GitHub's `updatedAt` as the panel showed it (#96, #123). */
@@ -122,7 +124,7 @@ async function withBlockers(i: any, repo: string): Promise<BoardIssue> {
 	const deps = await allPages(`repos/{owner}/{repo}/issues/${i.number}/dependencies/blocked_by?per_page=100`, repo);
 	return {
 		number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
-		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number, updatedAt: i.updated_at,
+		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number, updatedAt: i.updated_at, assignees: (i.assignees ?? []).map((a: any) => a.login),
 		blockers: deps.map((d) => ({ number: d.number, open: d.state === "open" })),
 	};
 }
@@ -149,11 +151,16 @@ export class GhBoard {
 		return i.state === "open" && !i.pull_request ? withBlockers(i, repo) : undefined;
 	}
 
+	/** The logged-in gh user. */
+	async login(repo: string): Promise<string> {
+		return (await gh(["api", "user", "--jq", ".login"], repo)).trim();
+	}
+
 	/** Assigns the logged-in user. False when they were assigned already, so a cancel leaves it alone. `slug`: when the issue is not in `repo`'s own GitHub repo. */
 	async assign(repo: string, number: number, slug?: string): Promise<boolean> {
 		const other = slug ? ["-R", slug] : [];
-		const [login, issue] = await Promise.all([gh(["api", "user", "--jq", ".login"], repo), gh(["issue", "view", String(number), ...other, "--json", "assignees"], repo)]);
-		if ((JSON.parse(issue) as { assignees: { login: string }[] }).assignees.some((a) => a.login === login.trim())) return false;
+		const [login, issue] = await Promise.all([this.login(repo), gh(["issue", "view", String(number), ...other, "--json", "assignees"], repo)]);
+		if ((JSON.parse(issue) as { assignees: { login: string }[] }).assignees.some((a) => a.login === login)) return false;
 		await gh(["issue", "edit", String(number), ...other, "--add-assignee", "@me"], repo);
 		return true;
 	}
@@ -237,6 +244,7 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 		const kept = takeBack(dirname(store.dir), repo, issue.number); // a start clears a proposal's record; a board pass never starts a recorded issue (#137)
 		if (kept) warnings.push(kept);
 		const assignedByCrew = await github.assign(repo, issue.number).catch((e) => {
+			if (listRun) throw new Error(`#${issue.number} could not be assigned to you: ${e.message}`); // a list run never works an issue it did not claim (#275)
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;
 		});
