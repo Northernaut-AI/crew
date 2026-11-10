@@ -44,6 +44,22 @@ If you start Pi through a command of your own, set `CREW_PI` to it:
 export CREW_PI=/path/to/your-pi
 ```
 
+The command must pass `auth <subcommand>` through to Pi with `auth` as the **first** argument: crew runs `$CREW_PI auth print-api-key --provider typesafe` (and `auth check`) to find your Typesafe login for Jev. A wrapper that puts options in front breaks that, so let it special-case `auth` **at the top, before any `set --` that changes `$1`**:
+
+```sh
+case "$1" in auth) exec /absolute/path/to/pi "$@";; esac
+```
+
+On Windows, in a `.cmd` wrapper:
+
+```bat
+@if /i "%~1"=="auth" (call "C:\path\to\pi.cmd" %* & exit /b)
+```
+
+Call Pi by its absolute path: a wrapper that is itself named `pi` and comes first on `PATH` would call itself again and loop.
+
+If the command fails on `auth`, crew asks plain `pi` once more (the login is in Pi's auth store either way), and the permission-gate warning says so when both fail (#253).
+
 The panel keeps this variable for the `crew` profile. See [Profiles](panel.md#profiles).
 
 ## Run your first job

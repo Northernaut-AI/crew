@@ -20,8 +20,15 @@ export interface CrewConfig {
 	worktreeCopy: string[];
 	/** crew board: command run in each new worktree, as argv without a shell (e.g. ["bun", "install", "--frozen-lockfile"]). */
 	worktreeSetup: string[];
-	/** Local jobs: run each job's `bash` tool in its own Docker container (see src/sandbox.ts). Absent: off. */
+	/** Local jobs: run each job's `bash` tool in its own Docker container (see src/sandbox.ts). Absent: `sandboxDefault` decides. */
 	sandbox?: SandboxConfig;
+	/**
+	 * From crew's settings only, never `.crew.json` (#186): with no `sandbox`, `auto` runs a local job in DEFAULT_SANDBOX when Docker answers,
+	 * `off` never. Absent (no settings read, as in tests): off, the opt-in from before.
+	 */
+	sandboxDefault?: "auto" | "off";
+	/** `settings`: `sandbox` is DEFAULT_SANDBOX because crew's settings say `on` (#186), not the repo's `.crew.json`. From the settings only. */
+	sandboxFrom?: "settings";
 }
 
 /** A model per role, for the roles it names. */
@@ -36,6 +43,13 @@ export interface SandboxConfig {
 	/** "none" (default): no network inside the container. */
 	network: "none" | "bridge";
 }
+
+/** The sandbox a local job gets with no `.crew.json` `sandbox` (#186, settings `sandbox`): the README's image, no network. */
+export const DEFAULT_SANDBOX: SandboxConfig = { image: "node:24-bookworm-slim", network: "none" };
+
+/** How to turn a sandbox off where it was set (#186 review M1): settings `on`, crew's default, or (absent) the repo's `.crew.json`. */
+export const sandboxSetBy = (from?: "default" | "settings"): string =>
+	from === "settings" ? `remove "sandbox": "on" from crew's settings.json` : from === "default" ? `set "sandbox": "off" in crew's settings.json` : "remove `sandbox` from .crew.json";
 
 /**
  * Arc UI library tools (MCP server "arc" in ~/.pi/agent/mcp.json). All read-only:
@@ -181,10 +195,10 @@ export function layerModels(base: Record<Role, string>, layers: (ModelSettings |
  * `models` (CI only, from CREW_MODELS): the operator's models replace the repo's and the defaults, and the
  * repo may not raise maxReviewRounds above the default (each round is spent on the operator's key).
  */
-export function loadConfig(repo: string, models?: Record<Role, string>, layers: { global?: ModelSettings; folder?: ModelSettings } = {}): CrewConfig {
+export function loadConfig(repo: string, models?: Record<Role, string>, layers: { global?: ModelSettings; folder?: ModelSettings; sandbox?: "auto" | "on" | "off" } = {}): CrewConfig {
 	const local = repoConfig(repo);
 	const fromSettings = !!(layers.global || layers.folder);
-	if (!local && !models && !fromSettings) return DEFAULTS;
+	if (!local && !models && !fromSettings && !layers.sandbox) return DEFAULTS;
 	const source = fromSettings ? ".crew.json or crew settings" : ".crew.json";
 	const cfg: CrewConfig = {
 		...DEFAULTS,
@@ -194,6 +208,11 @@ export function loadConfig(repo: string, models?: Record<Role, string>, layers: 
 		tools: { ...DEFAULTS.tools, ...(local?.tools ?? {}) },
 	};
 	if (cfg.sandbox && typeof cfg.sandbox === "object") cfg.sandbox = { ...cfg.sandbox, network: "network" in cfg.sandbox ? cfg.sandbox.network : "none" }; // .crew.json may leave it out
+	// A worker can write .crew.json: only crew's settings choose the default, and say where a sandbox came from (#186).
+	delete cfg.sandboxDefault;
+	delete cfg.sandboxFrom;
+	if (layers.sandbox === "on" && !cfg.sandbox) Object.assign(cfg, { sandbox: { ...DEFAULT_SANDBOX }, sandboxFrom: "settings" }); // as a `.crew.json` sandbox: Docker missing fails the job
+	else if (layers.sandbox && layers.sandbox !== "on") cfg.sandboxDefault = layers.sandbox;
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
 	return validateConfig(cfg, source);
 }

@@ -229,3 +229,14 @@ test("#209: a Pi step gets no ssh agent, askpass or credential helper, in any le
 	assert.deepEqual([ci.GCM_INTERACTIVE, ci.GCM_CREDENTIAL_STORE, ci.SSH_AUTH_SOCK], ["never", undefined, undefined], "a step that drops tokens: crew's own no-login values only");
 	assert.match(ci.GIT_SSH_COMMAND ?? "", /IdentityAgent=none/);
 });
+
+test("no step of any engine gets RIPGREP_CONFIG_PATH: a person's rg config could make Claude Code's Grep read ignored files", async () => {
+	const { claudeEnv } = await import("../src/engines/claude.ts");
+	const { durableStepEnv } = await import("../src/engines/durable.ts");
+	const req = { role: "worker" as const, sessionId: "s", model: "m/x", tools: [], prompt: "p", cwd: "/r", resume: false };
+	const base = { RIPGREP_CONFIG_PATH: "/home/x/.ripgreprc", KEEP_ME: "yes" };
+	for (const [name, env] of [["pi", stepEnv(req, base, [])], ["durable", durableStepEnv(req, base)], ["claude", claudeEnv(req, base, {})], ["windows", stepEnv(req, { ripgrep_config_path: "x", KEEP_ME: "yes" }, [], "win32")]] as const) {
+		assert.equal(Object.keys(env).some((k) => k.toUpperCase() === "RIPGREP_CONFIG_PATH"), false, name);
+		assert.equal(env.KEEP_ME, "yes", name);
+	}
+});

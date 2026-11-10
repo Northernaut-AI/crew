@@ -77,4 +77,4 @@ With [Auto merge](configuration.md#auto-merge) on (the default), crew merges a P
 - Crew pushes only after a human approves, except in [CI mode](ci-mode.md), which opens a draft PR only (`--confirm-pr` adds the approval back), and a local job with proof of the permission gate, which skips its approvals by default and stops for a person on [the stop list](configuration.md#the-stop-list) (#188): a Tier 2 file, a deletion the plan does not name, a secret.
 - Crew pushes only the exact commit that the reviewer looked at.
 - A job stops when its cost goes over its [cost cap](budget.md). A push is never stopped by the cap.
-- Crew steps are **not sandboxed**. Run crew only on code that you trust. See [Security](security.md).
+- Crew steps run on your machine. With Docker running, a local job on the Pi engine runs its `bash` tool in a container (#186) when crew can see Pi load northernaut-pi's `sandbox-bash`, the job is in a repository's top folder and the container can write it; Pi and its file tools never do. Run crew only on code that you trust. See [Security](security.md).

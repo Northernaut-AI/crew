@@ -1,22 +1,22 @@
 /**
  * Crew's permission gate for one Claude Code tool call (#172, ADR 0021), for the PreToolUse hook in claude-gate-hook.ts. Claude Code's
  * tool names map to the gate's: `Bash` is `bash` with its command, `Edit`, `Write` and `NotebookEdit` are `edit`/`write` with their
- * path, `Read`, `Glob` and `Grep` get the crew-state check and must stay inside the project and crew's skills plugin, `Skill` may load
+ * path, `Read`, `Glob` and `Grep` get the crew-state check and must stay inside the project and crew's skills plugin, then the gate's
+ * checks for Pi's `read`, `find` and `grep` tools (claude-read.ts: a home credential file, a token URL, a credential file a grep reaches), `Skill` may load
  * only crew's skills, and every other tool is refused. Then the same rules as the durable engine (`gateDecision`), with the lists read
  * from the environment exactly as the Pi gate reads them.
  *
  * A command the rules leave unchecked goes to Jev through the step's broker in crew's process (`withJev`, #205), as the Pi gate asks Jev.
  *
- * Imports only `node:` modules and ./durable-gate.ts: at a step's start crew copies this file, durable-gate.ts, the hook and the gate
+ * Imports only `node:` modules, ./claude-read.ts and ./durable-gate.ts: at a step's start crew copies these files, the hook and the gate
  * rules into the step's folder in the crew home, and the hook runs from that copy (src/engines/claude.ts), so a worker on crew's own
  * repo cannot change what checks it.
  */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { connect } from "node:net";
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { globMatches, PI_READ_TOOLS, readToolDecision, realOf } from "./claude-read.ts";
 import { gateDecision, type GateInput, type GateRules, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, type JevRules, MAX_ASK_CHARS, needsJev, readOnlyCommand } from "./durable-gate.ts";
 
 /** What the hook reads from the step's environment (set by ClaudeEngine, never from crew's own shell). */
@@ -95,7 +95,6 @@ export function inputDigest(input: unknown): Record<string, string> {
  * (`--include-hook-events`): ClaudeEngine stops a step whose tool runs with no such answer for its id (#172).
  */
 export const gateMark = (id: string): string => ` (crew gate: ${id})`;
-
 /** The tool_use id a hook answer (its stdout) carries in its mark, or undefined. */
 export function markedId(stdout: unknown): string | undefined {
 	try {
@@ -119,13 +118,10 @@ export function gateLogLine(id: string, tool: string, reason: string | undefined
 
 /** The step's Jev broker, from CREW_JEV_CHANNEL and CREW_JEV_TOKEN (set by ClaudeEngine when Jev has a key), or undefined. */
 export const jevChannelFromEnv = (env: NodeJS.ProcessEnv): { channel: string; token: string } | undefined => (env.CREW_JEV_CHANNEL ? { channel: env.CREW_JEV_CHANNEL, token: env.CREW_JEV_TOKEN ?? "" } : undefined);
-
 /** How long the hook waits for the broker: a turn in its queue (4 Jev calls at a time) and Jev's own 5 s, inside Claude Code's 30 s hook limit. */
 export const JEV_HOOK_TIMEOUT_MS = 12_000;
-
 /** A rating to 3 decimals for the gate log, never rounded across JEV_THRESHOLD (0.2996 is 0.299, not 0.3). */
 export const logRating = (p: number): number => (p < JEV_THRESHOLD ? Math.min(Math.round(p * 1000), Math.round(JEV_THRESHOLD * 1000) - 1) : Math.round(p * 1000)) / 1000;
-
 /** The broker's MAC of one answer (#205): HMAC-SHA256 under the step's token of the request's nonce, the command and the answer. */
 export const jevMac = (token: string, nonce: string, command: string, answer: string): string => createHmac("sha256", token).update(`${nonce}\n${command}\n${answer}`).digest("hex");
 
@@ -184,48 +180,10 @@ export async function withJev(tool: string, input: unknown, reason: string | und
 
 /** File changes: the gate's tool name and the input field with the path. */
 const FILE_TOOLS: Record<string, readonly [string, string]> = { Edit: ["edit", "file_path"], Write: ["write", "file_path"], NotebookEdit: ["edit", "notebook_path"] };
-const READ_TOOLS = new Set(["Read", "Glob", "Grep"]);
-/**
- * Any `..` in a Glob pattern or a Grep glob, not only a whole segment: brace expansion and other glob syntax can build a `..` segment
- * from parts a segment test cannot see (`{..,src}/*`, `{src,..}/*`). A file name with `..` in it is refused too; that fails closed.
- */
-const DOTDOT = /\.\./;
-/**
- * Whether a glob's brace groups are past what crew can check: allowed only when not nested, closed, and every alternative is non-empty,
- * has no `/` or `\`, and does not start with `.`, `~` or a drive (`src/*.{ts,js}` and `{src,tests}/**` pass). Anything else in braces
- * could build a `..` or a path outside the project from parts (`.{.,}/*`, `{.,a}{.,b}/*`, `{/etc,src}/*`), so it is refused.
- */
-function badBraces(glob: string): boolean {
-	let open = -1;
-	for (let i = 0; i < glob.length; i++) {
-		if (glob[i] === "{") {
-			if (open >= 0) return true;
-			open = i;
-		} else if (glob[i] === "}" && open >= 0) {
-			if (glob.slice(open + 1, i).split(",").some((a) => !a || /[\\/]/.test(a) || /^([.~]|[A-Za-z]:)/.test(a))) return true;
-			open = -1;
-		}
-	}
-	return open >= 0;
-}
-const GLOB_CHARS = /[*?[{]/;
-
 /** Agents a step must never start (#172): one would run with crew's Claude Code login and none of this gate. */
 const AGENTS = new Set(["claude", "pi"]);
-
 /** The program names an agent can have, with and without a Windows program extension. */
 const AGENT_NAMES = [...AGENTS].flatMap((a) => [a, ...["exe", "cmd", "bat", "ps1"].map((x) => `${a}.${x}`)]);
-
-/** A glob word as bash matches a name: `*`, `?` and `[...]` (`[!...]` too). A glob that does not compile counts as a match: fail closed. */
-function globMatches(glob: string, name: string): boolean {
-	try {
-		const re = glob.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".").replace(/\[!/g, "[^");
-		return new RegExp(`^${re}$`, "i").test(name);
-	} catch {
-		return true;
-	}
-}
-
 /**
  * Whether one token is `claude` or `pi`, as a path's last part too, with or without a Windows program extension, or a glob that matches
  * one (`cl*de`). A token is a glob only with `*`, `?`, or a `[` with a `]` after it; a lone `[` (`[ -f x ]`) is compared as it is.
@@ -238,7 +196,6 @@ const isAgent = (token: string) => {
 
 /** The refusal's words for a command that names an agent itself. */
 const NAMES_AGENT = "names a nested agent (claude or pi)";
-
 /**
  * Why a shell command may start a nested agent, or undefined: it names `claude` or `pi` as a word, or Claude Code's package (`NAMES_AGENT`),
  * or it uses syntax crew cannot check for one (`uncheckable`). The words are the shell's (`shellWords`: `cl''aude` is `claude`), each
@@ -277,57 +234,6 @@ function uncheckable(command: string, words: string[]): string | undefined {
 	return undefined;
 }
 
-/** `p` through its symlinks: the real path of the deepest folder that exists, with the rest as given. */
-function realOf(p: string): string {
-	const rest: string[] = [];
-	let cur = p;
-	for (;;) {
-		try {
-			return join(realpathSync.native(cur), ...rest.reverse());
-		} catch {
-			const up = dirname(cur);
-			if (up === cur) return p;
-			rest.push(basename(cur));
-			cur = up;
-		}
-	}
-}
-
-/** `child` is `parent` or inside it (path.relative compares as the platform does: on Windows in any case). */
-const isUnder = (child: string, parent: string) => {
-	const rel = relative(parent, child);
-	return rel === "" || !(rel === ".." || /^\.\.[\\/]/.test(rel) || isAbsolute(rel));
-};
-
-/** Where a read path lies: the project, crew's skills plugin, or neither. `~` is your home folder; `~user` cannot be checked. */
-function placeOf(raw: string, ctx: ClaudeGateContext): "root" | "plugin" | undefined {
-	if (/^~[^\\/]/.test(raw)) return undefined;
-	const abs = resolve(ctx.root, raw.startsWith("~") ? join(homedir(), raw.slice(1)) : raw);
-	const real = realOf(abs);
-	if (isUnder(abs, ctx.root) && isUnder(real, realOf(ctx.root))) return "root";
-	if (isUnder(abs, ctx.pluginDir) && isUnder(real, realOf(ctx.pluginDir))) return "plugin";
-	return undefined;
-}
-
-/** The folders a Read, Glob or Grep call reads, or why it cannot be checked. */
-function readPaths(tool: string, input: Record<string, unknown>, ctx: ClaudeGateContext): string[] | string {
-	const at = tool === "Read" ? input.file_path : (input.path ?? ctx.root);
-	if (typeof at !== "string" || !at) return `${tool} call with no path`;
-	if (tool !== "Glob") {
-		if (tool === "Grep" && typeof input.glob === "string" && (DOTDOT.test(input.glob) || badBraces(input.glob))) return `a Grep glob with .. or a brace group crew cannot check is refused: ${input.glob}`;
-		return [at];
-	}
-	const pattern = input.pattern;
-	if (typeof pattern !== "string" || !pattern) return "Glob call with no pattern";
-	if (DOTDOT.test(pattern) || badBraces(pattern)) return `a Glob pattern with .. or a brace group crew cannot check is refused: ${pattern}`;
-	if (pattern.startsWith("~")) return `a Glob pattern from ~ cannot be checked: ${pattern}`;
-	if (!isAbsolute(pattern)) return [at];
-	// An absolute pattern is its own folder: the part before its first wildcard.
-	const segs = pattern.split(/[\\/]/);
-	const first = segs.findIndex((s) => GLOB_CHARS.test(s));
-	return [at, (first < 0 ? segs : segs.slice(0, first)).join("/") || "/"];
-}
-
 /**
  * Why crew refuses this Claude Code tool call, or undefined to allow it. `cwd` is the hook's: a step whose working folder moved is
  * refused, since every rule resolves paths from the project root (ClaudeEngine sets CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, so a
@@ -353,16 +259,7 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 		const path = input[file[1]];
 		return gateDecision({ ...base, tool: file[0], ...(typeof path === "string" ? { path } : {}) }, rules)?.reason;
 	}
-	if (READ_TOOLS.has(tool)) {
-		const paths = readPaths(tool, input, ctx);
-		if (typeof paths === "string") return paths;
-		const places = paths.map((p) => placeOf(p, ctx));
-		const out = paths.find((_, i) => !places[i]);
-		if (out !== undefined) return `crew ${ctx.role} may read only inside the project (${ctx.root}) and crew's skills: ${tool}: ${out}`;
-		if (places.every((p) => p === "plugin")) return undefined; // crew's own copy of the skills: none of crew's state is there
-		if (places.includes("plugin")) return `${tool} call reads the project and crew's skills at once: ${paths.join(", ")}`;
-		return gateDecision({ ...base, tool: tool.toLowerCase() }, rules)?.reason;
-	}
+	if (Object.hasOwn(PI_READ_TOOLS, tool)) return readToolDecision(tool, input, ctx, base, rules);
 	if (tool === "Skill") return typeof input.skill === "string" && ctx.skills.includes(input.skill) ? undefined : `crew ${ctx.role} may load only crew's skills (${ctx.skills.join(", ") || "none"}): ${String(input.skill)}`;
 	return `tool not allowed in a crew step: ${tool}`;
 }

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, win32 } from "node:path";
-import { ARC_TOOLS, piRepoDir, SAFE_ARG, SAFE_PATH, validModelName } from "../config.ts";
+import { ARC_TOOLS, piRepoDir, SAFE_ARG, SAFE_PATH, sandboxSetBy, validModelName } from "../config.ts";
 import { isClosedPipe, killTree, stepEnv, withCost } from "../engine.ts";
 import { gateRulesRepo } from "../gate-proof.ts";
 import { type ClaudeSettings, readSettings } from "../settings.ts";
@@ -35,7 +35,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const PLUGIN = "crew-roles";
 
 /** The files of the gate's snapshot, from this folder: the hook and what it imports. The gate rules come from northernaut-pi. */
-const GATE_FILES = ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"];
+const GATE_FILES = ["claude-gate-hook.ts", "claude-gate.ts", "claude-read.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"];
 
 /** Phase 1 is Anthropic's own service only: these point Claude Code at another endpoint or vendor. */
 const REFUSED_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
@@ -192,7 +192,7 @@ export class ClaudeEngine implements Engine {
 	}
 
 	async runStep(req: StepRequest): Promise<StepResult> {
-		if (req.sandbox) throw new Error("the Claude Code engine does not support the sandbox; remove `sandbox` from .crew.json or use the default engine");
+		if (req.sandbox) throw new Error(`the Claude Code engine does not support the sandbox; ${sandboxSetBy(req.sandbox.from)}, or use the default engine`);
 		if (!/^[\w.-]+$/.test(req.sessionId)) throw new Error(`refusing session id ${req.sessionId}`);
 		if (req.budgetUsd === undefined) throw new Error("crew gave this step no budget, and a Claude Code step needs one (--max-budget-usd)");
 		const dir = join(this.home, "claude-steps", req.sessionId);

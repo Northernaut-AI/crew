@@ -8,7 +8,7 @@ import { Crew } from "../src/flow.ts";
 import { reviewVerdict } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
-import { FakeDocker } from "./fake-docker.ts";
+import { FakeDocker, withSandboxPi } from "./fake-docker.ts";
 import { PLAN6 } from "./fake-crew.ts";
 import { tempDir } from "./helpers/temp.ts";
 
@@ -280,14 +280,15 @@ describe("crew runs the tests of a local job", () => {
 		assert.equal(m.testRuns.length, 2);
 	});
 
-	test("a sandbox job never runs the tests on the host", async () => {
-		const repo = join(home, "sandboxed");
-		mkdirSync(join(repo, ".git"), { recursive: true });
-		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "t" } }));
-		const m = make({ planner: [PLAN6], worker: ["w"], reviewer: [OK] }, { cfg: { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } } });
-		await m.crew.approve((await m.crew.start("t", repo, { runTests: true })).id);
-		assert.deepEqual(m.testRuns, []);
-	});
+	test("a sandbox job never runs the tests on the host", () =>
+		withSandboxPi(async () => {
+			const repo = join(home, "sandboxed");
+			mkdirSync(join(repo, ".git"), { recursive: true });
+			writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "t" } }));
+			const m = make({ planner: [PLAN6], worker: ["w"], reviewer: [OK] }, { cfg: { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" } } });
+			await m.crew.approve((await m.crew.start("t", repo, { runTests: true })).id);
+			assert.deepEqual(m.testRuns, []);
+		}));
 
 	test("without the opt-in crew runs no tests on the host: the worker can edit what they run (#76)", async () => {
 		const m = make({ planner: [PLAN6], worker: ["w"], reviewer: [OK] }, { tests: [0, 0] });

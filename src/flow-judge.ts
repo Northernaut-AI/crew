@@ -15,6 +15,7 @@ import { runWatched } from "./job-lock.ts";
 import { commandStop } from "./list-stops.ts";
 import { scriptNames } from "./plain-shape.ts";
 import { higherLevel } from "./review-model.ts";
+import { inSandboxNoNetwork } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CommandAsk, Engine, Job, JudgeCall, Step, TestRunner } from "./types.ts";
 
@@ -73,7 +74,8 @@ const rating = (a: CommandAsk) => (typeof a.jev === "number" ? `Jev: ${Math.roun
 
 /** The judge's prompt: data only, fenced, with no secret and no environment value (`redact` on all the text). */
 export function judgePrompt(job: Job, step: Step, asks: CommandAsk[], diff: string, home: string): string {
-	const precedents = listPrecedents(home, job.baseRepo ?? job.repo).filter((p) => p.outcome !== "reverted").slice(-MAX_PROMPT_PRECEDENTS);
+	const boxed = inSandboxNoNetwork(job); // a grant given in the sandbox is no analogy for a step outside one (fix round 2 N2), as precedentsFor
+	const precedents = listPrecedents(home, job.baseRepo ?? job.repo).filter((p) => p.outcome !== "reverted" && (boxed || !p.sandboxed)).slice(-MAX_PROMPT_PRECEDENTS);
 	const data = (title: string, text: string) => [title, ...fenced(redact(text).split("\n"))];
 	return [
 		`You are crew's JUDGE for job ${job.id}. Use no tools. You make one decision.`,
