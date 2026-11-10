@@ -13,7 +13,7 @@ To start one issue you chose, use `crew board --repo /path/to/repo --issue <n>`,
 
 A New job with **Check for duplicates first** on (#114) becomes a board job too: crew opens an issue for its task, assigns it to you, and the job works on it, in your checkout as New job does. See [New job and its issue](issues.md#new-job-and-its-issue).
 
-Crew assigns each issue it starts to the logged-in `gh` user. A failed assign is a warning, and the job goes on. When a job is cancelled, crew removes the assignment, but only if crew made it. `crew run --ci --issue` assigns too. A hand-off job does not, because it has no token.
+Crew assigns each issue it starts to the logged-in `gh` user. A failed assign is a warning, and the job goes on (a [list run](#list-runs) claims all its issues at the start and skips one it cannot assign). When a job is cancelled, crew removes the assignment, but only if crew made it. `crew run --ci --issue` assigns too. A hand-off job does not, because it has no token.
 
 ## What one pass does
 
@@ -138,6 +138,8 @@ crew board --repo /path/to/repo --issues 12,15,18
 Or tap **Run a list** on the panel's Board, tick the issues in order, and tap **Start the list**.
 
 **At the start.** The list is fixed: an issue opened later cannot join it. Crew keeps each issue's title and text as they were when you picked it, and the job's task is that text: it has no link to the issue, and it tells the agents that this text is the whole task, so they do not read later edits or comments. The panel sends when you saw each issue (GitHub's `updatedAt` on the page), and crew refuses an issue that changed on GitHub after that, also at a resume that takes new text: read it again. If an issue is edited before its job starts, the run pauses ("was edited since you picked it"): read it again, then **Resume** takes the new text, or **Skip** it. Crew refuses the whole list, with each reason, if an issue is closed, already has a job, or is blocked by an issue that is not earlier in the same list. The permission gate must be on: crew refuses a list run under `crew-plain`. One list run at a time in a folder: crew refuses a new run, or a resume, while another run there is running or paused.
+
+**Claims (#275).** When the run is created, crew assigns every picked issue to your gh user, so nobody else takes one of them during the hours the run works on the earlier ones. An issue that another person is assigned to, at that moment or when its turn comes, is skipped with the note `#n is taken by @x: skipped`: crew never works next to someone. An issue crew cannot assign is skipped with the error as the note: no job starts without a claim. Crew removes your assignment only when crew made it (`assignedByCrew` on the run's entry; you were assigned already: it stays), and only for an issue the run gave up: skipped (by you or by crew), closed without a merge, or not merged when the run is cancelled. A paused run keeps its claims, and an issue whose PR merged stays assigned. When the removal fails, the note says the issue is still assigned to you.
 
 **One issue at a time.** Each job starts from the latest base branch (#131), so it has the previous change in it. The next issue starts only when the previous PR is resolved:
 
