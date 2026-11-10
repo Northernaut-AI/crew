@@ -41,7 +41,8 @@ function stepMessage(job, s, i, now) {
 }
 
 const ANSWERED = { precedent: "crew used your earlier answer", judge: "The judge answered", auto: "crew answered by itself" };
-const APPROVED = { plan: "Approved the plan", push: "Approved the push", park: "Allowed the commands", conflict: "Approved: resolve the conflict" };
+// park: events cannot tell an Allow from a Go on without them.
+const APPROVED = { plan: "Approved the plan", push: "Approved the push", park: "Answered the commands", conflict: "Approved: resolve the conflict" };
 
 /** Your answer to a stop, from `events` (#177). A reject of a parked job denies its commands; the reject that ends the job says so. */
 function personText(e, last, job) {
@@ -96,15 +97,17 @@ export function threadMessages(job, now = Date.now()) {
 	const { title, body } = taskParts(job.task);
 	const steps = job.steps ?? [];
 	const people = (job.events ?? []).filter((e) => e.kind === "person");
+	const stepMsgs = steps.map((s, i) => stepMessage(job, s, i, now));
 	const timed = [
-		...steps.map((s, i) => stepMessage(job, s, i, now)),
+		...stepMsgs.filter((m) => m.type !== "step-running"),
 		...(job.answers ?? []).map((a) => ({ type: "answered", from: "crew", time: a.time, text: `${ANSWERED[a.kind] ?? "crew answered"}: ${a.text}${a.result ? ` (${a.result})` : ""}` })),
 		...people.map((e, i) => ({ type: "person", from: "person", time: e.time, act: e.act, text: personText(e, i === people.length - 1, job) })),
 	].sort((a, b) => at(a.time) - at(b.time));
 	const idle = nextAction(job.status) === "watch" && !steps.some((s) => s.status === "running");
+	// The step that runs now stays last, after an answer crew gave during it.
 	const running = idle ? [{ type: "step-running", from: "crew", time: job.updatedAt, stalled: stalled(job), text: stalled(job) ? "No process runs this job" : (STATUS_LINE[job.status] ?? "crew is working") }] : [];
 	const card = nowCard(job);
-	return [{ type: "task", from: "person", time: job.createdAt, text: title, title, body }, ...timed, ...running, ...(card ? [card] : [])];
+	return [{ type: "task", from: "person", time: job.createdAt, text: title, title, body }, ...timed, ...stepMsgs.filter((m) => m.type === "step-running"), ...running, ...(card ? [card] : [])];
 }
 
 /**

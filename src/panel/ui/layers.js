@@ -51,7 +51,7 @@ export function precedentsSection(precedents) {
 
 const KIND = { precedent: "Your earlier answer", judge: "The judge", auto: "Automatic answer" };
 
-/** The job page: what crew answered without you, and the judge's checkpoints. */
+/** The thread's details: what crew answered without you, and the judge's checkpoints. */
 export function answersHtml(job) {
 	const answers = job.answers ?? [];
 	const checkpoints = job.checkpoints ?? [];

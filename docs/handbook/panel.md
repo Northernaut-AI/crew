@@ -204,7 +204,7 @@ With `summaryMinutes` above 0 (default 60), the row after **Needs you** says how
 
 `#job/<id>` shows the job as one conversation, oldest message first. It opens at the newest message, and while you read at the bottom, a new message comes into view by itself. The thread is built in the page from the job file (`task`, `steps`, `events`, `answers`, `pendingCommands`, `prUrl`, `findings`): the server sends nothing new.
 
-The header stays at the top: the back arrow (phone), the title, the folder, branch and cost ("$1.60 of $5"), the **Job details** button, the **no gate** and skip chips, and the stage bar. When the job waits for you, one more line in the header says **Waits for you:** and what (for example "Allow 1 command? curl -sS ..."); a tap takes you to the card. It is part of the header, so it never covers a message.
+The header stays at the top: the back arrow (phone), the title, the cost ("$1.60 of $5"), folder and branch, the **Job details** button, the **no gate** and skip chips, and the stage bar. When the job waits for you, one more line in the header says **Waits for you:** and what (for example "Allow 1 command? curl -sS ..."); a tap takes you to the card. It is part of the header, so it never covers a message.
 
 | Message | From | Shows |
 | --- | --- | --- |
@@ -212,16 +212,18 @@ The header stays at the top: the back arrow (phone), the title, the folder, bran
 | Step done | crew (left) | One line: "Planner wrote a plan: 4 steps · $0.42 · 3m 0s", "Worker finished round 2", "Reviewer: APPROVE", or "Worker failed: <the error's first line>". **Show plan**, **Show review** or **Show output** folds out the step's output. |
 | Step running | crew | Three dots and "Worker is working · 11m 0s". Crew has no live output of a step, so this is the time so far only. With no process: "Worker stopped: no process runs this job". |
 | Answered without you | crew (grey) | What crew answered for you: your earlier answer, the judge, or an automatic answer, and whether it worked (#208). |
-| Your answer | You | "Approved the plan", "Allowed the commands", "Denied the commands", "Resumed the job", "Rejected the job", ... from the job's `events` (#177). A job saved before `events` existed shows its steps only. |
+| Your answer | You | "Approved the plan", "Answered the commands" (an Allow or a Go on: the job file does not tell them apart), "Denied the commands", "Resumed the job", "Rejected the job", ... from the job's `events` (#177). A job saved before `events` existed shows its steps only. |
 | Decision card | crew (accent) | What waits now, with its buttons: **Plan ready** (the plan), **crew wants to run N commands** (each command in its own code block with the gate's reason, every character shown: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`; the folder; and under **What each answer does** the full rules), **Ready for a PR** (verdict, branch, cost, the review, the branch to open the PR into), or another stop (why, and what to do). |
 | Failed, over budget | crew (red edge) | Why it stopped (a provider error, blocked commands, failing tests) and what to do, with **Resume** and **Reject**. |
-| Result | crew (green edge) | "PR opened · APPROVE · $1.20 · 1 discovered issue", the PR link, and **File issues (N)** when some are not filed. Cancelled, hand-off ready and a local proposal end the same way. |
+| Result | crew (green edge) | "PR opened · APPROVE · $1.20 · 1 discovered issue", the PR link, and **File issues (N)** when some are not filed. A plan or review that a card shows has no **Show plan** / **Show review** fold in its step line, so it is not on the page twice. Cancelled, hand-off ready and a local proposal end the same way. |
 
 The #69 warning (every unchecked command will park the job) shows under the header.
 
-**The note field.** While the job can be rejected, a field at the bottom takes a note. The note goes only with a button: it fills the reason of **Reject** or **Deny**, or the "what you did" box of **Go on**, in the confirm sheet, where you can read and change it. Text alone never approves anything, and there is no send button. A note that went with an answer is cleared.
+**The note field.** While the job can be rejected, a field at the bottom takes a note. The note goes only with a button: it fills the reason of **Reject** or **Deny** (at most 500 characters; the sheet says when it cut it), or the "what you did" box of **Go on**, in the confirm sheet, where you can read and change it. Text alone never approves anything, and there is no send button. Any other answer (Approve plan, Create PR, Allow once, Allow for this repo, Resume, Accept proposal) carries no note: its sheet says "Your note is not sent with this answer. It stays in the thread." A note is cleared only after it went with an answer.
 
-**Job details** opens a drawer at the right (the whole screen on a phone): folder, worktree, branch, job id, engine, the model of each role, the cost bar, the job's notes, every action of the job (also **Delete** and **Change cost cap**), the CLI command to copy (`crew approve <job>` while a push waits, else `crew status <job>`), discovered issues, **Answered without you** with the judge's checkpoints, auto merge, and every step with its model, cost, time, blocked commands and raw output, newest first. Esc or the close button closes it; while it is open, Tab stays in it.
+When the thread moves on (a step starts or ends, a card comes), a screen reader hears the new last message once, without the time so far.
+
+**Job details** opens a drawer at the right (the whole screen on a phone): folder, worktree, branch, job id, engine, the model of each role, the cost bar, the job's notes, every action of the job (also **Delete** and **Change cost cap**), the CLI command to copy (`crew approve <job>` while a push waits, else `crew status <job>`), discovered issues, **Answered without you** with the judge's checkpoints, auto merge, and every step with its model, cost, time, blocked commands and raw output, newest first. Esc or the close button closes it. While it is open, the thread behind it is inert (Tab skips it); the list and the navigation stay usable on a wide screen. Its buttons are refused like a card's when the job moved on, and a refresh redraws it.
 
 ### Buttons
 
@@ -301,7 +303,7 @@ The page shows the proposal and says what to do next. A board job (one with an i
 
 ### Composer
 
-The composer at the bottom of the thread list starts a job (the old **New job** form). Type the task (at most 4000 characters) and tap the arrow (**Start job**). The folder chip shows the folder the job runs in: the last one you chose on this device. Tap it to open the [folder picker](#folder-picker), where you can also paste a path; with no folder, the chip is red and says **Choose a folder**. **Options** opens the **Job options** sheet; with a cost cap set, the chip says it ("Options · $5 cap"). Start sends the same request as New job did, and the run's output opens as for every action.
+The composer at the bottom of the thread list starts a job (the old **New job** form). Type the task (at most 4000 characters) and tap the arrow (**Start job**). The folder chip shows the folder the job runs in: the last one you chose on this device (none at first). Tap it to open the [folder picker](#folder-picker), where you can also paste a path; with no folder, the chip is red and says **Choose a folder**. **Options** opens the **Job options** sheet; with a cost cap set, the chip says it ("Options · $5 cap"). Start sends the same request as New job did, and the run's output opens as for every action.
 
 If crew refuses the start, the reason shows under the field, and the task and the options stay as you left them. The panel keeps the task text until you reload the page. After a start, the options go back to the defaults from Settings. A red line under the field says when an option removes a safety step.
 

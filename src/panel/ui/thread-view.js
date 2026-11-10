@@ -103,32 +103,33 @@ function card(m, j, picker) {
 
 const OUT_LABEL = { planner: "Show plan", reviewer: "Show review" };
 
-function message(m, j, picker) {
+function message(m, j, picker, cardStep) {
 	if (m.type === "task") return `<li class="msg from-person"><div class="bubble person"><p class="task-title">${esc(m.title)}</p>${m.body ? `<details class="more" data-step="task:${esc(j.id)}" ${state.openSteps[`task:${j.id}`] ? "open" : ""}><summary>More</summary><div class="doc md">${agentMarkdown(m.body)}</div></details>` : ""}</div><p class="msg-meta">You · ${esc(time(m.time))}</p></li>`;
 	if (m.type === "person") return `<li class="msg from-person"><div class="bubble person">${esc(m.text)}</div><p class="msg-meta">You · ${esc(time(m.time))}</p></li>`;
-	if (m.type === "answered") return `<li class="msg from-crew"><p class="answered">${icon(ICON.answered)}<span>${esc(m.text)}</span></p></li>`;
+	if (m.type === "answered") return `<li class="msg from-crew"><p class="answered">${icon(ICON.answered)}<span>${esc(m.text).replace(/`([^`]+)`/g, "<code>$1</code>")}</span></p></li>`; // after esc: the code holds no markup
 	if (m.type === "step-running") return `<li class="msg from-crew"><div class="typing${m.stalled ? " stalled" : ""}"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>${esc(m.text)}</span>${j.status === "pushing" && j.liveRun ? `<button class="btn small" data-run="${esc(j.liveRun)}">Open the push output</button>` : ""}</div></li>`;
 	if (m.type === "step-done") {
 		const s = j.steps[m.step];
 		const key = `out:${j.id}:${m.step}`;
-		const out = s.output ? `<div class="doc md" data-scroll="out-${m.step}">${agentMarkdown(s.output)}</div>` : s.error ? `<pre>${esc(s.error)}</pre>` : "";
+		// The plan or the review the card shows is not on the page twice.
+		const out = m.step === cardStep ? "" : s.output ? `<div class="doc md" data-scroll="out-${m.step}">${agentMarkdown(s.output)}</div>` : s.error ? `<pre>${esc(s.error)}</pre>` : "";
 		return `<li class="msg from-crew"><div class="bubble crew">${icon(s.status === "done" ? ICON.done : ICON.failed, s.status === "done" ? "good" : "bad")}<div class="grow"><p>${esc(m.text)}</p>${out ? `<details class="out" data-step="${esc(key)}" ${state.openSteps[key] ? "open" : ""}><summary>${OUT_LABEL[s.role] ?? "Show output"}</summary>${out}</details>` : ""}</div></div></li>`;
 	}
 	return card(m, j, picker);
 }
 
-/** Every action of the job, also the ones no card offers (Delete, Change cost cap), in the drawer. */
+/** Every action of the job, also the ones no card offers (Delete, Change cost cap), in the drawer; stale ones are refused as a card's are. */
 function allActions(j) {
 	const acts = actionsFor(j);
 	if (canChangeCap(j)) acts.push("cap"); // #113: crew resume --cost-cap, handed to the live run if one drives it
-	return acts.map((a) => `<button class="btn ${a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}">${esc(a === "cap" ? "Change cost cap" : a === "accept" ? "Create PR" : actionLabel(a, j))}</button>`).join("");
+	return acts.map((a) => `<button class="btn ${a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}" data-status="${esc(j.status)}" data-asks="${esc(j.asksHash ?? "")}">${esc(a === "cap" ? "Change cost cap" : a === "accept" ? "Create PR" : actionLabel(a, j))}</button>`).join("");
 }
 
 function drawer(j) {
 	const models = [...new Map((j.steps ?? []).map((s) => [s.role, s.model])).entries()];
 	const command = nextHint(j, state.prBase).command ?? `crew status ${j.id}`;
 	const notes = [j.note, ...fallbackNotes(j)].filter(Boolean).map((n) => `<p class="job-note">${esc(n)}</p>`).join("");
-	return `<aside class="drawer" id="details-${esc(j.id)}" aria-labelledby="details-title" ${state.detailsOpen ? "" : "hidden"}>
+	return `<aside class="drawer" id="details-${esc(j.id)}" aria-labelledby="details-title" data-results ${state.detailsOpen ? "" : "hidden"}>
 		<div class="drawer-head"><h2 id="details-title" tabindex="-1">Details</h2><button type="button" class="icon-btn" data-details aria-expanded="true" aria-label="Close details">${icon(ICON.close)}</button></div>
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd><dt>Engine</dt><dd>${esc(j.engine ?? "default")}</dd>${models.length ? `<dt>Models</dt><dd>${models.map(([r, m]) => `${esc(r)}: <span class="mono">${esc(m)}</span>`).join("<br>")}</dd>` : ""}${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}${j.repoCommands?.length ? `<dt>Repo scripts</dt><dd class="mono">${esc(j.repoCommands.join(", "))}</dd>` : ""}</dl>
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
@@ -149,23 +150,35 @@ export async function threadScreen(id) {
 	const picker = j.status === "awaiting_push_approval" ? await prBasePicker(j) : "";
 	const msgs = threadMessages(j);
 	const now = msgs.at(-1);
+	announce(j.id, now);
 	const open = now.type === "decision" || now.type === "failed";
 	const note = actionsFor(j).includes("reject");
 	return `<div class="thread-wrap"><article class="thread" aria-labelledby="job-title" ${state.detailsOpen ? "inert" : ""}><div class="thread-main" data-results>
 		<header class="thread-head">
 			<div class="th-row"><a class="icon-btn th-back" href="#jobs" aria-label="Back to threads">${icon(ICON.back)}</a>
-			<div class="th-text"><h2 id="job-title" class="job-title" tabindex="-1">${esc(taskParts(j.task).title)}</h2><p class="th-meta">${esc(folderName(jobFolder(j)))} · <span class="mono">${esc(j.branch)}</span> · <span class="num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></p></div>
+			<div class="th-text"><h2 id="job-title" class="job-title" tabindex="-1">${esc(taskParts(j.task).title)}</h2><p class="th-meta"><span class="num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span> · ${esc(folderName(jobFolder(j)))} · <span class="mono">${esc(j.branch)}</span></p></div>
 			<button type="button" class="icon-btn th-details" data-details aria-expanded="${!!state.detailsOpen}" aria-controls="details-${esc(j.id)}" aria-label="Job details">${icon(ICON.info)}</button></div>
 			${j.profile === "crew-plain" || skipChip(j) || stuckChip(j) ? `<div class="row th-chips">${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${skipChip(j)}${stuckChip(j)}</div>` : ""}
 			${stageBar(j)}
 			${open ? `<button type="button" class="pinned" data-jump="decide-title"><span class="dot warn" aria-hidden="true"></span><span class="grow"><b>Waits for you:</b> ${esc(now.text)}</span><span class="pin-open" aria-hidden="true">Open</span></button>` : ""}
 		</header>
 		${j.gateWarning && !["done", "cancelled"].includes(j.status) ? `<p class="bad-text th-warn">${esc(j.gateWarning)}</p>` : ""}
-		<ol class="msgs" aria-label="Messages">${msgs.map((m) => message(m, j, picker)).join("")}</ol>
+		<ol class="msgs" aria-label="Messages">${msgs.map((m) => message(m, j, picker, now.kind === "plan" || now.kind === "review" ? now.step : undefined)).join("")}</ol>
 	</div>
 	${note ? `<div class="note-bar"><label class="sr" for="thread-note">Note for crew</label><textarea id="thread-note" class="note-field" rows="1" maxlength="1000" data-id="${esc(j.id)}" placeholder="Add a note with your answer…" aria-describedby="note-help">${esc(state.notes?.[j.id] ?? "")}</textarea>
 		<p id="note-help" class="meta">Goes only with a button: as the reason of Reject or Deny, or as what you did with Go on. Text alone never approves anything.</p></div>` : ""}
 	</article>${drawer(j)}</div>`;
+}
+
+/**
+ * A screen reader hears the thread move on (a step started or ended, a card came), once: through the page's live line, only when the last
+ * message changes, and without the time so far, which changes at every refresh. Opening a thread says nothing.
+ */
+function announce(id, m) {
+	const key = `${m.type}:${m.kind ?? ""}:${m.step ?? ""}:${m.stalled ?? ""}:${m.title ?? ""}`;
+	const said = state.threadSaid;
+	state.threadSaid = { id, key };
+	if (said?.id === id && said.key !== key) document.getElementById("live").textContent = m.type === "step-running" ? m.text.replace(/ · [^·]*$/, "") : m.text;
 }
 
 // The drawer opens and closes in place (no refresh); the choice outlives a refresh, and Esc closes it.

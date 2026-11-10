@@ -13,8 +13,8 @@ let painted = null;
 function focusKey(el) {
 	if (el.id) return `#${CSS.escape(el.id)}`;
 	if (el.matches("a[href]")) return `a[href="${CSS.escape(el.getAttribute("href"))}"]`;
-	// Every inbox card has the same action: the job id tells them apart.
-	if (el.dataset.confirm) return `[data-confirm="${CSS.escape(el.dataset.confirm)}"][data-id="${CSS.escape(el.dataset.id ?? "")}"]`;
+	// Buttons of one action: the job id, the scope (Allow once, Allow for this repo) and the drawer tell them apart.
+	if (el.dataset.confirm) return `${el.closest(".drawer") ? ".drawer " : ""}[data-confirm="${CSS.escape(el.dataset.confirm)}"][data-id="${CSS.escape(el.dataset.id ?? "")}"]${el.dataset.scope ? `[data-scope="${CSS.escape(el.dataset.scope)}"]` : ""}`;
 	for (const attr of ["data-run", "data-jobs-view", "data-folder", "data-pick-folder", "data-job-options", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
 	return null;
 }
@@ -90,7 +90,7 @@ async function render() {
 /** The address is the screen, so the back button, a reload and a saved link all work. */
 function showRoute() {
 	const r = parseRoute(location.hash);
-	if (r.jobId !== state.jobId) state.bases = null;
+	if (r.jobId !== state.jobId) Object.assign(state, { bases: null, detailsOpen: false }); // another thread opens with its drawer closed
 	if (!state.jobId && r.jobId) state.listY = scrollY;
 	const backToList = state.jobId && !r.jobId && r.tab === "jobs";
 	Object.assign(state, r);
@@ -231,7 +231,7 @@ document.addEventListener("click", async (ev) => {
 		const once = $('input[name="grant-scope"]:checked')?.value === "once"; // a parked job's grant for this job only (#180)
 		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }), ...(d.benchJobs && { jobs: d.benchJobs.split(",") }) });
 		if (!run) return;
-		if (state.notes) delete state.notes[d.id]; // the note went with this answer
+		if ((reason || result) && state.notes) delete state.notes[d.id]; // the note went with this answer
 		await followRun(run.id);
 		if (d.do === "delete") go("#jobs");
 		return;

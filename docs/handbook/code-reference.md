@@ -1543,7 +1543,7 @@ The thread page at `#job/<id>`.
 
 | Name | Purpose |
 | --- | --- |
-| `threadScreen` | The thread: a sticky header (title, folder, branch, cost, stage bar, **Job details**), the pin **Waits for you** in that header, the messages (a `[data-results]` part), the note field (only while the job can be rejected) and the details drawer (folder, branch, job id, engine, models, cost bar, notes, every action, the CLI command to copy, discovered issues, answers without you, auto merge, steps with raw output). A card's buttons carry `data-status` and `data-asks` for `cardStale`. |
+| `threadScreen` | The thread: a sticky header (title, folder, branch, cost, stage bar, **Job details**), the pin **Waits for you** in that header, the messages (a `[data-results]` part), the note field (only while the job can be rejected) and the details drawer (folder, branch, job id, engine, models, cost bar, notes, every action, the CLI command to copy, discovered issues, answers without you, auto merge, steps with raw output). The card's and the drawer's buttons carry `data-status` and `data-asks` for `cardStale`; the drawer is a `[data-results]` part too. When the last message changes, its text (without the time so far) goes to the page's `#live` line once. |
 | `STEP_TONE` | A step's chip tone, shared with Logs. |
 
 ## src/panel/ui/composer.js

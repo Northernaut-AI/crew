@@ -38,6 +38,8 @@ describe("threadMessages: one thread per job", () => {
 		assert.equal(last(j, T0 + 21 * 60_000).text, "Worker is working · 11m 0s");
 		assert.equal(last(j, T0 + 21 * 60_000).stalled, false);
 		assert.deepEqual(labels(j), [], "nothing to decide while it runs");
+		const during = { ...j, answers: [{ kind: "judge", round: 1, time: t(15), text: "Allowed npm view x." }] };
+		assert.deepEqual(types(during, T0 + 21 * 60_000), ["task", "step-done", "answered", "step-running"], "an answer crew gave during the step comes before its typing row, which stays last");
 	});
 
 	test("a running job with no process: the row says so, and a card offers Resume and Reject", () => {
@@ -151,6 +153,7 @@ describe("threadMessages: one thread per job", () => {
 		const said = (events: object[], status = "needs_human") => threadMessages(job(status, [], { events, note: "x" })).filter((m: { type: string }) => m.type === "person").map((m: { text: string }) => m.text);
 		assert.deepEqual(said([{ time: t(1), kind: "person", cause: "push", act: "approve" }, { time: t(2), kind: "person", cause: "failed", act: "resume" }, { time: t(3), kind: "person", cause: "cap", act: "resume" }, { time: t(4), kind: "person", cause: "undo", act: "approve" }]), ["Approved the push", "Resumed the job", "Resumed with a new cost cap", "Took back an answer crew gave without you"]);
 		assert.deepEqual(said([{ time: t(1), kind: "person", cause: "park", act: "reject" }, { time: t(2), kind: "person", cause: "park", act: "reject" }], "cancelled"), ["Denied the commands", "Rejected the job"]);
+		assert.deepEqual(said([{ time: t(1), kind: "person", cause: "park", act: "approve" }]), ["Answered the commands"], "an approve of a park may be Go on without them: no claim that the commands were allowed");
 	});
 
 	test("the inbox preview is the last message's one line", () => {

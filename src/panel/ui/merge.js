@@ -55,7 +55,7 @@ export function autoMergeSection(settings, scope = "", entry = {}) {
 
 const PHASE = { checks: "Waiting for the checks", watch: "Merged, watching the base branch", end: "Done" };
 
-/** The job page: what auto merge and the revert net did, and the revert PR when there is one. */
+/** The thread's details: what auto merge and the revert net did, and the revert PR when there is one. */
 export function autoMergeHtml(job) {
 	const m = job.autoMerge;
 	if (!m) return "";

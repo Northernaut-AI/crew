@@ -21,9 +21,10 @@ function confirm(action, job, scope) {
 	const note = state.notes?.[job.id]?.trim() ?? "";
 	sheet(`<h2 id="sheet-title">${esc(c.title)}</h2><p>${esc(c.body)}</p>${c.list ? `<ul>${c.list.map((x) => `<li class="mono">${esc(x)}</li>`).join("")}</ul>` : ""}
 		${job.profile === "crew-plain" && (accept || action === "approve" || action === "resume") ? `<p class="bad-text">This job started with no permission gate. Its next steps run the same way.</p>` : ""}
-		${action === "reject" ? `<label for="reason">Reason (optional)</label><input id="reason" class="field" maxlength="200" value="${esc(note.slice(0, 200))}">` : ""}
+		${action === "reject" ? `<label for="reason">Reason (optional)</label><input id="reason" class="field" maxlength="500" value="${esc(note.slice(0, 500))}">${note.length > 500 ? `<p class="muted">Your note is cut to 500 characters, crew's limit for a reason.</p>` : ""}` : ""}
 		${c.scope ? grantScope(scope === "once") : ""}
 		${c.result ? `<label for="result">What you did or found (optional, for the next step)</label><textarea id="result" class="field" maxlength="1000">${esc(note)}</textarea>` : ""}
+		${note && action !== "reject" && !c.result ? `<p class="muted">Your note is not sent with this answer. It stays in the thread.</p>` : ""}
 		${(action === "resume" && canRaiseCap(job)) || action === "cap" ? `<label for="cost-cap">New cost cap in dollars (at most ${MAX_COST_CAP_USD})</label><input id="cost-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" step="any" value="${action === "cap" || job.costTotal < job.costCap ? job.costCap : Math.min(MAX_COST_CAP_USD, Math.ceil(job.costTotal) + 5)}">` : ""}
 		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action === "cap" ? "resume" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(base)}"` : ""} ${action === "approve" && job.status === "proposal" ? `data-post="1"` : action === "approve" && job.asksHash ? `data-asks="${esc(job.asksHash)}"` : action === "reject" ? `data-asks="${esc(job.asksHash ?? "none")}"` : ""}>${esc(c.confirm)}</button></div>`);
 }

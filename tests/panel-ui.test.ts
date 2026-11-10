@@ -268,6 +268,18 @@ describe("panel UI helpers", () => {
 		assert.match(jobs, /state\.openSteps\[t\.dataset\.group\] = open;\n\t\tt\.setAttribute\("aria-expanded", String\(open\)\);/, "the choice outlives a refresh, and the button says it");
 	});
 
+	test("fix round 1: the thread moving on is said once, a note that cannot go says so, drawer buttons are refused when stale", () => {
+		const view = ui("thread-view.js");
+		assert.match(view, /if \(said\?\.id === id && said\.key !== key\) document\.getElementById\("live"\)\.textContent = m\.type === "step-running" \? m\.text\.replace\(/, "I-1: only when the last message changes, without the time so far");
+		assert.doesNotMatch(view, /class="typing[^"]*"[^>]*aria-live/, "the row itself is no live region: it changes at every refresh");
+		const screens = ui("screens.js");
+		assert.match(screens, /note && action !== "reject" && !c\.result \? `<p class="muted">Your note is not sent with this answer\. It stays in the thread\.<\/p>`/, "I-2");
+		assert.match(ui("app.js"), /if \(\(reason \|\| result\) && state\.notes\) delete state\.notes\[d\.id\];/, "I-2: the note is cleared only when it went");
+		assert.match(view, /data-confirm="\$\{a\}" data-id="\$\{esc\(j\.id\)\}" data-status="\$\{esc\(j\.status\)\}" data-asks="\$\{esc\(j\.asksHash \?\? ""\)\}"/, "I-3: the drawer's buttons carry what they were drawn from");
+		assert.match(view, /<aside class="drawer"[^>]* data-results /, "I-3: a refresh redraws the drawer");
+		assert.match(ui("app.js"), /\$\{el\.dataset\.scope \? `\[data-scope=/, "M-1: Allow once and Allow for this repo keep their own focus");
+	});
+
 	test("a thread pins what waits in its header: one line that jumps to the card, never over the messages", () => {
 		const view = ui("thread-view.js");
 		assert.match(view, /<h3 id="decide-title" tabindex="-1">/);
@@ -391,7 +403,7 @@ describe("panel UI files", () => {
 		assert.match(bench, /<code>crew bench --jobs \$\{esc\(ids\)\} --yes<\/code>/, "the same command, for a terminal");
 		assert.match(bench, /<button class="btn" data-close autofocus>Cancel<\/button><button class="btn primary" data-do="bench" data-bench-jobs="\$\{esc\(ids\)\}">Run benchmark<\/button>/, "Cancel has the focus: the run costs money");
 		assert.match(bench, /Nothing to replay yet/, "an empty state, not an empty sheet");
-		assert.match(ui("app.js"), /\.\.\.\(d\.benchJobs && \{ jobs: d\.benchJobs\.split\(","\) \}\) \}\);\n\t\tif \(!run\) return;\n\t\tif \(state\.notes\) delete state\.notes\[d\.id\];[^\n]*\n\t\tawait followRun\(run\.id\);/, "the job actions' path: perform, then follow the output (a thread's note went with the answer)");
+		assert.match(ui("app.js"), /\.\.\.\(d\.benchJobs && \{ jobs: d\.benchJobs\.split\(","\) \}\) \}\);\n\t\tif \(!run\) return;\n\t\tif \(\(reason \|\| result\) && state\.notes\) delete state\.notes\[d\.id\];[^\n]*\n\t\tawait followRun\(run\.id\);/, "the job actions' path: perform, then follow the output (a thread's note went with the answer)");
 	});
 
 	test("#228: Clear finished per folder (and for the list), with a confirm; archived jobs hide until Show archived, and Put back undoes it", () => {

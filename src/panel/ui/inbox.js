@@ -48,7 +48,7 @@ const cut = (text, n = 140) => {
 
 /**
  * A button was drawn from the list as it was: true when the job has moved on since (another status, or other commands to grant), so
- * the sheet would be about something the button did not say. A button with no `data-status` (every thread button) is never stale.
+ * the sheet would be about something the button did not say. A button with no `data-status` is never stale.
  * @param {{ status?: string, asks?: string }} button the button's dataset @param {{ status: string, asksHash?: string }} job the job now
  */
 export const cardStale = (button, job) => button.status !== undefined && (button.status !== job.status || (button.asks ?? "") !== (job.asksHash ?? ""));

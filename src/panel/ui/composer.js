@@ -16,7 +16,7 @@ const CLOSE = svg(`<path d="M6 6l12 12M18 6L6 18"/>`);
 
 /** The composer, under the list and outside its [data-results] part: a refresh never takes what you type. */
 export function composerHtml() {
-	const repo = pref("lastRepo") || state.config.repos[0] || "";
+	const repo = pref("lastRepo");
 	const cap = $("#nj-cap")?.value;
 	return `<div class="composer" role="group" aria-label="New job">
 		<div class="composer-chips">
@@ -25,7 +25,7 @@ export function composerHtml() {
 		</div>
 		<input type="hidden" id="nj-repo" value="${esc(repo)}">
 		<div class="composer-row"><label class="sr" for="nj-task">Task for crew</label><textarea id="nj-task" class="composer-field" rows="1" maxlength="4000" placeholder="Tell crew what to do…" aria-describedby="nj-error">${esc(state.draftTask ?? "")}</textarea>
-		<button type="button" class="send" data-start-job aria-label="Start job">${SEND}</button></div>
+		<button type="button" class="send" data-start-job aria-label="Start job"${state.starting ? ` disabled aria-busy="true"` : ""}>${SEND}</button></div>
 		${state.jobNotice?.danger ? `<p class="bad-text composer-note">${esc(state.jobNotice.text)}</p>` : ""}
 		<p id="nj-error" class="bad-text composer-note" role="alert">${esc(state.startError ?? "")}</p>
 	</div>`;
@@ -149,11 +149,16 @@ async function startJob(t) {
 	if (!repo) return problem("Choose a folder: tap the folder chip.", $("[data-pick-folder]"));
 	if (modelError) return problem(modelError);
 	problem("");
+	state.starting = true; // a refresh that draws the composer again keeps Start off, so a second tap cannot start a second job
 	t.disabled = true;
 	t.setAttribute("aria-busy", "true");
 	const run = await perform({ action: "run", repo, ci, ...flags, profile: skip ? "crew-plain" : "crew" }, problem);
-	t.disabled = false;
-	t.removeAttribute("aria-busy");
+	state.starting = false;
+	const send = $("[data-start-job]");
+	if (send) {
+		send.disabled = false;
+		send.removeAttribute("aria-busy");
+	}
 	if (!run) return; // the task and the options stay as you left them
 	state.draftTask = "";
 	$("#nj-task").value = "";
