@@ -13,8 +13,7 @@ import { stopCause, type TouchCause } from "./job-events.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { jobMetrics } from "./metrics.ts";
 import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
-import { sandboxBashProven } from "./gate-proof.ts";
-import { inSandboxNoNetwork, nestedGitDirs, probeDocker, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { inSandboxNoNetwork, nestedGitDirs, removeSandbox, testRunnerFor, whyNoSandbox, type DockerCli } from "./sandbox.ts";
 import { alive } from "./panel/proc.ts";
 import { newJobId, type Store } from "./store.ts";
 import { GitActions } from "./actions.ts";
@@ -220,7 +219,7 @@ export class Bench {
 		run.jobs.push(r);
 		const engine = await this.engineFor(job);
 		const sandbox = job.sandboxCfg; // the job's own decision: in its container, or on the host
-		const noBox = sandbox ? await this.noSandbox(job, engine) : undefined;
+		const noBox = sandbox ? await whyNoSandbox(engine, jobRepo(job), this.docker) : undefined;
 		if (noBox) return void (r.notComparable = `not comparable: no sandbox (${noBox})`); // before any step: nothing spent
 		const name = `${run.id}-${job.id}`;
 		const branch = `bench/${name}`;
@@ -312,14 +311,6 @@ export class Bench {
 			if (trialDir && r.trial && (await this.env.branchOf(trialDir).catch(() => "")) === branch) r.trial.tip = await this.env.headOf(trialDir).catch(() => r.trial!.tip); // the trial's own commits; unreadable: the last one recorded
 			if (r.trial) await this.removeTrial(r.trial).catch((e: Error) => (r.cleanup = e.message.slice(0, 300)));
 		}
-	}
-
-	/** Why a job that ran in the sandbox cannot replay in one now, or undefined: its engine, the proof that Pi's bash runs in it, or Docker. */
-	private async noSandbox(job: Job, engine: Engine): Promise<string | undefined> {
-		if (engine.sandbox === false) return "its engine cannot use the sandbox";
-		if (!sandboxBashProven(process.env, jobRepo(job))) return "crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings";
-		const probe = await probeDocker(this.docker);
-		return "problem" in probe ? probe.problem : undefined;
 	}
 
 	private async removeTrial(t: BenchTrial): Promise<void> {

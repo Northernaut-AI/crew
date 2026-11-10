@@ -2,10 +2,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spendingLeftUsd } from "../budget.ts";
 import { settingsTier2Globs } from "../ci-checks.ts";
-import { loadConfig, type CrewConfig } from "../config.ts";
+import { loadConfig, type CrewConfig, type SandboxConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
 import { testsLocally } from "../flow-steps.ts";
-import { assertDocker, assertSandboxEngine, dockerCli, nestedGitDirs, type DockerCli } from "../sandbox.ts";
+import { dockerCli, nestedGitDirs, sandboxCfgOf, whyNoSandbox, type DockerCli } from "../sandbox.ts";
 import { newJobId, type Store } from "../store.ts";
 import type { Engine, Job } from "../types.ts";
 import { TEST_CHECK } from "./checks.ts";
@@ -93,14 +93,17 @@ export class Improver {
 		};
 		this.save(run);
 		try {
-			if (cfg.sandbox) {
-				assertSandboxEngine(this.engine, cfg.sandboxFrom);
-				await assertDocker(this.docker);
+			// The job's own sandbox decision (#251, as crew bench): its container when it ran in one, the host when it did not, never today's config
+			// and never the PR head's .crew.json (a fix job gets `sandboxCfgOf`'s settings or default sandbox).
+			const sandbox = sandboxCfgOf(job);
+			if (sandbox) {
+				const noBox = await whyNoSandbox(this.engine, job.baseRepo ?? job.repo, this.docker);
+				if (noBox) return this.finish(run, "failed", `not comparable: no sandbox (${noBox})`);
 				const swept = await sweepDeadRuns(this.dir, run.id, this.docker);
 				if (swept) run.note = swept;
 			}
 			// The test check (#187): only in a sandbox, and only where the job flow runs the job's tests (the person's opt-in, #76).
-			const testCommand = cfg.sandbox && testsLocally(job) ? job.testCommand : undefined;
+			const testCommand = sandbox && testsLocally(job) ? job.testCommand : undefined;
 			if (testCommand) run.testCommand = testCommand;
 			const read = (f: string) => (existsSync(join(piRepo, f)) ? readFileSync(join(piRepo, f), "utf8") : undefined);
 			const lessons = compactFile ? [] : pickLessons(this.store.list(), job.id);
@@ -202,20 +205,21 @@ export class Improver {
 			const branch = `improve-trial/${name}`;
 			const cwd = await this.env.worktree(job.repo, baseSha, branch, name);
 			const skillsDir = await this.env.skillsCopy(ctx.run.piRepo, name, edit);
-			const trialJob: Job = { ...job, repo: cwd, branch, round: 1, sandboxCfg: ctx.cfg.sandbox };
+			const sandbox = sandboxCfgOf(job); // this job's own decision, not today's config
+			const trialJob: Job = { ...job, repo: cwd, branch, round: 1, sandboxCfg: sandbox };
 			const read = ctx.mustRead.length ? `Before you start, read these skill files and follow them: ${ctx.mustRead.map((f) => join(dirname(skillsDir), f)).join(", ")}\n\n` : "";
 			let trialPlan = plan;
 			if (kind === "planner") {
-				const p = await this.step(ctx, "planner", `${name}-planner`, `${read}${plannerPrompt(trialJob)}`, cwd, skillsDir);
+				const p = await this.step(ctx, "planner", `${name}-planner`, `${read}${plannerPrompt(trialJob)}`, cwd, skillsDir, sandbox);
 				s.cost += p.cost;
 				trialPlan = p.text;
 			}
 			const before = await this.env.headOf(cwd);
 			// As in the job flow (#72): the worker leaves its changes and improve commits them. A sandbox has .git read-only, and the
 			// permission gate can block git commit (Jev unavailable, #69), which used to end every trial "not scored".
-			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan, undefined, true)}`, cwd, skillsDir);
+			const w = await this.step(ctx, "worker", `${name}-worker`, `${read}${workerPrompt(trialJob, trialPlan, undefined, true)}`, cwd, skillsDir, sandbox);
 			s.cost += w.cost;
-			if (ctx.cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("worker created a git repository inside the trial (not scored, not committed)");
+			if (sandbox && nestedGitDirs(cwd).length) throw new Error("worker created a git repository inside the trial (not scored, not committed)");
 			// Before the commit: the worktree shares its branches with your repo, so a commit on another branch would land on yours.
 			if ((await this.env.branchOf(cwd)) !== branch) throw new Error("worker left its trial branch (not scored, nothing committed)");
 			await this.env.commitAll(cwd, "fix: improve trial worker (crew)");
@@ -225,10 +229,10 @@ export class Improver {
 			if (checks.some((c) => c.command === TEST_CHECK)) {
 				const setup = testSetupChanged(await this.env.changedFiles(cwd, baseSha, await this.env.headOf(cwd)), cwd);
 				if (setup.length) s.setupChanged = setup.slice(0, 10); // a pass would prove nothing (#81): the check fails
-				else if (ctx.cfg.sandbox && ctx.run.testCommand && (await testsPass(trialJob, name, ctx.cfg.sandbox, ctx.run.testCommand, this.docker))) s.checksPassed++;
-				if (ctx.cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("the test run created a git repository inside the trial (not scored)");
+				else if (sandbox && ctx.run.testCommand && (await testsPass(trialJob, name, sandbox, ctx.run.testCommand, this.docker))) s.checksPassed++;
+				if (sandbox && nestedGitDirs(cwd).length) throw new Error("the test run created a git repository inside the trial (not scored)");
 			}
-			const judge = await this.step(ctx, "reviewer", `${name}-judge`, judgePrompt(job.task, baseSha), cwd, ctx.judgeSkills);
+			const judge = await this.step(ctx, "reviewer", `${name}-judge`, judgePrompt(job.task, baseSha), cwd, ctx.judgeSkills, sandbox);
 			s.cost += judge.cost;
 			s.verdict = parseVerdict(judge.text);
 			if (!s.verdict) throw new Error("judge gave no verdict (not scored)");
@@ -253,7 +257,7 @@ export class Improver {
 			await this.guard(ctx, job.repo);
 			const cwd = await this.env.worktree(job.repo, sha, `improve-trial/${name}`, name);
 			const skillsDir = edit ? await this.env.skillsCopy(ctx.run.piRepo, name, edit) : ctx.judgeSkills;
-			const out = await this.step(ctx, "reviewer", `${name}-reviewer`, judgePrompt(job.task, base), cwd, skillsDir);
+			const out = await this.step(ctx, "reviewer", `${name}-reviewer`, judgePrompt(job.task, base), cwd, skillsDir, sandboxCfgOf(job));
 			r.cost = out.cost;
 			r.verdict = parseVerdict(out.text);
 			if (!r.verdict) throw new Error("reviewer gave no verdict (not scored)");
@@ -279,6 +283,12 @@ export class Improver {
 			.slice(-REPLAY_JOBS);
 		const dropped = new Set<number>();
 		for (const other of others) {
+			// Each job in its own sandbox decision; one that needs a sandbox this machine cannot give is not comparable, and left out (#251).
+			const noBox = sandboxCfgOf(other) ? await whyNoSandbox(this.engine, other.baseRepo ?? other.repo, this.docker) : undefined;
+			if (noBox) {
+				ctx.run.note = `${ctx.run.note ? `${ctx.run.note}; ` : ""}replay on ${other.id}: not comparable: no sandbox (${noBox})`;
+				continue;
+			}
 			for (const i of winners) {
 				if (ctx.run.costTotal > ctx.run.costCap) return [];
 				const edit = ctx.run.candidates[i];
@@ -333,8 +343,8 @@ export class Improver {
 		return globs.length ? { tier2Globs: globs } : {};
 	}
 
-	private step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string) {
-		return this.trials.step(ctx.run, () => totalCost(ctx.run), { role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, ...this.tier2(ctx.job.baseRepo ?? ctx.job.repo) }, ctx.cfg.sandbox);
+	private step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string, sandbox: SandboxConfig | undefined) {
+		return this.trials.step(ctx.run, () => totalCost(ctx.run), { role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, ...this.tier2(ctx.job.baseRepo ?? ctx.job.repo) }, sandbox);
 	}
 
 	/** Records a real repo's state before the first trial that uses it. */
