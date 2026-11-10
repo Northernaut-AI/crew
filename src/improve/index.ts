@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spendingLeftUsd } from "../budget.ts";
 import { settingsTier2Globs } from "../ci-checks.ts";
-import { loadConfig, type CrewConfig, type SandboxConfig } from "../config.ts";
+import { DEFAULTS, loadConfig, type CrewConfig, type SandboxConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
 import { testsLocally } from "../flow-steps.ts";
 import { dockerCli, nestedGitDirs, sandboxCfgOf, whyNoSandbox, type DockerCli } from "../sandbox.ts";
@@ -81,7 +81,8 @@ export class Improver {
 		if (!isFinished(job)) throw new Error(`job ${jobId} is ${job.status}; improve learns only from finished, approved jobs`);
 		const compactFile = compact === undefined ? undefined : `skills/${compact}/SKILL.md`;
 		if (compactFile && (!/^[a-z0-9-]+$/.test(compact!) || !existsSync(join(piRepo, compactFile)))) throw new Error(`--compact: no skill ${compact} in ${piRepo} (expected ${compactFile})`);
-		const cfg = this.configFor(job.repo, job.baseRepo ?? job.repo);
+		const fromConfig = this.configFor(job.repo, job.baseRepo ?? job.repo);
+		const cfg = job.pushTo ? { ...fromConfig, tools: DEFAULTS.tools } : fromConfig; // a fix job's PR worktree .crew.json (the PR author's) never grants tools (#260)
 		const plan = job.steps.find((s) => s.role === "planner" && s.status === "done")?.output;
 		if (baseOverride !== undefined && !/^[0-9a-f]{7,40}$/.test(baseOverride)) throw new Error(`invalid --base commit: ${baseOverride}`);
 		const baseSha = baseOverride ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
@@ -99,6 +100,9 @@ export class Improver {
 			if (sandbox) {
 				const noBox = await whyNoSandbox(this.engine, job.baseRepo ?? job.repo, this.docker);
 				if (noBox) return this.finish(run, "failed", `not comparable: no sandbox (${noBox})`);
+			}
+			// Also when only a replay on another job may start a container (#260): a killed run's containers are found by the next run.
+			if (sandbox || this.store.list().some((j) => j.id !== job.id && replayable(j) && sandboxCfgOf(j))) {
 				const swept = await sweepDeadRuns(this.dir, run.id, this.docker);
 				if (swept) run.note = swept;
 			}
