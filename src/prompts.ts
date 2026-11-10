@@ -21,7 +21,7 @@ const ISSUES_NOTE = [
 export function plannerPrompt(job: Job): string {
 	return [
 		`You are the PLANNER in a crew job (${job.id}). Use the planner skill: read its SKILL.md and follow it.`,
-		`Repository: ${job.repo}. Read its AGENTS.md, risk-map.yml and product-pack.yml if they exist; otherwise use the global house rules.`,
+		`Repository: ${job.repo}. Read its AGENTS.md, risk-map.yml and product-pack.yml if they exist. House rules that the user set for crew, if there are any, are in your instructions and come after the AGENTS.md.`,
 		"You are read-only: do not edit files or run commands that change anything.",
 		"End with the planner skill's plan template.",
 		"In the plan table's Files cell, write (deleted) right after a path when that step deletes the file, for example `src/old.ts` (deleted). Write it for no other file: crew reads only this marker to know what a step deletes.",

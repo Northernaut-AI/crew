@@ -50,6 +50,7 @@ src/
   prompts.ts        role prompts
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
+  house-rules.ts    your house rules: the size limit, the folder override, the block every step gets (#272)
   tier2-lists.ts    the built-in Tier 2 lists, what tier2Exclude may remove, the Tier 2 glob checks
   types.ts          shared types
   ci-types.ts       the data of a CI job (CiState, Scenario, Handoff)
@@ -75,7 +76,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -846,6 +847,19 @@ The base branch (#131), for `src/actions.ts`.
 | `REVIEW_RULES`, `testsNote`, `laterReviewNote` | What crew adds to the reviewer skill's rules on what may block (#183), what crew measured, and what earlier reviews said. Every reviewer gets these. |
 | `ISSUES_NOTE` | Tells each step how to report an issue. |
 
+## src/house-rules.ts
+
+The user's house rules (#272, ADR 0030). Prompt text only: they cannot widen the gate.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_HOUSE_RULES` | The most characters of one set: 8,000. |
+| `ORDER_SENTENCE` | The one sentence in every block: if two rules conflict, the gate and Tier 2 rules win, then the repo's `AGENTS.md`, then the house rules. |
+| `checkHouseRules` | The text as saved, or a refusal that says how many characters to cut. |
+| `resolveHouseRules` | A folder's own text (an empty one too) over the global text. |
+| `houseRulesBlock` | The block a step gets: a heading, the order sentence and the rules, or undefined with no rules. The Pi engine writes it to a file for `--append-system-prompt`, the durable engine to a section, the Claude Code engine to `system.md`. Never for the judge (`noContext`). |
+| `applyHouseRules` | One scope's new value from a save: an empty global text removes the key, an empty folder text stays (no rules there), `null` removes a folder's override. |
+
 ## src/settings.ts
 
 | Name | Purpose |
@@ -858,7 +872,8 @@ The base branch (#131), for `src/actions.ts`.
 | `folderKey`, `repoKey`, `repoEntry` | How `repos` keys match a folder (#82): resolved, no trailing separator, and on Windows `/` as `\` in any letter case. `repoKey` is the key as written, `repoEntry` its entry. Every lookup of a folder's override uses them. |
 | `settingsTier2` | The Tier 2 lists that apply to a folder: its own and the global globs (`checkSettings` keeps them at most `MAX_SETTINGS_TIER2_GLOBS` together), and the built-in entries both scopes leave out (`exclude`, #143). |
 | `isLocalPath` | An absolute local path without `..`. |
-| `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. |
+| `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. It also sets `houseRules` on the config, from the settings alone (#272). |
+| `houseRulesFor` | The house rules for a folder: its own text (even an empty one), else the global text, else none. |
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
 | `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
@@ -1335,6 +1350,18 @@ The test check of crew improve (#187, ADR 0026), moved out of `src/improve/index
 | `riskMap` | What the Risk map section shows for a scope: the lists, the sources, `excluded` and the folder's `own` entry as the server matches it (#82). Moved out of `server.ts` for its file limit. |
 | `saveAnswer` | What `POST /api/settings` answers besides the settings: `excluded` for the scope, from the saved settings alone (a `risk-map.yml` that cannot be read never fails a save), and `dropped`, the orphan halves a put back took out of folder lists (#167). |
 
+## src/panel/house-rules-api.ts
+
+The panel's two reads for house rules (#272), called from `handle` after the token check. Both read a fixed file and never a path from the request.
+
+| Name | Purpose |
+| --- | --- |
+| `houseRulesApi` | `GET /api/house-rules` and `POST /api/house-rules/import`; undefined for any other request. |
+| `effectiveRules` | The view for a scope: the order sentence, the global and the folder's text, the effective text with its source, and the folder's `AGENTS.md`, read only when the folder is one crew knows (a job's folder or a folder in `repos`). |
+| `importClaudeMd` | The Import button: `<home>/.claude/CLAUDE.md` with the house rules' size limit, a link that leaves `~/.claude` refused, nothing saved. |
+| `SETTINGS_BODY_MAX` | The most bytes of a `POST /api/settings` body: 8,000 characters at 6 bytes each (the worst JSON escape) plus 4 KiB, so rules within the limit always save. A larger body gets a "too large" message, not "invalid JSON body". |
+| `MAX_AGENTS_VIEW_BYTES`, `RulesAnswer` | The most bytes of `AGENTS.md` the panel shows (64 KiB; a longer file is not shown, not cut), and the answer's type. The files are opened once, without blocking (a FIFO in a repo cannot hang the panel), and read through that handle. |
+
 ## src/panel/server.ts
 
 | Name | Purpose |
@@ -1712,6 +1739,20 @@ The rows of that section: **Add path** (the button or Enter), **Remove**, the **
 | Name | Purpose |
 | --- | --- |
 | `riskPathsToSave` | The paths to save, blank rows left out, after a check of every row. Says what to fix when a row is refused, or when the Add box still has text. When the check cannot run, the paths go to the server, which checks them again. |
+
+## src/panel/ui/house-rules.js
+
+Pure markup and decisions for the **House rules** section of Settings (#272). The repo's text is untrusted: it is shown only through `esc`, in a `<pre>`.
+
+| Name | Purpose |
+| --- | --- |
+| `houseRulesSection` | The section: the text box, the count, the note that the text goes to the model provider, Import, the save buttons for the scope and the effective view. |
+| `effectiveRulesView` | The fold "Rules this folder's job will use": the order note, your rules and the repo's `AGENTS.md`, each with its source and size. |
+| `countLine`, `rulesToSave`, `overrideRemoval`, `rulesRowValue` | The count and the over-limit mark, what Save sends (nothing when over the limit), what Remove the override sends, and the section's value on the Settings list. |
+
+## src/panel/ui/house-rules-edit.js
+
+The buttons of that section: the count as you type, **Import** (a tap only; it puts the text in the box and saves nothing), **Save** and **Remove the override**, each with its own `POST`.
 
 ## src/panel/ui/settings.js
 

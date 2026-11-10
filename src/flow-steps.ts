@@ -348,6 +348,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 		...(allowed.length ? { allowedCommands: allowed } : {}),
 		...(granted.length ? { grantedCommands: granted } : {}),
 		...(repo.length ? { scriptShell: true } : {}),
+		...(cfg.houseRules ? { houseRules: cfg.houseRules } : {}), // from settings.json only (`settingsConfigFor`, #272)
 		...(tier2.length ? { tier2Globs: tier2 } : {}),
 		...(exclude.length ? { tier2Exclude: exclude } : {}),
 		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo), ...(job.sandboxFrom ? { from: job.sandboxFrom } : {}) } } : {}),
