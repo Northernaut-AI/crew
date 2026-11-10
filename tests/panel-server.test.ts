@@ -55,7 +55,7 @@ describe("panel server", () => {
 	const post = (base: string, body: unknown, headers: Record<string, string>) => fetch(`${base}/api/settings`, { method: "POST", headers, body: JSON.stringify(body) });
 
 	test("settings: read and saved through the API, with the models Pi lists", async () => {
-		const exec: Exec = async (_cmd, args) => (args[0] === "--list-models" ? { code: 0, out: "provider  model  context\nzai  glm-5.3  1M\nanthropic  claude-opus-5-5  1M\n" } : { code: 1, out: "" });
+		const exec: Exec = async (_cmd, args) => (args.join(" ").endsWith("--list-models") ? { code: 0, out: "provider  model  context\nzai  glm-5.3  1M\nanthropic  claude-opus-5-5  1M\n" } : { code: 1, out: "" });
 		const { home, base, auth } = await boot({ exec });
 		const first = await settingsOf(fetch(`${base}/api/settings`, { headers: auth }));
 		assert.deepEqual(first.settings, {});
@@ -233,6 +233,30 @@ describe("panel server", () => {
 		const r = await settingsOf(fetch(`${base}/api/settings`, { headers: auth }));
 		assert.deepEqual(r.modelChoices, []);
 		assert.match(r.modelsError ?? "", /list-models/);
+	});
+
+	test("#227: a .cmd Pi is listed through cmd.exe, and a spawn that throws still gives a 200 with modelsError, so Settings loads on Windows", async () => {
+		const seen: string[] = [];
+		// Node's own refusal of a .cmd with no shell (CVE-2024-27980): the spawn throws EINVAL at once.
+		const exec: Exec = async (cmd, args) => {
+			seen.push([cmd, ...args].join(" "));
+			if (cmd.toLowerCase().endsWith(".cmd")) throw Object.assign(new Error("spawn EINVAL"), { code: "EINVAL", syscall: "spawn" });
+			throw new Error("spawn cmd.exe ENOENT");
+		};
+		const was = process.env.CREW_PI;
+		process.env.CREW_PI = "C:\\npm\\pi.cmd";
+		try {
+			const { base, auth } = await boot({ exec });
+			const res = await fetch(`${base}/api/settings`, { headers: auth });
+			assert.equal(res.status, 200);
+			const r = (await res.json()) as SettingsBody;
+			assert.deepEqual(r.modelChoices, []);
+			assert.match(r.modelsError ?? "", /list-models/);
+			assert.deepEqual(seen, ["cmd.exe /d /s /c C:\\npm\\pi.cmd --list-models"]);
+		} finally {
+			if (was === undefined) delete process.env.CREW_PI;
+			else process.env.CREW_PI = was;
+		}
 	});
 
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {

@@ -9,7 +9,7 @@ import { redact } from "../ci-pr-body.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
 import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveSettings, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
-import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
+import { type Exec, HealthCache, defaultPiDir, piCommandArgs, realExec } from "./health.ts";
 import { watchAutoMerges } from "../auto-merge.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
 import { defaultGateProven, gateProofs, parseModelList, proofEngine, systemData } from "./pi.ts";
@@ -135,7 +135,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	let modelChoices: string[] | undefined;
 	const listModels = async (): Promise<{ modelChoices: string[]; modelsError?: string }> => {
 		if (modelChoices) return { modelChoices };
-		const r = await exec(piCommand("pi"), ["--list-models"]);
+		// Through cmd.exe for a .cmd, as the health checks: Node refuses to start a .cmd with no shell (#227). Any failure leaves Settings usable.
+		const r = await exec(...piCommandArgs(process.env.CREW_PI ?? piCommand("pi"), ["--list-models"])).catch((e: unknown) => ({ code: -1, out: e instanceof Error ? e.message : String(e) }));
 		const found = r.code === 0 ? parseModelList(r.out) : [];
 		if (!found.length) return { modelChoices: [], modelsError: `pi --list-models gave no models (exit ${r.code})` };
 		modelChoices = found;
