@@ -6,6 +6,7 @@ tier1:
   - "src/cli.ts"
   - "src/cli-args.ts"
   - "src/precedents-cli.ts"
+  - "src/improve-cli.ts"
 tier2:
   - "src/flow.ts"
   - "src/actions.ts"
@@ -34,6 +35,8 @@ tier2:
   - "src/run-options.ts"
   - "src/bench.ts"
   - "src/improve/trial.ts"
+  - "src/improve/checks.ts"
+  - "src/improve/test-check.ts"
   - "src/step-guard.ts"
   - "src/decisions.ts"
   - "src/flow-auto.ts"

@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { GitActions, gitIn } from "../actions.ts";
 import { pinConfig } from "../git-guard.ts";
 import { splitArgs, validateCheck } from "./checks.ts";
-import { EDITABLE } from "./coach.ts";
+import { EDITABLE, MAX_SKILL_CHARS } from "./coach.ts";
 import type { Check, Edit, TrialEnv } from "./types.ts";
 
 function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Promise<{ code: number; out: string; err: string }> {
@@ -42,7 +42,10 @@ export function applyEdit(root: string, edit: Edit): void {
 	const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 	const find = edit.find.replace(/\r\n/g, "\n");
 	if (text.split(find).length - 1 !== 1) throw new Error(`find text not unique in ${edit.file}`);
-	writeFileSync(file, text.replace(find, edit.replace.replace(/\r\n/g, "\n")));
+	const next = text.replace(find, () => edit.replace.replace(/\r\n/g, "\n"));
+	// The cap holds for winners applied together too (#187); a file already over it may still get shorter.
+	if (next.length > MAX_SKILL_CHARS && next.length >= text.length) throw new Error(`${edit.file} would be ${next.length} characters, over the cap of ${MAX_SKILL_CHARS}`);
+	writeFileSync(file, next);
 }
 
 /**
@@ -122,6 +125,10 @@ export class GitTrialEnv implements TrialEnv {
 		if (!existsSync(copy)) cpSync(join(piRepo, "skills"), join(copy, "skills"), { recursive: true });
 		if (edit) applyEdit(copy, edit);
 		return join(copy, "skills");
+	}
+
+	changedFiles(path: string, from: string, to: string): Promise<string[]> {
+		return new GitActions().changedFiles(path, from, to);
 	}
 
 	commitAll(path: string, message: string): Promise<boolean> {

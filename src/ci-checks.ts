@@ -42,6 +42,8 @@ function diffLines(diff: string): { file: string; kind: "+" | "-" | "binary"; te
 
 /** Test files, by the usual layouts; crew checks only these for scenario tests and skips. */
 export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/;
+/** What a pass of the test command does not prove when the diff changed it: what it runs, its config, or deleted test files (#81). Also read by crew improve's test check (#187). */
+export const TEST_SETUP = /(^|\/)(package\.json|(jest|vitest|playwright|karma|cypress|ava|wdio)\.config\.[a-z]+|\.mocharc[^/]*|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|bunfig\.toml|deno\.jsonc?|Makefile)$/;
 
 /**
  * The plan's scenarios: rows of `| S<n> | Scenario | Steps in the app | Data | Expected |`, wherever they are.

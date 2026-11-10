@@ -326,6 +326,12 @@ One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond t
 | --- | --- |
 | `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. A running step with a `planFix` goes on in its session with that message (`followUp` on the request: Pi continues the session, the durable engine submits it and counts only the spend above `countedUsd`, Claude Code `--resume`s), as the plan-shape answer does (#231). |
 
+## src/improve-cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `improveMain` | `crew improve`: the job (with `--compact`, the latest replayable one by default), the run counts and the cap before it starts, then the result. Moved out of `src/cli.ts` for the file limit (#187). |
+
 ## src/precedents-cli.ts
 
 | Name | Purpose |
@@ -624,7 +630,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `ensureSandbox`, `removeSandbox`, `releaseSandbox` | Start a container, remove it, and give up the container of a stopped job. |
 | `prepareSandbox` | Sets up the sandbox of a job before a step. |
 | `trialSandbox` | The container of one `crew improve` trial. |
-| `testRunnerFor` | Where crew runs a job's test command: in the job's container for a sandbox job (`docker exec`, `CI=1`), else on the host. |
+| `testRunnerFor` | Where crew runs a job's test command: in the job's container for a sandbox job (`docker exec`, `CI=1`), else on the host. `timeoutMs`: `TEST_TIMEOUT_MS` by default; crew improve's test check passes `TRIAL_STEP_TIMEOUT_MS`. |
 
 ## src/budget.ts
 
@@ -1128,6 +1134,7 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `reproTestEdits` | Reports what the fix did to the reproduction test. |
 | `diffLines` | Reads the added and removed lines of a diff. |
 | `TEST_FILE` | The pattern for test files. |
+| `TEST_SETUP` | Files that make a pass of the test command prove nothing when a diff changes them (#81): `package.json`, test configs, `Makefile` and more. Moved here from `src/flow-steps.ts` for crew improve's test check (#187). |
 | `planScenarios`, `scenarioProblems` | Read scenarios, and check their tests. |
 | `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, built-in (with no `risk-map.yml`), `risk-map.yml`, folder or global. The settings only add (#153). `mergeTier2` leaves the settings' excludes out of the built-in list (never the always list), before the settings' globs, as the gate does (#143). They need the crew home, to read the settings. |
 | `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each) (#145). |
@@ -1173,10 +1180,14 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 
 | Name | Purpose |
 | --- | --- |
-| `Improver` | The run. Methods: `run`, `armRun`, `workSample`, `reviewSample`, `replay`, `step` (through `TrialRunner`), `guard`, `verify`, `budgetNote`, `save`, `finish`, `commitMessage`. |
-| `SAMPLES` | Runs per arm. `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` and `BudgetExceeded` are in `src/improve/trial.ts`, re-exported here. See [crew improve](improve.md#limits). |
+| `Improver` | The run. Methods: `run` (with `compact`: merge and cut, kept when not worse and replayed; the winners together through `combineEdits`; the sweep of killed runs), `armRun`, `workSample` (the test check last, after the #81 guard), `reviewSample`, `replay`, `step` (through `TrialRunner`), `guard`, `verify`, `budgetNote`, `save`, `finish` (keeps an earlier note). |
+| `SAMPLES`, `SMALL_EDIT_SAMPLES`, `SMALL_EDIT_CHARS` | In `src/improve/score.ts`, re-exported here. `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` and `BudgetExceeded` are in `src/improve/trial.ts`, re-exported here. See [crew improve](improve.md#limits). |
 | `RealRepoTouched` | The error that stops a run when a trial changed the real repo. |
 | `isFinished` | True for jobs that improve can learn from. |
+| `replayable` | A finished job with a plan and a start commit: a trial can run it again. |
+| `isLesson`, `MANY_ROUNDS` | A failed job, or one with 3 or more review rounds, that no step runs: the coach reads it, no trial runs on it (#187). |
+| `pickLessons`, `LESSON_JOBS` | The latest 3 lessons, the run's own job left out. |
+| `commitMessage` | The message of the commit with the winners (moved from `Improver`). |
 | `knownBad`, `knownGood` | The commits for reviewer tests. |
 | `totalCost` | All money that the run spent. |
 | `judgePrompt`, `listSkillFiles` | Helpers. |
@@ -1196,35 +1207,51 @@ One trial step under a run's own cap, shared by `crew improve` and `crew bench` 
 
 | Name | Purpose |
 | --- | --- |
-| `EDITABLE`, `MAX_EDITS`, `MAX_CHECKS` | Limits. |
+| `EDITABLE`, `MAX_EDITS`, `MAX_CHECKS`, `MAX_SKILL_CHARS` | Limits. `MAX_SKILL_CHARS`: the size cap of one `SKILL.md` (#187). |
 | `editKind` | The kind of an edit, from its path. |
-| `coachPrompt` | The coach's text. |
+| `coachPrompt` | The coach's text, with the failed and many-round jobs and, in a sandbox, the test check. |
+| `compactPrompt` | The coach's text for merge and cut. |
 | `parseCoach` | Reads and checks the coach's reply. |
-| `normalize`, `editProblem` | Helpers. |
+| `parseCompact` | Reads a merge-and-cut reply as one edit of the whole file; refuses a version that is not shorter or is over the cap. |
+| `combineEdits` | The winners applied together in the coach's order: drops a later one over the cap or whose `find` is gone, with the reason (#187). |
+| `normalize`, `editProblem`, `cut`, `firstLine`, `checkRules`, `jobSection`, `lessonSection` (fenced as data), `parseReply`, `parseChecks` | Helpers. |
 
 ## src/improve/checks.ts
 
 | Name | Purpose |
 | --- | --- |
 | `splitArgs` | Splits a check into words. |
-| `validateCheck` | Returns why a check is refused, or nothing. |
+| `validateCheck` | Returns why a check is refused, or nothing. `TEST_CHECK` passes only with `sandbox`. |
+| `TEST_CHECK` | `crew-test-command`: the repo's test command passes (sandbox only, #187). |
 
 ## src/improve/score.ts
 
 | Name | Purpose |
 | --- | --- |
-| `countMusts` | Counts must-fix items. |
+| `countMusts`, `mustLines` | Counts must-fix items; the must-fix lines themselves. |
+| `countMargin` | More approvals (or catches) out of n runs that count as clearly better: 2 up to 3 runs, 3 for 4 or 5 (#187, ADR 0026). |
+| `SAMPLES`, `SMALL_EDIT_SAMPLES`, `SMALL_EDIT_CHARS`, `samplesFor` | Runs per arm: 3, or 5 for an edit whose `find` and `replace` are both at most 300 characters, and for a merge and cut at any size (#187). |
 | `stats` | Statistics of an arm. |
-| `judgeWorkerArm` | Scores a worker or planner edit. |
-| `reviewRates`, `judgeReviewerArm` | Score a reviewer edit. |
+| `judgeWorkerArm` | Scores a worker or planner edit. `notWorse`: a merge and cut wins when it passes every not-worse rule. |
+| `reviewRates`, `judgeReviewerArm` | Score a reviewer edit. `notWorse`: catches no fewer, no more false alarms. |
+
+## src/improve/test-check.ts
+
+The test check of crew improve (#187, ADR 0026), moved out of `src/improve/index.ts` for the file limit. Tier 2: it decides when repository code runs, as `src/improve/checks.ts` does.
+
+| Name | Purpose |
+| --- | --- |
+| `testSetupChanged` | The changed files that make a pass prove nothing: `TEST_SETUP`, `product-pack.yml`, a deleted `TEST_FILE`. |
+| `testsPass` | Runs the test command in `crew-<trial>-tests` with `TRIAL_STEP_TIMEOUT_MS`, never on the host, and removes the container. |
+| `sweepDeadRuns` | Removes the containers of runs whose recorded process is gone, and marks them failed. |
 
 ## src/improve/env.ts
 
 | Name | Purpose |
 | --- | --- |
-| `applyEdit` | Applies one edit. Refuses symlinks. |
+| `applyEdit` | Applies one edit. Refuses symlinks, and a result over `MAX_SKILL_CHARS` that is not shorter. |
 | `safeGitArgs` | Turns off Git helpers and hooks. |
-| `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `removeWorktree` (crew bench: only a `bench/<run>-<job>` trial under the trials folder, and its branch only at the tip the run recorded), `headOf`, `branchOf`, `skillsCopy`, `runCheck`, `commitEdits`. |
+| `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `removeWorktree` (crew bench: only a `bench/<run>-<job>` trial under the trials folder, and its branch only at the tip the run recorded), `headOf`, `branchOf`, `skillsCopy`, `changedFiles`, `runCheck`, `commitEdits`. |
 | `run`, `git`, `resolveCommand` | Helpers. |
 
 ## src/improve/types.ts
@@ -1700,7 +1727,7 @@ npm run typecheck
 | `tests/tier2-exclude.test.ts` | `tier2Exclude` (#143): the setting, crew's lists and the gate's, the joined list, worktree and CI jobs, `CREW_TIER2_EXCLUDE`, the durable engine with new and older rules |
 | `tests/board.test.ts` | Ready issues, slots, the pass |
 | `tests/list-run.test.ts`, `tests/list-panel.test.ts` | List runs: the start, the PR loop, the merge conditions, the stop table, restarts, cancel, the commands; the panel action and the resume when the panel starts |
-| `tests/improve.test.ts` | Coach, checks, scoring, replay |
+| `tests/improve.test.ts` | Coach, checks, scoring, replay; failed and many-round jobs, the test check, runs per arm, the size cap, merge and cut (#187) |
 | `tests/engine.test.ts` | Pi arguments and event parsing |
 | `tests/actions.test.ts` | Git and GitHub actions |
 | `tests/cli.test.ts` | Flag parsing |
