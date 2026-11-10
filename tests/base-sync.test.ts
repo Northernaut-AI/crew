@@ -381,7 +381,7 @@ describe("a real job keeps up with main (#131)", () => {
 		const calls: StepRequest[] = [];
 		const crew = new Crew(new Store(personHome()), engine(dir, (n) => n === 1 && (moved = onMain("b.txt", "b\n", "add b")), calls), new GitActions(), () => DEFAULTS);
 		const started = await crew.start("edit a", dir, { worktree: true });
-		assert.notEqual(started.repo, dir);
+		assert.notEqual(started.repo, dir, started.note); // a failed worktree setup says why in the job's note (#257)
 		const job = await crew.approve(started.id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		const wt = gitAt(job.repo);

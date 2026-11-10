@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
+import { removeOnExit } from "./exit-cleanup.ts";
 import { isLoginAccess } from "./engines/secrets.ts";
 import { npmScriptShell } from "./repo-scripts.ts";
 import { sandboxBashProven } from "./gate-proof.ts";
@@ -190,7 +191,7 @@ let emptyGhConfig: string | undefined;
 /** A new empty folder; a read-only temp folder gets a path that does not exist, which gh reads as empty too. */
 function emptyDir(): string {
 	try {
-		return mkdtempSync(join(tmpdir(), "crew-no-gh-"));
+		return removeOnExit(mkdtempSync(join(tmpdir(), "crew-no-gh-")));
 	} catch {
 		return join(tmpdir(), `crew-no-gh-${process.pid}-${Date.now()}`);
 	}
