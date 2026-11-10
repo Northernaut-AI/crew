@@ -744,6 +744,29 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		assert.equal(markedId(JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: "no mark" } })), undefined);
 	});
 
+	test("a call Claude Code refuses with a tool_use_error before any hook never ran: no stop; every other unanswered result still stops (#266)", () => {
+		const j = (o: object) => `${JSON.stringify(o)}\n`;
+		const use = (id: string) => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Skill", input: { skill: "crew-roles:planner" } }] } });
+		const res = (id: string, content: unknown, isError: boolean) => j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } });
+		const marked = "<tool_use_error>Unknown skill: crew-roles:planner</tool_use_error>";
+		const stopsOf = (stream: string) => {
+			const c = new ClaudeJsonCollector();
+			const stops: string[] = [];
+			c.onStop = (why) => stops.push(why);
+			c.push(stream);
+			return { c, stops };
+		};
+		const refused = stopsOf(use("t1") + res("t1", marked, true));
+		assert.deepEqual(refused.stops, [], "text content");
+		assert.equal(refused.c.toolUses.size, 0, "the call never ran, so it is no tool call");
+		assert.deepEqual(stopsOf(use("t2") + res("t2", [{ type: "text", text: marked }], true)).stops, [], "text blocks");
+		assert.match(stopsOf(use("t3") + res("t3", "ok", false)).stops[0] ?? "", /did not answer tool call t3/, "a result that is not an error");
+		assert.match(stopsOf(use("t4") + res("t4", marked, false)).stops[0] ?? "", /did not answer tool call t4/, "the marker without is_error");
+		assert.match(stopsOf(use("t5") + res("t5", "permission denied", true)).stops[0] ?? "", /did not answer tool call t5/, "an error without the marker");
+		assert.match(stopsOf(use("t6") + res("t6", `output: ${marked}`, true)).stops[0] ?? "", /did not answer tool call t6/, "the marker inside other text");
+		assert.match(stopsOf(use("t7") + res("t7", `${marked} then </tool_use_error>${marked}`, true)).stops[0] ?? "", /did not answer tool call t7/, "more than one wrapper");
+	});
+
 	/** The order and shapes real 2.1.319 runs printed with --include-hook-events (Windows, phase 1): ids and text made up here. */
 	describe("the stream as Claude Code 2.1.319 prints it", () => {
 		const j = (o: object) => `${JSON.stringify(o)}\n`;

@@ -38,6 +38,12 @@ const sameFolder = (a: string, b: string) => {
 	return key(a) === key(b);
 };
 
+/** A tool_result's whole content is one `<tool_use_error>` wrapper (text or text blocks): Claude Code's refusal of a call it did not run. Anything else is not. */
+function isToolUseError(content: unknown): boolean {
+	const text = Array.isArray(content) ? (content as { text?: unknown }[]).map((c) => (typeof c?.text === "string" ? c.text : "")).join("") : content;
+	return typeof text === "string" && /^<tool_use_error>(?:(?!<\/?tool_use_error>)[\s\S])*<\/tool_use_error>$/.test(text.trim());
+}
+
 export class ClaudeJsonCollector {
 	private buf = "";
 	/** `plugin`: crew's plugin folder; `skills`: the skills crew put in it. The init event may list no other plugin or skill (#195). */
@@ -108,7 +114,7 @@ export class ClaudeJsonCollector {
 		} catch {
 			return; // not an event: Claude Code prints only JSON lines here, and the tail keeps it for an error
 		}
-		const blocks = Array.isArray(ev.message?.content) ? (ev.message.content as { type?: unknown; id?: unknown; name?: unknown; tool_use_id?: unknown; input?: unknown }[]) : [];
+		const blocks = Array.isArray(ev.message?.content) ? (ev.message.content as { type?: unknown; id?: unknown; name?: unknown; tool_use_id?: unknown; input?: unknown; is_error?: unknown; content?: unknown }[]) : [];
 		if (ev.type === "system" && ev.subtype === "init") {
 			this.sessionStarted = true;
 			this.checkInit(ev.plugins, ev.skills);
@@ -125,7 +131,16 @@ export class ClaudeJsonCollector {
 			}
 		} else if (ev.type === "user") {
 			// The strictest order Claude Code's stream allows: crew's hook answered this call before its result.
-			for (const b of blocks) if (b?.type === "tool_result" && typeof b.tool_use_id === "string" && !this.answered.has(b.tool_use_id)) this.stop(`the permission gate did not answer tool call ${b.tool_use_id} before it ran: crew stopped the step`);
+			for (const b of blocks) {
+				if (b?.type !== "tool_result" || typeof b.tool_use_id !== "string" || this.answered.has(b.tool_use_id)) continue;
+				// Claude Code's own input check (an unknown skill, a bad input) refuses the call before any hook: the tool never ran (#266).
+				if (b.is_error === true && isToolUseError(b.content)) {
+					this.toolUses.delete(b.tool_use_id);
+					this.inputs.delete(b.tool_use_id);
+				} else {
+					this.stop(`the permission gate did not answer tool call ${b.tool_use_id} before it ran: crew stopped the step`);
+				}
+			}
 		}
 	}
 
