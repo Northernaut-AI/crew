@@ -177,7 +177,7 @@ describe("claudeDecision: the tool map (#172)", () => {
 /** The snapshot as ClaudeEngine copies it: the hook, its imports and the gate rules, in a folder outside the repo. */
 function snapshot(withRules = true): string {
 	const dir = tempDir("crew-gate-snap-");
-	for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"]) copyFileSync(join(import.meta.dirname, "..", "src", "engines", f), join(dir, f));
+	for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "claude-read.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"]) copyFileSync(join(import.meta.dirname, "..", "src", "engines", f), join(dir, f));
 	if (withRules) copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(dir, "gate-rules.ts"));
 	writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
 	return dir;
@@ -253,7 +253,7 @@ describe("fence: the Claude Code engine's files (#172)", () => {
 	});
 
 	test("the snapshot (the hook and what it imports) loads only node:* and files of the snapshot, at run time", () => {
-		const snap = ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"];
+		const snap = ["claude-gate-hook.ts", "claude-gate.ts", "claude-read.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"];
 		const bad = snap.flatMap((f) => runtimeImports(readFileSync(join(dir, f), "utf8")).filter((m) => !m.startsWith("node:") && !snap.includes(m.replace(/^\.\//, ""))).map((m) => `${f}: ${m}`));
 		assert.deepEqual(bad, [], `ClaudeEngine copies ${snap.join(", ")} and the gate rules: any other import breaks the copy`);
 	});
