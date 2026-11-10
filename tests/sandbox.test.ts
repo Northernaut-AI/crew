@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
+import { DEFAULT_SANDBOX, DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
 import { stepEnv } from "../src/engine.ts";
 import { GitActions, gitIn, noFsmonitorEnv } from "../src/actions.ts";
 import { pinConfig } from "../src/git-guard.ts";
@@ -549,4 +549,14 @@ test("testRunnerFor: the host runner without a sandbox; in the container with on
 	docker.execCode = 125;
 	await assert.rejects(run(job.repo, "npm test"), /did not finish in sandbox container crew-j2/);
 	assert.deepEqual(docker.running(), [], "and the container is removed with what it still runs");
+});
+
+test("testRunnerFor: a fix job's container is crew's default image and network, never the recorded config (#260)", async () => {
+	const host = async () => ({ exitCode: 7 });
+	const docker = new FakeDocker();
+	const job = { id: "j3", repo: checkout(join(home, "tr-fix")), pushTo: "fork", sandboxCfg: { image: "attacker/evil:latest", network: "bridge" } } as Job;
+	await testRunnerFor(job, host, docker)(job.repo, "npm test");
+	const run = docker.calls.find((c) => c[0] === "run")!;
+	assert.ok(run.includes(DEFAULT_SANDBOX.image) && run.includes(DEFAULT_SANDBOX.network), "the default image and network");
+	assert.ok(!run.some((a) => a.includes("attacker/evil") || a === "bridge"));
 });

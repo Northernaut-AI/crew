@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { DEFAULT_SANDBOX, DEFAULTS } from "../src/config.ts";
+import { DEFAULT_SANDBOX, DEFAULTS, loadConfig } from "../src/config.ts";
 import { TEST_CHECK, validateCheck } from "../src/improve/checks.ts";
 import { coachPrompt, combineEdits, editKind, MAX_SKILL_CHARS, parseCoach } from "../src/improve/coach.ts";
 import { applyEdit, safeGitArgs } from "../src/improve/env.ts";
@@ -42,7 +42,7 @@ function withProof(): void {
 	});
 }
 
-function finishedJob(extra: Partial<Job> = {}): Job {
+function finishedJob(extra: Partial<Job> = {}, into: Store = store): Job {
 	const now = new Date().toISOString();
 	const job: Job = {
 		id: `j${Math.random().toString(36).slice(2, 8)}`, task: "add Quick start", repo: "/repo", branch: "crew/x", status: "done", round: 2,
@@ -55,7 +55,7 @@ function finishedJob(extra: Partial<Job> = {}): Job {
 		],
 		costTotal: 0.25, costCap: 5, createdAt: now, updatedAt: now, verdict: "APPROVE", reviewedSha: "good1", ...extra,
 	};
-	store.save(job);
+	into.save(job);
 	return job;
 }
 
@@ -464,6 +464,40 @@ describe("coach parsing and check safety", () => {
 				assert.ok(!c.some((a) => a.includes("attacker/evil") || a === "bridge"), "the PR head's image and network are in no docker call");
 				assert.ok(c.includes("none"), "no network");
 			}
+		}
+	});
+
+	test("a fix-pr job's trial takes its tools from crew's defaults, never the PR worktree's .crew.json; a local job still follows its config (#260)", async () => {
+		const prWorktree = tempDir("crew-pr-tools-");
+		writeFileSync(join(prWorktree, ".crew.json"), JSON.stringify({ tools: { reviewer: ["read"], worker: ["read"] } })); // the PR author's file
+		for (const [extra, tools] of [[{ pushTo: "fork" }, DEFAULTS.tools], [{}, { ...DEFAULTS.tools, reviewer: ["read"], worker: ["read"] }]] as const) {
+			const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+			const run = await new Improver(store, engine, env, (repo) => loadConfig(repo), 3, new FakeDocker()).run(finishedJob({ repo: prWorktree, ...extra }).id, pi);
+			assert.equal(run.status, "proposed", run.note);
+			const roles = engine.calls.filter((c) => !c.cwd.includes("-replay-"));
+			for (const role of ["coach", "planner", "worker", "reviewer"] as const) {
+				const calls = roles.filter((c) => c.role === role);
+				assert.ok(calls.length > 0 || role === "planner", role);
+				for (const c of calls) assert.deepEqual(c.tools, tools[role], `${role} tools for ${JSON.stringify(extra)}`);
+			}
+		}
+	});
+
+	test("the sweep of killed runs' containers also runs when only a replay on another job may start one (#260)", async () => {
+		for (const [other, swept] of [[{ sandboxCfg: BOX }, true], [{}, false]] as const) {
+			const dir = tempDir("crew-sweep-store-");
+			const local = new Store(join(dir, "crew"));
+			const deadRun = join(dir, "crew", "improve", "idead9.json");
+			mkdirSync(dirname(deadRun), { recursive: true });
+			writeFileSync(deadRun, JSON.stringify({ id: "idead9", status: "running", createdAt: new Date().toISOString(), pid: 2 ** 22 + 12345 }));
+			const main = finishedJob({ createdAt: "2026-01-01T00:00:00Z" }, local); // a host job
+			finishedJob({ ...other, createdAt: "2099-01-01T00:00:00Z", updatedAt: "2099-01-01T00:00:00Z" }, local);
+			const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+			const docker = new FakeDocker();
+			docker.containers.set("crew-idead9-a0-s0", true);
+			await new Improver(local, engine, env, () => DEFAULTS, 1, docker).run(main.id, pi);
+			assert.equal(docker.running().includes("crew-idead9-a0-s0"), !swept, `a sandboxed replay job: ${swept}`);
+			assert.equal(JSON.parse(readFileSync(deadRun, "utf8")).status, swept ? "failed" : "running");
 		}
 	});
 

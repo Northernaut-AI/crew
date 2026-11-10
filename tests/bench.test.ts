@@ -302,6 +302,23 @@ describe("crew bench (#178, ADR 0025)", () => {
 		}
 	});
 
+	test("a host replay of a job that opted in to crew's test run keeps the allowed list and the repo scripts' shell; one that did not gets neither (#260, #245)", async () => {
+		const reply = () => ({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const allowedCommands = ["npm run lint"];
+		for (const [label, o, want] of [["opted in", { runTests: true, testCommand: "npm test" }, true], ["did not", {}, false]] as const) {
+			const s = setUp(reply(), { allowedCommands, repoCommands: ["npm run build"], ...o });
+			const run = await s.bench.run([s.job], 5);
+			assert.equal(run.status, "done", run.note);
+			assert.ok(s.engine.calls.length >= 3, label);
+			for (const c of s.engine.calls) {
+				assert.deepEqual(c.allowedCommands, want ? allowedCommands : undefined, `${label}: allowed list`);
+				assert.deepEqual(c.grantedCommands, want ? ["npm run build"] : undefined, `${label}: repo scripts`);
+				assert.equal(c.scriptShell, want ? true : undefined, `${label}: script shell, as the job flow`);
+			}
+			s.clean();
+		}
+	});
+
 	test("a grant given in the sandbox replays only in a trial whose sandbox has no network (#186 fix round 2 N3)", async (t) => {
 		const reply = () => ({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const was = process.env.CREW_PI_REPO;
