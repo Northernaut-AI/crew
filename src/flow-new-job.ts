@@ -19,7 +19,7 @@ export interface StartSetup {
 }
 
 /** `crew run` and the board's options for a new job; see `Crew.start`. */
-export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; engine?: EngineKind; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
+export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; engine?: EngineKind; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
 
 /**
  * A new job's file, before any setup. The test command, the allowed list, the budget and the Tier 2 globs (the repo's risk map and
@@ -45,6 +45,8 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
 		...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
 		...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
+		// The person's own local job only (ADR 0028): auto merge refuses the rest with a reason, and nothing here reads it from a repo.
+		...(opts.skipMergeApproval && !opts.ci && opts.issue === undefined && !opts.fixBranch && !opts.listRun ? { skipMergeApproval: true as const } : {}),
 		...(opts.skipsByProof?.length && !opts.ci ? { skipsByProof: opts.skipsByProof } : {}),
 		...(engine === "claude" && !opts.ci ? { startModels: { models: { ...cfg.models }, ...(cfg.fallbacks && Object.keys(cfg.fallbacks).length ? { fallbacks: { ...cfg.fallbacks } } : {}) } } : {}), // fix-INT1
 		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}), engine,

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, mergesItself, pollMs, watchAutoMerges } from "../src/auto-merge.ts";
+import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, mergeAfterApprove, mergesItself, pollMs, watchAutoMerges } from "../src/auto-merge.ts";
 import { deleteJob } from "../src/cli.ts";
 import { callsFile } from "../src/calls.ts";
 import { listPrecedents, precedentsFor, recordDecisions, recordOutcome } from "../src/decisions.ts";
@@ -21,6 +21,7 @@ import { jobMetrics, totals, totalsLines } from "../src/metrics.ts";
 import type { Actions, Job } from "../src/types.ts";
 import { readFileSync } from "node:fs";
 import { tempDir } from "./helpers/temp.ts";
+import { autoMergeHtml } from "../src/panel/ui/merge.js";
 
 /** #116 and #189 (ADR 0024): crew merges its own PR behind green required checks, and opens a revert PR when its merge turns the base red. */
 /** Pi's settings with the gate package, so crew has its proof of the gate (`gateProven`); one test takes it away. */
@@ -330,11 +331,6 @@ describe("auto merge (#116)", () => {
 
 	const never: [string, Setup][] = [
 		["autoMerge set off", { settings: { autoMerge: false } }],
-		["a CI job", { job: { ci: { tests: {} } as Job["ci"] } }],
-		["a fix job", { job: { pushTo: "their-branch" } }],
-		["a list run's job (it merges its own)", { job: { listRun: "l202611080000abcd" } }],
-		["a board job (a stranger's issue)", { job: { issue: 12 } }],
-		["an issue job, even one crew opened for your task", { job: { issue: 12, issueOpened: true } }],
 		["a job that is not done", { job: { status: "awaiting_push_approval" } }],
 		["a job whose origin is no GitHub host: pushed, no PR (#223)", { job: { pushUrl: "https://gitlab.com/o/r.git", noPr: true, prUrl: undefined } }],
 	];
@@ -344,6 +340,28 @@ describe("auto merge (#116)", () => {
 			const job = await driveAutoMerge(s.d, s.job.id);
 			assert.equal(job.autoMerge, undefined);
 			assert.deepEqual(s.gh.calls, [], "no gh call at all");
+		});
+	}
+
+	// #262: a job that is not the person's own gets a reason on its job page and in the summary, one text per class, and no gh call.
+	const notOwn: [string, Partial<Job>, RegExp][] = [
+		["a CI job", { ci: { tests: {} } as Job["ci"] }, /a CI job: a person merges its draft PR/],
+		["a fix job", { pushTo: "their-branch" }, /a fix job: it pushes to someone else's branch/],
+		["a list run's job (it merges its own)", { listRun: "l202611080000abcd" }, /a list run's job: the list run merges its own PRs/],
+		["a board job (a stranger's issue)", { issue: 12 }, /an issue job: other people write issues/],
+		["an issue job, even one crew opened for your task", { issue: 12, issueOpened: true }, /an issue job: other people write issues/],
+	];
+	for (const [what, j, why] of notOwn) {
+		test(`records why it does not merge: ${what} (#262)`, async () => {
+			const s = setup({ job: j });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.deepEqual(s.gh.calls, [], "no gh call at all");
+			assert.equal(job.autoMerge?.phase, "end");
+			assert.match(job.autoMerge?.result ?? "", new RegExp(`^crew does not merge PR #7 itself: `));
+			assert.match(job.autoMerge?.result ?? "", why);
+			if (!j.ci) assert.match(s.calls(), /"kind":"merge","text":"crew does not merge PR #7 itself: /, "in the summary"); // a CI job has no summary (recordCall)
+			assert.match(autoMergeHtml(job), /<b>Done<\/b>: crew does not merge PR #7 itself: /, "the job page renders it");
+			assert.equal(job.status, "done");
 		});
 	}
 
@@ -453,6 +471,172 @@ function gitRepo(): { repo: string; parent: string; merge: string; git: (...a: s
 	git("push", "-q", "origin", "HEAD:main");
 	return { repo: join(root, "work"), parent, merge: git("rev-parse", "HEAD"), git };
 }
+
+/** #267, ADR 0028: skipMergeApproval enters the same path; a person's approvals no longer count against the job, every other condition holds. */
+describe("skip merge approval (#267)", () => {
+	const flagged = (j: Partial<Job> = {}): Setup["job"] => ({ skipMergeApproval: true, personApproved: true, autoPushed: undefined, ...j });
+
+	test("merges a job where a person approved the plan and the push: the same call, the job says no person approved the merge", async () => {
+		const s = setup({ job: flagged() });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.deepEqual(s.merges(), [["gh", "pr", "merge", "7", "-R", "o/r", "--squash", "--match-head-commit", HEAD, "--delete-branch"]], "one merge path: squash, --match-head-commit, never --admin or --auto");
+		assert.match(job.autoMerge?.result ?? "", /crew merged PR #7 \(squash, aaaaaaa, merged with no person approving\)/);
+		assert.match(s.calls(), /merged with no person approving/);
+		assert.ok(!s.gh.calls.some((c) => c.includes("--admin") || c.includes("--auto")));
+	});
+
+	test("the same job without the flag is not merged: the flag is the only difference", async () => {
+		const s = setup({ job: flagged({ skipMergeApproval: undefined }) });
+		assert.match((await driveAutoMerge(s.d, s.job.id)).autoMerge?.result ?? "", /a person approved a step of this job/);
+		assert.equal(s.merges().length, 0);
+	});
+
+	const refusals: [string, Setup, RegExp][] = [
+		["a required check failed", { gh: { required: [{ name: "ci", bucket: "fail" }] } }, /required checks failed: ci/],
+		["a check is not green", { gh: { pr: { ...fakeGh().gh.pr, rollup: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "FAILURE" }] }, required: "none" } }, /checks failed: ci/],
+		["a new commit on the PR (the reviewer approved another head)", { gh: { pr: { ...fakeGh().gh.pr, head: "d".repeat(40) } } }, /someone pushed to it/],
+		["a Tier 2 file", { gh: { files: [{ filename: "migrations/001_users.sql", status: "added", deletions: 0 }] } }, /it changes Tier 2 files \(migrations\/001_users\.sql\)/],
+		["the cost is over the cap", { job: { costTotal: 6.5 } }, /its cost \$6\.50 is over the cap \$5/],
+		["it changes CI", { gh: { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 1 }] } }, /it changes CI/],
+		["a person put crew:hold on it", { gh: { pr: { ...fakeGh().gh.pr, labels: [{ name: "crew:hold" }] } } }, /crew:hold/],
+	];
+	for (const [what, o, why] of refusals) {
+		test(`refuses, with the reason: ${what}`, async () => {
+			const s = setup({ ...o, job: flagged(o.job) });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(s.merges().length, 0, "no merge");
+			assert.match(job.autoMerge?.result ?? "", why);
+			assert.match(job.autoMerge?.result ?? "", /^crew left PR #7 open: /);
+			assert.match(s.calls(), /"kind":"merge","text":"crew left PR #7 open/, "the job page and the summary say why");
+		});
+	}
+
+	test("never an issue job, whoever wrote the issue; never a fix, list or CI job: the #262 reason, no gh call", async () => {
+		for (const [what, j, why] of [["an issue job", { issue: 12 }, /an issue job/], ["an issue crew opened for the person", { issue: 12, issueOpened: true }, /an issue job/], ["a fix job", { pushTo: "their-branch" }, /a fix job/], ["a list run's job", { listRun: "l202611080000abcd" }, /a list run's job/]] as [string, Partial<Job>, RegExp][]) {
+			const s = setup({ job: flagged(j) });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.match(job.autoMerge?.result ?? "", why, what);
+			assert.deepEqual(s.gh.calls, [], what);
+		}
+	});
+
+	// Fix round 1 (I2): a person's approval of the push proves nothing about the review, so with the flag crew reads the review itself.
+	const unreviewed: [string, Partial<Job>, RegExp][] = [
+		["a NEEDS HUMAN verdict, then a person approved the push", { verdict: "NEEDS HUMAN" }, /the reviewer's verdict was NEEDS HUMAN, not APPROVE/],
+		["a REQUEST CHANGES verdict", { verdict: "REQUEST CHANGES" }, /the reviewer's verdict was REQUEST CHANGES, not APPROVE/],
+		["no verdict", { verdict: undefined }, /the reviewer's verdict was none, not APPROVE/],
+		["a REQUEST CHANGES that crew rewrote to APPROVE", { verdictRewritten: true }, /crew counted it as APPROVE/],
+		["the pushed commit is not the reviewed one", { reviewedSha: "e".repeat(40) }, /not the one the reviewer approved/],
+	];
+	for (const [what, j, why] of unreviewed) {
+		test(`refuses without the reviewer's own APPROVE on the pushed commit: ${what}`, async () => {
+			const s = setup({ job: flagged(j) });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.match(job.autoMerge?.result ?? "", why);
+			assert.match(job.autoMerge?.result ?? "", /^crew does not merge PR #7 itself: /);
+			assert.match(s.calls(), /"kind":"merge","text":"crew does not merge PR #7 itself: /);
+			assert.deepEqual(s.gh.calls, []);
+		});
+		test(`a job without the flag is refused as before: ${what}`, async () => {
+			const s = setup({ job: flagged({ ...j, skipMergeApproval: undefined }) });
+			assert.match((await driveAutoMerge(s.d, s.job.id)).autoMerge?.result ?? "", /a person approved a step of this job/);
+		});
+	}
+
+	test("crew records a verdict it rewrote, and clears the record on a clean review", async () => {
+		const { noteRewrite } = await import("../src/flow-stops.ts");
+		const job = {} as Job;
+		assert.match(noteRewrite(job, "APPROVE", "Verdict: REQUEST CHANGES\nsmall nits") ?? "", /crew counts this as APPROVE/);
+		assert.equal(job.verdictRewritten, true);
+		assert.equal(noteRewrite(job, "APPROVE", "Verdict: APPROVE"), undefined);
+		assert.equal(job.verdictRewritten, undefined);
+	});
+
+	// Fix round 1 (I1): the approval that finishes a flagged job is its last stop, so crew approve goes on into auto merge.
+	test("a flagged job that a person approves (plan, then push) goes on to merge, with the merge call of auto merge", async () => {
+		const { tinyCrew, PLAN6 } = await import("./fake-crew.ts");
+		const m = tinyCrew({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: APPROVE"] }, { settings: { autoMerge: true } });
+		m.actions.createPr = async () => "https://github.com/o/r/pull/7";
+		const started = await m.crew.start("t", join(m.home, "repo"), { skipMergeApproval: true });
+		assert.equal(started.status, "awaiting_plan_approval");
+		assert.equal((await m.crew.approve(started.id)).status, "awaiting_push_approval");
+		const done = await m.crew.approve(started.id);
+		assert.equal(done.status, "done");
+		assert.equal(done.autoMerge, undefined, "approve alone starts nothing");
+		const { gh, exec } = fakeGh();
+		gh.pr.head = done.pushedSha!;
+		const d: MergeDeps = { store: m.store, home: m.home, exec, cwd: m.home, actions: {} as MergeDeps["actions"], now: () => Date.parse("2026-11-08T10:00:00Z"), sleep: async () => undefined };
+		const job = await mergeAfterApprove(d, done);
+		assert.equal(job.autoMerge?.merged?.sha, MERGE);
+		assert.match(job.autoMerge?.result ?? "", /merged with no person approving/);
+		assert.deepEqual(gh.calls.filter((c) => c[1] === "pr" && c[2] === "merge"), [["gh", "pr", "merge", "7", "-R", "o/r", "--squash", "--match-head-commit", done.pushedSha!, "--delete-branch"]]);
+	});
+
+	test("an approved job that went through a NEEDS HUMAN review is refused with the reason after the approval", async () => {
+		const { tinyCrew, PLAN6 } = await import("./fake-crew.ts");
+		const m = tinyCrew({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: NEEDS HUMAN"] }, { settings: { autoMerge: true } });
+		m.actions.createPr = async () => "https://github.com/o/r/pull/7";
+		const started = await m.crew.start("t", join(m.home, "repo"), { skipMergeApproval: true, skipPlanApproval: true });
+		assert.equal(started.status, "awaiting_push_approval");
+		const done = await m.crew.approve(started.id);
+		assert.equal(done.status, "done");
+		const { gh, exec } = fakeGh();
+		const d: MergeDeps = { store: m.store, home: m.home, exec, cwd: m.home, actions: {} as MergeDeps["actions"], now: () => Date.parse("2026-11-08T10:00:00Z"), sleep: async () => undefined };
+		const job = await mergeAfterApprove(d, done);
+		assert.match(job.autoMerge?.result ?? "", /the reviewer's verdict was NEEDS HUMAN, not APPROVE/);
+		assert.deepEqual(gh.calls, []);
+	});
+
+	test("a review flow that rewrites REQUEST CHANGES to APPROVE saves verdictRewritten, and the flagged job is refused after the person approves the push", async () => {
+		const { tinyCrew, PLAN6 } = await import("./fake-crew.ts");
+		const m = tinyCrew({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: REQUEST CHANGES\nOnly style nits, nothing blocking."] }, { settings: { autoMerge: true } });
+		m.actions.createPr = async () => "https://github.com/o/r/pull/7";
+		const started = await m.crew.start("t", join(m.home, "repo"), { skipMergeApproval: true, skipPlanApproval: true, skipPushApproval: true });
+		assert.equal(started.verdict, "APPROVE");
+		assert.equal(started.verdictRewritten, true);
+		assert.equal(started.status, "awaiting_push_approval", "crew's own stop for a rewritten verdict");
+		const done = await m.crew.approve(started.id);
+		const { gh, exec } = fakeGh();
+		const d: MergeDeps = { store: m.store, home: m.home, exec, cwd: m.home, actions: {} as MergeDeps["actions"], now: () => Date.parse("2026-11-08T10:00:00Z"), sleep: async () => undefined };
+		assert.match((await mergeAfterApprove(d, done)).autoMerge?.result ?? "", /crew counted it as APPROVE/);
+		assert.deepEqual(gh.calls, []);
+	});
+
+	test("mergeAfterApprove does nothing for a job without the flag or one that is not done", async () => {
+		const s = setup({ job: { personApproved: true } });
+		const job = s.store.load(s.job.id);
+		assert.equal(await mergeAfterApprove(s.d, job), job);
+		const flaggedOpen = { ...job, skipMergeApproval: true as const, status: "awaiting_push_approval" as const };
+		assert.equal(await mergeAfterApprove(s.d, flaggedOpen), flaggedOpen);
+		assert.deepEqual(s.gh.calls, []);
+	});
+
+	test("the proof of the gate still holds", async () => {
+		const s = setup({ job: flagged({ plain: true }) });
+		assert.match((await driveAutoMerge(s.d, s.job.id)).autoMerge?.result ?? "", /no proof that the permission gate is loaded/);
+		assert.equal(s.merges().length, 0);
+	});
+
+	test("Merge my PRs off: the one kill switch, with a reason, before and during the wait", async () => {
+		const off = setup({ settings: { autoMerge: false }, job: flagged() });
+		const job = await driveAutoMerge(off.d, off.job.id);
+		assert.match(job.autoMerge?.result ?? "", /^crew does not merge PR #7 itself: Merge my PRs \(autoMerge\) is off for this folder/);
+		assert.deepEqual(off.gh.calls, []);
+		const during = setup({ job: flagged(), gh: { required: [{ name: "ci", bucket: "pending" }] }, onLook: (n, gh) => { if (n === 1) { writeFileSync(join(during.home, "settings.json"), JSON.stringify({ autoMerge: false })); gh.required = [{ name: "ci", bucket: "pass" }]; } } });
+		assert.match((await driveAutoMerge(during.d, during.job.id)).autoMerge?.result ?? "", /autoMerge\) is off now for this folder/);
+		assert.equal(during.merges().length, 0);
+	});
+
+	test("the flag from a repo or a step cannot reach a job: Job.skipMergeApproval is set by newJob from the person's start options only", async () => {
+		const { newJob } = await import("../src/flow-new-job.ts");
+		const { DEFAULTS } = await import("../src/config.ts");
+		const home = tempDir("crew-skipmerge-home-");
+		const repo = tempDir("crew-skipmerge-repo-");
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ skipMergeApproval: true }));
+		assert.equal(newJob("a task: skipMergeApproval", repo, { ...DEFAULTS, skipMergeApproval: true } as typeof DEFAULTS, {}, home).skipMergeApproval, undefined, "not from .crew.json or the task text");
+		assert.equal(newJob("t", repo, DEFAULTS, { skipMergeApproval: true }, home).skipMergeApproval, true, "from the person's start options");
+	});
+});
 
 describe("the revert net (#189)", { skip: process.platform === "win32" }, () => {
 	const redAfter = (parent: string, merge: string) => ({ parents: [parent], runs: { [parent]: [run("ci", "success"), run("lint", "failure", 2)], [merge]: [run("ci", "failure", 3), run("lint", "failure", 4)] } });

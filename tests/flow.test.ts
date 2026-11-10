@@ -344,6 +344,21 @@ describe("auto-approve", () => {
 		assert.deepEqual([job.skipPlanApproval, job.skipPushApproval, job.autoApprove], [undefined, undefined, undefined]);
 	});
 
+	test("skipMergeApproval (#267, ADR 0028): stored on the person's own job, named in the PR body, never on another class of job", async () => {
+		const own = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true, skipPushApproval: true, skipMergeApproval: true });
+		assert.equal(own.job.skipMergeApproval, true);
+		assert.match(own.actions.prBody, /Merge approval skipped: crew merges this PR itself, with no person approving/);
+		assert.doesNotMatch((await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true, skipPushApproval: true })).actions.prBody, /Merge approval skipped/);
+		for (const [what, opts] of [["a CI job", { ci: {} }], ["an issue job", { issue: 7, worktree: true }], ["a fix job", { worktree: true, fixBranch: "feature/x", fixPr: 9 }], ["a list run's job", { worktree: true, listRun: "l202611060000abcd" }]] as [string, object][]) {
+			assert.equal((await run({ planner: [PLAN6] }, { ...opts, skipMergeApproval: true })).job.skipMergeApproval, undefined, what);
+		}
+	});
+
+	test("skipMergeApproval is never read from .crew.json: a worker can write that file (#267)", async () => {
+		const { job } = await run({ planner: [PLAN6] }, {}, { ...DEFAULTS, skipMergeApproval: true } as typeof DEFAULTS);
+		assert.equal(job.skipMergeApproval, undefined);
+	});
+
 	test("a Tier 2 plan is never passed by a skip: the job stops for a person, and says why (#99)", async () => {
 		const plan = "1. Edit the login check. TIER 2 - needs human approval\nWaiting for \"go\"";
 		const { job, engine } = await run({ planner: [plan], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });

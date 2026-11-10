@@ -45,7 +45,9 @@ test("runArgs: --base is the branch the job starts from; it must be a branch nam
 test("runArgs: each skip has its own choice, and a conflict is an error (#77)", () => {
 	assert.deepEqual(runArgs(["x", "--skip-plan-approval", "--no-skip-push-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipPlanApproval: true, skipPushApproval: false });
 	assert.deepEqual(runArgs(["x", "--no-skip-plan-approval", "--skip-push-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipPlanApproval: false, skipPushApproval: true });
-	for (const name of ["skip-plan-approval", "skip-push-approval"]) assert.throws(() => runArgs(["x", `--${name}`, `--no-${name}`], "/cwd"), new RegExp(`choose one of --${name} and --no-${name}`));
+	assert.deepEqual(runArgs(["x", "--skip-merge-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipMergeApproval: true }, "#267");
+	assert.deepEqual(runArgs(["x", "--no-skip-merge-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipMergeApproval: false });
+	for (const name of ["skip-plan-approval", "skip-push-approval", "skip-merge-approval"]) assert.throws(() => runArgs(["x", `--${name}`, `--no-${name}`], "/cwd"), new RegExp(`choose one of --${name} and --no-${name}`));
 });
 
 test("partsFor: a CI job keeps its rules when a later process approves or resumes it", () => {
@@ -292,4 +294,9 @@ test("crew approve of a board proposal without --post prints the comment and the
 	const local = crew("approve", id);
 	assert.equal(local.status, 1);
 	assert.match(local.stderr, /only a board job's proposal can be posted on its issue: copy it by hand/);
+});
+
+test("crew approve goes on into auto merge for a job with the merge skip that the approval finished (#267, review I1)", () => {
+	const src = readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8");
+	assert.match(src, /\.approve\(id, base, asks, result, post, once\)\.then\(async \(j\) => mergeAfterApprove\(await merges\(\), j\)\)/);
 });

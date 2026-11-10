@@ -23,6 +23,7 @@ describe("new job flags reach the CLI", () => {
 		assert.deepEqual(run({ task: "t", autoApprove: false }).args, ["run", "t", "--repo", repo, "--no-auto-approve"]);
 		assert.deepEqual(run({ task: "t", skipPlanApproval: true, skipPushApproval: false }).args, ["run", "t", "--repo", repo, "--skip-plan-approval", "--no-skip-push-approval"]);
 		assert.deepEqual(run({ task: "t", skipPushApproval: true }).args, ["run", "t", "--repo", repo, "--skip-push-approval"]);
+		assert.deepEqual(run({ task: "t", skipMergeApproval: true }).args, ["run", "t", "--repo", repo, "--skip-merge-approval"], "#267");
 		assert.deepEqual(run({ task: "t", fileIssues: true }).args, ["run", "t", "--repo", repo, "--file-issues"]);
 		assert.deepEqual(run({ task: "t", ci: true, models: { reproducer: "a/b" } }).args, ["run", "--ci", "t", "--repo", repo, "--model", "reproducer=a/b"]);
 	});
@@ -30,6 +31,7 @@ describe("new job flags reach the CLI", () => {
 	test("no gate and no approvals (or Claude Code engine) together are refused", () => {
 		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", autoApprove: true } as never), /permission gate/);
 		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", skipPushApproval: true } as never), /permission gate/);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", skipMergeApproval: true } as never), /permission gate/, "#267");
 		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", engine: "claude" } as never), /permission gate/);
 		assert.deepEqual(buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", engine: "pi" } as never).args, ["run", "t", "--repo", repo, "--engine", "pi"]);
 		assert.deepEqual(buildCommand({ action: "run", profile: "crew-plain", repo, task: "t", autoApprove: false } as never).args, ["run", "t", "--repo", repo, "--no-auto-approve"]);
@@ -63,6 +65,8 @@ describe("new job flags reach the CLI", () => {
 			[{ task: "t", ci: true, autoApprove: false }, /autoApprove is for local jobs/],
 			[{ task: "t", skipPlanApproval: "yes" }, /skipPlanApproval/],
 			[{ task: "t", ci: true, skipPushApproval: true }, /skipPushApproval is for local jobs/],
+			[{ task: "t", ci: true, skipMergeApproval: true }, /skipMergeApproval is for local jobs/],
+			[{ task: "t", skipMergeApproval: "yes" }, /skipMergeApproval must be true or false/],
 			[{ task: "t", models: "a/b" }, /models/],
 			[{ task: "t", models: [] }, /models/],
 			[{ task: "t", models: { boss: "a/b" } }, /boss/],
@@ -83,7 +87,7 @@ describe("new job flags reach the CLI", () => {
 	});
 
 	test("run-only flags are refused on other actions", () => {
-		for (const k of ["confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "engine"]) {
+		for (const k of ["confirmPr", "runHooks", "noIssues", "fileIssues", "issue", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipMergeApproval", "models", "engine"]) {
 			assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, [k]: true } as never), new RegExp(k));
 		}
 	});
@@ -179,6 +183,20 @@ describe("new job notice", () => {
 		assert.deepEqual(filingFlags(false, false), { noIssues: true });
 		assert.deepEqual(filingFlags(true, false), {});
 		assert.deepEqual(filingFlags(true, true), { fileIssues: true });
+	});
+
+	test("the merge skip is a red notice and its own box, off unless the person turns it on (#267)", () => {
+		const merge = newJobNotice({ ci: false, skipMergeApproval: true });
+		assert.equal(merge.danger, true);
+		assert.match(merge.text, /Merge approval skipped: .*no person/);
+		assert.match(merge.text, /Tier 2 change.*cost over the cap.*crew:hold/);
+		assert.doesNotMatch(newJobNotice({ ci: false }).text, /Merge approval skipped/);
+		assert.doesNotMatch(newJobNotice({ ci: true, skipMergeApproval: true }).text, /Merge approval skipped/, "CI mode has no such box");
+		const js = readFileSync(new URL("../src/panel/ui/composer.js", import.meta.url), "utf8");
+		assert.match(js, /<input type="checkbox" role="switch" class="switch" id="nj-skip-merge"[^>]*><\/div>/, "an unchecked switch: no default, no Settings value");
+		assert.doesNotMatch(js, /id="nj-skip-merge"[^>]*checked/);
+		assert.match(js, /\.\.\.\(!ci && \$\("#nj-skip-merge"\)\?\.checked \? \{ skipMergeApproval: true \} : \{\}\)/, "sent only when the box is on, never in CI mode");
+		assert.doesNotMatch(readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8"), /skipMergeApproval/, "Settings never writes it");
 	});
 
 	test("auto-approve is said plainly, as a danger, with what still stops it", () => {

@@ -176,6 +176,7 @@ describe("person-only commands of the three branches never start from a step", (
 		for (const c of ["bench", "precedents", "merge", "pr-ready", "run", "resume", "approve", "reject", "board", "panel"]) assert.ok(PERSON_ONLY.has(c), c);
 		for (const c of PERSON_ONLY) for (const v of STEP_VARS) assert.match(refusedInStep(c, [], { [v]: "" }, none) ?? "", /is for a person/, `${c} with ${v}`);
 		assert.match(refusedInStep("issues", ["--file"], { CREW_ROLE: "worker" }, none) ?? "", /is for a person/);
+		for (const v of STEP_VARS) assert.match(refusedInStep("run", ["x", "--skip-merge-approval"], { [v]: "worker" }, none) ?? "", /is for a person/, `an agent role cannot start a job with the merge skip (#267): ${v}`);
 		const above = { stepAncestor: () => ({ pid: 9, role: "worker" }) };
 		for (const [c, rest] of [["bench", ["--yes"]], ["precedents", ["--remove", "x"]]] as const) assert.match(refusedInStep(c, [...rest], {}, above) ?? "", /process 9 above it has CREW_ROLE/, c);
 		// The catch-up of open merge phases runs only after a command, and only after one that a step is refused.

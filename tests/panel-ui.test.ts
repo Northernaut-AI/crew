@@ -479,6 +479,7 @@ describe("panel UI files", () => {
 		for (const f of files) assert.doesNotMatch(f, /<p>\$\{learnMore/, "a Learn more alone in its paragraph has the learn-row class");
 		for (const l of lines) assert.ok(l.length <= 75, `${l.length} characters, over two lines beside a switch on a phone: ${l}`);
 		assert.match(autoMergeSection({}), /<p class="when-on warn" id="s-merge-on">Crew merges its own PRs when checks pass\. Label crew:hold to stop one\.<\/p>/, "M6: how to stop one merge, next to the switch");
+		assert.match(autoMergeSection({}), /<p class="when-on" id="s-merge-scope">Not issue, CI, fix or list jobs, nor one you approved a step in\.<\/p>/, "#262: the on-text names what auto merge leaves out");
 		assert.doesNotMatch(autoMergeSection({}) + layersSection({}), /<details/, "the rules are in the handbook now, not folded into the form");
 		const chapter = (c: string) => readFileSync(new URL(`../docs/handbook/${c}.md`, import.meta.url), "utf8");
 		const links = new Set(files.flatMap((f) => [...f.matchAll(/(?:learnMore\("|\/docs#|doc: ")([\w-]+)\/([\w-]+)"/g)].map((m) => `${m[1]}/${m[2]}`)));
@@ -1290,7 +1291,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	});
 
 	test("Merge my PRs: on by default, a folder's own value first, saved only when it changed, keyboard and label", () => {
-		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on" data-initial="1" checked>/);
+		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on s-merge-scope" data-initial="1" checked>/);
 		assert.match(autoMergeSection({ autoMerge: false }), /data-initial="0" >/);
 		assert.match(autoMergeSection({ autoMerge: true }), /data-initial="1" checked/);
 		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", { autoMerge: false }), /Merge my PRs in app<\/label>[\s\S]*data-initial="0" >/);
@@ -1319,6 +1320,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.match(html, /<a href="https:\/\/github\.com\/o\/r\/pull\/8" rel="noopener noreferrer">Open the revert PR<\/a>/);
 		assert.doesNotMatch(autoMergeHtml({ autoMerge: { phase: "end", revert: { url: "javascript:alert(1)", failing: [] } } }), /href/, "only an https link");
 		assert.match(autoMergeHtml({ autoMerge: { phase: "checks", result: "crew waits to merge PR #7" } }), /Waiting for the checks/);
+		assert.match(autoMergeHtml({ autoMerge: { phase: "end", result: "crew does not merge PR #7 itself: an issue job: other people write issues" } }), /Auto merge<\/h2>[\s\S]*<b>Done<\/b>: crew does not merge PR #7 itself: an issue job/, "#262: the job page says why crew did not merge");
 		assert.match(ui("thread-view.js"), /\$\{autoMergeHtml\(j\)\}/);
 	});
 
