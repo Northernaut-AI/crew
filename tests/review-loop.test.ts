@@ -79,7 +79,7 @@ describe("a worker the gate stops from committing (j202611051044ffkm)", () => {
 	test("crew commits the round, so the review and the push see the work", async () => {
 		const { crew, a, roles } = make({ planner: [PLAN6], worker: ["w", "w"], reviewer: [NO, OK] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(roles(), ["worker", "reviewer", "worker", "reviewer"]);
 		assert.deepEqual(a.messages, ["crew: t", "fix: worker round 2 (crew)"]);
 		assert.equal(job.reviewedSha, "c2");
@@ -260,7 +260,7 @@ describe("crew runs the tests of a local job", () => {
 	test("test fix rounds do not use up review rounds", async () => {
 		const m = make({ planner: [PLAN6], worker: ["w", "w", "w"], reviewer: [NO, OK] }, { tests: [0, 1, 0, 0] });
 		const job = await m.crew.approve((await m.crew.start("t", testedRepo, { runTests: true })).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(m.roles(), ["worker", "worker", "reviewer", "worker", "reviewer"]);
 	});
 

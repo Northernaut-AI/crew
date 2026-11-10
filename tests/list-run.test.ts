@@ -243,7 +243,7 @@ describe("list run: one PR at a time (#96)", () => {
 		const seen: number[] = [];
 		const h = harness({ issues: [issue(1), issue(2)], pr: (n) => (n === 40 ? { checks: "running" } : {}), onSleep: (h) => (seen.push(h.starts.length), h.clock.sleeps === 2 && (h.prs.get(40)!.checks = "passing")) });
 		const run = await h.run([1, 2]);
-		assert.equal(run.status, "done", run.note);
+		assert.equal(run.status, "done", run.note ?? "(none)");
 		assert.deepEqual(seen, [1, 1], "no second job while the first PR waits for checks");
 		assert.deepEqual(h.starts.map((s) => s.issue), [1, 2]);
 		assert.deepEqual(h.merges.map((m) => m.slice(0, 7)), [["pr", "merge", "40", "-R", "o/r", "--squash", "--match-head-commit"], ["pr", "merge", "41", "-R", "o/r", "--squash", "--match-head-commit"]]);
@@ -264,7 +264,7 @@ describe("list run: one PR at a time (#96)", () => {
 	test("failing checks: a Fix checks job with the run's skips at the PR's head, then the merge", async () => {
 		const h = harness({ issues: [issue(1)], pr: () => ({ checks: "failing" }) });
 		const run = await h.run([1]);
-		assert.equal(run.status, "done", run.note);
+		assert.equal(run.status, "done", run.note ?? "(none)");
 		assert.equal(h.starts[1].fixPr, 40);
 		assert.equal(h.starts[1].fixSha, hex(100));
 		assert.deepEqual([h.starts[1].listRun, h.starts[1].skipPlanApproval, h.starts[1].skipPushApproval], [run.id, true, true]);
@@ -294,7 +294,7 @@ describe("list run: one PR at a time (#96)", () => {
 			onSleep: (h) => h.clock.sleeps === 3 && (h.prs.get(40)!.reviews = [ask, { id: 9, state: "APPROVED", user: "alice", body: "" }]),
 		});
 		const run = await h.run([1]);
-		assert.equal(run.status, "done", run.note);
+		assert.equal(run.status, "done", run.note ?? "(none)");
 		assert.equal(h.starts.length, 2, "one review fix job, not one per poll");
 		assert.equal(h.starts[1].fixPr, 40);
 		assert.ok(h.starts[1].reviewComments, "a review fix");
@@ -345,7 +345,7 @@ describe("list run: one PR at a time (#96)", () => {
 			},
 		});
 		const done = await h.run([1]);
-		assert.equal(done.status, "done", done.note);
+		assert.equal(done.status, "done", done.note ?? "(none)");
 		assert.match(notes[0], /checks seen on an earlier head have not passed on this one yet: lint/);
 		assert.equal(h.merges.length, 1);
 	});
@@ -517,7 +517,7 @@ describe("list run: job stops, restarts and cancel (#96)", () => {
 			return j;
 		};
 		const done = await driveList(h.deps, run.id);
-		assert.equal(done.status, "done", done.note);
+		assert.equal(done.status, "done", done.note ?? "(none)");
 		assert.deepEqual(h.starts, [], "no new job for either issue");
 		assert.deepEqual(h.resumed, ["jrun"]);
 		assert.deepEqual(h.merges.map((m) => m[2]), ["30"]);

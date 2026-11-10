@@ -282,7 +282,7 @@ describe("fix round 1: a failed live check drops the skips that only the proof t
 		};
 		const t = tinyCrew({ planner: [PLAN6], worker: [unseen, "did it"], reviewer: ["Verdict: APPROVE"] }, { cfg: allClaude });
 		const failed = await t.crew.start("task", "/repo", { engine: "claude", skipPlanApproval: true, skipPushApproval: true, skipsByProof: ["plan", "push"] });
-		assert.equal(failed.status, "failed", failed.note);
+		assert.equal(failed.status, "failed", failed.note ?? "(none)");
 		assert.equal(failed.steps.filter((s) => s.role === "planner").length, 1, "the plan was skipped by the proof, before the failure");
 		const saved = t.store.load(failed.id);
 		assert.deepEqual([saved.gateUnseen, saved.skipPlanApproval, saved.skipPushApproval, saved.skipsByProof], [true, undefined, undefined, undefined]);
@@ -316,7 +316,7 @@ describe("fix-INT1: a Claude Code job's models are the ones its config had at th
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.deepEqual(t.store.load(job.id).startModels?.models.reviewer, CLAUDE, "saved at the start");
 		const after = await t.crew.approve(job.id);
-		assert.equal(after.status, "awaiting_push_approval", after.note);
+		assert.equal(after.status, "awaiting_push_approval", after.note ?? "(none)");
 		const reviews = t.engine.calls.filter((c) => c.role === "reviewer").map((c) => c.model);
 		assert.ok(reviews.length === 1 && reviews.every(runsOnClaudeCode), `the reviewer stays on Claude Code: ${reviews.join(", ")}`);
 		const { jobConfig } = await import("../src/config.ts");

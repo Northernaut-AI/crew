@@ -119,7 +119,7 @@ describe("a step on its fallback (#117)", () => {
 		const m = tinyCrew({ planner: [PLAN6], reviewer: ["Verdict: APPROVE"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("400 Your credit balance is too low to access the Anthropic API.", 0.05)), works(m)];
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		const workers = m.engine.calls.filter((c) => c.role === "worker");
 		assert.deepEqual(workers.map((c) => c.model), ["anthropic/claude-sonnet-5-5", "zai/glm-5.3"]);
 		assert.notEqual(workers[1].sessionId, workers[0].sessionId);
@@ -181,7 +181,7 @@ describe("a step on its fallback (#117)", () => {
 		const workers = m.engine.calls.filter((c) => c.role === "worker").slice(-2);
 		assert.deepEqual(workers.map((c) => [c.model, c.sessionId, c.resume]), [["anthropic/claude-sonnet-5-5", `${job.id}-worker-r1`, true], ["zai/glm-5.3", `${job.id}-worker-r1-fallback2`, false]], "a resume starts from the main model, then falls back in a new session");
 		assert.equal(again.steps.find((x) => x.role === "worker")?.model, "zai/glm-5.3");
-		assert.notEqual(again.status, "failed", again.note);
+		assert.notEqual(again.status, "failed", again.note ?? "(none)");
 	});
 
 	test("the fallback fails for another reason: it says the fallback failed, not that both could not run", async () => {
@@ -212,7 +212,7 @@ describe("a step on its fallback (#117)", () => {
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [works(m)];
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.reviewer = [throws(modelError("400 Your credit balance is too low")), "Verdict: APPROVE"];
 		const job = await crew.approve((await crew.start("t", "/repo")).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(m.engine.calls.filter((c) => c.role === "reviewer").map((c) => c.model), ["openai/gpt-6-sol", "anthropic/claude-sonnet-5-5"]);
 	});
 

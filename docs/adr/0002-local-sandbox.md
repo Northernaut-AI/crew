@@ -137,6 +137,6 @@ Consequences: with Docker running and `sandbox-bash` proven, a person who upgrad
 every local job on the Pi engine (crew commits each worker round; a nested `.git` stops the job; no network for
 commands; for `crew run` jobs the allowed list applies, #69). Error texts name where the sandbox was set (the
 repo's `.crew.json`, settings `"on"`, or the default). On macOS the container's writes to `/work` work with the
-container run as the host's `uid:gid` (checked on macOS 27.2.1, arm64, Docker Engine 29.8.2: both tests in
+container run as the host's `uid:gid` (checked on macOS 27.2.1, arm64, OrbStack (Docker Engine 29.8.2), not on Docker Desktop: both tests in
 `tests/sandbox.integration.test.ts` pass, #60); `hostUser` is unchanged. The write probe keeps a setup where they
 do not (another file sharing, rootless Docker, podman) working on the host, with a note.

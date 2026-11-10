@@ -4,7 +4,7 @@
 
 | Tool | Version | Used for | Check |
 | --- | --- | --- | --- |
-| Node.js | 24 (`.node-version`), minimum 22.19 | Runs crew. Node runs the `.ts` files directly. | `node --version` |
+| Node.js | 24 (`.node-version`), minimum 22.19 (the suite also passes on 26.0.0 and 26.13.0 on Linux) | Runs crew. Node runs the `.ts` files directly. | `node --version` |
 | Git | 2.38 or later (`git merge-tree --write-tree`) | Branches, worktrees, pushes, merging the base branch in | `git --version` |
 | Pi | 1.5 or later | Runs each step | `pi --version` |
 | northernaut-pi | Pi package | The permission gate, the skills and the prompts | `pi list` |
