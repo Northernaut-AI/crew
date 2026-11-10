@@ -126,6 +126,13 @@ function grepFilters(glob: string): string[] {
 	return out.some((f) => f.startsWith("--include=")) ? ["--include=/", ...out] : [];
 }
 
+/**
+ * The folders the pinned rules' walk never enters (northernaut-pi `WALK_SKIP`; tests/pin-gate-rules.test.ts keeps the two equal). A positive
+ * rg glob that can name one lets rg in past .gitignore (Claude Code's own `--glob !.git` comes before yours, and the last match wins), where
+ * the gate's walk cannot see a credential file (review I1 of #243). So a Grep with such a glob is refused as uncheckable.
+ */
+export const WALK_SKIPPED = ["node_modules", ".git"];
+
 /** Why crew refuses a Read, Glob or Grep call, or undefined to allow it. `base`: the gate input claudeDecision built for the call. */
 export function readToolDecision(tool: string, input: Record<string, unknown>, ctx: ClaudeGateContext, base: Omit<GateInput, "tool">, rules: GateRules): string | undefined {
 	const paths = readPaths(tool, input, ctx);
@@ -138,6 +145,8 @@ export function readToolDecision(tool: string, input: Record<string, unknown>, c
 	// Pi's read, grep and find checks for each folder (#53, #55); a Grep with a positive glob as Pi's find, then grep's other checks and crew's walk.
 	// With none, no `glob`: rg gets no positive one, but the rules (89befc8) would read the whole string as one and walk only what it names.
 	const filters = tool === "Grep" && typeof input.glob === "string" ? grepFilters(input.glob) : [];
+	const entersSkipped = filters.some((f) => f.startsWith("--include=") && f !== "--include=/" && WALK_SKIPPED.some((n) => globMatches(f.slice("--include=".length), n)));
+	if (entersSkipped) return `a Grep glob that can name ${WALK_SKIPPED.join(" or ")}, which the gate's walk never enters, cannot be checked: ${String(input.glob)}`;
 	const fsr = new rules.RealPaths(rules.FS_BUDGET);
 	for (const path of paths) {
 		const reason = gateDecision({ ...base, tool: filters.length ? "find" : PI_READ_TOOLS[tool], input: { ...input, path, ...(filters.length ? {} : { glob: undefined }) } }, rules, fsr)?.reason;

@@ -529,6 +529,7 @@ Crew's checks for Claude Code's `Read`, `Glob` and `Grep`, moved out of `claude-
 | `readToolDecision` | The `Read`, `Glob` and `Grep` part of `claudeDecision` (see its row): inside the project or crew's skills plugin, globs crew can check, then the gate's checks for Pi's `read`, `find` and `grep`, and crew's glob walk for a `Grep` with a positive glob (`grepFilters`). |
 | `PI_READ_TOOLS` | The Pi tool each reads as: `Read` is `read`, `Grep` is `grep`, `Glob` is `find`. `claudeDecision` sends these three tools here. |
 | `realOf` | A path through its symlinks: the real path of the deepest folder that exists, with the rest as given. `claudeDecision` compares the hook's working folder with it. |
+| `WALK_SKIPPED` | The folders the pinned rules' walk never enters (`node_modules`, `.git`; a test keeps it equal to northernaut-pi's `WALK_SKIP`). A `Grep` whose positive glob part can name one (`*`, `n*`, `.*`, `src/**`) is refused as uncheckable: rg's positive glob lets rg in past .gitignore, and Claude Code's own `!.git` comes before your globs (review I1 of #243). `*.ts` and `src/*.ts` still run. |
 | `globMatches` | A glob word as bash matches a name (`*`, `?`, `[...]`, `[!...]`), case-insensitive; a glob that does not compile counts as a match (fails closed). `startsAgent` uses it. |
 
 ## src/engines/claude-gate-hook.ts

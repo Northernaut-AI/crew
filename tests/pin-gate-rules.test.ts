@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { claudeDecision, type ClaudeGateContext } from "../src/engines/claude-gate.ts";
+import { WALK_SKIPPED } from "../src/engines/claude-read.ts";
 import { checksCredentialLeaks, gateDecision, type GateRules, missingLayerRules, needsJev, readOnlyCommand, readsEnvironFiles } from "../src/engines/durable-gate.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
@@ -129,9 +130,16 @@ describe("the northernaut-pi pin on both engines", () => {
 		assert.equal(cc({}), undefined, "a gitignored .env: rg --hidden skips it");
 		assert.equal(cc({ path: "src", glob: "*.ts" }), undefined, "no credential file below src");
 		assert.equal(cc({ pattern: "foo", glob: "*.ts" }), undefined, "oecer's repro on #243: rg --glob '*.ts' never opens .env");
-		for (const glob of ["*.md", "*.ts,!*.d.ts", "*.ts !.env", "!*.ts", "* !.env", "* !**/.env", "src/*.ts", "{src,docs}/*.ts", "*.{md,ts}"]) assert.equal(cc({ glob }), undefined, glob);
-		for (const glob of [".env", "*", "*.md,.env", "**/.env", ".env !*.ts", "* !*.ts", "!.env *", "*.{md,env}", "[.]env", ".e[!x]v", ".e[^x]v", "\\.env", "src/", "* ![.]env", "* !/.env"]) assert.match(cc({ glob }) ?? "", refused, glob);
+		for (const glob of ["*.md", "*.ts,!*.d.ts", "*.ts !.env", "!*.ts", "src/*.ts", "{src,docs}/*.ts", "*.{md,ts}"]) assert.equal(cc({ glob }), undefined, glob);
+		for (const glob of [".env", "*.md,.env", "**/.env", ".env !*.ts", "*.{md,env}", "[.]env", ".e[!x]v", ".e[^x]v"]) assert.match(cc({ glob }) ?? "", refused, glob);
 		assert.match(cc({ path: ".env", glob: "*.ts" }) ?? "", /^Credential file \(blocked: no UI to confirm\): \.env \(a credential file\)$/, "rg reads a file it is given, whatever the globs: Pi grep's own check (#55)");
+	});
+
+	test("Claude Code's Grep: a positive glob that can name node_modules or .git, which the gate's walk never enters, is refused (review I1)", () => {
+		assert.deepEqual(WALK_SKIPPED, [...(/const WALK_SKIP = new Set\((\[[^\]]*\])\)/.exec(readFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), "utf8"))?.[1].matchAll(/"([^"]+)"/g) ?? [])].map((m) => m[1]), "crew's list is the pinned rules' WALK_SKIP");
+		const cc = (glob: string) => claudeDecision({ tool: "Grep", input: { pattern: "x", glob }, cwd: root }, ctx(), gate);
+		for (const glob of ["*", "n*", ".*", "{node_modules,x}", "**", "src/**", "* !.env", "* !**/.env", "* !*.ts", "!.env *", "\\.env", "src/", "* ![.]env", "* !/.env", "*.ts node_*"]) assert.match(cc(glob) ?? "", /^a Grep glob that can name node_modules or \.git, which the gate's walk never enters, cannot be checked: /, glob);
+		for (const glob of ["*.ts", "src/*.ts", "*.{md,ts}"]) assert.doesNotMatch(cc(glob) ?? "", /node_modules/, glob);
 	});
 
 	test("Claude Code's Grep with a positive glob still runs grep's checks but its walk: crew state, a home credential file, a token URL", () => {
@@ -155,7 +163,7 @@ describe("the northernaut-pi pin on both engines", () => {
 	test("Claude Code's Grep, with a positive glob or none, runs the /proc rule, also on a path that starts with `-` (#55)", { skip: process.platform === "win32" }, () => {
 		// A project at `/`: the one place a /proc path is inside it. Each call stops at the /proc rule, before any walk.
 		const cc = (input: Record<string, unknown>) => claudeDecision({ tool: "Grep", input: { pattern: "x", ...input }, cwd: "/" }, ctx([], "/"), gate);
-		for (const glob of ["*", undefined]) {
+		for (const glob of ["*.ts", undefined]) {
 			for (const path of ["/proc/self", "-x/../proc/self/environ"]) assert.match(cc({ path, ...(glob ? { glob } : {}) }) ?? "", new RegExp(`^Credential file \\(blocked: no UI to confirm\\): ${path.replace(/[.]/g, "\\.")} \\(a process environment file\\)$`), `${path} ${String(glob)}`);
 		}
 	});

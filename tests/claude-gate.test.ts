@@ -131,7 +131,9 @@ describe("claudeDecision: the tool map (#172)", () => {
 		}
 		for (const pattern of ["src/**/*.{ts,js}", "{src,tests}/**", "src/*.{ts,js}"]) {
 			assert.equal(decide("Glob", { pattern }), undefined, `${pattern}: an ordinary brace group`);
-			assert.equal(decide("Grep", { pattern: "x", glob: pattern }), undefined, pattern);
+			// A Grep `**` can name node_modules or .git, which the gate's walk never enters (review I1 of #243): refused for that, not its braces.
+			if (pattern.endsWith("/**")) assert.match(decide("Grep", { pattern: "x", glob: pattern }) ?? "", /^a Grep glob that can name node_modules or \.git/, pattern);
+			else assert.equal(decide("Grep", { pattern: "x", glob: pattern }), undefined, pattern);
 		}
 		assert.match(decide("Read", {}) ?? "", /Read call with no path/);
 		assert.match(decide("Read", { file_path: join(root, "README.md"), note: `${home}/panel/token` }) ?? "", /may not read or change crew's own state/, "crew state named anywhere in the input");
