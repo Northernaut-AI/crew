@@ -70,29 +70,44 @@ A repo picks its own image and network in `.crew.json`:
   `sandbox` still turns it on there); `"on"`, every local job needs the sandbox, as with a `.crew.json` `sandbox`.
 - Docker missing or stopped, with nothing set: the job runs without the sandbox, as before, and its first stop says
   why ("Docker is not running, so this job runs without the sandbox. Start Docker Desktop, or set "sandbox": "off"
-  in crew's settings.json to hide this note"). The same for a job on the Claude Code or durable engine, on the
-  `crew-plain` profile, in a subfolder of a repo, or when the container cannot start at the job's first step (for
-  example, the image cannot be pulled). Crew decides once, at the job's first step: a job never moves in or out of
-  the sandbox after that. The panel's System tab has a **Sandbox** row, and a job's details say whether it ran in
-  the sandbox.
+  in crew's settings.json to hide this note"; "not installed" says to install Docker). The same for a job on the
+  Claude Code or durable engine, on the `crew-plain` profile, in a subfolder of a repo, when crew cannot see Pi's
+  `sandbox-bash` (below), when the container cannot start at the job's first step (for example, the image cannot be
+  pulled; crew prints a line while Docker pulls it), or when the container cannot write the job's folder (crew writes
+  and removes one file in `/work` at the decision: rootless Docker or podman, or a Mac's file sharing, #60). Crew
+  decides once, at the job's first step: a job never moves in or out of the sandbox after that, also when `.crew.json`
+  gets or changes a `sandbox` later. The panel's System tab has a **Sandbox** row, and a job's details say whether
+  it ran in the sandbox.
 - **Upgrading:** with Docker up, your local jobs now run in a container. That changes what they do: crew commits
   each worker round (the worker cannot commit there), a checkout with submodules or vendored repos always stops
-  for you, commands have no network (`npm install` fails in a step), and the allowed list of
-  `product-pack.yml` commands applies (#69). Jobs that were running keep running as before. To keep the old way,
-  set `"sandbox": "off"` in crew's `settings.json`.
+  for you, commands have no network (`npm install` fails in a step), and for `crew run` jobs the allowed list of
+  `product-pack.yml` commands applies (#69). `crew board` and fix jobs also run in the container, but get the
+  allowed list (and the repo's scripts) only when the repo's `.crew.json` sets the `sandbox`, as before: they act on
+  other people's issue text and code. Jobs that were running keep running as before. To keep the old way, set
+  `"sandbox": "off"` in crew's `settings.json`.
+- **Allow for this repo** given in a job that ran in the sandbox is kept as given in the sandbox: a later job runs
+  it with no Jev check only when that job runs in the sandbox too; on the host the command goes through the gate's
+  checks. Answers kept before keep their meaning.
 - **Windows:** install Docker Desktop with the WSL 2 backend (Settings, General, "Use the WSL 2 based engine"),
   start it, and check that `docker info` works in the terminal you start crew from. Your checkout can stay on the
   Windows drive.
 - **macOS:** install Docker Desktop, start it, and check `docker info`. Keep your checkouts under a folder Docker
   Desktop shares (`/Users` is shared by default; Settings, Resources, File sharing). Use VirtioFS file sharing
   (Settings, General). Not yet verified on a Mac: two sandbox integration tests fail there with "Permission denied
-  on /work" (#60). If a step cannot write its folder, set `"sandbox": "off"` and add what you see to #60.
+  on /work" (#60). Where the container cannot write the folder, the write probe at a job's first step sends the
+  job to the host with a note; add what the note says to #60, or set `"sandbox": "off"` to hide it.
 - Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension installed in Pi. Without
-  that extension Pi ignores `CREW_SANDBOX` and bash runs on the host; crew cannot detect that. The one case crew
-  knows: the panel's `crew-plain` profile turns extensions off, so crew refuses its steps on a repo with a `.crew.json`
-  sandbox (the default sandbox steps aside there, with a note).
-- `crew improve` trials and `crew bench` replays use a `.crew.json` sandbox (or settings `"on"`) only, not the
-  default one.
+  that extension Pi ignores `CREW_SANDBOX` and bash runs on the host, with the allowed list. So crew reads what Pi
+  will load (as for its proof of the gate) and needs `extensions/sandbox-bash.ts` there too: not `crew-plain`, not
+  a `CREW_PI` of your own, and no filter in Pi's settings or in the checkout's `.pi/settings.json` that drops it.
+  Without that, a step with a sandbox does not start (every step, explicit or default: a `.pi/settings.json` that a
+  step writes stops the next one), and the default sandbox steps aside with a note. The allowed list follows only a
+  step that runs in a started container with that proof. Limit: the proof is static; another package that
+  registers its own `bash` after `sandbox-bash` is past it.
+- `crew bench` replays each job with its own decision: in a container with the image and network it ran with, or on
+  the host when it ran there. A job that ran in the sandbox and cannot replay in one now is "not comparable: no
+  sandbox" and is left out of the totals. `crew improve` trials use a `.crew.json` sandbox (or settings `"on"`)
+  only, not the default one.
 - For `crew run`, `crew board` and `crew improve` trials, crew starts one container per job (`crew-<job>`, one per
   trial worktree for improve) before a step: the job's checkout (or worktree) mounted at `/work`, no network,
   all capabilities dropped, `no-new-privileges`, and on Linux or macOS your own user id. Each step gets

@@ -77,11 +77,37 @@ wrong command's blast radius is the container.
 - Crew decides once, at the job's first step (a triager step does not count: it has no bash), and keeps the
   decision on the job (`sandboxCfg` or `sandboxOff`). A job never moves into or out of the container later, and a
   job saved before #186 (it has steps) never gets the default.
-- `crew improve` trials and `crew bench` replays still use an explicit sandbox only. CI jobs ignore all of it.
+- `crew improve` trials still use an explicit sandbox only. CI jobs ignore all of it.
 - The panel's System tab has a Sandbox row, and a job's details say whether it ran in the sandbox.
 
-Consequences: with Docker running, a person who upgrades gets the sandbox's behaviour on every local job (crew
-commits each worker round; a nested `.git` stops the job; no network for commands; the allowed list applies,
-#69). As before, crew cannot tell when Pi lacks `sandbox-bash` (bash then runs on the host while crew treats the
-job as sandboxed, allowed list included); `sandbox-bash` ships in the northernaut-pi package with the gate. On
-macOS the container's writes to `/work` are not yet verified (#60).
+Changes after review (fix round 1), all fail closed:
+
+- **Proof that bash runs in the container.** Only northernaut-pi's `sandbox-bash` moves Pi's `bash` into the
+  container, and before this round crew never checked that it loads, while the allowed list followed `sandboxCfg`.
+  Now `sandboxBashProven` (`src/gate-proof.ts`) is the gate proof with `extensions/sandbox-bash.ts` among the files
+  that must load (Pi's settings, the checkout's `.pi/settings.json`, plain `pi`, not crew-plain). `PiEngine` refuses
+  every step that has a sandbox without it, explicit or default, so a `.pi/settings.json` written by a test run stops
+  the next step instead of sending bash to the host. The default sandbox falls back to the host with a note when it
+  cannot be proven. The allowed list and the repo's scripts follow `inSandbox`: a container started for this step
+  and the proof, never `sandboxCfg` alone. Limit: a static proof; another package that registers its own `bash` is
+  past it, until northernaut-pi gives a marker crew can check.
+- **The default widens the list for `crew run` jobs only.** A board job (an issue author's text) or a fix job (a PR
+  author's code) runs in the default sandbox, which only adds protection, but gets the allowed list and the repo's
+  scripts only when its repo's `.crew.json` chose the sandbox, as before #186. The job records who chose its sandbox
+  (`sandboxFrom`: `default`, `settings`, absent for `.crew.json` and every older job).
+- **Decided once, enforced.** A job decided off, or past its first step on the host, never adopts a `sandbox` that
+  appears in `.crew.json` later; `sandboxOff` is never removed.
+- **A write probe.** At the decision, crew writes and removes one file in `/work` through the container. If that
+  fails (rootless Docker or podman, a Mac's file sharing, #60), the container goes and the job runs on the host
+  with a note, as ruling 2 asks of a default that cannot be met.
+- **Grants.** "Allow for this repo" given in a job that ran in the sandbox is kept `sandboxed` and replayed with no
+  Jev only in a later step that runs in the sandbox; on the host it goes through the gate's checks. Older answers
+  keep their meaning.
+- **Bench.** `crew bench` replays a job with its own decision (its saved `sandboxCfg`, else the host). One that ran
+  in the sandbox and cannot replay in one now is "not comparable: no sandbox" and left out of the totals.
+
+Consequences: with Docker running and `sandbox-bash` proven, a person who upgrades gets the sandbox's behaviour on
+every local job on the Pi engine (crew commits each worker round; a nested `.git` stops the job; no network for
+commands; for `crew run` jobs the allowed list applies, #69). Error texts name where the sandbox was set (the
+repo's `.crew.json`, settings `"on"`, or the default). On macOS the container's writes to `/work` are not yet
+verified (#60); the write probe keeps such a Mac working on the host, with a note.
