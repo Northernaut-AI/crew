@@ -73,23 +73,29 @@ The layout changes with the width of the window:
 
 | Width | Sections | Jobs tab |
 | --- | --- | --- |
-| Less than 768 px | Tab bar at the bottom | The inbox or one job. **+ New job** floats above the tab bar. |
-| 768 px to 959 px | Tab bar at the bottom | The inbox and the job, side by side. The inbox scrolls by itself. **+ New job** is next to the filters. |
-| 960 px or more | Rail at the left | The inbox and the job, side by side. |
+| Less than 768 px | Tab bar at the bottom | The thread list, with the composer at the bottom. A thread takes the whole screen (no header and no tab bar); its back arrow returns to the list. |
+| 768 px to 959 px | Tab bar at the bottom | The thread list (at most 360 px) and the thread, side by side. The list scrolls by itself, with the composer at its bottom. |
+| 960 px or more | Rail at the left | The same, beside the rail. A thread's text is at most 760 px wide. |
 
-On a wide screen with no job chosen, the right pane opens the first job in **Needs you**. It stays there while that job exists, also when it no longer needs you, and the address does not change, so a phone turned back upright shows the inbox. A job you choose, or a link to one, always wins.
+On a wide screen with no job chosen, the right pane opens the first job in **Needs you**. It stays there while that job exists, also when it no longer needs you, and the address does not change, so a phone turned back upright shows the list. A job you choose, or a link to one, always wins.
 
 ```
-  +------------------------------------------------------+
-  | crew  Docs                                           |
-  +--------+----------------+----------------------------+
-  |Threads3| filters        | the job that you selected  |
-  | Board  | Needs you      |   stage bar                |
-  |Settings|   cards        |   the plan or the review   |
-  | Tools  | Running        |   + the decision box       |
-  |        | Finished       |                            |
-  +--------+----------------+----------------------------+
+  +------------------------------------------------------------+
+  | crew  Docs                                                 |
+  +--------+------------------+--------------------------------+
+  |Threads3| filters          | title, folder, branch, cost (i)|
+  | Board  | Needs you        | stage bar                      |
+  |Settings|   thread rows    | Waits for you: ...       Open  |
+  | Tools  | Running          |--------------------------------|
+  |        | Done today       |   your task           (bubble) |
+  |        | Earlier (folded) | crew's steps, answers, yours   |
+  |        |------------------|   decision card + buttons      |
+  |        | [folder][Options]|--------------------------------|
+  |        | Tell crew ...  ^ | note with your answer          |
+  +--------+------------------+--------------------------------+
 ```
+
+(i) opens the details drawer at the right.
 
 The **Threads** tab and the page title show how many jobs wait for you. When that number changes, a screen reader says it once ("2 jobs need you."). **crew** in the header goes to the job list. On a phone on its side, the tab bar is lower, to leave room for the page.
 
@@ -110,7 +116,7 @@ Each job has one profile. It gets the profile when it starts, and keeps it for e
 
 On Windows, the names end in `.cmd`.
 
-`crew-plain` is off by default. Start the panel with `--allow-plain` to turn it on. Then New job shows **Skip permissions** and the page shows a red banner.
+`crew-plain` is off by default. Start the panel with `--allow-plain` to turn it on. Then **Job options** shows **Skip permissions** and the page shows a red banner.
 
 Crew refuses `crew-plain` in these cases:
 
@@ -129,26 +135,18 @@ The page always calls the `crew` profile gated, but only Pi knows what it loads.
 
 ## Jobs tab
 
-The Jobs tab is an inbox. It answers three questions at a glance: does anything need you, what runs, and did anything go wrong.
+The Jobs tab is a list of threads, as in a messaging app: each job is one conversation. It answers three questions at a glance: does anything need you, what runs, and did anything go wrong.
 
-| Group | Shows | Starts |
+| Section | Shows | Starts |
 | --- | --- | --- |
-| **Needs you (N)** | One card per job that waits for a person: the task, the folder, why it waits in one line, the stage bar, and its action as a button. "Nothing needs you." when it is empty. | Open |
+| **Needs you (N)** | One row per job that waits for a person. "Nothing needs you." when it is empty. | Open |
 | Summary row | **crew answered N things for you since HH:MM UTC · Show** (see below). | Folded |
 | **Waits for the summary** | Push approvals held for the next summary. | Folded |
-| **Running** | One compact row per running job, with its stage bar. | Open |
-| **Finished today**, **Finished earlier** | Compact rows. | Folded |
+| **Running** | One row per running job. | Open |
+| **Done today** | Jobs that finished today. | Open |
+| **Earlier** | Jobs that finished before today. | Folded |
 
-The button on a card depends on the job:
-
-| Job | Button |
-| --- | --- |
-| `awaiting_plan_approval` | **Approve plan** |
-| `needs_human`, parked on a command that can be granted | **Grant for this repo** |
-| `awaiting_push_approval` | **Approve push** (into the job's own base branch; to choose another, open the job) |
-| any other | none: open the job |
-
-The button opens the same confirm sheet as on the job page, so you read what it does before anything happens. If the job moved on since the card was drawn (another status, or other commands to grant), the page says **This job changed. Check it first.** and redraws the inbox instead. **Reject**, **Delete** and the other buttons are only on the job page. A tap anywhere else on a card opens the job; with a keyboard, the title is the link. A folded group remembers your choice until the page reloads.
+Each row has a status dot, the title, how long ago it changed, the thread's last message as a preview ("Allow 1 command? curl -sS ...", "Worker is working · 11m 0s", "PR opened · APPROVE · $2.10"), and the folder with the **Stuck?**, **no gate** and **Archived** chips. The dot's colour is never the only signal: a screen reader hears the status after the title. A row has no button: a tap anywhere opens the thread; with a keyboard, the title is the link. A folded section remembers your choice until the page reloads.
 
 Every job has a **stage bar**: Plan, Work, Review, Push. The stages before the job's stage are done (solid), and its own stage is marked: half filled while it runs, dashed when it needs you, striped when it stopped (failed, over budget, cancelled). The name of that stage is bold, and a screen reader hears each stage's state in words.
 
@@ -166,9 +164,9 @@ Every job has a **stage bar**: Plan, Work, Review, Push. The stages before the j
 
 A running job that nothing drives ([stuck](#stuck-jobs)) is marked as needing you.
 
-A failed job's card and job page say the error: the job's note, else the error of its last step (#228).
+A failed job's row and thread say the error: the job's note, else the error of its last step (#228).
 
-**New job** is a button above the list. It does not float, so it never covers a card's buttons.
+The [composer](#composer) to start a job is at the bottom of the list. It is in the page's flow, so it never covers a row.
 
 When a System check fails, a red line above the list names the failed checks (up to three; with more, the first two and "and N more") and has **Open System** (#228). The page reads the checks from `GET /api/health` at most every five minutes, and does not wait for them: the line shows when the answer comes. Warnings do not show here, only on System. When the checks cannot be read, a muted line says so, with **Open System**. A broken `archived.json` (below) shows here as the failed check **Cleared jobs list**.
 
@@ -183,7 +181,7 @@ Finished jobs (done, cancelled, proposal, hand-off ready: nothing left for a per
 
 The button opens a confirm sheet. Nothing is deleted: the panel keeps a list of the hidden job ids in `<CREW_HOME>/panel/archived.json`, and never moves or changes a job file. `crew status`, Logs, `crew stats` and `crew bench` still see every job. **Show archived (N)** under the list shows them again, with an **Archived** chip; **Put all back** ends the archive. The sheet names the failed and over-budget jobs apart: they are hidden, not resumed or rejected, and they leave **Needs you** and the waiting count; **Show archived** lists them with the finished jobs. Ids of jobs deleted since leave the list at its next change. If `archived.json` is not a list of job ids, no job is hidden, every page still loads, and System and the Jobs line show the failed check **Cleared jobs list**: remove the file, or tap **Put all back**.
 
-The search box, the status filter, **By status** or **By folder**, and the folder pills sit above the inbox from 768 px. On a phone they wait behind the **Filter** button at the right of the first heading, so only the setup-check line (when a check fails) and **+ New job** come above **Needs you**; the button shows how many filters are on. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its card shows the checkout it came from, and the job page shows both.
+The search box, the status filter, **By status** or **By folder**, and the folder pills sit above the thread list from 768 px. On a phone they wait behind the **Filter** button at the right of the first heading, so only the setup-check line (when a check fails) comes above **Needs you**; the button shows how many filters are on. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its row shows the checkout it came from, and the thread's details show both.
 
 With `summaryMinutes` above 0 (default 60), the row after **Needs you** says how many things crew answered for you in the newest summary that is due. **Show** folds it out: the push approvals, finished jobs, filed issues, judge's grants and automatic answers of that window, each linked to its job, and when the next summary is due (#182). With no summary due yet, the row says when the next one is. The waiting count on the tab and in the page title leaves out a push approval until its summary is due. Every other stop counts at once. Crew has no other channel to tell you: no mail or chat.
 
@@ -202,20 +200,39 @@ With `summaryMinutes` above 0 (default 60), the row after **Needs you** says how
 | `proposal` | Proposal |
 | others | The status in words |
 
-### Job page
+### Thread
 
-The job page shows the stage bar, the task, what happened and what to do (for a failed or needs-you job: a provider error, commands the permission gate blocked, failing tests; for a parked job, the exact commands the gate could not check, each in a code block of its own with the gate's reason under it (#228), with every character shown (a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`), the ones that cannot be granted marked with why, and what Approve and Reject do with them; and the #69 warning when every unchecked command will park the job), next step, the issue and whether crew assigned it to you, repo, branch, id, note, PR link, cost bar, discovered issues, **Answered without you** (your earlier answers crew used, the judge's calls, automatic answers and whether they worked, and the judge's checkpoints with their commands, #208), proposal and all steps, newest first. A step also shows its model, cost, time and the number of blocked commands. Tap a step to show or hide its output. The newest step, and each step that did not finish, starts open.
+`#job/<id>` shows the job as one conversation, oldest message first. It opens at the newest message, and while you read at the bottom, a new message comes into view by itself. The thread is built in the page from the job file (`task`, `steps`, `events`, `answers`, `pendingCommands`, `prUrl`, `findings`): the server sends nothing new.
 
-The buttons (the decision box) sit next to what they decide on: after the plan for a plan approval, after the review for a push approval, and after the commands for a parked job. On a phone (below 640 px) the box sits in the page under that text, so it never covers it (#228); from 640 px it stays at the bottom of the screen while you scroll, and on a wide screen beside the plan or the review. That step's entry under Steps is one line, **Shown above, next to the buttons**, which takes you there. For any other job they are at the end of the page.
+The header stays at the top: the back arrow (phone), the title, the folder, branch and cost ("$1.60 of $5"), the **Job details** button, the **no gate** and skip chips, and the stage bar. When the job waits for you, one more line in the header says **Waits for you:** and what (for example "Allow 1 command? curl -sS ..."); a tap takes you to the card. It is part of the header, so it never covers a message.
+
+| Message | From | Shows |
+| --- | --- | --- |
+| Task | You (right) | The first line in bold; the rest folded under **More**. |
+| Step done | crew (left) | One line: "Planner wrote a plan: 4 steps · $0.42 · 3m 0s", "Worker finished round 2", "Reviewer: APPROVE", or "Worker failed: <the error's first line>". **Show plan**, **Show review** or **Show output** folds out the step's output. |
+| Step running | crew | Three dots and "Worker is working · 11m 0s". Crew has no live output of a step, so this is the time so far only. With no process: "Worker stopped: no process runs this job". |
+| Answered without you | crew (grey) | What crew answered for you: your earlier answer, the judge, or an automatic answer, and whether it worked (#208). |
+| Your answer | You | "Approved the plan", "Allowed the commands", "Denied the commands", "Resumed the job", "Rejected the job", ... from the job's `events` (#177). A job saved before `events` existed shows its steps only. |
+| Decision card | crew (accent) | What waits now, with its buttons: **Plan ready** (the plan), **crew wants to run N commands** (each command in its own code block with the gate's reason, every character shown: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`; the folder; and under **What each answer does** the full rules), **Ready for a PR** (verdict, branch, cost, the review, the branch to open the PR into), or another stop (why, and what to do). |
+| Failed, over budget | crew (red edge) | Why it stopped (a provider error, blocked commands, failing tests) and what to do, with **Resume** and **Reject**. |
+| Result | crew (green edge) | "PR opened · APPROVE · $1.20 · 1 discovered issue", the PR link, and **File issues (N)** when some are not filed. Cancelled, hand-off ready and a local proposal end the same way. |
+
+The #69 warning (every unchecked command will park the job) shows under the header.
+
+**The note field.** While the job can be rejected, a field at the bottom takes a note. The note goes only with a button: it fills the reason of **Reject** or **Deny**, or the "what you did" box of **Go on**, in the confirm sheet, where you can read and change it. Text alone never approves anything, and there is no send button. A note that went with an answer is cleared.
+
+**Job details** opens a drawer at the right (the whole screen on a phone): folder, worktree, branch, job id, engine, the model of each role, the cost bar, the job's notes, every action of the job (also **Delete** and **Change cost cap**), the CLI command to copy (`crew approve <job>` while a push waits, else `crew status <job>`), discovered issues, **Answered without you** with the judge's checkpoints, auto merge, and every step with its model, cost, time, blocked commands and raw output, newest first. Esc or the close button closes it; while it is open, Tab stays in it.
 
 ### Buttons
 
+The card's buttons, by job state (the details drawer has these and Change cost cap and Delete):
+
 | Job state | Buttons |
 | --- | --- |
-| `awaiting_plan_approval` | Approve, Reject, Change cost cap |
-| `needs_human` | Approve, Reject, Change cost cap |
-| `needs_human`, parked on refused commands | Approve (the sheet says **Allow**, lists the commands, says what else the gate allows, and asks **This repo from now on** (the default: later jobs in this folder may run them, #180) or **Only this job**; it sends a hash of what it showed, so crew refuses if they changed; with only commands that cannot be granted it says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads), Reject (the sheet says **Deny**: the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
-| `awaiting_push_approval` | Accept and create PR, Reject, Change cost cap |
+| `awaiting_plan_approval` | Approve plan, Reject |
+| `needs_human` | Approve, Reject |
+| `needs_human`, parked on refused commands | **Allow once** (the sheet starts on **Only this job**), **Allow for this repo…** (the sheet starts on **This repo from now on**: later jobs in this folder may run them, #180). Both open the same sheet: it says **Allow**, lists the commands, says what else the gate allows, and asks the scope; it sends a hash of what it showed, so crew refuses if they changed. With only commands that cannot be granted: **Go on without them** (the sheet says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads). **Deny** (the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
+| `awaiting_push_approval` | Create PR, Reject |
 | `failed` | Reject, Resume |
 | `over_budget`, can continue | Reject, Resume (asks for a cap) |
 | `over_budget`, cannot continue | Reject |
@@ -225,31 +242,32 @@ The buttons (the decision box) sit next to what they decide on: after the plan f
 | `proposal`, a board job | Accept proposal (the sheet says it posts the proposal on the issue under your name), Reject |
 | `done`, `cancelled`, `proposal` with no issue, `ready` | none |
 
-Any state that is not running also shows **File issues (N)** when reported issues are not filed yet.
+Any state that is not running also has **File issues (N)** when reported issues are not filed yet. **Change cost cap** is in the details drawer.
 
-The main action is first, and on a phone it has its own row. Each button opens a confirm sheet that says what will happen. Esc or a tap outside the sheet closes it. Reject asks for an optional reason. After you confirm, a sheet shows the live output of the command.
+The main action is filled; on a phone it has its own row, and from 768 px it is the last of the row. If the job moved on since the card was drawn (another status, or other commands to grant), the page says **This job changed. Check it first.** and redraws instead of opening a sheet. Each button opens a confirm sheet that says what will happen. Esc or a tap outside the sheet closes it. Reject asks for an optional reason. After you confirm, a sheet shows the live output of the command.
 
 Each confirm sheet starts the same CLI command that you could type:
 
 | Button | Command |
 | --- | --- |
 | Approve | `crew approve <job>` |
-| Accept and create PR | `crew approve <job> --base <branch>` |
+| Create PR | `crew approve <job> --base <branch>` |
+| Allow once | `crew approve <job> --asks <hash> --once` |
 | Reject | `crew reject <job> ["reason"]` |
 | Resume | `crew resume <job>` |
 | Resume, over budget | `crew resume <job> --cost-cap <usd>` |
 | Change cost cap | `crew resume <job> --cost-cap <usd>` |
 | File issues (N) | `crew issues <job> --file` |
 
-### Accept and create PR
+### Create PR
 
-A job in `awaiting_push_approval` shows the branches on origin, `main` first.
+A job in `awaiting_push_approval` shows the branches on origin, `main` first, on its card.
 
 1. Choose the branch that the PR goes into.
-2. Tap **Accept and create PR**, and confirm.
+2. Tap **Create PR**, and confirm.
 3. Wait for the output. Crew then opens the PR.
 
-The push output stays available from the job page while the push runs. The same command is on screen, to copy for a terminal.
+While the push runs, the thread's running line has **Open the push output**. The same command is in the details drawer, to copy for a terminal.
 
 If the branch list cannot be read or is empty, the button stays and uses `main`, or the branch saved on the job. Crew checks that branch on origin and stops without a push if it is missing.
 
@@ -281,26 +299,35 @@ A job that stopped before its first step (a dirty checkout, for example) offers 
 
 The page shows the proposal and says what to do next. A board job (one with an issue) has **Accept proposal**: its sheet says that crew posts the proposal as a comment on the issue under your name (your gh login), with tokens and emails hidden and mentions broken, and it runs `crew approve <job> --post`; then the job is done. **Reject** drops it. Either way, Auto-pick does not start that issue again; **Start job** on its card does (#137). A job with no issue has nothing to post it on: copy the proposal by hand. A person makes the change.
 
-### New job
+### Composer
 
-Tap **+ New job** above the list. The dialog asks for the task (at most 4000 characters) and the folder, and optionally the branch to start from (origin's default branch if empty; not for CI mode). Tap **Choose folder** to open the [folder picker](#folder-picker), or type an absolute path. The field starts with the last folder you chose on this device. Each option explains itself when it is off and when it is on, and the state that applies now is in stronger text. Each one is the CLI flag of the same name.
+The composer at the bottom of the thread list starts a job (the old **New job** form). Type the task (at most 4000 characters) and tap the arrow (**Start job**). The folder chip shows the folder the job runs in: the last one you chose on this device. Tap it to open the [folder picker](#folder-picker), where you can also paste a path; with no folder, the chip is red and says **Choose a folder**. **Options** opens the **Job options** sheet; with a cost cap set, the chip says it ("Options · $5 cap"). Start sends the same request as New job did, and the run's output opens as for every action.
 
-If crew refuses the start, the dialog stays open, shows the reason and keeps what you typed. If you close the dialog, the panel keeps the task text until you reload the page.
+If crew refuses the start, the reason shows under the field, and the task and the options stay as you left them. The panel keeps the task text until you reload the page. After a start, the options go back to the defaults from Settings. A red line under the field says when an option removes a safety step.
+
+**Job options** is for this job only; its defaults come from Settings. Each option is the CLI flag of the same name.
 
 | Option | Default | Off | On |
 | --- | --- | --- | --- |
-| **Run in CI mode** | off | Crew stops for your approval after the plan and before the push. | `crew run --ci`: plain `git push` and a draft PR. Your checkout changes branch, and it must have no uncommitted changes. |
-| **Run without approval** | from [Settings](#settings-tab) (both on unless you turned them off, #188), hidden in CI mode | A title over two boxes. Both off: crew stops for you after the plan and before the push. | **Skip plan approval**: no person approves the plan (`--skip-plan-approval`). **Skip push approval**: no person approves an approving review (`--skip-push-approval`). The stop list still stops the job. It merges only with **Merge my PRs** on in Settings. Refused with Skip permissions. |
+| **Cost cap** | empty: crew's default | | An optional number, at most $50 (`--cost-cap`). Crew stops and asks when the job reaches it. |
+| **Ask me before the work starts** | from [Settings](#settings-tab) (off unless you turned plan approval back on, #188), hidden in CI mode | Work starts as soon as the plan is written (`--skip-plan-approval`). Refused with Skip permissions. | You approve the plan first. |
+| **Ask me before the PR** | from Settings, hidden in CI mode | When the review says APPROVE, crew pushes and opens a PR (`--skip-push-approval`). The stop list still stops the job. It merges only with **Merge my PRs** on in Settings. | Crew stops for you after the review, before the push. |
+| **Engine** | see below | | |
+
+**More options** folds out the rest:
+
+| Option | Default | Off | On |
+| --- | --- | --- | --- |
+| **Start from branch** | empty: origin's default branch | | The review and the PR go against this branch. Not for CI mode (`--base`). |
+| **Run in CI mode** | off | Crew stops for your approval as the switches above say. | `crew run --ci`: plain `git push` and a draft PR. Your checkout changes branch, and it must have no uncommitted changes. |
 | **File issues automatically** | from [Settings](#settings-tab), off in CI mode | Crew only lists them. You file them with **File issues**. A local job gets `--no-issues`. | When the job stops, crew files what its steps found. A CI job gets `--file-issues`. |
 | **Skip permissions (no gate)** | off | Agents run on your Pi setup. | Only with `--allow-plain`. Agents run on plain `pi` with its extensions off. Nothing checks their commands, and they have no MCP tools. A repo with a sandbox refuses it. |
 
-**Cost cap** is an optional number, at most $50. It is `--cost-cap`.
-
-**Agent engine** is `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest), starting at **Default (Settings: <engine>)**, which sends no engine, so the job gets crew's `CREW_ENGINE`, else the one in [Settings](#settings-tab), else `pi` (#195). Hidden in CI mode, and refused (`claude`) with Skip permissions. It is `--engine`.
+**Engine** is `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest), starting at **Default (Settings: <engine>)**, which sends no engine, so the job gets crew's `CREW_ENGINE`, else the one in [Settings](#settings-tab), else `pi` (#195). Hidden in CI mode, and refused (`claude`) with Skip permissions. It is `--engine`.
 
 **Models for this job** opens a row for each role: a model, and a reasoning level. A blank row uses the settings. Each filled row is `--model`.
 
-With CI mode on, the dialog shows three more options:
+With CI mode on, **More options** shows three more:
 
 | Option | Default | Off | On |
 | --- | --- | --- | --- |
@@ -308,17 +335,17 @@ With CI mode on, the dialog shows three more options:
 | **Ask me before the PR** | on | Crew pushes and opens the draft PR without asking. | `--confirm-pr`: every check runs, then you accept. |
 | **Run repo hooks on crew's commits** | off | Hooks do not run on these commits. | `--run-hooks`: hooks run outside the permission gate, and a step can edit a hook. |
 
-The job keeps the Skip permissions choice: Approve and Resume run it the same way, so it covers every step. A red warning shows when CI mode, hooks, Run without approval or Skip permissions is on.
+The job keeps the Skip permissions choice: Approve and Resume run it the same way, so it covers every step. A red warning shows (in the sheet and under the composer) when CI mode, hooks, a skipped approval or Skip permissions is on.
 
 > **Warning.** With the gate off or hooks on, agents and hooks can use your full GitHub login. With `--host`, anyone on that network who has the panel token can start such a job.
 
-## Text on the job page
+## Text in a thread
 
-The first line of a job's task is its title. The rest is in **Task details**. The task, step output, proposals, logs and issues show as Markdown. An error from a step stays plain text.
+The first line of a job's task is its title. The rest is folded under **More** in your first message. The task, step output, proposals, logs and issues show as Markdown. An error from a step stays plain text.
 
 ## Folder picker
 
-New job, the Board and Settings use the same picker. It opens beside the folder you use now.
+The composer, the Board and Settings use the same picker. It opens beside the folder you use now.
 
 | To do this | Do this |
 |---|---|
@@ -562,7 +589,9 @@ Jobs that run continue after a restart, because each one is its own process. The
 ## Limits
 
 - **One process per job.** Each job has a lock that names the crew process running it, shared by the panel and the CLI. Its holder touches it every 5 seconds; a lock older than 30 seconds (a crash, Ctrl-C) is taken over. It works on one machine only.
-- **No live output of a step.** The panel shows a step when it ends.
+- **No live output of a step.** The panel shows a step when it ends; the step that runs shows only the time so far.
+- **No "request changes" on a plan.** Reject ends the job; a note goes with it as the reason. Changing a plan needs a CLI feature.
+- **No Undo in a thread.** An answer crew gave without you shows in the thread; its undo is the `crew approve <job> --asks <deny id>` command that `crew status <job>` prints.
 - **The run output sheet follows a run for 15 minutes.** After that, it stops following. The run continues, and you can open it again.
 - **Output files.** The panel shows only the last 200 KB of a run.
 - **Old runs are removed.** When a run starts, finished runs beyond the newest 200, or older than 30 days, are deleted (#45).
