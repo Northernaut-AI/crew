@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -27,15 +27,50 @@ const cancelFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cancel`
 const capFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cap`);
 const undenyFile = (dir: string, id: string) => join(dir, `${safeId(id)}.undeny`);
 
+/** A lock file that does not parse is being written by its taker (only with the `wx` fallback of `createWhole`) while it is younger than this. */
+const PARTIAL_MS = 2_000;
+
+/**
+ * What the lock file says: no file (`gone`), a lock nobody holds (`stale`: not touched for 30 s, or one that still does not parse after
+ * 2 s), or the pid of the process that holds it (-1 if unknown). A read error that is not "no file" counts as held.
+ */
+function lockState(dir: string, id: string): "gone" | "stale" | number {
+	const file = lockFile(dir, id);
+	let ageMs = 0;
+	try {
+		ageMs = Date.now() - statSync(file).mtimeMs;
+		if (ageMs >= FRESH_MS) return "stale";
+		const pid = Number(JSON.parse(readFileSync(file, "utf8")).pid);
+		return Number.isInteger(pid) && pid > 0 ? pid : -1;
+	} catch (e) {
+		const code = (e as NodeJS.ErrnoException).code;
+		if (code === "ENOENT") return "gone";
+		return code === undefined && ageMs >= PARTIAL_MS ? "stale" : -1; // no code: it did not parse
+	}
+}
+
 /** The pid in a lock that another process holds and keeps fresh (-1 if unreadable), or undefined. For messages and the panel. */
 export function lockHolder(dir: string, id: string): number | undefined {
 	if (held.has(id)) return undefined;
+	const state = lockState(dir, id);
+	return typeof state === "number" ? state : undefined;
+}
+
+/**
+ * Creates `file` holding `data` only if no such file exists (EEXIST), and never half written (#239): the data goes to a temporary file of
+ * its own, which is linked into place in one step. Where the file system has no hard links (FAT, some network shares), the old exclusive
+ * create, whose short half-written moment `lockState` counts as held.
+ */
+function createWhole(file: string, data: string): void {
+	const tmp = `${file}.${randomUUID()}.tmp`;
+	writeFileSync(tmp, data, { flag: "wx" });
 	try {
-		if (Date.now() - statSync(lockFile(dir, id)).mtimeMs >= FRESH_MS) return undefined;
-		const pid = Number(JSON.parse(readFileSync(lockFile(dir, id), "utf8")).pid);
-		return Number.isInteger(pid) && pid > 0 ? pid : -1;
+		linkSync(tmp, file);
 	} catch (e) {
-		return (e as NodeJS.ErrnoException).code === "ENOENT" ? undefined : -1; // half written: being taken right now
+		if ((e as NodeJS.ErrnoException).code === "EEXIST") throw e;
+		writeFileSync(file, data, { flag: "wx" }); // any other link error: the fallback reports a real one itself
+	} finally {
+		rmSync(tmp, { force: true });
 	}
 }
 
@@ -62,7 +97,8 @@ function takeOverStale(dir: string, id: string, token: string): void {
 		return;
 	}
 	try {
-		if (lockHolder(dir, id) === undefined) rmSync(lockFile(dir, id), { force: true });
+		// Only a stale one: "gone" removes nothing, as a lock another process created since this one looked would go (#239).
+		if (lockState(dir, id) === "stale") rmSync(lockFile(dir, id), { force: true });
 	} finally {
 		try {
 			if (readFileSync(marker, "utf8") === token) rmSync(marker, { force: true });
@@ -76,7 +112,7 @@ function take(dir: string, id: string, token: string): void {
 	const file = lockFile(dir, id);
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
-			writeFileSync(file, JSON.stringify({ token, pid: process.pid, startedAt: new Date().toISOString() }), { flag: "wx" });
+			createWhole(file, JSON.stringify({ token, pid: process.pid, startedAt: new Date().toISOString() }));
 			return;
 		} catch (e) {
 			if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;

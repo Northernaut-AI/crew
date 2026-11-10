@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -102,6 +103,86 @@ await withWaitedLock(dir, "j2", "j2", async () => {
 		writeFileSync(join(dir, "go"), "");
 		await ended;
 		assert.deepEqual(readFileSync(join(dir, "ran"), "utf8").split("\n").filter(Boolean), Array(8).fill("ok"));
+	});
+
+	test("#239: a lock file that does not parse yet (its taker is writing it) is held for 2 s, then stale", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const file = join(dir, "j1.lock");
+		writeFileSync(file, ""); // created, not written yet: a reader between the create and the write
+		assert.equal(lockHolder(dir, "j1"), -1);
+		await assert.rejects(withJobLock(dir, "j1", async () => "ran"), /being run by another crew process\./);
+		assert.equal(readFileSync(file, "utf8"), "", "not taken over");
+		const old = new Date(Date.now() - 3_000);
+		utimesSync(file, old, old); // still not written after 3 s: its taker died between the create and the write
+		assert.equal(lockHolder(dir, "j1"), undefined);
+		assert.equal(await withJobLock(dir, "j1", async () => "ran"), "ran");
+	});
+
+	test("#239: crew's lock file is never seen half written: a reader that reads it all the time sees only whole locks", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const file = join(dir, "j1.lock");
+		const reader = spawn(process.execPath, ["-e", `const fs = require("node:fs"); let reads = 0, half = 0;
+for (let i = 0; ; i++) {
+	try { const text = fs.readFileSync(${JSON.stringify(file)}, "utf8"); reads++; try { JSON.parse(text); } catch { half++; } } catch {}
+	if (i % 500 === 0 && fs.existsSync(${JSON.stringify(join(dir, "stop"))})) break;
+}
+console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "inherit"] });
+		children.push(reader);
+		let out = "";
+		reader.stdout?.on("data", (d) => (out += d));
+		const ended = new Promise((r) => reader.on("exit", r));
+		await new Promise((r) => setTimeout(r, 200));
+		for (let i = 0; i < 3000; i++) await withJobLock(dir, "j1", async () => {});
+		writeFileSync(join(dir, "stop"), "");
+		await ended;
+		const { reads, half } = JSON.parse(out) as { reads: number; half: number };
+		assert.ok(reads > 0, "the reader saw the lock");
+		assert.equal(half, 0, `${half} of ${reads} reads saw a half-written lock`);
+	});
+
+	test("#239: a lock another process creates just after crew found none is never removed (no two holders)", async (t) => {
+		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const file = join(dir, "j1.lock");
+		lockAs(dir, "j1");
+		// A fake file system: each time crew looks at the lock, the other process lets go of it, crew finds no file, and the other process takes it again.
+		const real = fs.statSync;
+		t.mock.method(fs, "statSync", (path: string, ...rest: []) => {
+			if (path !== file) return real(path, ...rest);
+			rmSync(file, { force: true });
+			try {
+				return real(path, ...rest);
+			} finally {
+				lockAs(dir, "j1");
+			}
+		});
+		syncBuiltinESMExports(); // job-lock.ts imports statSync by name
+		try {
+			let ran = false;
+			await assert.rejects(withJobLock(dir, "j1", async () => void (ran = true)), /could not take its lock/);
+			assert.equal(ran, false, "crew did not run while the other process held it");
+		} finally {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		}
+		assert.equal(JSON.parse(readFileSync(file, "utf8")).token, "other", "the other process's lock stays");
+	});
+
+	test("#239: on a file system without hard links the lock is created exclusively as before", async (t) => {
+		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		t.mock.method(fs, "linkSync", () => {
+			throw Object.assign(new Error("ENOTSUP: operation not supported on socket, link"), { code: "ENOTSUP" });
+		});
+		syncBuiltinESMExports();
+		try {
+			const inside = await withJobLock(dir, "j1", async () => JSON.parse(readFileSync(join(dir, "j1.lock"), "utf8")).pid);
+			assert.equal(inside, process.pid, "held, with its pid");
+			lockAs(dir, "j1");
+			await assert.rejects(withJobLock(dir, "j1", async () => "ran"), /being run by another crew process \(pid 4242\)/);
+		} finally {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		}
+		assert.deepEqual(readdirSync(dir).sort(), ["j1.lock"], "no temporary file left");
 	});
 
 	test("a lock is released only if it is still ours", async () => {
