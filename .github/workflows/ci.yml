@@ -20,13 +20,13 @@ jobs:
       - name: Install crew's pinned packages (DurableEngine)
         run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
-      - name: Install Pi 1.5.0 for the end-to-end tests
-        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" @earendil-works/pi-coding-agent@1.5.0
+      - name: Install Pi 1.5.2 for the end-to-end tests
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" @earendil-works/pi-coding-agent@1.5.2
       # The flag contract test (#202): every flag crew passes must be in this Claude Code's `claude --help`. It runs `--help` only: no login,
       # no secret, no model session. With --ignore-scripts the package's own `bin/claude.exe` is a stub (its postinstall copies the native
       # binary over it), so CREW_CLAUDE names the native binary of the platform package npm installs with it: no install script runs.
-      - name: Install Claude Code 2.1.321 for the flag contract test
-        run: npm install --prefix "$RUNNER_TEMP/cc" @anthropic-ai/claude-code@2.1.321 --ignore-scripts --no-audit --no-fund
+      - name: Install Claude Code 2.1.322 for the flag contract test
+        run: npm install --prefix "$RUNNER_TEMP/cc" @anthropic-ai/claude-code@2.1.322 --ignore-scripts --no-audit --no-fund
       - name: Check out the permission gate for the real-gate test (northernaut-pi, private, read-only token)
         uses: actions/checkout@v7
         with:
@@ -57,13 +57,13 @@ jobs:
       - name: Install crew's pinned packages (DurableEngine)
         run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
-      - name: Install Pi 1.5.0 for the end-to-end tests
-        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" @earendil-works/pi-coding-agent@1.5.0
+      - name: Install Pi 1.5.2 for the end-to-end tests
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" @earendil-works/pi-coding-agent@1.5.2
       # The flag contract test (#202): every flag crew passes must be in this Claude Code's `claude --help`. It runs `--help` only: no login,
       # no secret, no model session. With --ignore-scripts the package's own `bin/claude.exe` is a stub (its postinstall copies the native
       # binary over it), so CREW_CLAUDE names the native binary of the platform package npm installs with it: no install script runs.
-      - name: Install Claude Code 2.1.321 for the flag contract test
-        run: npm install --prefix "$RUNNER_TEMP/cc" @anthropic-ai/claude-code@2.1.321 --ignore-scripts --no-audit --no-fund
+      - name: Install Claude Code 2.1.322 for the flag contract test
+        run: npm install --prefix "$RUNNER_TEMP/cc" @anthropic-ai/claude-code@2.1.322 --ignore-scripts --no-audit --no-fund
       - name: Check out the permission gate for the real-gate test (northernaut-pi, private, read-only token)
         uses: actions/checkout@v7
         with:

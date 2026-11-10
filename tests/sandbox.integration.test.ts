@@ -9,7 +9,12 @@ import { tempDir } from "./helpers/temp.ts";
 
 const docker = (args: string[], timeout = 30_000) => spawnSync("docker", args, { encoding: "utf8", timeout, windowsHide: true });
 /** Only for a failure message: who the container runs as and what it sees of its mounts (a failure on another setup, #60). */
-const seenIn = (name: string) => docker(["exec", name, "sh", "-c", "id; ls -lnd /work /work/.git /repo.git 2>&1"]).stdout;
+const seenIn = (name: string) => {
+	const flavour = docker(["info", "--format", "{{.OperatingSystem}} {{.ServerVersion}}"]);
+	// Which Docker (Docker Desktop, OrbStack, Colima) runs the test; a failing `docker info` adds nothing (#282).
+	const which = flavour.status === 0 ? `docker: ${flavour.stdout.trim()}\n` : "";
+	return which + docker(["exec", name, "sh", "-c", "id; ls -lnd /work /work/.git /repo.git 2>&1"]).stdout;
+};
 
 /** Real Docker: a container started with crew's own arguments sees only its folder, at /work, with no network. */
 test("sandbox container: writes reach the job folder, no network, nothing else of the host", { timeout: 15 * 60_000 }, async (t) => {

@@ -31,6 +31,8 @@ export interface ListEntry {
 	waitingSince?: string;
 	/** The id of the latest change request crew started a review fix for. */
 	reviewSeen?: number;
+	/** Crew assigned the user to this issue for the run (#275): the run removes it when the issue is skipped, rejected or the run is cancelled. Never set when the user was assigned already. */
+	assignedByCrew?: true;
 	/** A cancelled job of this entry a person resumed past: the run no longer stops on it. */
 	acked?: string;
 }

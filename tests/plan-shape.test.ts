@@ -167,7 +167,7 @@ describe("the plan-shape check after the planner step (#231)", () => {
 		const resumed = await m.crew.resume(job.id, 1);
 		assert.equal(m.engine.calls.filter((c) => c.role === "planner").length, 2);
 		assert.deepEqual(resumed.answers?.map((a) => [a.cause, a.result]), [["plan", "worked"]]);
-		assert.equal(resumed.status, "awaiting_push_approval", resumed.note);
+		assert.equal(resumed.status, "awaiting_push_approval", resumed.note ?? "(none)");
 	});
 
 	test("a follow-up after a fallback counts only the fallback session's spend (review I1)", async () => {

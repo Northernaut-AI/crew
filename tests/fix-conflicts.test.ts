@@ -158,7 +158,7 @@ describe("a conflict fix job against real git (#94)", () => {
 	test("starts the merge at setup: the plan sees MERGE_HEAD and the markers, and the job is not failed", async () => {
 		const c = await conflictJob();
 		try {
-			assert.equal(c.job.status, "awaiting_plan_approval", c.job.note);
+			assert.equal(c.job.status, "awaiting_plan_approval", c.job.note ?? "(none)");
 			assert.equal(git(c.job.repo, "rev-parse", "MERGE_HEAD"), c.base);
 			assert.match(readFileSync(join(c.job.repo, "a.txt"), "utf8"), /^<<<<<<< /m);
 			assert.deepEqual(c.job.syncMerge, { base: "main", sha: c.base, round: 1, files: ["a.txt"], started: true });
@@ -185,7 +185,7 @@ describe("a conflict fix job against real git (#94)", () => {
 		try {
 			const before = git(c.origin, "rev-parse", "feature/x");
 			let job = await c.crew.approve(c.job.id);
-			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 			const merge = job.reviewedSha!;
 			assert.deepEqual(git(c.job.repo, "show", "-s", "--format=%P", merge).split(" "), [c.head, c.base], "two parents: the PR's head, then the base");
 			assert.equal(git(c.job.repo, "show", "-s", "--format=%s", merge), "Merge origin/main into feature/x (crew)");
@@ -198,7 +198,7 @@ describe("a conflict fix job against real git (#94)", () => {
 			assert.match(git(c.job.repo, "show", "--remerge-diff", merge), /pr and main/, "this git shows the resolution");
 			assert.deepEqual(git(c.job.repo, "diff", "--name-only", `${c.base}...${job.branch}`).split("\n"), ["a.txt", "p.txt"], "the PR's change and the resolution, not b.txt from main");
 			job = await c.crew.approve(job.id);
-			assert.equal(job.status, "done", job.note);
+			assert.equal(job.status, "done", job.note ?? "(none)");
 			const after = git(c.origin, "rev-parse", "feature/x");
 			assert.equal(after, merge);
 			assert.equal(git(c.origin, "merge-base", "--is-ancestor", before, after), "", "fast-forward: the old head is in the new one");
@@ -229,7 +229,7 @@ describe("a conflict fix job against real git (#94)", () => {
 			assert.equal(job.syncMerge?.commit, undefined, "the marker stop found no merge commit yet");
 			writeFileSync(join(c.job.repo, "a.txt"), "pr and main\n"); // the person's fix, left for crew to commit
 			job = await c.crew.approve(job.id);
-			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 			assert.equal(job.syncMerge?.commit, merge, "crew's merge commit, found again as firstMerge does");
 			const reviewer = c.engine.calls.find((r) => r.role === "reviewer")!;
 			assert.match(reviewer.prompt, new RegExp(`git show --remerge-diff ${merge} shows what the merge commit changed`));
@@ -254,7 +254,7 @@ describe("a conflict fix job against real git (#94)", () => {
 			git(c.job.repo, "commit", "-qam", "merge main by hand");
 			const merge = git(c.job.repo, "rev-parse", "HEAD");
 			job = await c.crew.approve(job.id);
-			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 			assert.equal(job.syncMerge?.commit, merge);
 			assert.match(c.engine.calls.find((r) => r.role === "reviewer")!.prompt, new RegExp(`git show --remerge-diff ${merge} `));
 		} finally {
@@ -348,7 +348,7 @@ describe("a conflict fix job against real git (#94)", () => {
 			store.save({ id: "j202611070000merg", task: "t", repo: dir, baseRepo: r.clone, branch: "crew/j202611070000merg", pushTo: "feature/x", mergeBase: "main", fixPr: 7, status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: now, updatedAt: now });
 			const engine = new ScriptEngine({ planner: [PLAN] });
 			const job = await new Crew(store, engine, new PrActions(), () => DEFAULTS, undefined, new FakeDocker()).resume("j202611070000merg");
-			assert.equal(job.status, "awaiting_plan_approval", job.note);
+			assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 			assert.equal(git(dir, "rev-parse", "MERGE_HEAD"), r.base, "the merge waits in the tree");
 			assert.deepEqual(job.syncMerge?.files, ["a.txt"]);
 			assert.equal(engine.calls.length, 1);

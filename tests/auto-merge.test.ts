@@ -278,7 +278,7 @@ describe("auto merge (#116)", () => {
 	test("no CI over two pages of disabled workflows, with a gh notice on every output: it merges on crew's own test round (fix round 3)", async () => {
 		const s = setup({ gh: { notice: true, required: "nochecks", pr: { ...fakeGh().gh.pr, rollup: [] }, ci: { ...NO_CI, pages: "101 100 0\n101 1 0\n" } }, job: { tested: { sha: HEAD, exitCode: 0 } } });
 		const job = await driveAutoMerge(s.d, s.job.id);
-		assert.equal(s.merges().length, 1, job.autoMerge?.result);
+		assert.equal(s.merges().length, 1, job.autoMerge?.result ?? "(none)");
 		assert.match(job.autoMerge?.result ?? "", /no CI: the revert net cannot watch it/);
 		assert.ok(s.gh.calls.some((c) => c.some((x) => x.includes("actions/workflows")) && c.includes("--paginate")), "every page of the workflow list");
 	});
@@ -1202,7 +1202,7 @@ describe("gh as it answers on the owner's PC (gh 2.102.0, fix round 3)", () => {
 	test("with a gh notice on every gh output, crew still reads the PR, merges it and watches the base green", async () => {
 		const s = setup({ gh: { notice: true } });
 		const job = await driveAutoMerge(s.d, s.job.id);
-		assert.equal(s.merges().length, 1, job.autoMerge?.result);
+		assert.equal(s.merges().length, 1, job.autoMerge?.result ?? "(none)");
 		assert.match(job.autoMerge?.result ?? "", /crew merged PR #7 \(squash, aaaaaaa\); main stayed green after crew's merge \(ccccccc\)/);
 	});
 });
