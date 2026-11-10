@@ -38,10 +38,24 @@ const sameFolder = (a: string, b: string) => {
 	return key(a) === key(b);
 };
 
-/** A tool_result's whole content is one `<tool_use_error>` wrapper (text or text blocks): Claude Code's refusal of a call it did not run. Anything else is not. */
-function isToolUseError(content: unknown): boolean {
-	const text = Array.isArray(content) ? (content as { text?: unknown }[]).map((c) => (typeof c?.text === "string" ? c.text : "")).join("") : content;
-	return typeof text === "string" && /^<tool_use_error>(?:(?!<\/?tool_use_error>)[\s\S])*<\/tool_use_error>$/.test(text.trim());
+/** The text of a tool_result's content when it is one string or exactly one text block, as Claude Code writes a refusal; anything else is undefined (M1 of #274's review: no joining, no padding). */
+function refusalText(content: unknown): string | undefined {
+	if (typeof content === "string") return content;
+	const only = Array.isArray(content) && content.length === 1 ? (content[0] as { type?: unknown; text?: unknown }) : undefined;
+	return only?.type === "text" && typeof only.text === "string" ? only.text : undefined;
+}
+
+/**
+ * Whether a tool_result is Claude Code's refusal of a call before any tool code or hook ran, so the call never ran (#266): the whole content is
+ * one `<tool_use_error>` wrapper, and its text is an unknown skill (`Skill` only), an input that failed the schema (`InputValidationError: `),
+ * or an unknown tool. Every other tool_use_error stops the step: Edit, Write, Read and NotebookEdit check the host file system in
+ * `validateInput`, before crew's hook, so their refusals (file not found, "Did you mean", old_string not found) are a probe of files outside the
+ * project. This reads Claude Code's own wording (2.1.322): the CI pin (flag contract test) is what notices a change.
+ */
+function neverRan(tool: unknown, content: unknown): boolean {
+	const body = /^<tool_use_error>((?:(?!<\/?tool_use_error>)[\s\S])*)<\/tool_use_error>$/.exec(refusalText(content) ?? "")?.[1];
+	if (body === undefined) return false;
+	return body.startsWith("InputValidationError: ") || body.startsWith("Error: No such tool available: ") || (tool === "Skill" && body.startsWith("Unknown skill: "));
 }
 
 export class ClaudeJsonCollector {
@@ -134,7 +148,7 @@ export class ClaudeJsonCollector {
 			for (const b of blocks) {
 				if (b?.type !== "tool_result" || typeof b.tool_use_id !== "string" || this.answered.has(b.tool_use_id)) continue;
 				// Claude Code's own input check (an unknown skill, a bad input) refuses the call before any hook: the tool never ran (#266).
-				if (b.is_error === true && isToolUseError(b.content)) {
+				if (b.is_error === true && neverRan(this.inputs.get(b.tool_use_id)?.tool, b.content)) {
 					this.toolUses.delete(b.tool_use_id);
 					this.inputs.delete(b.tool_use_id);
 				} else {
