@@ -5,7 +5,7 @@
  * gate snapshot with the hook (src/engines/claude.ts).
  */
 
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ClaudeGateContext } from "./claude-gate.ts";
@@ -48,14 +48,35 @@ export function globMatches(glob: string, name: string): boolean {
 	}
 }
 
-/** `p` through its symlinks: the real path of the deepest folder that exists, with the rest as given. */
+/** Where the symlink at `p` points, as written, or undefined when `p` is not a link. */
+function linkTarget(p: string): string | undefined {
+	try {
+		return lstatSync(p).isSymbolicLink() ? readlinkSync(p) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The most links `realOf` follows past a missing target: a loop of them ends there. */
+const MAX_DANGLING_LINKS = 40;
+
+/**
+ * `p` through its symlinks: the real path of the deepest folder that exists, with the rest as given. A link whose target is missing leads
+ * to its target as written: `link -> /proc/self` names a process folder on macOS, where there is no /proc, as it does on Linux (#271).
+ */
 export function realOf(p: string): string {
 	const rest: string[] = [];
 	let cur = p;
-	for (;;) {
+	for (let links = 0; ; ) {
 		try {
 			return join(realpathSync.native(cur), ...rest.reverse());
 		} catch {
+			const target = links < MAX_DANGLING_LINKS ? linkTarget(cur) : undefined;
+			if (target !== undefined) {
+				links++;
+				cur = resolve(dirname(cur), target);
+				continue;
+			}
 			const up = dirname(cur);
 			if (up === cur) return p;
 			rest.push(basename(cur));

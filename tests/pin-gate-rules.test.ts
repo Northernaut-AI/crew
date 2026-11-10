@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { claudeDecision, type ClaudeGateContext } from "../src/engines/claude-gate.ts";
-import { WALK_SKIPPED } from "../src/engines/claude-read.ts";
+import { realOf, WALK_SKIPPED } from "../src/engines/claude-read.ts";
 import { checksCredentialLeaks, gateDecision, type GateRules, missingLayerRules, needsJev, readOnlyCommand, readsEnvironFiles } from "../src/engines/durable-gate.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
@@ -241,6 +241,19 @@ describe("the northernaut-pi pin on both engines", () => {
 			const atRoot = claudeDecision({ tool: "Grep", input: { pattern: "PATH", path: join(repo, "p\u00A0q"), glob: "environ" }, cwd: "/" }, ctx([], "/"), gate);
 			assert.match(atRoot ?? "", /\(a process environment file\) \(the path as Claude Code reads it\)$/);
 		}
+	});
+
+	// Not a read of /proc: a link to a path that is not there (macOS has no /proc) is checked at its target as written, whatever the OS (#271).
+	test("realOf follows a link whose target is missing, to its target as written, and ends on a loop of links", { skip: process.platform === "win32" }, () => {
+		const dir = join(tmp, "dangling");
+		mkdirSync(dir, { recursive: true });
+		symlinkSync("/no-such-root/self", join(dir, "to-missing"));
+		symlinkSync("to-missing", join(dir, "chain"));
+		symlinkSync("loop-b", join(dir, "loop-a"));
+		symlinkSync("loop-a", join(dir, "loop-b"));
+		assert.equal(realOf(join(dir, "to-missing")), "/no-such-root/self");
+		assert.equal(realOf(join(dir, "chain", "environ")), "/no-such-root/self/environ");
+		assert.equal(typeof realOf(join(dir, "loop-a")), "string");
 	});
 
 	// A plain Windows account has no right to make links.
