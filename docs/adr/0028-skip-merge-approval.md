@@ -37,12 +37,14 @@ Who can set it:
 ### 3. Which jobs
 The flag applies only to jobs auto merge would accept as crew's own (`ownJob`). **Never** to an issue or board job, a CI job, a fix job or a list run's job, whoever wrote the issue. These jobs are refused with their #262 reason. Reason: #90 shows why a stranger's issue text must not reach `main` unattended, and crew cannot tell a stranger's issue from the logged-in user's with enough certainty. A later ADR may widen this, for example for an issue the logged-in user wrote.
 
-### 4. Conditions that stay
+### 4. Conditions that stay (and where the flag goes on)
+When a person's `crew approve` finishes a flagged job (status done), the same command goes on into auto merge (`mergeAfterApprove` calls `driveAutoMerge`, which calls `beginAutoMerge`): the approval was the job's last stop. A job without the flag is not started this way.
+
 Every other auto merge condition holds unchanged. With the flag, crew still needs:
 
 - proof of the permission gate for the run (`gateProven`);
 - every required check passed (or every check on the head, or no CI plus crew's own passing test round);
-- the reviewer approved the exact head commit: the head is the commit crew pushed, merged with `--match-head-commit`;
+- the reviewer approved the exact head commit: the head is the commit crew pushed, merged with `--match-head-commit`. Without the flag, a push that no person approved proves the review (`autoPushed` is set only on an APPROVE). With the flag a person may have approved the push, which is a decision to push, not to merge, so crew reads the review itself and requires all three: `verdict` is `APPROVE` from the reviewer, `reviewedSha` equals `pushedSha`, and crew did not rewrite the verdict (`verdictRewritten`, saved when a REQUEST CHANGES with no [must] item is counted as APPROVE). Otherwise it merges nothing and records why;
 - no Tier 2 file in the PR (new at the merge look, for every job: the job's Tier 2 globs against GitHub's file list), and no CI config change;
 - cost under the cap (`costTotal` not over `costCap`, checked again at the merge look);
 - branch protection kept, never `--admin`, never `--auto`; no `crew:hold` label; no open review thread; no change request; the PR open, not a draft, on the base crew opened it into;

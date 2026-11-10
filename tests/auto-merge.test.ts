@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, mergesItself, pollMs, watchAutoMerges } from "../src/auto-merge.ts";
+import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, mergeAfterApprove, mergesItself, pollMs, watchAutoMerges } from "../src/auto-merge.ts";
 import { deleteJob } from "../src/cli.ts";
 import { callsFile } from "../src/calls.ts";
 import { listPrecedents, precedentsFor, recordDecisions, recordOutcome } from "../src/decisions.ts";
@@ -518,6 +518,97 @@ describe("skip merge approval (#267)", () => {
 			assert.match(job.autoMerge?.result ?? "", why, what);
 			assert.deepEqual(s.gh.calls, [], what);
 		}
+	});
+
+	// Fix round 1 (I2): a person's approval of the push proves nothing about the review, so with the flag crew reads the review itself.
+	const unreviewed: [string, Partial<Job>, RegExp][] = [
+		["a NEEDS HUMAN verdict, then a person approved the push", { verdict: "NEEDS HUMAN" }, /the reviewer's verdict was NEEDS HUMAN, not APPROVE/],
+		["a REQUEST CHANGES verdict", { verdict: "REQUEST CHANGES" }, /the reviewer's verdict was REQUEST CHANGES, not APPROVE/],
+		["no verdict", { verdict: undefined }, /the reviewer's verdict was none, not APPROVE/],
+		["a REQUEST CHANGES that crew rewrote to APPROVE", { verdictRewritten: true }, /crew counted it as APPROVE/],
+		["the pushed commit is not the reviewed one", { reviewedSha: "e".repeat(40) }, /not the one the reviewer approved/],
+	];
+	for (const [what, j, why] of unreviewed) {
+		test(`refuses without the reviewer's own APPROVE on the pushed commit: ${what}`, async () => {
+			const s = setup({ job: flagged(j) });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.match(job.autoMerge?.result ?? "", why);
+			assert.match(job.autoMerge?.result ?? "", /^crew does not merge PR #7 itself: /);
+			assert.match(s.calls(), /"kind":"merge","text":"crew does not merge PR #7 itself: /);
+			assert.deepEqual(s.gh.calls, []);
+		});
+		test(`a job without the flag is refused as before: ${what}`, async () => {
+			const s = setup({ job: flagged({ ...j, skipMergeApproval: undefined }) });
+			assert.match((await driveAutoMerge(s.d, s.job.id)).autoMerge?.result ?? "", /a person approved a step of this job/);
+		});
+	}
+
+	test("crew records a verdict it rewrote, and clears the record on a clean review", async () => {
+		const { noteRewrite } = await import("../src/flow-stops.ts");
+		const job = {} as Job;
+		assert.match(noteRewrite(job, "APPROVE", "Verdict: REQUEST CHANGES\nsmall nits") ?? "", /crew counts this as APPROVE/);
+		assert.equal(job.verdictRewritten, true);
+		assert.equal(noteRewrite(job, "APPROVE", "Verdict: APPROVE"), undefined);
+		assert.equal(job.verdictRewritten, undefined);
+	});
+
+	// Fix round 1 (I1): the approval that finishes a flagged job is its last stop, so crew approve goes on into auto merge.
+	test("a flagged job that a person approves (plan, then push) goes on to merge, with the merge call of auto merge", async () => {
+		const { tinyCrew, PLAN6 } = await import("./fake-crew.ts");
+		const m = tinyCrew({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: APPROVE"] }, { settings: { autoMerge: true } });
+		m.actions.createPr = async () => "https://github.com/o/r/pull/7";
+		const started = await m.crew.start("t", join(m.home, "repo"), { skipMergeApproval: true });
+		assert.equal(started.status, "awaiting_plan_approval");
+		assert.equal((await m.crew.approve(started.id)).status, "awaiting_push_approval");
+		const done = await m.crew.approve(started.id);
+		assert.equal(done.status, "done");
+		assert.equal(done.autoMerge, undefined, "approve alone starts nothing");
+		const { gh, exec } = fakeGh();
+		gh.pr.head = done.pushedSha!;
+		const d: MergeDeps = { store: m.store, home: m.home, exec, cwd: m.home, actions: {} as MergeDeps["actions"], now: () => Date.parse("2026-11-08T10:00:00Z"), sleep: async () => undefined };
+		const job = await mergeAfterApprove(d, done);
+		assert.equal(job.autoMerge?.merged?.sha, MERGE);
+		assert.match(job.autoMerge?.result ?? "", /merged with no person approving/);
+		assert.deepEqual(gh.calls.filter((c) => c[1] === "pr" && c[2] === "merge"), [["gh", "pr", "merge", "7", "-R", "o/r", "--squash", "--match-head-commit", done.pushedSha!, "--delete-branch"]]);
+	});
+
+	test("an approved job that went through a NEEDS HUMAN review is refused with the reason after the approval", async () => {
+		const { tinyCrew, PLAN6 } = await import("./fake-crew.ts");
+		const m = tinyCrew({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: NEEDS HUMAN"] }, { settings: { autoMerge: true } });
+		m.actions.createPr = async () => "https://github.com/o/r/pull/7";
+		const started = await m.crew.start("t", join(m.home, "repo"), { skipMergeApproval: true, skipPlanApproval: true });
+		assert.equal(started.status, "awaiting_push_approval");
+		const done = await m.crew.approve(started.id);
+		assert.equal(done.status, "done");
+		const { gh, exec } = fakeGh();
+		const d: MergeDeps = { store: m.store, home: m.home, exec, cwd: m.home, actions: {} as MergeDeps["actions"], now: () => Date.parse("2026-11-08T10:00:00Z"), sleep: async () => undefined };
+		const job = await mergeAfterApprove(d, done);
+		assert.match(job.autoMerge?.result ?? "", /the reviewer's verdict was NEEDS HUMAN, not APPROVE/);
+		assert.deepEqual(gh.calls, []);
+	});
+
+	test("a review flow that rewrites REQUEST CHANGES to APPROVE saves verdictRewritten, and the flagged job is refused after the person approves the push", async () => {
+		const { tinyCrew, PLAN6 } = await import("./fake-crew.ts");
+		const m = tinyCrew({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: REQUEST CHANGES\nOnly style nits, nothing blocking."] }, { settings: { autoMerge: true } });
+		m.actions.createPr = async () => "https://github.com/o/r/pull/7";
+		const started = await m.crew.start("t", join(m.home, "repo"), { skipMergeApproval: true, skipPlanApproval: true, skipPushApproval: true });
+		assert.equal(started.verdict, "APPROVE");
+		assert.equal(started.verdictRewritten, true);
+		assert.equal(started.status, "awaiting_push_approval", "crew's own stop for a rewritten verdict");
+		const done = await m.crew.approve(started.id);
+		const { gh, exec } = fakeGh();
+		const d: MergeDeps = { store: m.store, home: m.home, exec, cwd: m.home, actions: {} as MergeDeps["actions"], now: () => Date.parse("2026-11-08T10:00:00Z"), sleep: async () => undefined };
+		assert.match((await mergeAfterApprove(d, done)).autoMerge?.result ?? "", /crew counted it as APPROVE/);
+		assert.deepEqual(gh.calls, []);
+	});
+
+	test("mergeAfterApprove does nothing for a job without the flag or one that is not done", async () => {
+		const s = setup({ job: { personApproved: true } });
+		const job = s.store.load(s.job.id);
+		assert.equal(await mergeAfterApprove(s.d, job), job);
+		const flaggedOpen = { ...job, skipMergeApproval: true as const, status: "awaiting_push_approval" as const };
+		assert.equal(await mergeAfterApprove(s.d, flaggedOpen), flaggedOpen);
+		assert.deepEqual(s.gh.calls, []);
 	});
 
 	test("the proof of the gate still holds", async () => {

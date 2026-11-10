@@ -295,3 +295,8 @@ test("crew approve of a board proposal without --post prints the comment and the
 	assert.equal(local.status, 1);
 	assert.match(local.stderr, /only a board job's proposal can be posted on its issue: copy it by hand/);
 });
+
+test("crew approve goes on into auto merge for a job with the merge skip that the approval finished (#267, review I1)", () => {
+	const src = readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8");
+	assert.match(src, /\.approve\(id, base, asks, result, post, once\)\.then\(async \(j\) => mergeAfterApprove\(await merges\(\), j\)\)/);
+});

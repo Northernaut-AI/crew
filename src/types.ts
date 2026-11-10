@@ -123,6 +123,8 @@ export interface Job {
 	createdAt: string;
 	updatedAt: string;
 	verdict?: "APPROVE" | "REQUEST CHANGES" | "NEEDS HUMAN";
+	/** Crew counted a REQUEST CHANGES with no [must] item as APPROVE (`noteRewrite`); a skipMergeApproval job is then never merged (ADR 0028). */
+	verdictRewritten?: true;
 	note?: string;
 	prUrl?: string;
 	/** Branch the PR targets (`crew approve --base`); unset means main. Saved, so a resume keeps it. */

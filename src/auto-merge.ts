@@ -55,10 +55,20 @@ const now = (d: MergeDeps) => (d.now ?? Date.now)();
 const revertWaiting = (d: MergeDeps, job: Job): Job | undefined =>
 	d.store.list().find((j) => j.id !== job.id && j.status === "needs_human" && !!j.autoMerge?.revert && folderKey(jobRepo(j)) === folderKey(jobRepo(job)));
 
+/** With the merge skip a person's approval of the push no longer proves the review: the reviewer itself said APPROVE on the pushed commit, and crew rewrote nothing. */
+const reviewNotApproved = (job: Job): string | undefined =>
+	job.verdict !== "APPROVE" ? `the reviewer's verdict was ${job.verdict ?? "none"}, not APPROVE`
+	: job.verdictRewritten ? "the reviewer asked for changes and crew counted it as APPROVE"
+	: job.reviewedSha !== job.pushedSha ? "the commit crew pushed is not the one the reviewer approved"
+	: undefined;
+
 /** Why this job's PR needed a person, so crew never merges it itself (#116), or undefined. */
 function personNeeded(job: Job): string | undefined {
-	if (!job.skipMergeApproval && job.personApproved) return "a person approved a step of this job"; // skipMergeApproval (#267, ADR 0028): the person asked for the merge
-	if (!job.skipMergeApproval && !job.autoPushed) return "a person approved its push";
+	if (job.skipMergeApproval) {
+		const unapproved = reviewNotApproved(job); // skipMergeApproval (#267, ADR 0028): the person asked for the merge, so approvals do not count, the review does
+		if (unapproved) return unapproved;
+	} else if (job.personApproved) return "a person approved a step of this job";
+	else if (!job.autoPushed) return "a person approved its push";
 	if (job.plain || !jobGateProven(job, stepModels(job), process.env, job.repo)) return "crew has no proof that the permission gate is loaded for this run"; // where the steps ran (fix round 3), on the job's engine
 	return undefined;
 }
@@ -341,6 +351,9 @@ export async function driveAutoMerge(d: MergeDeps, id: string, wait = process.en
 	while (begun && (await lookOnce(d, id).catch(() => "wait" as const)) === "wait") await sleep(until());
 	return stored(d, id) ?? peek;
 }
+
+/** After `crew approve`: a job with the merge skip that the approval finished (done) goes into auto merge, as the end of a run does (#267). */
+export const mergeAfterApprove = async (d: MergeDeps, job: Job): Promise<Job> => (job.status === "done" && job.skipMergeApproval ? driveAutoMerge(d, job.id) : job);
 
 const stored = (d: MergeDeps, id: string): Job | undefined => {
 	try {

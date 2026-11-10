@@ -7,7 +7,7 @@ import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { mergePr, readyPr } from "./pr.ts";
-import { catchesUp, catchUpAutoMerges, driveAutoMerge, mergeDeps } from "./auto-merge.ts";
+import { catchesUp, catchUpAutoMerges, driveAutoMerge, mergeAfterApprove, mergeDeps } from "./auto-merge.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { asksHash } from "./flow-asks.ts";
 import { layersRulesProblem } from "./decisions.ts";
@@ -289,7 +289,7 @@ async function main(argv: string[]) {
 				const preview = post || base || asks || result ? undefined : proposalPreview(store.load(id));
 				if (preview) return void console.log(preview);
 				const kept = keptOnApprove(store.load(id), !!once); // a parked job's grants, kept for later jobs of its repo (#180)
-				const job = await (await crewFor(id)).approve(id, base, asks, result, post, once);
+				const job = await (await crewFor(id)).approve(id, base, asks, result, post, once).then(async (j) => mergeAfterApprove(await merges(), j)); // the merge skip: the approval was the last stop (#267)
 				console.log(summary(job));
 				if (kept.length) console.log(keptLine(job, kept));
 				process.exitCode = exitCodeFor([job]);
