@@ -265,6 +265,12 @@ describe("crew against real Pi", () => {
 		const crew = new Crew(store, new PiEngine(pi), new GitActions());
 		let job = await crew.start("add a.txt", repo);
 		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		// The faux planner writes "PLAN" in every Pi process: the plan-shape answer (#231) goes on in the planner's own Pi session, once.
+		assert.match(job.note ?? "", /crew cannot read the plan as the planner template \(no numbered step rows/);
+		const sessions = readdirSync(join(agentDir, "sessions"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".jsonl")).map((f) => readFileSync(join(agentDir, "sessions", f), "utf8"));
+		const planner = sessions.filter((s) => s.includes("You are the PLANNER"));
+		assert.equal(planner.length, 1, "one planner session");
+		assert.match(planner[0], /Crew could not read your plan as the planner skill's template/);
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
 		assert.equal(job.costTotal, 0);

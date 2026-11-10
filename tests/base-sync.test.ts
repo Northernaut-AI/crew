@@ -13,6 +13,7 @@ import { pinConfig } from "../src/git-guard.ts";
 import { jobMetrics } from "../src/metrics.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest } from "../src/types.ts";
+import { PLAN6 } from "./fake-crew.ts";
 
 /** Base sync against real git (#131): a bare origin, the job's checkout, and a second clone that moves origin's main. */
 const tmp = () => mkdtempSync(join(tmpdir(), "crew-sync-"));
@@ -255,7 +256,7 @@ describe("a real job keeps up with main (#131)", () => {
 				calls.push(req);
 				if (req.role === "worker" && calls.filter((c) => c.role === "worker").length === 1) writeFileSync(join(req.cwd, "a.txt"), "one\ntwo\nTHREE (job)\n");
 				if (req.role === "reviewer") onReview(++reviews);
-				return { text: req.role === "reviewer" ? "Verdict: APPROVE" : "PLAN", cost: 0 };
+				return { text: req.role === "reviewer" ? "Verdict: APPROVE" : req.role === "planner" ? PLAN6 : "PLAN", cost: 0 };
 			},
 		};
 	};

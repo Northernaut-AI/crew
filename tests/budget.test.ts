@@ -17,7 +17,7 @@ import { checkSettings, updateSettings } from "../src/settings.ts";
 import type { Job, Step, StepRequest, StepResult } from "../src/types.ts";
 import { canChangeCap, capCopy, MAX_SPEND_CAP_USD as UI_MAX, spendNow, spendUpdate } from "../src/panel/ui/budget.js";
 import { confirmCopy, nextHint } from "../src/panel/ui/render.js";
-import { personEnv, tinyCrew } from "./fake-crew.ts";
+import { personEnv, tinyCrew, PLAN6 } from "./fake-crew.ts";
 
 const run = promisify(execFile);
 const step = (cost: number, endedAt?: string, startedAt = "2026-11-01T00:00:00Z"): Step => ({ role: "worker", round: 1, sessionId: "s", model: "m", status: endedAt ? "done" : "failed", startedAt, ...(endedAt ? { endedAt } : {}), cost });
@@ -94,7 +94,7 @@ describe("crew's spending cap for all jobs (#112)", () => {
 	});
 
 	test("two jobs, the cap between their costs: the second stops over budget with the cap's note, no third starts, and a job's own cap cannot lift it", async () => {
-		const m = tinyCrew({ planner: ["P", "P"], worker: ["W", "W"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] }, { settings: { spendCapUsd: 0.35, spendWindow: "total" } });
+		const m = tinyCrew({ planner: [PLAN6, PLAN6], worker: ["W", "W"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] }, { settings: { spendCapUsd: 0.35, spendWindow: "total" } });
 		const first = await m.crew.approve((await m.crew.start("one", "/repo")).id);
 		assert.equal(first.status, "awaiting_push_approval", first.note);
 		assert.ok(Math.abs(first.costTotal - 0.3) < 1e-9);
@@ -120,7 +120,7 @@ describe("crew's spending cap for all jobs (#112)", () => {
 	});
 
 	test("a step that ended in an earlier window does not count", async () => {
-		const m = tinyCrew({ planner: ["P"] }, { settings: { spendCapUsd: 1, spendWindow: "day" } });
+		const m = tinyCrew({ planner: [PLAN6] }, { settings: { spendCapUsd: 1, spendWindow: "day" } });
 		const old: Job = { id: "j202601010000old1", task: "x", repo: "/repo", branch: "crew/x", status: "done", round: 1, steps: [step(9, "2026-01-01T10:00:00Z", "2026-01-01T09:00:00Z")], costTotal: 9, costCap: 10, createdAt: "2026-01-01T09:00:00Z", updatedAt: "" };
 		m.store.save(old);
 		assert.equal((await m.crew.start("t", "/repo")).status, "awaiting_plan_approval");
@@ -163,7 +163,7 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 	test("raised mid-run: the running job takes it at its next check and goes past the old cap, with no second runner", async () => {
 		let out = "";
 		const m = tinyCrew({
-			planner: ["P"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] more", "Verdict: APPROVE"],
+			planner: [PLAN6], reviewer: ["Verdict: REQUEST CHANGES\n- [must] more", "Verdict: APPROVE"],
 			worker: [async (req) => {
 				out = (await personSetsCap(m.home, req.sessionId.split("-")[0], 10)).stdout;
 				m.actions.commit("w1");
@@ -189,7 +189,7 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 
 	test("lowered below what it spent: the running job stops as over budget at its next check", async () => {
 		const m = tinyCrew({
-			planner: ["P"], reviewer: ["Verdict: APPROVE"],
+			planner: [PLAN6], reviewer: ["Verdict: APPROVE"],
 			worker: [async (req) => {
 				await personSetsCap(m.home, req.sessionId.split("-")[0], 0.15);
 				m.actions.commit("w1");
@@ -205,7 +205,7 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 
 	test("crew's spending cap still wins over a raised job cap", async () => {
 		const m = tinyCrew({
-			planner: ["P"], reviewer: ["Verdict: APPROVE"],
+			planner: [PLAN6], reviewer: ["Verdict: APPROVE"],
 			worker: [async (req) => {
 				await personSetsCap(m.home, req.sessionId.split("-")[0], 10);
 				m.actions.commit("w1");
@@ -219,7 +219,7 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 	});
 
 	test("a step (CREW_ROLE set) cannot change the cap", async () => {
-		const m = tinyCrew({ planner: ["P"] });
+		const m = tinyCrew({ planner: [PLAN6] });
 		const job = await m.crew.start("t", "/repo");
 		await assert.rejects(personSetsCap(m.home, job.id, 20, { CREW_ROLE: "worker" }), (e: Error & { stderr?: string }) => /crew resume is for a person, and this runs inside a crew worker step/.test(e.stderr ?? ""));
 		assert.equal(m.store.load(job.id).costCap, 5);
@@ -228,7 +228,7 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 	});
 
 	test("a waiting job keeps waiting with its new cap; a cap sent earlier cannot undo it", async () => {
-		const m = tinyCrew({ planner: ["P"] });
+		const m = tinyCrew({ planner: [PLAN6] });
 		const waiting = await m.crew.start("t", "/repo");
 		sendCostCap(m.store.dir, waiting.id, 2); // left by a run that ended first
 		const job = await m.crew.resume(waiting.id, 7);
@@ -241,7 +241,7 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 	});
 
 	test("refused for a CI job, a job that ended, and out of bounds; a refused cap changes nothing", async () => {
-		const m = tinyCrew({ planner: ["P"] });
+		const m = tinyCrew({ planner: [PLAN6] });
 		const now = new Date().toISOString();
 		const base = { task: "x", repo: "/repo", branch: "crew/x", round: 1, steps: [], costTotal: 1, costCap: 5, createdAt: now, updatedAt: now };
 		m.store.save({ ...base, id: "jci", status: "working", ci: { tier2Globs: [], tests: {} } });
@@ -294,7 +294,7 @@ describe("review fixes: the caps (#112, #113)", () => {
 	});
 
 	test("an over-budget job with a cap sent to a run that ended first goes on with one resume", async () => {
-		const m = tinyCrew({ planner: ["P"], worker: [(req) => (m.actions.commit("w1"), { text: "W", cost: 0.1 })], reviewer: ["Verdict: APPROVE"] });
+		const m = tinyCrew({ planner: [PLAN6], worker: [(req) => (m.actions.commit("w1"), { text: "W", cost: 0.1 })], reviewer: ["Verdict: APPROVE"] });
 		const over = await m.crew.approve((await m.crew.start("t", "/repo", { costCap: 0.05 })).id);
 		assert.equal(over.status, "over_budget");
 		sendCostCap(m.store.dir, over.id, 10);
@@ -305,7 +305,7 @@ describe("review fixes: the caps (#112, #113)", () => {
 	});
 
 	test("a reject never fails because of a sent cap that no longer fits; the cap is dropped with a warning", async () => {
-		const m = tinyCrew({ planner: ["P"] });
+		const m = tinyCrew({ planner: [PLAN6] });
 		const over = await m.crew.approve((await m.crew.start("t", "/repo", { costCap: 0.05 })).id);
 		sendCostCap(m.store.dir, over.id, 0.01); // below what it spent: refused for an over-budget job
 		const warned: string[] = [];
@@ -321,7 +321,7 @@ describe("review fixes: the caps (#112, #113)", () => {
 	});
 
 	test("the runner let go after the cap was sent: crew takes it itself, under the job's lock, and runs nothing", async () => {
-		const m = tinyCrew({ planner: ["P"] });
+		const m = tinyCrew({ planner: [PLAN6] });
 		const waiting = await m.crew.start("t", "/repo");
 		const job = await askCostCap(m.store, waiting.id, 8);
 		assert.equal(job.costCap, 8);
@@ -331,7 +331,7 @@ describe("review fixes: the caps (#112, #113)", () => {
 	});
 
 	test("--cap-only (the panel): the run that held the job let go before the CLI ran; the cap is saved and no step runs", async () => {
-		const m = tinyCrew({ planner: ["P"], worker: ["W"] });
+		const m = tinyCrew({ planner: [PLAN6], worker: ["W"] });
 		const job = await m.crew.start("t", "/repo");
 		m.store.save({ ...job, status: "working" }); // a running status, and no process holds the lock any more
 		const calls = m.engine.calls.length;
@@ -384,7 +384,7 @@ describe("spending reservations: concurrent steps and the spending cap (#200)", 
 		const budgets: number[] = [];
 		let open!: () => void;
 		const gate = new Promise<void>((r) => (open = r));
-		const slow = async (req: StepRequest): Promise<StepResult> => (budgets.push(req.budgetUsd ?? -1), await gate, { text: "P", cost: 0.5 });
+		const slow = async (req: StepRequest): Promise<StepResult> => (budgets.push(req.budgetUsd ?? -1), await gate, { text: PLAN6, cost: 0.5 });
 		const m = tinyCrew({ planner: [slow] }, { settings: { spendCapUsd: 10, spendWindow: "total" } });
 		Object.assign(m.engine, { holdsBudget: () => true });
 		m.store.save(spent("j202611080000sp01", 8));
@@ -409,7 +409,7 @@ describe("spending reservations: concurrent steps and the spending cap (#200)", 
 	});
 
 	test("a concurrent Pi job is not stopped or refused by a Claude Code step's reservation", async () => {
-		const m = tinyCrew({ planner: ["P"] }, { settings: { spendCapUsd: 10, spendWindow: "total" } });
+		const m = tinyCrew({ planner: [PLAN6] }, { settings: { spendCapUsd: 10, spendWindow: "total" } });
 		m.store.save(spent("j202611080000sp02", 8));
 		const held = await reserveBudget(job("j202611080000aaaa"), planner("a"), m.store);
 		assert.equal(held.usd, 2);

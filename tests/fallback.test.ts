@@ -14,7 +14,7 @@ import { Store } from "../src/store.ts";
 import type { StepRequest } from "../src/types.ts";
 import { collectModels, fallbackNotes as uiFallbackNotes, modelRows } from "../src/panel/ui/models.js";
 import { FakeDocker } from "./fake-docker.ts";
-import { type Reply, tinyCrew } from "./fake-crew.ts";
+import { type Reply, tinyCrew, PLAN6 } from "./fake-crew.ts";
 
 /** What PiEngine throws when Pi ends a run on a provider error: stopReason "error" and the provider's errorMessage (#117). */
 const modelError = (message: string, cost = 0): StepError => Object.assign(new Error(`pi run did not finish cleanly (stopReason error: ${message})`), { stopReason: "error", modelError: message, ...(cost ? { cost } : {}) });
@@ -116,7 +116,7 @@ describe("the fallback setting (#117)", () => {
 
 describe("a step on its fallback (#117)", () => {
 	test("credit error, then the fallback runs the step once, in a new session with the whole prompt; the job goes on, both attempts cost", async () => {
-		const m = tinyCrew({ planner: ["P"], reviewer: ["Verdict: APPROVE"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
+		const m = tinyCrew({ planner: [PLAN6], reviewer: ["Verdict: APPROVE"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("400 Your credit balance is too low to access the Anthropic API.", 0.05)), works(m)];
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval", job.note);
@@ -136,7 +136,7 @@ describe("a step on its fallback (#117)", () => {
 	});
 
 	test("the note hides secrets in the provider's text and keeps one short line", async () => {
-		const m = tinyCrew({ planner: ["P"] }, { cfg: withFallbacks({ planner: "zai/glm-5.3" }) });
+		const m = tinyCrew({ planner: [PLAN6] }, { cfg: withFallbacks({ planner: "zai/glm-5.3" }) });
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.planner = [throws(modelError(`401 invalid x-api-key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789\n${"x".repeat(400)}`)), "P"];
 		const job = await m.crew.start("t", "/repo");
 		const reason = job.steps[0].fallbackFrom!.reason;
@@ -146,7 +146,7 @@ describe("a step on its fallback (#117)", () => {
 
 	test("a gate block, a timeout or an unknown error does not fall back: the job fails as before", async () => {
 		for (const e of [new Error("crew worker may not send work outside the project (blocked)"), new Error("worker step timed out after 45 min"), modelError("500 internal server error")]) {
-			const m = tinyCrew({ planner: ["P"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
+			const m = tinyCrew({ planner: [PLAN6] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
 			(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(e), works(m)];
 			const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 			assert.equal(job.status, "failed", e.message);
@@ -164,7 +164,7 @@ describe("a step on its fallback (#117)", () => {
 	});
 
 	test("both fail: one clear error that names both models, and both costs count", async () => {
-		const m = tinyCrew({ planner: ["P"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
+		const m = tinyCrew({ planner: [PLAN6] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("400 Your credit balance is too low", 0.02)), throws(modelError("429 rate_limit_error", 0.03))];
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "failed");
@@ -185,14 +185,14 @@ describe("a step on its fallback (#117)", () => {
 	});
 
 	test("the fallback fails for another reason: it says the fallback failed, not that both could not run", async () => {
-		const m = tinyCrew({ planner: ["P"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
+		const m = tinyCrew({ planner: [PLAN6] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("400 Your credit balance is too low")), throws(new Error("worker step timed out after 45 min"))];
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.note, "worker: anthropic/claude-sonnet-5-5 cannot run (credit or billing: 400 Your credit balance is too low), and its fallback zai/glm-5.3 failed: worker step timed out after 45 min");
 	});
 
 	test("a crash in the middle of the fallback attempt: the resume goes on with the fallback, in its session", async () => {
-		const m = tinyCrew({ planner: ["P"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
+		const m = tinyCrew({ planner: [PLAN6] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
 		const job = await m.crew.start("t", "/repo");
 		// What a crash leaves: the worker step saved as running on its fallback.
 		job.steps.push({ role: "worker", round: 1, sessionId: `${job.id}-worker-r1-fallback`, model: "zai/glm-5.3", status: "running", startedAt: new Date().toISOString(), cost: 0, headBefore: "base", fallbackFrom: { model: "anthropic/claude-sonnet-5-5", reason: "quota: 429 quota" } });
@@ -207,7 +207,7 @@ describe("a step on its fallback (#117)", () => {
 
 	test("worker and reviewer can share a vendor or be the same model, including on a fallback (#170)", async () => {
 		const cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, worker: "anthropic/claude-sonnet-5-5", reviewer: "openai/gpt-6-sol" }, fallbacks: { reviewer: "anthropic/claude-sonnet-5-5" } });
-		const m = tinyCrew({ planner: ["P"] }, { cfg });
+		const m = tinyCrew({ planner: [PLAN6] }, { cfg });
 		const crew = new Crew(m.store, m.engine, m.actions, () => cfg, undefined, new FakeDocker());
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [works(m)];
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.reviewer = [throws(modelError("400 Your credit balance is too low")), "Verdict: APPROVE"];
@@ -217,7 +217,7 @@ describe("a step on its fallback (#117)", () => {
 	});
 
 	test("over the job's cap after the first attempt: no fallback, the step fails with the cap, and a resume stops it as over budget", async () => {
-		const m = tinyCrew({ planner: ["P"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
+		const m = tinyCrew({ planner: [PLAN6] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [throws(modelError("429 rate_limit_error", 0.5))];
 		const job = await m.crew.approve((await m.crew.start("t", "/repo", { costCap: 0.3 })).id);
 		assert.equal(job.status, "failed");
@@ -226,7 +226,7 @@ describe("a step on its fallback (#117)", () => {
 	});
 
 	test("a cancel during the step: no fallback", async () => {
-		const m = tinyCrew({ planner: ["P"] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
+		const m = tinyCrew({ planner: [PLAN6] }, { cfg: withFallbacks({ worker: "zai/glm-5.3" }) });
 		(m.engine as unknown as { replies: Record<string, Reply[]> }).replies.worker = [(req: StepRequest) => {
 			askToStop(m.store.dir, req.sessionId.split("-")[0]);
 			throw modelError("429 rate_limit_error");

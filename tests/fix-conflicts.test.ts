@@ -132,7 +132,7 @@ class PrActions extends GitActions {
 	}
 }
 
-const PLAN = "Plan: resolve a.txt\n| # | Step | Files | Test | Tier |\n|---|---|---|---|---|\n| 1 | Resolve | a.txt | unit | 1 |\n";
+const PLAN = "Plan: resolve a.txt\n| # | Step | Files | Test | Tier | Done when |\n|---|---|---|---|---|---|\n| 1 | Resolve | a.txt | unit | 1 | no conflict marker |\n\nOut of scope: none\nVerify: npm test\n";
 
 /** `asks`: commands the gate could not check in the worker round, which parks the job when the round ends (#101). */
 async function conflictJob(base = "main", resolved = "pr and main\n", abort = false, extra: Record<string, string> = {}, asks?: CommandAsk[]) {
