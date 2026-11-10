@@ -45,6 +45,8 @@ function optionsHtml(defaults) {
 			<input type="checkbox" id="nj-skip-plan" hidden data-initial="${defaults.skips.plan ? "1" : "0"}" ${defaults.skips.plan ? "checked" : ""}>
 			${ask("push", "Ask me before the PR", "crew stops for you after the review, before the push.", "When the review says APPROVE, crew pushes and opens a PR. It still stops for you on the stop list, and merges only with Merge my PRs on in Settings.")}
 			<input type="checkbox" id="nj-skip-push" hidden data-initial="${defaults.skips.push ? "1" : "0"}" ${defaults.skips.push ? "checked" : ""}>
+			<div class="setting"><div class="grow"><label for="nj-skip-merge">Merge it for me</label><p class="when-off" id="nj-skip-merge-off">You merge the PR yourself, or Merge my PRs does when you approved nothing.</p><p class="when-on warn" id="nj-skip-merge-on">crew merges the PR with no person approving, when every check passed and the review approved this commit. Never a Tier 2 change or one over the cost cap.</p></div>
+			<input type="checkbox" role="switch" class="switch" id="nj-skip-merge" aria-describedby="nj-skip-merge-on nj-skip-merge-off"></div>
 		</div>
 		<div id="nj-engine-wrap" class="setting col"><div class="grow"><label for="nj-engine">Engine</label>
 		<p id="nj-engine-help" class="muted">Default sends no engine: the crew process decides as for crew run, so its CREW_ENGINE beats Settings. The job keeps this engine for Approve and Resume.</p></div>
@@ -109,7 +111,7 @@ export function updateJobNotice() {
 	$("#nj-auto-wrap").hidden = ci;
 	if ($("#nj-engine-wrap")) $("#nj-engine-wrap").hidden = ci;
 	for (const k of ["plan", "push"]) $(`#nj-ask-${k}`).checked = !$(`#nj-skip-${k}`).checked; // engineSwitched may have changed a skip
-	const n = (state.jobNotice = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked, ...filingFlags(ci, $("#nj-issues").checked) }));
+	const n = (state.jobNotice = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked, skipMergeApproval: $("#nj-skip-merge").checked, ...filingFlags(ci, $("#nj-issues").checked) }));
 	const el = $("#nj-notice");
 	el.className = n.danger ? "bad-text" : "muted";
 	el.innerHTML = esc(n.text);
@@ -140,6 +142,7 @@ async function startJob(t) {
 		...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
 		...filingFlags(ci, $("#nj-issues").checked),
 		...(ci ? {} : skipFlags("nj", state.jobDefaults.api)), // a default stays the CLI's, with its own gate proof; another engine sends what it shows
+		...(!ci && $("#nj-skip-merge")?.checked ? { skipMergeApproval: true } : {}), // the box only: never a default, never from Settings (ADR 0028)
 		...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
 		...(!ci && $("#nj-engine")?.value ? { engine: $("#nj-engine").value } : {}), // "": Default, no --engine
 		...(models && Object.keys(models).length ? { models } : {}),
@@ -176,6 +179,7 @@ document.addEventListener("click", async (ev) => {
 	if ("startJob" in t.dataset) return startJob(t);
 });
 document.addEventListener("change", (ev) => {
+	if (ev.target.id === "nj-skip-merge") return updateJobNotice();
 	const k = /^nj-ask-(plan|push)$/.exec(ev.target.id)?.[1];
 	if (!k) return;
 	$(`#nj-skip-${k}`).checked = !ev.target.checked;

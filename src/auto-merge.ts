@@ -18,7 +18,7 @@ import { jobGateProven, stepModels } from "./gate-proof.ts";
 import { cancelRequested, lockHolder, withJobLock } from "./job-lock.ts";
 import { defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { CI_GLOBS } from "./list-stops.ts";
-import { tier2Hits } from "./ci-checks.ts";
+import { jobTier2Globs, tier2Hits } from "./ci-checks.ts";
 import { ciGlobsAt } from "./ci-refs.ts";
 import { changeRequested, checkRuns, green, mergeCommit, noCiNow, onBranch, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
 import { FULL_SHA, type GhExec, type GitHubRepo, mergePr, prOfUrl } from "./pr.ts";
@@ -57,8 +57,8 @@ const revertWaiting = (d: MergeDeps, job: Job): Job | undefined =>
 
 /** Why this job's PR needed a person, so crew never merges it itself (#116), or undefined. */
 function personNeeded(job: Job): string | undefined {
-	if (job.personApproved) return "a person approved a step of this job";
-	if (!job.autoPushed) return "a person approved its push";
+	if (!job.skipMergeApproval && job.personApproved) return "a person approved a step of this job"; // skipMergeApproval (#267, ADR 0028): the person asked for the merge
+	if (!job.skipMergeApproval && !job.autoPushed) return "a person approved its push";
 	if (job.plain || !jobGateProven(job, stepModels(job), process.env, job.repo)) return "crew has no proof that the permission gate is loaded for this run"; // where the steps ran (fix round 3), on the job's engine
 	return undefined;
 }
@@ -78,9 +78,9 @@ export const mergesItself = (home: string, job: Job): boolean => !notOwn(job) &&
  * that is not the person's own, or that needed a person, never gets one: it gets the reason instead (#262).
  */
 export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
-	if (job.status !== "done" || job.autoMerge || job.noPr || !mergeOn(d, job)) return false; // no GitHub origin: no PR to merge (#223)
+	if (job.status !== "done" || job.autoMerge || job.noPr || (!mergeOn(d, job) && !job.skipMergeApproval)) return false; // no GitHub origin: no PR to merge (#223)
 	const pr = prOfUrl(job.prUrl)?.n ?? 0;
-	const why = notOwn(job) ?? (!pr ? "crew saved no PR for it" : personNeeded(job));
+	const why = notOwn(job) ?? (!mergeOn(d, job) ? "Merge my PRs (autoMerge) is off for this folder" : !pr ? "crew saved no PR for it" : personNeeded(job));
 	job.autoMerge = { phase: why ? "end" : "checks", since: new Date(now(d)).toISOString(), polls: 0, pr, ...(why ? { result: `crew does not merge PR #${pr || "?"} itself: ${why}` } : {}) };
 	if (why) recordCall(d.home, job, "merge", job.autoMerge.result!);
 	d.store.save(job);
@@ -136,6 +136,7 @@ async function notYet(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, orig
 /** One look of the checks phase: wait with the reason, leave the PR open for good, or merge it. */
 async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Look> {
 	if (!mergeOn(d, job)) return { leave: "Merge my PRs (autoMerge) is off now for this folder" }; // read again at each look
+	if (job.costTotal > job.costCap) return { leave: `its cost $${job.costTotal.toFixed(2)} is over the cap $${job.costCap}: a person decides` };
 	const origin = prRepo(job);
 	const pr = await readListPr(origin, s.pr, d.exec, d.cwd);
 	// For good: a person closed it, someone merged it, or someone added commits.
@@ -148,6 +149,8 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 	if (!known.length && s.ciGlobs?.sha !== pr.head) s.ciGlobs = { sha: pr.head, globs: await ciGlobsAt(origin, pr.head, d.exec, d.cwd) }; // once per head
 	const ci = known.length ? known : tier2Hits(files, s.ciGlobs!.globs);
 	if (ci.length) return { leave: `it changes CI (${few(ci)}), so its own checks cannot be trusted: a person merges it` };
+	const tier2 = tier2Hits(files, jobTier2Globs(job, d.home));
+	if (tier2.length) return { leave: `it changes Tier 2 files (${few(tier2)}): a person merges it` };
 	s.base ??= job.prBase ?? (await defaultBranch(origin, d.exec, d.cwd)); // where crew opened it
 	const why = await notYet(d, job, s, pr, origin);
 	if (typeof why === "string") return { wait: why };
@@ -279,7 +282,7 @@ export async function lookOnce(d: MergeDeps, id: string): Promise<"wait" | "end"
 async function look(d: MergeDeps, job: Job): Promise<"wait" | "end"> {
 	const s = job.autoMerge!;
 	const t = now(d);
-	const merged = `crew merged PR #${s.pr} (squash, ${short(job.pushedSha)})`;
+	const merged = `crew merged PR #${s.pr} (squash, ${short(job.pushedSha)}${job.skipMergeApproval ? ", merged with no person approving" : ""})`;
 	const done = (result: string, phase: AutoMergeState["phase"] = "end") => {
 		Object.assign(s, { phase, result, polls: 0, since: new Date(t).toISOString() });
 		delete s.next;

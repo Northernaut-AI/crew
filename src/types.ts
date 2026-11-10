@@ -209,6 +209,8 @@ export interface Job {
 	skipPlanApproval?: boolean;
 	/** Same source: an approving review goes on to push and open a PR with no person. */
 	skipPushApproval?: boolean;
+	/** `crew run --skip-merge-approval` or the New job box, never settings or the repo (#267, ADR 0028): crew merges this job's PR through auto merge's checks, with no person approving. */
+	skipMergeApproval?: true;
 	/** The skips that came from the proof of the gate alone (#188), proven again in the job's tree once it exists (fix round 4). */
 	skipsByProof?: ("plan" | "push")[];
 	/** Jobs saved before the two flags above: both approvals skipped. Never set on a new job. */

@@ -198,11 +198,12 @@ export function filingFlags(ci, on) {
 	return on ? { fileIssues: true } : { noIssues: true };
 }
 
-/** Warning text under the New job form. Red (danger) when a box removes a safety step. A flag left out is off. @param {{ ci?: boolean, skipPermissions?: boolean, confirmPr?: boolean, runHooks?: boolean, noIssues?: boolean, fileIssues?: boolean, skipPlanApproval?: boolean, skipPushApproval?: boolean }} flags */
-export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssues, fileIssues, skipPlanApproval, skipPushApproval }) {
+/** Warning text under the New job form. Red (danger) when a box removes a safety step. A flag left out is off. @param {{ ci?: boolean, skipPermissions?: boolean, confirmPr?: boolean, runHooks?: boolean, noIssues?: boolean, fileIssues?: boolean, skipPlanApproval?: boolean, skipPushApproval?: boolean, skipMergeApproval?: boolean }} flags */
+export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssues, fileIssues, skipPlanApproval, skipPushApproval, skipMergeApproval }) {
 	const parts = [];
 	if (!ci && skipPlanApproval) parts.push("Plan approval skipped: no person reads the plan before the work begins.");
 	if (!ci && skipPushApproval) parts.push("Push approval skipped: when the review says APPROVE, crew pushes and opens a PR with no person. A review that says NEEDS HUMAN, a review with no verdict, a moved branch and the cost cap still stop it.");
+	if (!ci && skipMergeApproval) parts.push("Merge approval skipped: when every check passed and the review approved the pushed commit, crew merges the PR with no person. A Tier 2 change, a CI change, a cost over the cap, a new commit on the PR and the crew:hold label still stop it.");
 	if (ci && confirmPr) parts.push("CI mode runs every step and check, then asks you before it pushes with plain git push and opens a draft PR. Your checkout must have no uncommitted changes.");
 	else if (ci) parts.push("CI mode runs the whole job with no approvals: it pushes the branch with plain git push and opens a draft PR. Your checkout must have no uncommitted changes.");
 	if (ci && runHooks) parts.push("Repo hooks run on crew's commits, outside the permission gate, and a step can edit a hook. Token variables are removed, but your keyring login still works on this machine.");

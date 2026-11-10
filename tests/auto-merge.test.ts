@@ -472,6 +472,81 @@ function gitRepo(): { repo: string; parent: string; merge: string; git: (...a: s
 	return { repo: join(root, "work"), parent, merge: git("rev-parse", "HEAD"), git };
 }
 
+/** #267, ADR 0028: skipMergeApproval enters the same path; a person's approvals no longer count against the job, every other condition holds. */
+describe("skip merge approval (#267)", () => {
+	const flagged = (j: Partial<Job> = {}): Setup["job"] => ({ skipMergeApproval: true, personApproved: true, autoPushed: undefined, ...j });
+
+	test("merges a job where a person approved the plan and the push: the same call, the job says no person approved the merge", async () => {
+		const s = setup({ job: flagged() });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.deepEqual(s.merges(), [["gh", "pr", "merge", "7", "-R", "o/r", "--squash", "--match-head-commit", HEAD, "--delete-branch"]], "one merge path: squash, --match-head-commit, never --admin or --auto");
+		assert.match(job.autoMerge?.result ?? "", /crew merged PR #7 \(squash, aaaaaaa, merged with no person approving\)/);
+		assert.match(s.calls(), /merged with no person approving/);
+		assert.ok(!s.gh.calls.some((c) => c.includes("--admin") || c.includes("--auto")));
+	});
+
+	test("the same job without the flag is not merged: the flag is the only difference", async () => {
+		const s = setup({ job: flagged({ skipMergeApproval: undefined }) });
+		assert.match((await driveAutoMerge(s.d, s.job.id)).autoMerge?.result ?? "", /a person approved a step of this job/);
+		assert.equal(s.merges().length, 0);
+	});
+
+	const refusals: [string, Setup, RegExp][] = [
+		["a required check failed", { gh: { required: [{ name: "ci", bucket: "fail" }] } }, /required checks failed: ci/],
+		["a check is not green", { gh: { pr: { ...fakeGh().gh.pr, rollup: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "FAILURE" }] }, required: "none" } }, /checks failed: ci/],
+		["a new commit on the PR (the reviewer approved another head)", { gh: { pr: { ...fakeGh().gh.pr, head: "d".repeat(40) } } }, /someone pushed to it/],
+		["a Tier 2 file", { gh: { files: [{ filename: "migrations/001_users.sql", status: "added", deletions: 0 }] } }, /it changes Tier 2 files \(migrations\/001_users\.sql\)/],
+		["the cost is over the cap", { job: { costTotal: 6.5 } }, /its cost \$6\.50 is over the cap \$5/],
+		["it changes CI", { gh: { files: [{ filename: ".github/workflows/ci.yml", status: "modified", deletions: 1 }] } }, /it changes CI/],
+		["a person put crew:hold on it", { gh: { pr: { ...fakeGh().gh.pr, labels: [{ name: "crew:hold" }] } } }, /crew:hold/],
+	];
+	for (const [what, o, why] of refusals) {
+		test(`refuses, with the reason: ${what}`, async () => {
+			const s = setup({ ...o, job: flagged(o.job) });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.equal(s.merges().length, 0, "no merge");
+			assert.match(job.autoMerge?.result ?? "", why);
+			assert.match(job.autoMerge?.result ?? "", /^crew left PR #7 open: /);
+			assert.match(s.calls(), /"kind":"merge","text":"crew left PR #7 open/, "the job page and the summary say why");
+		});
+	}
+
+	test("never an issue job, whoever wrote the issue; never a fix, list or CI job: the #262 reason, no gh call", async () => {
+		for (const [what, j, why] of [["an issue job", { issue: 12 }, /an issue job/], ["an issue crew opened for the person", { issue: 12, issueOpened: true }, /an issue job/], ["a fix job", { pushTo: "their-branch" }, /a fix job/], ["a list run's job", { listRun: "l202611080000abcd" }, /a list run's job/]] as [string, Partial<Job>, RegExp][]) {
+			const s = setup({ job: flagged(j) });
+			const job = await driveAutoMerge(s.d, s.job.id);
+			assert.match(job.autoMerge?.result ?? "", why, what);
+			assert.deepEqual(s.gh.calls, [], what);
+		}
+	});
+
+	test("the proof of the gate still holds", async () => {
+		const s = setup({ job: flagged({ plain: true }) });
+		assert.match((await driveAutoMerge(s.d, s.job.id)).autoMerge?.result ?? "", /no proof that the permission gate is loaded/);
+		assert.equal(s.merges().length, 0);
+	});
+
+	test("Merge my PRs off: the one kill switch, with a reason, before and during the wait", async () => {
+		const off = setup({ settings: { autoMerge: false }, job: flagged() });
+		const job = await driveAutoMerge(off.d, off.job.id);
+		assert.match(job.autoMerge?.result ?? "", /^crew does not merge PR #7 itself: Merge my PRs \(autoMerge\) is off for this folder/);
+		assert.deepEqual(off.gh.calls, []);
+		const during = setup({ job: flagged(), gh: { required: [{ name: "ci", bucket: "pending" }] }, onLook: (n, gh) => { if (n === 1) { writeFileSync(join(during.home, "settings.json"), JSON.stringify({ autoMerge: false })); gh.required = [{ name: "ci", bucket: "pass" }]; } } });
+		assert.match((await driveAutoMerge(during.d, during.job.id)).autoMerge?.result ?? "", /autoMerge\) is off now for this folder/);
+		assert.equal(during.merges().length, 0);
+	});
+
+	test("the flag from a repo or a step cannot reach a job: Job.skipMergeApproval is set by newJob from the person's start options only", async () => {
+		const { newJob } = await import("../src/flow-new-job.ts");
+		const { DEFAULTS } = await import("../src/config.ts");
+		const home = tempDir("crew-skipmerge-home-");
+		const repo = tempDir("crew-skipmerge-repo-");
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ skipMergeApproval: true }));
+		assert.equal(newJob("a task: skipMergeApproval", repo, { ...DEFAULTS, skipMergeApproval: true } as typeof DEFAULTS, {}, home).skipMergeApproval, undefined, "not from .crew.json or the task text");
+		assert.equal(newJob("t", repo, DEFAULTS, { skipMergeApproval: true }, home).skipMergeApproval, true, "from the person's start options");
+	});
+});
+
 describe("the revert net (#189)", { skip: process.platform === "win32" }, () => {
 	const redAfter = (parent: string, merge: string) => ({ parents: [parent], runs: { [parent]: [run("ci", "success"), run("lint", "failure", 2)], [merge]: [run("ci", "failure", 3), run("lint", "failure", 4)] } });
 
