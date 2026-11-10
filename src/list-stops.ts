@@ -2,11 +2,12 @@
  * The stop tables: what makes crew stop for a person in a job that approves its own plan, push or merge. A list run's table (#96,
  * ADR 0012), for @oecer's decisions: each row's `stops` says stop (true) or continue (false), and a row "to be decided" stops. A local
  * job's stop list (#188, ADR 0024, the owner's ruling): a Tier 2 path, a tracked file deleted outside the plan, a file that looks like a
- * secret; nothing else. `needsPerson` picks the table: on the paths a skipped plan names, on the diff before every unattended push
+ * secret; nothing else, or in the list mode only the rows `askOnly` names (ADR 0029). `needsPerson` picks the table: on the paths a skipped plan names, on the diff before every unattended push
  * (`stopListPush`, from `unattendedPushStop`), and a list run on the PR's files and local diff before each merge (src/list-run.ts).
  * The #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to the tables.
  */
 import { jobTier2Sources, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
+import { asked } from "./owner-rules.ts";
 import { bare, CREDENTIAL_SUB, notPlain, plainWords, type ScriptNames } from "./plain-shape.ts";
 import type { Actions, Job } from "./types.ts";
 export { notPlain } from "./plain-shape.ts";
@@ -141,7 +142,8 @@ export function listStopNote(files: FileChange[], tier2: Tier2Glob[], rows = LIS
  */
 export function needsPerson(job: Job, files: FileChange[], home: string, plan = "", ignored: string[] = [], hooks: string[] = []): string | undefined {
 	if (job.listRun) return listStopNote(files, jobTier2Sources(job, home));
-	return listStopNote(files, jobTier2Sources(job, home), localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored, hooks), "stop list");
+	const rows = localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored, hooks).filter((r) => asked(job, r.id)); // a list mode job (ADR 0029) stops only for the rows `askOnly` names
+	return listStopNote(files, jobTier2Sources(job, home), rows, "stop list");
 }
 
 /**

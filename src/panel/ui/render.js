@@ -358,7 +358,7 @@ export function parseRoute(hash) {
 	const h = String(hash ?? "").replace(/^#/, "");
 	const job = /^job\/([\w-]+)$/.exec(h);
 	if (job) return { tab: "jobs", jobId: job[1] };
-	const settings = /^settings(?:\/([a-z0-9]+))?$/.exec(h);
+	const settings = /^settings(?:\/([a-z0-9-]+))?$/.exec(h);
 	if (settings) return { tab: "settings", jobId: null, section: settings[1] ?? "" };
 	return { tab: h === "more" ? "tools" : TABS.includes(h) ? h : "jobs", jobId: null };
 }

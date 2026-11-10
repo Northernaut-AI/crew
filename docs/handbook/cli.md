@@ -50,7 +50,7 @@ j202611021906ab12  awaiting_plan_approval  round 1  $0.42/5  /path/to/repo
 ## crew run
 
 ```
-crew run "<task>" [--repo <path>] [--base <branch>] [--engine <pi|claude>] [--cost-cap <usd>]
+crew run "<task>" [--repo <path>] [--base <branch>] [--engine <pi|claude>] [--approvals <ask|list>] [--cost-cap <usd>]
                [--no-issues | --file-issues] [--run-tests | --no-run-tests]
                [--auto-approve | --no-auto-approve]
                [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-merge-approval]
@@ -77,6 +77,7 @@ The job runs in your checkout when HEAD is on the base and has origin's latest c
 | `--no-skip-push-approval` | | Beats a global on and the default, for this job: a person approves the push. |
 | `--skip-merge-approval` | off | Crew merges this job's PR through [Auto merge](configuration.md#auto-merge)'s checks with no person approving, even after you approved a step (#267, ADR 0028). Your own jobs only. Refused with no permission gate and with `--ci`. See [Skip merge approval](configuration.md#skip-merge-approval). |
 | `--no-skip-merge-approval` | | The default: off. |
+| `--approvals <ask\|list>` | settings (`approvals`), else `ask` | `list` (#273, ADR 0029 in `docs/adr/0029-owner-rules.md`): a person is asked only for the `askOnly` entries of `settings.json`; the plan, push and merge approvals the list leaves out are skipped as their switches skip them; a command the gate cannot check and that matches no `askOnly` command pattern is refused, not asked. Refused with no permission gate. `ask` beats a global `list`, for this job. See [Rules](configuration.md#owner-rules). |
 | `--run-tests` | settings, else off | Crew runs the repo's test command on this machine before the planner step and on each new commit, outside the permission gate. The worker can change what that command runs, so this runs agent-written code with your login. A sandbox job runs them in its container, never on the host. See [Security](security.md). |
 | `--no-run-tests` | | Beats a global on, for this job. |
 | `--triage` | settings (`triageNewJobs`), else off | Check for a duplicate first (#114): before any branch exists, a triager reads the repo's issues and PRs. A match stops the job (`cancelled`) and names it. With none, crew opens an issue for the task, assigns it to you and runs the job for it. Not sure, or a failed gh call: the job waits at `needs_human`; `crew approve` opens the issue and starts. See [New job and its issue](issues.md#new-job-and-its-issue). Refused with no permission gate. |
@@ -439,6 +440,7 @@ Full guide: [Control panel](panel.md).
 | `--skip-plan-approval`, `--no-skip-plan-approval` | `run` |
 | `--skip-push-approval`, `--no-skip-push-approval` | `run` |
 | `--skip-merge-approval`, `--no-skip-merge-approval` | `run` |
+| `--approvals <ask\|list>` | `run` |
 | `--run-tests`, `--no-run-tests` | `run` |
 | `--model <role>=<model>` | `run`, `run --ci` |
 | `--file` | `issues` |

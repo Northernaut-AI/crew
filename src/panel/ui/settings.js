@@ -4,6 +4,7 @@ import { esc, folderName, parseRoute } from "/render.js";
 import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
 import { ownGlobs, pathRow, riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
+import { approvalsWarning, rulesSection, rulesUpdate } from "/rules.js";
 import { houseRulesSection, rulesRowValue } from "/house-rules.js";
 import "/house-rules-edit.js";
 import { DEFAULT_SUMMARY_MINUTES, layersSection, precedentsSection, summaryUpdate } from "/layers.js";
@@ -54,7 +55,7 @@ export async function settingsScreen() {
 	// A redraw that needs fresh data (a Save paths, a Remove, another folder) keeps what you typed elsewhere (#238): `restoreUnsaved` puts it back.
 	if (shown && view.querySelector(".settings")) carryUnsaved(shown.key.split("\n")[0] !== scope, shown.key.split("\n")[1] !== riskScope);
 	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
-	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }, rules] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions"), api(`/api/house-rules${scope ? `?repo=${encodeURIComponent(scope)}` : ""}`)]);
+	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, rules, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }, houseRules] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions"), api(`/api/house-rules${scope ? `?repo=${encodeURIComponent(scope)}` : ""}`)]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
@@ -64,7 +65,7 @@ export async function settingsScreen() {
 	const merge = (scope ? (modelsEntry.autoMerge ?? settings.autoMerge) : settings.autoMerge) !== false;
 	const auto = (scope ? (modelsEntry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
 	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
-	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, rulesLine: rulesRowValue(rules, scope), answers: precedents.length }), scope && folderName(scope));
+	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, answers: precedents.length, houseRulesLine: rulesRowValue(houseRules, scope), rulesLine: `${rules.approvals === "list" ? "Asks only for your list" : "Asks as usual"} · ${rules.allowedCommands.length} allowed command${rules.allowedCommands.length === 1 ? "" : "s"}` }), scope && folderName(scope));
 	const html = `<div class="settings">${home}${sectionHeads()}
 		${part("approvals", `<div class="group">
 			<div class="setting col"><label for="s-engine">Agent engine</label>
@@ -85,7 +86,7 @@ export async function settingsScreen() {
 		<div class="group">
 			${switchRow("s-scripts", "Allow the repo's own scripts", "Only product-pack.yml commands and the test command skip the check.", "Some build, lint and test scripts of package.json skip the check too.", settings.repoScriptCommands !== false)}
 		</div>`)}
-		${part("approvals answers models rules", `<label for="s-scope">Applies to</label>
+		${part("approvals answers models rules house-rules", `<label for="s-scope">Applies to</label>
 		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>`)}
 		${part("approvals", autoMergeSection(settings, scope, modelsEntry))}
 		${part("answers", layersSection(settings, scope, modelsEntry))}
@@ -107,11 +108,12 @@ export async function settingsScreen() {
 				<dl class="options" id="s-tier2-options">${TIER2_OPTIONS.map(([, t, job]) => `<dt>${t}</dt><dd>${job}</dd>`).join("")}</dl>
 				<p class="learn-row">What the Board does: ${learnMore("configuration/when-a-plan-touches-tier-2", "the Tier 2 choices on the Board")}</p></div>
 		</div>`)}
-		${part("approvals answers issues models spend tier2", `<p id="s-error" class="bad-text" role="alert"></p>
+		${part("approvals answers issues models spend tier2 rules", `<p id="s-error" class="bad-text" role="alert"></p>
 		<div class="row save-row"><button class="btn primary" data-save-settings>Save changes</button><p id="s-also" class="muted" aria-live="polite" hidden></p></div>`)}
-		${part("rules", houseRulesSection(rules, scope))}
+		${part("house-rules", houseRulesSection(houseRules, scope))}
 		${part("earlier", precedentsSection(precedents))}
 		${part("tier2", riskMapSection(settings, riskMap, riskScope, riskFolders))}
+		${part("rules", rulesSection(rules, scope))}
 	</div>`;
 	state.settingsShown = { key: `${scope}\n${riskScope}`, html };
 	return html;
@@ -121,7 +123,7 @@ export async function settingsScreen() {
 const changed = (el) => (el.type === "checkbox" ? el.checked !== el.defaultChecked : el.tagName === "SELECT" ? el.selectedIndex !== Math.max(0, [...el.options].findIndex((o) => o.defaultSelected)) : el.value !== el.defaultValue);
 
 /** The Save changes fields you changed and did not save. The scope menu and the Tier 2 paths (own save) are not among them. */
-const changedFields = () => [...view.querySelectorAll(".settings [data-part] :is(input, select)")].filter((el) => el.id && el.id !== "s-scope" && !el.id.startsWith("rm-") && el.name !== "rm-scope-kind" && changed(el));
+const changedFields = () => [...view.querySelectorAll(".settings [data-part] :is(input, select, textarea)")].filter((el) => el.id && el.id !== "s-scope" && !el.id.startsWith("rm-") && el.name !== "rm-scope-kind" && changed(el));
 const sectionIdOf = (el) => el.closest("[data-part]").dataset.part.split(" ")[0];
 
 const pathRows = () => [...view.querySelectorAll("[data-rm-path]")].map((r) => r.value);
@@ -134,9 +136,9 @@ export const unsavedSections = () => new Set([...changedFields().map(sectionIdOf
 let carried = null;
 let carrying = null;
 /** A value that belongs to the folder on screen (the engine, the models, Merge my PRs, Answer before asking): another folder shows its own. */
-const perFolder = (el) => sectionIdOf(el) === "models" || ["s-merge", "s-auto", "s-engine"].includes(el.id);
+const perFolder = (el) => ["models", "rules", "house-rules"].includes(sectionIdOf(el)) || ["s-merge", "s-auto", "s-engine"].includes(el.id);
 
-const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking" };
+const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking", "s-approvals": "Who is asked", "s-ask-patterns": "Commands you want to be asked for", "s-allowed": "Allowed commands" };
 /** A folder value as the toast names it: "Merge my PRs", "worker model", "worker fallback reasoning". */
 const valueName = (el) => {
 	const row = /^s-([a-z]+?)(fb)?-(model|level)$/.exec(el.id);
@@ -317,7 +319,7 @@ export async function saveSettingsForm() {
 	if (spend.error) return failOn(spend.error, "#s-spend-cap");
 	if (summary.error) return failOn(summary.error, "#s-summary");
 	try {
-		await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		state.settingsShown = null;
 		if (pathsChanged()) carried = { fields: [], paths: { rows: pathRows(), add: $("#rm-add").value } }; // the page is drawn from what was saved, but Save changes does not save the paths (#264)
@@ -363,6 +365,15 @@ export const skipFlags = (pre, shown) => skipsToSend(pre === "nj" ? $("#nj-engin
 
 /** The switch of the scope on screen, only when it changed: a folder's own value is written only when you set it. */
 const autoAnswerChange = () => ($("#s-auto").checked === ($("#s-auto").dataset.initial === "1") ? {} : { autoAnswer: $("#s-auto").checked });
+
+/** The Rules section's values that changed (`rulesUpdate`): the approvals mode, the `askOnly` list, the allowed commands. */
+const rulesChange = () => rulesUpdate({
+	approvals: $("#s-approvals").value, approvalsInitial: $("#s-approvals").dataset.initial,
+	ticked: [...view.querySelectorAll("[data-ask-name]")].filter((c) => c.checked).map((c) => c.dataset.askName),
+	patterns: $("#s-ask-patterns").value, initialAsk: JSON.parse($("#s-ask-patterns").dataset.initial),
+	allowed: $("#s-allowed").value, initialAllowed: JSON.parse($("#s-allowed").dataset.initial),
+});
+document.addEventListener("change", (ev) => ev.target.id === "s-approvals" && ($("#s-approvals-warn").hidden = approvalsWarning(ev.target.value).hidden));
 
 /** The Merge my PRs switch, only when it changed (#116): as autoAnswerChange. */
 /** The engine only when the person changed it, as the skips and Merge my PRs: a save of other settings never writes it (ADR 0024). */

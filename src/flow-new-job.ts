@@ -5,7 +5,8 @@ import { type CrewConfig, loadConfig, type RoleModels, sandboxSetBy } from "./co
 import { repoCommandsAt } from "./repo-scripts.ts";
 import { engineKind } from "./engines/select.ts";
 import { jobGateProven } from "./gate-proof.ts";
-import { readSettings } from "./settings.ts";
+import { type Approvals, asked } from "./owner-rules.ts";
+import { ownerRulesOf, readSettings } from "./settings.ts";
 import { newJobId } from "./store.ts";
 import type { StartAt } from "./git-base.ts";
 import type { Actions, EngineKind, Job, ReviewComment } from "./types.ts";
@@ -19,7 +20,7 @@ export interface StartSetup {
 }
 
 /** `crew run` and the board's options for a new job; see `Crew.start`. */
-export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; engine?: EngineKind; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
+export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; approvals?: Approvals; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; engine?: EngineKind; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
 
 /**
  * A new job's file, before any setup. The test command, the allowed list, the budget and the Tier 2 globs (the repo's risk map and
@@ -32,6 +33,10 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 	const now = new Date().toISOString();
 	const testCommand = resolveTestCommand(repo);
 	const globs = opts.ci ? undefined : riskMapGlobs(repo);
+	const rules = opts.ci || opts.listRun ? undefined : ownerRulesOf(readSettings(home), repo);
+	const ownJob = opts.issue === undefined && !opts.fixBranch; // the person's own local job: a board, issue or fix job is driven by other people's text and code, so the settings never loosen it (#123, ADR 0029)
+	const list = rules && ownJob && (opts.approvals ?? rules.approvals) === "list" && process.env.CREW_PI_NO_EXTENSIONS !== "1" ? rules.askOnly : undefined; // no gate: nothing refuses what is not listed
+	const mode = { askOnly: list };
 	const engine = opts.engine ?? engineKind(process.env, opts.ci ? undefined : readSettings(home).engine); // #194, #195: its approve and resume run on it
 	if (engine === "claude" && cfg.sandbox && !opts.ci) throw new Error(`the Claude Code engine does not support the sandbox; ${sandboxSetBy(cfg.sandboxFrom)}, or start this job on another engine`);
 	const job: Job = {
@@ -43,10 +48,12 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...(opts.noIssues ? { noIssues: true } : {}), ...(opts.fileEnhancements && !opts.ci ? { fileEnhancements: true } : {}), ...(opts.listRun && !opts.ci ? { listRun: opts.listRun } : {}), ...(opts.handPickedSkips && opts.issue !== undefined && !opts.ci && !opts.listRun && !opts.fixBranch ? { handPickedSkips: true } : {}),
 		// Opt-in only: the worker can edit what the test command runs, and crew runs it on the host, outside the gate (#76).
 		...(testCommand && !opts.ci && opts.runTests && opts.issue === undefined && !opts.fixBranch ? { testCommand, runTests: true } : {}),
-		...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
-		...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
+		// The list mode (ADR 0029): what `askOnly` leaves out is skipped, as the switches skip it; the same checks stand (`maySkip`, the stop list, the merge look).
+		...(list ? { askOnly: list } : {}),
+		...((list ? !asked(mode, "plan") : (opts.skipPlanApproval ?? opts.autoApprove)) && !opts.ci ? { skipPlanApproval: true } : {}),
+		...((list ? !asked(mode, "push") : (opts.skipPushApproval ?? opts.autoApprove)) && !opts.ci ? { skipPushApproval: true } : {}),
 		// The person's own local job only (ADR 0028): auto merge refuses the rest with a reason, and nothing here reads it from a repo.
-		...(opts.skipMergeApproval && !opts.ci && opts.issue === undefined && !opts.fixBranch && !opts.listRun ? { skipMergeApproval: true as const } : {}),
+		...((list ? !asked(mode, "merge") : opts.skipMergeApproval) && !opts.ci && ownJob && !opts.listRun ? { skipMergeApproval: true as const } : {}),
 		...(opts.skipsByProof?.length && !opts.ci ? { skipsByProof: opts.skipsByProof } : {}),
 		...(engine === "claude" && !opts.ci ? { startModels: { models: { ...cfg.models }, ...(cfg.fallbacks && Object.keys(cfg.fallbacks).length ? { fallbacks: { ...cfg.fallbacks } } : {}) } } : {}), // fix-INT1
 		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}), engine,

@@ -35,7 +35,8 @@ export function autoAnswerOn(home: string, job: Pick<Job, "plain" | "repo" | "ba
 export const precedentsApply = (home: string, job: Pick<Job, "ci" | "pushTo" | "plain" | "repo" | "baseRepo">): boolean => !job.ci && !job.pushTo && autoAnswerOn(home, job);
 
 /** The judge (#208): never for work other people chose: a CI job, a fix job, or a board or issue job (the judge would read a stranger's text). */
-export const judgeApplies = (home: string, job: Pick<Job, "ci" | "pushTo" | "issue" | "plain" | "repo" | "baseRepo">): boolean => job.issue === undefined && precedentsApply(home, job);
+/** Never in the list mode (ADR 0029): what `askOnly` names reaches a person, not a judge. */
+export const judgeApplies = (home: string, job: Pick<Job, "ci" | "pushTo" | "issue" | "plain" | "repo" | "baseRepo" | "askOnly">): boolean => job.issue === undefined && !job.askOnly && precedentsApply(home, job);
 
 /** One line in the job's log of answers. `call`: it also goes into the summary of calls that can wait (#182). */
 export function logAnswer(home: string, job: Job, kind: "precedent" | "judge" | "auto", text: string, cause?: AutoCause, call = false): void {

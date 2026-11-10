@@ -440,7 +440,8 @@ The tab changes `<CREW_HOME>/settings.json`. See [settings.json](configuration.m
 | **Models** | `#settings/models` | How many roles have a model set |
 | **Spending cap** | `#settings/spend` | The cap and the spend in its window |
 | **Tier 2 files** | `#settings/tier2` | The Tier 2 choice, and how many paths you set |
-| **House rules** | `#settings/rules` | Whether you set rules, and for which scope |
+| **Rules** | `#settings/rules` | Whether crew asks for everything or only for your list, and how many commands you allow |
+| **House rules** | `#settings/house-rules` | Whether you set rules, and for which scope |
 | **Your earlier answers** | `#settings/earlier` | How many answers crew keeps |
 | **Health** | `#system` | Opens [System](#system-tab) |
 | **Tools** | `#tools` | Opens [Tools](#tools) |
@@ -521,6 +522,19 @@ On the page, one line over the built-in list explains the labels in short. In fu
 | **Your paths** | One row per path, each with **Remove**. **Add a path** takes a path, with examples under it; **Add path** or Enter adds the row. Crew checks each path as you type, with the rule a save uses (`POST /api/globs`), and shows the reason under its row. **Save paths** waits until no row is refused, and replaces the list of the scope; no rows clear it. If the check cannot run (offline), **Save paths** sends the paths, and the server's own check answers. |
 
 With no `risk-map.yml`, the paths you save add to the built-in list, and a path you add puts a removed entry back. Not built yet: a folder picker that suggests real files of the repo, and a count of the files a path matches.
+
+### Rules
+
+What crew and the permission gate ask you for, refuse or allow (#278, #273; `docs/adr/0029-owner-rules.md`). **Save changes** saves it. The page follows **Applies to**: a folder's own values, or all folders.
+
+| Part | What it does |
+| --- | --- |
+| Rows | One row for each rule crew and the gate use: its **source** (`built-in`: crew's stop list and Tier 2 lists; `gate`: the permission gate's dangerous and outbound commands, outside paths, secrets and crew's state; `yours`), the pattern as written, and one line on why. A `gate` row is locked: the gate enforces it whatever crew sends, and you cannot change it here. |
+| Allowed commands | One command or one prefix with a `*` at the end on each line, for all folders and for the folder. Under it: "Allowed commands run on this machine without asking." A line with a variable, `$(`, a backtick, `-c`, `eval`, `sudo`, a pipe, `;`, `&&`, an outbound or dangerous command, or an environment or credential reader is refused with the reason, and nothing is saved. See [Owner rules](configuration.md#owner-rules). |
+| Approvals | **Ask me** (the default) or **Ask me only for my list**. The second shows a warning: with it, what your list leaves out runs with no person. |
+| Ask me for | The names crew asks for in list mode (Tier 2 files, files that change how crew or your tools run, deleted files, secrets, the plan, the push, the merge) and a box for command patterns, one on each line. |
+
+A job started in the list mode shows **Approvals** in its details, and each park it makes says which entry caused it. The New job form has an **Approvals** choice for one job.
 
 ### House rules
 

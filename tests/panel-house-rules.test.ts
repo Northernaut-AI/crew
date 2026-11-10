@@ -356,11 +356,11 @@ describe("the House rules section of Settings (#272)", () => {
 	});
 
 	test("the section is on the list with its value", () => {
-		assert.ok(SECTIONS.some((x) => x.id === "rules" && x.title === "House rules"));
+		assert.ok(SECTIONS.some((x) => x.id === "house-rules" && x.title === "House rules"));
 		assert.equal(rulesRowValue(data(), ""), "13 characters, all folders");
 		assert.equal(rulesRowValue(data({ global: "" }), ""), "No rules");
 		assert.equal(rulesRowValue(data({ override: "" }), "/r"), "Off for this folder");
-		assert.match(settingsHome({ approvals: "", answers: "", issues: "", models: "", spend: "", tier2: "", rules: "No rules", earlier: "" }), /House rules<\/b>[^]*No rules/);
+		assert.match(settingsHome({ approvals: "", answers: "", issues: "", models: "", spend: "", tier2: "", rules: "Asks as usual", "house-rules": "No rules", earlier: "" }), /House rules<\/b>[^]*No rules/);
 	});
 
 	test("Save changes never sends the rules; Import is called from a tap only; the page shell lists the new files", () => {

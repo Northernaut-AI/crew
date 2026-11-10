@@ -1,0 +1,76 @@
+// The "Rules" section of Settings (#273, #278, ADR 0029): the rules crew and the permission gate use, each with its source, the pattern as
+// written and a reason, and the owner's own: allowed commands and the list mode. Pure markup and reads: no DOM access, the tests import it.
+import { esc } from "./render.js";
+import { BUILTIN_REASONS } from "./riskmap.js";
+
+/** What each `askOnly` name stands for, in the words a person reads. */
+export const ASK_NAMES = {
+	tier2: "a Tier 2 path changed",
+	"crew-always": "a file that changes how crew or your tools run",
+	deleted: "a tracked file deleted, outside the plan",
+	secrets: "a file that looks like a secret",
+	plan: "the plan, before any work",
+	push: "the review, before the push",
+	merge: "the PR, before crew merges it",
+};
+
+/** The risk the owner reads next to the allowed commands: the same words in the confirm and the page, and a test keeps them. */
+export const ALLOWED_RISK = "Allowed commands run on this machine without asking.";
+export const LIST_RISK = "In list mode a person is asked only for the entries below. Everything else runs, or, when crew's gate cannot check it, is refused with no one asked. Hard refusals never change. With merge not listed, crew merges your own local jobs when its checks pass.";
+
+const SOURCE = { "built-in": "Built-in", gate: "Gate", yours: "Yours" };
+const ACTION = { ask: "Asks you", refuse: "Refused", allow: "Allowed" };
+
+/** One row: its source, the pattern as written, the reason, what happens, and, when locked, why it cannot change here. */
+export function ruleRow(row) {
+	const reason = row.reason || (Object.hasOwn(BUILTIN_REASONS, row.pattern) ? BUILTIN_REASONS[row.pattern] : "");
+	const lock = row.locked ? ` <span class="chip" title="${esc(row.locked)}">Locked</span> <span class="muted">${esc(row.locked)}</span>` : "";
+	const scope = row.scope ? ` <span class="chip">${esc(row.scope)}</span>` : "";
+	return `<li data-rule="${esc(row.id)}"><span class="chip">${esc(SOURCE[row.source] ?? row.source)}</span>${scope} <code>${esc(row.pattern)}</code> <span class="chip${row.action === "refuse" ? " attention" : ""}">${esc(ACTION[row.action] ?? row.action)}</span>${reason ? ` <span class="muted">${esc(reason)}</span>` : ""}${lock}</li>`;
+}
+
+/** The `askOnly` list as the form shows it: the ticked names, and the command patterns one to a line. */
+export const askParts = (askOnly, names) => ({ ticked: askOnly.filter((e) => names.includes(e)), patterns: askOnly.filter((e) => !names.includes(e)) });
+
+/** The lines of a textarea as entries: trimmed, blank lines and repeats left out. */
+export const linesOf = (text) => [...new Set(text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean))];
+
+/**
+ * The Rules section for the scope on screen. `rules`: what GET /api/settings answers (`rulesView`); `scope`: "" or the folder. The rows
+ * of the built-in and gate lists sit in closed groups, the owner's own rows first.
+ */
+export function rulesSection(rules, scope) {
+	const { ticked, patterns } = askParts(rules.askOnly, rules.names);
+	const by = (source) => rules.rows.filter((r) => r.source === source);
+	const group = (title, rows, open = false) => `<details class="more"${open ? " open" : ""}><summary>${esc(title)} (${rows.length})</summary><ul class="risk-list" aria-label="${esc(title)}">${rows.map(ruleRow).join("")}</ul></details>`;
+	return `<h3 id="s-rules-title">Approvals mode</h3>
+		<div class="setting col"><label for="s-approvals">Who is asked</label>
+			<select id="s-approvals" class="field" aria-describedby="s-approvals-help s-approvals-warn" data-initial="${esc(rules.approvals)}"><option value="ask" ${rules.approvals === "ask" ? "selected" : ""}>Ask me as usual (default)</option><option value="list" ${rules.approvals === "list" ? "selected" : ""}>Ask me only for the entries below</option></select>
+			<p id="s-approvals-help" class="muted">${scope ? "This folder's own value." : "For all folders."} A job started from New job can choose its own.</p>
+			<p class="note warn" id="s-approvals-warn" role="status" ${rules.approvals === "list" ? "" : "hidden"}>${esc(LIST_RISK)}</p></div>
+		<fieldset class="choice"><legend>Ask me for</legend>${rules.names.map((n) => `<label class="check"><input type="checkbox" id="s-ask-${esc(n)}" data-ask-name="${esc(n)}" ${ticked.includes(n) ? "checked" : ""}> <code>${esc(n)}</code> <span class="muted">${esc(ASK_NAMES[n] ?? "")}</span></label>`).join("")}</fieldset>
+		<label for="s-ask-patterns">Commands you want to be asked for</label>
+		<textarea id="s-ask-patterns" class="field mono" rows="3" data-initial="${esc(JSON.stringify(rules.askOnly))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-ask-help">${esc(patterns.join("\n"))}</textarea>
+		<p id="s-ask-help" class="muted">One per line: a whole command, or a start with <code>*</code> at the end, for example <code>git push --force*</code> or <code>terraform apply*</code>. Used only in list mode, and only for commands the gate would otherwise refuse.</p>
+		<h3>Allowed commands</h3>
+		<p class="note warn" id="s-allowed-risk">${esc(ALLOWED_RISK)}</p>
+		<label for="s-allowed">${scope ? "For this folder (the entries for all folders apply here too)" : "For all folders"}</label>
+		<textarea id="s-allowed" class="field mono" rows="4" data-initial="${esc(JSON.stringify(rules.allowedCommands))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-allowed-help">${esc(rules.allowedCommands.join("\n"))}</textarea>
+		<p id="s-allowed-help" class="muted">One per line: an exact command (<code>docker context ls</code>), which runs as a grant does, or a start with <code>*</code> at the end (<code>flutter test *</code>), which also takes plain words after it, in a sandbox with no network only. A start on <code>npx</code>, <code>node</code>, <code>python</code>, <code>bash</code>, <code>env</code>, <code>xargs</code>, <code>docker</code>, <code>make</code> or a path is refused. Crew refuses, when you save, a variable, <code>$(</code> or a backtick, <code>-c</code> or <code>eval</code>, <code>sudo</code>, a pipe, <code>;</code> or <code>&amp;&amp;</code>, a command that sends work outside, reads a secret or acts for a person. A command in the list of "ask me" above is never allowed here.</p>
+		<h3>The rules in force</h3>
+		<p class="muted">Where each comes from: Built-in is crew's, Gate is the permission gate's (locked: the gate enforces it whatever crew sends), Yours is what you set above and under Tier 2 files.</p>
+		${group("Yours", by("yours"), true)}${group("Built-in", by("built-in"))}${group("Gate, locked", by("gate"))}`;
+}
+
+/** Shows or hides the warning under Who is asked after the select changes. */
+export const approvalsWarning = (value) => ({ hidden: value !== "list" });
+
+/** What Save sends for this section: only what changed, as the other per-folder values are. `read`: the page's controls as plain values. */
+export function rulesUpdate({ approvals, approvalsInitial, ticked, patterns, initialAsk, allowed, initialAllowed }) {
+	const ask = [...ticked, ...linesOf(patterns)];
+	return {
+		...(approvals !== approvalsInitial ? { approvals } : {}),
+		...(JSON.stringify([...ask].sort()) !== JSON.stringify([...initialAsk].sort()) ? { askOnly: ask } : {}),
+		...(JSON.stringify(linesOf(allowed)) !== JSON.stringify(initialAllowed) ? { allowedCommands: linesOf(allowed) } : {}),
+	};
+}
