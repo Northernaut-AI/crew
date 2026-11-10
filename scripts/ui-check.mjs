@@ -38,7 +38,8 @@ if (shots) mkdirSync(shots, { recursive: true });
 const tmp = mkdtempSync(join(tmpdir(), "crew-ui-check-"));
 const home = join(tmp, "crew");
 const repo = join(tmp, "repo");
-for (const d of [join(home, "jobs"), repo, join(tmp, "user"), join(tmp, "pi-agent")]) mkdirSync(d, { recursive: true });
+const repoGh = join(tmp, "repo-gh"); // the folder of the jobs with a PR: the fake GitHub below answers for it only
+for (const d of [join(home, "jobs"), repo, repoGh, join(tmp, "user"), join(tmp, "pi-agent")]) mkdirSync(d, { recursive: true });
 for (const k of Object.keys(process.env)) if (k.startsWith("CREW_") && k !== "CREW_UI_REQUIRED") delete process.env[k];
 const user = join(tmp, "user");
 Object.assign(process.env, { GH_CONFIG_DIR: join(user, "gh"), XDG_CONFIG_HOME: join(user, "config"), APPDATA: join(user, "appdata"), LOCALAPPDATA: join(user, "localappdata"), CLAUDE_CONFIG_DIR: join(user, "claude") });
@@ -50,13 +51,18 @@ const PLAN = "## Plan\n\n1. Read `src/auth/login.ts` and find where the session 
 const REVIEW = "VERDICT: APPROVE\n\nThe change sets both cookie flags, and the new test fails without it.";
 const step = (role, min, extra = {}) => ({ role, round: 1, sessionId: "s", model: "anthropic/claude-opus-5-5", status: "done", startedAt: ago(min), endedAt: ago(min - 3), cost: 0.4, ...extra });
 const CMD = "curl -sS https://registry.npmjs.org/left-pad";
+const sha = (c) => c.repeat(40);
+const GREEN = sha("a"), RED = sha("b");
 const JOBS = {
 	plan: ["j202611091001aaaa", "Add SameSite and Secure flags to the session cookie\n\nThe login cookie has no SameSite flag.", "awaiting_plan_approval", [step("planner", 20, { output: PLAN })], {}],
 	run: ["j202611091002bbbb", "Fix flaky retry test in the HTTP client", "working", [step("planner", 40, { output: PLAN }), { ...step("worker", 10, { status: "running", cost: 0 }), endedAt: undefined }], {}],
 	park: ["j202611091003cccc", "Update the dependency check script", "needs_human", [step("planner", 60, { output: PLAN }), step("worker", 30, { output: "I need to read the registry." })], { pendingCommands: [{ command: CMD, reason: "Unchecked command", role: "worker", round: 1 }], resumeFrom: "working", events: [{ time: ago(57), kind: "stop", cause: "plan" }, { time: ago(55), kind: "person", cause: "plan", act: "approve" }, { time: ago(32), kind: "stop", cause: "park" }], answers: [{ kind: "precedent", round: 1, time: ago(40), text: "Allowed `npm test` (your answer of Nov 6)." }] }],
 	push: ["j202611091004dddd", "Add dark mode toggle to the settings page", "awaiting_push_approval", [step("planner", 120, { output: PLAN }), step("worker", 100, { output: "Done." }), step("reviewer", 60, { output: REVIEW })], { verdict: "APPROVE" }],
 	fail: ["j202611091005eeee", "Migrate config loader to YAML", "failed", [step("planner", 200, { output: PLAN }), step("worker", 180, { status: "failed", error: "Provider error: 529 overloaded" })], { resumeFrom: "working" }],
-	done: ["j202611091006ffff", "Fix typo in README", "done", [step("planner", 300, { output: PLAN }), step("worker", 290, { headBefore: "abc1234" }), step("reviewer", 280, { output: REVIEW })], { verdict: "APPROVE", sandboxCfg: { image: "node:24-bookworm-slim", network: "none" }, prUrl: "https://github.com/example/demo/pull/12", findings: [{ kind: "bug", title: "The retry count is read twice", where: "src/http.ts:40", impact: "One retry too many.", fix: "Read it once." }] }],
+	done: ["j202611091006ffff", "Fix typo in README", "done", [step("planner", 300, { output: PLAN }), step("worker", 290, { headBefore: "abc1234" }), step("reviewer", 280, { output: REVIEW })], { repo: repoGh, reviewedSha: GREEN, verdict: "APPROVE", sandboxCfg: { image: "node:24-bookworm-slim", network: "none" }, prUrl: "https://github.com/example/demo/pull/12", findings: [{ kind: "bug", title: "The retry count is read twice", where: "src/http.ts:40", impact: "One retry too many.", fix: "Read it once." }] }],
+	// #268: the PR of the job above is open and green; this one has a failing check; this one is merged (auto merge says so).
+	red: ["j202611091011aaaa", "Retry the upload when the network drops", "done", [step("planner", 150, { output: PLAN }), step("worker", 140), step("reviewer", 130, { output: REVIEW })], { repo: repoGh, reviewedSha: RED, verdict: "APPROVE", prUrl: "https://github.com/example/demo/pull/13" }],
+	merged: ["j202611091012bbbb", "Rename the config loader", "done", [step("planner", 250, { output: PLAN }), step("worker", 240), step("reviewer", 230, { output: REVIEW })], { repo: repoGh, verdict: "APPROVE", prUrl: "https://github.com/example/demo/pull/14", autoMerge: { phase: "end", since: ago(200), polls: 3, pr: 14, merged: { sha: sha("c") }, result: "merged PR #14 (squash) at the reviewed commit" } }],
 	over: ["j202611091007aaaa", "Rewrite the cache layer", "over_budget", [step("planner", 90, { output: PLAN }), step("worker", 70, { cost: 4.8 })], { resumeFrom: "working" }],
 	other: ["j202611091008bbbb", "Make the date parser strict", "needs_human", [step("planner", 80, { output: PLAN }), step("worker", 60), step("reviewer", 50, { output: "VERDICT: REQUEST CHANGES" })], { note: "The tests still fail after 3 fix rounds." }],
 	// Job and model text with markup in every field the thread shows: none of it may become an element.
@@ -69,7 +75,19 @@ for (const [id, task, status, steps, extra] of Object.values(JOBS)) {
 }
 
 const { startPanel } = await import("../src/panel/server.ts");
-const panel = await startPanel({ home, port: 0, piDir: join(tmp, "pi-agent"), piRepo: join(tmp, "no-northernaut-pi"), browseRoot: tmp });
+const { realExec } = await import("../src/panel/health.ts");
+// GitHub for the folder repoGh: origin example/demo with two open PRs (12 green, 13 with a failing check; 14 is merged, so not listed). Nothing else is faked.
+const ghPr = (n, head, rollup, extra = {}) => ({ number: n, title: `PR ${n}`, author: { login: "me" }, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", headRefName: `crew/pr-${n}`, headRefOid: head, baseRefName: "main", isCrossRepository: false, url: `https://github.com/example/demo/pull/${n}`, statusCheckRollup: rollup, latestReviews: [], labels: [], ...extra });
+const check = (conclusion) => [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion }];
+const OPEN_PRS = [ghPr(12, GREEN, check("SUCCESS")), ghPr(13, RED, check("FAILURE"), { mergeStateStatus: "UNSTABLE" })];
+const FAKE_GH = { issues: { data: { viewer: { login: "me" }, repository: { issues: { totalCount: 0, nodes: [] } } } }, prs: OPEN_PRS, repo: { squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true, viewerPermission: "WRITE" } };
+const fakeGh = (cmd, args) => {
+	if (cmd === "git" && args[1] === repoGh && args.includes("remote.origin.url")) return { code: 0, out: "https://github.com/example/demo.git\n" };
+	if (cmd !== "gh") return undefined;
+	const answer = args[0] === "api" && args.includes("owner=example") ? FAKE_GH.issues : args[0] === "pr" && args[1] === "list" && args.includes("example/demo") ? FAKE_GH.prs : args[0] === "repo" && args[1] === "view" && args.includes("example/demo") ? FAKE_GH.repo : undefined;
+	return answer ? { code: 0, out: JSON.stringify(answer) } : undefined;
+};
+const panel = await startPanel({ exec: async (cmd, args, o) => fakeGh(cmd, args) ?? realExec(cmd, args, o), home, port: 0, piDir: join(tmp, "pi-agent"), piRepo: join(tmp, "no-northernaut-pi"), browseRoot: tmp });
 const base = panel.url;
 const redact = (s) => String(s).split(panel.token).join("<token>");
 
@@ -299,6 +317,62 @@ try {
 			await leaveStep("settings-leave-health-row", "settings", () => page.locator('a.set-row[href="#system"]').click(), "system");
 			await leaveStep("settings-leave-tools-row", "settings", () => page.locator('a.set-row[href="#tools"]').click(), "tools");
 			await leaveStep("settings-leave-hash-change", "settings/answers", () => page.evaluate(() => (location.hash = "#logs")), "logs");
+			// #264: the Tier 2 path rows count too, an added row among them; Discard drops the row.
+			await visit("settings-leave-tier2-paths", async () => {
+				await go("jobs");
+				await go("settings/tier2");
+				await page.fill("#rm-add", "docs/**");
+				await page.locator("[data-rm-add]").click();
+				await page.locator("[data-rm-path]").first().waitFor({ timeout: 10_000 });
+				await page.locator('.tabs [data-tab="jobs"]').click();
+				await page.waitForSelector("dialog[open] [data-leave]", { timeout: 5000 });
+				const text = (await page.locator("dialog[open]").innerText()).replace(/\s+/g, " ");
+				if (!text.includes("You have unsaved changes in: Tier 2 files. Save, discard or stay?")) throw new Error(`the sheet says: ${text}`);
+				await page.locator("dialog[open] [data-leave=discard]").click();
+				await page.waitForFunction(() => location.hash === "#jobs", null, { timeout: 5000 });
+			});
+			// #264: leaving through the tab bar leaves one history entry for the new place: Back is Settings, and one more Back is what came before it
+			// (the browser keeps at most 50 entries, so the count of entries proves nothing here).
+			await visit("settings-leave-history-tab-bar", async () => {
+				await dirty();
+				await page.locator('.tabs [data-tab="jobs"]').click();
+				await page.waitForSelector("dialog[open] [data-leave=discard]", { timeout: 5000 });
+				await page.locator("dialog[open] [data-leave=discard]").click();
+				await page.waitForFunction(() => location.hash === "#jobs", null, { timeout: 5000 });
+				await page.evaluate(() => history.back());
+				await page.waitForFunction(() => location.hash === "#settings/answers", null, { timeout: 5000 });
+				await settle();
+				await page.evaluate(() => history.back());
+				await page.waitForTimeout(500);
+				const hash = await page.evaluate(() => location.hash);
+				if (hash === "#settings/answers") throw new Error("a second Back is still on Settings: the move left an extra history entry");
+			});
+			await visit("settings-leave-history-back", async () => {
+				await dirty();
+				await page.evaluate(() => history.back());
+				await page.waitForSelector("dialog[open] [data-leave=discard]", { timeout: 5000 });
+				await page.locator("dialog[open] [data-leave=discard]").click();
+				await settle();
+				const left = await page.evaluate(() => location.hash);
+				if (left === "#settings/answers") throw new Error("Back did not leave Settings");
+				await page.evaluate(() => history.forward());
+				await page.waitForFunction(() => location.hash === "#settings/answers", null, { timeout: 5000 }).catch(() => {
+					throw new Error("Forward does not return to Settings: the move left an extra history entry");
+				});
+			});
+			// #264: a reload or a closed tab asks only while something is not saved (the page's own beforeunload handler, as the browser would call it).
+			await visit("settings-beforeunload", async () => {
+				await go("jobs");
+				await go("settings/answers");
+				const asks = () => page.evaluate(() => {
+					const ev = new Event("beforeunload", { cancelable: true });
+					dispatchEvent(ev);
+					return ev.defaultPrevented;
+				});
+				if (await asks()) throw new Error("the page asks before unload with nothing changed");
+				await page.fill("#s-summary", "30");
+				if (!(await asks())) throw new Error("the page does not ask before unload with a change not saved");
+			});
 			await visit("settings-leave-save", async () => {
 				try {
 					await dirty();
@@ -345,12 +419,78 @@ try {
 					await page.locator("[data-remove-precedent]").first().click();
 					await page.getByText("Removed. Crew asks you again next time.").waitFor({ timeout: 10_000 });
 				});
+				// #264: the Tier 2 path rows you changed come back after a redraw (here a removed answer), as an unsaved change.
+				writeFileSync(join(home, "decisions.jsonl"), `${JSON.stringify({ repo, command: "npm test", decision: "granted", by: "person", job: JOBS.park[0], time: ago(30) })}\n`);
+				await visit("settings-keep-paths-on-redraw", async () => {
+					await go("jobs");
+					await go("settings/tier2");
+					await page.fill("#rm-add", "lib/**");
+					await page.locator("[data-rm-add]").click();
+					await page.locator("[data-rm-path]").nth(1).waitFor({ timeout: 10_000 });
+					await page.evaluate(() => (window.__old = document.querySelector("#rm-rows")));
+					await go("settings/earlier");
+					await page.locator("[data-remove-precedent]").first().click();
+					await page.getByText("Removed. Crew asks you again next time.").waitFor({ timeout: 10_000 });
+					await page.waitForFunction(() => window.__old !== document.querySelector("#rm-rows"), null, { timeout: 10_000 });
+					await go("settings/tier2");
+					const rows = await page.locator("[data-rm-path]").evaluateAll((r) => r.map((e) => e.value));
+					if (rows.join() !== "docs/**,lib/**") throw new Error(`the path rows after the redraw: ${rows.join()}`);
+					await go("settings");
+					await page.locator('[data-unsaved="tier2"]').waitFor({ state: "visible", timeout: 5000 });
+				});
+				// #264: Save changes draws the page from what it saved, and does not save the Tier 2 paths: they stay as a change not saved.
+				await visit("settings-save-changes-keeps-paths", async () => {
+					await go("jobs");
+					await go("settings/tier2");
+					await page.fill("#rm-add", "lib/**");
+					await page.locator("[data-rm-add]").click();
+					await page.locator("[data-rm-path]").nth(1).waitFor({ timeout: 10_000 });
+					await go("settings/answers");
+					await page.fill("#s-summary", "45"); // saved: the steps after this one change it to 30, so 30 must differ from what is saved
+					await page.evaluate(() => (window.__old = document.querySelector("#rm-rows")));
+					await page.click("[data-save-settings]");
+					await page.getByText("Changes saved.").waitFor({ timeout: 10_000 });
+					await page.waitForFunction(() => window.__old !== document.querySelector("#rm-rows"), null, { timeout: 10_000 });
+					await go("settings/tier2");
+					const rows = await page.locator("[data-rm-path]").evaluateAll((r) => r.map((e) => e.value));
+					if (rows.join() !== "docs/**,lib/**") throw new Error(`the path rows after Save changes: ${rows.join()}`);
+				});
+				// #264: what you type while Settings is read again (here after Applies to changes) is kept, not the value from before the read.
+				await visit("settings-typing-during-refetch", async () => {
+					await go("jobs");
+					await go("settings/answers");
+					await page.fill("#s-summary", "30");
+					await page.evaluate(() => (window.__old = document.querySelector("#s-summary")));
+					const slow = (url) => url.pathname === "/api/settings";
+					await page.route(slow, async (route) => {
+						await new Promise((r) => setTimeout(r, 1500));
+						await route.continue();
+					});
+					try {
+						await page.selectOption("#s-scope", repo);
+						await page.fill("#s-summary", "45");
+						await page.waitForFunction(() => window.__old !== document.querySelector("#s-summary"), null, { timeout: 10_000 });
+					} finally {
+						await page.unroute(slow);
+					}
+					const value = await page.inputValue("#s-summary");
+					if (value !== "45") throw new Error(`typed 45 while the page was read, found "${value}"`);
+					await page.selectOption("#s-scope", "");
+					await settle();
+				});
 				// Another folder shows its own models and switches: those changes are not carried, and the toast says so; the rest is.
 				await redrawn("settings-keep-on-applies-to", async () => {
 					await go("settings/models");
 					await page.fill("#s-worker-model", "anthropic/claude-sonnet-5-5");
+					await page.evaluate(() => {
+						const merge = document.querySelector("#s-merge"); // on the Approvals page, but one form
+						merge.checked = !merge.checked;
+						merge.dispatchEvent(new Event("change", { bubbles: true }));
+					});
 					await page.selectOption("#s-scope", repo);
 					await page.getByText("were for the folder you left").waitFor({ timeout: 10_000 });
+					const toast = await page.locator("#toast-text").textContent();
+					if (!/not carried over: Merge my PRs, worker model\./.test(toast)) throw new Error(`the toast does not name the values: ${toast}`);
 					// The toast comes before the redraw, so wait for the other folder's page rather than read the field at once.
 					await page.waitForFunction(() => document.querySelector("#s-worker-model")?.value === "", null, { timeout: 10_000 }).catch(() => {
 						throw new Error("a model typed for one folder went to the next");
@@ -443,6 +583,51 @@ try {
 				await drawerSays("details drawer, sandbox off", 'Sandbox off: <img src=x onerror="window.__xss=8">');
 			});
 			await page.keyboard.press("Escape");
+			// #268: a job's open PR is merged from its thread, through the Board's merge sheet and the panel's `merge` action. The reasons it cannot are text.
+			const mergeBox = async (job) => {
+				await go(`job/${JOBS[job][0]}`);
+				await page.locator(".pr-merge").waitFor({ timeout: 10_000 });
+				return { button: page.locator("[data-thread-merge]"), text: (await page.locator(".pr-merge").innerText()).replace(/\s+/g, " ") };
+			};
+			await visit("thread-merge-green", async () => {
+				const { button, text } = await mergeBox("done");
+				if (await button.isDisabled()) throw new Error(`Merge is disabled for an open green PR: ${text}`);
+				if (await page.locator("#thread-merge-why").count()) throw new Error(`a reason beside an enabled Merge: ${text}`);
+				const methods = await page.locator("#thread-merge-method option").allTextContents();
+				if (methods.join() !== "squash,merge,rebase") throw new Error(`the method choices: ${methods.join()}`);
+				await page.selectOption("#thread-merge-method", "rebase");
+				const sent = [];
+				await page.route("**/api/actions", (route) => {
+					sent.push(route.request().postDataJSON());
+					return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ run: { id: "rfakemerge00001", action: "merge" } }) });
+				});
+				await page.route("**/api/runs/rfakemerge00001", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ run: { endedAt: new Date().toISOString(), exitCode: 0 }, log: "Merged: PR #12" }) }));
+				try {
+					await button.click();
+					await page.waitForSelector("dialog[open] [data-do-merge]", { timeout: 10_000 });
+					if ((await page.locator("dialog[open] #merge-method").inputValue()) !== "rebase") throw new Error("the sheet lost the method chosen in the thread");
+					await page.locator("dialog[open] [data-do-merge]").click();
+					await page.waitForFunction(() => document.querySelector("#run-out")?.textContent.includes("Merged: PR #12"), null, { timeout: 10_000 });
+					const want = { action: "merge", profile: "crew", repo: repoGh, pr: 12, sha: GREEN, method: "rebase" };
+					if (JSON.stringify(sent) !== JSON.stringify([want])) throw new Error(`the action sent: ${JSON.stringify(sent)}`);
+				} finally {
+					await page.unroute("**/api/actions");
+					await page.unroute("**/api/runs/rfakemerge00001");
+				}
+			});
+			await page.keyboard.press("Escape");
+			await visit("thread-merge-red", async () => {
+				const { button, text } = await mergeBox("red");
+				if (!(await button.isDisabled())) throw new Error("Merge is enabled with a failing check");
+				if (!/Cannot merge now\. 1 check failing\./.test(text)) throw new Error(`the reason in words: ${text}`);
+				if (!(await page.locator("#thread-merge-why").isVisible())) throw new Error("the reason is not visible");
+			});
+			await visit("thread-merge-merged", async () => {
+				const { button, text } = await mergeBox("merged");
+				if (!(await button.isDisabled())) throw new Error("Merge is enabled for a merged PR");
+				if (!text.includes("PR #14 is not open: it is merged or closed.")) throw new Error(`the reason in words: ${text}`);
+				if (!text.includes("Auto merge: merged PR #14 (squash) at the reviewed commit")) throw new Error(`what auto merge recorded: ${text}`);
+			});
 			// Ruling: a typed note goes only with a button answer. It must reach the Deny sheet's reason, and Allow once must start on Only this job.
 			await visit("deny-sheet-with-note", async () => {
 				await go(`job/${JOBS.park[0]}`);

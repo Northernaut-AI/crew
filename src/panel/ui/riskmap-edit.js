@@ -8,6 +8,9 @@ import { addProblem, dropNote, excludeSheet, nextExclude, pathRow, pathsToSave, 
 let added = 1000;
 const rows = () => [...document.querySelectorAll("[data-rm-path]")];
 
+/** An added or removed row is a change you did not save: Settings marks the section and asks before you leave (#264). */
+const rowsChanged = () => $("#rm-rows").dispatchEvent(new Event("input", { bubbles: true }));
+
 /** "Path 1", "Path 2" ... in the order on screen, after a row is added or removed: an added row's id number is not its place. */
 const renumber = () => rows().forEach((r, i) => r.setAttribute("aria-label", `Path ${i + 1}`));
 
@@ -54,6 +57,7 @@ async function addPath() {
 	$("#rm-rows").insertAdjacentHTML("beforeend", pathRow(sent.trim(), added++));
 	renumber();
 	input.value = "";
+	rowsChanged();
 	input.focus();
 }
 
@@ -62,6 +66,7 @@ function removePath(button) {
 	const next = row.nextElementSibling?.querySelector("[data-rm-path]") ?? row.previousElementSibling?.querySelector("[data-rm-path]") ?? $("#rm-add");
 	row.remove();
 	renumber();
+	rowsChanged();
 	next.focus(); // the focus stays in the list, not on the page's top
 }
 

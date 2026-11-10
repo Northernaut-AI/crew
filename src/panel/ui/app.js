@@ -6,7 +6,7 @@ import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, usePickedFolder } from "/picker.js";
 import { confirm, SCREENS } from "/screens.js";
 import { updateJobNotice } from "/composer.js";
-import { askBeforeLeaving, engineSwitched, leaveChoice, removePrecedent, restoreUnsaved, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
+import { askBeforeLeaving, engineSwitched, leaveChoice, recaptureUnsaved, removePrecedent, restoreUnsaved, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
 
 let painted = null;
 
@@ -75,6 +75,7 @@ async function render() {
 		state.allJobs = api("/api/jobs"); // one fetch, shared with the job list (#36)
 		state.summary = api("/api/summary");
 		const [html, jobs, summary] = await Promise.all([SCREENS[state.tab](), state.allJobs, state.summary.catch(() => undefined)]);
+		recaptureUnsaved(); // what you typed while the page was read, not what it was when the read began (#264)
 		paint(html);
 		restoreUnsaved();
 		showWaiting(jobs, summary?.held);
@@ -183,7 +184,12 @@ document.addEventListener("click", async (ev) => {
 	}
 	if (d.pr || d.accept) {
 		const p = state.boardData?.prs.find((x) => String(x.number) === (d.pr || d.accept));
-		return p && (d.pr ? prSheet(p) : acceptSheet(p, state.boardData.methods));
+		return p && (d.pr ? prSheet(p) : acceptSheet(p, state.boardData.methods, state.boardData.repo));
+	}
+	if (d.threadMerge) {
+		const { board, repo } = state.threadPr ?? {};
+		const p = board?.prs?.find((x) => String(x.number) === d.threadMerge);
+		return p && acceptSheet(p, board.methods, repo, $("#thread-merge-method")?.value);
 	}
 	if (d.fixPr || d.fixReview || d.fixConflicts) {
 		const p = state.boardData?.prs.find((x) => String(x.number) === (d.fixPr || d.fixReview || d.fixConflicts));
@@ -201,7 +207,8 @@ document.addEventListener("click", async (ev) => {
 	if (d.doMerge) {
 		const method = $("#merge-method").value;
 		closeSheet();
-		const run = await perform({ action: "merge", profile: "crew", repo: state.boardData?.repo, pr: Number(d.doMerge), sha: d.sha, method });
+		const run = await perform({ action: "merge", profile: "crew", repo: d.repo, pr: Number(d.doMerge), sha: d.sha, method });
+		if (state.threadPr) Object.assign(state.threadPr, { at: 0, fresh: true }); // the thread reads the PR again, past the cache
 		return run && followRun(run.id);
 	}
 	if (d.doIssue) {

@@ -114,6 +114,8 @@ details.out[open] > summary, details.more[open] > summary { margin-bottom: 0; }
 .dcard .doc.md { max-height: 18rem; margin: 0; }
 .dcard .park-cmds .cmd-block { white-space: pre; overflow-x: auto; overflow-wrap: normal; background: var(--surface-2); font-size: 0.85rem; }
 .dcard .park-cmds .meta { color: var(--muted); }
+.pr-merge { display: flex; flex-direction: column; gap: 0.5rem; }
+.pr-merge .btn { flex: none; }
 .dcard label { margin: 0; }
 .dcard-do { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .dcard-do .btn { flex: 1 1 8rem; white-space: normal; line-height: 1.2; padding-block: 0.4rem; }

@@ -463,6 +463,12 @@ describe("panel UI files", () => {
 		assert.match(js, /part\("approvals answers issues models spend tier2", `<p id="s-error" class="bad-text" role="alert"><\/p>\n\t\t<div class="row save-row"><button class="btn primary" data-save-settings>Save changes<\/button><p id="s-also" class="muted" aria-live="polite" hidden><\/p><\/div>`\)/, "one Save changes, on every page with a field it saves, with Also saves beside it (I1)");
 		assert.match(js, /if \(shown\?\.key === `\$\{scope\}\\n\$\{riskScope\}` && !shown\.stale && unsavedSections\(\)\.size\) return shown\.html;/, "I2: with an unsaved change, a refresh or a section change keeps the page on screen");
 		assert.match(js, /if \(shown && view\.querySelector\("\.settings"\)\) carryUnsaved\(/, "#238: a redraw that fetches again keeps what you typed");
+		assert.match(ui("app.js"), /recaptureUnsaved\(\);[^\n]*\n\t\tpaint\(html\);\n\t\trestoreUnsaved\(\);/, "#264: what you typed while the page was read is taken just before the paint");
+		assert.match(js, /addEventListener\("beforeunload", \(ev\) => \{\n\tif \(!unsavedSections\(\)\.size\) return;\n\tev\.preventDefault\(\);/, "#264: a reload or a closed tab asks while a change is not saved");
+		assert.match(js, /history\.replaceState\(null, "", target \|\| location\.pathname \+ location\.search\);\n\tdispatchEvent\(new HashChangeEvent\("hashchange"\)\);/, "#264: the move takes the history entry the leave prompt held: no extra Settings entry");
+		assert.doesNotMatch(js, /location\.hash = target;/);
+		assert.match(js, /JSON\.stringify\(pathRows\(\)\) !== \$\("#rm-rows"\)\.dataset\.initial/, "#264: the Tier 2 path rows count as a change");
+		assert.match(ui("riskmap.js"), /id="rm-rows" aria-label="Your paths" data-initial="\$\{esc\(JSON\.stringify\(own\)\)\}"/, "the rows the page was drawn with");
 		assert.match(new RegExp("export async function saveSettingsForm\\([^]*?\\n\\}").exec(js)![0], /state\.settingsShown = null;/, "Save changes: drawn again from what it saved, nothing carried");
 		for (const f of ["saveRiskMapForm", "removePrecedent"]) assert.match(new RegExp(`export async function ${f}\\([^]*?\\n\\}`).exec(js)![0], /redrawKeepingChanges\(\);/, `${f}: drawn again, with the unsaved changes kept`);
 		assert.match(ui("riskmap-edit.js"), /redrawKeepingChanges\(\);[^\n]*\n\twindow\.dispatchEvent\(new Event\("crew:render"\)\);\n\}\nlet saving/, "Remove and Put back draw again too, with them kept");
@@ -480,6 +486,8 @@ describe("panel UI files", () => {
 		for (const l of lines) assert.ok(l.length <= 75, `${l.length} characters, over two lines beside a switch on a phone: ${l}`);
 		assert.match(autoMergeSection({}), /<p class="when-on warn" id="s-merge-on">Crew merges its own PRs when checks pass\. Label crew:hold to stop one\.<\/p>/, "M6: how to stop one merge, next to the switch");
 		assert.match(autoMergeSection({}), /<p class="when-on" id="s-merge-scope">Not issue, CI, fix or list jobs, nor one you approved a step in\.<\/p>/, "#262: the on-text names what auto merge leaves out");
+		assert.match(autoMergeSection({}), /<p class="when-on" id="s-merge-skip">Unless you chose Merge it for me on that job\.<\/p>/, "#276 review M3, ADR 0028: a job set to Merge it for me is merged although you approved a step");
+		assert.match(autoMergeSection({}), /aria-describedby="s-merge-off s-merge-on s-merge-scope s-merge-skip"/);
 		assert.doesNotMatch(autoMergeSection({}) + layersSection({}), /<details/, "the rules are in the handbook now, not folded into the form");
 		const chapter = (c: string) => readFileSync(new URL(`../docs/handbook/${c}.md`, import.meta.url), "utf8");
 		const links = new Set(files.flatMap((f) => [...f.matchAll(/(?:learnMore\("|\/docs#|doc: ")([\w-]+)\/([\w-]+)"/g)].map((m) => `${m[1]}/${m[2]}`)));
@@ -1291,7 +1299,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	});
 
 	test("Merge my PRs: on by default, a folder's own value first, saved only when it changed, keyboard and label", () => {
-		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on s-merge-scope" data-initial="1" checked>/);
+		assert.match(autoMergeSection({}), /id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on s-merge-scope s-merge-skip" data-initial="1" checked>/);
 		assert.match(autoMergeSection({ autoMerge: false }), /data-initial="0" >/);
 		assert.match(autoMergeSection({ autoMerge: true }), /data-initial="1" checked/);
 		assert.match(autoMergeSection({ autoMerge: true }, "/w/app", { autoMerge: false }), /Merge my PRs in app<\/label>[\s\S]*data-initial="0" >/);
@@ -1333,6 +1341,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v39/);
+		assert.match(sw, /crew-panel-v40/);
 	});
 });

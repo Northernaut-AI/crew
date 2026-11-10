@@ -73,8 +73,8 @@ src/
   revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
   improve/          crew improve
-  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, composer.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, docs.css, sw.js
+  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -1410,9 +1410,16 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `timeline` | All steps as one list. |
 | `runningSteps` | Steps with status `running`. |
 | `listImprove`, `boardState`, `listWorktrees` | Other read views. `boardState` reads one repo's board lock, or the oldest of all. |
-| `readBoard`, `BoardData`, `BoardCardIssue`, `BoardCardPr` | A repo's open issues and PRs for a page view. Reads only the origin URL from the repo, and runs `gh` from another folder. |
 | `listFolders`, `FolderList`, `FolderKind` | Folder names under the browse root, for the picker. Refuses paths and links that leave the root. Runs nothing from a folder. |
 | `readJsonDir`, `allJobs` | Helpers. A broken file is skipped. |
+
+## src/panel/board-data.ts
+
+Moved from `src/panel/data.ts` for its file limit (#268).
+
+| Name | Purpose |
+| --- | --- |
+| `readBoard`, `BoardData`, `BoardCardIssue`, `BoardCardPr` | A repo's open issues and PRs for a page view. Reads only the origin URL from the repo, and runs `gh` from another folder. A PR carries `hold` (the `crew:hold` label is on it), which the job thread's Merge shows as a reason. |
 
 ## src/panel/health.ts
 
@@ -1628,6 +1635,16 @@ The thread page at `#job/<id>`.
 | `threadScreen` | The thread: a sticky header (title, folder, branch, cost, stage bar, **Job details**), the pin **Waits for you** in that header, the messages (a `[data-results]` part), the note field (only while the job can be rejected) and the details drawer (folder, branch, job id, engine, models, cost bar, notes, every action, the CLI command to copy, discovered issues, answers without you, auto merge, steps with raw output). The card's and the drawer's buttons carry `data-status` and `data-asks` for `cardStale`; the drawer is a `[data-results]` part too. When the last message changes, its text (without the time so far) goes to the page's `#live` line once. |
 | `STEP_TONE` | A step's chip tone, shared with Logs. |
 
+## src/panel/ui/thread-merge.js
+
+Merge a job's PR from its thread (#268).
+
+| Name | Purpose |
+| --- | --- |
+| `prNumber` | The number in the job's PR link, or 0. |
+| `mergeWhy` | Why the PR cannot be merged from the thread, one sentence each, from the board's read of the folder: GitHub unreadable, the PR not open (merged or closed), auto merge already waiting on it, `crew:hold`, a head that moved since the review (`reviewedSha`), a review the repo requires, and the Board's `blockers` (a red or pending check, a conflict, a draft). |
+| `mergeHtml` | The control in the result card, beside the PR link: the method choice (the repo's allowed methods), **Merge** (disabled, with the reasons in visible text), the review step as a link to the PR's review page when the repo needs an approving review (crew has no review path of its own), and what auto merge recorded. **Merge** opens the Board's merge sheet, which sends the panel's `merge` action with the PR's head commit. |
+
 ## src/panel/ui/composer.js
 
 The composer under the thread list and its **Job options** sheet.
@@ -1689,7 +1706,7 @@ The rows of that section: **Add path** (the button or Enter), **Remove**, the **
 | Name | Purpose |
 | --- | --- |
 | `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab: the list of sections and every section page, as one form (`part` puts each control in the sections it shows on; `#view[data-sec]` and `settings.css` show one section). Its Save button reads every field, as before the split, and **Save paths** of Files that need a person. |
-| `unsavedSections`, `routeFocus`, `restoreUnsaved`, `askBeforeLeaving`, `leaveChoice` | The sections whose Save changes fields you changed and did not save (the landing marks them **Not saved**, and **Also saves** next to Save changes names the others); while there is one, a refresh or a move between sections keeps the page on screen (`state.settingsShown`). A redraw that needs fresh data (Save paths, Remove and Put back, removing an answer, Applies to) marks `settingsShown` stale (`redrawKeepingChanges` in `core.js`): `restoreUnsaved` puts the unsaved fields back after the paint, except the values of the folder you left (the engine, the models, Merge my PRs, Answer before asking). `askBeforeLeaving`, `leaveChoice`: leaving Settings with a change not saved (every way out is a hash change) puts the address back and opens a sheet to Save, Discard or Stay (#238). `routeFocus`: what gets the focus after a route change: the field a failed save named (on its own section), else the section's title, else Tools' title. |
+| `unsavedSections`, `routeFocus`, `recaptureUnsaved`, `restoreUnsaved`, `askBeforeLeaving`, `leaveChoice` | The sections whose Save changes fields, or whose Tier 2 path rows (`#rm-rows[data-initial]`, and the add box), you changed and did not save (the landing marks them **Not saved**, and **Also saves** next to Save changes names the others); while there is one, a refresh or a move between sections keeps the page on screen (`state.settingsShown`). A redraw that needs fresh data (Save paths, Remove and Put back, removing an answer, Applies to) marks `settingsShown` stale (`redrawKeepingChanges` in `core.js`): `restoreUnsaved` puts the unsaved fields back after the paint, except the values of the folder you left (the engine, the models, Merge my PRs, Answer before asking), which the toast names, and the Tier 2 paths of the folder you left; `recaptureUnsaved` reads the fields again just before the paint, so what you typed while Settings was read is kept (#264). `askBeforeLeaving`, `leaveChoice`: leaving Settings with a change not saved (every way out is a hash change) puts the address back and opens a sheet to Save, Discard or Stay (#238); Save also saves the paths, and a move puts the target in the history entry the move made, so Back is one press (#264). A reload or a closed tab asks while a change is not saved (`beforeunload`). `routeFocus`: what gets the focus after a route change: the field a failed save named (on its own section), else the section's title, else Tools' title. |
 | `jobDefaults` | What the New job boxes start from (`engine` too, #195). |
 | `engineSwitched`, `skipFlags` | The engine select of New job or Settings changed: the skip switches (`checked` and `data-initial`), their note and the proof text under **What proof crew needs** follow that engine's proof. `skipFlags`: what the sheet sends for the skips (`skipsToSend`). |
 | `ENGINE_OPTIONS` | The **Agent engine** choices (`pi`, `claude`) for Settings and New job (#195). |
