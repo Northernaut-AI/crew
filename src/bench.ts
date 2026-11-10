@@ -13,7 +13,8 @@ import { stopCause, type TouchCause } from "./job-events.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { jobMetrics } from "./metrics.ts";
 import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
-import { assertDocker, assertSandboxEngine, nestedGitDirs, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { sandboxBashProven } from "./gate-proof.ts";
+import { nestedGitDirs, probeDocker, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import { alive } from "./panel/proc.ts";
 import { newJobId, type Store } from "./store.ts";
 import { GitActions } from "./actions.ts";
@@ -22,7 +23,8 @@ import type { Actions, Engine, Job, Role, StepResult, TestRunner } from "./types
 /**
  * `crew bench` (#178, ADR 0025): past finished jobs again, with today's skills, prompts and models, each on the engine it saved (#195), to measure a change before it
  * ships. Each job runs in a scratch worktree at its start commit (crew improve's trial worktrees, in `<CREW_HOME>/trials`): planner,
- * worker, crew's commit, the job's tests when it ran them, reviewer, up to `maxReviewRounds`. Under crew improve's cap rules
+ * worker, crew's commit, the job's tests when it ran them, reviewer, up to `maxReviewRounds`. Each with the job's own sandbox decision
+ * (its saved `sandboxCfg`, else the host); one that ran in the sandbox and cannot now is "not comparable" and left out (#186 review I5). Under crew improve's cap rules
  * (src/improve/trial.ts). It never pushes or opens a PR (it has no git or GitHub actions but the trial's), never writes a job file or
  * `decisions.jsonl`, stops when the person's checkout changed, and removes its worktrees and branches, also after a failure. A job that
  * skipped an approval counts a touch where crew's stop list (src/list-stops.ts, #188) would still call a person; it never auto merges.
@@ -70,8 +72,8 @@ export interface BenchJob {
 	original: BenchSide;
 	error?: string;
 	trial?: BenchTrial;
-	/** Why its tests did not run though its job ran them ("tests not run: no sandbox"). */
-	testsNote?: string;
+	/** The job ran in the sandbox and its replay cannot ("not comparable: no sandbox (why)"): not replayed, and left out of the totals. */
+	notComparable?: string;
 	/** Why its worktree or branch could not be removed. */
 	cleanup?: string;
 }
@@ -139,21 +141,20 @@ function originalSide(j: Job): BenchSide {
 }
 
 /**
- * Where the replay runs the job's tests: as the job flow would for that job (`testsLocally`, `testRunnerFor`). Only a job a person let run
- * them (`runTests`); in the sandbox container when today's config has one, else on the host. A job that ran in a sandbox, replayed with no
- * sandbox now: `none`, never on the host in its place. Undefined: no tests, as the flow.
+ * Where the replay runs the job's tests: as the job flow ran them for that job (`testsLocally`, `testRunnerFor`). Only a job a person let run
+ * them (`runTests`); in the sandbox container when the job ran in one (its `sandboxCfg`), else on the host. Undefined: no tests, as the flow.
  */
-export function testsWhere(job: Job, cfg: Pick<CrewConfig, "sandbox">): "host" | "sandbox" | "none" | undefined {
+export function testsWhere(job: Job): "host" | "sandbox" | undefined {
 	if (!testsLocally(job)) return undefined;
-	return cfg.sandbox ? "sandbox" : job.sandboxCfg ? "none" : "host";
+	return job.sandboxCfg ? "sandbox" : "host";
 }
 
 /** A new job record for the replay's prompts: the task and what crew read at the job's start, none of the person's later answers. */
-function replayJob(j: Job, cwd: string, branch: string, base: string, cap: number, cfg: CrewConfig, tests: boolean): Job {
+function replayJob(j: Job, cwd: string, branch: string, base: string, cap: number, tests: boolean): Job {
 	return {
 		id: j.id, task: j.task, repo: cwd, branch, status: "working", round: 1, steps: [], costTotal: 0, costCap: cap, createdAt: j.createdAt, updatedAt: j.updatedAt, syncedSha: base,
 		...(tests ? { testCommand: j.testCommand, runTests: true } : {}), ...(j.allowedCommands ? { allowedCommands: j.allowedCommands } : {}), ...(j.repoCommands ? { repoCommands: j.repoCommands } : {}),
-		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(cfg.sandbox ? { sandboxCfg: cfg.sandbox } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
+		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(j.sandboxCfg ? { sandboxCfg: j.sandboxCfg } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
 	};
 }
 
@@ -190,9 +191,6 @@ export class Bench {
 		this.save(run);
 		await this.sweep(run);
 		try {
-			const boxed = jobs.filter((j) => this.configFor(jobRepo(j), jobRepo(j)).sandbox);
-			for (const j of boxed) assertSandboxEngine(await this.engineFor(j)); // before any step, as improve: else each step fails and counts its estimate
-			if (boxed.length) await assertDocker(this.docker);
 			for (const job of jobs) {
 				if (run.costTotal + STEP_RESERVE_USD > run.costCap) throw new BudgetExceeded(run);
 				await this.replay(run, job);
@@ -205,8 +203,9 @@ export class Bench {
 		} finally {
 			await this.trials?.removeContainers().catch((e) => (run.note = `${run.note ? `${run.note}; ` : ""}${e instanceof Error ? e.message : e}`));
 			run.costTotal = spent(run);
-			const known = run.jobs.filter((j) => j.original.touches !== undefined);
-			run.totals = { bench: benchTotals(run.jobs.map((j) => j.bench), known.map((j) => j.bench)), original: benchTotals(run.jobs.map((j) => j.original), known.map((j) => j.original)) };
+			const compared = run.jobs.filter((j) => !j.notComparable); // host results are never compared with sandbox results (review I5)
+			const known = compared.filter((j) => j.original.touches !== undefined);
+			run.totals = { bench: benchTotals(compared.map((j) => j.bench), known.map((j) => j.bench)), original: benchTotals(compared.map((j) => j.original), known.map((j) => j.original)) };
 			this.save(run);
 		}
 		return run;
@@ -219,6 +218,10 @@ export class Bench {
 		const cfg = this.configFor(repo, repo);
 		const r: BenchJob = { jobId: job.id, task: job.task.split("\n")[0].slice(0, 120), base, models: { planner: cfg.models.planner, worker: cfg.models.worker, reviewer: cfg.models.reviewer }, engine: job.engine ?? this.engineName, status: "ok", touches: {}, bench: { rounds: 0, cost: 0 }, original: originalSide(job) };
 		run.jobs.push(r);
+		const engine = await this.engineFor(job);
+		const sandbox = job.sandboxCfg; // the job's own decision: in its container, or on the host
+		const noBox = sandbox ? await this.noSandbox(job, engine) : undefined;
+		if (noBox) return void (r.notComparable = `not comparable: no sandbox (${noBox})`); // before any step: nothing spent
 		const name = `${run.id}-${job.id}`;
 		const branch = `bench/${name}`;
 		const touch = (c: TouchCause) => (r.touches[c] = (r.touches[c] ?? 0) + 1);
@@ -232,21 +235,19 @@ export class Bench {
 			const trial: BenchTrial = (r.trial = { repo, name, branch, tip: base });
 			this.save(run); // recorded before the worktree exists: a killed run's trial is found by the next run's sweep
 			const cwd = (trialDir = await this.env.worktree(repo, base, branch, name));
-			const where = testsWhere(job, cfg);
-			if (where === "none") r.testsNote = "tests not run: no sandbox";
-			const tests = where === "host" || where === "sandbox";
-			const t = replayJob(job, cwd, branch, base, run.costCap, cfg, tests);
-			const trials = (this.trials = new TrialRunner(await this.engineFor(job), this.docker, () => spendingLeftUsd(this.store)));
+			const tests = testsWhere(job) !== undefined;
+			const t = replayJob(job, cwd, branch, base, run.costCap, tests);
+			const trials = (this.trials = new TrialRunner(engine, this.docker, () => spendingLeftUsd(this.store)));
 			const box: Job = { ...t, id: name }; // the tests' own container, `crew-<trial>`, removed after each run
 			const runner = testRunnerFor(box, this.runTests, this.docker);
 			const home = dirname(this.store.dir);
-			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job, await envReaderFor(cwd)).granted]; // what a job of this repo gets today
+			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job, await envReaderFor(cwd), !!sandbox).granted]; // what a job of this repo gets today
 			const tier2 = settingsTier2Globs(repo, home);
 			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
 				const res = await trials.step(run, () => spent(run), {
 					role, sessionId: `${name}-${role}-r${t.round}`, model: cfg.models[role], tools: cfg.tools[role], prompt, cwd, resume: false,
 					...(job.allowedCommands ? { allowedCommands: job.allowedCommands } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}),
-				}, cfg.sandbox);
+				}, sandbox);
 				r.bench.cost += res.cost;
 				run.costTotal = spent(run);
 				if (res.asks?.length || res.ungrantable?.length) touch("park");
@@ -265,7 +266,7 @@ export class Bench {
 				r.bench.rounds = t.round;
 				// Before the commit: the worktree shares its branches with your repo, so a commit on another branch would land on yours.
 				if ((await this.env.branchOf(cwd)) !== branch) throw (touch("branch"), new Error(`the worker left ${branch}: nothing committed`));
-				if (cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("the worker made a git repository inside the trial: nothing committed (its config could run commands on the host)"); // as the job flow and improve
+				if (sandbox && nestedGitDirs(cwd).length) throw new Error("the worker made a git repository inside the trial: nothing committed (its config could run commands on the host)"); // as the job flow and improve
 				await this.env.commitAll(cwd, `bench: worker round ${t.round} (crew)`);
 				const head = (trial.tip = await this.env.headOf(cwd));
 				this.save(run);
@@ -308,6 +309,14 @@ export class Bench {
 			if (trialDir && r.trial && (await this.env.branchOf(trialDir).catch(() => "")) === branch) r.trial.tip = await this.env.headOf(trialDir).catch(() => r.trial!.tip); // the trial's own commits; unreadable: the last one recorded
 			if (r.trial) await this.removeTrial(r.trial).catch((e: Error) => (r.cleanup = e.message.slice(0, 300)));
 		}
+	}
+
+	/** Why a job that ran in the sandbox cannot replay in one now, or undefined: its engine, the proof that Pi's bash runs in it, or Docker. */
+	private async noSandbox(job: Job, engine: Engine): Promise<string | undefined> {
+		if (engine.sandbox === false) return "its engine cannot use the sandbox";
+		if (!sandboxBashProven(process.env, jobRepo(job))) return "crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings";
+		const probe = await probeDocker(this.docker);
+		return "problem" in probe ? probe.problem : undefined;
 	}
 
 	private async removeTrial(t: BenchTrial): Promise<void> {
@@ -354,7 +363,7 @@ export function formatBench(run: BenchRun): string {
 	return [
 		`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}  engine ${run.engine}${run.note ? `  (${run.note})` : ""}`,
 		...run.jobs.flatMap((j) => [
-			`  ${j.jobId}  ${j.engine ?? run.engine}  ${j.status}${j.stop ? ` (${j.stop})` : ""}${j.error ? `: ${j.error}` : ""}${j.testsNote ? `; ${j.testsNote}` : ""}  ${j.task}`,
+			`  ${j.jobId}  ${j.engine ?? run.engine}  ${j.status}${j.stop ? ` (${j.stop})` : ""}${j.error ? `: ${j.error}` : ""}${j.notComparable ? `; ${j.notComparable}` : ""}  ${j.task}`,
 			`    now:    ${side(j.bench)}${Object.keys(j.touches).length ? ` [${Object.entries(j.touches).map(([c, n]) => `${c} ${n}`).join(", ")}]` : ""}`,
 			`    before: ${side(j.original)}`,
 			...(j.cleanup ? [`    cleanup failed: ${j.cleanup}`] : []),

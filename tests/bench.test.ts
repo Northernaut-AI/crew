@@ -11,7 +11,7 @@ import { GitTrialEnv } from "../src/improve/env.ts";
 import { benchMain } from "../src/stats-cli.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
-import { FakeDocker } from "./fake-docker.ts";
+import { FakeDocker, withSandboxPi } from "./fake-docker.ts";
 import { PLAN6 } from "./fake-crew.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "crew-bench-"));
@@ -58,7 +58,8 @@ class BenchEngine implements Engine {
 	}
 }
 
-const SANDBOXED = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
+const BOX = { image: "node:24-bookworm-slim", network: "none" as const };
+const SANDBOXED = { ...DEFAULTS, sandbox: BOX };
 
 function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}, cfg: CrewConfig = DEFAULTS, engineFor?: (job: Job) => Promise<Engine>) {
 	const r = repo();
@@ -160,8 +161,8 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("a sandboxed worker that makes a git repository inside the trial: crew commits nothing (review B)", async () => {
-		const s = setUp({ planner: [PLAN6], worker: [(req) => (mkdirSync(join(req.cwd, "sub", ".git"), { recursive: true }), writeFileSync(join(req.cwd, "sub", ".git", "config"), "[core]\n\tfsmonitor = touch /tmp/x\n"), { text: "did it", cost: 0.1 })] }, {}, SANDBOXED);
-		const run = await s.bench.run([s.job], 5);
+		const s = setUp({ planner: [PLAN6], worker: [(req) => (mkdirSync(join(req.cwd, "sub", ".git"), { recursive: true }), writeFileSync(join(req.cwd, "sub", ".git", "config"), "[core]\n\tfsmonitor = touch /tmp/x\n"), { text: "did it", cost: 0.1 })] }, { sandboxCfg: BOX });
+		const run = await withSandboxPi(() => s.bench.run([s.job], 5));
 		assert.equal(run.jobs[0].status, "error");
 		assert.match(run.jobs[0].error ?? "", /git repository inside the trial: nothing committed/);
 		assert.deepEqual(s.commits, []);
@@ -256,26 +257,25 @@ describe("crew bench (#178, ADR 0025)", () => {
 		assert.throws(() => pickBenchJobs(store, ["j202611080002ab12"]), /is working: crew bench replays only finished/);
 	});
 
-	test("tests run as the job flow runs them: in the sandbox container with one, never on the host for a job that had one (review B)", async () => {
+	test("each job replays with its own sandbox decision: in its container when it ran in one, on the host when it did not, whatever today's config says (#186 review I5)", async () => {
 		const reply = { planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] };
-		const boxed = setUp(reply, { runTests: true, testCommand: "npm test" }, SANDBOXED);
-		const run = await boxed.bench.run([boxed.job], 5);
+		const boxed = setUp(reply, { runTests: true, testCommand: "npm test", sandboxCfg: BOX });
+		const run = await withSandboxPi(() => boxed.bench.run([boxed.job], 5));
 		assert.equal(run.jobs[0].bench.testsPassed, true, run.jobs[0].error);
 		assert.deepEqual(boxed.tests, [], "not on the host");
 		assert.ok(boxed.docker.calls.some((c) => c[0] === "exec" && c.at(-1)?.endsWith("npm test")), "in the container");
+		assert.ok(boxed.engine.calls.every((c) => c.sandbox?.name.startsWith("crew-")), "every step in a container");
 		assert.equal(boxed.docker.containers.size, 0, "its container removed");
 		boxed.clean();
-		const was = setUp(reply, { runTests: true, testCommand: "npm test", sandboxCfg: SANDBOXED.sandbox });
-		const r2 = await was.bench.run([was.job], 5);
-		assert.deepEqual([was.tests, r2.jobs[0].testsNote, r2.jobs[0].bench.testsPassed], [[], "tests not run: no sandbox", undefined]);
-		assert.match(formatBench(r2), /; tests not run: no sandbox/);
-		was.clean();
+		const host = setUp(reply, { runTests: true, testCommand: "npm test" }, SANDBOXED);
+		const r2 = await withSandboxPi(() => host.bench.run([host.job], 5));
+		assert.deepEqual([host.tests.length, host.engine.calls.some((c) => c.sandbox), r2.jobs[0].notComparable], [1, false, undefined], "a host job stays on the host though today's .crew.json has a sandbox");
+		host.clean();
 		const lines: string[] = [];
-		const host = setUp(reply, { runTests: true, testCommand: "npm test" });
-		await benchMain([], host.store, { out: (l) => lines.push(l), err: (l) => lines.push(l) }, { configFor: () => DEFAULTS, bench: async () => host.bench });
+		await benchMain([], host.store, { out: (l) => lines.push(l), err: (l) => lines.push(l) }, { bench: async () => host.bench });
 		assert.match(lines.join("\n"), /WARNING: crew runs the test command of j202611080000ab12 on this machine, outside the permission gate/);
 		lines.length = 0;
-		await benchMain([], host.store, { out: (l) => lines.push(l), err: (l) => lines.push(l) }, { configFor: () => SANDBOXED, bench: async () => host.bench });
+		await benchMain([], boxed.store, { out: (l) => lines.push(l), err: (l) => lines.push(l) }, { bench: async () => boxed.bench });
 		assert.doesNotMatch(lines.join("\n"), /WARNING/, "in the container: nothing on the host");
 	});
 
@@ -283,7 +283,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		const s = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { costTotal: 9 });
 		const [out, err]: string[][] = [[], []];
 		const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
-		const deps = { configFor: () => DEFAULTS, bench: async () => s.bench };
+		const deps = { bench: async () => s.bench };
 		await benchMain(["--json"], s.store, io, deps);
 		assert.deepEqual(JSON.parse(out.join("\n")), { jobs: [s.job.id], estimateUsd: 9, capUsd: 5, testsOnHost: [], spent: false });
 		assert.match(err.join("\n"), /WARNING: the estimate is above the cap/);
@@ -294,22 +294,32 @@ describe("crew bench (#178, ADR 0025)", () => {
 		s.clean();
 	});
 
-	test("a sandbox with no Docker, or an engine with no sandbox: the run stops before its first step (review B)", async () => {
-		const s = setUp({ planner: [PLAN6] }, {}, SANDBOXED);
+	test("a job that ran in the sandbox, with no sandbox now (Docker, the engine, the proof): not comparable, not replayed, left out of the totals (#186 review I5)", async () => {
+		const reply = () => ({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const s = setUp(reply(), { sandboxCfg: BOX, tested: { sha: "x", exitCode: 0 } });
 		s.docker.available = false;
-		const run = await s.bench.run([s.job], 5);
-		assert.deepEqual([run.status, s.engine.calls.length, run.failedStepCost], ["failed", 0, 0]);
-		assert.match(run.note ?? "", /Docker is not available/);
-		const t = setUp({ planner: [PLAN6] }, {}, SANDBOXED);
+		const other = { ...s.store.load(s.job.id), id: "j202611080000ab13", sandboxCfg: undefined, tested: undefined };
+		s.store.save(other);
+		const run = await withSandboxPi(() => s.bench.run([s.job, other], 5));
+		assert.equal(run.status, "done", run.note);
+		assert.equal(run.jobs[0].notComparable, "not comparable: no sandbox (Docker is not running)");
+		assert.deepEqual([run.jobs[0].bench.cost, run.jobs[0].trial, s.engine.calls.filter((c) => c.sandbox).length], [0, undefined, 0], "no step, no worktree");
+		assert.deepEqual([run.totals?.bench.jobs, run.totals?.original.jobs, run.totals?.original.testsRun], [1, 1, 0], "only the host job is compared, on both sides");
+		assert.match(formatBench(run), /j202611080000ab12  fake  ok; not comparable: no sandbox \(Docker is not running\)/);
+		s.clean();
+		const t = setUp(reply(), { sandboxCfg: BOX });
 		(t.engine as { sandbox?: boolean }).sandbox = false;
-		assert.match((await t.bench.run([t.job], 5)).note ?? "", /does not support the sandbox/);
+		assert.equal((await withSandboxPi(() => t.bench.run([t.job], 5))).jobs[0].notComparable, "not comparable: no sandbox (its engine cannot use the sandbox)");
+		const u = setUp(reply(), { sandboxCfg: BOX });
+		assert.match((await u.bench.run([u.job], 5)).jobs[0].notComparable ?? "", /sandbox-bash/, "no proof that Pi's bash would run in it");
+		assert.equal(u.engine.calls.length, 0);
 	});
 
 	test("crew bench prints the estimate and spends nothing without --yes; a step may not start it", async () => {
 		const s = setUp({});
 		const lines: string[] = [];
 		let made = 0;
-		const make = { configFor: () => DEFAULTS, bench: async () => (made++, s.bench) };
+		const make = { bench: async () => (made++, s.bench) };
 		const quiet = { out: () => {}, err: () => {} };
 		assert.equal(await benchMain([], s.store, { out: (l) => lines.push(l), err: assert.fail }, make), 0);
 		assert.equal(made, 0);

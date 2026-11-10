@@ -713,12 +713,12 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `BENCH_LAST` | How many finished jobs it replays when you name none: 5. |
 | `BenchEnv` | The trial work it needs: `TrialEnv`'s, and `removeWorktree`. |
 | `BenchTrial` | A job's trial as its run records it before the worktree exists: repo, name, branch and the tip the run last saw. Only these are ever removed. |
-| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. |
+| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. A job that ran in the sandbox and cannot replay in one now has `notComparable` ("not comparable: no sandbox (why)"), no replay and no part in the totals (#186 review I5). |
 | `startCommit` | The commit a job started from (its first worker step's `headBefore`). |
 | `pickBenchJobs` | The jobs you named, each a finished local job (not a fix job) with a plan and a start commit, or the newest of them. |
 | `benchTotals` | The totals of one side; the touches only over the jobs known on both sides. |
-| `testsWhere` | Where a replay runs the job's tests, as the job flow would: `sandbox`, `host`, `none` (it ran in a sandbox, today's config has none), or no tests. |
-| `Bench` | The run. Methods: `run`, `replay`, `sweep` (before a run: the trials that a run whose process is gone recorded in its file, never a branch found by name), `removeTrial`, `load`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
+| `testsWhere` | Where a replay runs the job's tests, as the job ran them: `sandbox` (it has a saved `sandboxCfg`), `host`, or no tests. |
+| `Bench` | The run. Each job replays with its own sandbox decision: in a container with its saved `sandboxCfg` (checked first by `noSandbox`: the engine, `sandboxBashProven`, `probeDocker`), else on the host, whatever today's config says (#186 review I5). Methods: `run`, `replay`, `noSandbox`, `sweep` (before a run: the trials that a run whose process is gone recorded in its file, never a branch found by name), `removeTrial`, `load`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
 | `formatBench` | What `crew bench` prints: each job now and before, and the totals. |
 
 ## src/git-guard.ts
