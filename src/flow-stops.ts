@@ -6,7 +6,7 @@ import { replyPreview } from "./fix-review.ts";
 import { autoAnswerOn, tryAuto } from "./flow-auto.ts";
 import { lastOutput, runTestsTidy, skipsPlan } from "./flow-steps.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
-import { planFixPrompt } from "./prompts.ts";
+import { parseVerdict, planFixPrompt } from "./prompts.ts";
 import { type Actions, type Job, PrBaseMismatch, type Step, type TestRunner } from "./types.ts";
 
 /**
@@ -59,6 +59,13 @@ export async function shapedPlanStop(job: Job, home: string, fix: () => Promise<
 	const parts = [...new Set([after?.note, before?.note, shape].flatMap((n) => (n ? n.split("; ") : [])))]; // each part once (review M8)
 	const status = after?.status ?? before?.status ?? (errors.length ? "awaiting_plan_approval" : undefined);
 	return status ? { status, ...(parts.length ? { note: parts.join("; ") } : {}) } : undefined;
+}
+
+/** The note for a verdict crew rewrote, and the same fact saved on the job (`verdictRewritten`): a merge skip needs the reviewer's own APPROVE. */
+export function noteRewrite(job: Job, verdict: Job["verdict"], report: string): string | undefined {
+	if (verdict === parseVerdict(report)) return void delete job.verdictRewritten;
+	job.verdictRewritten = true;
+	return "the reviewer asked for changes but listed no [must] item: crew counts this as APPROVE";
 }
 
 /**

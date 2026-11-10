@@ -244,6 +244,11 @@ describe("what a new job starts with", () => {
 		assert.throws(() => updateSettings({}, { runTests: true } as never), /unknown field: runTests/, "the panel cannot turn it on");
 	});
 
+	test("skipMergeApproval is no setting: neither the file nor the panel can carry it (#267, ADR 0028)", () => {
+		assert.throws(() => updateSettings({}, { skipMergeApproval: true } as never), /unknown field: skipMergeApproval/);
+		assert.throws(() => checkSettings({ skipMergeApproval: true } as never), /unknown setting: skipMergeApproval/, "a file with the key is refused whole, never read");
+	});
+
 	test("the job's own flags beat them, both ways", () => {
 		assert.deepEqual(resolveRunOptions({ skipPlanApproval: true, skipPushApproval: true, fileIssues: false }, { autoApprove: false, noIssues: false }), {});
 		assert.deepEqual(resolveRunOptions({}, { autoApprove: true, noIssues: true }), { skipPlanApproval: true, skipPushApproval: true, noIssues: true });

@@ -8,7 +8,7 @@ import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-
 import { skillsRulesNote } from "./skills-age.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
-import { doneNote, measureTestsBefore, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
+import { doneNote, measureTestsBefore, noteRewrite, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
 import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { roleStep } from "./flow-role-step.ts";
 import { baseAgain, denyAndGo, filedCall, onJobBranch, reviewAgain, stopped, takeUndos, tryAuto, undoDenyOf, workerAgain } from "./flow-auto.ts";
@@ -314,7 +314,7 @@ export class Crew {
 						const report = withoutFindings(step.output ?? "");
 						const verdict = reviewVerdict(report);
 						job.verdict = verdict;
-						job.note = verdict === parseVerdict(report) ? undefined : "the reviewer asked for changes but listed no [must] item: crew counts this as APPROVE";
+						job.note = noteRewrite(job, verdict, report);
 						const parked = (await checkJudged(ctx(engine), job, step)) ?? parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
 						if (parked && (await judgeGrant(ctx(engine), job, step))) break; // or the judge (#208)
 						if (parked) return this.stop(job, "needs_human", parked);

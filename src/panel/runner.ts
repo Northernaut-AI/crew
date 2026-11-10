@@ -20,7 +20,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list", "bench"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipMergeApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs"];
 
 export interface ActionRequest {
 	action: string;
@@ -50,6 +50,7 @@ export interface ActionRequest {
 	skipPlanApproval?: boolean;
 	/** run, not with ci: same, for the push approval alone. Beats autoApprove. */
 	skipPushApproval?: boolean;
+	skipMergeApproval?: boolean; // run, not with ci or crew-plain: crew merges this job's PR through auto merge's checks (#267, ADR 0028)
 	/** run: this job's models, by role. */
 	models?: Record<string, string>;
 	/** run, not with ci: this job's agent engine (#195): pi or claude. */
@@ -144,7 +145,7 @@ export function buildCommand(r: ActionRequest): Command {
 	if (profile === "crew-plain" && r.action === "bench") throw new Error("a bench replays jobs with today's agents, so it needs the permission gate");
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
-	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "models", "issue", "engine"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
+	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipMergeApproval", "models", "issue", "engine"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
 	for (const k of ["skipPlanApproval", "skipPushApproval"] as const) if (r[k] !== undefined && r.action !== "run" && !(r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for run, and for board with issueNumber (one issue you picked, #123)`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	const onPr = r.action === "merge" || r.action === "pr-ready" || r.action === "fix-pr";
@@ -170,7 +171,7 @@ export function buildCommand(r: ActionRequest): Command {
 			if (runHooks && !ci) throw new Error("runHooks needs ci");
 			if (noIssues && fileIssues) throw new Error("choose one of noIssues and fileIssues");
 			if (noIssues && ci) throw new Error("noIssues is for local jobs; a CI job files only with fileIssues");
-			const SKIP_FLAGS = { autoApprove: "auto-approve", skipPlanApproval: "skip-plan-approval", skipPushApproval: "skip-push-approval" } as const;
+			const SKIP_FLAGS = { autoApprove: "auto-approve", skipPlanApproval: "skip-plan-approval", skipPushApproval: "skip-push-approval", skipMergeApproval: "skip-merge-approval" } as const;
 			const skipArgs: string[] = [];
 			for (const [k, cliName] of Object.entries(SKIP_FLAGS) as [keyof typeof SKIP_FLAGS, string][]) {
 				if (r[k] === undefined) continue;

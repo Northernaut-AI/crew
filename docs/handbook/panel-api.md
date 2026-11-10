@@ -120,7 +120,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Action | Fields | CLI command |
 | --- | --- | --- |
-| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `skipPlanApproval`, `skipPushApproval`, `models`, `costCap`, `engine` | `crew run [--ci] <task> --repo <repo> [flags]` |
+| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `skipPlanApproval`, `skipPushApproval`, `skipMergeApproval`, `models`, `costCap`, `engine` | `crew run [--ci] <task> --repo <repo> [flags]` |
 | `issues` | `jobId` | `crew issues <job> --file` |
 | `approve` | `jobId`, `base` (optional), `once` (optional, a parked job: only this job, #180) | `crew approve <job> [--base <base>] [--once]` |
 | `merge` | `repo`, `pr`, `sha`, `method` (optional) | `crew merge --repo <repo> --pr <n> --sha <commit> [--method <m>]`. Not with `crew-plain`. |
@@ -163,6 +163,7 @@ Body: `{ "globs": ["src/**", "/abs"] }`, at most 100 strings (400 otherwise). An
 | `noIssues` | `true` or `false`. Only for `run`, and not with `ci`. |
 | `fileIssues` | `true` or `false`. Only for `run`, and not with `noIssues`. |
 | `skipPlanApproval`, `skipPushApproval` | `true` or `false`. Only for `run`, and not with `ci`. `true` is refused with `crew-plain`. Not set: the job follows the global setting. |
+| `skipMergeApproval` | `true` or `false`. Only for `run`, and not with `ci`. `true` is refused with `crew-plain`. Not set: off. There is no setting for it (#267). |
 | `autoApprove` | Both of the two above. A flag for one approval beats it. Same rules. |
 | `models` | Object of role (`planner`, `reproducer`, `worker`, `reviewer`) to model name. Only for `run`. |
 | `engine` | `pi` or `claude` (#195). Only for `run`, not with `ci`, and `claude` is refused with `crew-plain`. |
