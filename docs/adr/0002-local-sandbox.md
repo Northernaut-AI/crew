@@ -105,7 +105,9 @@ Changes after review (fix round 1), all fail closed:
   Jev only in a later step that runs in the sandbox; on the host it goes through the gate's checks. Older answers
   keep their meaning.
 - **Bench.** `crew bench` replays a job with its own decision (its saved `sandboxCfg`, else the host). One that ran
-  in the sandbox and cannot replay in one now is "not comparable: no sandbox" and left out of the totals.
+  in the sandbox and cannot replay in one now is "not comparable: no sandbox" and left out of the totals. Each replay
+  step's allowed list, repo script grants and sandbox grants come from the job flow's own rules (`allowedFor`,
+  `inSandboxNoNetwork`) on the replay's own state (#245): a host replay, or a sandbox with a network, gets no allowed list.
 
 Changes after review (fix round 2), all fail closed:
 

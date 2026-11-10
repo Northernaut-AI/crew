@@ -281,6 +281,27 @@ describe("crew bench (#178, ADR 0025)", () => {
 		assert.doesNotMatch(lines.join("\n"), /WARNING/, "in the container: nothing on the host");
 	});
 
+	test("a replay's steps get the allowed list only where the job flow gives it: a no-network sandbox with the proof, never the host or a network (#245)", async () => {
+		const reply = () => ({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const allowedCommands = ["npm run lint"];
+		const cases: [string, Partial<Job>, boolean, boolean][] = [
+			["host", {}, false, false],
+			["sandbox with a network", { sandboxCfg: { ...BOX, network: "bridge" } }, true, false],
+			["sandbox, no network", { sandboxCfg: BOX }, true, true],
+		];
+		for (const [label, o, proof, want] of cases) {
+			const s = setUp(reply(), { allowedCommands, repoCommands: ["npm run build"], ...o });
+			const run = await (proof ? withSandboxPi(() => s.bench.run([s.job], 5)) : s.bench.run([s.job], 5));
+			assert.equal(run.status, "done", run.note);
+			assert.ok(s.engine.calls.length >= 3, label);
+			for (const c of s.engine.calls) {
+				assert.deepEqual(c.allowedCommands, want ? allowedCommands : undefined, `${label}: allowed list`);
+				assert.equal((c.grantedCommands ?? []).includes("npm run build"), want, `${label}: repo scripts go with the list only`);
+			}
+			s.clean();
+		}
+	});
+
 	test("a grant given in the sandbox replays only in a trial whose sandbox has no network (#186 fix round 2 N3)", async (t) => {
 		const reply = () => ({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const was = process.env.CREW_PI_REPO;

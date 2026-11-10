@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Fixed
+- `crew bench` gives a replay step the allowed command list, the repo's script commands and sandbox grants only where the job flow would (#245): the replay's own sandbox state goes through `allowedFor` and `inSandboxNoNetwork`, so a replay on the host, or in a sandbox with a network, gets no allowed list and its commands go through the gate's checks. `src/bench.ts` is Tier 2.
 - A `CREW_PI` wrapper that prepends flags no longer hides the Typesafe login from Jev (#253). When the `auth print-api-key` lookup (`jevKey`) or the `auth check` (`hasJevKey`) through a `CREW_PI` that differs from plain `pi` fails, crew asks plain `pi` once more with the same fixed arguments; the #69 warning then says crew also tried plain `pi`, so the login itself is missing. The handbook says a `CREW_PI` command must pass `auth <subcommand>` through with `auth` first. The key lookups now run in a fixed trusted folder (`CREW_HOME`, else the home folder), never crew's working folder or a job checkout, and on Windows with `NoDefaultCurrentDirectoryInExePath=1`, so a `pi.cmd` planted in a checkout is not run. `src/flow-asks.ts` and `src/engines/jev.ts` are Tier 2.
 
 ### Added
