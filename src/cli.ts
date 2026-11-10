@@ -3,7 +3,6 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
-import { refuseNewJob } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
@@ -22,12 +21,11 @@ import { summaryLines, summaryReport } from "./calls.ts";
 import { fallbackNotes } from "./flow-fallback.ts";
 import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
-import { operatorModels, parseModelArgs, piRepoDir, type RoleModels, withJobModels } from "./config.ts";
+import { operatorModels, parseModelArgs, type RoleModels, withJobModels } from "./config.ts";
 import { createEngine, engineKind, jobEngine } from "./engines/select.ts";
 import { configModels, gateRulesRepo, jobGateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
-import { GitTrialEnv } from "./improve/env.ts";
-import { IMPROVE_CAP_USD, Improver, replayable, SAMPLES, SMALL_EDIT_CHARS, SMALL_EDIT_SAMPLES } from "./improve/index.ts";
+import { improveMain } from "./improve-cli.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, SETTINGS_ENGINES, type SettingsEngine, settingsConfigFor } from "./settings.ts";
 import { proofOnlySkips } from "./run-options.ts";
@@ -326,23 +324,8 @@ async function main(argv: string[]) {
 			}
 			return;
 		}
-		case "improve": {
-			const baseIdx = rest.indexOf("--base");
-			const piRepo = piRepoDir(optionValue(rest, "--pi"));
-			const compact = optionValue(rest, "--compact");
-			const id = need(positional(rest, ["--pi", "--base", "--compact"])[0] ?? (compact ? store.list().filter(replayable).at(-1)?.id : undefined)); // merge and cut needs a job for its trial (#187)
-			refuseNewJob(store); // crew's spending cap (#112); improve's own spend is not counted against it
-			console.log(`Improving from job ${id} (skills in ${piRepo}${compact ? `, merge and cut ${compact}` : ""}); ${SMALL_EDIT_SAMPLES} runs per arm for an edit of at most ${SMALL_EDIT_CHARS} characters, else ${SAMPLES}; cost cap $${IMPROVE_CAP_USD} ...`);
-			const run = await new Improver(store, await createEngine({ ci: false, improve: true }), new GitTrialEnv(), settingsConfigFor(home)).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined, compact);
-			console.log(`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}${run.note ? `  (${run.note})` : ""}`);
-			run.candidates.forEach((e, i) => console.log(`  edit ${i + 1}: ${e.file}: ${e.reason}`));
-			run.checks.forEach((c) => console.log(`  check: ${c.name}  (${c.command})`));
-			run.rejected.forEach((r) => console.log(`  rejected: ${r.why}`));
-			run.arms.forEach((a) => console.log(`  ${a.label}: ${a.why}${a.edit !== undefined && run.winners.includes(a.edit) ? "  <- wins" : ""}`));
-			run.replay.forEach((r) => console.log(`  replay ${r.jobId} edit ${r.edit + 1}: baseline ${r.baseline ?? "-"}, with edit ${r.withEdit ?? "-"}${r.worse ? " (worse: dropped)" : ""}`));
-			if (run.branch) console.log(`  next: review the commit on ${run.branch} in ${piRepo}, then from that folder: git push -u origin ${run.branch} && gh pr create --fill`);
-			return;
-		}
+		case "improve":
+			return improveMain(rest, store, home);
 		case "board":
 			return boardMain(rest, { store, home, getCrew, summary });
 		case "merge":

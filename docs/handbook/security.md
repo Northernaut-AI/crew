@@ -80,7 +80,8 @@ These are defence in depth. They are not a security boundary. Every step, local 
 
 ## crew improve
 
-- Checks never run repository code, with one exception: the test check (`crew-test-command`) runs the repo's test command, only when the trial runs in a sandbox, in its own container. It never runs on the host.
+- Checks never run repository code, with one exception: the test check (`crew-test-command`) runs the job's recorded test command, only when the trial runs in a sandbox and you opted in to tests for that job, in its own container. It never runs on the host. A trial that changes the test setup fails the check without a run.
+- The failed and many-round jobs that the coach also reads are fenced as data, and a board or fix job's issue text is left out.
 - Git helpers and hooks are off.
 - Edits can change only `skills/<name>/SKILL.md`, and not through a symlink.
 - A fingerprint of the real repo runs after each trial.

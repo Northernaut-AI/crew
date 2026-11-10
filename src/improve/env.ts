@@ -127,6 +127,10 @@ export class GitTrialEnv implements TrialEnv {
 		return join(copy, "skills");
 	}
 
+	changedFiles(path: string, from: string, to: string): Promise<string[]> {
+		return new GitActions().changedFiles(path, from, to);
+	}
+
 	commitAll(path: string, message: string): Promise<boolean> {
 		return new GitActions().commitAll(path, message);
 	}

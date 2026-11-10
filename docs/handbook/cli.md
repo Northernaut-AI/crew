@@ -294,7 +294,7 @@ Tests skill edits from a finished job. The coach also reads recent failed and ma
 | --- | --- | --- |
 | `--pi <path>` | `CREW_PI_REPO`, else `~/dev/northernaut-pi` | The northernaut-pi checkout with the skills. The panel uses the same checkout. |
 | `--base <commit>` | the first worker's `headBefore` | The start commit. Use it only for jobs from before crew 0.2. 7 to 40 hex characters. |
-| `--compact <skill>` | off | Merge and cut: one shorter version of `skills/<skill>/SKILL.md`, kept only if it wins the trial. `<job>` is then optional (default: the latest finished, approved job). See [Merge and cut](improve.md#merge-and-cut). |
+| `--compact <skill>` | off | Merge and cut: one shorter version of `skills/<skill>/SKILL.md`, with 5 runs per arm, kept when it is not worse in the trial and in the replay. `<job>` is then optional (default: the latest finished, approved job). See [Merge and cut](improve.md#merge-and-cut). |
 
 Full guide: [crew improve](improve.md).
 
