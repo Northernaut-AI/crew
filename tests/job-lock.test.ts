@@ -185,6 +185,53 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 		assert.deepEqual(readdirSync(dir).sort(), ["j1.lock"], "no temporary file left");
 	});
 
+	test("#239 review: the temporary file is gone after the link, and a removal that fails never turns a taken lock into an error", async (t) => {
+		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		assert.deepEqual(await withJobLock(dir, "j1", async () => readdirSync(dir)), ["j1.lock"], "linked: only the lock is left while held");
+		assert.deepEqual(readdirSync(dir), [], "and nothing after");
+		const real = fs.rmSync;
+		t.mock.method(fs, "rmSync", (path: string, o?: fs.RmOptions) => {
+			if (path.endsWith(".tmp")) throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${path}'`), { code: "EPERM" }); // a virus scan has it open
+			return real(path, o);
+		});
+		syncBuiltinESMExports();
+		try {
+			assert.equal(await withJobLock(dir, "j1", async () => "ran"), "ran", "taken and let go, whatever the removal did");
+			lockAs(dir, "j1");
+			await assert.rejects(withJobLock(dir, "j1", async () => "ran"), /being run by another crew process \(pid 4242\)/, "a held lock is still refused as held, not as EPERM");
+		} finally {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		}
+		const left = readdirSync(dir).filter((f) => f.endsWith(".tmp"));
+		assert.equal(left.length, 2, "two temporary files left");
+		rmSync(join(dir, "j1.lock"));
+		const old = new Date(Date.now() - 120_000);
+		utimesSync(join(dir, left[0]), old, old); // left by a crash two minutes ago; the other is younger than a minute
+		writeFileSync(join(dir, "j2.lock.x.tmp"), ""); // another lock's
+		utimesSync(join(dir, "j2.lock.x.tmp"), old, old);
+		await withJobLock(dir, "j1", async () => {});
+		assert.deepEqual(readdirSync(dir).sort(), [left[1], "j2.lock.x.tmp"].sort(), "the take swept only this lock's temporary file older than a minute");
+	});
+
+	test("#239 review: a temporary file that a failed write left half written is removed", async (t) => {
+		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
+		const real = fs.writeFileSync;
+		t.mock.method(fs, "writeFileSync", (path: string, data: string, o?: fs.WriteFileOptions) => {
+			if (!String(path).endsWith(".tmp")) return real(path, data, o);
+			real(path, data.slice(0, 5), o);
+			throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+		});
+		syncBuiltinESMExports();
+		try {
+			await assert.rejects(withJobLock(dir, "j1", async () => "ran"), /ENOSPC/);
+		} finally {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		}
+		assert.deepEqual(readdirSync(dir), [], "no temporary file and no lock left");
+	});
+
 	test("a lock is released only if it is still ours", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "crew-lock-"));
 		await withJobLock(dir, "j1", async () => lockAs(dir, "j1")); // another process took it over meanwhile

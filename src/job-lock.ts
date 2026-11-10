@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -27,7 +27,11 @@ const cancelFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cancel`
 const capFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cap`);
 const undenyFile = (dir: string, id: string) => join(dir, `${safeId(id)}.undeny`);
 
-/** A lock file that does not parse is being written by its taker (only with the `wx` fallback of `createWhole`) while it is younger than this. */
+/**
+ * A lock file that does not parse is being written by its taker (only with the `wx` fallback of `createWhole`) while it is younger than this.
+ * shortcut: the age is the file's mtime against this machine's clock; on a network share with a clock more than 2 s off, or a write that
+ * stalls past 2 s, a lock still being written counts as stale (review M2). Upgrade: judge it by this process's own clock across two looks.
+ */
 const PARTIAL_MS = 2_000;
 
 /**
@@ -56,21 +60,55 @@ export function lockHolder(dir: string, id: string): number | undefined {
 	return typeof state === "number" ? state : undefined;
 }
 
+/** A temporary lock file left by a crash this long ago is removed at the next take of that lock (its writer would be done by then). */
+const TEMP_LEFT_MS = 60_000;
+const tempOf = (file: string) => `${file}.${randomUUID()}.tmp`;
+
+/** Best effort: a temporary file that cannot be removed now (Windows: open in an indexer or a virus scan) is harmless, as no lister reads it. */
+const dropTemp = (tmp: string): void => {
+	try {
+		rmSync(tmp, { force: true });
+	} catch {
+		// left for the sweep at a later take (sweepTemps)
+	}
+};
+
+/** Removes this lock's temporary files that a crash left more than a minute ago. Best effort, as `dropTemp`. */
+function sweepTemps(dir: string, id: string): void {
+	try {
+		for (const name of readdirSync(dir)) {
+			if (!name.startsWith(`${id}.lock.`) || !name.endsWith(".tmp")) continue;
+			try {
+				if (Date.now() - statSync(join(dir, name)).mtimeMs >= TEMP_LEFT_MS) dropTemp(join(dir, name));
+			} catch {
+				// gone meanwhile
+			}
+		}
+	} catch {
+		// the folder cannot be listed now: the next take tries again
+	}
+}
+
 /**
  * Creates `file` holding `data` only if no such file exists (EEXIST), and never half written (#239): the data goes to a temporary file of
  * its own, which is linked into place in one step. Where the file system has no hard links (FAT, some network shares), the old exclusive
- * create, whose short half-written moment `lockState` counts as held.
+ * create, whose short half-written moment `lockState` counts as held. Only the link (or that create) decides: removing the temporary file is
+ * best effort, so it never turns a lock taken into an error nor hides EEXIST (review I1).
  */
 function createWhole(file: string, data: string): void {
-	const tmp = `${file}.${randomUUID()}.tmp`;
-	writeFileSync(tmp, data, { flag: "wx" });
+	const tmp = tempOf(file);
 	try {
-		linkSync(tmp, file);
-	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "EEXIST") throw e;
-		writeFileSync(file, data, { flag: "wx" }); // any other link error: the fallback reports a real one itself
+		writeFileSync(tmp, data, { flag: "wx" });
+		try {
+			linkSync(tmp, file);
+		} catch (e) {
+			if ((e as NodeJS.ErrnoException).code === "EEXIST") throw e;
+			// shortcut: every other link error falls back, also a passing EPERM on NTFS, which opens the short half-written moment again
+			// (the 2 s rule covers it; review M5). Upgrade: fall back only on ENOTSUP, ENOSYS, EPERM, EXDEV and EISDIR, and retry the rest.
+			writeFileSync(file, data, { flag: "wx" });
+		}
 	} finally {
-		rmSync(tmp, { force: true });
+		dropTemp(tmp); // also a temporary file that a failed write (ENOSPC, EIO) left half written
 	}
 }
 
@@ -98,6 +136,9 @@ function takeOverStale(dir: string, id: string, token: string): void {
 	}
 	try {
 		// Only a stale one: "gone" removes nothing, as a lock another process created since this one looked would go (#239).
+		// shortcut: between this look and the remove, a holder paused 30 s or more can come back and beat, or let go so a third process links a
+		// new lock; that live lock goes (review M1; the spending path has the stillHeld fence). Upgrade: rename the stale lock aside, read its
+		// token again, and link it back if it is not the stale one.
 		if (lockState(dir, id) === "stale") rmSync(lockFile(dir, id), { force: true });
 	} finally {
 		try {
@@ -113,6 +154,7 @@ function take(dir: string, id: string, token: string): void {
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
 			createWhole(file, JSON.stringify({ token, pid: process.pid, startedAt: new Date().toISOString() }));
+			sweepTemps(dir, id);
 			return;
 		} catch (e) {
 			if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
