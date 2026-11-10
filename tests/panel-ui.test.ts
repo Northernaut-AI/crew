@@ -470,6 +470,10 @@ describe("panel UI files", () => {
 		assert.match(js, /JSON\.stringify\(pathRows\(\)\) !== \$\("#rm-rows"\)\.dataset\.initial/, "#264: the Tier 2 path rows count as a change");
 		assert.match(ui("riskmap.js"), /id="rm-rows" aria-label="Your paths" data-initial="\$\{esc\(JSON\.stringify\(own\)\)\}"/, "the rows the page was drawn with");
 		assert.match(new RegExp("export async function saveSettingsForm\\([^]*?\\n\\}").exec(js)![0], /state\.settingsShown = null;/, "Save changes: drawn again from what it saved, nothing carried");
+		const both = new RegExp("async function saveBoth\\([^]*?\\n\\}").exec(js)![0];
+		assert.match(both, /history\.replaceState\(null, "", "#settings\/tier2"\);\n\tdispatchEvent\(new HashChangeEvent\("hashchange"\)\);/, "#286: a refused path shows its section in the entry the prompt held, and draws the page");
+		assert.doesNotMatch(both, /location\.hash/, "#286: no new history entry");
+		assert.match(both, /catch \(e\) \{\n\t\tcarried = null;[^\n]*\n\t\tthrow e;/, "#286: a save that throws leaves no carried rows behind");
 		for (const f of ["saveRiskMapForm", "removePrecedent"]) assert.match(new RegExp(`export async function ${f}\\([^]*?\\n\\}`).exec(js)![0], /redrawKeepingChanges\(\);/, `${f}: drawn again, with the unsaved changes kept`);
 		assert.match(ui("riskmap-edit.js"), /redrawKeepingChanges\(\);[^\n]*\n\twindow\.dispatchEvent\(new Event\("crew:render"\)\);\n\}\nlet saving/, "Remove and Put back draw again too, with them kept");
 		assert.match(new RegExp("export async function leaveChoice\\([^]*?\\n\\}").exec(js)![0], /if \(target === null\) return;[^\n]*\n\tleaveTo = null;/, "#238 review: a second tap on Save or Discard does nothing, so the next leave still asks");

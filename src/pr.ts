@@ -147,6 +147,9 @@ export function mergeBlockers(pr: PrView, info: RepoInfo): string[] {
 export const conflicted = (pr: Pick<PrView, "mergeable" | "mergeStateStatus">): boolean =>
 	pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY" || (pr.mergeStateStatus === "BEHIND" && pr.mergeable !== "UNKNOWN");
 
+/** The label a person puts on a PR to stop crew from merging it. */
+export const HOLD_LABEL = "crew:hold";
+
 /** Never --admin, never --auto. --match-head-commit: the merge fails if the branch moved after the human looked. */
 export const mergeArgs = (n: number, slug: string, method: MergeMethod, sha: string): string[] => ["pr", "merge", String(n), "-R", slug, `--${method}`, "--match-head-commit", sha, "--delete-branch"];
 
@@ -195,11 +198,13 @@ async function gh(args: string[], exec: GhExec, cwd: string): Promise<string> {
 /** Checks everything again, because the page may be stale, then merges exactly commit `sha`. `repo`: a checkout (its origin), or the PR's repo. */
 export async function mergePr(repo: string | GitHubRepo, n: number, sha: string, method: MergeMethod | undefined, exec: GhExec, cwd: string): Promise<string> {
 	const { slug } = typeof repo === "string" ? await originRepo(repo, exec) : repo;
-	const [pr, info] = await Promise.all([
+	const [pr, info, labels] = await Promise.all([
 		gh(["pr", "view", String(n), "-R", slug, "--json", PR_FIELDS], exec, cwd).then((o) => json<PrView>(o, "pr view")),
 		gh(["repo", "view", slug, "--json", REPO_FIELDS], exec, cwd).then((o) => json<RepoInfo>(o, "repo view")),
+		gh(["pr", "view", String(n), "-R", slug, "--json", "labels"], exec, cwd).then((o) => json<{ labels?: { name: string }[] }>(o, "pr view labels")), // read again here: the page's board data can be a minute old (#286)
 	]);
 	if (pr.headRefOid !== sha) throw new Error(`PR #${n} moved after you looked: it is now at ${pr.headRefOid.slice(0, 7)}. Look again, then accept.`);
+	if (labels.labels?.some((l) => l.name === HOLD_LABEL)) throw new Error(`PR #${n} has the ${HOLD_LABEL} label: a person put it there to stop merging. Take the label off on GitHub, then merge.`);
 	const blockers = mergeBlockers(pr, info);
 	if (blockers.length) throw new Error(`PR #${n} cannot merge: ${blockers.join("; ")}.`);
 	const methods = mergeMethods(info);

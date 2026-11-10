@@ -21,7 +21,7 @@ import { CI_GLOBS } from "./list-stops.ts";
 import { jobTier2Globs, tier2Hits } from "./ci-checks.ts";
 import { ciGlobsAt } from "./ci-refs.ts";
 import { changeRequested, checkRuns, green, mergeCommit, noCiNow, onBranch, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
-import { FULL_SHA, type GhExec, type GitHubRepo, mergePr, prOfUrl } from "./pr.ts";
+import { FULL_SHA, type GhExec, type GitHubRepo, HOLD_LABEL, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
 import { autoMergeFor, folderKey, readSettings } from "./settings.ts";
 import type { Store } from "./store.ts";
@@ -97,8 +97,7 @@ export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
 	return !why;
 }
 
-/** The label a person puts on a PR to stop crew from merging it. */
-export const HOLD_LABEL = "crew:hold";
+export { HOLD_LABEL }; // defined in pr.ts, where `mergePr` checks it too (#286)
 
 type PrNow = Awaited<ReturnType<typeof readListPr>>;
 
