@@ -1,5 +1,5 @@
 /**
- * Probes of a loaded northernaut-pi gate-rules module, for the durable and Claude Code gates (`src/engines/durable-gate.ts`): does it take
+ * Probes of a loaded northernaut-pi gate-rules module, for the durable and Claude Code gates (`src/engines/durable-gate.ts` re-exports them): does it take
  * an argument newer rules read? An error or an unexpected answer is no (fails closed).
  */
 
@@ -37,3 +37,36 @@ export function takesBash(rules: Pick<GateRules, "outsidePathsInCommand" | "Real
  * behaviour if a version ever ships one without the other.
  */
 export const takesCrew = (rules: object): boolean => typeof (rules as { recursiveCredentialRead?: unknown }).recursiveCredentialRead === "function";
+
+/** northernaut-pi 3d637f0's credential checks (#53): remote URLs and git config files with a token, home credential files, Pi's read tools. */
+export const CREDENTIAL_RULE_NAMES = ["changesFolder", "printsRemoteUrl", "gitConfigReads", "homeCredentialPaths", "toolReadsCredential"] as const;
+/** Do these rules have them? Without them `readOnlyCommand` gives no read-only shortcut and a read tool is refused (fails closed). */
+export const checksCredentialLeaks = (rules: object): boolean => CREDENTIAL_RULE_NAMES.every((n) => typeof (rules as Record<string, unknown>)[n] === "function");
+
+/**
+ * Do these rules take `{ add, exclude }` (northernaut-pi ADR 0004)? Rules from before read the object as no added globs at all, which
+ * would drop crew's globs, so with them crew passes the plain list and no excludes: the excludes do nothing, which fails safe.
+ */
+export function takesTier2Exclude(rules: GateRules): boolean {
+	try {
+		return typeof rules.tier2Globs === "function" && !rules.tier2Globs(NO_MAP, { add: [], exclude: ["package.json"] }).includes("package.json");
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Do these rules check a read through the gate's resolver (northernaut-pi 3edf66f, #43: a word that leads to an environment file through
+ * a symlink, a recursive read from `/` or `/proc`)? Older rules ignore the argument, and the probe sees that they never used it.
+ */
+export function takesResolver(rules: Pick<GateRules, "isReadOnly" | "RealPaths" | "FS_BUDGET">): boolean {
+	try {
+		let used = false;
+		const real = new rules.RealPaths(rules.FS_BUDGET) as object;
+		const fsr = new Proxy(real, { get: (t, p) => ((used = true), typeof Reflect.get(t, p) === "function" ? (Reflect.get(t, p) as (...a: unknown[]) => unknown).bind(t) : Reflect.get(t, p)) });
+		rules.isReadOnly("cat crew-resolver-probe", NO_MAP, true, process.platform, fsr);
+		return used;
+	} catch {
+		return false;
+	}
+}

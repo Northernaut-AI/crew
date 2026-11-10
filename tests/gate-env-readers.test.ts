@@ -93,10 +93,10 @@ describe("review N2: rules too old for the layers are reported, not silent", () 
 		return dir;
 	}
 
-	test("layersRulesProblem: none for 6438b4f rules; plain words for older or missing ones", async () => {
+	test("layersRulesProblem: none for 3d637f0 rules; plain words for older or missing ones", async () => {
 		assert.equal(await layersRulesProblem(fakePiRepo()), undefined);
 		const old = oldPiRepo();
-		assert.match((await layersRulesProblem(old)) ?? "", new RegExp(`^your northernaut-pi \\(${old.replaceAll("\\", "\\\\")}\\) is older than crew needs \\(6438b4f: no .*printsEnvironment.*\\); crew asks you for every command it cannot check; update it with \`pi update\``));
+		assert.match((await layersRulesProblem(old)) ?? "", new RegExp(`^your northernaut-pi \\(${old.replaceAll("\\", "\\\\")}\\) is older than crew needs \\(3d637f0: no .*printsEnvironment.*\\); crew asks you for every command it cannot check; update it with \`pi update\``));
 		assert.match((await layersRulesProblem(join(tmpdir(), "no-such-pi"))) ?? "", /^crew found no northernaut-pi gate rules at .*; crew asks you for every command it cannot check/);
 		const env = await envReaderFor(mkdtempSync(join(tmpdir(), "crew-cwd-")), old);
 		assert.equal(env("npm test"), true, "the behaviour stays fail-closed");

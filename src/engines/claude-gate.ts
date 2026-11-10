@@ -1,7 +1,8 @@
 /**
  * Crew's permission gate for one Claude Code tool call (#172, ADR 0021), for the PreToolUse hook in claude-gate-hook.ts. Claude Code's
  * tool names map to the gate's: `Bash` is `bash` with its command, `Edit`, `Write` and `NotebookEdit` are `edit`/`write` with their
- * path, `Read`, `Glob` and `Grep` get the crew-state check and must stay inside the project and crew's skills plugin, `Skill` may load
+ * path, `Read`, `Glob` and `Grep` get the crew-state check and must stay inside the project and crew's skills plugin, then the gate's
+ * checks for Pi's `read`, `find` and `grep` tools (a home credential file, a token URL, a credential file a grep reaches), `Skill` may load
  * only crew's skills, and every other tool is refused. Then the same rules as the durable engine (`gateDecision`), with the lists read
  * from the environment exactly as the Pi gate reads them.
  *
@@ -185,6 +186,8 @@ export async function withJev(tool: string, input: unknown, reason: string | und
 /** File changes: the gate's tool name and the input field with the path. */
 const FILE_TOOLS: Record<string, readonly [string, string]> = { Edit: ["edit", "file_path"], Write: ["write", "file_path"], NotebookEdit: ["edit", "notebook_path"] };
 const READ_TOOLS = new Set(["Read", "Glob", "Grep"]);
+/** The Pi tool each reads as: Grep runs rg on hidden files too, as Pi's grep does; Glob lists names, as Pi's find does. */
+const PI_READ_TOOLS: Record<string, string> = { Read: "read", Grep: "grep", Glob: "find" };
 /**
  * Any `..` in a Glob pattern or a Grep glob, not only a whole segment: brace expansion and other glob syntax can build a `..` segment
  * from parts a segment test cannot see (`{..,src}/*`, `{src,..}/*`). A file name with `..` in it is refused too; that fails closed.
@@ -361,7 +364,12 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 		if (out !== undefined) return `crew ${ctx.role} may read only inside the project (${ctx.root}) and crew's skills: ${tool}: ${out}`;
 		if (places.every((p) => p === "plugin")) return undefined; // crew's own copy of the skills: none of crew's state is there
 		if (places.includes("plugin")) return `${tool} call reads the project and crew's skills at once: ${paths.join(", ")}`;
-		return gateDecision({ ...base, tool: tool.toLowerCase() }, rules)?.reason;
+		// As Pi's read, grep and find tools, for each folder it reads: the gate's credential checks (northernaut-pi 3d637f0, #53).
+		for (const path of paths) {
+			const reason = gateDecision({ ...base, tool: PI_READ_TOOLS[tool], input: { ...input, path } }, rules)?.reason;
+			if (reason) return reason;
+		}
+		return undefined;
 	}
 	if (tool === "Skill") return typeof input.skill === "string" && ctx.skills.includes(input.skill) ? undefined : `crew ${ctx.role} may load only crew's skills (${ctx.skills.join(", ") || "none"}): ${String(input.skill)}`;
 	return `tool not allowed in a crew step: ${tool}`;
