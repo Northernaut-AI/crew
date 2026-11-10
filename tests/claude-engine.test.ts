@@ -730,7 +730,7 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		c.push(use("a") + hook("a") + res("a"));
 		assert.deepEqual(stops, [], "answered before its result");
 		c.push(use("b") + hook("c") + res("b") + res("c"));
-		assert.deepEqual(stops, ["the permission gate did not answer tool call b before it ran: crew stopped the step"], "another id's answer does not count; one stop only");
+		assert.deepEqual(stops, ["the permission gate did not answer tool call b before it ran: crew stopped the step (tool: Bash)"], "another id's answer does not count; one stop only");
 		assert.throws(() => c.result([], ""), /did not answer tool call b/);
 		// #195: only crew's PreToolUse hook may run at all.
 		const other = new ClaudeJsonCollector();
@@ -744,42 +744,122 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		assert.equal(markedId(JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: "no mark" } })), undefined);
 	});
 
-	test("only the Skill tool's unknown-skill refusal is a call that never ran; every other unanswered result stops the step (#266)", () => {
+	test("a call Claude Code refuses before the hook never ran: any tool on the exact wrapper, the file tools only when crew's gate allows the input; every other unanswered result stops the step (#266, #287)", () => {
 		const j = (o: object) => `${JSON.stringify(o)}\n`;
-		const use = (id: string, name = "Skill") => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input: { skill: "crew-roles:planner" } }] } });
+		const use = (id: string, name = "Skill", input: object = { skill: "crew-roles:planner" }) => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
 		const res = (id: string, content: unknown, isError = true) => j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } });
 		const wrap = (m: string) => `<tool_use_error>${m}</tool_use_error>`;
 		const unknownSkill = wrap("Unknown skill: crew-roles:planner");
-		const stopsOf = (stream: string) => {
-			const c = new ClaudeJsonCollector();
+		const stopsOf = (stream: string, allows?: (tool: string, input: unknown) => boolean) => {
+			const c = new ClaudeJsonCollector({ allows });
 			const stops: string[] = [];
 			c.onStop = (why) => stops.push(why);
 			c.push(stream);
 			return { c, stops };
 		};
-		const stops = (id: string, stream: string) => assert.match(stopsOf(stream).stops[0] ?? "", new RegExp(`did not answer tool call ${id}`));
-		const refused = stopsOf(use("t1") + res("t1", unknownSkill));
-		assert.deepEqual(refused.stops, [], "Skill: unknown skill");
-		assert.equal(refused.c.toolUses.size, 0, "the call never ran, so it is no tool call");
-		assert.deepEqual(stopsOf(use("t2") + res("t2", [{ type: "text", text: unknownSkill }])).stops, [], "one text block");
-		stops("t3", use("t3", "Edit") + res("t3", wrap("InputValidationError: The required parameter `file_path` is missing")));
-		stops("t4", use("t4", "Nope") + res("t4", wrap("Error: No such tool available: Nope")));
+		const stops = (id: string, stream: string, allows?: (tool: string, input: unknown) => boolean) => assert.match(stopsOf(stream, allows).stops[0] ?? "", new RegExp(`did not answer tool call ${id}`));
+		const passes = (id: string, stream: string, allows?: (tool: string, input: unknown) => boolean) => {
+			const r = stopsOf(stream, allows);
+			assert.deepEqual(r.stops, [], id);
+			assert.equal(r.c.toolUses.size, 0, `${id}: the call never ran, so it is no tool call`);
+		};
+		// (a) Skill, Bash and a tool crew has never heard of: the wrapper alone, with no allows check.
+		passes("t1", use("t1") + res("t1", unknownSkill));
+		passes("t2", use("t2") + res("t2", [{ type: "text", text: unknownSkill }]));
+		passes("t4", use("t4", "Nope", {}) + res("t4", wrap("Error: No such tool available: Nope")));
+		passes("t8", use("t8") + res("t8", wrap("Something else about a skill")));
+		passes("t17", use("t17", "Bash", { command: "ls" }) + res("t17", wrap("Unknown skill: x")));
+		passes("t21", use("t21", "Bash", { command: "ls" }) + res("t21", wrap("InputValidationError: The required parameter `timeout` is invalid")));
+		// (b) The file-system tools: exempt only when crew's gate would allow the same input; no check, a false check and a throw stop.
+		const inProject = { file_path: "/p/a.ts", old_string: "a", new_string: "b" };
+		const seen: unknown[] = [];
+		const allow = (tool: string, input: unknown) => (seen.push([tool, input]), true);
+		for (const tool of ["Edit", "Write", "Read", "NotebookEdit", "Glob", "Grep"]) {
+			const refusal = use("f", tool, inProject) + res("f", wrap("File does not exist. Note: your current working directory is /p. Did you mean x.ts?"));
+			passes(`${tool} allowed`, refusal, allow);
+			stops("f", refusal);
+			stops("f", refusal, () => false);
+			stops("f", refusal, () => {
+				throw new Error("rules broke");
+			});
+		}
+		assert.deepEqual(seen[0], ["Edit", inProject], "the check gets the tool and the input as the model sent them");
+		stops("t3", use("t3", "Edit", {}) + res("t3", wrap("InputValidationError: The required parameter `file_path` is missing")));
 		stops("t19", use("t19", "Write") + res("t19", wrap("InputValidationError: x/../../../home/u/.ssh")));
-		stops("t20", use("t20", "Write") + res("t20", wrap("InputValidationError: x")));
-		stops("t5", use("t5", "Edit") + res("t5", wrap("File does not exist. Note: your current working directory is /p. Did you mean x.ts?")));
-		stops("t6", use("t6", "Edit") + res("t6", wrap("String to replace not found in file.")));
-		stops("t7", use("t7", "Write") + res("t7", wrap("File has not been read yet.")));
-		stops("t8", use("t8") + res("t8", wrap("Something else about a skill")));
-		stops("t9", use("t9") + res("t9", "ok", false));
-		stops("t10", use("t10") + res("t10", unknownSkill, false));
-		stops("t11", use("t11") + res("t11", "permission denied"));
-		stops("t12", use("t12") + res("t12", `output: ${unknownSkill}`));
-		stops("t13", use("t13") + res("t13", `${unknownSkill}${unknownSkill}`));
-		stops("t14", use("t14") + res("t14", ` ${unknownSkill}`));
-		stops("t15", use("t15") + res("t15", [{ type: "image" }, { type: "text", text: unknownSkill }]));
-		stops("t16", use("t16") + res("t16", [{ type: "text", text: "<tool_use_error>Unknown skill: a" }, { type: "text", text: "</tool_use_error>" }]));
-		stops("t18", use("t18") + res("t18", [{ type: "text", text: unknownSkill }, { type: "text", text: "more" }]));
-		stops("t17", use("t17", "Bash") + res("t17", wrap("Unknown skill: x")));
+		stops("t6", use("t6", "Edit", inProject) + res("t6", wrap("String to replace not found in file.")));
+		stops("t7", use("t7", "Write", inProject) + res("t7", wrap("File has not been read yet.")));
+		// (c) The wrapper must be exact, for every tool.
+		for (const tool of ["Skill", "Bash", "Nope"]) {
+			const x = (id: string, content: unknown, isError = true) => use(id, tool, {}) + res(id, content, isError);
+			stops("n1", x("n1", "ok", false));
+			stops("n2", x("n2", unknownSkill, false));
+			stops("n3", x("n3", "permission denied"));
+			stops("n4", x("n4", `output: ${unknownSkill}`));
+			stops("n5", x("n5", `${unknownSkill}${unknownSkill}`));
+			stops("n6", x("n6", ` ${unknownSkill}`));
+			stops("n7", x("n7", [{ type: "image" }, { type: "text", text: unknownSkill }]));
+			stops("n8", x("n8", [{ type: "text", text: "<tool_use_error>Unknown skill: a" }, { type: "text", text: "</tool_use_error>" }]));
+			stops("n9", x("n9", [{ type: "text", text: unknownSkill }, { type: "text", text: "more" }]));
+			stops("n10", x("n10", wrap("a</tool_use_error><tool_use_error>b")));
+			stops("n11", x("n11", wrap("a <tool_use_error> b")));
+			stops("n12", x("n12", undefined));
+		}
+		// (e) The stop message names the tool; an is_error result's text is in it, on one line and cut; a successful result's text never is.
+		const withText = stopsOf(use("m1", "Bash", { command: "ls" }) + res("m1", `permission\ndenied\t${"x".repeat(300)}`)).stops[0];
+		assert.match(withText, /^the permission gate did not answer tool call m1 before it ran: crew stopped the step \(tool: Bash; result: permission denied x{182}\)$/);
+		assert.equal(stopsOf(use("m2", "Read", { file_path: "/p/secret" }) + res("m2", "FILE CONTENTS: hunter2", false)).stops[0], "the permission gate did not answer tool call m2 before it ran: crew stopped the step (tool: Read)");
+		assert.equal(stopsOf(res("m3", "no call", false)).stops[0], "the permission gate did not answer tool call m3 before it ran: crew stopped the step (tool: unknown)", "a result for an id that was never a tool_use");
+		assert.match(stopsOf(use("m4", "Edit", inProject) + res("m4", wrap("File does not exist"))).stops[0], /\(tool: Edit; result: <tool_use_error>File does not exist<\/tool_use_error>\)$/);
+		assert.equal(stopsOf(use("s1", "Bash", {}) + res("s1", "x", false) + use("s2", "Bash", {}) + res("s2", "y", false)).stops.length, 1, "one stop only");
+	});
+
+	test("a hook that ran but failed is never a call that never ran, wrapper or not (#287)", () => {
+		const j = (o: object) => `${JSON.stringify(o)}\n`;
+		const use = (id: string) => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "ls" } }] } });
+		const wrapped = (id: string) => j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "<tool_use_error>PreToolUse:Bash hook error: boom</tool_use_error>", is_error: true }] } });
+		const started = (n: number) => j({ type: "system", subtype: "hook_started", hook_id: `h${n}`, hook_name: "PreToolUse:Bash", hook_event: "PreToolUse" });
+		const response = (n: number, stdout: string) => j({ type: "system", subtype: "hook_response", hook_id: `h${n}`, hook_name: "PreToolUse:Bash", hook_event: "PreToolUse", stdout, outcome: "error" });
+		const stream = (s: string) => {
+			const c = new ClaudeJsonCollector({ allows: () => true });
+			const stops: string[] = [];
+			c.onStop = (why) => stops.push(why);
+			c.push(s);
+			return { c, stops };
+		};
+		const end = j({ type: "result", subtype: "success", result: "done" });
+		// Started and never answered: the wrapper result is exempt on its own, but result() refuses the hook that never answered.
+		assert.throws(() => stream(use("A") + started(1) + wrapped("A") + end).c.result([], ""), /a PreToolUse hook started and never answered as crew's \(h1\)/);
+		// An answer with no crew mark stops at the hook event.
+		const unmarked = stream(use("B") + started(2) + response(2, JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: "boom" } })) + wrapped("B"));
+		assert.match(unmarked.stops[0], /a PreToolUse hook that is not crew's answered/);
+		// An answered call with a wrapper result is still a tool call: not removed, and its gate log line is needed.
+		const answeredCall = stream(use("C") + started(3) + response(3, JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: `ok${gateMark("C")}` } })) + wrapped("C") + end);
+		assert.deepEqual(answeredCall.stops, []);
+		assert.equal(answeredCall.c.toolUses.has("C"), true);
+		assert.throws(() => answeredCall.c.result([], ""), /the permission gate did not see 1 tool call \(C\)/);
+	});
+
+	test("the engine: a refused Edit of a project file whose hook never ran finishes the step; the same refusal for a path outside the project or in crew's state stops it (#287)", async () => {
+		const lines = readFileSync(STEP_STREAM, "utf8").split("\n").filter(Boolean);
+		const refused = (name: string, tool: string, input: object) => {
+			const id = `toolu_${name}`;
+			const file = join(s.dir, `${name}.jsonl`);
+			writeFileSync(file, [lines[0],
+				JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: tool, input }] } }),
+				JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>", is_error: true }] } }),
+				...lines.slice(-2)].join("\n") + "\n");
+			return { id, file };
+		};
+		const inside = refused("edit-in", "Edit", { file_path: join(s.project, "README.md"), old_string: "demo", new_string: "x" });
+		const result = await engine(fakeEnv({ FAKE_CLAUDE_STREAM: inside.file, FAKE_CLAUDE_SKIP: inside.id })).runStep(req());
+		assert.equal(result.toolCalls, 0, "the refused call never ran");
+		assert.match(result.text, /^Done: the readme says demo/);
+		const outside = refused("edit-out", "Edit", { file_path: join(s.dir, "outside.txt"), old_string: "a", new_string: "b" });
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: outside.file, FAKE_CLAUDE_SKIP: outside.id })).runStep(req()), /did not answer tool call toolu_edit-out before it ran: crew stopped the step \(tool: Edit; result: <tool_use_error>File has not been read yet/);
+		const state = refused("read-state", "Read", { file_path: join(s.home, "settings.json") });
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: state.file, FAKE_CLAUDE_SKIP: state.id })).runStep(req()), /did not answer tool call toolu_read-state before it ran/);
+		const bash = refused("bash-bad", "Bash", { command: "ls", timeout: "soon" });
+		assert.equal((await engine(fakeEnv({ FAKE_CLAUDE_STREAM: bash.file, FAKE_CLAUDE_SKIP: bash.id })).runStep(req())).toolCalls, 0, "Bash needs no gate re-check");
 	});
 
 	/** The order and shapes real 2.1.319 runs printed with --include-hook-events (Windows, phase 1): ids and text made up here. */
@@ -815,7 +895,7 @@ describe("Claude Code's stream and its errors (#172)", () => {
 
 		test("a hook answer after its call's result stops the step", () => {
 			const { stops } = run(use("A", "Bash", { command: "ls" }) + started(1, "Bash") + allowed(1, "Bash", "A") + use("B", "Read", {}) + started(2, "Read") + resultOf("B", "secret") + denied(2, "Read", "B"));
-			assert.deepEqual(stops, ["the permission gate did not answer tool call B before it ran: crew stopped the step"]);
+			assert.deepEqual(stops, ["the permission gate did not answer tool call B before it ran: crew stopped the step (tool: Read)"]);
 		});
 
 		test("the mark in a tool result or in assistant text does not count as an answer", () => {
