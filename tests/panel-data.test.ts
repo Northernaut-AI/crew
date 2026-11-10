@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { boardLockFile } from "../src/board.ts";
 import { boardState, listFolders, listImprove, listJobs, listRuns, listWorktrees, prBases, runningSteps, timeline } from "../src/panel/data.ts";
 import type { Job, Step } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 describe("panel PR bases", () => {
 	const refs = ["aaa\trefs/heads/alpha", "bbb\trefs/heads/crew/j1", "ccc\trefs/heads/main", "ddd\trefs/heads/release/1.2", "eee\trefs/heads/bad;name", "warning: something on stderr", ""].join("\n");
@@ -32,7 +33,7 @@ const job = (id: string, o: Partial<Job> = {}): Job => ({
 });
 
 function home() {
-	const h = mkdtempSync(join(tmpdir(), "panel-data-"));
+	const h = tempDir("panel-data-");
 	for (const d of ["jobs", "improve", "worktrees", "panel/runs"]) mkdirSync(join(h, d), { recursive: true });
 	return h;
 }
@@ -182,7 +183,7 @@ describe("panel data", () => {
 
 describe("panel folder browser", () => {
 	const tree = () => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "panel-folders-")));
+		const root = realpathSync(tempDir("panel-folders-"));
 		for (const d of ["plain", ".hidden", "hub/.git", "lab/.git", "wt"]) mkdirSync(join(root, d), { recursive: true });
 		writeFileSync(join(root, "hub/.git/config"), '[remote "origin"]\n\turl = https://github.com/acme/hub.git\n');
 		writeFileSync(join(root, "lab/.git/config"), '[remote "origin"]\n\turl = https://gitlab.example/acme/lab.git\n');
@@ -236,7 +237,7 @@ describe("panel folder browser", () => {
 
 	test("a symlink that leaves the root is not listed and cannot be opened", () => {
 		const root = tree();
-		const out = realpathSync(mkdtempSync(join(tmpdir(), "panel-out-")));
+		const out = realpathSync(tempDir("panel-out-"));
 		// Junctions: Windows makes them with no Developer Mode or admin, which a symlink needs (EPERM, #82). Elsewhere the type is ignored.
 		symlinkSync(out, join(root, "escape"), "junction");
 		symlinkSync(join(root, "plain"), join(root, "inside"), "junction");
@@ -259,7 +260,7 @@ describe("panel folder browser", () => {
 
 describe("panel timeline folder", () => {
 	test("a worktree job's entries name the checkout it came from", () => {
-		const h = mkdtempSync(join(tmpdir(), "panel-tl-"));
+		const h = tempDir("panel-tl-");
 		mkdirSync(join(h, "jobs"), { recursive: true });
 		const step = { role: "planner", round: 1, status: "done", model: "m", cost: 0, startedAt: "2026-11-02T10:00:00Z", output: "x" };
 		writeFileSync(join(h, "jobs", "j.json"), JSON.stringify({ id: "j202611021906ab12", task: "t", repo: "/h/worktrees/w", baseRepo: "/h/p/app", branch: "b", status: "done", round: 1, steps: [step], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:00Z", updatedAt: "" }));

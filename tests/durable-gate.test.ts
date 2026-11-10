@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { gateDecision, type GateRules, takesResolver, tier2Refused } from "../src/engines/durable-gate.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 import * as rulesAb2a368 from "./fixtures/gate-rules-ab2a368.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const GATE_BLOCK = /blocked|may not send work outside|may not read or change crew's own state|not approved/i;
-const cwd = mkdtempSync(join(tmpdir(), "crew-gate-"));
-after(() => rmSync(cwd, { recursive: true, force: true }));
+const cwd = tempDir("crew-gate-");
 
 const bash = (command: string, over: { role?: string; allowedCommands?: string[]; grantedCommands?: string[]; tier2Globs?: string[] } = {}) =>
 	gateDecision({ ...over, tool: "bash", command, cwd, role: over.role ?? "worker", input: { command } }, rules);
@@ -70,8 +69,7 @@ describe("gateDecision (permission-gate rules minus Jev)", () => {
 	});
 
 	test("crew's state by resolved path, from a job worktree: `../../panel/token`, a `cd`, and the read tool (northernaut-pi #22)", () => {
-		const home = mkdtempSync(join(tmpdir(), "crew-home-"));
-		after(() => rmSync(home, { recursive: true, force: true }));
+		const home = tempDir("crew-home-");
 		const wt = join(home, "worktrees", "crew-j1");
 		mkdirSync(join(home, "panel"), { recursive: true });
 		mkdirSync(wt, { recursive: true });

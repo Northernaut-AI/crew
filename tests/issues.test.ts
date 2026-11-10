@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
@@ -12,9 +11,9 @@ import { plannerPrompt, reproducerPrompt, reviewerPrompt, workerPrompt } from ".
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Finding, Job, StepRequest, StepResult } from "../src/types.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const home = mkdtempSync(join(tmpdir(), "crew-issues-"));
-after(() => rmSync(home, { recursive: true, force: true }));
+const home = tempDir("crew-issues-");
 
 const block = (items: unknown) => `\`\`\`crew-issues\n${JSON.stringify(items)}\n\`\`\``;
 const good = { kind: "bug", title: "Totals round down", where: "src/cart.ts:12", impact: "Carts of 3 items show the wrong total.", fix: "Round after summing." };
@@ -399,7 +398,7 @@ test("a filing error keeps gh's reason, not the command with the model's title",
 // Windows cannot run the fake gh script and would find the real gh.exe: real issues, with a real login.
 describe("GitHub issue actions", { skip: process.platform === "win32" ? "the fake gh is a shell script; Windows would run the real gh" : false }, () => {
 	const withGh = async (script: string, fn: (calls: string, dir: string) => Promise<void>) => {
-		const dir = mkdtempSync(join(home, "gh-"));
+		const dir = tempDir("gh-", home);
 		const calls = join(dir, "calls");
 		writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> "${calls}"\n${script}\n`, { mode: 0o755 });
 		execFileSync("git", ["init", "-q"], { cwd: dir });

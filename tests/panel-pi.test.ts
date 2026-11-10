@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { Exec } from "../src/panel/health.ts";
 import { listPiSessions, listSkills, parseModelList, piBranches } from "../src/panel/pi.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "panel-pi-"));
+const tmp = () => tempDir("panel-pi-");
 
 describe("panel pi view", () => {
 	test("sessions: newest first, only .jsonl, names are relative", () => {

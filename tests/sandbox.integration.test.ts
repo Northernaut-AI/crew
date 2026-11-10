@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ensureSandbox, hostUser, removeSandbox, sandboxRoot, sandboxRunArgs } from "../src/sandbox.ts";
 import { skipOrFail } from "./e2e/pi-env.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const docker = (args: string[], timeout = 30_000) => spawnSync("docker", args, { encoding: "utf8", timeout, windowsHide: true });
 /** Only for a failure message: who the container runs as and what it sees of its mounts (#60 is not verified on macOS). */
@@ -16,15 +16,13 @@ test("sandbox container: writes reach the job folder, no network, nothing else o
 	// Exit code only, with a timeout: a missing or stopped daemon never hangs the suite.
 	const info = docker(["info"]);
 	if (info.status !== 0) return skipOrFail(t, `Docker is not available (docker info: ${info.error?.message ?? `exit ${info.status}`})`);
-	const dir = mkdtempSync(join(tmpdir(), "crew sbx-"));
-	const outside = mkdtempSync(join(tmpdir(), "crew-outside-"));
+	const dir = tempDir("crew sbx-");
+	const outside = tempDir("crew-outside-");
 	const marker = `crew-secret-${process.pid}-${Date.now()}`;
 	writeFileSync(join(outside, marker), "host only");
 	const name = `crew-it${process.pid}`;
 	t.after(async () => {
 		await removeSandbox(name).catch(() => undefined);
-		rmSync(dir, { recursive: true, force: true });
-		rmSync(outside, { recursive: true, force: true });
 	});
 	// The folder crew mounts, as ensureSandbox does: on macOS tmpdir() is under /var, a link to /private/var (#60, as #31).
 	const run = docker(sandboxRunArgs(name, sandboxRoot(dir), { image: "node:24-bookworm-slim", network: "none" }, undefined, hostUser()), 10 * 60_000);
@@ -53,7 +51,7 @@ const git = (cwd: string, ...args: string[]) => {
 test("sandbox container: .git is read-only for a checkout and for a worktree (crew board); git still works", { timeout: 15 * 60_000 }, async (t) => {
 	const info = docker(["info"]);
 	if (info.status !== 0) return skipOrFail(t, `Docker is not available (docker info: ${info.error?.message ?? `exit ${info.status}`})`);
-	const base = realpathSync(mkdtempSync(join(tmpdir(), "crew sbxgit-"))); // as above: the real path, so host git and the mounts name the same folders
+	const base = realpathSync(tempDir("crew sbxgit-")); // as above: the real path, so host git and the mounts name the same folders
 	const repo = join(base, "repo");
 	const wt = join(base, "wt dir");
 	git(base, "init", "-q", "-b", "main", repo);
@@ -65,7 +63,6 @@ test("sandbox container: .git is read-only for a checkout and for a worktree (cr
 	const ids = [`it${process.pid}d`, `it${process.pid}w`];
 	t.after(async () => {
 		for (const id of ids) await removeSandbox(`crew-${id}`).catch(() => undefined);
-		rmSync(base, { recursive: true, force: true });
 	});
 
 	for (const [id, folder, gitPath] of [[ids[0], repo, "/work/.git"], [ids[1], wt, "/repo.git"]]) {

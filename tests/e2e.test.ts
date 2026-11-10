@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { TestContext } from "node:test";
@@ -16,17 +15,16 @@ import { Store } from "../src/store.ts";
 import type { StepRequest } from "../src/types.ts";
 import { makePiHome, piCommand, skipOrFail } from "./e2e/pi-env.ts";
 import type { FauxScript } from "./e2e/pi-env.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** Real Pi 1.4.0 with a scripted model. Sets Pi's environment for this process and restores it after the test. */
 function setup(t: TestContext, script: FauxScript) {
 	const pi = makePiHome(script);
 	const saved = Object.fromEntries(Object.keys(pi.env).map((k) => [k, process.env[k]]));
 	Object.assign(process.env, pi.env);
-	const dir = mkdtempSync(join(tmpdir(), "crew-e2e-"));
+	const dir = tempDir("crew-e2e-");
 	t.after(() => {
 		for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
-		rmSync(dir, { recursive: true, force: true });
-		rmSync(pi.agentDir, { recursive: true, force: true });
 	});
 	return { ...pi, dir };
 }

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { localPlanStop, unattendedPushStop } from "../src/flow-stops.ts";
 import { type FileChange, needsPerson } from "../src/list-stops.ts";
 import { boardJobOptions } from "../src/board-cli.ts";
@@ -11,14 +10,15 @@ import { filterKeepsGate, gateProven, gitRepoOf, piGlob } from "../src/gate-proo
 import { hooksGlob, ignoredPaths } from "../src/git-base.ts";
 import { execFileSync } from "node:child_process";
 import type { Actions, Job } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #188, ADR 0024: one exact stop list for every unattended change, and the skips on by default with a gate. */
-const tmp = mkdtempSync(join(tmpdir(), "crew-stop-list-"));
+const tmp = tempDir("crew-stop-list-");
 
 /** Windows without Developer Mode cannot make a file symlink (a folder gets a junction instead): such a test skips there, and says why; elsewhere it always runs. */
 function canLinkFiles(): boolean {
 	if (process.platform !== "win32") return true;
-	const dir = mkdtempSync(join(tmpdir(), "crew-link-probe-"));
+	const dir = tempDir("crew-link-probe-");
 	try {
 		writeFileSync(join(dir, "a"), "");
 		symlinkSync(join(dir, "a"), join(dir, "b"));
@@ -27,11 +27,9 @@ function canLinkFiles(): boolean {
 		if ((e as NodeJS.ErrnoException).code === "EPERM") return false;
 		throw e;
 	} finally {
-		rmSync(dir, { recursive: true, force: true });
 	}
 }
 const NO_FILE_LINKS = canLinkFiles() ? false : "Windows without the privilege to make a file symlink (Developer Mode, or SeCreateSymbolicLinkPrivilege)";
-after(() => rmSync(tmp, { recursive: true, force: true }));
 let n = 0;
 /** Pi's settings in a new agent folder, with the gate's package installed where Pi puts each real source of it (fix round 4: the files must exist). */
 function installedPi(settings: object): string {

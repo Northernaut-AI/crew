@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { checkModelSetting, type CrewConfig, DEFAULTS, layerModels, loadConfig, validateConfig, withJobModels } from "../src/config.ts";
@@ -15,6 +14,7 @@ import type { StepRequest } from "../src/types.ts";
 import { collectModels, fallbackNotes as uiFallbackNotes, modelRows } from "../src/panel/ui/models.js";
 import { FakeDocker } from "./fake-docker.ts";
 import { type Reply, tinyCrew, PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** What PiEngine throws when Pi ends a run on a provider error: stopReason "error" and the provider's errorMessage (#117). */
 const modelError = (message: string, cost = 0): StepError => Object.assign(new Error(`pi run did not finish cleanly (stopReason error: ${message})`), { stopReason: "error", modelError: message, ...(cost ? { cost } : {}) });
@@ -105,7 +105,7 @@ describe("the fallback setting (#117)", () => {
 	});
 
 	test(".crew.json can set one, checked the same way; CREW_MODELS (CI) has none", () => {
-		const repo = mkdtempSync(join(tmpdir(), "crew-fb-"));
+		const repo = tempDir("crew-fb-");
 		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ models: { worker: { model: "anthropic/claude-sonnet-5-5", fallback: "zai/glm-5.3" } } }));
 		assert.deepEqual(loadConfig(repo).fallbacks, { worker: "zai/glm-5.3" });
 		assert.deepEqual(loadConfig(repo, { ...DEFAULTS.models }).fallbacks, {});

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, gitIn, run } from "../src/actions.ts";
 import { assertConfig, ownConfig, pinConfig } from "../src/git-guard.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
 
@@ -27,7 +27,7 @@ const touch = (file: string) => writeFileSync(file, "a\n"); // same size and con
 
 describe("the job tree's git config (#80)", { skip: process.platform === "win32" ? "the marking filter quotes for sh" : false }, () => {
 	test("a filter a step adds to the checkout's config stops crew's status, add and commit before it runs", async () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const root = tempDir("crew-guard-");
 		const dir = repo(root, "r");
 		await pinConfig(gitIn, dir);
 		const a = new GitActions();
@@ -43,7 +43,7 @@ describe("the job tree's git config (#80)", { skip: process.platform === "win32"
 	});
 
 	test("any other key a step adds counts too: a Git LFS extension is a command as well", async () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const root = tempDir("crew-guard-");
 		const dir = repo(root, "r");
 		await pinConfig(gitIn, dir);
 		git(dir, "config", "lfs.extension.foo.clean", "/tmp/x.sh");
@@ -56,7 +56,7 @@ describe("the job tree's git config (#80)", { skip: process.platform === "win32"
 	});
 
 	test("a repo a step creates inside the checkout is refused; one that was there at the start is checked too", async () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const root = tempDir("crew-guard-");
 		const dir = repo(root, "r");
 		const old = repo(dir, "old");
 		await pinConfig(gitIn, dir);
@@ -76,7 +76,7 @@ describe("the job tree's git config (#80)", { skip: process.platform === "win32"
 	});
 
 	test("a gitlink set to ignore=none in .gitmodules: the check reads its config before any git enters it", async () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const root = tempDir("crew-guard-");
 		const dir = repo(root, "r");
 		const sub = repo(dir, "sub");
 		git(dir, "add", "sub");
@@ -93,13 +93,13 @@ describe("the job tree's git config (#80)", { skip: process.platform === "win32"
 	});
 
 	test("no pin is a refusal, not a pin: a missing record must not let a step's config through", async () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const root = tempDir("crew-guard-");
 		const dir = repo(root, "r");
 		await assert.rejects(new GitActions().uncommitted(dir), /crew has no record of the git config of .* from when the job started/);
 	});
 
 	test("jobs that start at once keep every pin; a folder that is gone loses its pin", async () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const root = tempDir("crew-guard-");
 		const dirs = ["a", "b", "c", "d"].map((n) => repo(root, n));
 		await Promise.all(dirs.map((d) => pinConfig(gitIn, d)));
 		for (const d of dirs) await assertConfig(gitIn, d);
@@ -111,7 +111,7 @@ describe("the job tree's git config (#80)", { skip: process.platform === "win32"
 	});
 
 	test("ownConfig reads the repo's own config and its include files, not the global one", async () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const root = tempDir("crew-guard-");
 		const dir = repo(root, "r");
 		writeFileSync(join(dir, ".git", "more"), "[filter \"g\"]\n\tsmudge = cat\n");
 		git(dir, "config", "include.path", "more");
@@ -130,7 +130,7 @@ describe("the job tree's git config (#80)", { skip: process.platform === "win32"
 	});
 
 	test("approve on your own checkout commits tracked changes and what you staged, not untracked notes", async () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-guard-"));
+		const root = tempDir("crew-guard-");
 		const dir = repo(root, "r");
 		await pinConfig(gitIn, dir);
 		const a = new GitActions();

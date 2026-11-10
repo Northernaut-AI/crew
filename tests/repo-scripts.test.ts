@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS } from "../src/config.ts";
 import { stepEnv } from "../src/engine.ts";
@@ -13,14 +12,9 @@ import { allowedScriptName, bodyRuns, MAX_REPO_COMMANDS, npmScriptShell, repoCom
 import { checkSettings, updateSettings } from "../src/settings.ts";
 import type { Job, Step } from "../src/types.ts";
 import * as rules from "./fixtures/gate-rules.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const dirs: string[] = [];
-const tmp = (name: string) => {
-	const d = mkdtempSync(join(tmpdir(), `crew-${name}-`));
-	dirs.push(d);
-	return d;
-};
-after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+const tmp = (name: string) => tempDir(`crew-${name}-`);
 
 /** A northernaut-pi checkout with only the gate's rules: the fixture copy. */
 function gateRepo(): string {

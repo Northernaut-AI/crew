@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { CREW_COMMITTER, GitActions, gitIn } from "../src/actions.ts";
@@ -14,9 +13,10 @@ import { jobMetrics } from "../src/metrics.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest } from "../src/types.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** Base sync against real git (#131): a bare origin, the job's checkout, and a second clone that moves origin's main. */
-const tmp = () => mkdtempSync(join(tmpdir(), "crew-sync-"));
+const tmp = () => tempDir("crew-sync-");
 /** A crew home for the person's path: the layers before a person (#179: crew answers a conflict itself) are off, and have their own tests (tests/layers.test.ts). */
 const personHome = () => {
 	const h = tmp();

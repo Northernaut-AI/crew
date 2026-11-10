@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, validateConfig, withJobModels } from "../src/config.ts";
 import { checkSettings, folderKey, globProblem, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS, readSettings, repoEntry, repoKey, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
 import { gateTier2Globs } from "../src/ci-checks.ts";
 import { ALWAYS_TIER2, CREW_ALWAYS_TIER2, DEFAULT_TIER2 } from "../src/tier2-lists.ts";
 import { proofOnlySkips } from "../src/run-options.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const root = mkdtempSync(join(tmpdir(), "crew-settings-"));
-after(() => rmSync(root, { recursive: true, force: true }));
+const root = tempDir("crew-settings-");
 let n = 0;
 const dir = () => {
 	const d = join(root, `d${n++}`);
@@ -317,8 +316,8 @@ describe("tier2Paths", () => {
 		assert.throws(() => checkSettings({ tier2Paths: globs(0, 87) }), /: remove 10$/, "says how many to remove");
 		assert.throws(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 38) } } }), /repos: \/r: tier2Paths: with the global tier2Paths, at most 77 globs \(78\): remove 1/);
 		assert.throws(() => updateSettings({ repos: { "/r": { tier2Paths: globs(0, 60) } } }, { tier2Paths: globs(60, 20) }), /at most 77 globs/, "a panel save of the global list too");
-		const repo = mkdtempSync(join(tmpdir(), "crew-limit-"));
-		const home = mkdtempSync(join(tmpdir(), "crew-limit-home-"));
+		const repo = tempDir("crew-limit-");
+		const home = tempDir("crew-limit-home-");
 		saveSettings(home, { tier2Paths: globs(0, 77) });
 		assert.equal(gateTier2Globs({ repo, riskMap: {} }, home).length, 100, "no risk-map.yml: the most the settings take still fits the gate, with the built-in and always lists");
 		writeFileSync(join(repo, "risk-map.yml"), "tier2:\n");

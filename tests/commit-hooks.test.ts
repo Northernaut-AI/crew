@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { GitActions, gitIn } from "../src/actions.ts";
 import { pinConfig } from "../src/git-guard.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** A repo with one uncommitted file and this pre-commit hook. The local hooksPath wins over any global one on this machine. */
 async function repoWithHook(script: string) {
-	const dir = mkdtempSync(join(tmpdir(), "crew-hooks-"));
+	const dir = tempDir("crew-hooks-");
 	const git = (...a: string[]) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
 	git("init", "-q", "-b", "main");
 	mkdirSync(join(dir, "hooks"));

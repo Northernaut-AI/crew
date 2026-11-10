@@ -3,7 +3,7 @@ import { type ChildProcess, spawn, type SpawnOptions, spawnSync } from "node:chi
 import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { remainingUsd } from "../src/budget.ts";
 import { allowedSkills, checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
@@ -23,7 +23,6 @@ import { fakeClaudeSetup, STEP_STREAM } from "./fake-claude.ts";
  * Code and no login: the flag contract test reads `claude --help` only.
  */
 const s = fakeClaudeSetup();
-after(() => rmSync(s.dir, { recursive: true, force: true }));
 /** Crew's environment for the tests: none of this machine's Claude Code or Anthropic settings. */
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|CREW_)/.test(k)));
 /** The ssh agent, askpass and credential helpers a step never gets (#209). */

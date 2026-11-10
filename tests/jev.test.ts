@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_MS, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
 import { gateDecision, grantableAsk, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, needsJev } from "../src/engines/durable-gate.ts";
@@ -13,10 +13,10 @@ import { askJev, type Classify, hasJevKey, jevAccess, jevClassifier, jevKey, jev
 import { brokerNote, JEV_ACCEPT_MS, JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS, jevChannelPath, MAX_JEV_REQUEST, startJevBroker, stepBroker } from "../src/engines/jev-broker.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #205: Jev for the Claude Code and durable engines: the Pi gate's decision, the key, the broker and the hook's client. No network, no real Jev. */
-const tmp = mkdtempSync(join(tmpdir(), "crew-jev-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-jev-");
 const UNCHECKED = (c: string) => `Unchecked command (blocked: no UI to confirm): ${c}`;
 
 /** A fake Jev: a fixed rating, or a function of the command; counts what it was asked. */
@@ -46,7 +46,7 @@ describe("the Pi gate's Jev decision (#205)", () => {
 	});
 
 	test("only the unchecked refusal of that same command goes to Jev", () => {
-		const cwd = mkdtempSync(join(tmp, "gate-"));
+		const cwd = tempDir("gate-", tmp);
 		const decide = (command: string) => gateDecision({ tool: "bash", command, cwd, role: "worker", input: { command } }, rules)?.reason;
 		assert.ok(needsJev(decide("echo a > f"), "echo a > f", rules, cwd));
 		assert.ok(!needsJev(decide("echo a > f"), "echo b > f", rules, cwd), "another command's refusal");
@@ -126,7 +126,7 @@ describe("Jev's key (#205)", () => {
 	});
 
 	test("from a fake CREW_PI script, as crew runs Pi", async () => {
-		const dir = mkdtempSync(join(tmp, "pi-"));
+		const dir = tempDir("pi-", tmp);
 		const counter = join(dir, "runs");
 		const script = `const { appendFileSync } = require("node:fs"); appendFileSync(${JSON.stringify(counter)}, "x"); if (process.argv.slice(2).join(" ") === "auth print-api-key --provider typesafe") process.stdout.write(${JSON.stringify(`${KEY}\n`)}); else process.exit(3);\n`;
 		writeFileSync(join(dir, "pi.cjs"), script);
@@ -140,7 +140,7 @@ describe("Jev's key (#205)", () => {
 });
 
 describe("the broker (#205)", () => {
-	const dir = mkdtempSync(join(tmp, "broker-"));
+	const dir = tempDir("broker-", tmp);
 	/** One raw request on the channel; the broker's reply line, or "" when it closed with none. */
 	const raw = (channel: string, line: string) => new Promise<string>((done) => {
 		let out = "";
@@ -277,8 +277,7 @@ describe("the Claude Code gate asks Jev last (#205)", () => {
 	});
 
 	test("the hook process: Jev's answer through CREW_JEV_CHANNEL and CREW_JEV_TOKEN, logged; a broker gone or silent refuses in time", async (t) => {
-		const snap = mkdtempSync(join(tmpdir(), "crew-jev-snap-"));
-		t.after(() => rmSync(snap, { recursive: true, force: true }));
+		const snap = tempDir("crew-jev-snap-");
 		for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"]) copyFileSync(join(import.meta.dirname, "..", "src", "engines", f), join(snap, f));
 		copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(snap, "gate-rules.ts"));
 		writeFileSync(join(snap, "package.json"), '{ "type": "module" }\n');
@@ -346,7 +345,7 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		const asked: string[] = [];
 		const b = await startJevBroker(tmp, async (c) => (asked.push(c), 0));
 		t.after(() => b.close());
-		const cwd = mkdtempSync(join(tmp, "envr-"));
+		const cwd = tempDir("envr-", tmp);
 		for (const c of ENV_READERS) {
 			assert.ok(readsEnv(c), c);
 			const reason = gateDecision({ tool: "bash", command: c, cwd, role: "worker", input: { command: c } }, rules)?.reason;
@@ -503,14 +502,14 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 	test("#207 hasJevKey: TYPESAFE_API_KEY first, else Pi's `auth check --json` (ready, not ready, no Pi, a timeout), once per process; never Pi's auth.json", (t) => {
 		/** A fake Pi that logs its arguments and answers as Pi 1.4.0 and 1.5.0 do; `sleep`: hangs first. */
 		const fakePi = (answer: object | undefined, code: number, sleep = 0) => {
-			const dir = mkdtempSync(join(tmp, "auth-check-"));
+			const dir = tempDir("auth-check-", tmp);
 			const js = `require("node:fs").appendFileSync(${JSON.stringify(join(dir, "calls.log"))}, process.argv.slice(2).join(" ") + "\\n"); setTimeout(() => { ${answer ? `console.log(${JSON.stringify(JSON.stringify(answer))});` : ""} process.exit(${code}); }, ${sleep});\n`;
 			writeFileSync(join(dir, "pi.cjs"), js);
 			if (process.platform === "win32") writeFileSync(join(dir, "pi.cmd"), `@"${process.execPath}" "${join(dir, "pi.cjs")}" %*\r\n`);
 			else writeFileSync(join(dir, "pi"), `#!${process.execPath}\n${js}`, { mode: 0o755 });
 			return { CREW_PI: join(dir, process.platform === "win32" ? "pi.cmd" : "pi"), calls: () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8") : "") };
 		};
-		const agent = mkdtempSync(join(tmp, "agent-"));
+		const agent = tempDir("agent-", tmp);
 		writeFileSync(join(agent, "auth.json"), JSON.stringify({ typesafe: { type: "api_key", key: "never-read" } }));
 		const ready = fakePi({ status: "ready", provider: "typesafe", authType: "api_key" }, 0);
 		assert.equal(hasJevKey({ CREW_PI: ready.CREW_PI, PI_CODING_AGENT_DIR: agent }), true);
@@ -536,7 +535,7 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 	});
 
 	test("no engine test runs a real `pi auth` (a logging pi first on PATH, no CREW_PI, also for an engine built with no env)", (t) => {
-		const dir = mkdtempSync(join(tmp, "path-pi-"));
+		const dir = tempDir("path-pi-", tmp);
 		const log = join(dir, "calls.log");
 		writeFileSync(join(dir, "pi.cjs"), `require("node:fs").appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + "\\n"); process.exit(1);\n`);
 		if (process.platform === "win32") writeFileSync(join(dir, "pi.cmd"), `@"${process.execPath}" "${join(dir, "pi.cjs")}" %*\r\n`);

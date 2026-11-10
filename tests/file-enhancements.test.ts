@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
@@ -12,6 +9,7 @@ import { Store } from "../src/store.ts";
 import type { IssueRef, Job } from "../src/types.ts";
 import { PLAN6, type Reply, ScriptEngine, TinyActions } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #118: with fileEnhancements, a step's ideas are filed right after the step, labelled enhancement; bugs wait for the stop. */
 
@@ -39,7 +37,7 @@ class FilingActions extends TinyActions {
 }
 
 function crewWith(replies: Record<string, Reply[]>) {
-	const home = mkdtempSync(join(tmpdir(), "crew-ideas-"));
+	const home = tempDir("crew-ideas-");
 	const engine = new ScriptEngine(replies);
 	const actions = new FilingActions();
 	engine.actions = actions;
@@ -174,7 +172,7 @@ describe("review fixes for ideas filed right away (#118)", () => {
 	});
 
 	test("never saved on a CI job", () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-ideas-ci-"));
+		const dir = tempDir("crew-ideas-ci-");
 		assert.equal(newJob("t", dir, DEFAULTS, { fileEnhancements: true, ci: {} }, dir).fileEnhancements, undefined);
 		assert.equal(newJob("t", dir, DEFAULTS, { fileEnhancements: true }, dir).fileEnhancements, true);
 	});
