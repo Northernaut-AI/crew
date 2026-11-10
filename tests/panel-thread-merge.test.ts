@@ -17,23 +17,25 @@ describe("the thread's Merge control", () => {
 	});
 
 	test("an open green PR at the reviewed commit has no reason", () => {
-		assert.deepEqual(mergeWhy(job(), board(), 12).reasons, []);
+		assert.deepEqual(mergeWhy(job(), board()).reasons, []);
 	});
 
 	test("each reason is a sentence: red or pending checks and conflicts (the Board's blockers), hold, a moved head, a review the repo needs, auto merge waiting", () => {
-		const why = (p: Record<string, unknown>, j: Record<string, unknown> = job()) => mergeWhy(j, board([pr(p)]), 12).reasons;
+		const why = (p: Record<string, unknown>, j: Record<string, unknown> = job()) => mergeWhy(j, board([pr(p)])).reasons;
 		assert.deepEqual(why({ blockers: ["1 check failing"] }), ["1 check failing."]);
 		assert.deepEqual(why({ blockers: ["2 checks running", "Conflicts"] }), ["2 checks running.", "Conflicts."]);
 		assert.deepEqual(why({ hold: true }), ["The crew:hold label is on it."]);
 		assert.deepEqual(why({ sha: sha("b") }), ["The head moved since the review (reviewed aaaaaaa, now bbbbbbb). Review it again."]);
-		assert.deepEqual(why({}, job({ reviewedSha: undefined, autoMerge: { phase: "checks" } })), ["Auto merge is already waiting on this PR."]);
+		assert.deepEqual(why({}, job({ reviewedSha: undefined, autoMerge: { phase: "checks" } })), ["Auto merge is already waiting on this PR.", "no reviewed commit recorded for this job"]);
+		assert.deepEqual(why({}, job({ reviewedSha: undefined })), ["no reviewed commit recorded for this job"], "Merge is off with no reviewed commit");
 		assert.deepEqual(why({ review: "REVIEW_REQUIRED" }), ["The repo needs an approving review first."]);
 		assert.deepEqual(why({ hold: true, sha: sha("b"), blockers: ["Draft"] }).length, 3, "all of them, not the first");
 	});
 
 	test("a PR that is not in the open list is merged or closed; an unreadable GitHub says why", () => {
-		assert.deepEqual(mergeWhy(job(), board([pr({ number: 99 })]), 12).reasons, ["PR #12 is not open: it is merged or closed."]);
-		assert.deepEqual(mergeWhy(job(), { error: "Could not read GitHub: no login" }, 12).reasons, ["Could not read GitHub: no login"]);
+		assert.deepEqual(mergeWhy(job(), board([pr({ number: 99, url: "https://github.com/o/r/pull/99" })])).reasons, ["PR not found in this folder's open PRs"]);
+		assert.deepEqual(mergeWhy(job(), board([pr({ url: "https://github.com/other/r/pull/12" })])).reasons, ["PR not found in this folder's open PRs"], "the same number in another repo is not this PR");
+		assert.deepEqual(mergeWhy(job(), { error: "Could not read GitHub: no login" }).reasons, ["Could not read GitHub: no login"]);
 	});
 
 	test("the control: Merge enabled with the methods when there is no reason; disabled with the reason in visible text otherwise", () => {
