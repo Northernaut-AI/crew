@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
@@ -17,6 +16,7 @@ import { conflictFixMerge } from "../src/base-sync.ts";
 import type { Actions, CommandAsk, Job, StepRequest } from "../src/types.ts";
 import { ScriptEngine } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #94: Fix conflicts merges a PR's base into its branch, a worker resolves the files, crew commits the merge and pushes it to the PR. */
 
@@ -99,7 +99,7 @@ describe("the panel's Fix conflicts (#94)", () => {
 
 /** origin with `main` and `feature/x` that change the same line of a.txt; main also adds b.txt. A clone of main. */
 function repos() {
-	const root = mkdtempSync(join(tmpdir(), "crew-conflict-"));
+	const root = tempDir("crew-conflict-");
 	const origin = join(root, "origin");
 	git(root, "init", "-q", "-b", "main", origin);
 	writeFileSync(join(origin, "a.txt"), "one\n");

@@ -1,5 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULTS, type CrewConfig } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
@@ -7,6 +6,7 @@ import { STEP_VARS } from "../src/step-guard.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** A plan in the planner skill's template (#184, #231): crew reads it, so the plan-shape check asks the planner nothing more. */
 export const PLAN6 = [
@@ -99,7 +99,7 @@ export class ScriptEngine implements Engine {
 
 /** A crew with its own home (so its spend is only its own jobs), optional settings.json and config. */
 export function tinyCrew(replies: Record<string, Reply[]>, o: { settings?: object; cfg?: CrewConfig; home?: string } = {}) {
-	const home = o.home ?? mkdtempSync(join(tmpdir(), "crew-tiny-"));
+	const home = o.home ?? tempDir("crew-tiny-");
 	if (o.settings) writeFileSync(join(home, "settings.json"), JSON.stringify(o.settings));
 	const engine = new ScriptEngine(replies);
 	const actions = new TinyActions();

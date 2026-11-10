@@ -423,9 +423,9 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 
 | Name | Purpose |
 | --- | --- |
-| `withJobLock` | Runs work holding the job's lock and keeping it fresh. A stale lock is taken over one process at a time, under `<id>.lock.takeover` (created exclusively; it looks at the lock again and removes it only if still stale; a marker older than 1 s, left by a crash, is removed), then created with `wx` (review: two takers never both hold it); a fresh one is an error. It is released only if it is still ours. Nested calls in one process share it. |
+| `withJobLock` | Runs work holding the job's lock and keeping it fresh. The lock is written whole to a temporary file of its own and linked into place, which fails if a lock is there, so no process sees it half written (#239); on a file system without hard links it is created with `wx` as before. Removing the temporary file is best effort (a file Windows keeps open never turns a lock taken into an error, nor hides a held one), and a take removes that lock's temporary files a crash left more than a minute ago. A stale lock is taken over one process at a time, under `<id>.lock.takeover` (created exclusively; it looks at the lock again and removes it only if it is still there and still stale, never when it found no lock, as a lock another process created since would go (#239); a marker older than 1 s, left by a crash, is removed) (review: two takers never both hold it); a fresh one is an error. A lock file that does not parse is held for 2 s (a `wx` taker still writing it), then stale. It is released only if it is still ours. Known limits (`shortcut:` comments): a holder paused 30 s or more that comes back between the stale look and the remove loses its lock (the spending path's `stillHeld` fence catches it); with the `wx` fallback, a clock more than 2 s off on a network share, or a write that stalls past 2 s, makes a lock still being written stale; every link error but EEXIST falls back to `wx`. Nested calls in one process share it. |
 | `stillHeld` | This process's token is still in a lock it holds: the fence a holder checks just before it commits a write; false once another process took over a lock that went stale while this one was paused. |
-| `lockHolder` | The pid in a fresh lock another process holds, or nothing. The panel uses it to tell a running job from a stuck one. |
+| `lockHolder` | The pid in a fresh lock another process holds (-1 when it cannot be read, or does not parse yet and is younger than 2 s), or nothing. The panel uses it to tell a running job from a stuck one. |
 | `requestStop` | For `crew reject`: leaves the cancel request and waits until the holder lets go. |
 | `cancelRequested`, `clearCancel` | Whether someone asked to stop the job, and clearing that request. |
 | `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
@@ -810,7 +810,7 @@ The base branch (#131), for `src/actions.ts`.
 | `parseVerdict` | Reads the verdict from a report. |
 | `reviewVerdict` | The verdict under crew's rule: only a `[must]` item can send work back. |
 | `CI_SCENARIOS`, `CI_NOTE`, `CI_COMMIT_NOTE`, `CI_REVIEW` | Text that CI adds to the prompts. |
-| `REVIEW_RULES`, `testsNote`, `laterReviewNote` | What may block a change, what crew measured, and what earlier reviews said. Every reviewer gets these. |
+| `REVIEW_RULES`, `testsNote`, `laterReviewNote` | What crew adds to the reviewer skill's rules on what may block (#183), what crew measured, and what earlier reviews said. Every reviewer gets these. |
 | `ISSUES_NOTE` | Tells each step how to report an issue. |
 
 ## src/settings.ts

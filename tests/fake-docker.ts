@@ -1,14 +1,14 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DockerCli } from "../src/sandbox.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /**
  * Pi's folder with northernaut-pi installed, its permission gate and sandbox-bash on disk, so crew has its proof that a step's bash runs
  * in the container (`sandboxBashProven`, #186 review C1). `entry`: the package entry in Pi's settings (default: the whole package).
  */
 export function sandboxPi(entry: unknown = "git:github.com/Northernaut-AI/northernaut-pi"): string {
-	const pi = mkdtempSync(join(tmpdir(), "crew-sandbox-pi-"));
+	const pi = tempDir("crew-sandbox-pi-");
 	const root = join(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi", "extensions");
 	mkdirSync(root, { recursive: true });
 	for (const f of ["permission-gate.ts", "sandbox-bash.ts"]) writeFileSync(join(root, f), "");

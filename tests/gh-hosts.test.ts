@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
 import { githubHosts, HOSTS_TTL_MS, localPath, notOnGitHub, readGithubHosts, sshHost } from "../src/gh-hosts.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 test("#223: the hosts gh is logged in to, by name only: no --show-token, a filter that prints only the keys; a failure is not known", async () => {
 	const asked: string[][] = [];
@@ -17,8 +17,9 @@ test("#223: the hosts gh is logged in to, by name only: no --show-token, a filte
 });
 
 test("review I1: a local path origin is never a GitHub host, with spaces or without; a URL crew cannot read lets gh decide", async () => {
-	const repo = mkdtempSync(join(tmpdir(), "crew-hosts-"));
+	const repo = tempDir("crew-hosts-");
 	mkdirSync(join(repo, "..", "sib ling.git"), { recursive: true });
+	after(() => rmSync(join(repo, "..", "sib ling.git"), { recursive: true, force: true })); // beside the temp folder, so tempDir does not reach it
 	const sibling = "../sib ling.git";
 	for (const url of ["C:/Users/Furkan KAYA/dev/x.git", "C:\\Users\\Furkan KAYA\\dev\\x.git", "/tmp/a b/x.git", "\\\\server\\share\\x.git", "//server/share/x.git", "file:///tmp/a b/x.git", sibling]) {
 		assert.equal(localPath(url, repo), true, url);
@@ -30,7 +31,7 @@ test("review I1: a local path origin is never a GitHub host, with spaces or with
 });
 
 test("review I1: a real checkout whose origin folder has a space: origin's URL is read whole, so the job pushes with no PR", async () => {
-	const root = mkdtempSync(join(tmpdir(), "crew-hosts-"));
+	const root = tempDir("crew-hosts-");
 	const origin = join(root, "a b", "x.git");
 	mkdirSync(origin, { recursive: true });
 	execFileSync("git", ["init", "-q", "--bare", origin]);
@@ -51,7 +52,7 @@ test("review I2: an ssh alias resolves through `ssh -G` (hostname only, no conne
 	assert.equal(await sshHost("-oProxyCommand=x", ssh), undefined, "never an option to ssh");
 	assert.equal(await sshHost("h", async () => Promise.reject(new Error("ssh: not found"))), undefined);
 	assert.deepEqual(seen, ["github-work", "gitlab.com"]);
-	const root = mkdtempSync(join(tmpdir(), "crew-hosts-"));
+	const root = tempDir("crew-hosts-");
 	execFileSync("git", ["init", "-q", root]);
 	execFileSync("git", ["remote", "add", "origin", "https://work.example/o/r.git"], { cwd: root });
 	execFileSync("git", ["config", "url.git@github-work:.insteadOf", "https://work.example/"], { cwd: root });
@@ -78,7 +79,7 @@ test("review minor: the host list is reused for a minute, then asked again; a li
 });
 
 test("review minor: a relative folder origin is saved as a full path, so crew's push from its temp relay reaches it", async () => {
-	const root = mkdtempSync(join(tmpdir(), "crew-hosts-"));
+	const root = tempDir("crew-hosts-");
 	execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")]);
 	const repo = join(root, "repo");
 	execFileSync("git", ["init", "-q", "-b", "main", repo]);

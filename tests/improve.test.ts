@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { TEST_CHECK, validateCheck } from "../src/improve/checks.ts";
 import { coachPrompt, combineEdits, editKind, MAX_SKILL_CHARS, parseCoach } from "../src/improve/coach.ts";
@@ -15,14 +14,14 @@ import { Store } from "../src/store.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { isLesson, judgePrompt, MANY_ROUNDS } from "../src/improve/jobs.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const home = mkdtempSync(join(tmpdir(), "crew-imp2-"));
+const home = tempDir("crew-imp2-");
 const pi = join(home, "pi");
 for (const s of ["writer", "planner", "reviewer"]) {
 	mkdirSync(join(pi, "skills", s), { recursive: true });
 	writeFileSync(join(pi, "skills", s, "SKILL.md"), `# ${s}\n- Rule A for ${s}.\n- Rule B for ${s}.\n`);
 }
-after(() => rmSync(home, { recursive: true, force: true }));
 const store = new Store(join(home, "crew"));
 const trials = join(realpathSync(home), "trials");
 
@@ -273,8 +272,8 @@ describe("crew improve v2", () => {
 
 describe("edit application safety (review round 2)", () => {
 	test("refuses to edit through a symlinked skill folder", (t) => {
-		const root = mkdtempSync(join(tmpdir(), "crew-sym-"));
-		const outside = mkdtempSync(join(tmpdir(), "crew-out-"));
+		const root = tempDir("crew-sym-");
+		const outside = tempDir("crew-out-");
 		mkdirSync(join(root, "skills"));
 		writeFileSync(join(outside, "SKILL.md"), "- Rule A for writer.\n");
 		try {
@@ -285,16 +284,13 @@ describe("edit application safety (review round 2)", () => {
 		}
 		assert.throws(() => applyEdit(root, writerEdit), /symlink|escapes/);
 		assert.equal(readFileSync(join(outside, "SKILL.md"), "utf8"), "- Rule A for writer.\n", "file outside skills untouched");
-		rmSync(root, { recursive: true, force: true });
-		rmSync(outside, { recursive: true, force: true });
 	});
 	test("applies a normal edit", () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-ok-"));
+		const root = tempDir("crew-ok-");
 		mkdirSync(join(root, "skills", "writer"), { recursive: true });
 		writeFileSync(join(root, "skills", "writer", "SKILL.md"), "x\n- Rule A for writer.\n");
 		applyEdit(root, writerEdit);
 		assert.match(readFileSync(join(root, "skills", "writer", "SKILL.md"), "utf8"), /runnable/);
-		rmSync(root, { recursive: true, force: true });
 	});
 });
 
@@ -541,13 +537,12 @@ describe("a stronger crew improve (#187)", () => {
 		assert.match(r.rejected[0].why, /over the cap of 6000/);
 		const over = `${near}${"y".repeat(200)}`;
 		assert.equal(parseCoach(reply([{ ...writerEdit, replace: "- A." }]), () => over).edits.length, 1, "a file over the cap may still get shorter");
-		const root = mkdtempSync(join(tmpdir(), "crew-cap-"));
+		const root = tempDir("crew-cap-");
 		mkdirSync(join(root, "skills", "writer"), { recursive: true });
 		writeFileSync(join(root, "skills", "writer", "SKILL.md"), near);
 		applyEdit(root, { ...writerEdit, replace: "- Rule A for writer, $$ and $& kept." });
 		assert.match(readFileSync(join(root, "skills", "writer", "SKILL.md"), "utf8"), /\$\$ and \$& kept/, "replace text is taken as it is");
 		assert.throws(() => applyEdit(root, { ...writerEdit, find: "- Rule A for writer, $$ and $& kept.", replace: "z".repeat(100) }), /over the cap/);
-		rmSync(root, { recursive: true, force: true });
 	});
 
 	test("rule 4: --compact proposes one shorter version of one skill, kept when it is not worse in the same trial and the replay", async () => {
@@ -610,11 +605,10 @@ describe("crew improve #187, review round 1", () => {
 	});
 
 	test("I2: an edit whose workers change the test setup (package.json, a test config, product-pack.yml, a deleted test) fails the test check and does not win", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "crew-setup-"));
+		const cwd = tempDir("crew-setup-");
 		mkdirSync(join(cwd, "tests"));
 		writeFileSync(join(cwd, "tests", "kept.test.ts"), "");
 		assert.deepEqual(testSetupChanged(["package.json", "web/vitest.config.ts", "product-pack.yml", "tests/gone.test.ts", "tests/kept.test.ts", "src/a.ts"], cwd), ["package.json", "web/vitest.config.ts", "product-pack.yml", "tests/gone.test.ts"]);
-		rmSync(cwd, { recursive: true, force: true });
 
 		const { engine, env } = make(reply([writerEdit], testCheck), () => "Verdict: APPROVE");
 		env.checksPassForEdited = false;
@@ -651,7 +645,7 @@ describe("crew improve #187, review round 1", () => {
 	});
 
 	test("M3: a run whose process is gone loses its containers and is marked failed; a live run and one without a pid keep theirs", async () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-sweep-"));
+		const dir = tempDir("crew-sweep-");
 		const rec = (id: string, pid?: number) => writeFileSync(join(dir, `${id}.json`), JSON.stringify({ id, status: "running", createdAt: new Date().toISOString(), ...(pid ? { pid } : {}) }));
 		rec("idead1", 2 ** 22 + 12345); // above Linux's pid_max default: no such process
 		rec("ilive1", process.pid);
@@ -662,7 +656,6 @@ describe("crew improve #187, review round 1", () => {
 		assert.deepEqual(docker.running().sort(), ["crew-ilive1-a0-s0", "crew-iold1-a0-s0", "crew-j1"]);
 		assert.equal(JSON.parse(readFileSync(join(dir, "idead1.json"), "utf8")).status, "failed");
 		assert.equal(JSON.parse(readFileSync(join(dir, "ilive1.json"), "utf8")).status, "running");
-		rmSync(dir, { recursive: true, force: true });
 	});
 
 	test("I3: each lesson is fenced as data, its task is cut and a board job's issue text is left out; only must-fix lines and error first lines go in", () => {
@@ -736,7 +729,7 @@ describe("crew improve #187, review round 1", () => {
 	test("merge and cut: 5 runs at any size, and no other finished job to replay on keeps the current version", async () => {
 		assert.equal(samplesFor({ ...writerEdit, find: "z".repeat(4000), replace: "z".repeat(3000) }, true), SMALL_EDIT_SAMPLES);
 		assert.equal(samplesFor({ ...writerEdit, find: "z".repeat(4000), replace: "z".repeat(3000) }), SAMPLES);
-		const alone = new Store(mkdtempSync(join(tmpdir(), "crew-alone-")));
+		const alone = new Store(tempDir("crew-alone-"));
 		const job = finishedJob();
 		alone.save(job);
 		const shorter = "```json\n" + JSON.stringify({ text: "# writer\n- Rule A for writer.\n", reason: "merged" }) + "\n```";
@@ -746,7 +739,6 @@ describe("crew improve #187, review round 1", () => {
 		assert.equal(run.status, "no_winner");
 		assert.match(run.rejected.at(-1)!.why, /needs a replay on another finished job/);
 		assert.equal(env.committed, undefined);
-		rmSync(dirname(alone.dir), { recursive: true, force: true });
 	});
 });
 

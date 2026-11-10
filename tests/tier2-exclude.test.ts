@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { gateTier2Globs, jobTier2Exclude, jobTier2Globs, mergeTier2, riskMapGlobs, settingsTier2Exclude, tier2Builtins, tier2Globs } from "../src/ci-checks.ts";
@@ -15,10 +14,11 @@ import { ALWAYS_TIER2, builtinTier2, CREW_ALWAYS_TIER2, DEFAULT_TIER2, excludePr
 import { BUILTIN_PAIRS } from "../src/panel/ui/riskmap.js";
 import * as gateRules from "./fixtures/gate-rules.ts";
 import * as oldGateRules from "./fixtures/gate-rules-ab2a368.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #143: `tier2Exclude` leaves built-in Tier 2 entries out, in crew's checks and in the gate (CREW_TIER2_EXCLUDE, northernaut-pi ADR 0004). */
 
-const fresh = (name: string) => mkdtempSync(join(tmpdir(), `crew-${name}-`));
+const fresh = (name: string) => tempDir(`crew-${name}-`);
 const home = (settings?: object) => {
 	const h = fresh("t2xhome");
 	if (settings) writeFileSync(join(h, "settings.json"), JSON.stringify(settings));

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { shellTestRunner } from "../src/ci.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
@@ -11,10 +10,10 @@ import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const home = mkdtempSync(join(tmpdir(), "crew-loop-"));
+const home = tempDir("crew-loop-");
 writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false })); // these tests are about the person's path: the layers before a person (#208, #179) are off here, and have their own tests (tests/layers.test.ts)
-after(() => rmSync(home, { recursive: true, force: true }));
 /** A checkout with a test command, as `resolveTestCommand` reads it. */
 const testedRepo = join(home, "tested");
 mkdirSync(testedRepo);
@@ -203,9 +202,9 @@ describe("what a reviewer gets", () => {
 		await crew.approve((await crew.start("t", "/repo")).id);
 		const p = last("reviewer");
 		assert.match(p, /Approved plan:\nPLAN-TEXT: forms x and y/);
-		assert.match(p, /What the plan leaves out of scope stays out/);
-		assert.match(p, /A \[must\] item is only one of these/);
-		assert.match(p, /A problem outside this change[\s\S]*never a \[must\] item/);
+		assert.match(p, /Use the reviewer skill/, "the skill holds the [must] and plan-scope rules (#183)");
+		assert.match(p, /a required step skipped without a good reason is a \[must\] item/);
+		assert.match(p, /With no \[must\] item, crew counts a REQUEST CHANGES verdict as APPROVE/);
 		assert.match(p, /do not try variants/);
 		assert.doesNotMatch(p, /The last review/, "nothing to compare in the first review");
 	});

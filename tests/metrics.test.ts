@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { personEvent, stopCause, stopEvent, TOUCH_CAUSES, type TouchCause } from "../src/job-events.ts";
@@ -10,6 +9,7 @@ import { CAUSE_LABELS, outcomesHtml, outcomeRows } from "../src/panel/ui/metrics
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/types.ts";
 import { tinyCrew, PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const NOW = new Date("2026-11-08T12:00:00Z");
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
@@ -107,14 +107,14 @@ describe("person touches by cause (#177, ADR 0025)", () => {
 		const m = jobMetrics(old);
 		assert.equal(m.touches, undefined);
 		assert.equal(m.parked, undefined);
-		const t = outcomeMetrics([old, touched({ status: "awaiting_plan_approval" })], mkdtempSync(join(tmpdir(), "crew-m-")), { now: NOW }).all;
+		const t = outcomeMetrics([old, touched({ status: "awaiting_plan_approval" })], tempDir("crew-m-"), { now: NOW }).all;
 		assert.deepEqual([t.jobs, t.known, t.touchTotal, t.touchesPerJob], [2, 1, 1, 1]);
-		assert.equal(outcomeMetrics([old], mkdtempSync(join(tmpdir(), "crew-m-")), { now: NOW }).all.touchesPerJob, undefined);
+		assert.equal(outcomeMetrics([old], tempDir("crew-m-"), { now: NOW }).all.touchesPerJob, undefined);
 	});
 });
 
 describe("outcome metrics over a window", () => {
-	const home = mkdtempSync(join(tmpdir(), "crew-m-"));
+	const home = tempDir("crew-m-");
 	appendFileSync(join(home, "decisions.jsonl"), `${JSON.stringify({ job: "rev", outcome: "reverted", time: daysAgo(1) })}\nnot json\n`);
 	const parked = touched({ pendingCommands: [{ command: "x", reason: "r", role: "worker", round: 1 }] });
 	parked.id = "parked";
@@ -146,8 +146,8 @@ describe("outcome metrics over a window", () => {
 	});
 
 	test("--folder through a symlink finds the folder's jobs (review B)", () => {
-		const real = mkdtempSync(join(tmpdir(), "crew-real-"));
-		const link = join(mkdtempSync(join(tmpdir(), "crew-link-")), "repo");
+		const real = tempDir("crew-real-");
+		const link = join(tempDir("crew-link-"), "repo");
 		symlinkSync(real, link, "junction"); // a folder link Windows makes with no admin right; elsewhere a plain symlink
 		const m = outcomeMetrics([job("a", { repo: realpathSync(real) }), job("b", { repo: "/r/other" })], home, { now: NOW, folder: link });
 		assert.deepEqual(m.jobs.map((j) => j.id), ["a"]);
@@ -193,7 +193,7 @@ describe("the flow records stops and answers", () => {
 
 describe("the System page's Outcomes card", () => {
 	const evil = `/r/<img src=x onerror=alert(1)>`;
-	const home = mkdtempSync(join(tmpdir(), "crew-m-"));
+	const home = tempDir("crew-m-");
 	const m = outcomeMetrics([touched({ status: "awaiting_plan_approval", repo: evil }), job("b", { repo: "/r/b", events: undefined })], home, { now: NOW });
 
 	test("labels every cause, escapes folder names, folds each folder in a details the keyboard opens", () => {

@@ -4,13 +4,14 @@ import { test } from "node:test";
 import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
 import { spawnSync } from "node:child_process";
 import { personEnv } from "./fake-crew.ts";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { approveArgs, rejectArgs, boardIssueArg, exitCodeFor, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs, UNFINISHED } from "../src/cli.ts";
 import { boardJobOptions, listArgs } from "../src/board-cli.ts";
 import { piRepoDir } from "../src/config.ts";
 import type { Job } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 test("runArgs: task, repo and options, in any order", () => {
 	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
@@ -238,7 +239,7 @@ test("exitCodeFor: 1 when a job ended failed; a stop that waits for a person is 
 
 // A shell-script Pi stand-in: not on Windows.
 test("crew run and crew resume exit 1 when the job ends failed (#38)", { skip: process.platform === "win32" }, () => {
-	const tmp = mkdtempSync(join(tmpdir(), "crew-exit-"));
+	const tmp = tempDir("crew-exit-");
 	const repo = join(tmp, "repo");
 	const git = (...args: string[]) => spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" });
 	spawnSync("git", ["init", "-q", "-b", "main", repo]);
@@ -272,7 +273,7 @@ test("crew fix-pr --reviews reads the review, and starts the job with its thread
 });
 
 test("crew approve of a board proposal without --post prints the comment and the --post command, exits 0 and changes nothing (#137)", () => {
-	const home = mkdtempSync(join(tmpdir(), "crew-preview-"));
+	const home = tempDir("crew-preview-");
 	mkdirSync(join(home, "jobs"), { recursive: true });
 	const id = "j202611060758loqk";
 	const job = { id, task: "t", repo: "/wt", baseRepo: "/repo", branch: "crew/x", status: "proposal", round: 1, costTotal: 0.33, costCap: 5, createdAt: "2026-11-06T07:58:00Z", updatedAt: "", issue: 13, proposed: true, steps: [{ role: "planner", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0.33, output: "1. Change auth. TIER 2 - needs human, ping @oecer" }] };

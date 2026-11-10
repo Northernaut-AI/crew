@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { redact } from "../src/ci-pr-body.ts";
 import { getJob, piCommand } from "../src/panel/data.ts";
 import { buildCommand, JOB_ID, PanelRunner } from "../src/panel/runner.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const ID = "j202611021906ab12";
 // The owner's CREW_PI is kept on purpose, so these checks must not see the one on this machine.
@@ -100,7 +100,7 @@ describe("panel runner: argv", () => {
 
 describe("panel runner: process", () => {
 	function setup() {
-		const home = mkdtempSync(join(tmpdir(), "panel-run-"));
+		const home = tempDir("panel-run-");
 		const cli = join(home, "fake-cli.js");
 		writeFileSync(cli, `
 			const [, , cmd, ...rest] = process.argv;

@@ -1,8 +1,8 @@
 import type { TestContext } from "node:test";
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tempDir } from "../helpers/temp.ts";
 
 export type FauxReply = { text: string } | { tool: string; args: Record<string, unknown> } | { error: string };
 /** Replies per CREW_ROLE, or per `<role>@<provider>` (fauxa, fauxb, fauxc), in order. `{ error }`: a provider error. */
@@ -19,7 +19,7 @@ export function piCommand(): string | undefined {
 	const pi = process.env.CREW_E2E_PI;
 	if (!pi) return undefined;
 	if (!wrapper) {
-		const dir = mkdtempSync(join(tmpdir(), "crew-e2e-pi-"));
+		const dir = tempDir("crew-e2e-pi-");
 		wrapper = join(dir, process.platform === "win32" ? "pi-e2e.cmd" : "pi-e2e");
 		writeFileSync(wrapper, process.platform === "win32" ? `@call "${pi}" %*\r\n` : `#!/bin/sh\nexec "${pi}" "$@"\n`, { mode: 0o755 });
 	}
@@ -34,7 +34,7 @@ export function skipOrFail(t: TestContext, reason: string): void {
 
 /** An isolated Pi home (never ~/.pi) with the faux extension and the script; `env` is what Pi needs, offline. */
 export function makePiHome(script: FauxScript): { agentDir: string; env: NodeJS.ProcessEnv } {
-	const agentDir = mkdtempSync(join(tmpdir(), "crew-pi-"));
+	const agentDir = tempDir("crew-pi-");
 	mkdirSync(join(agentDir, "extensions"));
 	copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "faux.ts"), join(agentDir, "extensions", "faux.ts"));
 	const scriptFile = join(agentDir, "script.json");

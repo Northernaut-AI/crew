@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULT_SANDBOX, DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
@@ -18,13 +17,14 @@ import { checkSettings, settingsConfigFor, updateSettings } from "../src/setting
 import { Store } from "../src/store.ts";
 import type { Engine, Job, Step, StepResult } from "../src/types.ts";
 import { FakeDocker, sandboxPi, withSandboxPi } from "./fake-docker.ts";
+import { tempDir } from "./helpers/temp.ts";
 import { PLAN6, ScriptEngine, TinyActions } from "./fake-crew.ts";
 
 /** #186: local jobs get the Docker sandbox by default when Docker answers; a default that cannot be met never fails a job. */
 /** Pi with northernaut-pi's gate and sandbox-bash, so crew has its proof that bash runs in the container (review C1); one describe takes it away. */
 process.env.PI_CODING_AGENT_DIR = sandboxPi();
 process.env.CREW_PI = join(process.env.PI_CODING_AGENT_DIR, "no-bin", "pi");
-const tmp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+const tmp = (prefix: string) => realpathSync(tempDir(prefix));
 const checkout = () => {
 	const dir = tmp("crew-sbxdef-");
 	mkdirSync(join(dir, ".git"));

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { AUTO_MERGE_WAIT_MS, catchesUp, catchUpAutoMerges, driveAutoMerge, type MergeDeps, mergesItself, pollMs, watchAutoMerges } from "../src/auto-merge.ts";
@@ -21,10 +20,11 @@ import { gitTooOld } from "../src/git-base.ts";
 import { jobMetrics, totals, totalsLines } from "../src/metrics.ts";
 import type { Actions, Job } from "../src/types.ts";
 import { readFileSync } from "node:fs";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #116 and #189 (ADR 0024): crew merges its own PR behind green required checks, and opens a revert PR when its merge turns the base red. */
 /** Pi's settings with the gate package, so crew has its proof of the gate (`gateProven`); one test takes it away. */
-const gatePi = mkdtempSync(join(tmpdir(), "crew-automerge-pi-"));
+const gatePi = tempDir("crew-automerge-pi-");
 writeFileSync(join(gatePi, "settings.json"), JSON.stringify({ packages: ["git:github.com/Northernaut-AI/northernaut-pi"] }));
 mkdirSync(join(gatePi, "git/github.com/Northernaut-AI/northernaut-pi/extensions"), { recursive: true });
 writeFileSync(join(gatePi, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"), ""); // installed: the proof needs the file (fix round 4)
@@ -139,7 +139,7 @@ interface Setup {
 }
 
 function setup(o: Setup = {}) {
-	const home = mkdtempSync(join(tmpdir(), "crew-automerge-"));
+	const home = tempDir("crew-automerge-");
 	writeFileSync(join(home, "settings.json"), JSON.stringify(o.settings ?? { autoMerge: true }));
 	const store = new Store(home);
 	const repo = o.repo ?? join(home, "repo");
@@ -399,8 +399,8 @@ describe("auto merge (#116)", () => {
 	});
 
 	test("the proof reads .pi/settings.json where the steps ran, not the main checkout (fix round 3)", async () => {
-		const main = mkdtempSync(join(tmpdir(), "crew-automerge-main-"));
-		const tree = mkdtempSync(join(tmpdir(), "crew-automerge-tree-"));
+		const main = tempDir("crew-automerge-main-");
+		const tree = tempDir("crew-automerge-tree-");
 		mkdirSync(join(tree, ".pi"));
 		writeFileSync(join(tree, ".pi", "settings.json"), JSON.stringify({ packages: [{ source: join(gatePi, "git/github.com/Northernaut-AI/northernaut-pi"), extensions: [] }] })); // the gate's folder, filtered out
 		const s = setup({ job: { repo: tree, baseRepo: main } });
@@ -415,7 +415,7 @@ describe("auto merge (#116)", () => {
 	});
 
 	test("crew approve marks the job, so its PR is never merged on its own", async () => {
-		const home = mkdtempSync(join(tmpdir(), "crew-automerge-approve-"));
+		const home = tempDir("crew-automerge-approve-");
 		const store = new Store(home);
 		const job: Job = { id: "j202611080000am02", task: "t", repo: "/repo", branch: "b", status: "awaiting_plan_approval", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "" };
 		store.save(job);
@@ -437,7 +437,7 @@ describe("auto merge (#116)", () => {
 
 /** A checkout with an origin: one commit, then crew's squash merge of PR #7 on main. */
 function gitRepo(): { repo: string; parent: string; merge: string; git: (...a: string[]) => string } {
-	const root = mkdtempSync(join(tmpdir(), "crew-revert-"));
+	const root = tempDir("crew-revert-");
 	const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd: join(root, "work"), encoding: "utf8" }).trim();
 	execFileSync("git", ["-c", "init.defaultBranch=main", "init", "-q", "--bare", join(root, "origin.git")]);
 	execFileSync("git", ["clone", "-q", join(root, "origin.git"), join(root, "work")], { stdio: "ignore" });
@@ -767,7 +767,7 @@ describe("the panel is not blocked by a wait (fix round 1, review I5)", () => {
 	});
 
 	test("the panel's timer does not keep the process alive", () => {
-		const timer = watchAutoMerges(mkdtempSync(join(tmpdir(), "crew-automerge-timer-")), 60_000);
+		const timer = watchAutoMerges(tempDir("crew-automerge-timer-"), 60_000);
 		assert.equal(timer.hasRef(), false);
 		clearInterval(timer);
 	});

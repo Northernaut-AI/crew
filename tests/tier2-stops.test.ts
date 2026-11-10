@@ -1,18 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { localPlanStop, unattendedPushStop } from "../src/flow-stops.ts";
 import { gateTier2Globs, tier2Hits, tier2Sources } from "../src/ci-checks.ts";
 import { listPlanStop, listStopNote, PUSH_GUARD_GLOBS, stopListPush } from "../src/list-stops.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
 import type { Actions, Job } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** The checks every crew path makes against Tier 2 read the settings of the crew home they are given. */
-const tmp = mkdtempSync(join(tmpdir(), "crew-tier2-stops-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-tier2-stops-");
 let n = 0;
 const folder = () => {
 	const d = join(tmp, `repo${n++}`);
