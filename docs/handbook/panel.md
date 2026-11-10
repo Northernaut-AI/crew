@@ -63,11 +63,11 @@ The three buttons at the right of the header set the theme: light, dark, or the 
   |  the current tab               |
   |                                |
   +--------------------------------+
-  | Jobs Board Logs Settings More  |   five sections
+  | Threads   Board   Settings     |   three sections
   +--------------------------------+
 ```
 
-The navigation has five items. **More** holds **Improve**, **System** and **Docs**, and it is marked while you are on Improve or System.
+On a phone the tab bar has three items: **Threads** (the job list, `#jobs`), **Board** and **Settings**. The rail of a wide screen adds **Tools**, which holds **Logs**, **Improve**, **System**, **Board auto-pick** and **Docs**. On a phone, Tools opens from the last row of Settings. On a tool's screen the rail marks **Tools**, and a phone marks **Settings** (ui-review S6, P12).
 
 The layout changes with the width of the window:
 
@@ -83,17 +83,17 @@ On a wide screen with no job chosen, the right pane opens the first job in **Nee
   +------------------------------------------------------+
   | crew  Docs                                           |
   +--------+----------------+----------------------------+
-  | Jobs 3 | filters        | the job that you selected  |
+  |Threads3| filters        | the job that you selected  |
   | Board  | Needs you      |   stage bar                |
-  | Logs   |   cards        |   the plan or the review   |
-  |Settings| Running        |   + the decision box       |
-  | More   | Finished       |                            |
+  |Settings|   cards        |   the plan or the review   |
+  | Tools  | Running        |   + the decision box       |
+  |        | Finished       |                            |
   +--------+----------------+----------------------------+
 ```
 
-The **Jobs** tab and the page title show how many jobs wait for you. When that number changes, a screen reader says it once ("2 jobs need you."). **crew** in the header goes to the job list. On a phone on its side, the tab bar is lower, to leave room for the page.
+The **Threads** tab and the page title show how many jobs wait for you. When that number changes, a screen reader says it once ("2 jobs need you."). **crew** in the header goes to the job list. On a phone on its side, the tab bar is lower, to leave room for the page.
 
-The address names the screen: `#jobs`, `#board`, `#logs`, `#settings`, `#more`, `#improve`, `#system` or `#job/<id>`. The back button, a reload and a saved link all work.
+The address names the screen: `#jobs`, `#board`, `#settings`, `#settings/<section>`, `#tools`, `#logs`, `#improve`, `#system` or `#job/<id>`. An old `#more` link opens Tools. The back button, a reload and a saved link all work.
 
 Results and errors show in a message at the bottom. A result goes away after 6 seconds. An error stays until you tap **Dismiss**. The red `--allow-plain` banner stays on screen while you scroll.
 
@@ -367,7 +367,21 @@ A folder with no GitHub origin shows a message. So does `gh` when it is not logg
 
 **Auto-pick** opens a sheet with the older way to start: choose the number of jobs at once (1 to 4), then tap **Dry run** or **Start**. It also shows whether a pass runs in this folder, the last board output and the worktrees. See [GitHub board](board.md).
 
+## Tools
+
+**Tools** (`#tools`) is on the rail of a wide screen, and on a phone it is the last row of **Settings**. It lists the screens a person opens less often, each with one line:
+
+| Row | Opens |
+| --- | --- |
+| **Logs** | The [Logs](#logs-tab) screen (`#logs`) |
+| **Improve** | The [Improve](#improve-tab) screen (`#improve`) |
+| **System** | The [System](#system-tab) screen (`#system`): the health checks |
+| **Board auto-pick** | The Auto-pick sheet of the [Board](#board-tab), for the Board's last folder. With no folder yet, it says to choose one first. |
+| **Docs** | This handbook (`/docs`) |
+
 ## Logs tab
+
+Open it from **Tools**.
 
 | Section | Content |
 | --- | --- |
@@ -378,52 +392,98 @@ A folder with no GitHub origin shows a message. So does `gh` when it is not logg
 
 ## Improve tab
 
-Open it from **More**. Choose a job that improve can learn from (done or waiting for push approval, with an approving review) and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
+Open it from **Tools**. Choose a job that improve can learn from (done or waiting for push approval, with an approving review) and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
 
 ## Settings tab
 
-The tab changes `<CREW_HOME>/settings.json`. **Save changes** sends the two switches and the models on the screen as one change. See [settings.json](configuration.md#settingsjson).
+The tab changes `<CREW_HOME>/settings.json`. See [settings.json](configuration.md#settingsjson).
+
+**Settings** (`#settings`) is a list of rows. Each row has a title and the current value, and opens a short page (`#settings/<section>`). Each control there has at most two lines of help; **Learn more** opens the part of this handbook with the rest.
+
+| Row | Page | Value on the row |
+| --- | --- | --- |
+| **Approvals and merge** | `#settings/approvals` | What crew asks you, and Merge my PRs on or off |
+| **Answers before asking** | `#settings/answers` | On or off, and the summary interval |
+| **Issues crew finds** | `#settings/issues` | The three issue switches |
+| **Models** | `#settings/models` | The engine, and how many roles have a model set |
+| **Spending cap** | `#settings/spend` | The cap and the spend in its window |
+| **Tier 2 files** | `#settings/tier2` | The Tier 2 choice, and how many paths you set |
+| **Your earlier answers** | `#settings/earlier` | How many answers crew keeps |
+| **Health** | `#system` | Opens [System](#system-tab) |
+| **Tools** | `#tools` | Opens [Tools](#tools) |
+
+**Save changes** is on each page that has a field it saves. It sends every switch, menu and model of all the pages as one change, as the single page did before: a page shows only its own controls, but all of them stay on the page. So a change on one page that you did not save yet is still there when you open another page, and **Save changes** there saves it too. A switch that you did not change is not sent. **Applies to** (all folders, or one folder; **Choose folder** adds a folder with no jobs yet) is on the three pages with a control it scopes: Approvals and merge, Answers before asking, and Models.
+
+### Approvals and merge
 
 | Control | Meaning |
 | --- | --- |
-| **Run without approval** | A title over **Skip plan approval** and **Skip push approval**, one switch each, both on unless you turned them off (#188). The defaults for new local jobs. On only when the panel has proof of the gate (the text under them says which), and **Save changes** writes a skip only when you changed its switch. Under them, the [stop list](configuration.md#the-stop-list) in plain words: a Tier 2 file, a file that changes how crew or your tools run, a deletion the plan does not name, a file that looks like a secret. A note under them says that Board jobs, Auto-pick, Fix checks and Fix review still ask, and that the Start job sheet of one issue has its own switches for that job. See [Run without approval](configuration.md#run-without-approval). **What still stops a job** lists the rules. |
-| **Merge my PRs** | `autoMerge` (#116, #189), on by default. It shows and saves the scope of **Applies to**, as **Answer before asking me** does. On: crew opens a PR it pushed with no person ready for review, waits up to 30 minutes for its checks (the required ones; with none, every check; with no CI, crew's own test round), reads the PR again and merges it (never a PR that changes CI config), then watches the base and opens a revert PR when a check that passed before turns red after one re-run. Add the label `crew:hold` on GitHub to stop one merge. See [Auto merge](configuration.md#auto-merge). The job page's **Auto merge** section says what crew did, with the revert PR's link; a reverted job offers **Reject** only. The panel's own timer waits for the merges, so a job's run ends at done. |
-| **Answer before asking me** | `autoAnswer` (#208, #179), on by default. It shows and saves the scope of **Applies to**: all folders, or that folder's own value (it shows the global one while the folder has none). **Save changes** writes it only when you changed it. On: before it stops for you, crew uses your earlier answers in the folder, asks the judge about a command the gate could not check, tries one fixed answer per stop, and denies the checks a finished worker round parked on (deny and continue, #221). Off: it stops for you as before. See [Before crew asks you](how-it-works.md#before-crew-asks-you). |
-| **Summary every (minutes)** | `summaryMinutes` (#182): 0 to 1440, default 60. 0: no summary. |
-| **Your earlier answers** | Under **Save changes**: per folder, each command you allowed or refused for that folder, when, and from which job, with **Remove** (crew asks again next time). An answer from a reverted job says crew does not use it. |
-| **File issues automatically** | The default for new local and board jobs. |
-| **File ideas right away** | `fileEnhancements` (#118). Off: ideas wait with the bugs until the job stops. On: after each step of a New job, crew files the ideas it found at once, labelled enhancement, at most 20 a job, and skips one an open issue already has. Bugs still wait. |
-| **Check for duplicates first** | `triageNewJobs` (#114). Off: New job plans at once. On: a triager first reads the repo's issues and PRs; a match stops the job and names it, none makes crew open an issue for the task and assign it to you, and a doubt asks you. See [New job and its issue](issues.md#new-job-and-its-issue). |
-| **Allow the repo's own scripts** | `repoScriptCommands` (#176), on by default. On: where a job has an allowed list (CI, a sandbox with no network, Run tests on this machine), the gate runs a few of the repo's `package.json` scripts without a check, exactly as typed: `build`, `lint`, `format`, `fmt`, `check`, `typecheck`, `types` and `test`, alone or before a `:` (`lint:fix`, `test:unit`), as they were at the job's start, when every command in them is a known local tool (eslint, prettier, tsc, vitest, jest, mocha, ava, `node --test`, biome, stylelint, `vite build`, `next lint`, `next build`, svelte-check, vue-tsc, ruff, black, pytest, mypy, `go test`, `go vet`, `go build`, `cargo test`, `cargo build`, `cargo clippy`, `cargo fmt`) or another such script. The job page lists them under **Repo scripts**. The filter cuts parks for builds and linters. It is not a boundary against the author of the start commit, or against a worker that edits the files these tools read (tests, configs, plugins): that is the same trust as `npm test` under #69. Off: only `product-pack.yml`'s commands and the test command. See [settings.json](configuration.md#settingsjson). |
-| **Spending cap for all jobs** | The cap in dollars (blank: no cap), the window (each UTC day, each UTC month, all time), and the spend now in that window. **Save changes** saves it; it is for all folders, also when **Applies to** names one. A number the browser cannot read is an error, never a removed cap. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs). |
-| **Agent engine** | `engine` (#195): **northernaut-pi (default)** (`pi`) or **Claude Code (anthropic/\* steps)** (`claude`). The default for new local and board jobs; a job keeps the engine it started with. Saving `pi` removes the key from `settings.json`. See [Claude Code engine](configuration.md#claude-code-engine). |
-| **When a plan touches Tier 2** | Ask me (stop for you), Proposal only (end the job with the plan, no code), or Skip on Auto-pick (also leave `risk:tier2` issues to people). Under the menu, each choice has a short text: what the job does, and what happens to the issue on the Board. A line says what Tier 2 is, and **More about Tier 2** opens [When a plan touches Tier 2](configuration.md#when-a-plan-touches-tier-2) in the docs. |
-| **Applies to** | **All folders**, or one folder. **Choose folder** adds a folder that has no jobs yet. |
-| A row for each role | What the role does, a model and a reasoning level, and under them an optional **Fallback model** and **Fallback reasoning** for when the model cannot run (#117). A fallback needs a model in the same row. See [Fallback models](configuration.md#fallback-models). The list of models comes from `pi --list-models`, and you can type another name. A blank row inherits what it shows. **Use** fills the row with a suggestion. You still tap **Save changes**. The suggestions are a judgement from the role's job and its price, not measured results. |
+| **Run without approval** | **Skip plan approval** and **Skip push approval**, one switch each, both on unless you turned them off (#188). The defaults for new local jobs. On only when the panel has proof of the gate. The line under the title says if crew has it, and **What proof crew needs** folds out the proof for the engine new jobs start on (on Pi: the northernaut-pi package in Pi's settings, its gate not filtered out, and no `.pi/settings.json` in the repo that drops it; on Claude Code: crew's own hook, checked live on every step). **Save changes** writes a skip only when you changed its switch. See [Run without approval](configuration.md#run-without-approval). |
+| Board note | Under the switches: they are for New job. Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask for both approvals, because other people write issues and pull requests. A New job that **Check for duplicates first** turned into an issue is a Board job too, so it asks as well. To skip for one issue you picked, turn the switch on in its **Start job** sheet: it applies to that job only. A list run has its own rules. |
+| Stop list | One line: crew still stops for Tier 2 files, crew and tool config, unplanned deletions and secrets. In full: a Tier 2 file (the `risk-map.yml` list, or crew's built-in list), a file that changes how crew or your tools run (`.crew.json`, `risk-map.yml`, `.pi`, Claude Code config, git hooks, package manager config, `AGENTS.md`, hook managers, Pi's `.agents` folders, editor and dev-environment runners such as `.vscode/tasks.json`, `.devcontainer` and `.envrc`, `.gitmodules` or a nested git repository), a tracked file deleted that the plan does not name, and a file that looks like a secret. A lockfile, CI config or a big change alone does not stop a job. It also stops with no permission gate, when the reviewer says NEEDS HUMAN or gives no verdict, when crew rewrote the verdict, when origin's push URL changed, at the last review round, on a moved branch, and at the cost cap or the spending cap. See [The stop list](configuration.md#the-stop-list). |
+| **Allow the repo's own scripts** | `repoScriptCommands` (#176), on by default. On: where a job has an allowed list (CI, a sandbox with no network, Run tests on this machine), the gate runs a few of the repo's `package.json` scripts without a check, exactly as typed: `build`, `lint`, `format`, `fmt`, `check`, `typecheck`, `types` and `test`, alone or before a `:` (`lint:fix`, `test:unit`), as they were at the job's start, when every command in them is a known local tool (eslint, prettier, tsc, vitest, jest, mocha, ava, `node --test`, biome, stylelint, `vite build`, `next lint`, `next build`, svelte-check, vue-tsc, ruff, black, pytest, mypy, `go test`, `go vet`, `go build`, `cargo test`, `cargo build`, `cargo clippy`, `cargo fmt`) or another such script. The job page lists them under **Repo scripts**. The filter cuts parks for builds and linters. It is not a boundary against the author of the start commit, or against a worker that edits the files these tools read (tests, configs, plugins): that is the same trust as `npm test` under #69. Off: only `product-pack.yml`'s commands and the test command. |
+| **Merge my PRs** | `autoMerge` (#116, #189), on by default, for the scope of **Applies to** (a folder shows the global value while it has none of its own). On: crew opens a PR it pushed with no person ready for review, waits up to 30 minutes for its checks (the required ones; with none, every check; with no CI, crew's own test round), reads the PR again and merges it (squash; never a PR that changes CI config, a revert, a PR a person approved, a Board job, a fix job or a CI job), then watches the base for 30 minutes and opens a revert PR when a check that passed before turns red after one re-run. Add the label `crew:hold` on GitHub to stop one merge. See [Auto merge](configuration.md#auto-merge). The job page's **Auto merge** section says what crew did, with the revert PR's link; a reverted job offers **Reject** only. The panel's own timer waits for the merges, so a job's run ends at done. |
 
-A folder with no filled rows has no override. A save with an invalid model name, or a fallback equal to its own model, is refused with the reason. The tab sets the coach too, which runs in `crew improve`.
+A job that skips an approval shows a chip on its page: **no approvals** when it skips both, **plan not approved** or **push not approved** when it skips one.
 
-### Files that need a person
+### Answers before asking
 
-This section (the Risk map: Tier 2 paths) is under **Save changes**, and it has its own scope and its own button. **Save paths** sends only the paths, so a save of the models never clears them, and a save of the paths never changes the models. See [Tier 2 paths in the settings](configuration.md#tier-2-paths-in-the-settings).
+| Control | Meaning |
+| --- | --- |
+| **Answer before asking me** | `autoAnswer` (#208, #179), on by default, for the scope of **Applies to** (a folder shows the global value while it has none). **Save changes** writes it only when you changed it. On: before it stops for you, crew uses your earlier answers in the folder, asks the judge (a second model) about a command the gate could not check, tries one fixed answer per stop (one more worker round for a failing test or a missing commit, the reviewer again for a missing verdict, the job branch checked out again, the resolve round for a conflict), and denies the checks a finished worker round parked on (deny and continue, #221). The judge may allow only a command Jev rated below 70%, or with no rating one of the repo's own build, test or lint scripts; never a deletion, an install, a migration, a secret or a protected file. Each answer counts toward the caps, and the job page lists them. Off: it stops for you as before. See [Before crew asks you](how-it-works.md#before-crew-asks-you). |
+| **Summary every (minutes)** | `summaryMinutes` (#182): 0 to 1440, default 60. Push approvals, finished jobs, filed ideas, the judge's grants and automatic answers that worked wait for one summary on the job list, and the waiting count leaves out a push approval until its summary is due. A Tier 2 stop, a refused command and every other stop show at once. 0: no summary, each one at once. |
+
+### Issues crew finds
+
+| Control | Meaning |
+| --- | --- |
+| **File issues automatically** | The default for new local and board jobs. On: when a job stops, once its plan passed, crew files what its steps found, with your login. |
+| **File ideas right away** | `fileEnhancements` (#118). Off: ideas wait with the bugs until the job stops. On: after each step of a New job, crew files the ideas it found at once, labelled enhancement, at most 20 a job, and skips one an open issue already has. Bugs still wait. Ideas already filed stay filed if you reject the job. |
+| **Check for duplicates first** | `triageNewJobs` (#114). Off: New job plans at once. On: a triager first reads the repo's issues and PRs; a match stops the job and names it, none makes crew open an issue for the task (public on GitHub, with your task's text and your login) and assign it to you, and a doubt asks you. Needs a GitHub remote and a gh login. See [New job and its issue](issues.md#new-job-and-its-issue). |
+
+### Models
+
+| Control | Meaning |
+| --- | --- |
+| **Agent engine** | `engine` (#195): **northernaut-pi (Pi, default)** (`pi`): every step runs on Pi, with the gate of the northernaut-pi package. **Claude Code** (`claude`): steps whose model is `anthropic/*` run on Claude Code (`claude -p`), with crew's permission gate as a PreToolUse hook and your login in crew's config folder; other models still run on Pi; no sandbox. The default for new local and board jobs; a job keeps the engine it started with, and New job can choose for one job. It is for all folders: with a folder under **Applies to** the menu is off. Saving `pi` removes the key from `settings.json`. See [Claude Code engine](configuration.md#claude-code-engine). |
+| A row for each role | What the role does, a model and a reasoning level, the suggestion beside the reasoning menu (**Use** fills the row), and under them **Fallback, if this model cannot run**, which folds out an optional **Fallback model** and **Fallback reasoning** (#117; open when one is set). A fallback needs a model in the same row. See [Fallback models](configuration.md#fallback-models). The list of models comes from `pi --list-models`, and you can type another name. When crew cannot read the list, the page says **Could not read models. Type a model name.** and the fields still work (#227). A blank row inherits what it shows. You still tap **Save changes**. The suggestions are a judgement from the role's job and its price, not measured results. |
+
+A folder with no filled rows has no override. A save with an invalid model name, or a fallback equal to its own model, is refused with the reason. The page sets the coach too, which runs in `crew improve`. The later layer wins: all folders, the repo's `.crew.json`, this folder, then one job; a change reaches the next step of a running job. See [Which model a step uses](configuration.md#which-model-a-step-uses).
+
+### Spending cap
+
+The cap in dollars (blank: no cap), the window (each UTC day, each UTC month, all time), and the spend now in that window. It is one limit on what all jobs together spend, on top of each job's own cap: at the cap no new job or step starts, and a running job stops as over budget at its next check. **Save changes** saves it; it is for all folders, also when **Applies to** names one. A number the browser cannot read is an error, never a removed cap. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs).
+
+### Tier 2 files
+
+**When a plan touches Tier 2**: Ask me (stop for you), Proposal only (end the job with the plan, no code), or Skip on Auto-pick (also leave `risk:tier2` issues to people). Under the menu, each choice has one line on what the job does. What happens to the issue on the Board is in [When a plan touches Tier 2](configuration.md#when-a-plan-touches-tier-2). **Save changes** saves it. Under it, on the same page, is **Files that need a person**.
+
+#### Files that need a person
+
+This part (the Risk map: Tier 2 paths) has its own scope and its own button. **Save paths** sends only the paths, so a save of the models never clears them, and a save of the paths never changes the models. See [Tier 2 paths in the settings](configuration.md#tier-2-paths-in-the-settings).
+
+The three tiers: **Tier 0**, low risk (for example docs, `**/*.md`): any reviewer may approve a pull request. **Tier 1**: one person approves the pull request (for example tests, `tests/**`). **Tier 2**, needs a person: crew stops for you before a plan or a push that touches one (for example `.env` files with secrets). Only Tier 2 is set here, because crew acts on no other tier; Tier 0 and Tier 1 are notes in a repo's `risk-map.yml` for the people who review its pull requests.
+
+Labels of the lists: **Always** needs a person in every folder, whatever else is set (crew's and the gate's own rules). **Built-in** is crew's starting list, used only in a folder with no `risk-map.yml`; you can remove some of them. **risk-map.yml** comes from the repo's own file. **All folders** and **This folder** are paths you set here.
 
 | Part | Meaning |
 | --- | --- |
-| The three tiers | A short block: Tier 0, Tier 1 and Tier 2, with one example each. Only Tier 2 is set here, because crew acts on no other tier. |
-| **Applies to** | **All folders** or **This folder**, one choice. **This folder** shows a folder list and **Choose folder**; with no folder yet, it opens the picker. A line says that the lists add up: a folder uses its `risk-map.yml` (or the built-in list, when it has none), the paths for all folders and its own paths together. Your paths never remove a path (#153). |
-| **Paths that apply** | Every glob that crew's checks use for the scope. Each has a label for its source: **Always**, **risk-map.yml**, **This folder**, **All folders** or **Built-in**, and a built-in one has its reason (secrets, dependencies, database migrations ...). A legend under the list says what each label means. |
-| The gate note | Right under the list: the permission gate uses your paths too. Crew gives them to the gate for each step (`CREW_TIER2_GLOBS`, #145), so the gate refuses a worker step's edit of such a file. It needs northernaut-pi ab2a368 or later; an older gate uses only the repo's `risk-map.yml`. |
-| **The built-in list** | Always open, next to the paths that apply, each path with its reason. It says if the list is in use for the scope: in every folder with no `risk-map.yml`. A note above it says what **Remove** does. |
+| **Applies to** | **All folders** or **This folder**, one choice. **This folder** shows a folder list and **Choose folder**; with no folder yet, it opens the picker. A line says that the lists add up: a folder uses its `risk-map.yml` (or the built-in list, when it has none), the paths for all folders and its own paths together. Your paths never remove a path (#153). The page says it in one line, with **Learn more**. |
+| **Paths that apply** | Folded, with the count in its title. Every glob that crew's checks use for the scope. Each has a label for its source: **Always**, **risk-map.yml**, **This folder**, **All folders** or **Built-in**, and a built-in one has its reason (secrets, dependencies, database migrations ...). |
+| The gate note | Under the list, one line: the permission gate uses your paths too. Crew gives them to the gate for each step (`CREW_TIER2_GLOBS`, #145), so the gate refuses a worker step's edit of such a file. It needs northernaut-pi ab2a368 or later; an older gate uses only the repo's `risk-map.yml`. |
+| **The built-in list** | Always open, each path with its reason. It says if the list is in use for the scope: in every folder with no `risk-map.yml`. A note above it says what **Remove** does. |
 | **Remove**, **Put back** (#143) | Each built-in row but the Always ones has **Remove**. It opens a sheet: "A job can then change these files with no person approving. Only in folders with no risk-map.yml.", plus the extra risk of `.github/**`, `.env*` and `.npmrc`, with the focus on **Cancel**; **Remove** there saves at once (`tier2Exclude` of the scope). The row then shows **Removed** and **Put back**, which saves at once with no sheet. If a folder's own list held only half a pair, **Put back** for all folders also takes that half out of the folder's list, and the notice names the folder. One save runs at a time: a click on **Remove** or **Put back** during a save shows "A save is still running; try again in a moment". `.env*` with `**/.env*`, and `package.json` with `**/package.json`, are one row: the `**/` entry also matches the root file, so one alone frees nothing there. An Always row has no button and says why: the gate keeps it for every job. In a folder's scope, an entry removed for all folders shows **Removed for all folders**, with no button: put it back under **All folders**. See [Removing a built-in path](configuration.md#removing-a-built-in-path). |
 | **Your paths** | One row per path, each with **Remove**. **Add a path** takes a path, with examples under it; **Add path** or Enter adds the row. Crew checks each path as you type, with the rule a save uses (`POST /api/globs`), and shows the reason under its row. **Save paths** waits until no row is refused, and replaces the list of the scope; no rows clear it. If the check cannot run (offline), **Save paths** sends the paths, and the server's own check answers. |
 
 With no `risk-map.yml`, the paths you save add to the built-in list, and a path you add puts a removed entry back. Not built yet: a folder picker that suggests real files of the repo, and a count of the files a path matches.
 
-A job that skips an approval shows a chip on its page: **no approvals** when it skips both, **plan not approved** or **push not approved** when it skips one.
+### Your earlier answers
+
+Per folder, each command you allowed or refused for that folder from now on, when, and from which job, with **Remove** (crew asks again next time). A command you allowed runs again in the folder's later jobs, exactly as typed, after the permission gate's own checks; one you refused is refused without asking. An answer from a reverted job says crew does not use it. To keep none, choose **Only this job** on the park sheet.
 
 ## System tab
 
-Open it from **More**. It shows names and yes or no, never a secret value. Results are cached for 30 seconds. Failed checks come first, then warnings, then the rest (#228). The only button is **Run benchmark** (below).
+Open it from **Tools**, or from **Health** in Settings. It shows names and yes or no, never a secret value. Results are cached for 30 seconds. Failed checks come first, then warnings, then the rest (#228). The only button is **Run benchmark** (below).
 
 | Check | Good when | Otherwise |
 | --- | --- | --- |
@@ -464,7 +524,7 @@ Nothing is spent until you tap **Run benchmark** in the sheet. Then the panel ru
 
 ## Docs
 
-**Docs** under **More**, and from 768 px the **Docs** link in the header, open this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.
+**Docs** under **Tools**, and from 768 px the **Docs** link in the header, open this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.
 
 | Width | Chapters | On this page |
 | --- | --- | --- |
