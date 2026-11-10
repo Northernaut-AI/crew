@@ -1061,7 +1061,7 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 
 | Name | Purpose |
 | --- | --- |
-| `skillsRulesNote` | The note a new job's first stop carries when a role skill crew loads (planner, reproducer, implementer, fixer, reviewer, from `<northernaut-pi>/skills`) has no "In a crew job" section, so the checkout is older than v0.4.0 (#246). Nothing when a skill is missing or all have it. A note, never a stop. |
+| `skillsRulesNote` | The note a new job's first stop carries when a role skill crew loads (planner, implementer, fixer, reviewer, from `<northernaut-pi>/skills`; the reproducer skill has no such section) has no "In a crew job" section, so the checkout is older than v0.4.0 (#246). Nothing when a skill is missing, cannot be read, or all have it. A note, never a stop. |
 
 ## src/exit-cleanup.ts
 
