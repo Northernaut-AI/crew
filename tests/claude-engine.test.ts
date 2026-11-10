@@ -235,7 +235,16 @@ describe("ClaudeEngine (#172)", () => {
 		await new Promise((r) => setTimeout(r, 300));
 		abort.abort(new Error("rejected from another process"));
 		await assert.rejects(step, (e: Error & { cost?: number }) => /rejected from another process/.test(e.message) && e.cost === 4.567, "its spend is unknown: the whole budget counts, so N resumes cannot spend N times what is left");
-		await new Promise((r) => setTimeout(r, 300));
+		// taskkill /T /F on Windows can take longer than a fixed wait under load (#233): look every 50 ms, up to 5 s.
+		const gone = () => {
+			try {
+				process.kill(child!.pid!, 0);
+				return false;
+			} catch {
+				return true;
+			}
+		};
+		for (const end = Date.now() + 5_000; !gone() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
 		assert.throws(() => process.kill(child!.pid!, 0), /ESRCH/, "the process is gone");
 		const timedOut = engine(fakeEnv({ FAKE_CLAUDE_HANG: "1" }), { timeoutMs: 1500 }).runStep(req());
 		await assert.rejects(timedOut, (e: Error & { cost?: number }) => /timed out after .* its spend is unknown, so crew counts the step's whole budget \(\$4\.57\)/.test(e.message) && e.cost === 4.567);
