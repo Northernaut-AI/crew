@@ -1057,6 +1057,18 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `PI_PIN` | The northernaut-pi commit crew is pinned to; a test keeps it equal to the `ref` in `.github/workflows/ci.yml`. |
 | `rulesAgeProblem` | Whether the gate rules crew's steps run (`gateRulesSource`) are older than `~/dev/northernaut-pi` or than `PI_PIN` (#221 final review I2), decided by git: older when the source's commit is an ancestor of the other (`git merge-base --is-ancestor`, in the repo that has both). A pin in neither repo is said too. No git checkout, or an answer that is no commit: nothing (crew cannot tell). `crew status` prints it as a warning first; the Permission gate and Claude Code gate rules checks of the System tab warn with it. |
 
+## src/skills-age.ts
+
+| Name | Purpose |
+| --- | --- |
+| `skillsRulesNote` | The note a new job's first stop carries when a role skill crew loads (planner, reproducer, implementer, fixer, reviewer, from `<northernaut-pi>/skills`) has no "In a crew job" section, so the checkout is older than v0.4.0 (#246). Nothing when a skill is missing or all have it. A note, never a stop. |
+
+## src/exit-cleanup.ts
+
+| Name | Purpose |
+| --- | --- |
+| `removeOnExit` | Removes crew's own temp folder (`crew-nohooks-*`, `crew-no-gh-*`) when the process exits (#248), best effort: a removal that fails does not change the exit. Returns the folder. |
+
 ## src/gate-proof.ts
 
 Proof that a run's steps get the northernaut-pi gate (#188, ADR 0024). The gate answers no question of its own, so crew reads what Pi will load and fails closed.
