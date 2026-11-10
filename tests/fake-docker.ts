@@ -38,6 +38,10 @@ export class FakeDocker implements DockerCli {
 	containers = new Map<string, boolean>();
 	/** What `docker exec` exits with (a test command run in the container). */
 	execCode = 0;
+	/** What the default sandbox's write probe in /work exits with (#186 review I3): 1 is a container that cannot write the folder. */
+	writeProbeCode = 0;
+	/** Whether `docker image inspect` finds the image (else `docker run` would pull it first). */
+	hasImage = true;
 	async run(args: string[]) {
 		this.calls.push(args);
 		const out = (code: number, stdout = "", stderr = "") => ({ code, stdout, stderr });
@@ -60,6 +64,8 @@ export class FakeDocker implements DockerCli {
 			const prefix = args[args.indexOf("--filter") + 1].replace(/^name=\^/, "");
 			return out(0, [...this.containers.keys()].filter((n) => n.startsWith(prefix)).join("\n"));
 		}
+		if (args[0] === "image") return this.hasImage ? out(0, "sha256:abc\n") : out(1, "", "Error: No such image");
+		if (args[0] === "exec" && args.at(-1)?.includes(".crew-probe.")) return this.containers.get(args[3]) ? out(this.writeProbeCode, "", this.writeProbeCode ? "mktemp: failed to create file via template '/work/.crew-probe.XXXXXX': Permission denied" : "") : out(1, "", "No such container");
 		if (args[0] === "exec") return this.containers.get(args[args.indexOf("-w") + 2]) ? out(this.execCode, "tests ran\n") : out(1, "", "No such container");
 		return out(1, "", "unknown command");
 	}

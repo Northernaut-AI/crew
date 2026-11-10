@@ -131,18 +131,33 @@ export function assertSandboxEngine(engine: Engine, from?: Job["sandboxFrom"]): 
 /** Why Docker cannot run a sandbox, from `docker info`'s exit code and error output, or undefined when it can. The Health row says the same. */
 export const dockerProblem = (code: number, err: string): string | undefined => (code === 0 ? undefined : /ENOENT/.test(err) ? "Docker is not installed" : "Docker is not running");
 
-const probes = new WeakMap<DockerCli, Promise<{ version: string } | { problem: string }>>();
-/** Docker's server version, or why it cannot run a sandbox (#186): `docker info` within 5 s, asked once per process for each DockerCli. */
-export function probeDocker(docker: DockerCli = dockerCli): Promise<{ version: string } | { problem: string }> {
+export type DockerProbe = { version: string } | { problem: string };
+const probes = new WeakMap<DockerCli, Promise<DockerProbe>>();
+/**
+ * Docker's server version, or why it cannot run a sandbox (#186): `docker info` within 5 s, asked once per process for each DockerCli. A
+ * `docker` that could not be asked at all (its run rejected) is not kept, so the next job asks again (review M3).
+ */
+export function probeDocker(docker: DockerCli = dockerCli): Promise<DockerProbe> {
 	let probe = probes.get(docker);
 	if (!probe) {
-		probe = docker.run(["info", "--format", "{{.ServerVersion}}"], 5000).then((r) => {
-			const problem = dockerProblem(r.code, r.stderr);
-			return problem ? { problem } : { version: r.stdout.trim() || "version unknown" };
+		probe = askDocker(docker).catch((e: unknown) => {
+			probes.delete(docker);
+			return { problem: `crew could not ask Docker (${e instanceof Error ? e.message : e})` };
 		});
 		probes.set(docker, probe);
 	}
 	return probe;
+}
+
+/** The version from `{{.ServerVersion}}`; with none (podman as `docker` has no such field, review M3), a plain `docker info` decides. */
+async function askDocker(docker: DockerCli): Promise<DockerProbe> {
+	const r = await docker.run(["info", "--format", "{{.ServerVersion}}"], 5000);
+	const version = r.code === 0 ? r.stdout.trim() : "";
+	if (version) return { version };
+	if (dockerProblem(r.code, r.stderr) === "Docker is not installed") return { problem: "Docker is not installed" };
+	const plain = await docker.run(["info"], 5000);
+	const problem = dockerProblem(plain.code, plain.stderr);
+	return problem ? { problem } : { version: "version unknown" };
 }
 
 export async function assertDocker(docker: DockerCli = dockerCli): Promise<void> {
@@ -242,16 +257,31 @@ async function defaultSandbox(job: Job, cfg: CrewConfig, docker: DockerCli, engi
 	// #186 review C1: a default the steps could not keep (PiEngine refuses an unproven sandboxed step) is the host, with the reason.
 	if (!sandboxBashProven(process.env, job.repo)) return runsOnHost(job, "crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings", "Install northernaut-pi in Pi with sandbox-bash on, or set");
 	const probe = await probeDocker(docker);
-	if ("problem" in probe) return runsOnHost(job, probe.problem, "Start Docker Desktop, or set");
+	if ("problem" in probe) return runsOnHost(job, probe.problem, probe.problem === "Docker is not installed" ? "Install Docker (Docker Desktop on Windows and macOS), or set" : "Start Docker Desktop, or set");
 	job.sandboxCfg = { ...DEFAULT_SANDBOX };
 	job.sandboxFrom = "default";
+	const why = await startDefault(job, job.sandboxCfg, docker);
+	if (!why) return;
+	const name = job.sandbox;
+	for (const k of ["sandbox", "sandboxCfg", "sandboxFrom"] as const) delete job[k]; // nothing ran in it yet: the host, as with Docker down
+	runsOnHost(job, why, "Fix that, or set");
+	if (name) await removeSandbox(name, docker).catch((e: unknown) => (job.startNote += `; ${e instanceof Error ? e.message : e}: remove it with docker rm -f ${name}`));
+}
+
+/**
+ * Starts the default container and checks, once, that it can write the job's folder (review I3): rootless Docker or podman, or a Mac's
+ * file sharing (#60), can start it with /work read-only to the container user, and every command would then fail. Returns why it cannot
+ * be used, or undefined. Before the start, a note when Docker must first pull the image (review M7): the step waits on it.
+ */
+async function startDefault(job: Job, cfg: SandboxConfig, docker: DockerCli): Promise<string | undefined> {
 	try {
-		job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
+		if ((await docker.run(["image", "inspect", "--format", "{{.Id}}", cfg.image], 30_000)).code !== 0) console.error(`crew: pulling the sandbox image ${cfg.image}; the first step waits until Docker has it (once per machine)`);
+		job.sandbox = await ensureSandbox(job, cfg, docker);
 	} catch (e) {
-		delete job.sandboxCfg; // nothing ran in it yet: the host, as with Docker down
-		delete job.sandboxFrom;
-		runsOnHost(job, `the sandbox could not start (${e instanceof Error ? e.message : e})`, "Fix that, or set");
+		return `the sandbox could not start (${e instanceof Error ? e.message : e})`;
 	}
+	const probe = await docker.run(["exec", "-w", "/work", job.sandbox, "sh", "-c", 'f=$(mktemp -p /work .crew-probe.XXXXXX) && rm -f "$f"'], 30_000);
+	return probe.code === 0 ? undefined : `the sandbox container cannot write the job's folder (${lastLine(probe.stderr) || `exit ${probe.code}`}; for example rootless Docker or podman, or macOS file sharing, #60)`;
 }
 
 function runsOnHost(job: Job, why: string, fix: string): void {

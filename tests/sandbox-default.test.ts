@@ -205,6 +205,55 @@ describe("the default sandbox (#186)", () => {
 		assert.throws(() => newJob("t", repo, loadConfig(repo, undefined, { sandbox: "on" }), {}, home), /remove `sandbox` from \.crew\.json/, "the repo's own sandbox wins, so the repo's file is named");
 	});
 
+	test("a container that cannot write /work (rootless Docker, a Mac's file sharing, #60): removed, and the job runs on the host with the reason (review I3)", async () => {
+		const docker = new FakeDocker();
+		docker.writeProbeCode = 1;
+		const j = job({ allowedCommands: ["npm test"] });
+		await prepareSandbox(j, auto, docker, engineWith());
+		assert.deepEqual([j.sandboxCfg, j.sandboxFrom, j.sandbox, docker.running()], [undefined, undefined, undefined, []], "nothing ran in it: no container left");
+		assert.match(j.sandboxOff ?? "", /^the sandbox container cannot write the job's folder \(mktemp: .*Permission denied; for example rootless Docker or podman, or macOS file sharing, #60\)$/);
+		assert.match(j.startNote ?? "", /so this job runs without the sandbox\. Fix that, or set "sandbox": "off"/);
+		assert.equal(allowedFor(j), undefined);
+		const probe = docker.calls.find((c) => c[0] === "exec")!;
+		assert.deepEqual(probe.slice(0, 4), ["exec", "-w", "/work", "crew-j1"], "one probe, in /work, through the container");
+		const ok = new FakeDocker();
+		const fine = job();
+		await prepareSandbox(fine, auto, ok, engineWith());
+		await prepareSandbox(fine, auto, ok, engineWith());
+		assert.equal(ok.calls.filter((c) => c[0] === "exec").length, 1, "only at the decision, not at every step");
+	});
+
+	test("Docker not installed: the note says to install it; an image Docker must pull first: a note before the step waits (review M4, M7)", async (t) => {
+		const missing: DockerCli = { run: async () => ({ code: -1, stdout: "", stderr: "spawn docker ENOENT" }) };
+		const j = job();
+		await prepareSandbox(j, auto, missing, engineWith());
+		assert.match(j.startNote ?? "", /^Docker is not installed, so this job runs without the sandbox\. Install Docker \(Docker Desktop on Windows and macOS\), or set "sandbox": "off"/);
+		const said: string[] = [];
+		t.mock.method(console, "error", (line: string) => said.push(line));
+		const docker = Object.assign(new FakeDocker(), { hasImage: false });
+		await prepareSandbox(job(), auto, docker, engineWith());
+		assert.deepEqual(said, ["crew: pulling the sandbox image node:24-bookworm-slim; the first step waits until Docker has it (once per machine)"]);
+		said.length = 0;
+		await prepareSandbox(job({ id: "j2" }), auto, new FakeDocker(), engineWith());
+		assert.deepEqual(said, [], "no note when the image is there");
+	});
+
+	test("the Docker probe: podman as docker, an empty version, and a docker that cannot be asked, which is asked again next time (review M3)", async () => {
+		const answers = (...rs: { code: number; stdout?: string; stderr?: string }[]): DockerCli & { seen: string[][] } => {
+			const seen: string[][] = [];
+			return { seen, run: async (args) => (seen.push(args), { stdout: "", stderr: "", ...rs.shift()! }) };
+		};
+		const podman = answers({ code: 125, stderr: "Error: template: info:1:2: executing \"info\" at <.ServerVersion>: can't evaluate field ServerVersion" }, { code: 0, stdout: "host:\n  arch: amd64" });
+		assert.deepEqual(await probeDocker(podman), { version: "version unknown" });
+		assert.deepEqual(podman.seen, [["info", "--format", "{{.ServerVersion}}"], ["info"]]);
+		const empty = answers({ code: 0, stdout: "\n" }, { code: 1, stderr: "Cannot connect to the Docker daemon" });
+		assert.deepEqual(await probeDocker(empty), { problem: "Docker is not running" }, "exit 0 with no version is not up on its own");
+		let asked = 0;
+		const broken: DockerCli = { run: async () => (asked++ === 0 ? Promise.reject(new Error("EACCES")) : { code: 0, stdout: "27.3.1\n", stderr: "" }) };
+		assert.deepEqual(await probeDocker(broken), { problem: "crew could not ask Docker (EACCES)" });
+		assert.deepEqual(await probeDocker(broken), { version: "27.3.1" }, "not kept: the next job asks again");
+	});
+
 	test("only crew's settings choose the default: never .crew.json, never the panel; the value is on or off", () => {
 		const repo = checkout();
 		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandboxDefault: "off" }));
