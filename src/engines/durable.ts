@@ -140,8 +140,9 @@ export class DurableEngine implements Engine {
 				conv = (await harness.conversation(known as Conversation["id"], ctx))!;
 				await conv.configure(agent, ctx);
 			}
-			// On resume crew has counted none of this session's spend (the cut-off attempt never returned), so count it all.
-			const costBefore = req.resume && !req.followUp ? 0 : await cost(harness, conv);
+			// On resume crew has counted none of this session's spend (the cut-off attempt never returned), so count it all; a follow-up
+			// says what crew counted (`countedUsd`, #231), also when it resumes a cut-off follow-up. A count above the session's spend is no refund.
+			const costBefore = req.resume ? (req.countedUsd ?? 0) : await cost(harness, conv);
 
 			// Resume: wait for the input a crash or close left unanswered; a run that already answered is not repeated.
 			const pending = (await harness.inspect(ctx)).submissions.find((s) => s.conversationId === conv.id);
@@ -171,7 +172,7 @@ export class DurableEngine implements Engine {
 			}
 			const text = textOf(message.content);
 			if (!text.trim()) throw new Error("durable run's final message has no text");
-			return withJevNote({ text, cost: (await cost(harness, conv)) - costBefore, toolCalls, ...refusals.result() }, "durable engine", unavailable);
+			return withJevNote({ text, cost: Math.max(0, (await cost(harness, conv)) - costBefore), toolCalls, ...refusals.result() }, "durable engine", unavailable);
 		} finally {
 			clearTimeout(timer);
 			this.open.delete(harness);

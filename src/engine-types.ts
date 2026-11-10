@@ -37,6 +37,8 @@ export interface StepRequest {
 	startPrompt?: string;
 	/** With `resume`: `prompt` is a new message in the step's finished session (the plan-shape answer, #231), not the end of a cut-off attempt. */
 	followUp?: true;
+	/** With `followUp`: what crew already counted for this session, so an engine that reports a session's whole spend (durable) counts only the rest. */
+	countedUsd?: number;
 }
 
 export interface StepResult {

@@ -24,12 +24,12 @@ export interface RoleStepDeps {
  * Runs one role step of `job`, or continues it if the logbook shows it was cut off. Moved here from src/flow.ts for its file limit. At a
  * new step's start: its model (a reviewer on the model that wrote the code gets another, #181), and for a worker or reviewer the person's
  * precedents in the repo (#180) and every local branch's tip, so a step that leaves the job branch can be put back only when it moved
- * nothing (#179). `followUp`: the step of this round is done, and this message goes on in its session (the plan-shape answer, #231).
+ * nothing (#179). A running step with a `planFix` (the plan-shape answer, #231) goes on in its session with that message.
  */
-export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewConfig, prompt: string, followUp?: string): Promise<Step> {
+export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
 	const existing = job.steps.find((s) => s.role === role && s.round === job.round);
-	const again = existing?.status === "done" ? followUp : undefined;
-	if (existing?.status === "done" && followUp === undefined) return existing;
+	if (existing?.status === "done") return existing;
+	const followUp = existing?.status === "running" ? existing.planFix?.prompt : undefined;
 	await prepareSandbox(job, cfg, d.docker, d.engine);
 	warnUnchecked(job, allowedFor(job), d.engine.jev !== false); // #69: now that the sandbox settings are known
 	const resume = existing?.status === "running";
@@ -45,7 +45,7 @@ export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewC
 	step.status = "running";
 	usePrecedents(job, step, dirname(d.store.dir), await envReaderFor(job.repo)); // the gate's environment readers too (#217)
 	d.store.save(job);
-	await runWithFallback(d.engine, d.store, job, step, cfg, prompt, resume, again); // once more on the role's fallback when its model cannot serve (#117)
+	await runWithFallback(d.engine, d.store, job, step, cfg, prompt, resume, followUp); // once more on the role's fallback when its model cannot serve (#117)
 	markEnvReaders(step, await beforeGrantsFor(job.repo), await secretReaderFor(job.repo)); // refused before any grant (59840fb): none to offer; other readers: a warning
 	await fileEnhancementsNow(d.actions, job, () => d.store.save(job), cancelRequested(d.store.dir, job.id)); // the step ended cleanly: its ideas go out now, with `fileEnhancements` (#118)
 	return step;

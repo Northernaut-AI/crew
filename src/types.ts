@@ -81,6 +81,13 @@ export interface Step {
 	judge?: JudgeCall;
 	/** Why the step runs on another model than its role's (#181: a reviewer on the model that wrote the code). */
 	modelWhy?: string;
+	/**
+	 * The plan-shape answer (#231): the message that goes on in this planner step's session, and the first plan's stop (none: it passed).
+	 * Saved with the step set running before the message is sent, so a crash or a resume goes on with both. Kept as the record.
+	 */
+	planFix?: { prompt: string; stop?: { status: Job["status"]; note?: string } };
+	/** What the step had cost when its current session started (its fallback's, #117): a follow-up's session counted only the rest. */
+	sessionCostFrom?: number;
 }
 
 /** Why a refused Jev ask cannot be granted (jevAsk; "environment reader": the gate refuses it before any grant, `markEnvReaders`). "one word", "ends with an option": job files before #158. */

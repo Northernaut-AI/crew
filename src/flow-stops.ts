@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { jobTier2Globs, plannedTier2, planShapeErrors } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { replyPreview } from "./fix-review.ts";
-import { tryAuto } from "./flow-auto.ts";
+import { autoAnswerOn, tryAuto } from "./flow-auto.ts";
 import { lastOutput, runTestsTidy, skipsPlan } from "./flow-steps.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { planFixPrompt } from "./prompts.ts";
@@ -28,24 +28,37 @@ const fewErrors = (errors: string[]) => `${errors.slice(0, 5).join("; ")}${error
 
 /**
  * `localPlanStop` after the plan-shape check (#231). A plan crew cannot read as the planner template gets one automatic first answer
- * (ADR 0023, cause `plan`): `fix` goes on in the planner's session with the exact errors. A plan still of another shape waits for a
- * person. The check only adds stops: what the first plan stops for still stops the job, and its note stays, when the new plan would pass.
+ * (ADR 0023, cause `plan`), when the job is under its caps (`overCap`; over them it stops `over_budget` and keeps the answer for a
+ * resume): the planner step is saved running with its `planFix` (the exact errors, and the first plan's stop) and `fix` goes on in its
+ * session. A resume after a cut-off follow-up gets here with the saved `planFix`. A plan still of another shape waits for a person. The
+ * check only adds stops: what the first plan stops for still stops the job, and its note stays, when the new plan would pass.
  */
-export async function shapedPlanStop(job: Job, home: string, fix: (prompt: string) => Promise<unknown>): Promise<ReturnType<typeof localPlanStop>> {
-	const first = lastOutput(job, "planner") ?? "";
-	let errors = planShapeErrors(first);
-	if (!errors.length) return localPlanStop(job, first, home);
-	const before = localPlanStop(job, first, home);
-	if (tryAuto(home, job, "plan", `crew could not read the plan as the planner template (${fewErrors(errors)}): crew asked the planner to fix it, once`.slice(0, 400))) {
-		await fix(planFixPrompt(errors));
-		errors = planShapeErrors(lastOutput(job, "planner") ?? "");
-		const answer = job.answers?.findLast((a) => a.cause === "plan");
-		if (answer && errors.length) answer.result = "failed";
+export async function shapedPlanStop(job: Job, home: string, fix: () => Promise<unknown>, overCap: () => string | undefined, save: () => void): Promise<ReturnType<typeof localPlanStop>> {
+	const step = job.steps.findLast((s) => s.role === "planner");
+	let errors = planShapeErrors(step?.output ?? "");
+	let before = step?.planFix?.stop;
+	if (step && !step.planFix) {
+		before = localPlanStop(job, step.output ?? "", home);
+		if (!errors.length) return before;
+		const over = autoAnswerOn(home, job) && !job.autoTried?.includes("plan") ? overCap() : undefined;
+		if (over) {
+			job.resumeFrom = "planning"; // a resume under a higher cap gets the answer
+			return { status: "over_budget", note: over };
+		}
+		if (tryAuto(home, job, "plan", `crew could not read the plan as the planner template (${fewErrors(errors)}): crew asked the planner to fix it, once`.slice(0, 400))) {
+			Object.assign(step, { status: "running", planFix: { prompt: planFixPrompt(errors), ...(before ? { stop: before } : {}) } });
+			save();
+			await fix();
+			errors = planShapeErrors(step.output ?? "");
+		}
 	}
-	const after = localPlanStop(job, lastOutput(job, "planner") ?? "", home);
-	const notes = [...new Set([after?.note, before?.note, errors.length ? `crew cannot read the plan as the planner template (${fewErrors(errors)}): a person decides` : undefined].filter((n) => n !== undefined))];
+	const answer = job.answers?.findLast((a) => a.cause === "plan");
+	if (answer && !answer.result && errors.length) answer.result = "failed";
+	const after = localPlanStop(job, step?.output ?? "", home);
+	const shape = errors.length ? `crew cannot read the plan as the planner template (${fewErrors(errors)}): a person decides (approve goes on with this plan as it is; reject cancels the job)` : undefined;
+	const parts = [...new Set([after?.note, before?.note, shape].flatMap((n) => (n ? n.split("; ") : [])))]; // each part once (review M8)
 	const status = after?.status ?? before?.status ?? (errors.length ? "awaiting_plan_approval" : undefined);
-	return status ? { status, ...(notes.length ? { note: notes.join("; ") } : {}) } : undefined;
+	return status ? { status, ...(parts.length ? { note: parts.join("; ") } : {}) } : undefined;
 }
 
 /**

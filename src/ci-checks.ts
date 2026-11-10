@@ -262,7 +262,8 @@ export const PLAN_LINES: [name: string, line: RegExp][] = [["Out of scope:", /^\
 
 /**
  * Why crew cannot read a local job's plan as the planner skill's template (#231), or none: at least one numbered row of PLAN_COLUMNS,
- * 6 cells in each, a Tier of 0, 1 or 2 (the skill's tiers), Files, Test and Done when filled in, and the `Out of scope:` and `Verify:` lines.
+ * 6 cells in each, a Tier of 0, 1 or 2 (the skill's tiers: #231 says 1 or 2, but a docs-only step is Tier 0), Files, Test and Done
+ * when filled in, and the `Out of scope:` and `Verify:` lines.
  * `plannedTier2` and `planChanges` read the Files and Tier cells by position: a plan of another shape gives them nothing to read.
  */
 export function planShapeErrors(plan: string): string[] {
@@ -275,10 +276,12 @@ export function planShapeErrors(plan: string): string[] {
 		rows++;
 		const step = `step ${cells[0]}`;
 		if (cells.length !== 6) {
-			errors.push(`${step} has ${cells.length} cells, not the 6 of ${PLAN_COLUMNS}`);
+			// Crew reads cells by position on every | (plannedTier2, planChanges): one in backticks or written \| still splits (review M4).
+			const hidden = /\\\||`[^`]*\|[^`]*`/.test(line) ? ": a | inside backticks or written as \\| still ends a cell; write the cell without |" : "";
+			errors.push(`${step} has ${cells.length} cells, not the 6 of ${PLAN_COLUMNS}${hidden}`);
 			continue;
 		}
-		if (!/^[012]\b/.test(cells[4])) errors.push(`${step}: the Tier cell is "${cells[4].slice(0, 40)}", not 0, 1 or 2`);
+		if (!/^[012]\b/.test(cells[4])) errors.push(`${step}: the Tier cell is not 0, 1 or 2`); // not its text: "Tier 2" in a note is a Tier 2 stop's cause (review M7)
 		for (const [i, name] of [[2, "Files"], [3, "Test"], [5, "Done when"]] as const) if (!cells[i]) errors.push(`${step}: the ${name} cell is empty`);
 	}
 	if (!rows) errors.push(`no numbered step rows: the plan needs the table ${PLAN_COLUMNS} with rows numbered 1, 2, ...`);

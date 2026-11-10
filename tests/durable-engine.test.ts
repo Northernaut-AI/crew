@@ -19,7 +19,7 @@ import { PLAN6 } from "./fake-crew.ts";
 const installed = existsSync(join(import.meta.dirname, "..", "node_modules", "@earendil-works", "pi-durable"));
 if (!installed && process.env.CREW_E2E_REQUIRED === "1") throw new Error("required DurableEngine tests cannot run: run npm ci");
 const loaded = installed ? await Promise.all([import("@earendil-works/pi-ai/models"), import("@earendil-works/pi-ai/providers/faux"), import("../src/engines/durable.ts")]) : undefined;
-const [{ createModels }, { fauxAssistantMessage, fauxProvider, fauxToolCall }, { DurableEngine }] = loaded ?? ([{}, {}, {}] as never);
+const [{ createModels, createProvider }, { createFauxCore, fauxAssistantMessage, fauxProvider, fauxToolCall }, { DurableEngine }] = loaded ?? ([{}, {}, {}] as never);
 
 const tmp = mkdtempSync(join(tmpdir(), "crew-durable-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -43,6 +43,24 @@ mkdirSync(join(piRepo, "extensions", "lib"), { recursive: true });
 copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(piRepo, "extensions", "lib", "gate-rules.ts"));
 mkdirSync(join(piRepo, "skills", "planner"), { recursive: true });
 writeFileSync(join(piRepo, "skills", "planner", "SKILL.md"), "---\nname: planner\ndescription: Plans work test-first.\n---\n# Planner\n");
+
+/** fauxa/m1 with each answer costing `usd` (the faux provider itself reports no cost): for the spend a durable step counts. */
+function pricedFaux(replies: FauxResponseStep[], usd: number) {
+	const core = createFauxCore({ provider: "fauxa", models: [{ id: "m1" }] });
+	core.setResponses(replies);
+	const priced: typeof core.stream = (model, context, options) => {
+		const stream = core.stream(model, context, options);
+		const push = stream.push.bind(stream);
+		stream.push = (e) => {
+			if (e.type === "done") e.message.usage.cost.total = usd;
+			push(e);
+		};
+		return stream;
+	};
+	const models = createModels();
+	models.setProvider(createProvider({ id: core.provider, auth: { apiKey: { name: "Faux", resolve: async () => ({ auth: {} }) } }, models: core.models, api: { stream: priced, streamSimple: priced } }));
+	return models;
+}
 
 /** Scripted models: replies per provider, in order (fauxa/m1, fauxb/m1). */
 function faux(script: Record<string, FauxResponseStep[]>) {
@@ -345,13 +363,22 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 	test("a follow-up (#231) goes on in the finished step's conversation with its message", async () => {
 		const home = fresh("home");
 		const cwd = fresh("repo");
-		let seen: any;
+		let said = "";
 		await new DurableEngine({ jev: NO_JEV, home, models: faux({ fauxa: [text("prose plan")] }), piRepo }).runStep(step(cwd));
-		const models = faux({ fauxa: [(ctx) => ((seen = ctx), text("| 1 | table |"))] });
+		const models = faux({ fauxa: [(ctx) => ((said = JSON.stringify(ctx.messages)), text("| 1 | table |"))] });
 		const again = await new DurableEngine({ jev: NO_JEV, home, models, piRepo }).runStep(step(cwd, { resume: true, followUp: true, prompt: "fix the table" }));
 		assert.equal(again.text, "| 1 | table |");
-		const said = JSON.stringify(seen.messages);
 		assert.ok(said.indexOf("prose plan") >= 0 && said.indexOf("prose plan") < said.indexOf("fix the table"), "the same conversation, the new message last");
+	});
+
+	test("a follow-up counts only the spend above what crew counted for the session (countedUsd, #231 review I1), and never less than nothing", async () => {
+		const [home, cwd] = [fresh("home"), fresh("repo")];
+		const first = await new DurableEngine({ jev: NO_JEV, home, models: pricedFaux([text("prose plan")], 0.3), piRepo }).runStep(step(cwd));
+		assert.equal(first.cost, 0.3);
+		const fix = await new DurableEngine({ jev: NO_JEV, home, models: pricedFaux([text("| 1 | table |")], 0.2), piRepo }).runStep(step(cwd, { resume: true, followUp: true, countedUsd: 0.3, prompt: "fix the table" }));
+		assert.deepEqual([fix.text, Number(fix.cost.toFixed(6))], ["| 1 | table |", 0.2], "the first plan's $0.30 is not counted again");
+		const over = await new DurableEngine({ jev: NO_JEV, home, models: pricedFaux([text("| 1 | again |")], 0.1), piRepo }).runStep(step(cwd, { resume: true, followUp: true, countedUsd: 5, prompt: "fix the table" }));
+		assert.equal(over.cost, 0, "a count above the session's spend is no refund");
 	});
 
 	test("a model error fails the step", async () => {

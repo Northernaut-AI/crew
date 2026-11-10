@@ -51,6 +51,7 @@ function fallbackFailed(step: Step, e: unknown, save: () => void): Error {
 	step.fallbackFailed = [...(step.fallbackFailed ?? []), { model: step.model, error: err.message }];
 	step.model = from.model;
 	step.sessionId = step.sessionId.replace(/-fallback\d*$/, "");
+	step.sessionCostFrom = step.cost; // its own session's earlier spend is not known apart: a follow-up there counts it again, never less
 	delete step.fallbackFrom;
 	save();
 	return err;
@@ -99,14 +100,14 @@ async function runReserved(engine: Engine, store: Store, job: Job, step: Step, r
  * Runs a step (`runCounted`: the cost of every attempt counts), and once more on the role's fallback when its model cannot serve it.
  * The step then records the model it used (`model`), and what it fell back from and why (`fallbackFrom`), and runs in a new session
  * with the whole prompt. A resume after a crash goes on with the fallback. Crew does not fall back when the job is over its cap or
- * crew's spending cap: the step fails with the reason. `followUp` (a finished step, never a resume): a new message in its session (#231).
+ * crew's spending cap: the step fails with the reason. `followUp`: a new message in the step's session (#231), also when a cut-off one goes on.
  */
 export async function runWithFallback(engine: Engine, store: Store, job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, followUp?: string): Promise<void> {
 	const save = () => store.save(job);
 	if (followUp !== undefined) prompt = `${prompt}\n\n${followUp}`; // the whole prompt, for an engine with no session to go on and for the fallback
 	try {
 		const again = resume || followUp !== undefined;
-		return await runBudgeted(engine, store, job, step, { ...stepRequest(job, step, cfg, followUp ?? (resume ? RESUME_PROMPT : prompt), again, dirname(store.dir)), ...(again ? { startPrompt: prompt } : {}), ...(followUp !== undefined ? { followUp: true as const } : {}) }, save);
+		return await runBudgeted(engine, store, job, step, { ...stepRequest(job, step, cfg, followUp ?? (resume ? RESUME_PROMPT : prompt), again, dirname(store.dir)), ...(again ? { startPrompt: prompt } : {}), ...(followUp !== undefined ? { followUp: true as const, countedUsd: step.cost - (step.sessionCostFrom ?? 0) } : {}) }, save);
 	} catch (e) {
 		if (step.fallbackFrom && !cancelRequested(store.dir, job.id)) throw fallbackFailed(step, e, save); // it already ran on its fallback (a resume)
 		const why = fallbackReason(e);
@@ -118,6 +119,7 @@ export async function runWithFallback(engine: Engine, store: Store, job: Job, st
 		step.fallbackFrom = { model: step.model, reason: `${why}: ${errorText(e)}` };
 		step.model = fallback;
 		step.sessionId = `${step.sessionId}-fallback${step.fallbackFailed?.length ? step.fallbackFailed.length + 1 : ""}`; // a new session each time
+		step.sessionCostFrom = step.cost;
 		save();
 	}
 	try {
