@@ -40,7 +40,7 @@ export function houseRulesSection(data, scope) {
 	const text = scope ? data.effective.text : data.global;
 	const count = countLine(text.length, data.limit);
 	const inherited = scope && data.override === null;
-	return `<h3 id="s-rules-title">House rules</h3>
+	return `<h3 id="s-house-rules-title">House rules</h3>
 		<p class="muted">Your own rules. Crew adds them to every step, after the repo's AGENTS.md. A folder can have its own set, which replaces this one there.</p>
 		<p class="note warn" id="hr-secret">This text goes to the model provider with every step, as AGENTS.md does. Put no API key, token or password in it.</p>
 		<label for="hr-text">${scope ? "Rules for this folder only" : "Rules for all folders"}</label>

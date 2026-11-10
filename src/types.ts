@@ -108,6 +108,8 @@ export interface PendingCommand extends CommandAsk {
 	round: number;
 	/** You rejected it before in this repo (#180): asked again because the job parked for other commands; an approve replaces that answer. */
 	rejectedBefore?: true;
+	/** The `askOnly` pattern of a list mode job that made it park (ADR 0029): the job page names it. */
+	askOnly?: string;
 }
 
 export interface Job {
@@ -213,6 +215,11 @@ export interface Job {
 	skipPushApproval?: boolean;
 	/** `crew run --skip-merge-approval` or the New job box, never settings or the repo (#267, ADR 0028): crew merges this job's PR through auto merge's checks, with no person approving. */
 	skipMergeApproval?: true;
+	/**
+	 * The list mode (#273, ADR 0029): set at the start from the New job form or the settings, never from the repo. A person is asked only
+	 * for these (`ASK_ONLY_NAMES` and command patterns); a command the gate cannot check and that matches no pattern is refused, not parked.
+	 */
+	askOnly?: string[];
 	/** The skips that came from the proof of the gate alone (#188), proven again in the job's tree once it exists (fix round 4). */
 	skipsByProof?: ("plan" | "push")[];
 	/** Jobs saved before the two flags above: both approvals skipped. Never set on a new job. */

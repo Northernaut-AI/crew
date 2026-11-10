@@ -1,16 +1,14 @@
 import { MAX_ASKS } from "./engines/durable-gate.ts";
-import { gateTier2Globs, jobTier2Exclude, reproTestEdits, scenarioProblems, TEST_FILE, TEST_SETUP, tier2Hits } from "./ci-checks.ts";
+import { reproTestEdits, scenarioProblems, TEST_FILE, TEST_SETUP, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
-import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { endGrant, grantedTo } from "./flow-asks.ts";
+import { endGrant } from "./flow-asks.ts";
 import { openFixPr, pinPushUrl } from "./flow-stops.ts";
 import { replyToReviews } from "./fix-review.ts";
 import { runWatched } from "./job-lock.ts";
 import { listRunActive } from "./list-state.ts";
-import { sandboxRoot, sandboxWidens } from "./sandbox.ts";
 import { mergesItself } from "./auto-merge.ts";
 import { notOnGitHub } from "./gh-hosts.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
@@ -330,38 +328,7 @@ export async function handOff(actions: Actions, job: Job, ci: CiState, dir: stri
 	});
 }
 
-/**
- * The engine request for a step: CI allowlist and sandbox come only from the job. A person's one-time grant (#101) goes to the gate
- * on its own (CREW_GRANTED_COMMANDS), which allows only that exact command: they saw it, so the #69 limit on the list does not apply.
- * The repo's script commands go there too, exactly (#176), and pin npm's script shell (`scriptShell`).
- * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh, and the built-in entries the settings leave out of a job with no map (#143, `jobTier2Exclude`). `home`: the crew home.
- */
-export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string): StepRequest {
-	const allowed = allowedFor(job) ?? [];
-	const repo = allowedFor(job) ? (job.repoCommands ?? []) : []; // only where the job has an allowed list at all (#69)
-	const granted = [...new Set([...grantedTo(job, step), ...repo, ...(step.precedents ?? [])])]; // and the person's precedents in this repo (#180, `usePrecedents`)
-	const tier2 = gateTier2Globs(job, home);
-	const exclude = jobTier2Exclude(job, home);
-	return {
-		role: step.role, sessionId: step.sessionId, model: step.model, tools: cfg.tools[step.role],
-		prompt, cwd: job.repo, resume,
-		...(allowed.length ? { allowedCommands: allowed } : {}),
-		...(granted.length ? { grantedCommands: granted } : {}),
-		...(repo.length ? { scriptShell: true } : {}),
-		...(cfg.houseRules ? { houseRules: cfg.houseRules } : {}), // from settings.json only (`settingsConfigFor`, #272)
-		...(tier2.length ? { tier2Globs: tier2 } : {}),
-		...(exclude.length ? { tier2Exclude: exclude } : {}),
-		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo), ...(job.sandboxFrom ? { from: job.sandboxFrom } : {}) } } : {}),
-	};
-}
-
-/**
- * The commands the gate runs with no Jev and no person. An allowed command runs files the worker can write, with your login,
- * so a local job gets the list only where that is already accepted (#69): in a sandbox container with no network that this step really runs in (`sandboxWidens`; nothing
- * it reads, such as a copied .env, can leave), or with crew's own test run opted in (`testsLocally`: never a board or fix job,
- * which act on other people's text and code).
- */
-export const allowedFor = (job: Job): string[] | undefined => job.ci?.allowedCommands ?? (sandboxWidens(job) || testsLocally(job) ? job.allowedCommands : undefined);
+export { allowedFor, stepRequest } from "./step-request.ts"; // moved for its file limit (ADR 0029)
 
 /** A finished step's output, findings, tool counts and cost, on the step and the job. */
 export function recordStep(job: Job, step: Step, result: StepResult): void {

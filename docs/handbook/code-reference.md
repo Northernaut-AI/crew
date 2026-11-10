@@ -866,6 +866,7 @@ The user's house rules (#272, ADR 0030). Prompt text only: they cannot widen the
 | --- | --- |
 | `CrewSettings`, `SettingsUpdate`, `RepoSettings` | The file's type, what the panel may send, and one folder's entry under `repos`. |
 | `settingsFile` | The file's path. |
+| `ownerRulesOf` | The owner's rules for one folder (`ownerRulesFor` on the folder's entry). |
 | `checkSettings` | Refuses anything outside the file's shape. Returns the `repos` keys resolved, and refuses two keys for one folder (#82). |
 | `readSettings`, `saveSettings` | Reads and writes the file. A broken file is an error. |
 | `updateSettings` | The settings after a save from the panel, refused if no job could run with them: a global models save is checked with every folder's override and `.crew.json` (#82). A folder's entry is merged: a save of its models keeps its Tier 2 paths, and the other way round. |
@@ -883,6 +884,72 @@ The user's house rules (#272, ADR 0030). Prompt text only: they cannot widen the
 | `SETTINGS_ENGINES`, `SettingsEngine`, `ClaudeSettings`, `checkEngine`, `checkClaudeSettings` | The agent engines in `settings.json` (`pi`, `claude`), your skills allowlist `claude.skills` (`<plugin>:<skill>` or `user:<skill>`, `SKILL_PART`; a bare name is refused) with `claude.pluginDirs` and `claude.skillDirs` (none that is or holds `~/.claude`) (#195), and their checks. In `src/run-options.ts`, re-exported here. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
 | `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else on (#116; auto merge also needs proof of the gate). |
+
+## src/owner-rules.ts
+
+The owner's rules (#273, #278, `docs/adr/0029-owner-rules.md`): `allowedCommands`, `approvals` and `askOnly`. Pure; the checks that need the gate's rules are in `src/owner-check.ts`.
+
+| Name | Purpose |
+| --- | --- |
+| `APPROVALS`, `Approvals` | `ask` (the default) and `list`. |
+| `ASK_ONLY_NAMES` | The names an `askOnly` list may hold besides command patterns: `tier2`, `crew-always`, `deleted`, `secrets`, `plan`, `push`, `merge`. |
+| `MAX_OWNER_ENTRIES`, `MAX_OWNER_ENTRY_CHARS` | 40 entries of at most 160 characters per list. |
+| `OwnerRules`, `OWNER_KEYS` | The three keys, in the file and in a folder's entry. |
+| `matchesEntry` | An entry is an exact command, or a prefix with one trailing `*`, matched against the whole trimmed command. |
+| `isAskName`, `askPatterns`, `asked`, `listedBy` | Which entries are names and which patterns; whether a job's mode still asks for a row; the pattern that makes a command park. |
+| `entryProblem` | Why one entry cannot be saved (a variable, a backtick, `-c`, `eval`, `sudo`, a pipe, `;`, `&`, a redirect, a bracket, a hidden character, a wildcard that is not the last character, a length over the cap). |
+| `checkOwnerRules` | The file's own check: a bad shape stops the command. |
+| `applyOwnerRules` | A panel save onto the global settings or one folder's entry. |
+| `ownerRulesFor` | What applies to a folder: its `approvals`, its `askOnly` list in place of the global one, and both scopes' `allowedCommands`. |
+| `splitAllowed` | The owner's entries for a step: exact ones (they go with the grants) and prefixes (the allowed list), less any that overlap an `askOnly` pattern. |
+
+## src/owner-check.ts
+
+| Name | Purpose |
+| --- | --- |
+| `ownerCommandProblems` | The save-time refusals of the allowed commands: the grant checks of #180 and the gate's own `isOutbound` and `isDangerous`. Gate rules that do not load refuse every entry. |
+
+## src/owner-job.ts
+
+| Name | Purpose |
+| --- | --- |
+| `ownerCommandsFor` | The owner's allowed commands for a job's next step, read fresh from `settings.json` (never `.crew.json`): empty for a CI job, a fix job and a plain job. |
+
+## src/list-mode.ts
+
+| Name | Purpose |
+| --- | --- |
+| `refuseUnlisted` | In a list mode job, a command the gate could not check parks only when an `askOnly` pattern matches (the park names it). Every other one is refused for the rest of the job and logged. A command that cannot be granted (an environment reader, a crew command for a person) parks as before. |
+| `listNote` | What the worker is told in its next prompt: the mode, what a person is asked for, and how the owner allows a command. |
+
+## src/gate-rows.ts
+
+The permission gate's rules as the panel shows them, a pinned copy with a reason for each (`tests/ci.test.ts` compares the patterns with `tests/fixtures/gate-rules.ts`).
+
+| Name | Purpose |
+| --- | --- |
+| `GateRow` | One row: the pattern as written, and a reason. |
+| `GATE_DANGEROUS`, `GATE_OUTBOUND` | The gate's dangerous and outbound command patterns. |
+| `GATE_OTHER` | The gate's rules that are not one pattern: outside paths, secrets and environment readers, crew's state, Tier 2, person-only commands. |
+
+## src/rules-view.ts
+
+| Name | Purpose |
+| --- | --- |
+| `RuleRow` | One row of the Rules view: source (`built-in`, `gate`, `yours`), action, pattern, reason, and whether it is locked. |
+| `rulesView` | The rows and the owner's three settings for one scope. Every gate row is locked in phase A. |
+
+## src/panel/rules-save.ts
+
+| Name | Purpose |
+| --- | --- |
+| `saveChecked` | The panel's settings save: `updateSettings`, then `ownerCommandProblems` for the allowed commands, then the file. Nothing is written when an entry is refused. |
+
+## src/panel/run-args.ts
+
+| Name | Purpose |
+| --- | --- |
+| `costCapArgs`, `approvalsArgs` | The panel's `costCap` and `approvals` as `crew run` arguments, or the error. `approvals` is for a local job only. Moved here from `src/panel/runner.ts` for its file limit. |
 
 ## src/tier2-lists.ts
 
@@ -1604,6 +1671,7 @@ A parked job (#101): the commands it waits on, as plain text. The page escapes a
 | Name | Purpose |
 | --- | --- |
 | `parkedOn` | The pending commands of a `needs_human` job, or null. |
+| `approvalsText` | The job's approvals mode and its `askOnly` list, for the details drawer (#273). |
 | `shownCommand`, `GRANT_RISK`, `OTHERS_RISK` | The same as in `src/engines/durable-gate.ts` and `src/flow-asks.ts`; a test keeps them equal. |
 | `parkedWhy`, `parkedHint` | What happened and what to do, and the next-step line, in place of `explainStop` and `nextHint`. |
 | `parkedConfirm` | The Approve and Reject sheets: the exact commands, one per line, the ones that cannot be granted marked. Allowing is the red button; with no grantable command, Approve says "Go on". |
@@ -1739,6 +1807,19 @@ The rows of that section: **Add path** (the button or Enter), **Remove**, the **
 | Name | Purpose |
 | --- | --- |
 | `riskPathsToSave` | The paths to save, blank rows left out, after a check of every row. Says what to fix when a row is refused, or when the Add box still has text. When the check cannot run, the paths go to the server, which checks them again. |
+
+## src/panel/ui/rules.js
+
+The Rules page of Settings (#278): every rule with its source, the commands you allow, and the list mode.
+
+| Name | Purpose |
+| --- | --- |
+| `ASK_NAMES` | The label and one line for each `askOnly` name. |
+| `ALLOWED_RISK`, `LIST_RISK` | The warnings beside the allowed commands and the approvals choice. |
+| `ruleRow`, `rulesSection` | One row, and the page: locked gate rows, your rows, the allowed commands, the approvals choice and the `askOnly` list. |
+| `askParts`, `linesOf` | The ticked names and the typed patterns of an `askOnly` list; a textarea's lines, once each. |
+| `approvalsWarning` | Whether the list-mode warning shows. |
+| `rulesUpdate` | What **Save changes** sends for the rules: only what changed. |
 
 ## src/panel/ui/house-rules.js
 

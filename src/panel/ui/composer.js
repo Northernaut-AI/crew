@@ -3,6 +3,7 @@
 // sends the same request as New job did (POST /api/actions, action run). Text from the person goes through esc.
 import { esc, filingFlags, folderName, MAX_COST_CAP_USD, newJobNotice } from "/render.js";
 import { modelRows, ROLE_INFO } from "/models.js";
+import { LIST_RISK } from "/rules.js";
 import { $, notify, perform, pref, state } from "/core.js";
 import { rememberFolder } from "/picker.js";
 import { ENGINE_OPTIONS, JOB_ROLES, jobDefaults, modelChoicesList, readModelRows, skipFlags } from "/settings.js";
@@ -47,6 +48,9 @@ function optionsHtml(defaults) {
 			<input type="checkbox" id="nj-skip-push" hidden data-initial="${defaults.skips.push ? "1" : "0"}" ${defaults.skips.push ? "checked" : ""}>
 			<div class="setting"><div class="grow"><label for="nj-skip-merge">Merge it for me</label><p class="when-off" id="nj-skip-merge-off">You merge the PR yourself, or Merge my PRs does when you approved nothing.</p><p class="when-on warn" id="nj-skip-merge-on">crew merges the PR with no person approving, when every check passed and the review approved this commit. Never a Tier 2 change or one over the cost cap.</p></div>
 			<input type="checkbox" role="switch" class="switch" id="nj-skip-merge" aria-describedby="nj-skip-merge-on nj-skip-merge-off"></div>
+			<div class="setting col"><div class="grow"><label for="nj-approvals">Who is asked</label><p id="nj-approvals-help" class="muted">Default follows Settings, Rules. The list mode asks you only for what that list names.</p></div>
+			<select id="nj-approvals" class="field" aria-describedby="nj-approvals-help nj-approvals-warn"><option value="" selected>Default (Settings)</option><option value="ask">Ask me as usual</option><option value="list">Ask me only for my list</option></select>
+			<p class="note warn" id="nj-approvals-warn" role="status" hidden>${esc(LIST_RISK)}</p></div>
 		</div>
 		<div id="nj-engine-wrap" class="setting col"><div class="grow"><label for="nj-engine">Engine</label>
 		<p id="nj-engine-help" class="muted">Default sends no engine: the crew process decides as for crew run, so its CREW_ENGINE beats Settings. The job keeps this engine for Approve and Resume.</p></div>
@@ -143,6 +147,7 @@ async function startJob(t) {
 		...filingFlags(ci, $("#nj-issues").checked),
 		...(ci ? {} : skipFlags("nj", state.jobDefaults.api)), // a default stays the CLI's, with its own gate proof; another engine sends what it shows
 		...(!ci && $("#nj-skip-merge")?.checked ? { skipMergeApproval: true } : {}), // the box only: never a default, never from Settings (ADR 0028)
+		...(!ci && $("#nj-approvals")?.value ? { approvals: $("#nj-approvals").value } : {}), // "": Default, no --approvals (ADR 0029)
 		...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
 		...(!ci && $("#nj-engine")?.value ? { engine: $("#nj-engine").value } : {}), // "": Default, no --engine
 		...(models && Object.keys(models).length ? { models } : {}),
@@ -179,6 +184,7 @@ document.addEventListener("click", async (ev) => {
 	if ("startJob" in t.dataset) return startJob(t);
 });
 document.addEventListener("change", (ev) => {
+	if (ev.target.id === "nj-approvals") $("#nj-approvals-warn").hidden = ev.target.value !== "list";
 	if (ev.target.id === "nj-skip-merge") return updateJobNotice();
 	const k = /^nj-ask-(plan|push)$/.exec(ev.target.id)?.[1];
 	if (!k) return;

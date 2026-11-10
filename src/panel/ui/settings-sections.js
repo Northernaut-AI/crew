@@ -13,7 +13,8 @@ export const SECTIONS = [
 	{ id: "models", title: "Models", intro: "The model of each role, and its fallback.", doc: "panel/models" },
 	{ id: "spend", title: "Spending cap", intro: "One limit on what all jobs together may spend.", doc: "panel/spending-cap" },
 	{ id: "tier2", title: "Tier 2 files", intro: "Risky files: crew stops for you before a plan or a push that touches one.", doc: "panel/tier-2-files" },
-	{ id: "rules", title: "House rules", intro: "Your own rules, added to every step after the repo's AGENTS.md. One set for all folders, and a folder can have its own.", doc: "panel/house-rules" },
+	{ id: "rules", title: "Rules", intro: "What crew and the permission gate ask you for, refuse or allow, and the commands you allow yourself.", doc: "panel/rules" },
+	{ id: "house-rules", title: "House rules", intro: "Your own rules, added to every step after the repo's AGENTS.md. One set for all folders, and a folder can have its own.", doc: "panel/house-rules" },
 	{ id: "earlier", title: "Your earlier answers", intro: "Commands you allowed or refused for a folder. Remove one and crew asks again.", doc: "panel/your-earlier-answers" },
 ];
 
@@ -33,7 +34,7 @@ const on = (b) => (b ? "on" : "off");
 
 /**
  * Each section's current value, in a few words. `v`: the values the section pages show (the scope on screen).
- * @param {{ skips: { plan: boolean, push: boolean }, merge: boolean, auto: boolean, summaryMinutes: number, settings: Record<string, unknown>, engineLabel: string, ownModels: number, spendLine: string, tier2Label: string, ownPaths: number, rulesLine: string, answers: number }} v
+ * @param {{ skips: { plan: boolean, push: boolean }, merge: boolean, auto: boolean, summaryMinutes: number, settings: Record<string, unknown>, engineLabel: string, ownModels: number, spendLine: string, tier2Label: string, ownPaths: number, answers: number, rulesLine: string, houseRulesLine: string }} v
  */
 export function sectionValues(v) {
 	const asks = v.skips.plan && v.skips.push ? "No approvals" : v.skips.plan ? "Asks before the push" : v.skips.push ? "Asks before the work" : "Asks before work and push";
@@ -46,6 +47,7 @@ export function sectionValues(v) {
 		spend: v.spendLine,
 		tier2: `${v.tier2Label} · ${v.ownPaths ? `${v.ownPaths} path${v.ownPaths === 1 ? "" : "s"} of your own` : "no paths of your own"}`,
 		rules: v.rulesLine,
+		"house-rules": v.houseRulesLine,
 		earlier: v.answers ? `${v.answers} answer${v.answers === 1 ? "" : "s"}` : "None yet",
 	};
 }

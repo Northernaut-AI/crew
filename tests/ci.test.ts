@@ -15,6 +15,7 @@ import { Crew } from "../src/flow.ts";
 import { workerPrompt } from "../src/prompts.ts";
 import * as gateRules from "./fixtures/gate-rules.ts";
 import { CREW_ALWAYS_TIER2, excludeProblem } from "../src/tier2-lists.ts";
+import { GATE_DANGEROUS, GATE_OTHER, GATE_OUTBOUND } from "../src/gate-rows.ts";
 import { Store } from "../src/store.ts";
 import { type CrewSettings, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, saveSettings } from "../src/settings.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -380,6 +381,12 @@ describe("Tier 2 globs from the settings", () => {
 		assert.deepEqual(gateRules.tier2Globs(repo(), { add: [], exclude: [...defaults] }), always, "tests/fixtures/gate-rules.ts: what CREW_TIER2_EXCLUDE never removes");
 		assert.deepEqual(defaults.filter((g) => excludeProblem(g)?.includes("can never be removed")), always);
 		assert.deepEqual(tier2Hits(["product-pack.yml", "web/product-pack.yml"], tier2Globs(repo({ "risk-map.yml": RISK }), settingsHome())), ["product-pack.yml", "web/product-pack.yml"]);
+	});
+
+	test("the Rules view's gate rows equal the permission gate's patterns, each with a reason (#278)", () => {
+		assert.deepEqual(GATE_DANGEROUS.map((r) => r.pattern), gateRules.DANGEROUS.map(String), "tests/fixtures/gate-rules.ts DANGEROUS");
+		assert.deepEqual(GATE_OUTBOUND.map((r) => r.pattern), gateRules.OUTBOUND.map(String), "tests/fixtures/gate-rules.ts OUTBOUND");
+		for (const row of [...GATE_DANGEROUS, ...GATE_OUTBOUND, ...GATE_OTHER]) assert.ok(row.reason.length > 10, `a reason for ${row.pattern}`);
 	});
 });
 

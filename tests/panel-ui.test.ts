@@ -431,11 +431,11 @@ describe("panel UI files", () => {
 	});
 
 	test("Settings as short sections (S6, P3): a list of rows with values, each opening a page; unknown names show the list", () => {
-		assert.deepEqual(SECTIONS.map((x: { id: string }) => x.id), ["approvals", "answers", "issues", "models", "spend", "tier2", "rules", "earlier"]);
+		assert.deepEqual(SECTIONS.map((x: { id: string }) => x.id), ["approvals", "answers", "issues", "models", "spend", "tier2", "rules", "house-rules", "earlier"]);
 		assert.equal(sectionOf("models"), "models");
 		for (const odd of ["", undefined, "home", "constructor", "nope"]) assert.equal(sectionOf(odd), "home", String(odd));
-		const values = sectionValues({ skips: { plan: true, push: false }, merge: false, auto: true, summaryMinutes: 0, settings: { fileEnhancements: true }, engineLabel: "Claude Code", ownModels: 1, spendLine: "No cap", tier2Label: "Ask me", ownPaths: 2, rulesLine: "No rules", answers: 0 });
-		assert.deepEqual(values, { approvals: "Claude Code · Asks before the push · Merge my PRs off", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "1 role set", spend: "No cap", tier2: "Ask me · 2 paths of your own", rules: "No rules", earlier: "None yet" });
+		const values = sectionValues({ skips: { plan: true, push: false }, merge: false, auto: true, summaryMinutes: 0, settings: { fileEnhancements: true }, engineLabel: "Claude Code", ownModels: 1, spendLine: "No cap", tier2Label: "Ask me", ownPaths: 2, answers: 0, rulesLine: "Asks for everything · no allowed commands", houseRulesLine: "No rules" });
+		assert.deepEqual(values, { approvals: "Claude Code · Asks before the push · Merge my PRs off", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "1 role set", spend: "No cap", tier2: "Ask me · 2 paths of your own", rules: "Asks for everything · no allowed commands", "house-rules": "No rules", earlier: "None yet" });
 		const home = settingsHome({ ...values, approvals: `<img src=x>` });
 		for (const x of SECTIONS) assert.match(home, new RegExp(`href="#settings/${x.id}"><span class="grow"><b>${x.title}</b> <span class="chip attention" data-unsaved="${x.id}" hidden>Not saved</span>`), "each section row has its Not saved mark (I1)");
 		assert.doesNotMatch(home, /Applies to/, "all folders: no folder note");
@@ -455,12 +455,12 @@ describe("panel UI files", () => {
 	test("Settings keeps one form: every section's controls are on the page, and the CSS shows only the parts of the section in the address", () => {
 		const js = ui("settings.js");
 		assert.match(js, /view\.dataset\.sec = sectionOf\(state\.section\)/);
-		const parts = new Set([...js.matchAll(/part\("([a-z0-9 ]+)"/g)].flatMap((m) => m[1].split(" ")));
+		const parts = new Set([...js.matchAll(/part\("([a-z0-9 -]+)"/g)].flatMap((m) => m[1].split(" ")));
 		assert.deepEqual([...parts].sort(), SECTIONS.map((x: { id: string }) => x.id).filter((x: string) => x !== "home").sort(), "every section has parts, and no part names an unknown one");
 		const css = ui("settings.css");
 		assert.match(css, /\.settings \[data-part\] \{ display: none; \}/);
 		for (const id of ["home", ...SECTIONS.map((x: { id: string }) => x.id)]) assert.match(css, new RegExp(`#view\\[data-sec="${id}"\\] \\[data-part~="${id}"\\]`), id);
-		assert.match(js, /part\("approvals answers issues models spend tier2", `<p id="s-error" class="bad-text" role="alert"><\/p>\n\t\t<div class="row save-row"><button class="btn primary" data-save-settings>Save changes<\/button><p id="s-also" class="muted" aria-live="polite" hidden><\/p><\/div>`\)/, "one Save changes, on every page with a field it saves, with Also saves beside it (I1)");
+		assert.match(js, /part\("approvals answers issues models spend tier2 rules", `<p id="s-error" class="bad-text" role="alert"><\/p>\n\t\t<div class="row save-row"><button class="btn primary" data-save-settings>Save changes<\/button><p id="s-also" class="muted" aria-live="polite" hidden><\/p><\/div>`\)/, "one Save changes, on every page with a field it saves, with Also saves beside it (I1)");
 		assert.match(js, /if \(shown\?\.key === `\$\{scope\}\\n\$\{riskScope\}` && !shown\.stale && unsavedSections\(\)\.size\) return shown\.html;/, "I2: with an unsaved change, a refresh or a section change keeps the page on screen");
 		assert.match(js, /if \(shown && view\.querySelector\("\.settings"\)\) carryUnsaved\(/, "#238: a redraw that fetches again keeps what you typed");
 		assert.match(ui("app.js"), /recaptureUnsaved\(\);[^\n]*\n\t\tpaint\(html\);\n\t\trestoreUnsaved\(\);/, "#264: what you typed while the page was read is taken just before the paint");
@@ -474,7 +474,7 @@ describe("panel UI files", () => {
 		assert.match(ui("riskmap-edit.js"), /redrawKeepingChanges\(\);[^\n]*\n\twindow\.dispatchEvent\(new Event\("crew:render"\)\);\n\}\nlet saving/, "Remove and Put back draw again too, with them kept");
 		assert.match(new RegExp("export async function leaveChoice\\([^]*?\\n\\}").exec(js)![0], /if \(target === null\) return;[^\n]*\n\tleaveTo = null;/, "#238 review: a second tap on Save or Discard does nothing, so the next leave still asks");
 		assert.match(js, /if \(spend\.error\) return failOn\(spend\.error, "#s-spend-cap"\);/, "a failed save goes to its field's section and field");
-		assert.match(js, /part\("approvals answers models rules", `<label for="s-scope">Applies to<\/label>/, "Applies to on the pages it scopes");
+		assert.match(js, /part\("approvals answers models rules house-rules", `<label for="s-scope">Applies to<\/label>/, "Applies to on the pages it scopes");
 	});
 
 	test("Settings help: at most 2 short lines per control, the rest behind Learn more, and every Learn more opens a real heading", () => {
@@ -1341,6 +1341,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v41/);
+		assert.match(sw, /crew-panel-v42/);
 	});
 });

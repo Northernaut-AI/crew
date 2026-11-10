@@ -15,6 +15,7 @@
 | Guard | What it does | Where |
 | --- | --- | --- |
 | Permission gate | Blocks Tier 2 paths (also every glob crew's checks use: the job's risk map and the settings, `CREW_TIER2_GLOBS`; less the built-in entries a person removed, `CREW_TIER2_EXCLUDE`, #143, only with no `risk-map.yml`), paths outside the project, destructive commands. With `CREW_ROLE` set, it blocks outbound commands and any read or write of crew's own state. Needs northernaut-pi ab2a368 or later (see **The gate and crew's state** below). | northernaut-pi |
+| Owner rules | `allowedCommands`, `approvals` and `askOnly` are read from `<CREW_HOME>/settings.json` only, never `.crew.json`, an issue, a PR body or a step's output; the gate keeps steps out of that file. An exact allowed command goes with the grants and a prefix only in a no-network sandbox (never on the host), and a prefix on a program that runs any program is refused at save, so they widen nothing. A save refuses what a grant could not be. In list mode a command the gate cannot check and that `askOnly` does not name is refused, not asked; hard refusals never move. See [Owner rules](configuration.md#owner-rules). | `src/owner-rules.ts`, `src/owner-check.ts`, `src/owner-job.ts`, `src/list-mode.ts`, `src/step-request.ts` |
 | Tool allowlist | A role gets only its listed tools. `.crew.json` can only narrow them. | `src/config.ts`, `src/engine.ts` |
 | Prompt on stdin | No prompt text goes through a shell. | `src/engine.ts` |
 | Safe arguments | Each argument to Pi must match `SAFE_ARG`. | `src/engine.ts` |

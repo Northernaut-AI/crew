@@ -49,6 +49,10 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `spendWindow` | `month` | The window of `spendCapUsd`: `day` (a UTC calendar day), `month` (a UTC calendar month) or `total` (all time). Only with `spendCapUsd`. |
 | `autoAnswer` | `true` | Crew answers before it asks you (#208, #179, ADR 0023): your earlier answers in the folder (`decisions.jsonl`, below), the judge for a command the gate could not check, one automatic first answer per cause, and for a worker round that finished its task, a deny of the checks the gate refused as unchecked and the review next (#221). `false`: crew parks and stops for you as before. Never read from `.crew.json`. The panel can change the global value (**Answer before asking me**). See [Before crew asks you](how-it-works.md#before-crew-asks-you). |
 | `repos.<folder>.autoAnswer` | the global value | `autoAnswer` for one folder. It beats the global value. The panel sets it when **Applies to** names the folder. |
+| `allowedCommands` | none | Commands that run with no ask (#278): an exact command, or a prefix with one `*` at the end. Both the global list and a folder's own list apply. See [Owner rules](#owner-rules). |
+| `approvals` | `ask` | `ask`, or `list` (#273): a person is asked only for `askOnly`. The folder's own value beats the global one. Never from `.crew.json`. See [Owner rules](#owner-rules). |
+| `askOnly` | none | In `list` mode: the names `tier2`, `crew-always`, `deleted`, `secrets`, `plan`, `push`, `merge`, and command patterns. A folder's own list replaces the global one. |
+| `repos.<folder>.allowedCommands`, `repos.<folder>.approvals`, `repos.<folder>.askOnly` | the global value | The three keys for one folder, as above. |
 | `summaryMinutes` | `60` | Calls that can wait (a push approval of an approving review with no Tier 2 or protected-file note, a finished job, filed issues, a judge's grant, an automatic answer that worked) go into one summary every this many minutes, a whole number from 1 to 1440 (#182). Crew has no channel beyond the panel and `crew status`: the summary is an entry on the panel's Jobs page and a section of `crew status`, and the panel's waiting count leaves out a push approval until its summary is due. Every other stop shows at once. `0`: no summary, each call at once, as before. The panel can change it. |
 | `engine` | `pi` | The agent engine for new local and board jobs (#195): `pi` (northernaut-pi) or `claude` ([Claude Code engine](#claude-code-engine) for `anthropic/*` steps, Pi for the rest). Saved on the job (`engine`), so every later step keeps it: `crew approve`, `crew resume`, and a `crew board` or list run that goes on after you change this setting (a new job there starts on the new engine). `crew run --engine` and `CREW_ENGINE` beat it; the New job sheet's **Default** sends no engine. CI jobs and `crew improve` ignore it. Never read from `.crew.json`. The panel can change it (**Agent engine**); saving `pi` removes the key from the file. |
 | `houseRules` | none | Your own rules, as text, for all folders (#272, ADR 0030): crew adds them to every step after the repo's `AGENTS.md`. At most 8,000 characters; a longer text is refused. Never read from `.crew.json`: a worker can write that file, so crew drops the key there. The panel sets it (**House rules**). See [House rules](#house-rules). |
@@ -198,6 +202,33 @@ A local job's unattended change needs a person only for what this list names (`n
 | `secrets` | a file that looks like a secret: `.env*` in any letter case (not `.env.example`), keys (`*.key`, `id_rsa` and its kin, `*.ppk`), certificates (`*.pem`, `*.crt`, `*.cer`, `*.der`), keystores (`*.p12`, `*.pfx`, `*.jks`, `*.keystore`), vault and credential files (`*.kdbx`, `*.gpg`, `*.pgp`, `*.asc`, `*.age`, `*.vault`, `credentials*`, `secrets*`, `.netrc`, `.pgpass`, `.htpasswd`, a service account JSON), Terraform state and variables, and any added file the main checkout's ignore rules ignore (a force-added local config) |
 
 Nothing else calls you: a lockfile, CI config, a migration, a big change or a binary file off the Tier 2 list goes through (auto merge still never merges a CI change, below). Add a path to your repo's `risk-map.yml` (or **Files that need a person** in Settings) to make crew stop for it. Nothing on the list can be loosened from `.crew.json`. A list run keeps its own [stop table](board.md#list-runs) (`LIST_STOPS`, ADR 0012), whose note starts `list run stop:`; a local job's starts `stop list:`. CI jobs and fix jobs keep their own checks.
+
+### Owner rules
+
+`allowedCommands`, `approvals` and `askOnly` (#273, #278; `docs/adr/0029-owner-rules.md`). They live in `<CREW_HOME>/settings.json` only. Crew never reads them from `.crew.json`, an issue, a PR body or anything a step writes: a worker can change those, and a rule that removes an ask must come from you. A job reads its list mode once, when it starts. The Rules page of Settings shows every rule with its source (see [Rules](panel.md#rules)).
+
+**Allowed commands.** An entry is an exact command (`docker context ls`) or a prefix with a trailing `*` (`flutter test *`). Crew passes them to the permission gate the way it passes what already runs without a person, and so they widen nothing:
+
+| Entry | Reaches the gate as | Where |
+| --- | --- | --- |
+| An exact command | One of the exact grants (`CREW_GRANTED_COMMANDS`) | Every local job that is not a fix job. Never a CI job. |
+| A prefix with `*` | On the allowed list (`CREW_ALLOWED_COMMANDS`), with the `*` removed | Only in a sandbox with no network. Never on the host, crew's own test run included: a prefix takes more words than a grant |
+
+The gate's order does not change: outbound, dangerous, read-only, Tier 2 and outside paths, environment readers, then the grants, then the allowed list. An allowed command runs files the worker can write, with your login.
+
+A save is refused, with the reason, for an entry with a variable, `$(`, a backtick, `-c`, `eval`, `sudo`, a pipe, `;`, `&`, a redirect, a bracket, a hidden character or a `*` anywhere but the end; for a prefix on a program that runs any program or script (`npx`, `npm exec`, `node`, `python`, `bash`, `sh`, `xargs`, `env`, `docker`, `make`, `NAME=value`, a path); for more than 40 entries or one over 160 characters; and for what a person's grant could not be: an outbound command, a dangerous command, a command for a person (`crew approve`), an environment or credential reader, or one that looks like a secret. Gate rules that do not load refuse every entry. The same check runs when crew reads the file.
+
+**List mode.** `approvals: "list"` (or `crew run --approvals list`, or the New job form, for one job) asks a person only for what `askOnly` names:
+
+| Entry in `askOnly` | A person is asked |
+| --- | --- |
+| `tier2`, `crew-always`, `deleted`, `secrets` | Before a push or a plan that matches that row of [the stop list](#the-stop-list). A row not named does not stop the job. |
+| `plan`, `push`, `merge` | For that approval. One not named is skipped as its switch skips it, with the same checks (a board, issue or fix job never skips the plan; auto merge keeps all its conditions). |
+| A command pattern | When the gate cannot check a command and the pattern matches it. The park names the pattern. |
+
+A command the gate cannot check and that matches no pattern is refused and not asked: crew denies it for the rest of the job and tells the worker, in words, to say so in its report so that you add it under Allowed commands. Nothing runs that did not run before. These never move, whatever the list says: outbound and dangerous commands, Tier 2 paths, paths outside the project, crew's state, environment and credential readers, and crew commands for a person. The judge never answers in list mode. An allowed command or a precedent that overlaps an `askOnly` pattern is left out.
+
+> **Warning.** With a short `askOnly`, what the list leaves out runs with no person. Leave out `crew-always` and a change to `.crew.json`, hooks, `AGENTS.md` or the CI runner config can go on to a push; leave out `secrets` or `tier2` and the same holds for those files. The default is `ask`.
 
 ### Auto merge
 
