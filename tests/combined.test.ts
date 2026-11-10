@@ -227,16 +227,22 @@ describe("fix round 1: the panel's skips follow the engine you select, and the C
 		assert.deepEqual([pi, skipsToSend("pi", back.proofEngine, pi, {})], [{ plan: false, push: false }, { skipPlanApproval: false, skipPushApproval: false }], "the other way: shown off, sent off");
 	});
 
-	test("Settings: only the Agent engine changed and saved: the skips shown are the ones saved", async () => {
+	test("Settings: only the Agent engine changed and saved: no skip is written, and crew proves the gate again for each job (fix round 1 of the Settings split, C1)", async () => {
 		const { engineProof, settingsSkips, skipsToSend } = await import("../src/panel/ui/merge.js");
 		const { updateSettings } = await import("../src/settings.ts");
 		const { resolveRunOptions } = await import("../src/run-options.ts");
 		const shown = settingsSkips(api.settings, engineProof(api, "claude").proven);
-		const saved = updateSettings({}, { ...skipsToSend("claude", api.proofEngine, shown, {}), engine: "claude" });
-		assert.deepEqual([saved.engine, saved.skipPlanApproval, saved.skipPushApproval], ["claude", true, true]);
-		const later = resolveRunOptions(saved, {}, false, false);
-		assert.deepEqual([!!later.skipPlanApproval, !!later.skipPushApproval], [true, true], "crew run decides what Settings showed");
-		assert.deepEqual(skipsToSend("pi", "pi", { plan: false, push: false }, {}), {}, "the default engine: only what the person changed");
+		assert.deepEqual(shown, { plan: true, push: true }, "the switches show Claude Code's proof");
+		const sent = skipsToSend("", api.proofEngine, shown, {}); // what skipFlags("s") sends: Settings' engine becomes the default one
+		assert.deepEqual(sent, {}, "an engine change alone writes no skip, so never an explicit true nobody set");
+		const saved = updateSettings({}, { ...sent, engine: "claude" });
+		assert.deepEqual([saved.engine, "skipPlanApproval" in saved, "skipPushApproval" in saved], ["claude", false, false]);
+		for (const proof of [true, false]) {
+			const later = resolveRunOptions(saved, {}, false, proof);
+			assert.deepEqual([!!later.skipPlanApproval, !!later.skipPushApproval], [proof, proof], "each job: the skips only while crew has the proof");
+		}
+		assert.match(ui("settings.js"), /export const skipFlags = \(pre, shown\) => skipsToSend\(pre === "nj" \? \$\("#nj-engine"\)\?\.value : "",/, "Settings sends only what the person changed");
+		assert.deepEqual(skipsToSend("", "pi", { plan: false, push: true }, { skipPushApproval: true }), { skipPushApproval: true }, "a switch the person turned is written");
 	});
 
 	test("GET /api/settings gives the proof on each engine", async () => {

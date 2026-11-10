@@ -5,14 +5,14 @@ import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote,
 import { ownGlobs, riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
 import { DEFAULT_SUMMARY_MINUTES, layersSection, precedentsSection, summaryUpdate } from "/layers.js";
-import { learnMore, sectionHeads, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
+import { learnMore, SECTIONS, sectionHeads, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
 import { $, api, changedSwitch, notify, state, view } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"];
 
 /** The `tier2` setting: value, label, what the job does, in one line (#136, ADR 0010). What the Board does is in the handbook. Fixed text. */
 const TIER2_OPTIONS = [
-	["ask", "Ask me (default)", "The job stops after the plan and names the files, even when Skip plan approval is on."],
+	["ask", "Ask me (default)", "Stops after the plan, even when Skip plan approval is on. Approve only if a person makes the change."],
 	["proposal", "Proposal only", "The job ends with the plan. No code is written and nothing is pushed."],
 	["skip", "Skip on Auto-pick", "As Ask me, and Auto-pick leaves risk:tier2 issues alone."],
 ];
@@ -46,6 +46,8 @@ export async function settingsScreen() {
 	view.dataset.sec = sectionOf(state.section); // before the fetch: the old page, if it is this one, shows the section at once
 	const riskScope = state.riskScope ?? "";
 	const scope = state.settingsScope ?? "";
+	// A change you did not save yet outlives a refresh and a move between sections (I2): the page on screen stays as it is.
+	if (state.settingsShown?.key === `${scope}\n${riskScope}` && unsavedSections().size) return state.settingsShown.html;
 	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
 	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
@@ -57,25 +59,26 @@ export async function settingsScreen() {
 	const merge = (scope ? (modelsEntry.autoMerge ?? settings.autoMerge) : settings.autoMerge) !== false;
 	const auto = (scope ? (modelsEntry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
 	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
-	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: ENGINE_OPTIONS.find(([v]) => v === (settings.engine ?? "pi"))?.[1].replace(/ \(.*/, "") ?? "northernaut-pi", ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, answers: precedents.length }));
-	return `<div class="settings">${home}${sectionHeads()}
-		${part("approvals", `<h3 id="s-skip-title">Run without approval</h3>
+	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, answers: precedents.length }), scope && folderName(scope));
+	const html = `<div class="settings">${home}${sectionHeads()}
+		${part("approvals", `<div class="group">
+			<div class="setting col"><label for="s-engine">Agent engine</label>
+				<select id="s-engine" class="field" aria-describedby="s-engine-help s-engine-skips" data-initial="${esc(settings.engine ?? "pi")}"${scope ? " disabled" : ""}>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+				<p id="s-engine-help">${scope ? "For all folders: choose All folders below to change it." : "Where new jobs run. Its proof of the gate sets the skips below."}</p>
+				<p class="note warn" id="s-engine-skips" role="status" hidden></p></div>
+		</div>
+		<h3 id="s-skip-title">Run without approval</h3>
 		<p class="muted"><span id="s-skips-note">${esc(skipsNote(gateProven))}</span></p>
 		<details class="more"><summary>What proof crew needs</summary><p id="s-gate-proof">${esc(gateProofText(proofEngine))}</p></details>
 		<div class="group" role="group" aria-labelledby="s-skip-title">
 			${switchRow("s-skip-plan", "Skip plan approval", "Crew stops for you after the plan, before any work.", "Work starts once the plan is written. No person reads it first.", skips.plan, { warn: true, initial: true, also: " s-skip-board" })}
-			${switchRow("s-skip-push", "Skip push approval", "Crew stops for you after the review, before the push.", "Crew pushes and opens a PR when the review says APPROVE.", skips.push, { warn: true, initial: true, also: " s-skip-board" })}
+			${switchRow("s-skip-push", "Skip push approval", "Crew stops for you after the review, before the push.", "Crew pushes and opens a PR on APPROVE. It merges only with Merge my PRs.", skips.push, { warn: true, initial: true, also: " s-skip-board" })}
 		</div>
 		<p class="note" id="s-skip-board">For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both.</p>
 		${stopListNote()}
 		<h3>Commands</h3>
 		<div class="group">
 			${switchRow("s-scripts", "Allow the repo's own scripts", "Only product-pack.yml commands and the test command skip the check.", "Some build, lint and test scripts of package.json skip the check too.", settings.repoScriptCommands !== false)}
-		</div>`)}
-		${part("models", `<div class="group">
-			<div class="setting col"><label for="s-engine">Agent engine</label>
-				<select id="s-engine" class="field" aria-describedby="s-engine-help" data-initial="${esc(settings.engine ?? "pi")}"${scope ? " disabled" : ""}>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
-				<p id="s-engine-help">${scope ? "For all folders: choose All folders below to change it." : "Where new jobs run. A job keeps the engine it started with."}</p></div>
 		</div>`)}
 		${part("approvals answers models", `<label for="s-scope">Applies to</label>
 		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>`)}
@@ -90,19 +93,71 @@ export async function settingsScreen() {
 		${modelsError ? `<p class="note warn" id="s-models-error" role="status">Could not read models. Type a model name.</p>` : ""}
 		<div class="group">${modelRows("s", ROLES, values, inheritedModels(defaults, settings, scope), ROLE_INFO, true)}</div>
 		${modelChoicesList(modelChoices)}
-		<p class="muted">How crew picks a model, and fallbacks: ${learnMore("configuration/which-model-a-step-uses", "how crew picks a model")}</p>`)}
+		<p class="muted learn-row">How crew picks a model, and fallbacks: ${learnMore("configuration/which-model-a-step-uses", "how crew picks a model")}</p>`)}
 		${part("spend", spendSection(settings, spend))}
 		${part("tier2", `<div class="group">
 			<div class="setting col"><label for="s-tier2">When a plan touches Tier 2</label>
-				<select id="s-tier2" class="field" aria-describedby="s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+				<p id="s-tier2-help">Tier 2: risky files such as secrets, dependencies, auth and payments.</p>
+				<select id="s-tier2" class="field" aria-describedby="s-tier2-help s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
 				<dl class="options" id="s-tier2-options">${TIER2_OPTIONS.map(([, t, job]) => `<dt>${t}</dt><dd>${job}</dd>`).join("")}</dl>
-				<p>On the Board: ${learnMore("configuration/when-a-plan-touches-tier-2", "the Tier 2 choices on the Board")}</p></div>
+				<p class="learn-row">What the Board does: ${learnMore("configuration/when-a-plan-touches-tier-2", "the Tier 2 choices on the Board")}</p></div>
 		</div>`)}
 		${part("approvals answers issues models spend tier2", `<p id="s-error" class="bad-text" role="alert"></p>
-		<button class="btn primary" data-save-settings>Save changes</button>`)}
+		<div class="row save-row"><button class="btn primary" data-save-settings>Save changes</button><p id="s-also" class="muted" aria-live="polite" hidden></p></div>`)}
 		${part("earlier", precedentsSection(precedents))}
 		${part("tier2", riskMapSection(settings, riskMap, riskScope, riskFolders))}
 	</div>`;
+	state.settingsShown = { key: `${scope}\n${riskScope}`, html };
+	return html;
+}
+
+/** A control's value differs from the one the page was drawn with (`defaultValue`, `defaultChecked`, the `selected` option). */
+const changed = (el) => (el.type === "checkbox" ? el.checked !== el.defaultChecked : el.tagName === "SELECT" ? el.selectedIndex !== Math.max(0, [...el.options].findIndex((o) => o.defaultSelected)) : el.value !== el.defaultValue);
+
+/** The sections whose Save changes fields you changed and did not save. The scope menu and the Tier 2 paths (own save) are not among them. */
+export function unsavedSections() {
+	const found = new Set();
+	for (const el of view.querySelectorAll(".settings [data-part] :is(input, select)")) {
+		if (el.id === "s-scope" || el.id.startsWith("rm-") || el.name === "rm-scope-kind" || !changed(el)) continue;
+		found.add(el.closest("[data-part]").dataset.part.split(" ")[0]);
+	}
+	return found;
+}
+
+/** Marks unsaved sections on the list, and says next to Save changes which other sections it saves too (I1). */
+function showUnsaved() {
+	const found = unsavedSections();
+	for (const m of view.querySelectorAll("[data-unsaved]")) m.hidden = !found.has(m.dataset.unsaved);
+	const also = $("#s-also");
+	if (!also) return;
+	const others = SECTIONS.filter((x) => found.has(x.id) && x.id !== view.dataset.sec);
+	also.hidden = !others.length;
+	also.innerHTML = others.length ? `Also saves: ${others.map((x) => `<a href="#settings/${x.id}">${esc(x.title)}</a>`).join(", ")}` : "";
+}
+document.addEventListener("input", showUnsaved);
+document.addEventListener("change", showUnsaved);
+addEventListener("hashchange", () => setTimeout(showUnsaved)); // after app.js has set the section
+
+/** What gets the focus after a route change: a field a failed save named, else the section's title, else Tools' title (M2). */
+export function routeFocus(tab, section) {
+	const pending = state.pendingFocus && $(state.pendingFocus);
+	state.pendingFocus = null;
+	if (tab === "settings") return pending ?? $(`#s-head-${sectionOf(section)}`);
+	return tab === "tools" ? $("#tools-head") : null;
+}
+
+/** A failed save names a field: its message stays under Save changes, and the focus goes to the field, on its own section (I1). */
+function failOn(message, field) {
+	$("#s-error").textContent = message;
+	const el = field && $(field);
+	if (!el) return false;
+	const sec = el.closest("[data-part]").dataset.part.split(" ")[0];
+	if (sec === view.dataset.sec) el.focus();
+	else {
+		state.pendingFocus = field;
+		location.hash = `#settings/${sec}`;
+	}
+	return false;
 }
 
 /** The button sends the Tier 2 paths of the scope on screen, and nothing else: the models above keep what they have. A row crew refuses stops it, with the reason on the row. */
@@ -117,6 +172,7 @@ export async function saveRiskMapForm() {
 		}
 		await api("/api/settings", { tier2Paths: paths, ...(state.riskScope ? { repo: state.riskScope } : {}) });
 		notify("Paths saved.");
+		state.settingsShown = null; // the page is drawn again from the server
 		return true;
 	} catch (e) {
 		if (e.auth) throw e;
@@ -133,13 +189,13 @@ export async function saveSettingsForm() {
 	const cap = $("#s-spend-cap");
 	const spend = spendUpdate(cap.value, cap.validity.badInput, $("#s-spend-window").value);
 	const summary = summaryUpdate($("#s-summary").value);
-	if (rowError || spend.error || summary.error) {
-		error.textContent = rowError ?? spend.error ?? summary.error;
-		return false;
-	}
+	if (rowError) return failOn(rowError, `#s-${ROLES.find((r) => rowError.includes(`the ${r}`)) ?? ROLES[0]}-model`);
+	if (spend.error) return failOn(spend.error, "#s-spend-cap");
+	if (summary.error) return failOn(summary.error, "#s-summary");
 	try {
 		await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
+		state.settingsShown = null;
 		return true;
 	} catch (e) {
 		if (e.auth) throw e;
@@ -166,10 +222,19 @@ export function engineSwitched(pre) {
 	}
 	if ($(`#${pre}-skips-note`)) $(`#${pre}-skips-note`).textContent = skipsNote(proven);
 	if ($(`#${pre}-gate-proof`)) $(`#${pre}-gate-proof`).textContent = gateProofText(engine);
+	const line = $(`#${pre}-engine-skips`); // Settings: what the skips are with this engine, before you save (C1)
+	if (!line) return;
+	line.hidden = $(`#${pre}-engine`).value === $(`#${pre}-engine`).dataset.initial;
+	line.textContent = `With ${engineLabel(engine)}: plan approval ${skips.plan ? "skipped" : "asked"}, push approval ${skips.push ? "skipped" : "asked"}.`;
 }
 
-/** The skips New job (`nj`) or Settings (`s`) sends (`skipsToSend`). */
-export const skipFlags = (pre, shown) => skipsToSend($(`#${pre}-engine`)?.value, shown.proofEngine, { plan: $(`#${pre}-skip-plan`).checked, push: $(`#${pre}-skip-push`).checked }, { ...changedSwitch(`${pre}-skip-plan`, "skipPlanApproval"), ...changedSwitch(`${pre}-skip-push`, "skipPushApproval") });
+const engineLabel = (engine) => ENGINE_OPTIONS.find(([v]) => v === engine)?.[1].replace(/ \(.*/, "") ?? engine;
+
+/**
+ * The skips New job (`nj`) or Settings (`s`) sends (`skipsToSend`). Settings' engine becomes the default one, so there only the switches
+ * you changed are sent: an engine change alone never writes a skip, and crew proves the gate again for each job (C1, `proofOnlySkips`).
+ */
+export const skipFlags = (pre, shown) => skipsToSend(pre === "nj" ? $("#nj-engine")?.value : "", shown.proofEngine, { plan: $(`#${pre}-skip-plan`).checked, push: $(`#${pre}-skip-push`).checked }, { ...changedSwitch(`${pre}-skip-plan`, "skipPlanApproval"), ...changedSwitch(`${pre}-skip-push`, "skipPushApproval") });
 
 /** The switch of the scope on screen, only when it changed: a folder's own value is written only when you set it. */
 const autoAnswerChange = () => ($("#s-auto").checked === ($("#s-auto").dataset.initial === "1") ? {} : { autoAnswer: $("#s-auto").checked });
@@ -184,6 +249,7 @@ export async function removePrecedent(d) {
 	try {
 		await api("/api/decisions", { repo: d.repo, command: d.command });
 		notify("Removed. Crew asks you again next time.");
+		state.settingsShown = null;
 	} catch (e) {
 		if (e.auth) throw e;
 		notify(e.message, true);

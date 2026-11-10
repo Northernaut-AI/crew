@@ -103,6 +103,7 @@ async function saveExclude(globs, add) {
 		saving = false;
 		buttons.forEach((b) => b.removeAttribute("aria-disabled"));
 	}
+	state.settingsShown = null; // drawn again from the server, also with unsaved changes elsewhere on Settings
 	window.dispatchEvent(new Event("crew:render"));
 }
 let saving = false;

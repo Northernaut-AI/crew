@@ -117,5 +117,5 @@ export const TOOLS = [
 export const navTab = (tab, rail = true) => (tab === "tools" || TOOLS.some((m) => m.tab === tab) ? (rail ? "tools" : "settings") : tab);
 
 const toolRow = (m) => `<span class="grow"><b>${m.title}</b><span class="meta">${m.text}</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
-export const toolsScreen = () => `<div class="stack settings"><h2 class="group-title">Tools</h2>
+export const toolsScreen = () => `<div class="stack settings"><h2 class="group-title" id="tools-head" tabindex="-1">Tools</h2>
 	<ul class="set-list">${TOOLS.map((m) => `<li>${m.board ? `<button type="button" class="set-row" data-board-auto>${toolRow(m)}</button>` : `<a class="set-row" href="${m.href}">${toolRow(m)}</a>`}</li>`).join("")}</ul></div>`;

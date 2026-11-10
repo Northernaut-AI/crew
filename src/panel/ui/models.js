@@ -48,8 +48,9 @@ export function collectModels(rows) {
 function suggestion(prefix, role, [label, model], current) {
 	const { id, level } = splitModel(model);
 	const name = level ? `${id}, ${level}` : id;
-	if (model === current) return `<p>${esc(label)}: ${esc(name)}. In use.</p>`;
-	return `<p>${esc(label)}: ${esc(name)} <button type="button" class="link" data-use-model="${esc(model)}" data-use-field="${prefix}-${role}" aria-label="Use ${esc(name)} for ${esc(role)}">Use</button></p>`;
+	const shown = esc(name).replace("/", "/<wbr>"); // a narrow column breaks at the provider, not inside the model's name (M4)
+	if (model === current) return `<p>${esc(label)}: ${shown}. In use.</p>`;
+	return `<p>${esc(label)}: ${shown} <button type="button" class="link" data-use-model="${esc(model)}" data-use-field="${prefix}-${role}" aria-label="Use ${esc(name)} for ${esc(role)}">Use</button></p>`;
 }
 
 const levelOptions = (level, none) => `<option value="">${none}</option>${REASONING_LEVELS.map((l) => `<option value="${l}"${l === level ? " selected" : ""}>${l}</option>`).join("")}`;

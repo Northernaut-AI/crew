@@ -23,7 +23,7 @@ export function layersSection(settings, scope = "", entry = {}) {
 			<div class="setting"><div class="grow"><label for="s-auto">Answer before asking me${scope ? ` in ${esc(folderName(scope))}` : ""}</label>
 				<p class="when-off" id="s-auto-off">Crew stops for you at every refused command and every stop.</p>
 				<p class="when-on" id="s-auto-on">Crew first tries your earlier answers, a judge model and one fixed answer.</p>
-				<p>${learnMore("how-it-works/before-crew-asks-you", "what crew may answer")}</p></div>
+				<p class="learn-row">${learnMore("how-it-works/before-crew-asks-you", "what crew may answer")}</p></div>
 				<input type="checkbox" role="switch" id="s-auto" class="switch" aria-describedby="s-auto-off s-auto-on" data-initial="${on ? "1" : "0"}" ${on ? "checked" : ""}></div>
 			<div class="setting col"><label for="s-summary">Summary every (minutes)</label>
 				<input id="s-summary" class="field" type="number" inputmode="numeric" min="0" max="${MAX_SUMMARY_MINUTES}" step="1" value="${esc(settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES)}" aria-describedby="s-summary-help">

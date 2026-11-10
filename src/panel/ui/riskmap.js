@@ -119,10 +119,11 @@ export function riskMapSection(settings, riskMap, scope, folders) {
 			<label class="radio"><input type="radio" id="rm-scope-all" name="rm-scope-kind" value="all" ${scope ? "" : "checked"}> All folders</label>
 			<label class="radio"><input type="radio" id="rm-scope-folder" name="rm-scope-kind" value="folder" ${scope ? "checked" : ""}> This folder</label></fieldset>
 		<div class="row scope-row" ${scope ? "" : "hidden"}><select id="rm-scope" class="field grow" aria-label="Folder">${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="risk">Choose folder</button></div>
-		<p class="muted" id="rm-merge">The lists add up: your paths never remove a path. ${learnMore("panel/files-that-need-a-person", "the lists and their labels")}</p>
+		<p class="muted learn-row" id="rm-merge">The lists add up: your paths never remove a path. ${learnMore("panel/files-that-need-a-person", "the lists and their labels")}</p>
 		<details class="more" id="rm-apply"><summary>Paths that apply${scope ? " to this folder" : ""} (${riskMap.sources.length})</summary>${effectiveList(riskMap)}</details>
 		<p class="muted" id="rm-note">${scope ? "A risk-map.yml in the folder adds its own paths." : "A folder with a risk-map.yml adds its own paths."}</p>
 		<p class="note" id="rm-gate">The permission gate refuses a worker's edit of these paths too (northernaut-pi ab2a368 or later).</p>
+		<p class="muted" id="rm-legend">Always: every folder. Built-in: only where no risk-map.yml. All folders and This folder: your paths.</p>
 		<h3>The built-in list</h3>
 		<p class="muted">${builtinUsed ? (scope ? "In use here: this folder has no risk-map.yml." : "In use in every folder with no risk-map.yml.") : "Not in use here: the folder's risk-map.yml takes its place."} The Always paths apply everywhere.</p>
 		<p class="note warn" id="rm-exclude-note">Remove lets a job change those files with no person approving ${scope ? "in this folder" : "in all folders"} with no risk-map.yml. Crew asks you first.</p>

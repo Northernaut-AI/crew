@@ -36,7 +36,7 @@ export const skipsNote = (proven) => (proven ? "Both are on until you turn them 
 export const STOP_LIST = ["Tier 2 files", "crew and tool config", "unplanned deletions", "secrets"];
 
 /** Under the skips: what still stops a job that skips, in one line. */
-export const stopListNote = () => `<p class="note" id="s-stop-list">Crew still stops for ${STOP_LIST.slice(0, -1).map(esc).join(", ")} and ${esc(STOP_LIST.at(-1))}. ${learnMore("configuration/the-stop-list", "the stop list")}</p>`;
+export const stopListNote = () => `<p class="note" id="s-stop-list">Crew still stops for ${STOP_LIST.slice(0, -1).map(esc).join(", ")} and ${esc(STOP_LIST.at(-1))}. Nothing else stops it. ${learnMore("configuration/the-stop-list", "the stop list")}</p>`;
 
 /**
  * The `autoMerge` switch of the scope on screen (all folders, or `scope` with its entry: its own value, else the global one). On by
@@ -47,8 +47,8 @@ export function autoMergeSection(settings, scope = "", entry = {}) {
 	return `<div class="group" role="group" aria-labelledby="s-merge-title">
 			<div class="setting"><div class="grow"><label for="s-merge" id="s-merge-title">Merge my PRs${scope ? ` in ${esc(folderName(scope))}` : ""}</label>
 				<p class="when-off" id="s-merge-off">You merge every PR crew opens.</p>
-				<p class="when-on warn" id="s-merge-on">Crew merges a PR it opened alone, once its checks are green.</p>
-				<p>${learnMore("configuration/auto-merge", "Merge my PRs")}</p></div>
+				<p class="when-on warn" id="s-merge-on">Crew merges its own PRs when checks pass. Label crew:hold to stop one.</p>
+				<p class="learn-row">${learnMore("configuration/auto-merge", "Merge my PRs")}</p></div>
 				<input type="checkbox" role="switch" id="s-merge" class="switch" aria-describedby="s-merge-off s-merge-on" data-initial="${on ? "1" : "0"}" ${on ? "checked" : ""}></div>
 		</div>`;
 }

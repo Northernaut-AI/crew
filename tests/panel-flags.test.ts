@@ -231,9 +231,9 @@ describe("new job notice", () => {
 	test("a suggestion can be used with one button, and says so when it is already in use", () => {
 		const info = { worker: { does: "x", suggest: [["Suggested", "c/d:low"], ["No balance", "e/f:high"]] } };
 		const html = modelRows("s", ["worker"], { worker: "e/f:high" }, {}, info);
-		assert.match(html, /Suggested: c\/d, low/);
+		assert.match(html, /Suggested: c\/<wbr>d, low/, "a narrow column breaks after the provider (M4)");
 		assert.match(html, /<button type="button"[^>]*data-use-model="c\/d:low"[^>]*data-use-field="s-worker"[^>]*aria-label="Use c\/d, low for worker"/);
-		assert.match(html, /No balance: e\/f, high/);
+		assert.match(html, /No balance: e\/<wbr>f, high\. In use\./);
 		assert.doesNotMatch(html, /data-use-model="e\/f:high"/, "already in use: no button");
 		const js = readFileSync(new URL("../src/panel/ui/app.js", import.meta.url), "utf8");
 		assert.match(js, /d\.useModel/, "the button fills the row");

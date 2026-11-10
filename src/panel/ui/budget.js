@@ -29,7 +29,7 @@ export function spendSection(settings, spend) {
 	return `<div class="group">
 			<div class="setting col"><label for="s-spend-cap">Cap in dollars</label>
 				<input id="s-spend-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_SPEND_CAP_USD}" step="any" placeholder="No cap" value="${esc(settings.spendCapUsd ?? "")}" aria-describedby="s-spend-help s-spend-now">
-				<p id="s-spend-help">At the cap no new job or step starts. Blank: no cap.</p></div>
+				<p id="s-spend-help">At the cap nothing new starts; running jobs stop at their next check. Blank: no cap.</p></div>
 			<div class="setting col"><label for="s-spend-window">Window</label>
 				<select id="s-spend-window" class="field">${SPEND_WINDOWS.map(([v, t]) => `<option value="${v}" ${(settings.spendWindow ?? "month") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
 			<p class="spend-now" id="s-spend-now">${esc(spendNow(spend))}</p>

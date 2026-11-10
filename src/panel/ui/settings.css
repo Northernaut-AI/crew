@@ -58,7 +58,7 @@ pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .model-row.has-fb { grid-template-areas: "name name" "model model" "level suggest" "fb fb"; }
 /* On a phone the suggestion sits beside the reasoning menu: the row stays short (Settings, Models: at most 3 screens). */
 @media (max-width: 639px) { .role-suggest { align-self: end; } }
-.role-suggest { grid-area: suggest; margin-top: 0.4rem; font-size: 0.85rem; color: var(--muted); overflow-wrap: anywhere; }
+.role-suggest { grid-area: suggest; margin-top: 0.4rem; font-size: 0.85rem; color: var(--muted); overflow-wrap: break-word; }
 .role-suggest p { margin: 0; }
 .role-suggest button.link { min-height: var(--tap); padding: 0 0.5rem; font-size: inherit; }
 .col-label { font-size: 0.8rem; margin: 0.5rem 0 0.2rem; }
@@ -84,10 +84,17 @@ pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .set-row:active { background: var(--surface-2); }
 .set-row:focus-visible { outline-offset: -3px; }
 .set-row .grow { flex: 1; min-width: 0; }
-.set-row b { display: block; font-weight: 600; }
+.set-row b { font-weight: 600; }
+.set-row .chip { margin-left: 0.4rem; vertical-align: 0.1em; }
 .set-row .meta { display: block; margin-top: 0.1rem; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
 .chev { flex: none; width: 1.25rem; height: 1.25rem; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .back-link { display: inline-flex; align-items: center; min-height: var(--tap); margin-left: -0.5rem; padding: 0 0.5rem; border-radius: 10px; color: var(--active); text-decoration: none; }
 .back-link:active { background: var(--surface-2); }
 .back-link + h2 { margin-top: 0.25rem; }
 @media (hover: hover) { .set-row:hover { background: var(--surface-2); } .back-link:hover { text-decoration: underline; } }
+/* A Learn more on its own line is a 44 px target (WCAG 2.5.8 exempts only links inside a sentence). */
+.learn-row a { display: inline-flex; align-items: center; min-height: var(--tap); }
+.save-row { align-items: center; gap: 0.25rem 1rem; margin-top: 1rem; }
+.save-row .btn.primary { margin-top: 0; }
+#s-also { margin: 0; }
+#s-also a { display: inline-flex; align-items: center; min-height: var(--tap); }

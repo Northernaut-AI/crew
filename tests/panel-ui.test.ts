@@ -356,7 +356,8 @@ describe("panel UI files", () => {
 		assert.deepEqual(tabs.map((t) => navTab(t, true)), ["jobs", "board", "settings", "tools", "tools", "tools", "tools"], "the rail marks Tools on a tool's screen");
 		assert.deepEqual(tabs.map((t) => navTab(t, false)), ["jobs", "board", "settings", "settings", "settings", "settings", "settings"], "a phone marks Settings, where Tools opens");
 		for (const tab of NAV) assert.equal(parseRoute(`#${tab}`).tab, tab, "every item is a screen");
-		assert.match(ui("app.js"), /b\.dataset\.tab === navTab\(tab, matchMedia\(RAIL\)\.matches\)/);
+		assert.match(ui("core.js"), /b\.dataset\.tab === navTab\(tab, matchMedia\(RAIL\)\.matches\)/);
+		assert.match(ui("core.js"), /matchMedia\(RAIL\)\.addEventListener\("change", \(\) => markTab\(state\.tab\)\);/, "M1: marked again when the window crosses RAIL");
 		assert.equal(RAIL, "(min-width: 960px)");
 		assert.match(allCss(), /@media \(max-width: 959px\) \{ \.tabs \[data-tab="tools"\] \{ display: none; \} \}/, "Tools is on the rail only");
 		assert.match(allCss(), /@media \(min-width: 960px\) \{\n\t:root \{ --bar: 0px; --rail: 12\.5rem; \}/, "the rail starts at RAIL");
@@ -427,15 +428,21 @@ describe("panel UI files", () => {
 		assert.equal(sectionOf("models"), "models");
 		for (const odd of ["", undefined, "home", "constructor", "nope"]) assert.equal(sectionOf(odd), "home", String(odd));
 		const values = sectionValues({ skips: { plan: true, push: false }, merge: false, auto: true, summaryMinutes: 0, settings: { fileEnhancements: true }, engineLabel: "Claude Code", ownModels: 1, spendLine: "No cap", tier2Label: "Ask me", ownPaths: 2, answers: 0 });
-		assert.deepEqual(values, { approvals: "Asks before the push · Merge my PRs off", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "Claude Code · 1 role set", spend: "No cap", tier2: "Ask me · 2 paths of your own", earlier: "None yet" });
+		assert.deepEqual(values, { approvals: "Claude Code · Asks before the push · Merge my PRs off", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "1 role set", spend: "No cap", tier2: "Ask me · 2 paths of your own", earlier: "None yet" });
 		const home = settingsHome({ ...values, approvals: `<img src=x>` });
-		for (const x of SECTIONS) assert.match(home, new RegExp(`href="#settings/${x.id}"><span class="grow"><b>${x.title}</b>`));
+		for (const x of SECTIONS) assert.match(home, new RegExp(`href="#settings/${x.id}"><span class="grow"><b>${x.title}</b> <span class="chip attention" data-unsaved="${x.id}" hidden>Not saved</span>`), "each section row has its Not saved mark (I1)");
+		assert.doesNotMatch(home, /Applies to/, "all folders: no folder note");
+		assert.match(settingsHome(values, "<b>app"), /<p class="muted">Merge my PRs, Answers and Models show the values for &lt;b&gt;app \(Applies to\)\.<\/p>/, "M5: a folder scope says so");
 		assert.match(home, /href="#system">[^]*Health/);
 		assert.match(home, /href="#tools">[^]*Tools/);
 		assert.ok(!home.includes("<img"), "values are escaped");
 		const heads = sectionHeads();
 		for (const x of SECTIONS) assert.match(heads, new RegExp(`<div data-part="${x.id}"><a class="back-link" href="#settings">← Settings</a><h2 id="s-head-${x.id}" tabindex="-1">`));
-		assert.match(ui("app.js"), /\$\(r\.jobId \? "#job-title" : `#s-head-\$\{r\.section \|\| "home"\}`\)\?\.focus/, "a section's title gets the focus: the row you tapped is hidden");
+		assert.match(ui("app.js"), /\(r\.jobId \? \$\("#job-title"\) : routeFocus\(r\.tab, r\.section\)\)\?\.focus/, "a section's title gets the focus: the row you tapped is hidden");
+		const js = ui("settings.js");
+		assert.match(js, /if \(tab === "settings"\) return pending \?\? \$\(`#s-head-\$\{sectionOf\(section\)\}`\);/, "M2: an unknown section focuses the list's title");
+		assert.match(js, /return tab === "tools" \? \$\("#tools-head"\) : null;/);
+		assert.match(toolsScreen(), /<h2 class="group-title" id="tools-head" tabindex="-1">Tools<\/h2>/);
 	});
 
 	test("Settings keeps one form: every section's controls are on the page, and the CSS shows only the parts of the section in the address", () => {
@@ -446,7 +453,11 @@ describe("panel UI files", () => {
 		const css = ui("settings.css");
 		assert.match(css, /\.settings \[data-part\] \{ display: none; \}/);
 		for (const id of ["home", ...SECTIONS.map((x: { id: string }) => x.id)]) assert.match(css, new RegExp(`#view\\[data-sec="${id}"\\] \\[data-part~="${id}"\\]`), id);
-		assert.match(js, /part\("approvals answers issues models spend tier2", `<p id="s-error" class="bad-text" role="alert"><\/p>\n\t\t<button class="btn primary" data-save-settings>Save changes<\/button>`\)/, "one Save changes, on every page with a field it saves");
+		assert.match(js, /part\("approvals answers issues models spend tier2", `<p id="s-error" class="bad-text" role="alert"><\/p>\n\t\t<div class="row save-row"><button class="btn primary" data-save-settings>Save changes<\/button><p id="s-also" class="muted" aria-live="polite" hidden><\/p><\/div>`\)/, "one Save changes, on every page with a field it saves, with Also saves beside it (I1)");
+		assert.match(js, /if \(state\.settingsShown\?\.key === `\$\{scope\}\\n\$\{riskScope\}` && unsavedSections\(\)\.size\) return state\.settingsShown\.html;/, "I2: with an unsaved change, a refresh or a section change keeps the page on screen");
+		for (const f of ["saveSettingsForm", "saveRiskMapForm", "removePrecedent"]) assert.match(new RegExp(`export async function ${f}\\([^]*?\\n\\}`).exec(js)![0], /state\.settingsShown = null;/, `${f}: drawn again after its own save`);
+		assert.match(ui("riskmap-edit.js"), /state\.settingsShown = null;[^\n]*\n\twindow\.dispatchEvent\(new Event\("crew:render"\)\);\n\}\nlet saving/, "Remove and Put back draw again too");
+		assert.match(js, /if \(spend\.error\) return failOn\(spend\.error, "#s-spend-cap"\);/, "a failed save goes to its field's section and field");
 		assert.match(js, /part\("approvals answers models", `<label for="s-scope">Applies to<\/label>/, "Applies to on the pages it scopes");
 	});
 
@@ -454,8 +465,10 @@ describe("panel UI files", () => {
 		const files = ["settings.js", "merge.js", "layers.js", "budget.js", "riskmap.js", "settings-sections.js"].map(ui);
 		const lines = files.flatMap((f) => [...f.matchAll(/<p class="when-(?:on|off)[^"]*" id="[^"]+">([^<$]*)<\/p>/g), ...f.matchAll(/switchRow\("[^"]+", "[^"]+", "([^"]+)", "([^"]+)"/g)].flatMap((m) => m.slice(1)));
 		assert.ok(lines.length >= 14, `found ${lines.length} lines`);
+		assert.match(ui("settings.css"), /\.learn-row a \{ display: inline-flex; align-items: center; min-height: var\(--tap\); \}/, "M3: a Learn more on its own line is 44 px");
+		for (const f of files) assert.doesNotMatch(f, /<p>\$\{learnMore/, "a Learn more alone in its paragraph has the learn-row class");
 		for (const l of lines) assert.ok(l.length <= 75, `${l.length} characters, over two lines beside a switch on a phone: ${l}`);
-		assert.match(autoMergeSection({}), /<p class="when-on warn" id="s-merge-on">Crew merges a PR it opened alone, once its checks are green\.<\/p>/);
+		assert.match(autoMergeSection({}), /<p class="when-on warn" id="s-merge-on">Crew merges its own PRs when checks pass\. Label crew:hold to stop one\.<\/p>/, "M6: how to stop one merge, next to the switch");
 		assert.doesNotMatch(autoMergeSection({}) + layersSection({}), /<details/, "the rules are in the handbook now, not folded into the form");
 		const chapter = (c: string) => readFileSync(new URL(`../docs/handbook/${c}.md`, import.meta.url), "utf8");
 		const links = new Set(files.flatMap((f) => [...f.matchAll(/(?:learnMore\("|\/docs#|doc: ")([\w-]+)\/([\w-]+)"/g)].map((m) => `${m[1]}/${m[2]}`)));
@@ -1006,9 +1019,11 @@ test("Settings explains each Tier 2 choice in one line, and Learn more opens wha
 	assert.match(rows[0][3], /even when Skip plan approval is on/);
 	assert.match(rows[1][3], /No code is written and nothing is pushed/);
 	assert.match(rows[2][3], /Auto-pick leaves risk:tier2 issues alone/);
-	for (const r of rows) assert.ok(r[3].length <= 90, r[3]);
+	for (const r of rows) assert.ok(r[3].length <= 110, r[3]);
+	assert.match(rows[0][3], /Approve only if a person makes the change\./, "M6: the advice for an Ask me stop");
+	assert.match(settings, /<p id="s-tier2-help">Tier 2: risky files such as secrets, dependencies, auth and payments\.<\/p>/, "what Tier 2 means, next to the menu");
 	assert.match(settings, /<dl class="options" id="s-tier2-options">/);
-	assert.match(settings, /aria-describedby="s-tier2-options"/);
+	assert.match(settings, /aria-describedby="s-tier2-help s-tier2-options"/);
 	const link = /learnMore\("configuration\/([\w-]+)", "the Tier 2 choices on the Board"\)/.exec(settings)![1];
 	const config = readFileSync(new URL("../docs/handbook/configuration.md", import.meta.url), "utf8");
 	assert.ok([...config.matchAll(/^#{2,4} (.+)$/gm)].map((m) => headingId(m[1])).includes(link), `no heading for #${link}`);
@@ -1066,6 +1081,7 @@ describe("panel Risk map section", () => {
 		assert.doesNotMatch(html, /the permission gate does not/, "#145: the gate reads them now");
 		assert.match(html, /<details class="more" id="rm-apply"><summary>Paths that apply \(3\)<\/summary><ul class="risk-list" aria-label="Paths that need a person here">/, "only the list of paths that apply folds, with its count (the page stays under 3 phone screens)");
 		assert.equal((html.match(/<details/g) ?? []).length, 1, "the built-in list stays open");
+		assert.match(html, /<p class="muted" id="rm-legend">Always: every folder\. Built-in: only where no risk-map\.yml\. All folders and This folder: your paths\.<\/p>\s*<h3>The built-in list<\/h3>/, "M7: the chips are explained on the page");
 		assert.match(html, /<h3>The built-in list<\/h3>\s*<p class="muted">In use in every folder with no risk-map\.yml\./);
 		assert.match(section({}, map, "/r", ["/r"]), /<p class="muted">In use here: this folder has no risk-map\.yml\./);
 		assert.match(html, /<ul class="risk-list" aria-label="The built-in list"><li><code>risk-map\.yml<\/code> <span class="chip">Always<\/span> <span class="muted">crew&#39;s own rules/);
@@ -1255,7 +1271,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("the stop list in one line: one phrase for each row crew checks; the handbook has every file", () => {
 		assert.equal(STOP_LIST.length, localStops([]).length, "one phrase per row");
 		const note = stopListNote();
-		assert.match(note, /^<p class="note" id="s-stop-list">Crew still stops for Tier 2 files, crew and tool config, unplanned deletions and secrets\. <a href="\/docs#configuration\/the-stop-list"/);
+		assert.match(note, /^<p class="note" id="s-stop-list">Crew still stops for Tier 2 files, crew and tool config, unplanned deletions and secrets\. Nothing else stops it\. <a href="\/docs#configuration\/the-stop-list"/);
 		assert.doesNotMatch(note, /lines changed|lines removed|binary/, "a big change alone never stops a local job");
 		const config = readFileSync(new URL("../docs/handbook/configuration.md", import.meta.url), "utf8");
 		for (const words of ["Tier 2", ".env", "secret", "deleted", "risk-map.yml", "changes how crew or your tools run", ".crew.json", "git hooks", "AGENTS.md", "hook managers", ".vscode/tasks.json", ".devcontainer", ".envrc", ".agents"]) assert.ok(config.includes(words), words);
