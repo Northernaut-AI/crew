@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
-import { actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
+import { stopText, actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
 import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effectiveList, excludeSheet, nextExclude, ownGlobs, pathRow, pathsToSave, riskMapSection, scopeChoice } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
@@ -356,7 +356,9 @@ describe("panel UI files", () => {
 	test("#228: a failed System check shows a line above the Jobs list, read from /api/health at most every five minutes and never waited for", () => {
 		const jobs = ui("jobs.js");
 		assert.match(jobs, /const HEALTH_EVERY_MS = 5 \* 60_000;/);
-		assert.match(jobs, /api\("\/api\/health"\)\.then\(\(\{ checks \}\) => \(mine\.failed = checks\.filter\(\(c\) => c\.status === "fail"\)/);
+		assert.match(jobs, /api\("\/api\/health"\)\.then\(\(\{ checks \}\) => Object\.assign\(mine, \{ failed: checks\.filter\(\(c\) => c\.status === "fail"\)/);
+		assert.match(jobs, /Could not read the setup checks: \$\{esc\(error\)\}/, "fix round 1 (M3): a failed read says so");
+		assert.doesNotMatch(jobs, /class="health-line"[^>]*role=/, "fix round 1 (M11): not a live region, it is drawn at every refresh");
 		assert.match(jobs, /\.finally\(\(\) => window\.dispatchEvent\(new Event\("crew:render"\)\)\)/, "the list shows first; the line comes with the answer");
 		assert.match(jobs, /const names = n > 3 \? `\$\{failed\.slice\(0, 2\)\.join\(", "\)\} and \$\{n - 2\} more` : failed\.join\(", "\);/, "a long list is cut: the line stays short on a phone");
 		assert.match(jobs, /: \$\{esc\(names\)\}\./, "check names go through esc");
@@ -387,12 +389,19 @@ describe("panel UI files", () => {
 
 	test("#228: Clear finished per folder (and for the list), with a confirm; archived jobs hide until Show archived, and Put back undoes it", () => {
 		const jobs = ui("jobs.js");
-		assert.match(jobs, /const finishedOf = \(jobs\) => jobs\.filter\(\(j\) => j\.next === "none" && !j\.archived\);/, "same rule as the server");
+		assert.match(jobs, /const clearable = \(j\) => j\.next === "none" \|\| j\.status === "failed" \|\| j\.status === "over_budget";/, "same rule as the server");
+		assert.match(readFileSync(new URL("../src/panel/archive.ts", import.meta.url), "utf8"), /export const clearable = \(j: Pick<JobView, "next" \| "status">\) => j\.next === "none" \|\| j\.status === "failed" \|\| j\.status === "over_budget";/);
+		assert.match(jobs, /failed or over-budget job\$\{failed === 1 \? "" : "s"\} will be hidden; \$\{failed === 1 \? "it" : "they"\} will not be resumed or rejected/, "fix round 1 (I3): the sheet names the failed ones");
+		assert.match(jobs, /archive\(\{ all: true, archived: false \}\)/, "fix round 1 (I1): Put all back sends one small body");
+		assert.equal(isWaiting({ next: "resume", archived: true }), false, "an archived failed job is out of Needs you and the count");
+		assert.equal(isWaiting({ next: "resume" }), true);
+		assert.deepEqual(inboxGroups([{ id: "a", next: "resume", archived: true, status: "failed" }]).map((g) => [g.key, g.jobs.length]), [["needs", 0], ["earlier", 1]], "Show archived puts it with the finished jobs");
+		assert.equal(stopText({ steps: [{ error: "old" }, { status: "done" }] }), "no error text", "fix round 1 (M9): only the last step's error");
 		assert.match(jobs, /\$\{headRow\(g, `\$\{clearButton\(g\.jobs, g\.path\)\}/, "one per folder in the folder view");
 		assert.match(jobs, /const visible = state\.showArchived \? jobs : jobs\.filter\(\(j\) => !j\.archived\);/);
 		assert.match(jobs, /Nothing is deleted: their files stay/, "the sheet says what happens");
 		assert.match(jobs, /<button class="btn" data-close autofocus>Cancel<\/button><button class="btn primary" data-archive-now>Clear finished<\/button>/);
-		assert.match(jobs, /api\("\/api\/archive", \{ ids, archived \}\)/);
+		assert.match(jobs, /api\("\/api\/archive", body\)/);
 		assert.match(jobs, /Every job is archived\. Show archived brings them back\./, "an empty list says why");
 	});
 

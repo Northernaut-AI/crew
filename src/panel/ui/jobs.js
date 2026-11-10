@@ -53,13 +53,15 @@ function groupHtml(g, extra) {
 	return `<section class="group-sec" aria-labelledby="g-${g.key}">${groupHead(g, `<button type="button" class="group-toggle" id="gt-${g.key}" aria-expanded="${open}" aria-controls="gb-${g.key}" data-group="${key}">${groupLabel(g)}</button>`)}<div class="group-body" id="gb-${g.key}" ${open ? "" : "hidden"}>${cards}</div></section>`;
 }
 
-/** A finished job: nothing left for a person to do (the server's `next`), and not archived yet. Same rule as setArchived in src/panel/archive.ts. */
-const finishedOf = (jobs) => jobs.filter((j) => j.next === "none" && !j.archived);
+/** What Clear finished may hide: nothing left for a person, or a failed or over-budget job; never one that waits on a decision. Same rule as `clearable` in src/panel/archive.ts. */
+const clearable = (j) => j.next === "none" || j.status === "failed" || j.status === "over_budget";
+const failedJob = (j) => j.status === "failed" || j.status === "over_budget";
 
-/** Clear finished (#228) for these jobs: one folder's (`path`), or all the list shows. The ids wait in state for the confirm sheet. */
+/** Clear finished (#228) for these jobs: one folder's (`path`), or all the list shows. The ids (and the failed ones, which the sheet names) wait in state for the confirm sheet. */
 function clearButton(jobs, path = "") {
-	const ids = finishedOf(jobs).map((j) => j.id);
-	state.clearIds.set(path, ids);
+	const shown = jobs.filter((j) => clearable(j) && !j.archived);
+	const ids = shown.map((j) => j.id);
+	state.clearIds.set(path, { ids, failed: shown.filter(failedJob).length });
 	return ids.length ? `<button type="button" class="btn small" data-clear-finished="${esc(path)}">Clear finished (${ids.length})</button>` : "";
 }
 
@@ -67,19 +69,20 @@ const HEALTH_EVERY_MS = 5 * 60_000;
 
 /**
  * The System checks that failed, as a line above the list (#228): a job started on a broken setup only says so when it stops. Asked at
- * most every five minutes and never waited for: the page shows the line when the answer comes. A check that cannot be read shows no line
- * here; System says why.
+ * most every five minutes and never waited for: the page shows the line when the answer comes. Checks that cannot be read get a muted
+ * line. Plain text, not a live region: it is drawn again at every list refresh.
  */
 function healthLine() {
 	const h = state.health;
 	if (!h || Date.now() - h.at > HEALTH_EVERY_MS) {
 		const mine = (state.health = { at: Date.now(), failed: h?.failed ?? [] });
-		api("/api/health").then(({ checks }) => (mine.failed = checks.filter((c) => c.status === "fail").map((c) => c.name)), () => (mine.failed = [])).finally(() => window.dispatchEvent(new Event("crew:render")));
+		api("/api/health").then(({ checks }) => Object.assign(mine, { failed: checks.filter((c) => c.status === "fail").map((c) => c.name), error: "" }), (e) => Object.assign(mine, { failed: [], error: e.message })).finally(() => window.dispatchEvent(new Event("crew:render")));
 	}
-	const { failed } = state.health;
+	const { failed, error } = state.health;
+	if (error) return `<p class="health-line muted"><span class="grow">Could not read the setup checks: ${esc(error)}</span><a class="btn small" href="#system">Open System</a></p>`;
 	const n = failed.length;
 	const names = n > 3 ? `${failed.slice(0, 2).join(", ")} and ${n - 2} more` : failed.join(", ");
-	return n ? `<p class="health-line" role="status"><span class="dot fail" aria-hidden="true"></span><span class="grow">${n === 1 ? "A setup check failed" : `${n} setup checks failed`}: ${esc(names)}. A job can stop at its first step.</span><a class="btn small" href="#system">Open System</a></p>` : "";
+	return n ? `<p class="health-line"><span class="dot fail" aria-hidden="true"></span><span class="grow">${n === 1 ? "A setup check failed" : `${n} setup checks failed`}: ${esc(names)}. A job can stop at its first step.</span><a class="btn small" href="#system">Open System</a></p>` : "";
 }
 
 /** Under the list: Clear finished (the status view; the folder view has one per folder), and Show archived with Put back. */
@@ -123,23 +126,24 @@ export async function jobList() {
 }
 
 /** POST /api/archive, then the list again. */
-const archive = (ids, archived) => api("/api/archive", { ids, archived }).then(() => {
+const archive = (body) => api("/api/archive", body).then(() => {
 	closeSheet();
-	notify(archived ? `Cleared ${ids.length} finished job${ids.length === 1 ? "" : "s"}. Show archived brings them back.` : "Put back.");
+	notify(body.archived ? `Cleared ${body.ids.length} job${body.ids.length === 1 ? "" : "s"}. Show archived brings them back.` : "Put back.");
 	window.dispatchEvent(new Event("crew:render"));
 }, (e) => notify(e.message, true));
 
 document.addEventListener("click", (ev) => {
 	const t = ev.target.closest?.("button");
 	if (t?.dataset.clearFinished !== undefined) {
-		const ids = (state.archiveIds = state.clearIds?.get(t.dataset.clearFinished) ?? []);
+		const { ids, failed } = (state.archiveIds = state.clearIds?.get(t.dataset.clearFinished) ?? { ids: [], failed: 0 });
 		const where = t.dataset.clearFinished ? ` in ${folderName(t.dataset.clearFinished)}` : "";
-		sheet(`<h2 id="sheet-title">Clear ${ids.length} finished job${ids.length === 1 ? "" : "s"}${esc(where)}?</h2>
+		sheet(`<h2 id="sheet-title">Clear ${ids.length} job${ids.length === 1 ? "" : "s"}${esc(where)}?</h2>
+			${failed ? `<p class="warn">${failed} failed or over-budget job${failed === 1 ? "" : "s"} will be hidden; ${failed === 1 ? "it" : "they"} will not be resumed or rejected, and ${failed === 1 ? "leaves" : "leave"} Needs you.</p>` : ""}
 			<p>They leave the Jobs list. Nothing is deleted: their files stay, so crew status, Logs, stats and bench still have them, and Show archived brings them back.</p>
 			<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-archive-now>Clear finished</button></div>`);
 	}
-	if (t && "archiveNow" in t.dataset) archive(state.archiveIds ?? [], true);
-	if (t && "putBack" in t.dataset) state.allJobs?.then((jobs) => archive(jobs.filter((j) => j.archived).map((j) => j.id), false));
+	if (t && "archiveNow" in t.dataset) archive({ ids: state.archiveIds?.ids ?? [], archived: true });
+	if (t && "putBack" in t.dataset) archive({ all: true, archived: false }); // one small body, however many jobs are archived
 	if (t && "showArchived" in t.dataset) {
 		state.showArchived = !state.showArchived;
 		window.dispatchEvent(new Event("crew:render"));
