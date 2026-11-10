@@ -18,7 +18,7 @@ import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
 import { riskMap, saveAnswer } from "./risk-map.ts";
-import { houseRulesApi } from "./house-rules-api.ts";
+import { houseRulesApi, SETTINGS_BODY_MAX } from "./house-rules-api.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
 import { benchEstimate } from "./bench-command.ts";
@@ -206,10 +206,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			if (!["/api/actions", "/api/settings", "/api/globs", "/api/decisions", "/api/archive"].includes(path)) return sendJson(res, 404, { error: "not found" });
 			let body: Record<string, unknown>;
 			try {
-				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : path === "/api/archive" ? ARCHIVE_BODY_MAX : undefined));
+				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : path === "/api/settings" ? SETTINGS_BODY_MAX : path === "/api/archive" ? ARCHIVE_BODY_MAX : undefined));
 				if (!body || typeof body !== "object") throw new Error("not an object");
-			} catch {
-				return sendJson(res, 400, { error: "invalid JSON body" });
+			} catch (e) {
+				return sendJson(res, 400, { error: e instanceof Error && e.message === "body too large" ? "The request is too large. House rules take at most 8000 characters; shorten the text." : "invalid JSON body" });
 			}
 			if (path === "/api/globs") { // the Risk map rows, checked as you type by the rule a save uses (#149); a body, so 100 long rows fit
 				const globs = body.globs;

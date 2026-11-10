@@ -47,8 +47,8 @@ export function houseRulesSection(data, scope) {
 		<textarea id="hr-text" class="field mono" rows="10" aria-describedby="hr-count hr-help" autocapitalize="off" spellcheck="false" data-limit="${data.limit}">${esc(text)}</textarea>
 		<p id="hr-count" class="${count.over ? "bad-text" : "muted"}" aria-live="polite">${count.text}</p>
 		<p class="muted" id="hr-help">${scope ? (inherited ? "This folder uses the rules for all folders. Save here to give it its own set. " : "This folder has its own set. ") + "Save an empty box to turn the rules off for this folder." : "Save an empty box to remove the rules."}</p>
-		<div class="row"><button class="btn" type="button" data-hr-import>Import from ~/.claude/CLAUDE.md</button></div>
-		<p class="muted">Copies the file's text into the box once. Review and trim it, then save. Crew reads that file only when you tap this button, and saves nothing until you do.</p>
+		<div class="row"><button class="btn" type="button" data-hr-import>Import CLAUDE.md</button></div>
+		<p class="muted">Copies the text of ~/.claude/CLAUDE.md into the box once. Review and trim it, then save. Crew reads that file only when you tap this button, and saves nothing until you do.</p>
 		<p id="hr-error" class="bad-text" role="alert"></p>
 		<div class="row"><button class="btn primary" type="button" data-hr-save>${scope ? "Save for this folder only" : "Save for all folders"}</button>${scope && !inherited ? `<button class="btn" type="button" data-hr-remove>Remove the override</button>` : ""}</div>
 		${effectiveRulesView(data, scope)}`;

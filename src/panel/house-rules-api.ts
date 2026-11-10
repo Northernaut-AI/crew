@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { MAX_HOUSE_RULES, ORDER_SENTENCE } from "../house-rules.ts";
@@ -11,6 +11,9 @@ export interface RulesAnswer {
 	body: unknown;
 }
 
+/** The most bytes of a settings save: house rules at their limit, each character escaped to 6 bytes in JSON at worst (\u00XX), plus the other fields. */
+export const SETTINGS_BODY_MAX = MAX_HOUSE_RULES * 6 + 4096;
+
 /** The most bytes of a repo's AGENTS.md the panel shows. A longer file is not shown, not cut. */
 export const MAX_AGENTS_VIEW_BYTES = 64 * 1024;
 
@@ -18,23 +21,28 @@ type Read = { text: string } | { absent: true } | { problem: string };
 
 /**
  * The text of `file`, which must be a regular file inside `root` once links are followed, at most `maxBytes`. A link that leaves `root` is
- * refused (a repo's AGENTS.md can point anywhere). Absent: no such file. Opened once and read through that handle, so no swap between check and read.
+ * refused (a repo's AGENTS.md can point anywhere); with `allowLink` false the file itself may be no link at all. Absent: no such file.
+ * The file is opened first, then its real path is checked and shown to be the very file open (same device and inode), so a swap of a path
+ * component after the open cannot send the read elsewhere.
  */
-function readInside(root: string, file: string, maxBytes: number, label: string): Read {
-	let real: string;
-	let realRoot: string;
+function readInside(root: string, file: string, maxBytes: number, label: string, allowLink: boolean): Read {
+	let fd: number;
 	try {
-		realRoot = realpathSync(root);
-		real = realpathSync(file);
+		fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (allowLink ? 0 : (constants.O_NOFOLLOW ?? 0))); // non-blocking: a FIFO in a repo must not hang the panel
 	} catch (e) {
-		return (e as NodeJS.ErrnoException).code === "ENOENT" || (e as NodeJS.ErrnoException).code === "ENOTDIR" ? { absent: true } : { problem: `${label} cannot be read: ${(e as Error).message}` };
+		const code = (e as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") return { absent: true };
+		return { problem: code === "ELOOP" ? `${label} is a link, so it is not read.` : `${label} cannot be read: ${(e as Error).message}` };
 	}
-	const rel = relative(realRoot, real);
-	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return { problem: `${label} is a link to a file outside its folder, so it is not read.` };
-	const fd = openSync(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)); // non-blocking: a FIFO in a repo must not hang the panel; the check below refuses it
 	try {
 		const st = fstatSync(fd);
 		if (!st.isFile()) return { problem: `${label} is not a regular file.` };
+		const real = realpathSync(file);
+		const rel = relative(realpathSync(root), real);
+		if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return { problem: `${label} is a link to a file outside its folder, so it is not read.` };
+		if (!allowLink && lstatSync(file).isSymbolicLink()) return { problem: `${label} is a link, so it is not read.` };
+		const same = statSync(real);
+		if (same.ino !== st.ino || same.dev !== st.dev) return { problem: `${label} changed while crew read it, so it is not read.` };
 		if (st.size > maxBytes) return { problem: `${label} is ${st.size} bytes, more than the ${maxBytes} that crew reads.` };
 		const buf = Buffer.alloc(st.size);
 		let got = 0;
@@ -43,23 +51,34 @@ function readInside(root: string, file: string, maxBytes: number, label: string)
 			if (n === 0) break;
 			got += n;
 		}
-		return { text: buf.subarray(0, got).toString("utf8").replace(/^﻿/, "") };
+		return { text: buf.subarray(0, got).toString("utf8").replace(/^\uFEFF/, "") };
+	} catch (e) {
+		return { problem: `${label} cannot be read: ${(e as Error).message}` };
 	} finally {
 		closeSync(fd);
+	}
+}
+
+/** The real path of a folder, or the path as written when it does not resolve (the folder is gone). */
+function realOrAsWritten(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return path;
 	}
 }
 
 /** The folders crew knows: those of its jobs and those with settings. A folder from the request counts only when it matches one. */
 function knownFolder(home: string, settings: CrewSettings, given: string): string | undefined {
 	const known = [...listJobs(home).map((j) => j.baseRepo ?? j.repo), ...Object.keys(settings.repos ?? {})];
-	return known.find((k) => folderKey(k) === folderKey(given));
+	return known.find((k) => folderKey(realOrAsWritten(k)) === folderKey(realOrAsWritten(given))); // real paths on both sides: /var and /private/var are one folder
 }
 
 /** `~/.claude/CLAUDE.md` for the Import button: only on this call, only this path, the house rules' size limit, no link out of `~/.claude`. Saves nothing. */
 export function importClaudeMd(userHome: string): RulesAnswer {
 	const label = "~/.claude/CLAUDE.md";
 	const root = join(userHome, ".claude");
-	const read = readInside(root, join(root, "CLAUDE.md"), MAX_HOUSE_RULES * 4, label); // 4 bytes: the most a character takes
+	const read = readInside(root, join(root, "CLAUDE.md"), MAX_HOUSE_RULES * 4, label, false); // 4 bytes: the most a character takes
 	if ("absent" in read) return { status: 404, body: { error: `There is no ${label} to import.` } };
 	if ("problem" in read) return { status: 400, body: { error: read.problem } };
 	if (read.text.length > MAX_HOUSE_RULES) return { status: 400, body: { error: `${label} is ${read.text.length} characters; house rules take at most ${MAX_HOUSE_RULES}. Trim that file, or paste only the part a job needs.` } };
@@ -80,7 +99,7 @@ export function effectiveRules(home: string, folder: string | undefined): RulesA
 	const effective = { source: override !== null ? "this folder" : text ? "all folders" : "none", text };
 	const known = knownFolder(home, settings, folder);
 	if (known === undefined) return { status: 200, body: { ...base, override, effective, agents: { unknown: true } } }; // no AGENTS.md read for a folder crew does not know
-	const read = readInside(known, join(known, "AGENTS.md"), MAX_AGENTS_VIEW_BYTES, "AGENTS.md");
+	const read = readInside(known, join(known, "AGENTS.md"), MAX_AGENTS_VIEW_BYTES, "AGENTS.md", true);
 	const agents = "text" in read ? { source: join(known, "AGENTS.md"), text: read.text, size: read.text.length } : { source: join(known, "AGENTS.md"), ...("absent" in read ? { absent: true } : { problem: read.problem }) };
 	return { status: 200, body: { ...base, override, effective, agents } };
 }

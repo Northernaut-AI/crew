@@ -1358,6 +1358,7 @@ The panel's two reads for house rules (#272), called from `handle` after the tok
 | `houseRulesApi` | `GET /api/house-rules` and `POST /api/house-rules/import`; undefined for any other request. |
 | `effectiveRules` | The view for a scope: the order sentence, the global and the folder's text, the effective text with its source, and the folder's `AGENTS.md`, read only when the folder is one crew knows (a job's folder or a folder in `repos`). |
 | `importClaudeMd` | The Import button: `<home>/.claude/CLAUDE.md` with the house rules' size limit, a link that leaves `~/.claude` refused, nothing saved. |
+| `SETTINGS_BODY_MAX` | The most bytes of a `POST /api/settings` body: 8,000 characters at 6 bytes each (the worst JSON escape) plus 4 KiB, so rules within the limit always save. A larger body gets a "too large" message, not "invalid JSON body". |
 | `MAX_AGENTS_VIEW_BYTES`, `RulesAnswer` | The most bytes of `AGENTS.md` the panel shows (64 KiB; a longer file is not shown, not cut), and the answer's type. The files are opened once, without blocking (a FIFO in a repo cannot hang the panel), and read through that handle. |
 
 ## src/panel/server.ts

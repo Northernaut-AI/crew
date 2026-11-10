@@ -531,7 +531,7 @@ Your own rules, added to every step after the repo's `AGENTS.md` (#272, ADR 0030
 | Text box | The rules, with a count of characters and the limit (8,000). A longer text is not sent. A note next to it says the text goes to the model provider: put no key, token or password in it. |
 | **Save for all folders** or **Save for this folder only** | Saves the box for the scope on screen, with its own button: **Save changes** never sends the rules. An empty box saved for a folder turns your rules off there; for all folders it removes them. |
 | **Remove the override** | Only for a folder that has its own set: the folder uses the rules for all folders again. |
-| **Import from ~/.claude/CLAUDE.md** | Copies that file's text into the box, once. Crew reads that one file only when you tap the button, never a path from the page, with the same size limit, and refuses a link that leaves `~/.claude`. It saves nothing: review and trim the text, then save. |
+| **Import CLAUDE.md** | Copies the text of `~/.claude/CLAUDE.md` into the box, once. Crew reads that one file only when you tap the button, never a path from the page, with the same size limit, and refuses a link that leaves `~/.claude`. It saves nothing: review and trim the text, then save. |
 | **Rules this folder's job will use** | A fold that shows what is saved, in the order crew gives it: the order note, your rules (all folders or the folder's own, with the source and size), and the repo's `AGENTS.md` (its path and size). The `AGENTS.md` is read only for a folder crew has a job or settings for, at most 64 KiB, never through a link that leaves the folder, and shown as plain text. |
 
 ### Your earlier answers

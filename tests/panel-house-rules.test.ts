@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { MAX_HOUSE_RULES, ORDER_SENTENCE } from "../src/house-rules.ts";
-import { effectiveRules, houseRulesApi, importClaudeMd, MAX_AGENTS_VIEW_BYTES } from "../src/panel/house-rules-api.ts";
+import { effectiveRules, houseRulesApi, importClaudeMd, MAX_AGENTS_VIEW_BYTES, SETTINGS_BODY_MAX } from "../src/panel/house-rules-api.ts";
 import { startPanel } from "../src/panel/server.ts";
 import { countLine, effectiveRulesView, houseRulesSection, overrideRemoval, rulesRowValue, rulesToSave } from "../src/panel/ui/house-rules.js";
 import { SECTIONS, settingsHome } from "../src/panel/ui/settings-sections.js";
@@ -73,7 +73,7 @@ describe("Import from ~/.claude/CLAUDE.md (#272)", () => {
 		assert.equal(importClaudeMd(fakeHome()).status, 404);
 	});
 
-	test("a link that leaves ~/.claude is refused; a link inside it is read", { skip: noLinks }, () => {
+	test("a link that leaves ~/.claude is refused, and so is a link to another file inside it", { skip: noLinks }, () => {
 		const userHome = fakeHome();
 		const outside = join(tempDir("crew-hr-outside-"), "secret.md");
 		writeFileSync(outside, "TOP SECRET");
@@ -81,11 +81,14 @@ describe("Import from ~/.claude/CLAUDE.md (#272)", () => {
 		const refused = importClaudeMd(userHome);
 		assert.equal(refused.status, 400);
 		assert.doesNotMatch(JSON.stringify(refused.body), /TOP SECRET/);
-		assert.match(body(refused).error ?? "", /link to a file outside its folder/);
+		assert.match(body(refused).error ?? "", /is a link, so it is not read/);
 		const inside = fakeHome();
 		writeFileSync(join(inside, ".claude", "rules.md"), "inside rules");
 		symlinkSync(join(inside, ".claude", "rules.md"), join(inside, ".claude", "CLAUDE.md"));
-		assert.equal(body(importClaudeMd(inside)).text, "inside rules");
+		const linked = importClaudeMd(inside);
+		assert.equal(linked.status, 400);
+		assert.match(body(linked).error ?? "", /is a link, so it is not read/);
+		assert.doesNotMatch(JSON.stringify(linked.body), /inside rules/);
 	});
 
 	test("~/.claude itself may be a link: the file must stay inside what it points to", { skip: noLinks }, () => {
@@ -142,6 +145,18 @@ describe("Rules this folder's job will use (#272)", () => {
 		const inner = withRepo(folder(), { "docs.md": "inner rules" });
 		symlinkSync(join(inner, "docs.md"), join(inner, "AGENTS.md"));
 		assert.equal(body(effectiveRules(crewHome({ repos: { [inner]: { houseRules: "x" } } }), inner)).agents?.text, "inner rules");
+	});
+
+	test("a known folder matches by real path, whichever spelling the settings and the request use (macOS /var is /private/var)", { skip: noLinks }, () => {
+		const real = withRepo(folder(), { "AGENTS.md": "VIA LINK" });
+		const link = join(tempDir("crew-hr-linkdir-"), "tmp-link");
+		symlinkSync(join(real, ".."), link, "dir");
+		const viaLink = join(link, "repo");
+		for (const [key, ask] of [[real, viaLink], [viaLink, real]]) {
+			const r = body(effectiveRules(crewHome({ repos: { [key]: { houseRules: "x" } } }), ask));
+			assert.equal(r.agents?.text, "VIA LINK", `settings key ${key}, request ${ask}`);
+		}
+		assert.deepEqual(body(effectiveRules(crewHome({ repos: { [real]: { houseRules: "x" } } }), withRepo(folder(), { "AGENTS.md": "OTHER" }))).agents, { unknown: true });
 	});
 
 	test("a big AGENTS.md is not shown, and not cut; a FIFO does not hang", () => {
@@ -243,7 +258,22 @@ describe("the panel server (#272)", () => {
 		}));
 		assert.equal(run.result.known.agents?.text, "KNOWN RULES");
 		assert.deepEqual(run.result.stranger.agents, { unknown: true });
-		assert.deepEqual(run.opened.filter((p) => p.endsWith("AGENTS.md")).map((p) => join(p, "..")), [known]);
+		assert.deepEqual(run.opened.filter((p) => p.endsWith("AGENTS.md")).map((p) => realpathSync(join(p, ".."))), [realpathSync(known)], "compared as real paths: macOS /var is /private/var");
+	});
+
+	test("a save of 8000 characters fits however they escape in JSON; a body past that gets a clear message, not 'invalid JSON body'", async () => {
+		const { base, auth, home } = await boot({}, fakeHome());
+		const save = (b: string) => fetch(`${base}/api/settings`, { method: "POST", headers: auth, body: b });
+		const saved = () => (JSON.parse(readFileSync(join(home, "settings.json"), "utf8")) as { houseRules?: string }).houseRules;
+		for (const text of ["\n".repeat(MAX_HOUSE_RULES), "€".repeat(MAX_HOUSE_RULES), "\u0001".repeat(MAX_HOUSE_RULES), "\"".repeat(MAX_HOUSE_RULES), "😀".repeat(MAX_HOUSE_RULES / 2)]) {
+			const raw = JSON.stringify({ houseRules: text });
+			assert.equal((await save(raw)).status, 200, `${raw.length} bytes of JSON`);
+			assert.equal(saved(), text.trim() || undefined);
+		}
+		assert.ok(SETTINGS_BODY_MAX >= JSON.stringify({ houseRules: "\u0001".repeat(MAX_HOUSE_RULES) }).length, "the worst escape fits");
+		const huge = await save(JSON.stringify({ houseRules: "x".repeat(SETTINGS_BODY_MAX + 1) }));
+		assert.equal(huge.status, 400);
+		assert.match(((await huge.json()) as Body).error ?? "", /too large.*8000 characters/);
 	});
 
 	test("a save through /api/settings: all folders, one folder, an empty override and its removal; a text over the limit is refused with the message", async () => {
@@ -297,7 +327,8 @@ describe("the House rules section of Settings (#272)", () => {
 		assert.match(html, /<textarea id="hr-text"[^>]*data-limit="8000">&lt;\/textarea&gt;&lt;b&gt;x&lt;\/b&gt;<\/textarea>/);
 		assert.match(html, /id="hr-count"[^>]*>19 of 8000 characters</);
 		assert.match(html, /goes to the model provider[^<]*Put no API key, token or password in it/);
-		assert.match(html, /data-hr-import>Import from ~\/\.claude\/CLAUDE\.md<\/button>/);
+		assert.match(html, /data-hr-import>Import CLAUDE\.md<\/button>/);
+		assert.match(html, /Copies the text of ~\/\.claude\/CLAUDE\.md into the box once/);
 		assert.match(html, /Crew reads that file only when you tap this button/);
 	});
 
