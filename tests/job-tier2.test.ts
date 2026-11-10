@@ -198,7 +198,7 @@ describe("a worktree's own risk-map.yml past the gate's limits (#163)", () => {
 
 	test("a normal map in the PR branch still works: the job runs in its worktree with both maps", async () => {
 		const { job, engine, left } = await startFix('tier2:\n  - "pr/**"\n');
-		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 		assert.deepEqual(job.riskMap, { globs: ["web/**", "pr/**"] });
 		assert.ok(engine.calls[0].tier2Globs?.includes("pr/**"));
 		assert.equal(left.worktrees.length, 1);
@@ -207,14 +207,14 @@ describe("a worktree's own risk-map.yml past the gate's limits (#163)", () => {
 
 	test("a PR branch with no risk-map.yml adds the built-in list, as the gate in its worktree uses it; not the main checkout's map again", async () => {
 		const { job, engine } = await startFix(undefined);
-		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 		assert.ok(job.riskMap?.globs?.includes("web/**") && job.riskMap.globs.includes(".env*") && job.riskMap.globs.includes("**/auth/**"), `got ${job.riskMap?.globs}`);
 		assert.ok(engine.calls[0].tier2Globs?.includes(".env*"), "and the gate gets them");
 	});
 
 	test("a worktree whose setup removed risk-map.yml adds the built-in list too (the check on the tree)", async () => {
 		const { job } = await startFix('tier2:\n  - "pr/**"\n', { fix: false, setup: ["git", "rm", "-q", "risk-map.yml"] });
-		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 		assert.ok(!existsSync(join(job.repo, "risk-map.yml")), "the setup ran");
 		assert.ok(job.riskMap?.globs?.includes("web/**") && job.riskMap.globs.includes(".env*"), `got ${job.riskMap?.globs}`);
 	});

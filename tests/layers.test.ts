@@ -206,7 +206,7 @@ describe("layer 1: precedents from the person's answers (#180, #208)", () => {
 describe("layer 2: the judge (#208)", () => {
 	test("grants a safe command: a checkpoint first, then the same step again with exactly it allowed; recorded as the judge's, never a precedent", async () => {
 		const p = await parkedOn([JEV("npm run build", 0.4)]);
-		assert.equal(p.job.status, "awaiting_push_approval", p.job.note);
+		assert.equal(p.job.status, "awaiting_push_approval", p.job.note ?? "(none)");
 		assert.deepEqual(p.log, ["planner", "worker", "judge", "checkpoint refs/crew/checkpoints/" + p.job.id + "/1", "worker", "reviewer"], "the checkpoint ref exists before the resumed step runs");
 		assert.deepEqual(p.of("worker")[1].grantedCommands, ["npm run build"]);
 		assert.deepEqual(p.judgeCalls()[0].tools, [], "one model call: no tools");

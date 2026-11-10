@@ -25,7 +25,7 @@ describe("deny and continue (#221, ruling 1)", () => {
 	test("job j202611081954g293 replayed: the work is committed, the check is denied, the review runs, no person is called", async () => {
 		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }] });
 		const job = await m.run();
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.equal(m.workers().length, 1, "no second worker round");
 		assert.deepEqual(job.deniedCommands, [CHECK]);
 		assert.equal(job.pendingCommands, undefined);
@@ -50,7 +50,7 @@ describe("deny and continue (#221, ruling 1)", () => {
 		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK), UNCHECKED(CHECK2)] }], start: {} });
 		let job = await m.run();
 		job = await m.crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(denied(job).map((d) => d.command), [CHECK, CHECK2]);
 		assert.deepEqual(jobMetrics(job).touches, { plan: 1 }, "the plan, never the commands");
 	});
@@ -81,14 +81,14 @@ describe("deny and continue (#221, ruling 1)", () => {
 
 	test("a reader the gate refuses before any grant parks as an environment reader, with no Approve offer (northernaut-pi 59840fb)", async () => {
 		const job = await makeJob({ rounds: [{ edit: true, asks: [UNCHECKED("printenv")] }] }).run();
-		assert.equal(job.status, "needs_human", job.note);
+		assert.equal(job.status, "needs_human", job.note ?? "(none)");
 		assert.deepEqual(job.pendingCommands?.map((p) => [p.command, p.why]), [["printenv", "environment reader"]]);
 		assert.doesNotMatch(job.note ?? "", /Approve allows/);
 	});
 
 	test("review N4: a reader the gate leaves to a grant parks grantable, marked may print secrets, in the note", async () => {
 		const job = await makeJob({ rounds: [{ edit: true, asks: [UNCHECKED("node -p process.env"), UNCHECKED("npm run lint")] }] }).run();
-		assert.equal(job.status, "needs_human", job.note);
+		assert.equal(job.status, "needs_human", job.note ?? "(none)");
 		assert.deepEqual(job.pendingCommands?.map((p) => [p.command, p.secrets]), [["node -p process.env", true], ["npm run lint", undefined]]);
 		assert.match(job.note ?? "", /These may print secrets: they read the environment, and approve lets them print what the step's environment holds[\s\S]*node -p process\.env/);
 		assert.match(job.answers?.find((a) => a.kind === "judge")?.text ?? "", /node -p process\.env: (it reads the environment|.*runs no script)/, "the judge never grants it");
@@ -99,7 +99,7 @@ describe("deny and continue (#221, ruling 1)", () => {
 		process.env.CREW_PI_REPO = join(m0, "no-such-pi");
 		t.after(() => void (process.env.CREW_PI_REPO = was));
 		const job = await makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }] }).run();
-		assert.equal(job.status, "needs_human", job.note);
+		assert.equal(job.status, "needs_human", job.note ?? "(none)");
 		assert.equal(denied(job).length, 0);
 	});
 
@@ -130,7 +130,7 @@ describe("deny and continue (#221, ruling 1)", () => {
 		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }, { edit: true, asks: [UNCHECKED(CHECK)] }], replies: { reviewer: [undo, OK] } });
 		const job = await m.run();
 		assert.match(m.workers()[1].prompt, /^(?![\s\S]*Crew denied these exact commands)/, "the second worker round is not told to leave it");
-		assert.equal(job.status, "needs_human", job.note);
+		assert.equal(job.status, "needs_human", job.note ?? "(none)");
 		assert.deepEqual(job.pendingCommands?.map((p) => p.command), [CHECK], "it parks for a person: crew does not deny it again");
 		assert.equal(denied(job).length, 1);
 		assert.equal(denied(job)[0].result, "failed");
@@ -140,7 +140,7 @@ describe("deny and continue (#221, ruling 1)", () => {
 	test("the undo hand-off: two senders lose no id, a run of another process gets it with a note that says so, crew delete removes it", async () => {
 		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], start: { skipPlanApproval: true } });
 		const job = await m.run();
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		sendUndeny(m.store.dir, job.id, "aaaaaaaaaaaa");
 		sendUndeny(m.store.dir, job.id, "bbbbbbbbbbbb");
 		assert.deepEqual(takeUndenies(m.store.dir, job.id), ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
@@ -173,7 +173,7 @@ describe("deny and continue (#221, ruling 1)", () => {
 	test("crew approve --asks <deny id> with no process running the job: undone at once, nothing approved", async () => {
 		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], start: { skipPlanApproval: true } });
 		const waiting = await m.run();
-		assert.equal(waiting.status, "awaiting_push_approval", waiting.note);
+		assert.equal(waiting.status, "awaiting_push_approval", waiting.note ?? "(none)");
 		const job = await m.crew.approve(waiting.id, undefined, denyId(CHECK));
 		assert.equal(job.status, "awaiting_push_approval", "no push: the undo approves nothing");
 		assert.deepEqual(jobMetrics(job).touches, { undo: 1 }, "the undo is a person touch of its own cause");
@@ -191,9 +191,9 @@ describe("the no-commit answer (#221, ruling 2)", () => {
 		// Round 1 parks on a check a person approves with --once (CHECK has `$`-free quotes, but Jev rated it); round 2 finds the work done.
 		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: CHECK, reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }, { text: "README.md already ends with the line.\nTask: done" }] });
 		let job = await m.run();
-		assert.equal(job.status, "needs_human", job.note);
+		assert.equal(job.status, "needs_human", job.note ?? "(none)");
 		job = await m.crew.approve(job.id, undefined, undefined, undefined, false, true);
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.equal(m.workers().length, 2, "no third worker round");
 		assert.match(job.answers?.find((x) => x.cause === "done")?.text ?? "", /made no commit in round 2 and said the task is done/);
 	});
@@ -202,7 +202,7 @@ describe("the no-commit answer (#221, ruling 2)", () => {
 		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: CHECK, reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }, { asks: [UNCHECKED(CHECK2)], text: "Already there.\nTask: done" }] });
 		let job = await m.run();
 		job = await m.crew.approve(job.id, undefined, undefined, undefined, false, true);
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.equal(m.workers().length, 2);
 		assert.deepEqual(denied(job).map((d) => d.command), [CHECK2]);
 		assert.match(denied(job)[0].text, /the worker said the task is done/);

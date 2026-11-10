@@ -177,7 +177,7 @@ describe("the flow records stops and answers", () => {
 		assert.deepEqual(store.load(a.id).events?.map((e) => `${e.kind}:${e.cause}${e.act ? `:${e.act}` : ""}`), ["stop:plan", "person:plan:approve", "stop:push", "person:push:approve"]);
 		const b = await crew.start("t2", "/repo");
 		const stopped = await crew.approve(b.id);
-		assert.equal(stopped.status, "needs_human", stopped.note);
+		assert.equal(stopped.status, "needs_human", stopped.note ?? "(none)");
 		await crew.reject(b.id);
 		assert.deepEqual(jobMetrics(store.load(b.id)).touches, { plan: 1, verdict: 1 });
 	});

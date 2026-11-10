@@ -7,7 +7,7 @@ logbook, so a job survives a crash or restart and continues where it stopped.
 **Handbook:** [docs/handbook/](docs/handbook/README.md) has every command, flag, setting and function, and the cost cap. The panel shows the same chapters at `/docs`.
 
 ## Requirements
-- Node.js 24 (`.node-version`; minimum 22.19), Pi 1.5.2 (tested; `~1.5.0`), Git Bash
+- Node.js 24 (`.node-version`; minimum 22.19; the suite also passes on Node 26.0.0 and 26.13.0 on Linux), Pi 1.5.2 (tested; `~1.5.0`), Git Bash
 - The shared Pi package `northernaut-pi` installed, ab2a368 or later (its gate reads `CREW_GRANTED_COMMANDS` and `CREW_TIER2_GLOBS`); c07c3f6 or later for `tier2Exclude` (`CREW_TIER2_EXCLUDE`)
 
 ## Setup
@@ -97,7 +97,7 @@ A repo picks its own image and network in `.crew.json`:
   Windows drive.
 - **macOS:** install Docker Desktop, start it, and check `docker info`. Keep your checkouts under a folder Docker
   Desktop shares (`/Users` is shared by default; Settings, Resources, File sharing). Use VirtioFS file sharing
-  (Settings, General). The two sandbox integration tests pass on a Mac (Docker Engine 29.8.2, macOS 27.2.1, #60).
+  (Settings, General). The two sandbox integration tests pass on a Mac (checked on macOS 27.2.1, arm64, OrbStack (Docker Engine 29.8.2), #60; Docker Desktop with VirtioFS was not checked).
   Where the container cannot write the folder (another file sharing, rootless Docker, podman), the write probe at a job's first step sends the
   job to the host with a note; add what the note says to #60, or set `"sandbox": "off"` to hide it.
 - Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension installed in Pi. Without

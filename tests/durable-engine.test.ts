@@ -459,9 +459,9 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const home = join(dir, "home");
 		const crew = new Crew(new Store(home), new DurableEngine({ jev: NO_JEV, home, models, piRepo }), new GitActions());
 		let job = await crew.start("add a.txt", repo);
-		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 		job = await crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.equal(job.costTotal, 0);
 		// The gate blocks git commit for agents (no Jev), so crew committed the worker's round.
 		assert.equal(git("log", "-1", "--format=%s"), "crew: add a.txt");
