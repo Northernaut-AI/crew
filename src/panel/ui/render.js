@@ -207,14 +207,14 @@ export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssue
 	else if (ci) parts.push("CI mode runs the whole job with no approvals: it pushes the branch with plain git push and opens a draft PR. Your checkout must have no uncommitted changes.");
 	if (ci && runHooks) parts.push("Repo hooks run on crew's commits, outside the permission gate, and a step can edit a hook. Token variables are removed, but your keyring login still works on this machine.");
 	if (skipPermissions) parts.push("Skip permissions: agents run with no permission gate (plain Pi).");
-	const filing = noIssues ? " Crew files no issues by itself: use File issues on the job page." : fileIssues ? ` ${ci ? "After the push" : "When the job stops"}, crew files what its steps found, with your login. This is model text.` : "";
+	const filing = noIssues ? " Crew files no issues by itself: use File issues in the thread." : fileIssues ? ` ${ci ? "After the push" : "When the job stops"}, crew files what its steps found, with your login. This is model text.` : "";
 	// Local jobs need a clean checkout too: untracked files count, and the job is cancelled at once (#83).
 	if (!ci) parts.unshift("The folder must have no uncommitted changes, untracked files included, or the job is cancelled at its start.");
 	if (parts.length === 1 && !ci) return { text: `${parts[0]} It plans first, then waits for your approval. ${filing.trim()}`.trim(), danger: false };
 	return { text: `${parts.join(" ")}${filing}`, danger: true };
 }
 
-/** Discovered issues for the job page. All model text, except the url gh printed; only an https url becomes a link. */
+/** Discovered issues for the thread's details. All model text, except the url gh printed; only an https url becomes a link. */
 export function findingsHtml(job) {
 	const status = (f) => {
 		if (!f.issueUrl) return `<span class="${f.error ? "bad-text" : "muted"}">${esc(f.error ? `Not filed: ${f.error}` : "Not filed")}</span>`;

@@ -1,7 +1,9 @@
 // The panel in a real browser (#228): every screen at phone (390x844) and PC (1440x900) size, light and dark, against a scratch crew home
 // with one fake job per state. Fails on a console error, an error banner (spawn EINVAL, Try again), sideways scroll of the page, and text cut
 // off: a control whose words are wider than it, or a sheet or card whose content runs past its edge. Limit: text that an inner box with
-// overflow: hidden cuts off on purpose (a clamped title) is not checked.
+// overflow: hidden cuts off on purpose (a clamped title) is not checked. Job threads: each job's thread, its decision card, the composer,
+// the Options sheet and the details drawer; a target under 44 px; a header and note field that take more than half a phone screen; a note
+// that does not reach the answer's sheet; job text that becomes an element.
 //   npm run test:ui                      -> exit 0 pass, 1 fail; skips (exit 0) when Playwright is not installed, unless CREW_UI_REQUIRED=1
 //   npm run test:ui -- --shots <folder>  -> also saves a screenshot of each screen
 // The panel token never leaves this process: the page gets it through localStorage, never a URL, and every printed line is redacted.
@@ -50,10 +52,15 @@ const CMD = "curl -sS https://registry.npmjs.org/left-pad";
 const JOBS = {
 	plan: ["j202611091001aaaa", "Add SameSite and Secure flags to the session cookie\n\nThe login cookie has no SameSite flag.", "awaiting_plan_approval", [step("planner", 20, { output: PLAN })], {}],
 	run: ["j202611091002bbbb", "Fix flaky retry test in the HTTP client", "working", [step("planner", 40, { output: PLAN }), { ...step("worker", 10, { status: "running", cost: 0 }), endedAt: undefined }], {}],
-	park: ["j202611091003cccc", "Update the dependency check script", "needs_human", [step("planner", 60, { output: PLAN }), step("worker", 30, { output: "I need to read the registry." })], { pendingCommands: [{ command: CMD, reason: "Unchecked command", role: "worker", round: 1 }], resumeFrom: "working" }],
+	park: ["j202611091003cccc", "Update the dependency check script", "needs_human", [step("planner", 60, { output: PLAN }), step("worker", 30, { output: "I need to read the registry." })], { pendingCommands: [{ command: CMD, reason: "Unchecked command", role: "worker", round: 1 }], resumeFrom: "working", events: [{ time: ago(57), kind: "stop", cause: "plan" }, { time: ago(55), kind: "person", cause: "plan", act: "approve" }, { time: ago(32), kind: "stop", cause: "park" }], answers: [{ kind: "precedent", round: 1, time: ago(40), text: "Allowed `npm test` (your answer of Nov 6)." }] }],
 	push: ["j202611091004dddd", "Add dark mode toggle to the settings page", "awaiting_push_approval", [step("planner", 120, { output: PLAN }), step("worker", 100, { output: "Done." }), step("reviewer", 60, { output: REVIEW })], { verdict: "APPROVE" }],
 	fail: ["j202611091005eeee", "Migrate config loader to YAML", "failed", [step("planner", 200, { output: PLAN }), step("worker", 180, { status: "failed", error: "Provider error: 529 overloaded" })], { resumeFrom: "working" }],
-	done: ["j202611091006ffff", "Fix typo in README", "done", [step("planner", 300, { output: PLAN }), step("worker", 290, { headBefore: "abc1234" }), step("reviewer", 280, { output: REVIEW })], { verdict: "APPROVE", prUrl: "https://github.com/example/demo/pull/12" }],
+	done: ["j202611091006ffff", "Fix typo in README", "done", [step("planner", 300, { output: PLAN }), step("worker", 290, { headBefore: "abc1234" }), step("reviewer", 280, { output: REVIEW })], { verdict: "APPROVE", prUrl: "https://github.com/example/demo/pull/12", findings: [{ kind: "bug", title: "The retry count is read twice", where: "src/http.ts:40", impact: "One retry too many.", fix: "Read it once." }] }],
+	over: ["j202611091007aaaa", "Rewrite the cache layer", "over_budget", [step("planner", 90, { output: PLAN }), step("worker", 70, { cost: 4.8 })], { resumeFrom: "working" }],
+	other: ["j202611091008bbbb", "Make the date parser strict", "needs_human", [step("planner", 80, { output: PLAN }), step("worker", 60), step("reviewer", 50, { output: "VERDICT: REQUEST CHANGES" })], { note: "The tests still fail after 3 fix rounds." }],
+	// Job and model text with markup in every field the thread shows: none of it may become an element.
+	xss: ["j202611091010dddd", `Fix <img src=x onerror="window.__xss=1"> in the header\n\n<img src=x onerror="window.__xss=2">`, "failed", [step("planner", 30, { output: `<img src=x onerror="window.__xss=3">`, model: "<b>m</b>" }), step("worker", 20, { status: "failed", error: `<img src=x onerror="window.__xss=4">` })], { branch: `<img src=x onerror="window.__xss=5">`, note: `<img src=x onerror="window.__xss=6">`, answers: [{ kind: "auto", round: 1, time: ago(25), text: "`<img src=x onerror=\"window.__xss=7\">`" }], resumeFrom: "working" }],
+	cancel: ["j202611091009cccc", "Try a second logger", "cancelled", [step("planner", 400, { output: PLAN })], { events: [{ time: ago(396), kind: "stop", cause: "plan" }, { time: ago(390), kind: "person", cause: "plan", act: "reject" }] }],
 };
 for (const [id, task, status, steps, extra] of Object.values(JOBS)) {
 	const job = { id, task, repo, branch: `crew/${id}`, status, round: 1, steps, costTotal: steps.reduce((a, s) => a + s.cost, 0), costCap: 5, createdAt: ago(steps.length * 60), updatedAt: ago(1), engine: "pi", ...extra };
@@ -98,15 +105,17 @@ try {
 					const what = (e) => `${e.tagName.toLowerCase()}${e.className ? `.${String(e.className).trim().split(/\s+/).join(".")}` : ""} "${(e.textContent ?? "").trim().slice(0, 30)}"`;
 					// Cut text (M7): words wider than their control, or a sheet or card whose content runs past its edge. Screen-reader-only text (1 px) is not.
 					const cut = [...root.querySelectorAll("button, a.btn, label, .chip, .sheet-body, .card, .next, .action-bar")].filter((e) => seen(e) && e.clientWidth > 1 && e.scrollWidth > e.clientWidth + 1).map(what);
-					return { cut, sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]") };
+					return { cut, sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]"), markup: !!window.__xss || !!document.querySelector('img[src="x"]') };
 				}, ERROR_WORDS.source);
 				const label = `${name} (${size}, ${scheme})`;
 				if (found.sideways) problems.push(`${label}: sideways scroll, ${found.sideways}`);
 				for (const c of found.cut) problems.push(`${label}: text cut off in ${c}`);
 				if (found.error || found.retry) problems.push(`${label}: error on screen: ${found.error || "Try again button"}`);
+				if (found.markup) problems.push(`${label}: job text became markup (an img element, or its onerror ran)`);
 				for (const e of errors) problems.push(`${label}: ${e}`);
 				errors = [];
-				if (shots) await page.screenshot({ path: join(shots, `${name.replace(/[^\w-]+/g, "-")}-${size}-${scheme}.png`), fullPage: true });
+				// A thread, a sheet or the drawer as the person sees it; a sticky header in a full-page shot sits in the wrong place.
+				if (shots) await page.screenshot({ path: join(shots, `${name.replace(/[^\w-]+/g, "-")}-${size}-${scheme}.png`), fullPage: !/^job-|sheet|drawer|composer/.test(name) });
 				checked++;
 			};
 			/** Opens a screen and checks it. A screen that does not open is a problem too, and the next one is still checked. */
@@ -118,13 +127,41 @@ try {
 				}
 				await check(name);
 			};
+			/** Buttons, fields and folds under 44 px high in `scope`. The chips are 36 px to the eye with a 44 px target (::after), and are left out. */
+			const targets = async (name, scope) => {
+				const small = await page.evaluate((sel) => [...document.querySelectorAll(`${sel} :is(button, select, textarea, input:not([type=hidden]), summary):not(.chip-btn, .switch)`)].filter((el) => el.checkVisibility() && el.getBoundingClientRect().height < 43.5).map((el) => `${el.tagName.toLowerCase()} "${(el.textContent || el.getAttribute("aria-label") || el.id).trim().slice(0, 30)}" ${Math.round(el.getBoundingClientRect().height)} px`), scope);
+				for (const s of small) problems.push(`${name} (${size}, ${scheme}): target under 44 px: ${s}`);
+			};
+			/** A thread: messages, a card for what waits with its pin in the header, and room left to read on a phone. */
+			const threadProblems = async (job) => {
+				await page.waitForSelector(".thread .msgs .msg", { timeout: 10_000 });
+				const t = await page.evaluate(() => ({
+					msgs: document.querySelectorAll(".thread .msg").length,
+					card: !!document.querySelector("#decide-title"),
+					pin: !!document.querySelector(".thread-head .pinned"),
+					pinOutside: !!document.querySelector(".pinned:not(.thread-head .pinned)"),
+					chrome: (document.querySelector(".thread-head")?.getBoundingClientRect().height ?? 0) + (document.querySelector(".note-bar")?.getBoundingClientRect().height ?? 0),
+				}));
+				const label = `job-${job} (${size}, ${scheme})`;
+				if (t.msgs < 2) problems.push(`${label}: the thread shows ${t.msgs} message`);
+				if (["plan", "park", "push", "fail", "over", "other", "run"].includes(job) && !(t.card && t.pin)) problems.push(`${label}: no decision card with its pin`);
+				if (t.pinOutside) problems.push(`${label}: the pin is outside the header, over the messages`);
+				if (size === "phone" && t.chrome > height / 2) problems.push(`${label}: the header and note field take ${Math.round(t.chrome)} px of ${height}`);
+				await targets(`job-${job}`, ".thread");
+			};
 			const go = async (hash) => {
 				await page.evaluate((h) => (location.hash = h), hash);
 				await settle();
 			};
 			await page.goto(`${base}/#jobs`);
 			await settle();
-			for (const s of SCREENS) await visit(s.startsWith("job/") ? `job-${Object.keys(JOBS).find((k) => s.endsWith(JOBS[k][0]))}` : s, () => go(s));
+			for (const s of SCREENS) {
+				const job = s.startsWith("job/") ? Object.keys(JOBS).find((k) => s.endsWith(JOBS[k][0])) : undefined;
+				await visit(job ? `job-${job}` : s, async () => {
+					await go(s);
+					if (job) await threadProblems(job);
+				});
+			}
 			// A section page shows its own title and no other section's; Models fails soft with no model list (#227: this scratch Pi has none).
 			for (const { id } of SECTIONS) {
 				await visit(`settings-${id}-only`, async () => {
@@ -146,6 +183,17 @@ try {
 				const current = await page.locator('.tabs [aria-current="page"]').getAttribute("data-tab");
 				if (current !== (size === "pc" ? "tools" : "settings")) throw new Error(`marked: ${current}`);
 			});
+			// A phone thread hides the header and the tab bar: its back arrow must bring back the list with Threads, Board and Settings.
+			if (size === "phone") {
+				await visit("thread-back-to-nav", async () => {
+					await go(`job/${JOBS.plan[0]}`);
+					if (await page.locator(".tabs").isVisible()) throw new Error("the tab bar shows over a phone thread");
+					await page.locator(".th-back").click();
+					await page.locator('.tabs [data-tab="settings"]').waitFor({ state: "visible", timeout: 5000 });
+					const tabs = await page.locator(".tabs button:visible").evaluateAll((b) => b.map((e) => e.dataset.tab).join());
+					if (tabs !== "jobs,board,settings") throw new Error(`tab bar after Back: ${tabs}`);
+				});
+			}
 			await visit("tools-autopick-sheet", async () => {
 				await go("tools");
 				await page.locator("[data-board-auto]").click();
@@ -206,11 +254,46 @@ try {
 				if (existsSync(settingsFile)) throw new Error("a refused save wrote settings.json");
 			});
 			await go("jobs");
-			// The sheets: New job and the plan's Approve, the ones a person opens most; Run benchmark with its estimate; Clear finished.
-			await visit("new-job", async () => {
+			// The sheets: the composer's Options and the plan's Approve, the ones a person opens most; Run benchmark with its estimate; Clear finished.
+			await visit("composer", async () => {
 				await go("jobs");
-				await page.locator("[data-new-job]").first().click();
-				await page.waitForSelector("dialog[open] #nj-task", { timeout: 10_000 });
+				await page.locator("#nj-task").fill("Add a health check endpoint");
+				await targets("composer", ".composer");
+			});
+			await visit("options-sheet", async () => {
+				await page.locator("[data-job-options]").click();
+				await page.waitForSelector("dialog#opt-sheet[open] #nj-cap", { timeout: 10_000 });
+				await targets("options sheet", "#opt-sheet");
+			});
+			await page.keyboard.press("Escape");
+			// A risky option says so under the composer as soon as the sheet closes.
+			await visit("composer-risk", async () => {
+				await page.locator("[data-job-options]").click();
+				await page.waitForSelector("dialog#opt-sheet[open] #nj-ask-plan", { timeout: 10_000 });
+				await page.locator("#nj-ask-plan").uncheck();
+				await page.locator("#opt-sheet [data-options-done]").last().click();
+				await page.waitForSelector(".composer p.bad-text:not(#nj-error)", { timeout: 10_000 });
+			});
+			await visit("details-drawer", async () => {
+				await go(`job/${JOBS.done[0]}`);
+				await page.locator(".th-details").click();
+				await page.waitForSelector(".drawer:not([hidden]) #details-title", { timeout: 10_000 });
+				await targets("details drawer", ".drawer");
+			});
+			await page.keyboard.press("Escape");
+			// Ruling: a typed note goes only with a button answer. It must reach the Deny sheet's reason, and Allow once must start on Only this job.
+			await visit("deny-sheet-with-note", async () => {
+				await go(`job/${JOBS.park[0]}`);
+				await page.locator("#thread-note").fill("Use the npm view command instead");
+				await page.locator('.dcard [data-confirm="reject"]').click();
+				await page.waitForSelector("dialog[open] #reason", { timeout: 10_000 });
+				if ((await page.locator("#reason").inputValue()) !== "Use the npm view command instead") problems.push(`deny sheet (${size}, ${scheme}): the note is not the reason`);
+			});
+			await page.keyboard.press("Escape");
+			await visit("allow-once-sheet", async () => {
+				await page.locator('.dcard [data-scope="once"]').click();
+				await page.waitForSelector("dialog[open] #gs-once", { timeout: 10_000 });
+				if (!(await page.locator("#gs-once").isChecked())) problems.push(`allow once (${size}, ${scheme}): the sheet does not start on Only this job`);
 			});
 			await page.keyboard.press("Escape");
 			await visit("approve-sheet", async () => {

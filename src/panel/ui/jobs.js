@@ -1,39 +1,27 @@
-// The job list (the inbox): Needs you first, each card with its one action; then Running, then what finished, folded. Moved out of screens.js for its file limit.
-import { inboxGroups, primaryAction, stageBar, waitReason } from "/inbox.js";
+// The thread list (Job threads, ui-review S1): Needs you first, then Running, Done today and Earlier (folded); each row is one job's thread with
+// its last message; the composer under it starts a job. Moved out of screens.js for its file limit.
+import { inboxGroups } from "/inbox.js";
 import { summaryHtml } from "/layers.js";
 import { esc, folderName, groupByFolder, isWaiting, jobFolder, relTime, routeFor, STATUSES, statusChip } from "/render.js";
 import { taskParts } from "/markdown.js";
-import { api, chip, closeSheet, isSplit, notify, sheet, state, stuckChip, time } from "/core.js";
-
-/** A number from a job file, which a step can write: never markup on the page (#36). */
-const num = (v) => esc(String(Number(v)));
-const money = (v, digits) => esc(Number(v).toFixed(digits));
-
-/** The card's head and its title. The title is the link, and it covers the whole card, so a tap anywhere opens the job. */
-function cardHead(j) {
-	const href = esc(routeFor({ tab: "jobs", jobId: j.id }));
-	return `<div class="row"><span class="chip folder" title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${j.archived ? `<span class="chip muted">Archived</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
-		<h3 class="title"><a class="card-link" href="${href}" ${(state.jobId ?? (isSplit() ? state.autoJobId : null)) === j.id ? `aria-current="true"` : ""}>${esc(taskParts(j.task).title)}</a></h3>`;
-}
+import { api, closeSheet, isSplit, notify, sheet, state, stuckChip, time } from "/core.js";
+import { composerHtml } from "/composer.js";
+import { threadMessages } from "/thread.js";
 
 /**
- * A job that waits for you: why, in one line, and its action as a real button, which opens the same confirm sheet as the job page.
- * The Open button is for the eye only: the title is already the link for a keyboard and a screen reader.
+ * One thread: a status dot, the title, the time, and the last message as its preview. The title is the link, and it covers the whole row,
+ * so a tap anywhere opens the thread; the status is said in words after the title, never by the dot's colour alone.
  */
-function needsCard(j) {
-	const act = primaryAction(j);
+function jobCard(j) {
 	const href = esc(routeFor({ tab: "jobs", jobId: j.id }));
-	return `<article class="card job-card tone-${statusChip(j.status).tone}">${cardHead(j)}
-		<p class="why">${esc(waitReason(j))}</p>
-		${stageBar(j)}
-		<div class="row card-do">${act ? `<button class="btn primary" data-confirm="${act.action}" data-id="${esc(j.id)}" data-status="${esc(j.status)}" data-asks="${esc(j.asksHash ?? "")}">${esc(act.label)}</button>` : ""}<a class="btn" href="${href}" tabindex="-1" aria-hidden="true">Open</a><span class="meta num">$${money(j.costTotal, 2)} of $${num(j.costCap)} · round ${num(j.round)}</span></div>
-	</article>`;
+	const c = statusChip(j.status);
+	const tone = isWaiting(j) && c.tone !== "bad" ? "attention" : c.tone; // a running job with no process waits for you too
+	const chips = `${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${j.archived ? `<span class="chip muted">Archived</span>` : ""}`;
+	return `<article class="card trow tone-${tone}"><span class="tdot ${tone}" aria-hidden="true"></span><div class="tmain">
+		<div class="trow-top"><h3 class="title"><a class="card-link" href="${href}" ${(state.jobId ?? (isSplit() ? state.autoJobId : null)) === j.id ? `aria-current="true"` : ""}>${esc(taskParts(j.task).title)}<span class="sr">, ${esc(c.text)}</span></a></h3><span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
+		<p class="tprev">${esc(threadMessages(j).at(-1).text)}</p>
+		<p class="tmeta"><span title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chips}</p></div></article>`;
 }
-
-/** A job that runs or finished: one compact row with its stage bar. */
-const jobRow = (j) => `<article class="card job-row tone-${statusChip(j.status).tone}">${cardHead(j)}${stageBar(j)}</article>`;
-
-const jobCard = (j) => (isWaiting(j) ? needsCard(j) : jobRow(j));
 
 const groupLabel = (g) => `${esc(g.title)} <span class="count">${g.jobs.length}<span class="sr"> ${g.jobs.length === 1 ? "job" : "jobs"}</span></span>${g.path ? ` <span class="mono meta" title="${esc(g.path)}">${esc(g.path)}</span>` : ""}`;
 const groupHead = (g, inner = groupLabel(g)) => `<h2 class="group-title" id="g-${g.key}" tabindex="-1">${inner}</h2>`;
@@ -107,7 +95,7 @@ export async function jobList() {
 	const groups = byFolder ? groupByFolder(shown) : inboxGroups(shown, report?.held ?? []);
 	const viewBtn = (id, label) => `<button class="seg-btn" data-jobs-view="${id}" aria-pressed="${state.jobsView === id}">${label}</button>`;
 	const pill = (path, label) => `<button class="pill" data-folder="${esc(path)}" aria-pressed="${folder === path}" ${path ? `title="${esc(path)}"` : ""}>${esc(label)}</button>`;
-	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : archived.length ? `<p class="empty">Every job is archived. Show archived brings them back.</p>` : `<p class="empty">No jobs yet. Start one with New job.</p>`;
+	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : archived.length ? `<p class="empty">Every job is archived. Show archived brings them back.</p>` : `<p class="empty">No jobs yet. Tell crew what to do in the box below.</p>`;
 	const active = [status, q, folder && !byFolder].filter(Boolean).length;
 	// A phone shows the filters only after a tap on this button (the CSS hides it from 768 px, where the filters always show).
 	const toggle = `<button type="button" class="btn small filter-toggle" id="filter-toggle" aria-expanded="${!!state.filtersOpen}" aria-controls="filter-body">Filter${active ? ` <span class="count">${active}<span class="sr"> active</span></span>` : ""}</button>`;
@@ -120,8 +108,8 @@ export async function jobList() {
 			<div class="row"><div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>
 			${!byFolder && folders.length > 1 ? `<div class="pills" role="group" aria-label="Folder">${pill("", "All folders")}${folders.map((p) => pill(p, folderName(p))).join("")}</div>` : ""}</div>
 		</div>
-		<button class="fab" data-new-job>+ New job</button>
 		<div class="stack jobs-list" data-results>${shown.length ? body : `<div class="group-head">${toggle}</div>${none}`}${archiveRow(byFolder ? [] : shown, folder && !byFolder ? folder : "", archived)}</div>
+		${composerHtml()}
 	</div>`;
 }
 

@@ -1,20 +1,21 @@
 import { splitModel } from "/models.js";
-import { esc, filingFlags, linkify, parseRoute, routeFor } from "/render.js";
+import { esc, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, markTab, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
 import { cardStale } from "/inbox.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
-import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
-import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
-import { engineSwitched, JOB_ROLES, readModelRows, removePrecedent, routeFocus, saveRiskMapForm, saveSettingsForm, skipFlags } from "/settings.js";
+import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, usePickedFolder } from "/picker.js";
+import { confirm, SCREENS } from "/screens.js";
+import { updateJobNotice } from "/composer.js";
+import { engineSwitched, removePrecedent, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
 
 let painted = null;
 
 function focusKey(el) {
 	if (el.id) return `#${CSS.escape(el.id)}`;
 	if (el.matches("a[href]")) return `a[href="${CSS.escape(el.getAttribute("href"))}"]`;
-	// Every inbox card has the same action: the job id tells them apart.
-	if (el.dataset.confirm) return `[data-confirm="${CSS.escape(el.dataset.confirm)}"][data-id="${CSS.escape(el.dataset.id ?? "")}"]`;
-	for (const attr of ["data-run", "data-jobs-view", "data-folder", "data-pick-folder", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+	// Buttons of one action: the job id, the scope (Allow once, Allow for this repo) and the drawer tell them apart.
+	if (el.dataset.confirm) return `${el.closest(".drawer") ? ".drawer " : ""}[data-confirm="${CSS.escape(el.dataset.confirm)}"][data-id="${CSS.escape(el.dataset.id ?? "")}"]${el.dataset.scope ? `[data-scope="${CSS.escape(el.dataset.scope)}"]` : ""}`;
+	for (const attr of ["data-run", "data-jobs-view", "data-folder", "data-pick-folder", "data-job-options", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
 	return null;
 }
 
@@ -28,6 +29,7 @@ function paint(html) {
 	const active = document.activeElement;
 	const key = active && view.contains(active) && active !== view ? focusKey(active) : null;
 	const scrolled = [...view.querySelectorAll("[data-scroll]")].map((el) => [el.dataset.scroll, el.scrollTop, el.scrollLeft]);
+	const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 80; // a thread read at its newest message follows the next one
 	const next = document.createElement("template");
 	next.innerHTML = html;
 	const fresh = next.content.querySelectorAll("[data-results]");
@@ -42,6 +44,7 @@ function paint(html) {
 		const el = view.querySelector(`[data-scroll="${name}"]`);
 		if (el) el.scrollTo(left, top);
 	}
+	if (atEnd && view.querySelector(".thread")) scrollTo(0, document.documentElement.scrollHeight);
 }
 
 let rendering = false;
@@ -87,16 +90,19 @@ async function render() {
 /** The address is the screen, so the back button, a reload and a saved link all work. */
 function showRoute() {
 	const r = parseRoute(location.hash);
-	if (r.jobId !== state.jobId) state.bases = null;
+	if (r.jobId !== state.jobId) Object.assign(state, { bases: null, detailsOpen: false }); // another thread opens with its drawer closed
 	if (!state.jobId && r.jobId) state.listY = scrollY;
 	const backToList = state.jobId && !r.jobId && r.tab === "jobs";
 	Object.assign(state, r);
 	markTab(r.tab);
 	closeSheet();
+	// A note field that keeps the focus would keep the old thread's parts on the page (paint's [data-results] rule).
+	if (view.contains(document.activeElement)) document.activeElement.blur();
 	view.setAttribute("aria-busy", "true");
 	afterRender = () => {
 		view.removeAttribute("aria-busy");
-		scrollTo(0, backToList ? state.listY : 0);
+		// A thread opens at its newest message, as a chat does.
+		scrollTo(0, backToList ? state.listY : r.jobId ? document.documentElement.scrollHeight : 0);
 		(r.jobId ? $("#job-title") : routeFocus(r.tab, r.section))?.focus({ preventScroll: true }); // on Settings the link you tapped is hidden now
 	};
 	render();
@@ -217,8 +223,7 @@ document.addEventListener("click", async (ev) => {
 		$("#f-status").value = "";
 		return render();
 	}
-	if ("back" in d) return go("#jobs");
-	if (d.confirm) return api(`/api/jobs/${d.id}`).then((j) => (cardStale(d, j) ? (notify("This job changed. Check it first.", true), render()) : confirm(d.confirm, j)), (e) => notify(e.message, true));
+	if (d.confirm) return api(`/api/jobs/${d.id}`).then((j) => (cardStale(d, j) ? (notify("This job changed. Check it first.", true), render()) : confirm(d.confirm, j, d.scope)), (e) => notify(e.message, true));
 	if (d.do) {
 		const [reason, result] = [$("#reason")?.value.trim(), $("#result")?.value.trim()]; // result: a parked job's Go on (#101)
 		const costCap = $("#cost-cap")?.value;
@@ -226,11 +231,11 @@ document.addEventListener("click", async (ev) => {
 		const once = $('input[name="grant-scope"]:checked')?.value === "once"; // a parked job's grant for this job only (#180)
 		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }), ...(d.benchJobs && { jobs: d.benchJobs.split(",") }) });
 		if (!run) return;
+		if ((reason || result) && state.notes) delete state.notes[d.id]; // the note went with this answer
 		await followRun(run.id);
 		if (d.do === "delete") go("#jobs");
 		return;
 	}
-	if ("newJob" in d) return newJobSheet();
 	if (d.useModel) {
 		const { id, level } = splitModel(d.useModel);
 		$(`#${d.useField}-model`).value = id;
@@ -240,46 +245,6 @@ document.addEventListener("click", async (ev) => {
 	if ("saveSettings" in d) return (await saveSettingsForm()) && render();
 	if ("removePrecedent" in d) return removePrecedent(d).then(render);
 	if ("saveRiskmap" in d) return (await saveRiskMapForm()) && render();
-	if ("startJob" in d) {
-		const task = $("#nj-task").value.trim();
-		const repo = $("#nj-repo").value.trim();
-		const ci = $("#nj-ci").checked;
-		const skip = !!$("#nj-skip")?.checked;
-		const issue = ci ? $("#nj-issue").value.trim() : "";
-		const cap = $("#nj-cap").value.trim();
-		const { models, error: modelError } = readModelRows("nj", JOB_ROLES);
-		const flags = {
-			...(issue ? { issue } : { task }),
-			...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
-			...filingFlags(ci, $("#nj-issues").checked),
-			...(ci ? {} : skipFlags("nj", state.jobDefaults.api)), // a default stays the CLI's, with its own gate proof; another engine sends what it shows
-			...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
-			...(!ci && $("#nj-engine")?.value ? { engine: $("#nj-engine").value } : {}), // "": Default, no --engine
-			...(models && Object.keys(models).length ? { models } : {}),
-			...(cap ? { costCap: Number(cap) } : {}),
-		};
-		const problem = (message, field) => {
-			$("#nj-error").textContent = message;
-			for (const f of [$("#nj-task"), $("#nj-repo")]) f.toggleAttribute("aria-invalid", f === field);
-			field?.focus();
-		};
-		if (!task && !issue) return problem("Say what crew should do.", $("#nj-task"));
-		if (!repo) return problem("Choose a folder, or give the repo's absolute path.", $("#nj-repo"));
-		if (modelError) return problem(modelError);
-		problem("");
-		t.disabled = true;
-		t.textContent = "Starting…";
-		const run = await perform({ action: "run", repo, ci, ...flags, profile: skip ? "crew-plain" : "crew" }, problem);
-		if (!run) {
-			t.disabled = false;
-			t.textContent = "Start";
-			return;
-		}
-		state.draftTask = "";
-		rememberFolder(repo);
-		closeSheet();
-		return followRun(run.id);
-	}
 	if (d.board) {
 		const run = await perform({ action: "board", repo: state.boardRepo, max: Number($("#b-max").value), dryRun: d.board === "dry" });
 		return run && followRun(run.id);
@@ -319,7 +284,7 @@ document.addEventListener("change", (ev) => {
 		$("#nj-issues").checked = !ev.target.checked && state.jobDefaults.fileIssues;
 		return updateJobNotice();
 	} else if (id === "nj-engine" || id === "s-engine") return id === "s-engine" ? engineSwitched("s") : (engineSwitched("nj"), updateJobNotice());
-	else if (["nj-skip", "nj-confirm", "nj-hooks", "nj-issues", "nj-skip-plan", "nj-skip-push"].includes(id)) return updateJobNotice();
+	else if (["nj-skip", "nj-confirm", "nj-hooks", "nj-issues"].includes(id)) return updateJobNotice();
 	else return;
 	render();
 });
@@ -384,6 +349,8 @@ api("/api/config").then((c) => (state.config = c)).catch(() => {}).finally(() =>
 	render();
 	live();
 });
+// The composer started a job: its output, as for every other action.
+window.addEventListener("crew:follow", (ev) => followRun(ev.detail));
 // A part of a page that loads later (the PR branch list) asks for a render; a sheet or picker on screen is left alone.
 window.addEventListener("crew:render", () => {
 	if ($("#sheet-root").innerHTML || $("#picker-root").innerHTML) state.renderAfterSheet = true;
