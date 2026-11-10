@@ -77,7 +77,7 @@ wrong command's blast radius is the container.
 - Crew decides once, at the job's first step (a triager step does not count: it has no bash), and keeps the
   decision on the job (`sandboxCfg` or `sandboxOff`). A job never moves into or out of the container later, and a
   job saved before #186 (it has steps) never gets the default.
-- `crew improve` trials still use an explicit sandbox only. CI jobs ignore all of it.
+- `crew improve` trials replay each job with its own decision, as `crew bench` does (#251): in its container when the job ran in one (`sandboxCfgOf`), on the host when it did not, never today's config. A job that needs a sandbox this machine cannot give (`whyNoSandbox`) is "not comparable: no sandbox": a run on such a job fails with that note, and a replay on another such job is left out. A fix job's trial never takes image or network from the PR worktree's `.crew.json`: the settings sandbox when the job's `sandboxFrom` is `settings`, else `DEFAULT_SANDBOX` (the rule of `prepareSandbox`). CI jobs ignore all of it.
 - The panel's System tab has a Sandbox row, and a job's details say whether it ran in the sandbox.
 
 Changes after review (fix round 1), all fail closed:
@@ -105,7 +105,9 @@ Changes after review (fix round 1), all fail closed:
   Jev only in a later step that runs in the sandbox; on the host it goes through the gate's checks. Older answers
   keep their meaning.
 - **Bench.** `crew bench` replays a job with its own decision (its saved `sandboxCfg`, else the host). One that ran
-  in the sandbox and cannot replay in one now is "not comparable: no sandbox" and left out of the totals.
+  in the sandbox and cannot replay in one now is "not comparable: no sandbox" and left out of the totals. Each replay
+  step's allowed list, repo script grants and sandbox grants come from the job flow's own rules (`allowedFor`,
+  `inSandboxNoNetwork`) on the replay's own state (#245): a host replay, or a sandbox with a network, gets no allowed list.
 
 Changes after review (fix round 2), all fail closed:
 

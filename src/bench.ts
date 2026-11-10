@@ -4,7 +4,7 @@ import { spendingLeftUsd } from "./budget.ts";
 import { settingsTier2Globs } from "./ci-checks.ts";
 import type { CrewConfig } from "./config.ts";
 import { envReaderFor, jobRepo, precedentsFor } from "./decisions.ts";
-import { runTestsTidy, skipsPlan, skipsPush, testsLocally } from "./flow-steps.ts";
+import { allowedFor, runTestsTidy, skipsPlan, skipsPush, testsLocally } from "./flow-steps.ts";
 import { isFinished, RealRepoTouched } from "./improve/index.ts";
 import { BudgetExceeded, STEP_RESERVE_USD, TrialRunner, type TrialSpend } from "./improve/trial.ts";
 import type { TrialEnv } from "./improve/types.ts";
@@ -13,8 +13,7 @@ import { stopCause, type TouchCause } from "./job-events.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { jobMetrics } from "./metrics.ts";
 import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
-import { sandboxBashProven } from "./gate-proof.ts";
-import { nestedGitDirs, probeDocker, removeSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { inSandboxNoNetwork, nestedGitDirs, removeSandbox, testRunnerFor, whyNoSandbox, type DockerCli } from "./sandbox.ts";
 import { alive } from "./panel/proc.ts";
 import { newJobId, type Store } from "./store.ts";
 import { GitActions } from "./actions.ts";
@@ -154,7 +153,7 @@ function replayJob(j: Job, cwd: string, branch: string, base: string, cap: numbe
 	return {
 		id: j.id, task: j.task, repo: cwd, branch, status: "working", round: 1, steps: [], costTotal: 0, costCap: cap, createdAt: j.createdAt, updatedAt: j.updatedAt, syncedSha: base,
 		...(tests ? { testCommand: j.testCommand, runTests: true } : {}), ...(j.allowedCommands ? { allowedCommands: j.allowedCommands } : {}), ...(j.repoCommands ? { repoCommands: j.repoCommands } : {}),
-		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(j.sandboxCfg ? { sandboxCfg: j.sandboxCfg } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
+		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(j.sandboxCfg ? { sandboxCfg: j.sandboxCfg } : {}), ...(j.sandboxFrom ? { sandboxFrom: j.sandboxFrom } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
 	};
 }
 
@@ -220,7 +219,7 @@ export class Bench {
 		run.jobs.push(r);
 		const engine = await this.engineFor(job);
 		const sandbox = job.sandboxCfg; // the job's own decision: in its container, or on the host
-		const noBox = sandbox ? await this.noSandbox(job, engine) : undefined;
+		const noBox = sandbox ? await whyNoSandbox(engine, jobRepo(job), this.docker) : undefined;
 		if (noBox) return void (r.notComparable = `not comparable: no sandbox (${noBox})`); // before any step: nothing spent
 		const name = `${run.id}-${job.id}`;
 		const branch = `bench/${name}`;
@@ -241,12 +240,15 @@ export class Bench {
 			const box: Job = { ...t, id: name }; // the tests' own container, `crew-<trial>`, removed after each run
 			const runner = testRunnerFor(box, this.runTests, this.docker);
 			const home = dirname(this.store.dir);
-			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job, await envReaderFor(cwd), sandbox?.network === "none").granted]; // what a job of this repo gets today; sandbox grants with no network only (N3)
+			// The step's lists as the job flow builds them (#245): the replay's own sandbox state decides, so a host replay, or a sandbox with a network, gets no allowed list.
+			const view: Job = { ...t, ...(sandbox ? { sandbox: box.id } : {}) };
+			const allowed = allowedFor(view);
+			const granted = [...(allowed ? (job.repoCommands ?? []) : []), ...precedentsFor(home, job, await envReaderFor(cwd), inSandboxNoNetwork(view)).granted]; // sandbox grants with no network only (N3)
 			const tier2 = settingsTier2Globs(repo, home);
 			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
 				const res = await trials.step(run, () => spent(run), {
 					role, sessionId: `${name}-${role}-r${t.round}`, model: cfg.models[role], tools: cfg.tools[role], prompt, cwd, resume: false,
-					...(job.allowedCommands ? { allowedCommands: job.allowedCommands } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}),
+					...(allowed?.length ? { allowedCommands: allowed } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}),
 				}, sandbox);
 				r.bench.cost += res.cost;
 				run.costTotal = spent(run);
@@ -309,14 +311,6 @@ export class Bench {
 			if (trialDir && r.trial && (await this.env.branchOf(trialDir).catch(() => "")) === branch) r.trial.tip = await this.env.headOf(trialDir).catch(() => r.trial!.tip); // the trial's own commits; unreadable: the last one recorded
 			if (r.trial) await this.removeTrial(r.trial).catch((e: Error) => (r.cleanup = e.message.slice(0, 300)));
 		}
-	}
-
-	/** Why a job that ran in the sandbox cannot replay in one now, or undefined: its engine, the proof that Pi's bash runs in it, or Docker. */
-	private async noSandbox(job: Job, engine: Engine): Promise<string | undefined> {
-		if (engine.sandbox === false) return "its engine cannot use the sandbox";
-		if (!sandboxBashProven(process.env, jobRepo(job))) return "crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings";
-		const probe = await probeDocker(this.docker);
-		return "problem" in probe ? probe.problem : undefined;
 	}
 
 	private async removeTrial(t: BenchTrial): Promise<void> {

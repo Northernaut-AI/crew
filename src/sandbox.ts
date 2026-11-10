@@ -231,16 +231,30 @@ export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCl
 		// Decided once (review I2): a job decided off, or past its first step on the host, stays there, whatever `.crew.json` says now.
 		if (job.sandboxOff || pastFirstStep(job)) return;
 		if (!cfg.sandbox) return defaultSandbox(job, cfg, docker, engine);
-		// Fix round 3 N5: a fix job's .crew.json is the PR author's, so it may switch the container on but never pick its image or network.
-		job.sandboxCfg = job.pushTo && cfg.sandboxFrom !== "settings" ? { ...DEFAULT_SANDBOX } : { image: cfg.sandbox.image, network: cfg.sandbox.network };
+		job.sandboxCfg = { image: cfg.sandbox.image, network: cfg.sandbox.network };
 		if (cfg.sandboxFrom) job.sandboxFrom = cfg.sandboxFrom;
 	}
-	// Review N7: a fix job saved before the N5 rule may hold the PR's image and network; only those two change, the job stays in the sandbox.
-	if (job.pushTo && job.sandboxFrom !== "settings") job.sandboxCfg = { ...DEFAULT_SANDBOX };
+	job.sandboxCfg = sandboxCfgOf(job); // fix round 3 N5 and review N7: a fix job's .crew.json may switch the container on, never pick its image or network
 	if (engine) assertSandboxEngine(engine, job.sandboxFrom);
 	// Fix round 2 N4: PiEngine refuses an unproven sandboxed step anyway; say so before a container starts (an image pull can take minutes).
 	if (!sandboxBashProven(process.env, job.repo)) throw new Error(SANDBOX_UNPROVEN);
-	job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
+	job.sandbox = await ensureSandbox(job, job.sandboxCfg!, docker);
+}
+
+/**
+ * The sandbox a job's steps run in (fix round 3 N5): its recorded `sandboxCfg`, except that a fix job (`pushTo`) never takes image or
+ * network from the PR head's `.crew.json`: it gets the person's settings sandbox (`sandboxFrom` "settings", recorded at the decision)
+ * or DEFAULT_SANDBOX. Also for a job saved before that rule, and for crew improve's trials (#251).
+ */
+export const sandboxCfgOf = (job: Pick<Job, "pushTo" | "sandboxFrom" | "sandboxCfg">): SandboxConfig | undefined =>
+	job.sandboxCfg && job.pushTo && job.sandboxFrom !== "settings" ? { ...DEFAULT_SANDBOX } : job.sandboxCfg;
+
+/** Why a job that ran in the sandbox cannot run in one now, or undefined: its engine, the proof that Pi's bash runs in it (in `repo`), or Docker. `crew bench` and `crew improve` (#186 review I5, #251). */
+export async function whyNoSandbox(engine: Engine, repo: string, docker: DockerCli): Promise<string | undefined> {
+	if (engine.sandbox === false) return "its engine cannot use the sandbox";
+	if (!sandboxBashProven(process.env, repo)) return "crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings";
+	const probe = await probeDocker(docker);
+	return "problem" in probe ? probe.problem : undefined;
 }
 
 /** A step other than the triager's (it has no bash) ran: the job's sandbox was decided. */
