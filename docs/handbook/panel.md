@@ -452,6 +452,9 @@ The tab changes `<CREW_HOME>/settings.json`. See [settings.json](configuration.m
 | Next to Save changes | **Also saves:** names the other sections with a change, each a link. |
 | A refresh from the server, or a move to another section | The page stays as it is, so the change stays on screen. After a save, the page is drawn again from the server. Changing **Applies to** draws the page again for that folder. |
 | A save fails on a field | The reason shows under Save changes, and the panel opens the field's section and puts the focus on the field. |
+| You leave Settings (the tab bar, a row, Back, a typed address) | A sheet asks: **Save**, **Discard** or **Stay** (#238). The paths of **Tier 2 files** count: an added or removed row, or a path typed in the add box and not added. **Save** also saves the paths. Going on takes the history entry the move made, so **Back** is one press (#264). |
+| You reload or close the tab | The browser asks first (`beforeunload`), while something is not saved (#264). |
+| **Applies to** changes | The unsaved values of the folder you left (the engine, the models, Merge my PRs, Answer before asking) and the Tier 2 paths of that folder are not carried to the next one: the toast names them ("... not carried over: Merge my PRs, worker model."). The other changes stay. What you type while the page is read again is kept (#264). |
 
 **Applies to** (all folders, or one folder; **Choose folder** adds a folder with no jobs yet) is on the three pages with a control it scopes: Approvals and merge, Answers before asking, and Models. With a folder chosen, the list says that Merge my PRs, Answers and Models show that folder's values.
 

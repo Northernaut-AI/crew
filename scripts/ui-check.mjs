@@ -317,6 +317,62 @@ try {
 			await leaveStep("settings-leave-health-row", "settings", () => page.locator('a.set-row[href="#system"]').click(), "system");
 			await leaveStep("settings-leave-tools-row", "settings", () => page.locator('a.set-row[href="#tools"]').click(), "tools");
 			await leaveStep("settings-leave-hash-change", "settings/answers", () => page.evaluate(() => (location.hash = "#logs")), "logs");
+			// #264: the Tier 2 path rows count too, an added row among them; Discard drops the row.
+			await visit("settings-leave-tier2-paths", async () => {
+				await go("jobs");
+				await go("settings/tier2");
+				await page.fill("#rm-add", "docs/**");
+				await page.locator("[data-rm-add]").click();
+				await page.locator("[data-rm-path]").first().waitFor({ timeout: 10_000 });
+				await page.locator('.tabs [data-tab="jobs"]').click();
+				await page.waitForSelector("dialog[open] [data-leave]", { timeout: 5000 });
+				const text = (await page.locator("dialog[open]").innerText()).replace(/\s+/g, " ");
+				if (!text.includes("You have unsaved changes in: Tier 2 files. Save, discard or stay?")) throw new Error(`the sheet says: ${text}`);
+				await page.locator("dialog[open] [data-leave=discard]").click();
+				await page.waitForFunction(() => location.hash === "#jobs", null, { timeout: 5000 });
+			});
+			// #264: leaving through the tab bar leaves one history entry for the new place: Back is Settings, and one more Back is what came before it
+			// (the browser keeps at most 50 entries, so the count of entries proves nothing here).
+			await visit("settings-leave-history-tab-bar", async () => {
+				await dirty();
+				await page.locator('.tabs [data-tab="jobs"]').click();
+				await page.waitForSelector("dialog[open] [data-leave=discard]", { timeout: 5000 });
+				await page.locator("dialog[open] [data-leave=discard]").click();
+				await page.waitForFunction(() => location.hash === "#jobs", null, { timeout: 5000 });
+				await page.evaluate(() => history.back());
+				await page.waitForFunction(() => location.hash === "#settings/answers", null, { timeout: 5000 });
+				await settle();
+				await page.evaluate(() => history.back());
+				await page.waitForTimeout(500);
+				const hash = await page.evaluate(() => location.hash);
+				if (hash === "#settings/answers") throw new Error("a second Back is still on Settings: the move left an extra history entry");
+			});
+			await visit("settings-leave-history-back", async () => {
+				await dirty();
+				await page.evaluate(() => history.back());
+				await page.waitForSelector("dialog[open] [data-leave=discard]", { timeout: 5000 });
+				await page.locator("dialog[open] [data-leave=discard]").click();
+				await settle();
+				const left = await page.evaluate(() => location.hash);
+				if (left === "#settings/answers") throw new Error("Back did not leave Settings");
+				await page.evaluate(() => history.forward());
+				await page.waitForFunction(() => location.hash === "#settings/answers", null, { timeout: 5000 }).catch(() => {
+					throw new Error("Forward does not return to Settings: the move left an extra history entry");
+				});
+			});
+			// #264: a reload or a closed tab asks only while something is not saved (the page's own beforeunload handler, as the browser would call it).
+			await visit("settings-beforeunload", async () => {
+				await go("jobs");
+				await go("settings/answers");
+				const asks = () => page.evaluate(() => {
+					const ev = new Event("beforeunload", { cancelable: true });
+					dispatchEvent(ev);
+					return ev.defaultPrevented;
+				});
+				if (await asks()) throw new Error("the page asks before unload with nothing changed");
+				await page.fill("#s-summary", "30");
+				if (!(await asks())) throw new Error("the page does not ask before unload with a change not saved");
+			});
 			await visit("settings-leave-save", async () => {
 				try {
 					await dirty();
@@ -363,12 +419,78 @@ try {
 					await page.locator("[data-remove-precedent]").first().click();
 					await page.getByText("Removed. Crew asks you again next time.").waitFor({ timeout: 10_000 });
 				});
+				// #264: the Tier 2 path rows you changed come back after a redraw (here a removed answer), as an unsaved change.
+				writeFileSync(join(home, "decisions.jsonl"), `${JSON.stringify({ repo, command: "npm test", decision: "granted", by: "person", job: JOBS.park[0], time: ago(30) })}\n`);
+				await visit("settings-keep-paths-on-redraw", async () => {
+					await go("jobs");
+					await go("settings/tier2");
+					await page.fill("#rm-add", "lib/**");
+					await page.locator("[data-rm-add]").click();
+					await page.locator("[data-rm-path]").nth(1).waitFor({ timeout: 10_000 });
+					await page.evaluate(() => (window.__old = document.querySelector("#rm-rows")));
+					await go("settings/earlier");
+					await page.locator("[data-remove-precedent]").first().click();
+					await page.getByText("Removed. Crew asks you again next time.").waitFor({ timeout: 10_000 });
+					await page.waitForFunction(() => window.__old !== document.querySelector("#rm-rows"), null, { timeout: 10_000 });
+					await go("settings/tier2");
+					const rows = await page.locator("[data-rm-path]").evaluateAll((r) => r.map((e) => e.value));
+					if (rows.join() !== "docs/**,lib/**") throw new Error(`the path rows after the redraw: ${rows.join()}`);
+					await go("settings");
+					await page.locator('[data-unsaved="tier2"]').waitFor({ state: "visible", timeout: 5000 });
+				});
+				// #264: Save changes draws the page from what it saved, and does not save the Tier 2 paths: they stay as a change not saved.
+				await visit("settings-save-changes-keeps-paths", async () => {
+					await go("jobs");
+					await go("settings/tier2");
+					await page.fill("#rm-add", "lib/**");
+					await page.locator("[data-rm-add]").click();
+					await page.locator("[data-rm-path]").nth(1).waitFor({ timeout: 10_000 });
+					await go("settings/answers");
+					await page.fill("#s-summary", "45"); // saved: the steps after this one change it to 30, so 30 must differ from what is saved
+					await page.evaluate(() => (window.__old = document.querySelector("#rm-rows")));
+					await page.click("[data-save-settings]");
+					await page.getByText("Changes saved.").waitFor({ timeout: 10_000 });
+					await page.waitForFunction(() => window.__old !== document.querySelector("#rm-rows"), null, { timeout: 10_000 });
+					await go("settings/tier2");
+					const rows = await page.locator("[data-rm-path]").evaluateAll((r) => r.map((e) => e.value));
+					if (rows.join() !== "docs/**,lib/**") throw new Error(`the path rows after Save changes: ${rows.join()}`);
+				});
+				// #264: what you type while Settings is read again (here after Applies to changes) is kept, not the value from before the read.
+				await visit("settings-typing-during-refetch", async () => {
+					await go("jobs");
+					await go("settings/answers");
+					await page.fill("#s-summary", "30");
+					await page.evaluate(() => (window.__old = document.querySelector("#s-summary")));
+					const slow = (url) => url.pathname === "/api/settings";
+					await page.route(slow, async (route) => {
+						await new Promise((r) => setTimeout(r, 1500));
+						await route.continue();
+					});
+					try {
+						await page.selectOption("#s-scope", repo);
+						await page.fill("#s-summary", "45");
+						await page.waitForFunction(() => window.__old !== document.querySelector("#s-summary"), null, { timeout: 10_000 });
+					} finally {
+						await page.unroute(slow);
+					}
+					const value = await page.inputValue("#s-summary");
+					if (value !== "45") throw new Error(`typed 45 while the page was read, found "${value}"`);
+					await page.selectOption("#s-scope", "");
+					await settle();
+				});
 				// Another folder shows its own models and switches: those changes are not carried, and the toast says so; the rest is.
 				await redrawn("settings-keep-on-applies-to", async () => {
 					await go("settings/models");
 					await page.fill("#s-worker-model", "anthropic/claude-sonnet-5-5");
+					await page.evaluate(() => {
+						const merge = document.querySelector("#s-merge"); // on the Approvals page, but one form
+						merge.checked = !merge.checked;
+						merge.dispatchEvent(new Event("change", { bubbles: true }));
+					});
 					await page.selectOption("#s-scope", repo);
 					await page.getByText("were for the folder you left").waitFor({ timeout: 10_000 });
+					const toast = await page.locator("#toast-text").textContent();
+					if (!/not carried over: Merge my PRs, worker model\./.test(toast)) throw new Error(`the toast does not name the values: ${toast}`);
 					// The toast comes before the redraw, so wait for the other folder's page rather than read the field at once.
 					await page.waitForFunction(() => document.querySelector("#s-worker-model")?.value === "", null, { timeout: 10_000 }).catch(() => {
 						throw new Error("a model typed for one folder went to the next");

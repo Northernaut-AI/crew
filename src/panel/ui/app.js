@@ -6,7 +6,7 @@ import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, usePickedFolder } from "/picker.js";
 import { confirm, SCREENS } from "/screens.js";
 import { updateJobNotice } from "/composer.js";
-import { askBeforeLeaving, engineSwitched, leaveChoice, removePrecedent, restoreUnsaved, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
+import { askBeforeLeaving, engineSwitched, leaveChoice, recaptureUnsaved, removePrecedent, restoreUnsaved, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
 
 let painted = null;
 
@@ -75,6 +75,7 @@ async function render() {
 		state.allJobs = api("/api/jobs"); // one fetch, shared with the job list (#36)
 		state.summary = api("/api/summary");
 		const [html, jobs, summary] = await Promise.all([SCREENS[state.tab](), state.allJobs, state.summary.catch(() => undefined)]);
+		recaptureUnsaved(); // what you typed while the page was read, not what it was when the read began (#264)
 		paint(html);
 		restoreUnsaved();
 		showWaiting(jobs, summary?.held);

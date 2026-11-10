@@ -463,6 +463,12 @@ describe("panel UI files", () => {
 		assert.match(js, /part\("approvals answers issues models spend tier2", `<p id="s-error" class="bad-text" role="alert"><\/p>\n\t\t<div class="row save-row"><button class="btn primary" data-save-settings>Save changes<\/button><p id="s-also" class="muted" aria-live="polite" hidden><\/p><\/div>`\)/, "one Save changes, on every page with a field it saves, with Also saves beside it (I1)");
 		assert.match(js, /if \(shown\?\.key === `\$\{scope\}\\n\$\{riskScope\}` && !shown\.stale && unsavedSections\(\)\.size\) return shown\.html;/, "I2: with an unsaved change, a refresh or a section change keeps the page on screen");
 		assert.match(js, /if \(shown && view\.querySelector\("\.settings"\)\) carryUnsaved\(/, "#238: a redraw that fetches again keeps what you typed");
+		assert.match(ui("app.js"), /recaptureUnsaved\(\);[^\n]*\n\t\tpaint\(html\);\n\t\trestoreUnsaved\(\);/, "#264: what you typed while the page was read is taken just before the paint");
+		assert.match(js, /addEventListener\("beforeunload", \(ev\) => \{\n\tif \(!unsavedSections\(\)\.size\) return;\n\tev\.preventDefault\(\);/, "#264: a reload or a closed tab asks while a change is not saved");
+		assert.match(js, /history\.replaceState\(null, "", target \|\| location\.pathname \+ location\.search\);\n\tdispatchEvent\(new HashChangeEvent\("hashchange"\)\);/, "#264: the move takes the history entry the leave prompt held: no extra Settings entry");
+		assert.doesNotMatch(js, /location\.hash = target;/);
+		assert.match(js, /JSON\.stringify\(pathRows\(\)\) !== \$\("#rm-rows"\)\.dataset\.initial/, "#264: the Tier 2 path rows count as a change");
+		assert.match(ui("riskmap.js"), /id="rm-rows" aria-label="Your paths" data-initial="\$\{esc\(JSON\.stringify\(own\)\)\}"/, "the rows the page was drawn with");
 		assert.match(new RegExp("export async function saveSettingsForm\\([^]*?\\n\\}").exec(js)![0], /state\.settingsShown = null;/, "Save changes: drawn again from what it saved, nothing carried");
 		for (const f of ["saveRiskMapForm", "removePrecedent"]) assert.match(new RegExp(`export async function ${f}\\([^]*?\\n\\}`).exec(js)![0], /redrawKeepingChanges\(\);/, `${f}: drawn again, with the unsaved changes kept`);
 		assert.match(ui("riskmap-edit.js"), /redrawKeepingChanges\(\);[^\n]*\n\twindow\.dispatchEvent\(new Event\("crew:render"\)\);\n\}\nlet saving/, "Remove and Put back draw again too, with them kept");

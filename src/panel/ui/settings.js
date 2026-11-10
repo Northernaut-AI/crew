@@ -2,7 +2,7 @@ import { spendShort, spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName, parseRoute } from "/render.js";
 import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
-import { ownGlobs, riskMapSection } from "/riskmap.js";
+import { ownGlobs, pathRow, riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
 import { DEFAULT_SUMMARY_MINUTES, layersSection, precedentsSection, summaryUpdate } from "/layers.js";
 import { learnMore, SECTIONS, sectionHeads, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
@@ -50,7 +50,7 @@ export async function settingsScreen() {
 	const shown = state.settingsShown;
 	if (shown?.key === `${scope}\n${riskScope}` && !shown.stale && unsavedSections().size) return shown.html;
 	// A redraw that needs fresh data (a Save paths, a Remove, another folder) keeps what you typed elsewhere (#238): `restoreUnsaved` puts it back.
-	if (shown && view.querySelector(".settings")) carryUnsaved(shown.key.split("\n")[0] !== scope);
+	if (shown && view.querySelector(".settings")) carryUnsaved(shown.key.split("\n")[0] !== scope, shown.key.split("\n")[1] !== riskScope);
 	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
 	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
@@ -121,32 +121,67 @@ const changed = (el) => (el.type === "checkbox" ? el.checked !== el.defaultCheck
 const changedFields = () => [...view.querySelectorAll(".settings [data-part] :is(input, select)")].filter((el) => el.id && el.id !== "s-scope" && !el.id.startsWith("rm-") && el.name !== "rm-scope-kind" && changed(el));
 const sectionIdOf = (el) => el.closest("[data-part]").dataset.part.split(" ")[0];
 
-/** The sections whose Save changes fields you changed and did not save. */
-export const unsavedSections = () => new Set(changedFields().map(sectionIdOf));
+const pathRows = () => [...view.querySelectorAll("[data-rm-path]")].map((r) => r.value);
+/** The Tier 2 paths are not the ones the page was drawn with (`data-initial`), or one is typed in the add box and not added (#264). Save paths saves them. */
+const pathsChanged = () => !!$("#rm-rows") && (JSON.stringify(pathRows()) !== $("#rm-rows").dataset.initial || !!$("#rm-add").value);
+
+/** The sections whose fields you changed and did not save. */
+export const unsavedSections = () => new Set([...changedFields().map(sectionIdOf), ...(pathsChanged() ? ["tier2"] : [])]);
 
 let carried = null;
+let carrying = null;
 /** A value that belongs to the folder on screen (the engine, the models, Merge my PRs, Answer before asking): another folder shows its own. */
 const perFolder = (el) => sectionIdOf(el) === "models" || ["s-merge", "s-auto", "s-engine"].includes(el.id);
 
-/** Before a redraw: remember the unsaved fields. Those of the folder you leave do not go to the next one, and the toast says so (#238). */
-function carryUnsaved(folderChanged) {
-	const dropped = folderChanged ? changedFields().filter(perFolder) : [];
-	carried = changedFields().filter((el) => !dropped.includes(el)).map((el) => [el.id, el.type === "checkbox" ? el.checked : el.value]);
-	if (dropped.length) notify(`Your unsaved changes in ${[...new Set(dropped.map(sectionIdOf))].map((id) => SECTIONS.find((x) => x.id === id).title).join(", ")} were for the folder you left. They were not carried over.`);
+const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking" };
+/** A folder value as the toast names it: "Merge my PRs", "worker model", "worker fallback reasoning". */
+const valueName = (el) => {
+	const row = /^s-([a-z]+?)(fb)?-(model|level)$/.exec(el.id);
+	return FIELD_NAME[el.id] ?? (row ? `${row[1]} ${row[2] ? "fallback " : ""}${row[3] === "level" ? "reasoning" : "model"}` : el.id);
+};
+
+/** The unsaved values a redraw keeps: the fields, and the Tier 2 paths. The folder you leave (`drop`) keeps no model, engine or switch; the one you leave for the paths, no path. */
+const snapshot = (drop) => ({
+	fields: changedFields().filter((el) => !(drop.folder && perFolder(el))).map((el) => [el.id, el.type === "checkbox" ? el.checked : el.value]),
+	paths: !drop.risk && pathsChanged() ? { rows: pathRows(), add: $("#rm-add").value } : null,
+});
+
+/** Before a redraw: remember the unsaved values. Those of the folder you leave do not go to the next one, and the toast names them (#238, #264). */
+function carryUnsaved(folderChanged, riskChanged) {
+	const dropped = [...(folderChanged ? changedFields().filter(perFolder).map(valueName) : []), ...(riskChanged && pathsChanged() ? ["Tier 2 paths"] : [])];
+	carrying = { folder: folderChanged, risk: riskChanged };
+	carried = snapshot(carrying);
+	if (dropped.length) notify(`These unsaved values were for the folder you left, so they were not carried over: ${[...new Set(dropped)].join(", ")}.`);
 }
 
-/** After the redraw: put the remembered fields back, so the page still has them as unsaved. */
+/** Just before the page is painted: what you typed since `carryUnsaved` (the page is read in between) is kept, not the older value (#264). */
+export function recaptureUnsaved() {
+	if (carrying && state.tab === "settings") carried = snapshot(carrying);
+	carrying = null;
+}
+
+/** The Tier 2 path rows as they were, not the ones the page was drawn with. */
+function restorePaths({ rows, add }) {
+	const list = $("#rm-rows");
+	list.innerHTML = rows.map(pathRow).join("");
+	$("#rm-none")?.remove();
+	if (!rows.length) list.insertAdjacentHTML("afterend", `<p class="muted" id="rm-none">None yet.</p>`);
+	$("#rm-add").value = add;
+}
+
+/** After the redraw: put the remembered values back, so the page still has them as unsaved. */
 export function restoreUnsaved() {
 	const list = carried;
 	carried = null;
 	if (!list || !$("#s-scope")) return;
-	for (const [id, value] of list) {
+	for (const [id, value] of list.fields) {
 		const el = document.getElementById(id);
 		if (!el) continue;
 		if (el.type === "checkbox") el.checked = value;
 		else el.value = value;
 		if (id === "s-engine") engineSwitched("s"); // the skips follow the engine; the switches you set come after it in the list
 	}
+	if (list.paths) restorePaths(list.paths);
 	showUnsaved();
 }
 
@@ -156,7 +191,7 @@ function showUnsaved() {
 	for (const m of view.querySelectorAll("[data-unsaved]")) m.hidden = !found.has(m.dataset.unsaved);
 	const also = $("#s-also");
 	if (!also) return;
-	const others = SECTIONS.filter((x) => found.has(x.id) && x.id !== view.dataset.sec);
+	const others = SECTIONS.filter((x) => found.has(x.id) && x.id !== view.dataset.sec && x.id !== "tier2"); // Save changes does not save the paths: Save paths does
 	also.hidden = !others.length;
 	also.innerHTML = others.length ? `Also saves: ${others.map((x) => `<a href="#settings/${x.id}">${esc(x.title)}</a>`).join(", ")}` : "";
 }
@@ -200,11 +235,28 @@ export async function leaveChoice(choice) {
 	const target = leaveTo;
 	if (target === null) return; // a second tap while the first save runs: the first one moves on (a stuck `leaving` would skip the next ask)
 	leaveTo = null;
-	if (choice === "save" && !(await saveSettingsForm())) return closeSheet();
+	if (choice === "save" && !(await saveBoth())) return closeSheet();
 	closeSheet();
 	leaving = true;
-	location.hash = target;
+	// The move (or Back) left one extra Settings entry in the history: it becomes the target, so Back is one press (#264).
+	history.replaceState(null, "", target || location.pathname + location.search);
+	dispatchEvent(new HashChangeEvent("hashchange"));
 }
+
+/** The sheet's Save: Save changes when a field changed, and the Tier 2 paths when they did, as the sheet named both (#264). A refused path stays on its section. */
+async function saveBoth() {
+	if (changedFields().length && !(await saveSettingsForm())) return false;
+	if (!pathsChanged() || (await saveRiskMapForm())) return true;
+	location.hash = "#settings/tier2";
+	return false;
+}
+
+// A reload or a closed tab loses what you did not save: the browser asks first (#264).
+addEventListener("beforeunload", (ev) => {
+	if (!unsavedSections().size) return;
+	ev.preventDefault();
+	ev.returnValue = ""; // some browsers ask only with this set
+});
 
 /** A failed save names a field: its message stays under Save changes, and the focus goes to the field, on its own section (I1). */
 function failOn(message, field) {
@@ -256,6 +308,7 @@ export async function saveSettingsForm() {
 		await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify("Changes saved.");
 		state.settingsShown = null;
+		if (pathsChanged()) carried = { fields: [], paths: { rows: pathRows(), add: $("#rm-add").value } }; // the page is drawn from what was saved, but Save changes does not save the paths (#264)
 		return true;
 	} catch (e) {
 		if (e.auth) throw e;

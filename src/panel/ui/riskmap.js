@@ -129,7 +129,7 @@ export function riskMapSection(settings, riskMap, scope, folders) {
 		<p class="note warn" id="rm-exclude-note">Remove lets a job change those files with no person approving ${scope ? "in this folder" : "in all folders"} with no risk-map.yml. Crew asks you first.</p>
 		<ul class="risk-list" aria-label="The built-in list">${builtinRows(riskMap.always, riskMap.defaults).map((r, n) => builtinRow(r, scope ? excluded.folder : excluded.global, excluded.global, scope, n)).join("")}</ul>
 		<h3>${scope ? "Your paths for this folder" : "Your paths for all folders"}</h3>
-		<ul class="rm-rows" id="rm-rows" aria-label="Your paths">${own.map(pathRow).join("")}</ul>
+		<ul class="rm-rows" id="rm-rows" aria-label="Your paths" data-initial="${esc(JSON.stringify(own))}">${own.map(pathRow).join("")}</ul>
 		${own.length ? "" : `<p class="muted" id="rm-none">None yet.</p>`}
 		<label for="rm-add">Add a path</label>
 		<div class="row"><input id="rm-add" class="field grow mono" placeholder="src/payments/**" aria-describedby="rm-add-problem rm-add-help" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn" type="button" data-rm-add>Add path</button></div>
