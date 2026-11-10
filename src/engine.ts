@@ -234,7 +234,8 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 	const name = (k: string) => (platform === "win32" ? k.toUpperCase() : k);
 	const dropped = new Set([...dropEnv, ...fromJob].map(name));
 	// With repo scripts (#176) npm's script shell is crew's: env beats a .npmrc, and npm reads any letter case of the name, with `_` or `-`.
-	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropped.has(name(k)) && !isLoginAccess(k) && !(req.scriptShell && /^npm_config_script[-_]shell$/i.test(k))));
+	// No RIPGREP_CONFIG_PATH: your rg config (`--no-ignore`) would make Claude Code's Grep (system rg) read ignored files the gate counts as skipped.
+	const kept = Object.fromEntries(Object.entries(base).filter(([k]) => !dropped.has(name(k)) && name(k) !== "RIPGREP_CONFIG_PATH" && !isLoginAccess(k) && !(req.scriptShell && /^npm_config_script[-_]shell$/i.test(k))));
 	const comSpec = Object.entries(base).find(([k]) => k.toLowerCase() === "comspec")?.[1];
 	return {
 		...(dropEnv.length ? noGitHubLogin(kept) : kept),

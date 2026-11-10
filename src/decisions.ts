@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
-import { grantableAsk, type JevRules, loadGateRules, missingLayerRules, readsEnvironFiles, refusedBeforeGrants } from "./engines/durable-gate.ts";
+import { checksCredentialLeaks, grantableAsk, type JevRules, loadGateRules, missingLayerRules, readsEnvironFiles, refusedBeforeGrants } from "./engines/durable-gate.ts";
 import { gateRulesRepo } from "./gate-proof.ts";
 import { readsEnv } from "./engines/env-readers.ts";
 import type { Job } from "./types.ts";
@@ -213,7 +213,7 @@ export async function envReaderFor(cwd: string, piRepo = gateRulesRepo()): Promi
 
 /**
  * Whether a command reads the environment, to warn a person before a grant (review N4): only when loaded rules with what the layers need
- * (6438b4f, `missingLayerRules`) say so. No rules, older rules or an error mark nothing: nothing shows the command is a reader, and the
+ * (3d637f0, `missingLayerRules`) say so. No rules, older rules or an error mark nothing: nothing shows the command is a reader, and the
  * person keeps the plain Approve offer. Unlike `envReaderFor` (which fails closed, as it allows), this only adds a warning.
  */
 export async function secretReaderFor(cwd: string, piRepo = gateRulesRepo()): Promise<EnvReader> {
@@ -230,7 +230,7 @@ export async function secretReaderFor(cwd: string, piRepo = gateRulesRepo()): Pr
 
 /**
  * Why crew's layers and Jev allow nothing without you (review N2), in plain words, or undefined: the rules Pi runs (`gateRulesRepo`) do
- * not load, or are older than northernaut-pi 6438b4f. The behaviour stays fail-closed; this only says so (`crew status`, the panel's health).
+ * not load, or are older than northernaut-pi 3d637f0. The behaviour stays fail-closed; this only says so (`crew status`, the panel's health).
  */
 export async function layersRulesProblem(piRepo = gateRulesRepo()): Promise<string | undefined> {
 	const file = join(piRepo, "extensions", "lib", "gate-rules.ts");
@@ -238,7 +238,8 @@ export async function layersRulesProblem(piRepo = gateRulesRepo()): Promise<stri
 	const rules = await loadGateRules(file).catch(() => undefined);
 	if (!rules) return `crew found no northernaut-pi gate rules at ${file}; crew asks you for every command it cannot check; install northernaut-pi in Pi, or ${update}`;
 	const missing = missingLayerRules(rules as unknown as Record<string, unknown>);
-	return missing.length ? `your northernaut-pi (${piRepo}) is older than crew needs (6438b4f: no ${missing.join(", ")}); crew asks you for every command it cannot check; ${update}` : undefined;
+	const reads = checksCredentialLeaks(rules) ? "" : " and refuses every read, grep, find and ls tool call (Read, Grep and Glob on Claude Code)";
+	return missing.length ? `your northernaut-pi (${piRepo}) is older than crew needs (3d637f0: no ${missing.join(", ")}); crew asks you for every command it cannot check${reads}; ${update}` : undefined;
 }
 
 /**

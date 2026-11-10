@@ -19,7 +19,7 @@ The watch has three jobs (#198), so the code of the newest upstream release neve
 
 
 1. **Check.** `node scripts/upstream-watch.mjs check` compares npm's latest with our pins: the CLI from
-   `.github/workflows/ci.yml`, Claude Code from its install line there too (`claude-code@2.1.319`), the libraries
+   `.github/workflows/ci.yml`, Claude Code from its install line there too (`claude-code@2.1.321`), the libraries
    from `package.json`. Nothing newer: the run ends here.
 2. **Once per set of versions.** An issue titled `Upstream: <package> <version>, ...` already exists (open or
    closed): the run ends. So each release is reported once.
