@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { PiJsonCollector } from "../src/engine.ts";
 import { grantableAsk, jevAsk, MAX_ASK_CHARS, MAX_ASKS, Refusals, shownCommand } from "../src/engines/durable-gate.ts";
@@ -23,10 +22,10 @@ import { isAllowedCommand, parseAllowedCommands } from "./fixtures/gate-rules.ts
 const grantAllows = (command: string, grants: string[]) => parseAllowedCommands(JSON.stringify(grants)).includes(command.trim());
 import { esc } from "../src/panel/ui/render.js";
 import { PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const home = mkdtempSync(join(tmpdir(), "crew-park-"));
+const home = tempDir("crew-park-");
 writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false })); // these tests are about the person's path: the layers before a person (#208, #179) are off here, and have their own tests (tests/layers.test.ts)
-after(() => rmSync(home, { recursive: true, force: true }));
 
 const JEV_DOWN = (c: string) => `Unchecked command (Jev unavailable) (blocked: no UI to confirm): ${c}`;
 const ask = (command: string): CommandAsk => ({ command, reason: "Unchecked command (Jev unavailable)" });
@@ -535,7 +534,7 @@ describe("park and ask: the rules", () => {
 	});
 
 	test("#212: the Jev key is looked up only when it decides the warning: never for CI, crew-plain, an engine with no Jev or an allowed list", () => {
-		const dir = mkdtempSync(join(tmpdir(), "lazy-jev-"));
+		const dir = tempDir("lazy-jev-");
 		const log = join(dir, "calls.log");
 		const js = `require("node:fs").appendFileSync(${JSON.stringify(log)}, "auth check\\n"); process.exit(1);\n`;
 		writeFileSync(join(dir, "pi.cjs"), js);
@@ -591,7 +590,7 @@ describe("park and ask: the rules", () => {
 	});
 
 	test("crew status shows a parked job's commands one per line, and the #69 warning", () => {
-		const crewHome = mkdtempSync(join(home, "status-"));
+		const crewHome = tempDir("status-", home);
 		mkdirSync(join(crewHome, "jobs"));
 		const id = "j202611061200abcd";
 		const pendingCommands = [{ ...ask("git commit -m 'a\nb'"), role: "worker" as const, round: 1 }];
@@ -605,7 +604,7 @@ describe("park and ask: the rules", () => {
 	});
 
 	test("a grantable command is never cut, in the note or in crew status; only a too-long one is (R2)", () => {
-		const crewHome = mkdtempSync(join(home, "status-"));
+		const crewHome = tempDir("status-", home);
 		mkdirSync(join(crewHome, "jobs"));
 		const id = "j202611061200abcf";
 		const long = `npm run build -- ${"a/".repeat(216)}x`;
@@ -675,7 +674,7 @@ describe("park and ask: the panel (#101)", () => {
 	});
 
 	test("the panel's job view carries the hash; the runner passes it as --asks, and refuses anything else", () => {
-		const crewHome = mkdtempSync(join(home, "panel-"));
+		const crewHome = tempDir("panel-", home);
 		mkdirSync(join(crewHome, "jobs"));
 		const id = "j202611061200abce";
 		const parkedJob = { id, task: "t", repo: "/r", branch: "b", status: "needs_human", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-06T12:00:00Z", updatedAt: "", pendingCommands: [{ ...ask("npm test"), role: "worker", round: 1 }] } as Job;

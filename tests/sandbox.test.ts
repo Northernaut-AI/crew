@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
 import { stepEnv } from "../src/engine.ts";
 import { GitActions, gitIn, noFsmonitorEnv } from "../src/actions.ts";
@@ -14,11 +13,11 @@ import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 // Real path: on macOS tmpdir() is under /var, a link to /private/var, and sandboxRoot resolves links (#31).
-const home = realpathSync(mkdtempSync(join(tmpdir(), "crew-sbx-")));
+const home = realpathSync(tempDir("crew-sbx-"));
 writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false })); // these tests are about the person's path: the layers before a person (#208, #179) are off here, and have their own tests (tests/layers.test.ts)
-after(() => rmSync(home, { recursive: true, force: true }));
 /** A checkout's top folder (gitMount only checks that `.git` is there). */
 const checkout = (dir: string) => (mkdirSync(join(dir, ".git"), { recursive: true }), dir);
 const REPO = checkout(join(home, "repo"));
@@ -149,7 +148,7 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("gitMount and ensureSandbox detect a plain checkout, a worktree, and no git", async () => {
-		const base = realpathSync.native(mkdtempSync(join(tmpdir(), "crew sbxgit-"))); // .native: git prints long names, not 8.3 (FURKAN~1)
+		const base = realpathSync.native(tempDir("crew sbxgit-")); // .native: git prints long names, not 8.3 (FURKAN~1)
 		const repo = join(base, "repo");
 		git(base, "init", "-q", "-b", "main", repo);
 		git(repo, "commit", "-q", "--allow-empty", "-m", "x");
@@ -167,11 +166,10 @@ describe("sandbox (local jobs)", () => {
 		assert.ok(run.includes("GIT_DIR=/repo.git/worktrees/wt-dir"));
 		await ensureSandbox({ id: "d1", repo }, SANDBOX, docker);
 		assert.ok(docker.calls.at(-1)!.includes(`${join(repo, ".git")}:/work/.git:ro`));
-		rmSync(base, { recursive: true, force: true });
 	});
 
 	test("a worktree reached through a linked folder mounts the real git folder, also when git names it through the link (#60)", { skip: process.platform === "win32" && "links: POSIX only; on Windows sandboxRoot keeps the path as given" }, async () => {
-		const real = realpathSync(mkdtempSync(join(tmpdir(), "crew-sbxlink-")));
+		const real = realpathSync(tempDir("crew-sbxlink-"));
 		const link = join(home, "wt-link");
 		symlinkSync(real, link);
 		git(link, "init", "-q", "-b", "main", "repo");
@@ -182,7 +180,7 @@ describe("sandbox (local jobs)", () => {
 		await ensureSandbox({ id: "l1", repo: join(link, "wt") }, SANDBOX, docker);
 		assert.ok(docker.calls.find((c) => c[0] === "run")!.includes(want), "the mount names the real git folder");
 		// A git that answers with the link (macOS /var): a shim on PATH, as git there may print it.
-		const bin = mkdtempSync(join(tmpdir(), "crew-sbxgitbin-"));
+		const bin = tempDir("crew-sbxgitbin-");
 		const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 		const shim = ["#!/bin/sh", `case "$*" in *--git-common-dir*) printf '%s\\n' '${link}/repo/.git' '${link}/repo/.git/worktrees/wt'; exit 0;; esac`, `exec '${realGit}' "$@"`, ""];
 		writeFileSync(join(bin, "git"), shim.join("\n"), { mode: 0o755 });
@@ -192,19 +190,16 @@ describe("sandbox (local jobs)", () => {
 			assert.deepEqual(await gitMount(join(real, "wt")), { kind: "worktree", commonDir: join(real, "repo", ".git"), worktreeName: "wt" });
 		} finally {
 			process.env.PATH = path;
-			rmSync(bin, { recursive: true, force: true });
-			rmSync(real, { recursive: true, force: true });
 		}
 	});
 
 	test("sandboxRoot: links resolved off Windows; on Windows the path as given (a child's cwd keeps junctions)", () => {
-		const real = mkdtempSync(join(tmpdir(), "crew-sbxroot-"));
+		const real = tempDir("crew-sbxroot-");
 		const link = join(home, "root-link");
 		symlinkSync(real, link, "junction");
 		assert.equal(sandboxRoot(link, "linux"), realpathSync(real));
 		assert.equal(sandboxRoot(link, "darwin"), realpathSync(real));
 		assert.equal(sandboxRoot(link, "win32"), link);
-		rmSync(real, { recursive: true, force: true });
 	});
 
 	test("docker missing fails the job before any step; resume runs once Docker is back", async () => {
@@ -226,7 +221,7 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("a job in a subfolder of a repo (monorepo package with its own .crew.json) fails before any step: no container, .git never writable", async () => {
-		const base = realpathSync(mkdtempSync(join(tmpdir(), "crew-sbxsub-")));
+		const base = realpathSync(tempDir("crew-sbxsub-"));
 		git(base, "init", "-q", "-b", "main");
 		const pkg = join(base, "packages", "app");
 		mkdirSync(pkg, { recursive: true });
@@ -236,7 +231,6 @@ describe("sandbox (local jobs)", () => {
 		assert.match(j.note ?? "", /sandbox needs the repository's top folder \(.*app has no \.git\)/);
 		assert.equal(m.engine.calls.length, 0, "no step ran");
 		assert.equal(m.docker.count("run"), 0, "no container started");
-		rmSync(base, { recursive: true, force: true });
 	});
 
 	test("reuses a running container", async () => {
@@ -288,7 +282,7 @@ describe("sandbox (local jobs)", () => {
 		assert.equal(stepEnv(req, { GIT_CONFIG_PARAMETERS: "'credential.helper=!evil'" }, ["GH_TOKEN"]).GIT_CONFIG_PARAMETERS, "'credential.helper=' 'core.askPass=' 'http.extraHeader='", "only crew's own value");
 		assert.deepEqual(readdirSync(env.GH_CONFIG_DIR!), [], "gh sees an empty config: not logged in");
 		// A helper from a config file answers for github.com; the step's git never asks it.
-		const cfg = join(mkdtempSync(join(tmpdir(), "crew-gitcfg-")), "gitconfig");
+		const cfg = join(tempDir("crew-gitcfg-"), "gitconfig");
 		writeFileSync(cfg, '[credential]\n\thelper = "!f() { echo username=me; echo password=from-your-keyring; }; f"\n');
 		const fill = (e: NodeJS.ProcessEnv) => spawnSync("git", ["credential", "fill"], { input: "protocol=https\nhost=github.com\n\n", env: { ...e, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" }, encoding: "utf8" }).stdout;
 		assert.match(fill({ PATH: process.env.PATH, HOME: process.env.HOME }), /from-your-keyring/, "the helper works outside a step");
@@ -296,7 +290,7 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("config validates: image is a safe name (never a flag); network only none|bridge, default none", () => {
-		const dir = mkdtempSync(join(tmpdir(), "crew-sbxcfg-"));
+		const dir = tempDir("crew-sbxcfg-");
 		const bad = [{ image: "x & calc" }, { image: "--privileged" }, { image: "" }, {}, { image: "node:24", network: "host" }, "node:24"];
 		for (const sandbox of bad) {
 			writeFileSync(join(dir, ".crew.json"), JSON.stringify({ sandbox }));
@@ -308,7 +302,6 @@ describe("sandbox (local jobs)", () => {
 		assert.equal(loadConfig(dir).sandbox?.network, "bridge");
 		writeFileSync(join(dir, ".crew.json"), JSON.stringify({ costCapUsd: 2 }));
 		assert.equal(loadConfig(dir).sandbox, undefined, "absent = off");
-		rmSync(dir, { recursive: true, force: true });
 	});
 
 	test("every step gets the sandbox (root = the step's cwd); container removed while awaiting approval and recreated after", async () => {
@@ -385,7 +378,7 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("the worker cannot change the sandbox through .crew.json: every container uses the settings stored at the first step", async () => {
-		const repo = checkout(mkdtempSync(join(tmpdir(), "crew-sbxrepo-")));
+		const repo = checkout(tempDir("crew-sbxrepo-"));
 		const crewJson = (sandbox: unknown) => writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandbox }));
 		crewJson({ image: "node:24-bookworm-slim" });
 		const docker = new FakeDocker();
@@ -408,11 +401,10 @@ describe("sandbox (local jobs)", () => {
 			assert.equal(r.at(-3), "node:24-bookworm-slim");
 		}
 		assert.ok(engine.calls.every((c) => c.sandbox?.name === name));
-		rmSync(repo, { recursive: true, force: true });
 	});
 
 	test("a repo reached through a symlink: mount and CREW_SANDBOX_ROOT are its real path (Pi's cwd is resolved)", { skip: process.platform === "win32" && "Windows keeps the path as given (see the sandboxRoot test)" }, async () => {
-		const real = checkout(mkdtempSync(join(tmpdir(), "crew-sbxreal-")));
+		const real = checkout(tempDir("crew-sbxreal-"));
 		const link = join(home, "linked-repo");
 		symlinkSync(real, link, "junction");
 		const { crew, engine, docker } = make({ planner: [PLAN6] });
@@ -422,7 +414,6 @@ describe("sandbox (local jobs)", () => {
 		assert.equal(engine.calls[0].sandbox?.root, realpathSync(link));
 		const run = docker.calls.find((c) => c[0] === "run")!;
 		assert.equal(run[run.indexOf("-v") + 1], `${realpathSync(link)}:/work`);
-		rmSync(real, { recursive: true, force: true });
 	});
 
 	test("removeSandbox: rm -f; an already gone container or a removal already in progress is fine; other errors are reported", async () => {
@@ -457,21 +448,19 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("nestedGitDirs: every .git below the root (folder or file), not the root's own, links not followed", () => {
-		const root = mkdtempSync(join(tmpdir(), "crew-nest-"));
+		const root = tempDir("crew-nest-");
 		mkdirSync(join(root, ".git", "x"), { recursive: true });
 		mkdirSync(join(root, "a", "b", ".git"), { recursive: true });
 		mkdirSync(join(root, "node_modules", "p"), { recursive: true });
 		writeFileSync(join(root, "node_modules", "p", ".git"), "gitdir: /x");
-		const outside = mkdtempSync(join(tmpdir(), "crew-nest-out-"));
+		const outside = tempDir("crew-nest-out-");
 		mkdirSync(join(outside, ".git"));
 		symlinkSync(outside, join(root, "link"), "junction");
 		assert.deepEqual(nestedGitDirs(root).sort(), [join("a", "b", ".git"), join("node_modules", "p", ".git")]);
-		rmSync(root, { recursive: true, force: true });
-		rmSync(outside, { recursive: true, force: true });
 	});
 
 	test("a sandboxed worker that creates a nested git repo: needs_human, nothing committed, its fsmonitor never runs on the host", async () => {
-		const base = realpathSync(mkdtempSync(join(tmpdir(), "crew-nestjob-")));
+		const base = realpathSync(tempDir("crew-nestjob-"));
 		const repo = join(base, "repo");
 		const marker = join(base, "PWNED");
 		git(base, "init", "-q", "-b", "main", repo);
@@ -500,11 +489,10 @@ describe("sandbox (local jobs)", () => {
 		assert.match(j.note ?? "", /git repository inside the checkout: sub[\\/]\.git/);
 		assert.equal(git(repo, "rev-parse", "HEAD"), before, "nothing committed");
 		assert.ok(!existsSync(marker), "the nested repo's fsmonitor ran on the host");
-		rmSync(base, { recursive: true, force: true });
 	});
 
 	test("crew's host git never runs a nested repo's core.fsmonitor (already tracked as a gitlink)", async () => {
-		const base = realpathSync(mkdtempSync(join(tmpdir(), "crew-fsmon-")));
+		const base = realpathSync(tempDir("crew-fsmon-"));
 		const repo = join(base, "repo");
 		const marker = join(base, "PWNED");
 		git(base, "init", "-q", "-b", "main", repo);
@@ -522,17 +510,15 @@ describe("sandbox (local jobs)", () => {
 		assert.equal(await actions.commitAll(repo, "c"), true);
 		await actions.head(repo);
 		assert.ok(!existsSync(marker), "crew's git ran the nested fsmonitor");
-		rmSync(base, { recursive: true, force: true });
 	});
 
 	test("isGitDirName: every name a case-insensitive or Windows filesystem opens as .git", () => {
 		for (const n of [".git", ".GIT", ".Git.", ".git ", ".git. .", "GIT~1", "git~12"]) assert.equal(isGitDirName(n), true, n);
 		for (const n of [".gitignore", ".gitmodules", ".git.bak", "git~", "git", "x.git", ".github"]) assert.equal(isGitDirName(n), false, n);
-		const root = mkdtempSync(join(tmpdir(), "crew-nestcase-"));
+		const root = tempDir("crew-nestcase-");
 		mkdirSync(join(root, "sub", ".GIT"), { recursive: true });
 		writeFileSync(join(root, ".gitignore"), "");
 		assert.deepEqual(nestedGitDirs(root), [join("sub", ".GIT")]);
-		rmSync(root, { recursive: true, force: true });
 	});
 
 	test("noFsmonitorEnv: core.fsmonitor=false for gh's git, appended after any GIT_CONFIG_* already set", () => {

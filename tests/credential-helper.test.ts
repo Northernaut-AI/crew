@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
 import { stepEnv } from "../src/engine.ts";
 import { isLoginAccess } from "../src/engines/secrets.ts";
 import { run } from "../src/run.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "crew-cred-"));
+const tmp = () => tempDir("crew-cred-");
 
 /**
  * This file sets up its own git config (re-review I1): when crew runs this suite as a host test run or in a step, its clearing

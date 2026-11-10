@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { ClaudeEngine } from "../src/engines/claude.ts";
@@ -10,13 +9,13 @@ import { DurableEngine } from "../src/engines/durable.ts";
 import { gateRulesSource } from "../src/gate-proof.ts";
 import { checkHealth, type Exec } from "../src/panel/health.ts";
 import { fakeClaudeSetup, STEP_STREAM } from "./fake-claude.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /**
  * #221 review N3: one resolver for every place crew loads gate rules. The owner's PC: `~/dev/northernaut-pi` is an old checkout, Pi's
  * installed package is new. Both engines, the System tab and the layers must use the installed one.
  */
-const tmp = mkdtempSync(join(tmpdir(), "crew-rules-source-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-rules-source-");
 const userHome = join(tmp, "user");
 const piDir = join(userHome, ".pi", "agent");
 const installed = join(piDir, "git", "github.com", "Northernaut-AI", "northernaut-pi");
@@ -62,7 +61,7 @@ describe("one resolver for the gate rules (#221 N3)", () => {
 			const f = fauxProvider({ provider: "fauxa", models: [{ id: "m1" }] });
 			f.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command: "od -c README.md" }), { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
 			models.setProvider(f.provider);
-			return new DurableEngine({ home: mkdtempSync(join(tmp, "home-")), models, ...(piRepo ? { piRepo } : {}), jev: async () => ({ unavailable: "none in this test" }) }).runStep({ role: "worker", sessionId: "j1-worker-r1", model: "fauxa/m1", tools: ["bash"], prompt: "p", cwd: project, resume: false });
+			return new DurableEngine({ home: tempDir("home-", tmp), models, ...(piRepo ? { piRepo } : {}), jev: async () => ({ unavailable: "none in this test" }) }).runStep({ role: "worker", sessionId: "j1-worker-r1", model: "fauxa/m1", tools: ["bash"], prompt: "p", cwd: project, resume: false });
 		};
 		assert.deepEqual((await run()).blocked, [], "the installed (new) rules");
 		assert.deepEqual((await run(dev)).blocked, ["od -c README.md"], "the old checkout would refuse it");
@@ -84,7 +83,7 @@ describe("one resolver for the gate rules (#221 N3)", () => {
 		onTheOwnersPc(t);
 		const commits: Record<string, string> = { [installed]: "59840fb", [dev]: "bfd6f12" };
 		const exec: Exec = async (cmd, args) => (cmd === "git" && commits[args[1]] ? { code: 0, out: `${commits[args[1]]}\n` } : { code: -1, out: "not found" });
-		const checks = await checkHealth({ home: mkdtempSync(join(tmp, "crew-")), piDir, exec, env: {}, piRepo: dev });
+		const checks = await checkHealth({ home: tempDir("crew-", tmp), piDir, exec, env: {}, piRepo: dev });
 		const gate = checks.find((c) => c.id === "gate")!;
 		assert.equal(gate.status, "ok", gate.detail);
 		assert.match(gate.detail, new RegExp(`from the northernaut-pi package Pi runs \\(${installed.replaceAll("\\", "\\\\")}, commit 59840fb\\)`));

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { type BoardIssue, type GhBoard, startIssue, startListIssue } from "../src/board.ts";
@@ -17,6 +16,7 @@ import { LIST_STOPS, listMergeJobStop, listStopNote, MAX_REMOVED_LINES, planChan
 import type { GhExec } from "../src/pr.ts";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const hex = (n: number) => n.toString(16).padStart(40, "0");
 const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({ number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`, labels: [], blockers: [], ...o });
@@ -64,7 +64,7 @@ type Harness = ReturnType<typeof harness>;
 
 /** A crew that ends each job at once, GitHub's issues, and gh for the PR reads, the fix jobs and the merge, all in memory. */
 function harness(o: Options) {
-	const home = mkdtempSync(join(tmpdir(), "crew-list-"));
+	const home = tempDir("crew-list-");
 	const store = new Store(home);
 	const prs = new Map<number, Pr>();
 	const starts: StartOpts[] = [];
@@ -719,7 +719,7 @@ describe("list run: the stop table (#96)", () => {
 	});
 
 	test("diffChanges reads git: deleted and added files, lines removed, a gitlink", { skip: process.platform === "win32" }, async () => {
-		const repo = mkdtempSync(join(tmpdir(), "crew-diff-"));
+		const repo = tempDir("crew-diff-");
 		const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf8" }).trim();
 		git("init", "-q");
 		writeFileSync(join(repo, "a.txt"), "1\n2\n3\n");

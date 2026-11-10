@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { boardLockFile } from "../src/board.ts";
 import { checkHealth, configuredProviders, type Exec, gateRulesFile, HealthCache } from "../src/panel/health.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 function fixture() {
-	const home = mkdtempSync(join(tmpdir(), "panel-health-"));
+	const home = tempDir("panel-health-");
 	const piDir = join(home, "pi-agent");
 	for (const d of ["jobs", "worktrees", "panel/runs"]) mkdirSync(join(home, d), { recursive: true });
 	mkdirSync(piDir, { recursive: true });
@@ -237,7 +237,7 @@ describe("panel health: the Claude Code engine (#172)", () => {
 		assert.equal(byId(chosen, "claude-gate").status, "fail", "no gate rules to copy");
 		assert.deepEqual([byId(chosen, "claude-plugins").status, byId(chosen, "claude-plugins").detail], ["ok", "crew-roles"]);
 		// #195: your allowlisted skills, checked as a step checks them (the folders, then a copy), with a fixture ~/.claude.
-		const outside = mkdtempSync(join(tmpdir(), "crew-health-skills-"));
+		const outside = tempDir("crew-health-skills-");
 		const p1 = join(outside, "ext-plugin");
 		mkdirSync(join(p1, ".claude-plugin"), { recursive: true });
 		writeFileSync(join(p1, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "team-skills" }));

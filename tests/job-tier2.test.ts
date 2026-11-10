@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
@@ -14,11 +13,12 @@ import { Store } from "../src/store.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import { ScriptEngine, PLAN6 } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #159: crew's own Tier 2 checks and the permission gate use one risk map for the whole job, read from the main checkout at its start. */
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-const fresh = (name: string) => mkdtempSync(join(tmpdir(), `crew-${name}-`));
+const fresh = (name: string) => tempDir(`crew-${name}-`);
 const home = (settings?: object) => {
 	const h = fresh("t2home");
 	if (settings) writeFileSync(join(h, "settings.json"), JSON.stringify(settings));

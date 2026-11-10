@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { keepable, personOnly } from "../src/decisions.ts";
@@ -10,6 +8,7 @@ import { fixtureEnv } from "./fake-job.ts";
 import { refusedInStep, STEP_VARS, stepAncestor } from "../src/step-guard.ts";
 import type { Job } from "../src/types.ts";
 import { personEnv } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const person = { stepAncestor: () => undefined };
 const under = { stepAncestor: () => ({ pid: 30, role: "worker" }) };
@@ -35,7 +34,7 @@ test("a process above with CREW_ROLE marks a step: env -i does not hide it", () 
 });
 
 test("the real CLI: CREW_ROLE= and env -i do not get a step past it", { skip: process.platform !== "linux" }, () => {
-	const home = mkdtempSync(join(tmpdir(), "crew-guard-"));
+	const home = tempDir("crew-guard-");
 	const blank = spawnSync(process.execPath, [cli, "bench", "--yes"], { env: { ...personEnv(), CREW_HOME: home, CREW_ROLE: "" }, encoding: "utf8" });
 	assert.equal(blank.status, 1);
 	assert.match(blank.stderr, /crew bench is for a person.*CREW_ROLE is set/);
@@ -53,7 +52,7 @@ test("every spelling of a person-only crew command is never kept and never the j
 	for (const c of ["CREW_ROLE= crew bench --yes", "env -u CREW_ROLE crew bench --yes", "env -i PATH=/bin crew precedents --remove x", "npx crew bench --yes", "node /x/src/cli.ts bench --yes", "node C:\\x\\src\\cli.ts approve j1", "'crew' bench", "\\crew bench", "crew -- bench", "cd x && crew bench --yes", "xargs -I {} crew bench --yes", "time -o f crew bench", "env -S 'crew bench --yes'", "sh -c 'crew approve j1'", "npm exec crew -- bench", "timeout 5m crew precedents --remove x"]) {
 		assert.ok(personOnly(c), c);
 		assert.equal(keepable(c), false, c);
-		assert.equal(judgeRefusal(job, { command: c, reason: "r", jev: 0.1 }, mkdtempSync(join(tmpdir(), "crew-guard-")), fixtureEnv), "it is a crew command for a person", c);
+		assert.equal(judgeRefusal(job, { command: c, reason: "r", jev: 0.1 }, tempDir("crew-guard-"), fixtureEnv), "it is a crew command for a person", c);
 	}
 	for (const c of ["crew status", "npm test", "crewmate bench", "crew stats --json", 'git commit -m "crew run fixes"', "echo crew bench", "grep -n 'crew approve' README.md"]) assert.equal(personOnly(c), false, c);
 });

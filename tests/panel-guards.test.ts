@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
@@ -12,6 +12,7 @@ import { hostProblem, isLoopback } from "../src/panel/host.ts";
 import { buildCommand, PanelRunner } from "../src/panel/runner.ts";
 import { startPanel } from "../src/panel/server.ts";
 import { markdownToHtml } from "../src/panel/ui/markdown.js";
+import { tempDir } from "./helpers/temp.ts";
 
 const repo = resolve("/work/app");
 const ID = "j202611021906ab12";
@@ -20,7 +21,7 @@ writeFileSync(noOp, "setTimeout(() => {}, 300);\n");
 
 let home: string;
 beforeEach(() => {
-	home = mkdtempSync(join(tmpdir(), "crew-guards-"));
+	home = tempDir("crew-guards-");
 	mkdirSync(join(home, "jobs"), { recursive: true });
 });
 // A started run still writes its record when it ends, and Windows keeps a folder while a process is in it. So wait for each run first.
@@ -28,7 +29,6 @@ afterEach(async () => {
 	const runs = join(home, "panel", "runs");
 	const running = () => existsSync(runs) && readdirSync(runs).filter((f) => f.endsWith(".json")).some((f) => !JSON.parse(readFileSync(join(runs, f), "utf8")).endedAt);
 	for (let i = 0; i < 50 && running(); i++) await new Promise((r) => setTimeout(r, 100));
-	rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const job = (id: string, o: object = {}) => writeFileSync(join(home, "jobs", `${id}.json`), JSON.stringify({ id, task: "t", repo, branch: "crew/x", status: "awaiting_push_approval", createdAt: "2026-11-02T10:00:01.000Z", steps: [], costTotal: 0, costCap: 5, round: 1, ...o }));

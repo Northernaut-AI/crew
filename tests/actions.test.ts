@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, gitIn, run } from "../src/actions.ts";
 import { checkoutLock, fetchOrigin } from "../src/git-base.ts";
 import { pinConfig } from "../src/git-guard.ts";
+import { tempDir } from "./helpers/temp.ts";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "crew-actions-"));
+const tmp = () => tempDir("crew-actions-");
 
 /** A checkout whose origin has `main` and `other/only`. */
 function repo() {

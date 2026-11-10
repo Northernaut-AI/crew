@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, type SpawnOptions } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ALLOWED_TOOLS, ARC_TOOLS, DEFAULTS, validateConfig } from "../src/config.ts";
 import { isClosedPipe, missingGate, PiJsonCollector, PiEngine, parsePiJson, piArgs, stepEnv } from "../src/engine.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 test("piArgs keeps MCP off when a role has no Arc tools", () => {
 	const a = piArgs("j-coach-r1", "m/x", ["read", "grep"]);
@@ -51,7 +51,7 @@ test("a write to a Pi that already exited is no error of its own: EPIPE, and EOF
 });
 
 test("a pipe error on Pi's stdin after an early exit keeps the real \"pi exited N\" error, for EOF and ECONNRESET too (#82)", { skip: process.platform === "win32" ? "the fake Pi is a shell script" : false }, async () => {
-	const dir = mkdtempSync(join(tmpdir(), "crew-pipe-"));
+	const dir = tempDir("crew-pipe-");
 	const fake = join(dir, "fake-pi");
 	writeFileSync(fake, "#!/bin/sh\ncat > /dev/null\necho boom >&2\nexit 3\n", { mode: 0o755 });
 	// Linux only ever reports EPIPE: the test makes the child's stdin report what Windows does, before Pi's exit is seen.
@@ -150,7 +150,7 @@ test("parses a real Pi 1.4.0 stream", () => {
 });
 
 test("plain pi with no northernaut-pi package in Pi's settings: no step starts (#48)", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "crew-pidir-"));
+	const dir = tempDir("crew-pidir-");
 	const env = { PI_CODING_AGENT_DIR: dir };
 	assert.match(missingGate("pi", env) ?? "", /no northernaut-pi package, so this step would run with no permission gate/);
 	assert.match(missingGate("C:\\Users\\me\\AppData\\Roaming\\npm\\pi.cmd", env) ?? "", /no northernaut-pi package/, "the real pi, by any path");
@@ -175,7 +175,7 @@ test("plain pi with no northernaut-pi package in Pi's settings: no step starts (
 });
 
 test("a step that fails after a reply carries the cost Pi reported (#54)", { skip: process.platform === "win32" }, async () => {
-	const dir = mkdtempSync(join(tmpdir(), "crew-cost-"));
+	const dir = tempDir("crew-cost-");
 	const fake = join(dir, "fake-agent");
 	const ev = JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "half" }], usage: { cost: { total: 0.25 } } } });
 	writeFileSync(fake, `#!/bin/sh\ncat > /dev/null\necho '${ev}'\nexit 1\n`, { mode: 0o755 });
@@ -205,7 +205,7 @@ test("PiJsonCollector names the Tier 2 paths the gate refused, for a file change
 const LOGIN_ACCESS_ENV = { SSH_AUTH_SOCK: "/tmp/agent.sock", SSH_ASKPASS: "/usr/bin/ssh-askpass", SSH_ASKPASS_REQUIRE: "force", GIT_ASKPASS: "/x/askpass.sh", GIT_SSH_COMMAND: "ssh -i ~/.ssh/id_work", GCM_CREDENTIAL_STORE: "secretservice", GCM_INTERACTIVE: "auto", VSCODE_GIT_ASKPASS_NODE: "/code/node", VSCODE_GIT_ASKPASS_MAIN: "/code/askpass-main.js", VSCODE_GIT_ASKPASS_EXTRA_ARGS: "", VSCODE_GIT_IPC_HANDLE: "/run/vscode-git.sock", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: "Authorization: F-1", GIT_CONFIG_PARAMETERS: "'credential.helper=!x'", VSCODE_IPC_HOOK_CLI: "/run/vscode-ipc.sock" };
 
 test("#209: a Pi step gets no ssh agent, askpass or credential helper, in any letter case on Windows; the rest stays", { skip: process.platform === "win32" ? "the fake Pi is a shell script" : false }, async () => {
-	const dir = mkdtempSync(join(tmpdir(), "crew-access-"));
+	const dir = tempDir("crew-access-");
 	const fake = join(dir, "fake-agent");
 	const ev = JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop" } });
 	writeFileSync(fake, `#!/bin/sh\ncat > /dev/null\nenv > "${join(dir, "env")}"\necho '${ev}'\n`, { mode: 0o755 });

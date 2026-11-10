@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { get, request } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
@@ -9,6 +9,7 @@ import type { Exec } from "../src/panel/health.ts";
 import { loadToken, riskMap, startPanel } from "../src/panel/server.ts";
 import { ARCHIVE_BODY_MAX } from "../src/panel/archive.ts";
 import { readSettings } from "../src/settings.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const ID = "j202611021906ab12";
 const job = { id: ID, task: "hello <b>", repo: "/r/a", branch: "crew/x", status: "awaiting_plan_approval", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "2026-11-02T10:00:00Z", updatedAt: "" };
@@ -25,7 +26,7 @@ after(async () => {
 });
 
 async function boot(opts: { host?: string; exec?: Exec; browseRoot?: string } = {}) {
-	const home = mkdtempSync(join(tmpdir(), "panel-srv-"));
+	const home = tempDir("panel-srv-");
 	for (const d of ["jobs", "improve", "panel/runs"]) mkdirSync(join(home, d), { recursive: true });
 	writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify(job));
 	const cli = join(home, "fake.js");
@@ -437,7 +438,7 @@ describe("panel server", () => {
 	});
 
 	test("token file is created once with mode 0600", async () => {
-		const home = mkdtempSync(join(tmpdir(), "panel-tok-"));
+		const home = tempDir("panel-tok-");
 		const a = loadToken(home);
 		assert.match(a, /^[0-9a-f]{48}$/);
 		assert.equal(loadToken(home), a);

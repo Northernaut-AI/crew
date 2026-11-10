@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { ClaudeJsonCollector } from "../src/engines/claude-json.ts";
@@ -10,12 +9,13 @@ import { configModels, jobGateProven, LIVE_CHECK_FAILED, runsOnClaudeCode, stepM
 import { DEFAULTS } from "../src/config.ts";
 import type { Engine, Step } from "../src/types.ts";
 import { PLAN6, tinyCrew } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** The interactions of the combined branch (F: #188, #116, #189; B: #177, #178; #220: #195), ADR 0024's last update. */
 
 /** A Pi folder with the gate package installed (`gate: true`), or with no package at all. */
 function piDir(gate: boolean): NodeJS.ProcessEnv {
-	const dir = mkdtempSync(join(tmpdir(), "crew-combined-pi-"));
+	const dir = tempDir("crew-combined-pi-");
 	writeFileSync(join(dir, "settings.json"), JSON.stringify({ packages: gate ? ["git:github.com/Northernaut-AI/northernaut-pi"] : [] }));
 	mkdirSync(join(dir, "git/github.com/Northernaut-AI/northernaut-pi/extensions"), { recursive: true });
 	writeFileSync(join(dir, "git/github.com/Northernaut-AI/northernaut-pi/extensions/permission-gate.ts"), "");
@@ -120,7 +120,7 @@ describe("the default skips on a Claude Code job, proven again in the job's tree
 		process.env.PI_CODING_AGENT_DIR = piDir(false).PI_CODING_AGENT_DIR;
 		try {
 			const job = (engine: "claude" | "pi") => ({ id: "j1", task: "t", repo: "/repo", branch: "crew/j1", status: "planning" as const, round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", engine, repoCommands: [], skipPlanApproval: true as const, skipPushApproval: true as const, skipsByProof: ["plan", "push"] as ("plan" | "push")[] });
-			const home = mkdtempSync(join(tmpdir(), "crew-combined-home-"));
+			const home = tempDir("crew-combined-home-");
 			const kept = job("claude");
 			await afterBranch(new TinyActions(), kept, home, [CLAUDE]);
 			assert.deepEqual([kept.skipPlanApproval, kept.skipPushApproval], [true, true]);
@@ -144,7 +144,7 @@ describe("the panel's default skips follow the same proof (GET /api/settings gat
 		process.env.PI_CODING_AGENT_DIR = piDir(false).PI_CODING_AGENT_DIR;
 		delete process.env.CREW_ENGINE;
 		try {
-			const home = mkdtempSync(join(tmpdir(), "crew-combined-panel-"));
+			const home = tempDir("crew-combined-panel-");
 			const allClaude = Object.fromEntries(Object.keys(DEFAULTS.models).map((r) => [r, CLAUDE]));
 			const proven = (settings: object) => (writeFileSync(join(home, "settings.json"), JSON.stringify(settings)), defaultGateProven(home));
 			assert.equal(proven({}), false, "Pi with no gate package");
@@ -252,7 +252,7 @@ describe("fix round 1: the panel's skips follow the engine you select, and the C
 		delete process.env.CREW_PI; // the proof needs a plain `pi`
 		process.env.PI_CODING_AGENT_DIR = piDir(false).PI_CODING_AGENT_DIR;
 		try {
-			const home = mkdtempSync(join(tmpdir(), "crew-combined-proofs-"));
+			const home = tempDir("crew-combined-proofs-");
 			writeFileSync(join(home, "settings.json"), JSON.stringify({ models: Object.fromEntries(Object.keys(DEFAULTS.models).map((r) => [r, CLAUDE])) }));
 			assert.deepEqual(gateProofs(home), { pi: false, durable: false, claude: true });
 			process.env.PI_CODING_AGENT_DIR = piDir(true).PI_CODING_AGENT_DIR;
@@ -357,8 +357,8 @@ describe("the northernaut-pi pin at 3edf66f (#47)", () => {
 	test("the Claude Code hook refuses crew bench and crew precedents, however a step wraps them", async () => {
 		const rules = await import("./fixtures/gate-rules.ts");
 		const { claudeDecision } = await import("../src/engines/claude-gate.ts");
-		const root = mkdtempSync(join(tmpdir(), "crew-combined-hook-"));
-		const home = mkdtempSync(join(tmpdir(), "crew-combined-hook-home-"));
+		const root = tempDir("crew-combined-hook-");
+		const home = tempDir("crew-combined-hook-home-");
 		const plugin = join(home, "plugin");
 		mkdirSync(plugin);
 		const ctx = { role: "worker", root, pluginDir: plugin, skills: [], crewHome: home, allowedCommands: [], grantedCommands: [], tier2Globs: [], tier2Exclude: [] };
@@ -372,7 +372,7 @@ describe("the northernaut-pi pin at 3edf66f (#47)", () => {
 		const rules = await import("./fixtures/gate-rules.ts");
 		const old = await import("./fixtures/gate-rules-ab2a368.ts");
 		const { gateDecision, readOnlyCommand, takesResolver } = await import("../src/engines/durable-gate.ts");
-		const cwd = mkdtempSync(join(tmpdir(), "crew-combined-fsr-"));
+		const cwd = tempDir("crew-combined-fsr-");
 		writeFileSync(join(cwd, "notes.txt"), "x");
 		symlinkSync("/proc/self/environ", join(cwd, "notes-link"));
 		const bash = (command: string, r: unknown = rules) => gateDecision({ tool: "bash", command, cwd, role: "worker", input: {} }, r as never);
@@ -397,7 +397,7 @@ describe("needsJev with the gate's step 6 (northernaut-pi 3edf66f): the file sys
 		const rules = await import("./fixtures/gate-rules.ts");
 		const old = await import("./fixtures/gate-rules-ab2a368.ts");
 		const { needsJev, readsEnvironFiles } = await import("../src/engines/durable-gate.ts");
-		const cwd = mkdtempSync(join(tmpdir(), "crew-combined-env-"));
+		const cwd = tempDir("crew-combined-env-");
 		mkdirSync(join(cwd, "src"));
 		symlinkSync("/proc/self/environ", join(cwd, "notes-link"));
 		symlinkSync(join(cwd, "no-such-file"), join(cwd, "dangling"));

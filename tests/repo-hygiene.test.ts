@@ -67,4 +67,11 @@ describe("repo hygiene", () => {
 			.filter(([, n]) => n > 400);
 		assert.deepEqual(big, []);
 	});
+
+	test("no test makes its own temp folder: tempDir in tests/helpers/temp.ts removes it (#234)", () => {
+		const own = (readdirSync(new URL("../tests", import.meta.url), { recursive: true }) as string[])
+			.map((f) => f.replaceAll("\\", "/"))
+			.filter((f) => f.endsWith(".ts") && f !== "helpers/temp.ts" && f !== "repo-hygiene.test.ts" && /\bmkdtemp(Sync)?\b/.test(read(`tests/${f}`)));
+		assert.deepEqual(own, []);
+	});
 });

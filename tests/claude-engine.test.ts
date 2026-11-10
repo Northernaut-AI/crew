@@ -3,7 +3,7 @@ import { type ChildProcess, spawn, type SpawnOptions, spawnSync } from "node:chi
 import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { remainingUsd } from "../src/budget.ts";
 import { allowedSkills, checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
@@ -23,7 +23,6 @@ import { fakeClaudeSetup, STEP_STREAM } from "./fake-claude.ts";
  * Code and no login: the flag contract test reads `claude --help` only.
  */
 const s = fakeClaudeSetup();
-after(() => rmSync(s.dir, { recursive: true, force: true }));
 /** Crew's environment for the tests: none of this machine's Claude Code or Anthropic settings. */
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC_|CREW_)/.test(k)));
 /** The ssh agent, askpass and credential helpers a step never gets (#209). */
@@ -235,7 +234,16 @@ describe("ClaudeEngine (#172)", () => {
 		await new Promise((r) => setTimeout(r, 300));
 		abort.abort(new Error("rejected from another process"));
 		await assert.rejects(step, (e: Error & { cost?: number }) => /rejected from another process/.test(e.message) && e.cost === 4.567, "its spend is unknown: the whole budget counts, so N resumes cannot spend N times what is left");
-		await new Promise((r) => setTimeout(r, 300));
+		// taskkill /T /F on Windows can take longer than a fixed wait under load (#233): look every 50 ms, up to 5 s.
+		const gone = () => {
+			try {
+				process.kill(child!.pid!, 0);
+				return false;
+			} catch {
+				return true;
+			}
+		};
+		for (const end = Date.now() + 5_000; !gone() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
 		assert.throws(() => process.kill(child!.pid!, 0), /ESRCH/, "the process is gone");
 		const timedOut = engine(fakeEnv({ FAKE_CLAUDE_HANG: "1" }), { timeoutMs: 1500 }).runStep(req());
 		await assert.rejects(timedOut, (e: Error & { cost?: number }) => /timed out after .* its spend is unknown, so crew counts the step's whole budget \(\$4\.57\)/.test(e.message) && e.cost === 4.567);

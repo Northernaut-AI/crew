@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
 import { readReviewFix, replyToReviews, RESOLVES_THREADS, REVIEWER_PERMISSIONS, reviewReply, reviewTask } from "../src/fix-review.ts";
 import type { GhExec } from "../src/pr.ts";
 import type { Job } from "../src/types.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 const SHA = "b".repeat(40);
 const view = (o = {}) => ({ number: 7, title: "Add x", state: "OPEN", isCrossRepository: false, headRefName: "feature/x", headRefOid: SHA, baseRefName: "main", url: "https://github.com/o/r/pull/7", author: { login: "octo" }, ...o });
@@ -257,7 +257,7 @@ describe("crew's replies on the threads (#132)", () => {
 
 // A shell-script gh: not on Windows.
 test("GitActions review calls: one gh api POST on origin's repo, the body as a raw field; a thread's replies", { skip: process.platform === "win32" }, async () => {
-	const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
+	const bin = tempDir("crew-gh-");
 	execFileSync("git", ["init", "-q", bin]);
 	execFileSync("git", ["-C", bin, "remote", "add", "origin", "https://github.com/o/r.git"]);
 	execFileSync("git", ["-C", bin, "remote", "add", "upstream", "https://github.com/other/r.git"]);
@@ -282,7 +282,7 @@ test("GitActions review calls: one gh api POST on origin's repo, the body as a r
 
 // A shell-script gh: not on Windows.
 test("GitActions.commentIssueOnce: on the issue's repo, not origin (a fork clone); your own comment with the mark first, then --body-file (#137)", { skip: process.platform === "win32" }, async () => {
-	const bin = mkdtempSync(join(tmpdir(), "crew-gh-"));
+	const bin = tempDir("crew-gh-");
 	execFileSync("git", ["init", "-q", bin]);
 	execFileSync("git", ["-C", bin, "remote", "add", "origin", "https://github.com/me/r.git"]); // the fork
 	execFileSync("git", ["-C", bin, "remote", "add", "upstream", "https://github.com/up/r.git"]); // where the board's issues are

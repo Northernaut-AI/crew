@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { type ClaudeGateContext, claudeDecision, contextFromEnv, gateLogLine, inputDigest, startsAgent } from "../src/engines/claude-gate.ts";
 import { MAX_ASK_CHARS } from "../src/engines/durable-gate.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** #172: crew's gate for Claude Code tool calls, as a function and as the hook process Claude Code runs. */
-const tmp = mkdtempSync(join(tmpdir(), "crew-claude-gate-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-claude-gate-");
 const home = join(tmp, "home");
 const root = join(home, "worktrees", "j1");
 const plugin = join(home, "claude-steps", "j1-worker-r1", "crew-roles-plugin");
@@ -176,7 +176,7 @@ describe("claudeDecision: the tool map (#172)", () => {
 
 /** The snapshot as ClaudeEngine copies it: the hook, its imports and the gate rules, in a folder outside the repo. */
 function snapshot(withRules = true): string {
-	const dir = mkdtempSync(join(tmpdir(), "crew-gate-snap-"));
+	const dir = tempDir("crew-gate-snap-");
 	for (const f of ["claude-gate-hook.ts", "claude-gate.ts", "durable-gate.ts", "env-readers.ts", "gate-probes.ts"]) copyFileSync(join(import.meta.dirname, "..", "src", "engines", f), join(dir, f));
 	if (withRules) copyFileSync(join(import.meta.dirname, "fixtures", "gate-rules.ts"), join(dir, "gate-rules.ts"));
 	writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
@@ -193,7 +193,6 @@ describe("the hook as a process (#172)", () => {
 	};
 	const call = (tool: string, input: unknown, id: string) => JSON.stringify({ session_id: "s", transcript_path: "/t", cwd: root, permission_mode: "dontAsk", hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: id });
 	const snap = snapshot();
-	after(() => rmSync(snap, { recursive: true, force: true }));
 	const hook = join(snap, "claude-gate-hook.ts");
 
 	test("an allow exits 0 with the allow; a deny exits 2 with the deny and its reason; one log line per call", () => {
@@ -224,7 +223,6 @@ describe("the hook as a process (#172)", () => {
 		const missing = run(join(noRules, "claude-gate-hook.ts"), call("Read", { file_path: join(root, "README.md") }, "toolu_4"));
 		assert.equal(missing.status, 2);
 		assert.match(missing.out?.permissionDecisionReason ?? "", /gate rules .*gate-rules\.ts not found/);
-		rmSync(noRules, { recursive: true, force: true });
 		const inSrc = run(join(import.meta.dirname, "..", "src", "engines", "claude-gate-hook.ts"), call("Read", { file_path: join(root, "README.md") }, "toolu_5"));
 		assert.equal(inSrc.status, 2, "the hook in src/ has no rules next to it: only the snapshot runs");
 		assert.equal(run(hook, call("Read", { file_path: join(root, "README.md") }, "toolu_6"), { CREW_ROLE: "" }).status, 2);
