@@ -83,8 +83,8 @@ function nowCard(job) {
 	}
 	const findings = pendingFindings(job).length;
 	const end = { done: job.prUrl ? "PR opened" : "Done", ready: "Hand-off ready: crew publish pushes it", proposal: "Ended as a proposal: no code written", cancelled: "Job cancelled" }[job.status] ?? job.status;
-	const text = [end, ...(job.status === "done" && job.verdict ? [job.verdict] : []), money(job.costTotal), ...(findings ? [plural(findings, "discovered issue")] : [])].join(" · ");
-	return { type: "result", from: "crew", time, outcome: job.status, title: end, text, prUrl: /^https:\/\//.test(job.prUrl ?? "") ? job.prUrl : undefined };
+	const detail = [...(job.status === "done" && job.verdict ? [job.verdict] : []), money(job.costTotal), ...(findings ? [plural(findings, "discovered issue")] : [])].join(" · ");
+	return { type: "result", from: "crew", time, outcome: job.status, title: end, text: `${end} · ${detail}`, detail, prUrl: /^https:\/\//.test(job.prUrl ?? "") ? job.prUrl : undefined };
 }
 
 /**

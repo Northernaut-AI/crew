@@ -635,7 +635,7 @@ describe("park and ask: the panel (#101)", () => {
 		assert.match(why.todo[0], /exactly the commands that can be granted for one more worker step/);
 		assert.ok(why.todo.includes(GRANT_RISK));
 		assert.match(esc(why.commands[0].command), /&lt;img src=x onerror=alert\(1\)&gt;/);
-		assert.match(readFileSync(new URL("../src/panel/ui/screens.js", import.meta.url), "utf8"), /<pre class="cmd-block"><code>\$\{esc\(c\.command\)\}<\/code><\/pre><p class="meta">\$\{esc\(c\.note\)\}<\/p>/, "the page escapes both");
+		assert.match(readFileSync(new URL("../src/panel/ui/thread-view.js", import.meta.url), "utf8"), /<pre class="cmd-block"><code>\$\{esc\(c\.command\)\}<\/code><\/pre><p class="meta">\$\{esc\(c\.note\)\}<\/p>/, "the page escapes both");
 		assert.deepEqual(parkedConfirm("approve", parked)?.list, [shown]);
 		assert.ok(parkedConfirm("approve", parked)?.body.includes(GRANT_RISK));
 		assert.ok(!parkedConfirm("approve", parked)?.body.includes(OTHERS_RISK));
@@ -664,11 +664,11 @@ describe("park and ask: the panel (#101)", () => {
 	test("the page escapes what asks.js returns, and Approve sends the hash of what it showed", () => {
 		const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 		assert.match(ui("screens.js"), /c\.list\.map\(\(x\) => `<li class="mono">\$\{esc\(x\)\}<\/li>`\)/);
-		assert.match(ui("screens.js"), /why\.points\.map\(\(t\) => `<li>\$\{esc\(t\)\}<\/li>`\)/);
+		assert.match(ui("thread-view.js"), /why\.points\.map\(\(t\) => `<li>\$\{esc\(t\)\}<\/li>`\)/);
 		assert.match(ui("screens.js"), /action === "approve" && job\.asksHash \? `data-asks="\$\{esc\(job\.asksHash\)\}"` : action === "reject" \? `data-asks="\$\{esc\(job\.asksHash \?\? "none"\)\}"`/, "every Reject says what the page showed (R4)");
 		assert.match(ui("screens.js"), /c\.result \? `<label for="result">/);
 		assert.match(ui("app.js"), /\.\.\.\(result && \{ result \}\)/);
-		assert.match(ui("screens.js"), /esc\(j\.gateWarning\)/);
+		assert.match(ui("thread-view.js"), /esc\(j\.gateWarning\)/);
 		assert.match(ui("app.js"), /\.\.\.\(d\.asks && \{ asks: d\.asks \}\)/);
 		assert.match(ui("board.js"), /\$\{esc\(parkedLine\(j\)\)\}/);
 		assert.match(ui("sw.js"), /"\/asks\.js"/);

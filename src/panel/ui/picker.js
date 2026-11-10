@@ -1,7 +1,7 @@
 import { esc, folderCrumbs, folderName, matchFolders, recentFolders, tildePath, typedPath } from "/render.js";
 import { $, api, pref, setPref, state } from "/core.js";
 
-// ---- folder picker: its own dialog over the sheet, so the New job form keeps what you typed ----
+// ---- folder picker: its own dialog over the page, so the composer and the Options sheet keep what you typed ----
 function deviceFolders() {
 	try {
 		const list = JSON.parse(pref("recentFolders") || "[]");
@@ -101,7 +101,7 @@ const startPath = (target) => {
 	return near ? near.slice(0, Math.max(near.search(/[\\/][^\\/]*[\\/]?$/), 1)) : undefined;
 };
 
-/** `target`: "nj" fills the New job field, "board" changes the Board's folder, "settings" the model scope of Settings, "risk" the scope of its Risk map. */
+/** `target`: "nj" sets the composer's folder, "board" changes the Board's folder, "settings" the model scope of Settings, "risk" the scope of its Risk map. */
 function openPicker(target) {
 	state.pickFor = target;
 	picker = { recent: recentFolders(deviceFolders(), state.config.repos), dir: null };
@@ -133,10 +133,7 @@ function usePickedFolder(path) {
 	rememberFolder(path);
 	const target = state.pickFor;
 	closePicker();
-	if (target === "nj") {
-		$("#nj-repo").value = path;
-		return false;
-	}
+	if (target === "nj") return true; // the composer draws its folder chip and field from the folder remembered just now
 	if (target === "settings") {
 		state.settingsScope = path;
 		return true;

@@ -1,0 +1,160 @@
+/* ---- Job threads (ui-review 4.3, 4.4): the thread list, the thread and its cards, the composer, the details drawer. Loaded after jobs.css. ---- */
+/* crew's colours stay; these are the chat layout tokens. */
+:root {
+	--bubble-person-bg: var(--accent-bg);
+	--bubble-crew-bg: var(--surface);
+	--bubble-radius: 16px;
+	--message-gap: 8px;
+	--group-gap: 16px;
+	--input-height: 48px;
+	--typing-dot: 8px;
+	--thread-max: 760px;
+	--list-col: 360px;
+	--drawer: 360px;
+}
+.ico { width: 1.25rem; height: 1.25rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ico.small { width: 0.9rem; height: 0.9rem; }
+.ico.good { color: var(--good); }
+.ico.bad { color: var(--bad); }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--tap); height: var(--tap); border: 0; border-radius: 12px; background: transparent; color: inherit; cursor: pointer; }
+.btn.outline { background: transparent; color: var(--accent); border-color: var(--accent); }
+
+/* A thread row: status dot, title and time, the last message, the folder. The stripe and the dot help you scan; the words say it. */
+.trow { position: relative; overflow: hidden; display: flex; gap: 0.75rem; align-items: flex-start; min-height: 72px; padding: 0.7rem 0.8rem; }
+.tdot { flex: none; width: 10px; height: 10px; margin-top: 0.45rem; border-radius: 50%; background: var(--muted); }
+.tdot.attention { background: var(--attn); }
+.tdot.active { background: var(--active); }
+.tdot.good { background: var(--good); }
+.tdot.bad { background: var(--bad); }
+.tmain { flex: 1; min-width: 0; }
+.trow-top { display: flex; align-items: baseline; gap: 0.5rem; }
+.trow .title { display: block; flex: 1; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trow .when { margin: 0; font-size: 0.75rem; }
+.tprev { margin: 0.1rem 0 0; color: var(--muted); font-size: 0.875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trow.tone-active .tprev { color: var(--active); }
+.tmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.15rem 0 0; color: var(--muted); font-size: 0.75rem; }
+
+/* The composer: always at the bottom of the list, above the tab bar. */
+.composer { position: sticky; bottom: calc(var(--bar) + env(safe-area-inset-bottom)); z-index: 3; margin: 1rem -1rem 0; padding: 0.5rem 1rem 0.6rem; background: var(--bg); border-top: 1px solid var(--line); }
+.composer-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+/* 36 px to the eye, 44 px to the finger. */
+.chip-btn { position: relative; display: inline-flex; align-items: center; gap: 0.35rem; max-width: 100%; min-height: 36px; margin-block: 4px; padding: 0 0.75rem; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: 0.875rem; cursor: pointer; }
+.chip-btn::after { content: ""; position: absolute; inset: -4px 0; }
+.chip-btn .chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-btn.bad { color: var(--bad); border-color: var(--bad); background: var(--bad-bg); }
+.composer-row { display: flex; gap: 0.5rem; align-items: flex-end; margin-top: 0.25rem; }
+/* Grows with the text up to about six lines. */
+.composer-field, .note-field { flex: 1; width: 100%; min-width: 0; min-height: var(--input-height); max-height: 10rem; padding: 0.7rem 1rem; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); line-height: 1.4; resize: none; field-sizing: content; }
+.composer-field[aria-invalid="true"] { border-color: var(--bad); }
+.send { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--input-height); height: var(--input-height); border: 0; border-radius: 50%; background: var(--accent); color: var(--bg); cursor: pointer; }
+.send[aria-busy="true"] { opacity: 0.6; cursor: progress; }
+.composer-note { margin: 0.35rem 0 0; font-size: 0.85rem; }
+.composer-note:empty { display: none; }
+
+/* The Options sheet: rows like Settings, the rest folded under More options. */
+.opt-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.opt-head h2 { margin: 0; }
+.opt-sheet .setting { border-top: 1px solid var(--line); }
+.opt-num { width: 7rem; flex: none; }
+.opt-more { border-top: 1px solid var(--line); margin-top: 0; padding-top: 0.25rem; }
+
+/* The thread: a header that stays, the messages, and the note field at the bottom. */
+.thread { max-width: var(--thread-max); margin: 0 auto; }
+.thread-head { position: sticky; top: var(--top); z-index: 4; margin: -0.75rem -1rem 0; padding: 0.4rem 0.75rem 0.6rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+.th-row { display: flex; align-items: center; gap: 0.25rem; }
+.th-text { flex: 1; min-width: 0; }
+.thread-head .job-title { font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th-meta { margin: 0; color: var(--muted); font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th-chips { margin: 0.2rem 0 0 var(--tap); }
+.thread-head .stages { margin: 0.4rem 0.25rem 0; }
+/* One line to the open decision. It sits in the header, so it never covers a message. */
+.pinned { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: var(--tap); margin-top: 0.5rem; padding: 0 0.75rem; border: 1px solid var(--attn); border-radius: 12px; background: var(--attn-bg); color: var(--text); font-size: 0.875rem; text-align: left; cursor: pointer; }
+.pinned .dot { flex: none; margin: 0; }
+.pinned .grow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pin-open { flex: none; color: var(--attn); font-weight: 600; }
+.th-warn { margin: 0.75rem 0 0; }
+
+.msgs { display: flex; flex-direction: column; margin: 0; padding: 0.75rem 0 1rem; list-style: none; }
+.msg { display: flex; flex-direction: column; align-items: flex-start; margin-top: var(--message-gap); }
+.msg.from-person { align-items: flex-end; }
+.msg.from-person + .msg.from-crew, .msg.from-crew + .msg.from-person { margin-top: var(--group-gap); }
+.bubble { max-width: 86%; padding: 10px 14px; border-radius: var(--bubble-radius); font-size: 0.95rem; overflow-wrap: anywhere; }
+.bubble p { margin: 0; }
+.bubble.person { max-width: 80%; background: var(--bubble-person-bg); border-bottom-right-radius: 4px; }
+.bubble.crew { display: flex; gap: 0.6rem; align-items: flex-start; background: var(--bubble-crew-bg); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.bubble.crew .ico { width: 1rem; height: 1rem; margin-top: 0.2rem; }
+.bubble .grow { flex: 1; min-width: 0; }
+.bubble .doc.md { background: var(--bg); }
+.task-title { font-weight: 600; }
+.msg-meta { margin: 0.2rem 0.25rem 0; color: var(--muted); font-size: 0.75rem; }
+details.out > summary, details.more > summary { display: flex; align-items: center; min-height: var(--tap); margin-block: -0.3rem; color: var(--active); font-size: 0.9rem; cursor: pointer; list-style: none; }
+details.out > summary::-webkit-details-marker, details.more > summary::-webkit-details-marker { display: none; }
+details.out[open] > summary, details.more[open] > summary { margin-bottom: 0; }
+.answered { display: flex; gap: 0.5rem; align-items: flex-start; max-width: 86%; margin: 0; padding: 0.25rem 0.9rem; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+.answered .ico { width: 1rem; height: 1rem; margin-top: 0.15rem; }
+/* The step that runs: three dots and the time so far (crew has no live output of a step). Still dots for reduced motion. */
+.typing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--bubble-radius); background: var(--bubble-crew-bg); color: var(--active); font-size: 0.95rem; }
+.typing.stalled { color: var(--attn); }
+.typing.stalled .dots { display: none; }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: var(--typing-dot); height: var(--typing-dot); border-radius: 50%; background: currentColor; opacity: 0.6; }
+
+/* The last card: a decision (accent), a stop (red edge) or the result (green edge). Buttons stack on a phone, each 44 px high. */
+/* min-width 0: a long command scrolls inside its block, never the page. */
+.msg > .dcard { align-self: stretch; min-width: 0; }
+.dcard > * { min-width: 0; }
+.dcard { display: flex; flex-direction: column; gap: 0.6rem; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
+.dcard.attn { border-color: var(--attn); background: color-mix(in srgb, var(--attn-bg) 45%, var(--surface)); }
+.dcard.bad { border-left: 4px solid var(--bad); }
+.dcard.good { border-left: 4px solid var(--good); }
+.dcard h3 { margin: 0; font-size: 1rem; scroll-margin-top: 14rem; }
+.dcard p { margin: 0; }
+.dcard .doc.md { max-height: 18rem; margin: 0; }
+.dcard .park-cmds .cmd-block { white-space: pre; overflow-x: auto; overflow-wrap: normal; background: var(--surface-2); font-size: 0.85rem; }
+.dcard .park-cmds .meta { color: var(--muted); }
+.dcard label { margin: 0; }
+.dcard-do { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.dcard-do .btn { flex: 1 1 8rem; white-space: normal; line-height: 1.2; padding-block: 0.4rem; }
+.dcard-do .btn.primary { flex-basis: 100%; }
+.card-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; margin: 0; font-size: 0.875rem; }
+.card-facts dt { color: var(--muted); font-size: 0.75rem; }
+.card-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+ul.plain { margin: 0; padding-left: 1.1rem; }
+
+.note-bar { position: sticky; bottom: calc(var(--bar) + env(safe-area-inset-bottom)); z-index: 3; margin: 0 -1rem; padding: 0.5rem 1rem 0.6rem; background: var(--bg); border-top: 1px solid var(--line); }
+.note-bar .meta { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.75rem; }
+
+/* Details: a side sheet over the thread (a full sheet on a phone). */
+.drawer { position: fixed; z-index: 20; top: 0; right: 0; bottom: 0; width: min(100%, var(--drawer)); overflow: auto; padding: 0.75rem 1rem calc(1rem + env(safe-area-inset-bottom)); background: var(--surface); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgb(0 0 0 / 0.2); }
+.drawer[hidden] { display: none; }
+.drawer > * + * { margin-top: 0.9rem; }
+.drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.drawer-head h2 { margin: 0; }
+.drawer :is(h2, h3) { font-size: 1rem; }
+.drawer .entry h4 { display: inline; margin: 0; font-size: 0.9rem; }
+.drawer-acts .btn { flex: 1 1 auto; }
+
+@media (prefers-reduced-motion: no-preference) {
+	.dots i { animation: typing 1.2s ease-in-out infinite; }
+	.dots i:nth-child(2) { animation-delay: 0.2s; }
+	.dots i:nth-child(3) { animation-delay: 0.4s; }
+}
+@keyframes typing { 50% { opacity: 1; transform: translateY(-3px); } }
+
+/* A phone: the thread takes the whole screen, with its own back button; the list comes back with it. */
+@media (max-width: 767px) {
+	body:has(#view .thread) { --bar: 0px; }
+	body:has(#view .thread) :is(.top, .tabs) { display: none; }
+	.thread-head { top: 0; }
+}
+/* From a small tablet up: the list (360 px at most) beside the thread (760 px at most). */
+@media (min-width: 768px) {
+	.split { grid-template-columns: min(var(--list-col), 42%) minmax(0, 1fr); }
+	.split-list .composer { bottom: -0.25rem; margin: 1rem 0 0; padding: 0.6rem 0.25rem 0.5rem; }
+	.split .th-back { display: none; }
+	.split .thread-head { margin: 0; padding-left: 0.9rem; border: 1px solid var(--line); border-radius: var(--radius); }
+	.split .note-bar { bottom: calc(var(--bar) + env(safe-area-inset-bottom)); margin: 0; padding: 0.5rem 0 0.75rem; }
+	.dcard-do .btn.primary { flex-basis: auto; order: 9; }
+	.dcard-do { justify-content: flex-end; }
+	.dcard-do .btn { flex: 0 1 auto; }
+}

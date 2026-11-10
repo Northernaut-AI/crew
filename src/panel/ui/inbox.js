@@ -1,6 +1,6 @@
 /**
- * The Jobs page as an inbox: what needs you first, then what runs, then what finished; the stage bar of a job; the one action a card
- * offers; and the five items of the navigation. No DOM access here: the tests import it. Job text goes through esc.
+ * The Jobs page as a thread list: what needs you first, then what runs, then what finished; the stage bar of a job; and the five
+ * items of the navigation. No DOM access here: the tests import it. Job text goes through esc.
  */
 import { parkedLine, parkedOn } from "./asks.js";
 import { esc, isWaiting, stalled, stopText } from "./render.js";
@@ -41,26 +41,14 @@ export function stageBar(job) {
 	return `<ol class="stages" aria-label="Stage">${items.join("")}</ol>`;
 }
 
-/**
- * The action a card offers without opening the job, or null: approve a plan, grant a parked job's commands for its repo, approve a
- * push. Each opens the same confirm sheet as on the job page. Reject and Delete stay on the job page.
- */
-export function primaryAction(job) {
-	if (job.status === "awaiting_plan_approval") return { action: "approve", label: "Approve plan" };
-	if (job.status === "awaiting_push_approval") return { action: "accept", label: "Approve push" };
-	// The sheet's scope starts on "This repo from now on". A park with nothing grantable needs work by hand first.
-	if (parkedOn(job)?.some((c) => !c.why)) return { action: "approve", label: "Grant for this repo" };
-	return null;
-}
-
 const cut = (text, n = 140) => {
 	const line = String(text ?? "").split("\n")[0].trim();
 	return line.length > n ? `${line.slice(0, n)}...` : line;
 };
 
 /**
- * A card's button was drawn from the list as it was: true when the job has moved on since (another status, or other commands to
- * grant), so the sheet would be about something the card did not say. A button with no `data-status` (the job page's) is never stale.
+ * A button was drawn from the list as it was: true when the job has moved on since (another status, or other commands to grant), so
+ * the sheet would be about something the button did not say. A button with no `data-status` (every thread button) is never stale.
  * @param {{ status?: string, asks?: string }} button the button's dataset @param {{ status: string, asksHash?: string }} job the job now
  */
 export const cardStale = (button, job) => button.status !== undefined && (button.status !== job.status || (button.asks ?? "") !== (job.asksHash ?? ""));
@@ -68,7 +56,7 @@ export const cardStale = (button, job) => button.status !== undefined && (button
 /** Why a job waits for you, in one plain line (job text: escape it before it goes on the page). */
 export function waitReason(job) {
 	if (parkedOn(job)) return parkedLine(job);
-	if (stalled(job)) return "No process runs it. Resume or reject it on the job page.";
+	if (stalled(job)) return "No process runs it. Resume or reject it.";
 	if (job.status === "awaiting_plan_approval") return "The plan is ready for you to read.";
 	if (job.status === "awaiting_push_approval") return job.verdict ? `The review says ${job.verdict}. Ready to push.` : "The review is ready. Ready to push.";
 	if (job.status === "needs_human" && job.syncMerge?.files?.length) return `${job.syncMerge.base} moved and conflicts with this branch.`;
@@ -80,8 +68,8 @@ export function waitReason(job) {
 const sameDay = (t, now) => new Date(t ?? NaN).toDateString() === new Date(now).toDateString();
 
 /**
- * The inbox's groups, in this order: Needs you (always, also when empty), push approvals held for the summary (#182), Running,
- * Finished today and Finished earlier. `collapsed`: the group starts folded. Each group keeps the server's order.
+ * The thread list's sections, in this order: Needs you (always, also when empty), push approvals held for the summary (#182), Running,
+ * Done today and Earlier. `collapsed`: the section starts folded. Each keeps the server's order.
  */
 export function inboxGroups(jobs, held = [], now = Date.now()) {
 	const finished = jobs.filter((j) => !isWaiting(j) && j.next !== "watch");
@@ -90,8 +78,8 @@ export function inboxGroups(jobs, held = [], now = Date.now()) {
 		{ key: "needs", title: "Needs you", jobs: jobs.filter((j) => isWaiting(j) && !held.includes(j.id)) },
 		{ key: "held", title: "Waits for the summary", jobs: jobs.filter((j) => isWaiting(j) && held.includes(j.id)), collapsed: true },
 		{ key: "running", title: "Running", jobs: jobs.filter((j) => j.next === "watch") },
-		{ key: "today", title: "Finished today", jobs: today, collapsed: true },
-		{ key: "earlier", title: "Finished earlier", jobs: finished.filter((j) => !today.includes(j)), collapsed: true },
+		{ key: "today", title: "Done today", jobs: today },
+		{ key: "earlier", title: "Earlier", jobs: finished.filter((j) => !today.includes(j)), collapsed: true },
 	].filter((g) => g.key === "needs" || g.jobs.length);
 }
 

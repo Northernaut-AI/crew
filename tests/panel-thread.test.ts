@@ -121,6 +121,7 @@ describe("threadMessages: one thread per job", () => {
 		assert.equal(card.type, "result");
 		assert.equal(card.prUrl, "https://github.com/o/r/pull/12");
 		assert.equal(card.text, "PR opened · APPROVE · $1.20 · 1 discovered issue");
+		assert.equal(card.detail, "APPROVE · $1.20 · 1 discovered issue", "the card's line under its title");
 		assert.deepEqual(cardButtons(j, card), [{ action: "issues", label: "File issues (1)", tone: "plain" }]);
 		assert.equal(last({ ...j, prUrl: "javascript:alert(1)" }).prUrl, undefined, "a link from the job file is used only if it is https");
 	});

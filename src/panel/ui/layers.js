@@ -62,10 +62,10 @@ export function answersHtml(job) {
 	</section>`;
 }
 
-/** The park sheet's choice for a grant: this folder from now on (the default), or only this job. */
-export const grantScope = () => `<fieldset class="flag"><legend>Allow these commands</legend>
-	<div class="row"><input type="radio" name="grant-scope" id="gs-repo" value="repo" checked aria-describedby="gs-help"><label for="gs-repo">This repo from now on</label></div>
-	<div class="row"><input type="radio" name="grant-scope" id="gs-once" value="once" aria-describedby="gs-help"><label for="gs-once">Only this job</label></div>
+/** The park sheet's choice for a grant: this folder from now on (the default), or only this job (`once`: the thread's Allow once). */
+export const grantScope = (once = false) => `<fieldset class="flag"><legend>Allow these commands</legend>
+	<div class="row"><input type="radio" name="grant-scope" id="gs-repo" value="repo" ${once ? "" : "checked "}aria-describedby="gs-help"><label for="gs-repo">This repo from now on</label></div>
+	<div class="row"><input type="radio" name="grant-scope" id="gs-once" value="once" ${once ? "checked " : ""}aria-describedby="gs-help"><label for="gs-once">Only this job</label></div>
 	<p class="flag-help" id="gs-help">From now on: later jobs in this folder may run exactly these commands without asking. Settings lists them, with Remove.</p></fieldset>`;
 
 /**
