@@ -89,7 +89,8 @@ describe("the northernaut-pi pin on both engines", () => {
 		const read = (tool: string, input: Record<string, unknown>) => gateDecision({ tool, cwd: root, role: "worker", input }, gate)?.reason;
 		assert.match(read("read", { path: ".env" }) ?? "", /^Credential file \(blocked: no UI to confirm\): .*\.env \(a credential file\)/);
 		assert.match(read("read", { path: "~/.ssh/id_ed25519" }) ?? "", /^Credential file \(blocked: no UI to confirm\): ~\/\.ssh\/id_ed25519 \(a credential file in the home folder\)/);
-		assert.match(read("read", { path: "/proc/self/environ" }) ?? "", /^Credential file \(blocked: no UI to confirm\): \/proc\/self\/environ \(a process environment file\)/);
+		// Windows has no /proc, and the gate gives no refusal there; the other two reads still run on it.
+		if (process.platform !== "win32") assert.match(read("read", { path: "/proc/self/environ" }) ?? "", /^Credential file \(blocked: no UI to confirm\): \/proc\/self\/environ \(a process environment file\)/);
 		const cc = (tool: string, input: Record<string, unknown>, at = root) => claudeDecision({ tool, input, cwd: at }, ctx([], at), gate);
 		assert.match(cc("Read", { file_path: join(root, ".env") }) ?? "", /^Credential file \(blocked: no UI to confirm\): .*\.env \(a credential file\)/);
 		assert.match(cc("Read", { file_path: join(home, ".ssh", "id_ed25519") }, home) ?? "", /^Credential file \(blocked: no UI to confirm\): .*id_ed25519 \(a credential file in the home folder\)/);
