@@ -109,7 +109,7 @@ describe("claudeDecision: the tool map (#172)", () => {
 		assert.match(decide("Read", { file_path: join(homedir(), ".claude", "skills", "x", "SKILL.md") }) ?? "", /may read only inside the project/, "~/.claude/skills: refused");
 	});
 
-	test("a project root reached through a link (a junction, an 8.3 name, macOS /var): reads through harmless in-project links run, a link to a token config is still refused (#255)", () => {
+	test("a project root reached through a link (a junction, an 8.3 name, macOS /var): reads through harmless in-project links run, a link to a token config is still refused (#255)", { skip: process.platform === "win32" ? "a plain Windows account cannot create file links" : false }, () => {
 		const proj = join(tmp, "real-proj");
 		mkdirSync(join(proj, "nested", ".git"), { recursive: true });
 		writeFileSync(join(proj, "ok.ts"), "export {};\n");
