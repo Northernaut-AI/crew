@@ -16,7 +16,7 @@ export const ASK_NAMES = {
 
 /** The risk the owner reads next to the allowed commands: the same words in the confirm and the page, and a test keeps them. */
 export const ALLOWED_RISK = "Allowed commands run on this machine without asking.";
-export const LIST_RISK = "In list mode a person is asked only for the entries below. Everything else runs, or, when crew's gate cannot check it, is refused with no one asked. Hard refusals never change.";
+export const LIST_RISK = "In list mode a person is asked only for the entries below. Everything else runs, or, when crew's gate cannot check it, is refused with no one asked. Hard refusals never change. With merge not listed, crew merges your own local jobs when its checks pass.";
 
 const SOURCE = { "built-in": "Built-in", gate: "Gate", yours: "Yours" };
 const ACTION = { ask: "Asks you", refuse: "Refused", allow: "Allowed" };
@@ -51,7 +51,7 @@ export function rulesSection(rules, scope) {
 		<fieldset class="choice"><legend>Ask me for</legend>${rules.names.map((n) => `<label class="check"><input type="checkbox" id="s-ask-${esc(n)}" data-ask-name="${esc(n)}" ${ticked.includes(n) ? "checked" : ""}> <code>${esc(n)}</code> <span class="muted">${esc(ASK_NAMES[n] ?? "")}</span></label>`).join("")}</fieldset>
 		<label for="s-ask-patterns">Commands you want to be asked for</label>
 		<textarea id="s-ask-patterns" class="field mono" rows="3" data-initial="${esc(JSON.stringify(rules.askOnly))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-ask-help">${esc(patterns.join("\n"))}</textarea>
-		<p id="s-ask-help" class="muted">One per line: a whole command, or a start with <code>*</code> at the end, for example <code>git push --force*</code> or <code>terraform apply*</code>. Used only in list mode.</p>
+		<p id="s-ask-help" class="muted">One per line: a whole command, or a start with <code>*</code> at the end, for example <code>git push --force*</code> or <code>terraform apply*</code>. Used only in list mode, and only for commands the gate would otherwise refuse.</p>
 		<h3>Allowed commands</h3>
 		<p class="note warn" id="s-allowed-risk">${esc(ALLOWED_RISK)}</p>
 		<label for="s-allowed">${scope ? "For this folder (the entries for all folders apply here too)" : "For all folders"}</label>

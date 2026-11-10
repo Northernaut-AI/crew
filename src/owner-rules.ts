@@ -51,7 +51,7 @@ export const asked = (job: { askOnly?: string[] }, name: string): boolean => !jo
 /** The `askOnly` pattern that makes `command` park in a `list` job, or undefined. */
 export const listedBy = (job: { askOnly?: string[] }, command: string): string | undefined => askPatterns(job.askOnly).find((p) => matchesEntry(p, command));
 
-const HIDDEN = /[^\P{Cc}]|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u;
+const HIDDEN = /[^\P{Cc}]|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Zs} ]|[^\x00-\x7f]/u; // non-ASCII too: a look-alike letter would pass the checks for the real word
 
 /** The characters and words crew refuses in an allowed command, with the fix to say (the grant rules of #180 follow in src/owner-check.ts). */
 const REFUSED: [RegExp, string][] = [
@@ -76,7 +76,7 @@ export function entryProblem(raw: string, strict: boolean): string | undefined {
 	const { base, prefix } = split(raw.trim());
 	if (!base.trim()) return `${shown}: an entry cannot be empty`;
 	if (raw.trim().length > MAX_OWNER_ENTRY_CHARS) return `${shown}: an entry is at most ${MAX_OWNER_ENTRY_CHARS} characters`;
-	if (HIDDEN.test(raw)) return `${shown}: has a character you cannot see (a control, a line break, a tab or an odd space)`;
+	if (HIDDEN.test(raw)) return `${shown}: has a character you cannot see (a control, a line break, a tab, an odd space or a non-ASCII letter)`;
 	if (/[*?[]/.test(base)) return `${shown}: the only wildcard is one * at the very end`;
 	if (!strict) return undefined;
 	const hit = REFUSED.find(([re]) => re.test(base));

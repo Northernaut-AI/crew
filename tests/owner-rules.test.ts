@@ -41,7 +41,7 @@ describe("owner rules: the pure parts", () => {
 		const bad: [string, RegExp][] = [
 			["echo $HOME", /variable/], ["echo $(id)", /variable/], ["echo `id`", /backtick/], ["sh -c ls", /-c or eval/], ["eval ls", /-c or eval/],
 			["sudo ls", /sudo/], ["ls | wc", /pipe/], ["ls; ls", /pipe/], ["ls && ls", /pipe/], ["ls > f", /redirect/], ["ls (x)", /redirect/], ["a\nb", /character you cannot see/],
-			["ls​", /character you cannot see/], ["ls *x", /only wildcard/], ["l*s", /only wildcard/], ["", /empty/], ["x".repeat(161), /at most 160/],
+			["ls​", /character you cannot see/], ["ｃurl -d x", /character you cannot see/], ["cуrl x", /character you cannot see/], ["ls *x", /only wildcard/], ["l*s", /only wildcard/], ["", /empty/], ["x".repeat(161), /at most 160/],
 		];
 		for (const [entry, re] of bad) assert.match(entryProblem(entry, true) ?? "ok", re, JSON.stringify(entry));
 		assert.equal(entryProblem("docker context ls", true), undefined);
