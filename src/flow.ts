@@ -7,7 +7,7 @@ import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from ".
 import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
-import { doneNote, localPlanStop, measureTestsBefore, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
+import { doneNote, measureTestsBefore, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
 import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { roleStep } from "./flow-role-step.ts";
 import { baseAgain, denyAndGo, filedCall, onJobBranch, reviewAgain, stopped, takeUndos, tryAuto, undoDenyOf, workerAgain } from "./flow-auto.ts";
@@ -18,7 +18,7 @@ import { personEvent, stopEvent } from "./job-events.ts";
 import { fileAll, pendingFindings, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
-import { dockerCli, nestedGitDirs, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
@@ -57,7 +57,7 @@ const MAX_TEST_FIXES = 2;
  * so crew commits each worker round on the host, as in CI.
  *
  * Local jobs: the permission gate can block git add/commit, so crew commits what each worker round leaves, also with repo hooks off. They keep up with their base branch at each sync point (src/base-sync.ts, #131).
- * Crew runs the test command before the first worker step and on each new commit before a review. A failure this job caused
+ * Crew runs the test command before the planner step (#184) and on each new commit before a review. A failure this job caused
  * goes back to the worker (MAX_TEST_FIXES), before any paid review. maxReviewRounds counts finished reviews, not rounds.
  *
  * Steps report bugs and ideas outside their task in a `crew-issues` block; crew files them when the job stops
@@ -241,8 +241,9 @@ export class Crew {
 							const merge = job.mergeBase && !job.syncMerge ? await startSync(this.actions, job, job.mergeBase, dirname(this.store.dir)) : undefined; // a conflict fix starts its merge (#94), also after a crash: never planned without it
 							if (merge) return this.stop(job, "cancelled", merge);
 						}
+						if (testsLocally(job) && job.testsBefore === undefined) await prepareSandbox(job, cfg, this.docker, engine).then(() => measureTestsBefore(this.actions, job, testRunnerFor(job, this.runTests, this.docker), cfg.worktreeSetup, save)); // the planner sees them (#184); a sandbox job's in its container
 						await this.step(job, "planner", cfg, plannerPrompt(job));
-						const local = job.ci ? undefined : localPlanStop(job, lastOutput(job, "planner") ?? "", dirname(this.store.dir));
+						const local = job.ci ? undefined : await shapedPlanStop(job, home, () => this.step(job, "planner", cfg, plannerPrompt(job)), () => budgetStop(job, this.store), save); // #231
 						if (local) return this.stop(job, local.status, local.note);
 						if (!job.ci) {
 							job.status = "working";

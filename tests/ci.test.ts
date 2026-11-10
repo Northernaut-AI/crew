@@ -19,6 +19,7 @@ import { CREW_ALWAYS_TIER2, excludeProblem } from "../src/tier2-lists.ts";
 import { Store } from "../src/store.ts";
 import { type CrewSettings, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, saveSettings } from "../src/settings.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
+import { PLAN6 } from "./fake-crew.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "crew-ci-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -672,7 +673,7 @@ describe("crew run --ci: the flow", () => {
 	});
 
 	test("interactive jobs are unchanged: no reproducer, no test runs, waits for plan approval", async () => {
-		const { crew, engine, testRuns, dir } = ci();
+		const { crew, engine, testRuns, dir } = ci({ replies: { planner: [PLAN6] } }); // the planner template's plan (#231)
 		const job = await crew.start("t", dir);
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.equal(job.ci, undefined);

@@ -30,7 +30,9 @@ A reviewer gets the plan, the task, the test result, and the last review. Crew a
 | After the first review, less can block. | An open `[must]` item of the last review, or a problem that the new changes caused. A new point on code the last review read goes to an issue, unless it is a security problem. |
 | All other points go to `crew-issues`. | Crew files them as issues. See [Issues a job finds](issues.md). |
 
-These rules are text for the model, except the first: crew enforces the first rule itself.
+These rules are text for the model, except the first: crew enforces the first rule itself. The reviewer also gets the approved plan's `Out of scope:` and `Verify:` lines, fenced as data (#184).
+
+**The plan's shape (#231).** A local job's plan must have the planner template's table, `| # | Step | Files | Test | Tier | Done when |`: at least one numbered row, 6 cells in each, a Tier of 0, 1 or 2, and the Files, Test and Done when cells filled in, then the `Out of scope:` and `Verify:` lines. Crew reads the Files and Tier cells by position for its plan-time Tier 2 check and its stop list. A plan of another shape gets one automatic first answer (below); a second one waits for you at `awaiting_plan_approval`, also when the plan approval is skipped: approve goes on with the plan as it is, reject cancels the job. What the first plan stops for still stops the job, also when the answer is cut off and you resume the job: crew saves the fix message and the first plan's stop on the planner step before it sends the message. A job already over its cap stops `over_budget` before the answer; a resume under a higher cap still gets it. Two choices differ from the issue: a Tier of 0 is accepted, as the planner skill's template has 0, 1 and 2 (a docs-only step is Tier 0), and a CI job's plan is not checked here, because a CI planner may write a Tier 2 proposal in prose, which ends as a proposal. A `|` inside backticks, or written `\|`, still ends a cell, as the plan-time Tier 2 check reads it, so the error says to write the cell without one.
 
 ## Local jobs: commits and tests
 
@@ -38,9 +40,9 @@ The permission gate can block `git commit` and test commands in a step, so crew 
 
 - Crew commits what each worker round leaves, as the fixed crew identity, with repo hooks off. A worker that committed leaves nothing to commit.
 - Crew reads the test command once at the start (`product-pack.yml` `commands.test`, else the `test` script in `package.json`).
-- Crew runs the test command before the first worker step. If it fails there, the suite cannot block the job, and the reviewer is told.
+- Crew runs the test command before the planner step, and the planner is told the result (#184), and that a failure from before the change is not part of the task. If it fails there, the suite cannot block the job, and the reviewer is told. In a worktree with no `worktreeSetup`, the note that the tests could not run there comes at the first stop after it, the plan's.
 - Crew runs it again on each new commit, before the review. A failure goes back to the worker, with the end of the output, at most 2 times. Then the job stops at `needs_human`.
-- A job with a `sandbox` does not get these test runs: they would run the worker's code on the host.
+- A job with a `sandbox` runs these tests in its container (`docker exec`, `CI=1`), never on the host: there they would run the worker's code with your login.
 
 `maxReviewRounds` counts finished reviews. Test fixes and approvals do not use it up. After the limit, each `crew approve` buys one worker step and one review.
 
@@ -250,6 +252,7 @@ The judge makes at most 3 model calls in a job, never for a CI, fix or board job
 | The reviewer gave no verdict | The reviewer again, in a new round (a fresh session) | `reviewer gave no verdict` |
 | The worker made no commit | The worker again. When the worker's report ends with `Task: done` and the job branch already has the job's work (a diff since where the worker started) that no review read at this commit, the review is next instead (#221): no other worker round. Not in a test-fix round: the tests still fail, so the worker gets the one retry. For a fix job, the job's work is what its own workers changed, not the PR author's commits. | `worker made no new commits` |
 | A step left the job branch | Crew checks the job branch out again, only when the branch the step went to existed at the step's start with the same tip, or a detached HEAD has no commit beyond the job branch (git refuses when the checkout would overwrite changes) | `worker left branch`, `the reviewer left branch` |
+| A local job's plan does not have the planner template's shape (#231) | The planner's session goes on with the exact errors, once (saved on the step first, so a resume goes on with it); not over the job's cap | `crew cannot read the plan as the planner template`: the job waits at `awaiting_plan_approval` |
 
 **Deny and continue (#221).** A worker round that parks only on checks the gate refused as unchecked, after the task is done, does not call you. Crew denies those commands for the job, as your reject does (later steps are told not to run them; nothing is kept in `decisions.jsonl`), and the review is next. All of these must hold, else the job parks as before:
 

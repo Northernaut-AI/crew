@@ -9,7 +9,7 @@ import { RouterEngine } from "../src/engines/claude.ts";
 import { configModels, jobGateProven, LIVE_CHECK_FAILED, runsOnClaudeCode, stepModels } from "../src/gate-proof.ts";
 import { DEFAULTS } from "../src/config.ts";
 import type { Engine, Step } from "../src/types.ts";
-import { tinyCrew } from "./fake-crew.ts";
+import { PLAN6, tinyCrew } from "./fake-crew.ts";
 
 /** The interactions of the combined branch (F: #188, #116, #189; B: #177, #178; #220: #195), ADR 0024's last update. */
 
@@ -99,7 +99,7 @@ describe("auto merge and engines: the proof of the gate on the job's engine", ()
 		const unseen = () => {
 			throw new Error("the permission gate did not see 1 tool call (t1): the step may have run a tool unchecked, so crew refuses its result");
 		};
-		const t = tinyCrew({ planner: [unseen, "| # | Step | Files | Test | Risk |"] });
+		const t = tinyCrew({ planner: [unseen, PLAN6] });
 		const failed = await t.crew.start("task", "/repo");
 		assert.equal(failed.status, "failed");
 		assert.equal(t.store.load(failed.id).gateUnseen, true);
@@ -279,7 +279,7 @@ describe("fix round 1: a failed live check drops the skips that only the proof t
 		const unseen = () => {
 			throw new Error("the permission gate did not answer tool call t1 before it ran: crew stopped the step");
 		};
-		const t = tinyCrew({ planner: ["| # | Step | Files | Test | Risk |"], worker: [unseen, "did it"], reviewer: ["Verdict: APPROVE"] }, { cfg: allClaude });
+		const t = tinyCrew({ planner: [PLAN6], worker: [unseen, "did it"], reviewer: ["Verdict: APPROVE"] }, { cfg: allClaude });
 		const failed = await t.crew.start("task", "/repo", { engine: "claude", skipPlanApproval: true, skipPushApproval: true, skipsByProof: ["plan", "push"] });
 		assert.equal(failed.status, "failed", failed.note);
 		assert.equal(failed.steps.filter((s) => s.role === "planner").length, 1, "the plan was skipped by the proof, before the failure");
@@ -307,7 +307,7 @@ describe("fix-INT1: a Claude Code job's models are the ones its config had at th
 	test("a worker's edit of the models in .crew.json does not move a later step to Pi, or change the proof", async () => {
 		const cfg = { ...DEFAULTS, models: Object.fromEntries(Object.keys(DEFAULTS.models).map((r) => [r, CLAUDE])) as typeof DEFAULTS.models, fallbacks: {} };
 		const t = tinyCrew({
-			planner: ["| # | Step | Files | Test | Risk |"],
+			planner: [PLAN6],
 			worker: [() => ((cfg.models = { ...cfg.models, reviewer: "openrouter/x" }), t.actions.commit("w1"), { text: "did it", cost: 0.1 })], // the worker wrote .crew.json
 			reviewer: ["Verdict: APPROVE"],
 		}, { cfg });
@@ -419,7 +419,7 @@ describe("after crew itself crashed during a Claude Code step, one resume is eno
 		const crashed = () => {
 			throw Object.assign(new Error("the last attempt of this planner step ended with crew itself (crew was stopped or crashed) before Claude Code gave its result: crew could not finish the live check of its tool calls, so crew refuses its result"), { crashedAttempt: true });
 		};
-		const t = tinyCrew({ planner: [crashed, "| # | Step | Files | Test | Risk |"] }, { cfg: allClaude });
+		const t = tinyCrew({ planner: [crashed, PLAN6] }, { cfg: allClaude });
 		const job = await t.crew.start("task", "/repo", { engine: "claude", skipPlanApproval: true, skipsByProof: ["plan"] });
 		assert.equal(job.status, "awaiting_plan_approval", "no failure: the plan was made, and it waits for a person");
 		assert.equal(t.engine.calls.filter((c) => c.role === "planner").length, 2);

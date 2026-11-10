@@ -8,6 +8,19 @@ import { Store } from "../src/store.ts";
 import type { Actions, Engine, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
+/** A plan in the planner skill's template (#184, #231): crew reads it, so the plan-shape check asks the planner nothing more. */
+export const PLAN6 = [
+	"## Plan: t",
+	"| # | Step | Files | Test | Tier | Done when |",
+	"|---|------|-------|------|------|-----------|",
+	"| 1 | test | tests/a.test.ts | a fails | 1 | a test fails first |",
+	"| 2 | fix | src/a.ts | a passes | 1 | a test passes |",
+	"",
+	"Tier 2 steps: none",
+	"Out of scope: none",
+	"Verify: npm test",
+].join("\n");
+
 /** A small fake of git and GitHub for the budget and fallback tests: one branch, a worker commits, a push lands. */
 export class TinyActions implements Actions {
 	branch = "";

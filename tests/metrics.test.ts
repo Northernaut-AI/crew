@@ -9,7 +9,7 @@ import { statsMain } from "../src/stats-cli.ts";
 import { CAUSE_LABELS, outcomesHtml, outcomeRows } from "../src/panel/ui/metrics.js";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/types.ts";
-import { tinyCrew } from "./fake-crew.ts";
+import { tinyCrew, PLAN6 } from "./fake-crew.ts";
 
 const NOW = new Date("2026-11-08T12:00:00Z");
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
@@ -169,7 +169,7 @@ describe("outcome metrics over a window", () => {
 
 describe("the flow records stops and answers", () => {
 	test("plan and push approvals are two touches; a no-verdict stop rejected is one more", async () => {
-		const { crew, store } = tinyCrew({ planner: ["PLAN", "PLAN"], worker: ["did it", "did it"], reviewer: ["Verdict: APPROVE", "no verdict here", "still none"] }, { settings: { autoAnswer: false } });
+		const { crew, store } = tinyCrew({ planner: [PLAN6, PLAN6], worker: ["did it", "did it"], reviewer: ["Verdict: APPROVE", "no verdict here", "still none"] }, { settings: { autoAnswer: false } });
 		const a = await crew.start("t", "/repo");
 		await crew.approve(a.id);
 		const done = await crew.approve(a.id);
