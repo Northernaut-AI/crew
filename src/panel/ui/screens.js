@@ -44,7 +44,7 @@ async function jobsScreen() {
 	if (!isSplit()) return state.jobId ? threadScreen(state.jobId) : jobList();
 	const shown = state.jobId ?? (await autoJob());
 	const [list, detail] = await Promise.all([jobList(), shown ? threadScreen(shown) : `<p class="empty">Nothing needs you. Choose a thread from the list.</p>`]);
-	return `<div class="split"><div class="split-list" data-scroll="list">${list}</div><div class="split-detail">${detail}</div></div>`;
+	return `<div class="split"><div class="split-list" data-scroll="list" data-pane>${list}</div><div class="split-detail" data-pane>${detail}</div></div>`;
 }
 
 /** A job as a log row names it: its title as the link, its id after it (#228: rows showed only the id). A job deleted since shows its id. */

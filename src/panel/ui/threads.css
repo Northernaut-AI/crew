@@ -163,8 +163,8 @@ html:has(#view .thread) { scroll-padding: 10rem 0 8rem; }
 	.dcard-do { justify-content: flex-end; }
 	.dcard-do .btn { flex: 0 1 auto; }
 }
-/* A phone on its side: sticky header, note field and composer would leave no room for the messages, so they scroll with the page. */
-@media (max-height: 500px) {
+/* A phone on its side, or text at 200% (the screen is under 30 rem high): sticky header, note field and composer would leave no room for the messages, so they scroll with the page. */
+@media (max-height: 500px), (max-height: 30rem) {
 	.thread-head, .note-bar, .composer { position: static; }
 	html:has(#view .thread) { scroll-padding: calc(var(--top) + 0.5rem) 0 calc(var(--bar) + 0.5rem); }
 }
