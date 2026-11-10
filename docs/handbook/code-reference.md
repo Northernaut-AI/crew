@@ -1237,7 +1237,7 @@ One trial step under a run's own cap, shared by `crew improve` and `crew bench` 
 
 ## src/improve/test-check.ts
 
-The test check of crew improve (#187, ADR 0026), moved out of `src/improve/index.ts` for the file limit.
+The test check of crew improve (#187, ADR 0026), moved out of `src/improve/index.ts` for the file limit. Tier 2: it decides when repository code runs, as `src/improve/checks.ts` does.
 
 | Name | Purpose |
 | --- | --- |
