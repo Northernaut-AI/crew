@@ -96,7 +96,7 @@ describe("crew's spending cap for all jobs (#112)", () => {
 	test("two jobs, the cap between their costs: the second stops over budget with the cap's note, no third starts, and a job's own cap cannot lift it", async () => {
 		const m = tinyCrew({ planner: [PLAN6, PLAN6], worker: ["W", "W"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] }, { settings: { spendCapUsd: 0.35, spendWindow: "total" } });
 		const first = await m.crew.approve((await m.crew.start("one", "/repo")).id);
-		assert.equal(first.status, "awaiting_push_approval", first.note);
+		assert.equal(first.status, "awaiting_push_approval", first.note ?? "(none)");
 		assert.ok(Math.abs(first.costTotal - 0.3) < 1e-9);
 		const second = await m.crew.start("two", "/repo");
 		assert.equal(second.status, "awaiting_plan_approval", "under the cap when it started");
@@ -173,7 +173,7 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 		const started = await m.crew.start("t", "/repo", { costCap: 0.25 });
 		const job = await m.crew.approve(started.id);
 		assert.match(out, /cost cap set to \$10: the process that runs this job takes it at its next check, with no restart/);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.equal(job.costCap, 10);
 		assert.ok(job.costTotal > 0.25, "it went past the old cap");
 		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer", "worker", "reviewer"]);
@@ -300,7 +300,7 @@ describe("review fixes: the caps (#112, #113)", () => {
 		sendCostCap(m.store.dir, over.id, 10);
 		const job = await m.crew.resume(over.id);
 		assert.equal(job.costCap, 10);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.ok(!existsSync(join(m.store.dir, `${over.id}.cap`)));
 	});
 
@@ -414,7 +414,7 @@ describe("spending reservations: concurrent steps and the spending cap (#200)", 
 		const held = await reserveBudget(job("j202611080000aaaa"), planner("a"), m.store);
 		assert.equal(held.usd, 2);
 		const pi = await m.crew.start("pi job", "/repo");
-		assert.equal(pi.status, "awaiting_plan_approval", pi.note);
+		assert.equal(pi.status, "awaiting_plan_approval", pi.note ?? "(none)");
 		assert.equal(m.engine.calls[0].budgetUsd, 0, "its request still says what a budgeted step would get");
 		assert.equal(existsSync(reservationsFile(m.home)) && openReservations(m.home).length, 1, "a Pi step reserves nothing");
 		await held.release();

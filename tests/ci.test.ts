@@ -165,7 +165,7 @@ describe("crew run --ci: park and ask (#101)", () => {
 		const run = engine.runStep.bind(engine);
 		engine.runStep = async (req) => ({ ...(await run(req)), asks: [{ command: "npm run lint", reason: "Unchecked command (Jev unavailable)" }] });
 		const job = await start();
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.equal(job.pendingCommands, undefined);
 		assert.equal(job.gateWarning, undefined, "no #69 warning in CI");
 		assert.ok(engine.calls.every((c) => !c.allowedCommands?.includes("npm run lint")));
@@ -387,7 +387,7 @@ describe("crew run --ci: the flow", () => {
 	test("happy path: no approvals; crew's own test run fails before and passes after; draft PR with evidence section", async () => {
 		const { engine, actions, testRuns, start } = ci();
 		const job = await start();
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.deepEqual(roles(engine), ["planner", "reproducer", "worker", "reviewer"]);
 		for (const c of engine.calls) assert.deepEqual(c.allowedCommands, ["npm ci", "npm test"], `${c.role} gets the pack's commands for the gate`);
 		assert.deepEqual(testRuns, ["npm test", "npm test"]);
@@ -422,7 +422,7 @@ describe("crew run --ci: the flow", () => {
 		].join("\n");
 		const { actions, start } = ci({ replies: { planner: [`${PLAN}\n\nWaiting for "go".`], reviewer: [review] } });
 		const job = await start();
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		const body = actions.prs[0].body;
 		const summaryAt = body.indexOf("## Summary\n\nWhat was wrong: totals skip tax.");
 		assert.ok(summaryAt > 0 && summaryAt < body.indexOf("## Evidence"), "the summary leads");
@@ -448,7 +448,7 @@ describe("crew run --ci: the flow", () => {
 		assert.equal((await skipped.start()).note, "scenario tests: a test is skipped, focused or todo in tests/bug.test.ts");
 		const ok = ci();
 		job = await ok.start();
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		const body = ok.actions.prs[0].body;
 		assert.match(body, /## Test in staging\n[\s\S]*- \[ \] \*\*S1: Exactly 10 pens\*\*\n {2}- Steps: Add pens to the cart, open checkout\n {2}- Data: 10 pens at 1\.00\n {2}- Expected: Total 9\.00\n- \[ \] \*\*S2: 9 pens\*\*/);
 		assert.match(body, /Every scenario has its test \(`scenario-1`, `scenario-2`\)/);
@@ -539,7 +539,7 @@ describe("crew run --ci: the flow", () => {
 			return orig(req);
 		};
 		const job = await start();
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.deepEqual(actions.commits, ["test: reproduce the reported bug (crew)", "fix: make the reproduction test pass (crew round 1)", "fix: make the reproduction test pass (crew round 2)"]);
 		assert.equal(job.ci?.reproSha, actions.history[1].sha);
 		assert.deepEqual(await actions.changedFiles("", "base", job.ci!.reproSha!), ["tests/bug.test.ts", "tests/helper.ts"]);
@@ -594,7 +594,7 @@ describe("crew run --ci: the flow", () => {
 		const ok = ci({ work: ["src/app.ts", "tests/bug.test.ts"] });
 		ok.actions.testEdit = '+test("9 items pay full price", () => {\n+  expect(total(9)).toBe(900);\n+});';
 		const job = await ok.start();
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		const bad = ci({ work: ["src/app.ts", "tests/bug.test.ts"] });
 		bad.actions.testEdit = '+test.only("other", () => {});';
 		assert.match((await bad.start()).note ?? "", /tests\/bug\.test\.ts \(adds a skip, only or todo\)/);
@@ -1058,7 +1058,7 @@ describe("crew run --ci --handoff and crew publish (real git, local bare remote)
 		});
 		assert.equal(a.code, 0);
 		const r = JSON.parse(readFileSync(a.result, "utf8"));
-		assert.equal(r.status, "ready", r.reason);
+		assert.equal(r.status, "ready", r.reason ?? "(none)");
 		assert.equal(g(a.dir, "log", "--format=%s|%an|%ce", `trunk..${r.branch}`), [
 			"fix: make the reproduction test pass (crew round 1)|Northernaut fix team|fix-team@users.noreply.github.com",
 			"test: reproduce the reported bug (crew)|Northernaut fix team|fix-team@users.noreply.github.com",

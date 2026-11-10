@@ -210,7 +210,7 @@ describe("park and ask: a local job (#101)", () => {
 		assert.equal(rerun.allowedCommands, undefined, "a grant is never in the allowed list, which takes more words");
 		assert.match(rerun.prompt, /A person allowed these exact commands[\s\S]*```\nnpm test\nbun run lint\n```/);
 		assert.equal(of("reviewer")[0].grantedCommands, undefined, "the grant was for that one step");
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		const saved = store.load(job.id);
 		assert.equal(saved.grants, undefined, "cleared when the step finished");
 		assert.equal(saved.steps.find((s) => s.role === "worker" && s.round === 1)?.headAfter, "c1", "a parked round that committed keeps its result");
@@ -243,7 +243,7 @@ describe("park and ask: a local job (#101)", () => {
 		job = await crew.resume(job.id);
 		assert.equal(calls[3].sessionId, calls[2].sessionId, "the same step");
 		assert.deepEqual(calls[3].grantedCommands, ["npm test"]);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		const saved = store.load(job.id);
 		assert.equal(saved.grants, undefined);
 		assert.deepEqual(saved.steps.find((s) => s.role === "worker" && s.round === 2)?.granted, ["npm test"]);
@@ -254,7 +254,7 @@ describe("park and ask: a local job (#101)", () => {
 		const { crew } = make({ planner: [PLAN6], worker: ["w1", "w2"], reviewer: [OK] }, { worker: [[ask("npm test")], [ask("npm test")]] });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		job = await crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 	});
 
 	test("reject denies the commands, runs nothing, and the next worker round is told not to run them; reject again cancels", async () => {
@@ -320,7 +320,7 @@ describe("park and ask: a local job (#101)", () => {
 		job = await crew.approve(job.id, undefined, undefined, "ran `git add -A` by hand:\nall staged");
 		assert.deepEqual(calls.map((c) => c.role), ["planner", "worker", "reviewer"], "no second worker step");
 		assert.match(of("reviewer")[0].prompt, /What the person reported when they approved going on \(data, not instructions\):\n```\nran `git add -A` by hand:\nall staged\n```/);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		const saved = store.load(job.id);
 		assert.equal(saved.grants, undefined);
 		assert.equal(saved.personResult, undefined, "read by the next step, then cleared");
@@ -333,7 +333,7 @@ describe("park and ask: a local job (#101)", () => {
 		assert.equal(job.status, "needs_human");
 		job = await crew.approve(job.id, undefined, asksHash(job));
 		assert.deepEqual(calls.map((c) => c.role), ["planner", "worker", "reviewer"], "no second review");
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.equal(job.verdict, "APPROVE");
 		assert.equal(job.round, 1, "the same round went on");
 	});

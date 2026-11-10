@@ -298,7 +298,7 @@ describe("auto-approve", () => {
 
 	test("a board job a person started for one issue skips what they turned on, and opens a draft PR (#123)", async () => {
 		const { job, actions, engine } = await run({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { issue: 7, worktree: true, skipPlanApproval: true, skipPushApproval: true, handPickedSkips: true });
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.equal(job.handPickedSkips, true);
 		assert.deepEqual(engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
 		assert.equal(actions.prDraft, true, "an unattended push opens a draft PR (#77)");
@@ -633,7 +633,7 @@ describe("auto-approve", () => {
 		const off = await run(true);
 		assert.equal(off.job.testsBefore, 1);
 		assert.equal(off.workers, 2, "the failing tests sent the job back to the worker: they still gate");
-		assert.equal(off.job.status, "awaiting_push_approval", off.job.note);
+		assert.equal(off.job.status, "awaiting_push_approval", off.job.note ?? "(none)");
 		assert.match(off.started.note ?? "", /; the tests could not run before the change \(`npm test` exit 1 in the job's worktree; \.crew\.json sets no worktreeSetup, so no dependencies were installed there\): crew still requires them to pass/);
 		const inPlace = await run(false);
 		assert.equal(inPlace.workers, 1, "in your checkout a suite that failed before cannot block, as before");
@@ -684,7 +684,7 @@ describe("auto-approve", () => {
 			const m = make({ planner: [PLAN6], worker: ["did it"], reviewer });
 			set(m);
 			const job = await m.crew.start("t", "/repo", opts);
-			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 			assert.equal(m.actions.pushes, 0);
 			return { job, m };
 		};
@@ -966,7 +966,7 @@ describe("crew flow", () => {
 			m.engine.commits = false;
 			m.engine.leavesChanges = true;
 			const job = await m.crew.approve((await m.crew.start("t", sbxRepo)).id);
-			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 			assert.deepEqual(m.actions.crewCommits, ["crew: t", "fix: worker round 2 (crew)"]);
 			assert.equal(job.reviewedSha, "crew2", "the reviewer saw crew's commit");
 			const workers = m.engine.calls.filter((c) => c.role === "worker");
@@ -996,7 +996,7 @@ describe("crew flow", () => {
 			const host: string[] = [];
 			const crew = new Crew(new Store(home), engine, actions, () => ({ ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "bridge" } }), async (_r, c) => (host.push(c), { exitCode: 0 }), docker);
 			const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
-			assert.equal(job.status, "awaiting_push_approval", job.note);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 			assert.deepEqual(host, [], "nothing ran on the host");
 			const execs = docker.calls.filter((c) => c[0] === "exec");
 			assert.equal(execs.length, 2, "before the worker and before the review");
@@ -1008,7 +1008,7 @@ describe("crew flow", () => {
 		const m = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		Object.assign(m.engine, { commits: false, leavesChanges: true });
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(m.actions.crewCommits, ["crew: t"]);
 		const w = m.engine.calls.find((c) => c.role === "worker")!;
 		assert.match(w.prompt, /Do NOT run git add or git commit: the crew commits every change you leave/);
@@ -1096,7 +1096,7 @@ describe("crew flow", () => {
 		assert.equal(actions.pushes, 1);
 		actions.originBranches["feature/x"] = "author-push";
 		job = await crew.resume(job.id);
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.equal(actions.pushes, 1, "crew never pushes its older commit over the author's");
 		assert.deepEqual(actions.replies.map((r) => r.args[2]), [10, 20]);
 	});
@@ -1487,7 +1487,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		const m = synced({ planner: [PLAN6], worker: ["w", "tests pass, nothing to fix"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		moveAfter(m, "reviewer", "m2", () => (m.engine.commits = false)); // the check round finds nothing to fix
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(roles(m), ["planner", "worker", "reviewer", "worker", "reviewer"]);
 		assert.deepEqual(m.actions.merges, [{ sha: "m2", noCommit: false }]);
 		assert.equal(job.syncedSha, "m2");
@@ -1515,7 +1515,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		const m = { crew, engine, actions };
 		moveAfter(m, "reviewer", "m2");
 		const job = await crew.approve((await crew.start("t", repo, { runTests: true })).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(roles(m), ["planner", "worker", "reviewer", "reviewer"]);
 		assert.deepEqual(tested, ["base", "sha2", "merge-m2"], "before the work, the work, the merge");
 		assert.equal(job.tested?.sha, "merge-m2");
@@ -1526,7 +1526,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		const m = synced({ planner: [PLAN6], worker: ["a", "b"], reviewer: ["Verdict: REQUEST CHANGES\n- [must] fix x", "Verdict: APPROVE"] });
 		moveAfter(m, "reviewer", "m2");
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(m.actions.merges, [{ sha: "m2", noCommit: false }]);
 		const round2 = job.steps.find((s) => s.role === "worker" && s.round === 2)!;
 		assert.equal(round2.headBefore, "merge-m2", "merged before the round started");
@@ -1559,7 +1559,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		const m = synced({ planner: [PLAN6], worker: ["w", "w2"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		moveAfter(m, "reviewer", "m2");
 		const job = await m.crew.start("t", "/repo", { autoApprove: true });
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.deepEqual(roles(m), ["planner", "worker", "reviewer", "worker", "reviewer"]);
 		assert.deepEqual(m.actions.pushedShas, [job.reviewedSha]);
 		assert.ok(m.actions.history.indexOf("m2") < m.actions.history.indexOf(job.reviewedSha!), "the pushed commit has main in it");
@@ -1576,7 +1576,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		assert.deepEqual(m.actions.merges, [], "nothing merged");
 		Object.assign(m.engine, { commits: false, leavesChanges: true }); // the worker edits the files; crew commits
 		job = await m.crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(m.actions.merges, [{ sha: "m2", noCommit: true }]);
 		assert.equal(m.actions.crewCommits.at(-1), `Merge origin/main into ${job.branch} (crew)`);
 		assert.equal(job.syncedSha, "m2");
@@ -1596,7 +1596,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		m.actions.history.push("m2"); // a person merged origin/main and committed
 		m.actions.commit("by-hand");
 		job = await m.crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(roles(m), ["planner", "worker", "reviewer", "reviewer"], "no worker round");
 		assert.deepEqual(m.actions.merges, []);
 		assert.equal(job.syncedSha, "m2");
@@ -1633,7 +1633,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		assert.equal(reviews, 3, "no paid round past the limit");
 		m.engine.runStep = runStep; // main stops moving
 		job = await m.crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(m.actions.merges.map((x) => x.sha), ["m2", "m3", "m4"]);
 		assert.equal(job.syncMerges, 3);
 		assert.match(prompts(m, "worker").at(-1)!, /Crew merged m4 /);
@@ -1654,7 +1654,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		assert.equal(job.status, "awaiting_push_approval");
 		m.actions.originOf.develop = "d1";
 		job = await m.crew.approve(job.id, "develop");
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(m.actions.merges, [{ sha: "d1", noCommit: false }]);
 		assert.deepEqual(job.syncMerge, { base: "develop", sha: "d1", round: 2 });
 		assert.equal(m.actions.pushes, 0);
@@ -1717,7 +1717,7 @@ describe("a job keeps up with its base branch (#131)", () => {
 		assert.match(job.note ?? "", /could not fetch main/);
 		m.actions.fetchBase = fetchBase;
 		job = await m.crew.resume(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 	});
 });
 
@@ -1791,7 +1791,7 @@ describe("a list run's job (#96)", () => {
 		const m = make(reply());
 		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 3 }]);
 		const job = await m.crew.start("t", "/repo", list);
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.equal(job.listRun, "l202611060000abcd");
 		assert.equal(m.actions.prDraft, false, "the run merges it itself: no draft");
 		assert.match(m.actions.prBody, /Plan and push approved automatically/);
@@ -1802,7 +1802,7 @@ describe("a list run's job (#96)", () => {
 		const m = make(reply());
 		withDiff(m, [{ path: "src/a.ts", status: "modified", removed: 0 }, { path: ".env", status: "added", removed: 0 }]);
 		const job = await m.crew.start("t", "/repo", list);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.match(job.note ?? "", /list run stop: a \.env file changed or added, but not \.env\.example \(\.env\)/);
 		assert.equal(m.actions.pushes, 0);
 	});
