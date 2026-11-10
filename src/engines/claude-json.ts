@@ -38,6 +38,25 @@ const sameFolder = (a: string, b: string) => {
 	return key(a) === key(b);
 };
 
+/** The text of a tool_result's content when it is one string or exactly one text block, as Claude Code writes a refusal; anything else is undefined (M1 of #274's review: no joining, no padding). */
+function refusalText(content: unknown): string | undefined {
+	if (typeof content === "string") return content;
+	const only = Array.isArray(content) && content.length === 1 ? (content[0] as { type?: unknown; text?: unknown }) : undefined;
+	return only?.type === "text" && typeof only.text === "string" ? only.text : undefined;
+}
+
+/**
+ * Whether a tool_result is Claude Code's refusal of an unknown skill, so the call never ran (#266): the call is to the `Skill` tool, and the
+ * whole content is one `<tool_use_error>` wrapper around `Unknown skill: ...`. Nothing else is exempt. Other refusals start with text the model
+ * can write (Write's validation message starts with its raw `file_path`, so `InputValidationError: ` could be faked), and Edit, Write, Read
+ * and NotebookEdit check the host file system in `validateInput`, before crew's hook: their refusals are a probe outside the project. This
+ * reads Claude Code's own wording (2.1.322): the CI pin (flag contract test) is what notices a change.
+ */
+function neverRan(tool: unknown, content: unknown): boolean {
+	const body = /^<tool_use_error>((?:(?!<\/?tool_use_error>)[\s\S])*)<\/tool_use_error>$/.exec(refusalText(content) ?? "")?.[1];
+	return tool === "Skill" && body !== undefined && body.startsWith("Unknown skill: ");
+}
+
 export class ClaudeJsonCollector {
 	private buf = "";
 	/** `plugin`: crew's plugin folder; `skills`: the skills crew put in it. The init event may list no other plugin or skill (#195). */
@@ -108,7 +127,7 @@ export class ClaudeJsonCollector {
 		} catch {
 			return; // not an event: Claude Code prints only JSON lines here, and the tail keeps it for an error
 		}
-		const blocks = Array.isArray(ev.message?.content) ? (ev.message.content as { type?: unknown; id?: unknown; name?: unknown; tool_use_id?: unknown; input?: unknown }[]) : [];
+		const blocks = Array.isArray(ev.message?.content) ? (ev.message.content as { type?: unknown; id?: unknown; name?: unknown; tool_use_id?: unknown; input?: unknown; is_error?: unknown; content?: unknown }[]) : [];
 		if (ev.type === "system" && ev.subtype === "init") {
 			this.sessionStarted = true;
 			this.checkInit(ev.plugins, ev.skills);
@@ -125,7 +144,16 @@ export class ClaudeJsonCollector {
 			}
 		} else if (ev.type === "user") {
 			// The strictest order Claude Code's stream allows: crew's hook answered this call before its result.
-			for (const b of blocks) if (b?.type === "tool_result" && typeof b.tool_use_id === "string" && !this.answered.has(b.tool_use_id)) this.stop(`the permission gate did not answer tool call ${b.tool_use_id} before it ran: crew stopped the step`);
+			for (const b of blocks) {
+				if (b?.type !== "tool_result" || typeof b.tool_use_id !== "string" || this.answered.has(b.tool_use_id)) continue;
+				// Claude Code's own input check (an unknown skill, a bad input) refuses the call before any hook: the tool never ran (#266).
+				if (b.is_error === true && neverRan(this.inputs.get(b.tool_use_id)?.tool, b.content)) {
+					this.toolUses.delete(b.tool_use_id);
+					this.inputs.delete(b.tool_use_id);
+				} else {
+					this.stop(`the permission gate did not answer tool call ${b.tool_use_id} before it ran: crew stopped the step`);
+				}
+			}
 		}
 	}
 

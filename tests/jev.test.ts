@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_MS, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
@@ -21,6 +21,14 @@ import { tempDir } from "./helpers/temp.ts";
 /** #205: Jev for the Claude Code and durable engines: the Pi gate's decision, the key, the broker and the hook's client. No network, no real Jev. */
 const tmp = tempDir("crew-jev-");
 const UNCHECKED = (c: string) => `Unchecked command (blocked: no UI to confirm): ${c}`;
+
+/** A channel that accepts and never answers. `close` ends its open connections too: `server.close()` alone waits for them, and a test that leaves one open never ends on macOS (#269). */
+async function silentChannel(channel: string): Promise<{ close(): void }> {
+	const open = new Set<Socket>();
+	const server = createServer((s) => (open.add(s), s.on("error", () => undefined), s.on("close", () => open.delete(s))));
+	await new Promise<void>((r) => server.listen(channel, r));
+	return { close: () => (server.close(), open.forEach((s) => s.destroy())) };
+}
 
 /** A fake Jev: a fixed rating, or a function of the command; counts what it was asked. */
 function fakeJev(answer: number | ((command: string) => Promise<number | undefined>)) {
@@ -288,7 +296,11 @@ describe("the broker (#205)", () => {
 		assert.match(jevChannelPath("C:\\x", "win32"), /^\\\\\.\\pipe\\crew-jev-[0-9a-f]{16}$/, "random by default");
 		assert.notEqual(jevChannelPath("C:\\x", "win32"), jevChannelPath("C:\\x", "win32"));
 		assert.equal(jevChannelPath("/home/a/.crew/claude-steps/j1-worker-r1", "linux", "ab"), "/home/a/.crew/claude-steps/j1-worker-r1/jev-ab.sock");
-		assert.equal(jevChannelPath(`/home/${"a".repeat(100)}`, "darwin", "ab"), posix.join(tmpdir(), "crew-jev-ab.sock"));
+		// The temp folder is passed in, so the result does not depend on the host OS (a Windows host's tmpdir is not a POSIX path).
+		const far = `/home/${"a".repeat(100)}`;
+		assert.equal(jevChannelPath(far, "darwin", "ab", "/var/folders/xx/T"), "/var/folders/xx/T/crew-jev-ab.sock", "the temp folder when it fits");
+		// A temp folder too long as well (#269): the socket goes to /tmp.
+		assert.equal(jevChannelPath(far, "darwin", "ab", `/${"t".repeat(90)}`), "/tmp/crew-jev-ab.sock");
 	});
 
 	test("the exact token gets a rating; a wrong or missing token, a bad line and an oversized request get an error, and Jev is not asked", async (t) => {
@@ -326,8 +338,7 @@ describe("the broker (#205)", () => {
 
 	test("a channel that never answers, and a hung Jev, are no answer within the timeout", async () => {
 		const channel = jevChannelPath(dir);
-		const silent = createServer(() => undefined);
-		await new Promise<void>((r) => silent.listen(channel, r));
+		const silent = await silentChannel(channel);
 		let started = Date.now();
 		assert.equal(await askJevBroker({ channel, token: "t" }, "npm test", 200), undefined);
 		assert.ok(Date.now() - started < 2000);
@@ -339,11 +350,12 @@ describe("the broker (#205)", () => {
 		await hung.close();
 	});
 
-	test("stepBroker: no key is no broker, with the reason; a channel crew cannot open is a reason too", async () => {
+	test("stepBroker: no key is no broker, with the reason; a channel crew cannot open is a reason too", async (t) => {
 		assert.deepEqual(await stepBroker(dir, { unavailable: "no key" }), { unavailable: "no key" });
-		const bad = await stepBroker(join(dir, "no-such-folder"), { classify: fakeJev(0.1).classify, from: "TYPESAFE_API_KEY" });
-		if (process.platform === "win32") await bad.broker?.close();
-		else assert.match(bad.unavailable ?? "", /^crew could not open its channel \(listen /);
+		// A short folder that is not there: a long one (macOS's $TMPDIR) makes crew use the temp folder for the socket, which opens (#269).
+		const bad = await stepBroker("/crew-no-such-folder", { classify: fakeJev(0.1).classify, from: "TYPESAFE_API_KEY" });
+		t.after(() => bad.broker?.close());
+		if (process.platform !== "win32") assert.match(bad.unavailable ?? "", /^crew could not open its channel \(listen /);
 		const good = await stepBroker(dir, { classify: fakeJev(0.1).classify, from: "TYPESAFE_API_KEY" });
 		assert.ok(good.broker && !good.unavailable);
 		await good.broker.close();
@@ -438,11 +450,10 @@ describe("the Claude Code gate asks Jev last (#205)", () => {
 		const gone = await hook("echo abcd > f", env1);
 		assert.equal(gone.status, 2);
 		assert.match(gone.reason, /^Unchecked command \(Jev unavailable\)/);
-		const silentChannel = jevChannelPath(tmp);
-		const silent = createServer(() => undefined);
-		await new Promise<void>((r) => silent.listen(silentChannel, r));
+		const silentPath = jevChannelPath(tmp);
+		const silent = await silentChannel(silentPath);
 		t.after(() => silent.close());
-		const slow = await hook("echo abcde > f", { CREW_JEV_CHANNEL: silentChannel, CREW_JEV_TOKEN: "t" });
+		const slow = await hook("echo abcde > f", { CREW_JEV_CHANNEL: silentPath, CREW_JEV_TOKEN: "t" });
 		silent.close();
 		assert.equal(slow.status, 2);
 		assert.match(slow.reason, /^Unchecked command \(Jev unavailable\)/);

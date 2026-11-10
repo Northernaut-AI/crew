@@ -110,7 +110,7 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" "@earendil-works/pi-coding-agent@$cli"
           # As in ci.yml (#202): no install script; the flag contract test runs the native binary's --help only.
           npm install --prefix "$RUNNER_TEMP/cc" "@anthropic-ai/claude-code@$cc" --ignore-scripts --no-audit --no-fund
-          CREW_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 CREW_PI_REPO="$GITHUB_WORKSPACE/northernaut-pi" CREW_CLAUDE="$RUNNER_TEMP/cc/node_modules/@anthropic-ai/claude-code-linux-x64/claude" npm test
+          CREW_E2E_PI="$RUNNER_TEMP/pi/node_modules/.bin/pi" CREW_E2E_REQUIRED=1 CREW_E2E_DOCKER_REQUIRED=1 CREW_PI_REPO="$GITHUB_WORKSPACE/northernaut-pi" CREW_CLAUDE="$RUNNER_TEMP/cc/node_modules/@anthropic-ai/claude-code-linux-x64/claude" npm test
       - name: northernaut-pi's tests on the new Pi
         continue-on-error: true
         working-directory: northernaut-pi

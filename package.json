@@ -11,7 +11,7 @@
     "node": ">=22.19"
   },
   "scripts": {
-    "test": "node --import ./tests/setup.ts --test tests/*.test.ts",
+    "test": "node --import ./tests/setup.ts --test --test-timeout=600000 tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "test:ui": "node scripts/ui-check.mjs"
   },

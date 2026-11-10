@@ -744,6 +744,44 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		assert.equal(markedId(JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: "no mark" } })), undefined);
 	});
 
+	test("only the Skill tool's unknown-skill refusal is a call that never ran; every other unanswered result stops the step (#266)", () => {
+		const j = (o: object) => `${JSON.stringify(o)}\n`;
+		const use = (id: string, name = "Skill") => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input: { skill: "crew-roles:planner" } }] } });
+		const res = (id: string, content: unknown, isError = true) => j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } });
+		const wrap = (m: string) => `<tool_use_error>${m}</tool_use_error>`;
+		const unknownSkill = wrap("Unknown skill: crew-roles:planner");
+		const stopsOf = (stream: string) => {
+			const c = new ClaudeJsonCollector();
+			const stops: string[] = [];
+			c.onStop = (why) => stops.push(why);
+			c.push(stream);
+			return { c, stops };
+		};
+		const stops = (id: string, stream: string) => assert.match(stopsOf(stream).stops[0] ?? "", new RegExp(`did not answer tool call ${id}`));
+		const refused = stopsOf(use("t1") + res("t1", unknownSkill));
+		assert.deepEqual(refused.stops, [], "Skill: unknown skill");
+		assert.equal(refused.c.toolUses.size, 0, "the call never ran, so it is no tool call");
+		assert.deepEqual(stopsOf(use("t2") + res("t2", [{ type: "text", text: unknownSkill }])).stops, [], "one text block");
+		stops("t3", use("t3", "Edit") + res("t3", wrap("InputValidationError: The required parameter `file_path` is missing")));
+		stops("t4", use("t4", "Nope") + res("t4", wrap("Error: No such tool available: Nope")));
+		stops("t19", use("t19", "Write") + res("t19", wrap("InputValidationError: x/../../../home/u/.ssh")));
+		stops("t20", use("t20", "Write") + res("t20", wrap("InputValidationError: x")));
+		stops("t5", use("t5", "Edit") + res("t5", wrap("File does not exist. Note: your current working directory is /p. Did you mean x.ts?")));
+		stops("t6", use("t6", "Edit") + res("t6", wrap("String to replace not found in file.")));
+		stops("t7", use("t7", "Write") + res("t7", wrap("File has not been read yet.")));
+		stops("t8", use("t8") + res("t8", wrap("Something else about a skill")));
+		stops("t9", use("t9") + res("t9", "ok", false));
+		stops("t10", use("t10") + res("t10", unknownSkill, false));
+		stops("t11", use("t11") + res("t11", "permission denied"));
+		stops("t12", use("t12") + res("t12", `output: ${unknownSkill}`));
+		stops("t13", use("t13") + res("t13", `${unknownSkill}${unknownSkill}`));
+		stops("t14", use("t14") + res("t14", ` ${unknownSkill}`));
+		stops("t15", use("t15") + res("t15", [{ type: "image" }, { type: "text", text: unknownSkill }]));
+		stops("t16", use("t16") + res("t16", [{ type: "text", text: "<tool_use_error>Unknown skill: a" }, { type: "text", text: "</tool_use_error>" }]));
+		stops("t18", use("t18") + res("t18", [{ type: "text", text: unknownSkill }, { type: "text", text: "more" }]));
+		stops("t17", use("t17", "Bash") + res("t17", wrap("Unknown skill: x")));
+	});
+
 	/** The order and shapes real 2.1.319 runs printed with --include-hook-events (Windows, phase 1): ids and text made up here. */
 	describe("the stream as Claude Code 2.1.319 prints it", () => {
 		const j = (o: object) => `${JSON.stringify(o)}\n`;

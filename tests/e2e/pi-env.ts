@@ -26,9 +26,12 @@ export function piCommand(): string | undefined {
 	return wrapper;
 }
 
-/** Skips the test; with CREW_E2E_REQUIRED=1 (CI) a missing Pi or Docker fails instead. */
-export function skipOrFail(t: TestContext, reason: string): void {
-	if (process.env.CREW_E2E_REQUIRED === "1") throw new Error(`required end-to-end test cannot run: ${reason}`);
+/**
+ * Skips the test; in CI a missing requirement fails instead: Pi (and the gate) with CREW_E2E_REQUIRED=1, Docker with CREW_E2E_DOCKER_REQUIRED=1.
+ * Separate, because the macOS runner has Pi but no Docker.
+ */
+export function skipOrFail(t: TestContext, reason: string, kind: "pi" | "docker" = "pi"): void {
+	if (process.env[kind === "docker" ? "CREW_E2E_DOCKER_REQUIRED" : "CREW_E2E_REQUIRED"] === "1") throw new Error(`required end-to-end test cannot run: ${reason}`);
 	t.skip(reason);
 }
 
