@@ -129,7 +129,7 @@ export function workerPrompt(job: Job, plan: string, feedback?: string, crewComm
 		`Work only on git branch ${job.branch} in ${job.repo} (it is already checked out).${crewCommits ? "" : " Commit your changes there with clear messages."}`,
 		...(crewCommits ? [CI_COMMIT_NOTE] : []),
 		"Never push, merge, deploy or delete branches: the crew does that after a human approves.",
-		"Use the implementer skill for a feature or any other code change, and the fixer skill for a bug: it writes the failing test itself when there is none. For other work use the matching skill (writer, researcher...). Tests first where code changes. Run the tests before you finish. If the permission gate blocks a command, do not try variants of it: say so in your report.",
+		"Use the implementer skill (read its SKILL.md) for a feature or any other code change, and the fixer skill (read its SKILL.md) for a bug: it writes the failing test itself when there is none. For other work use the matching skill (writer, researcher...). Tests first where code changes. Run the tests before you finish. If the permission gate blocks a command, do not try variants of it: say so in your report.",
 		"Do every required step of the plan. The reviewer blocks on a required step you skip; if you skip one, say why.",
 		...mergeRoundNote(job),
 		...commandsNote(job, "worker"),
@@ -215,6 +215,7 @@ export function reviewerPrompt(job: Job, plan = ""): string {
 const REVIEW_RULES = [
 	"Every required step of the approved plan below must be done; a required step skipped without a good reason is a [must] item. An optional step may be skipped.",
 	"With no [must] item, crew counts a REQUEST CHANGES verdict as APPROVE.",
+	"A problem the task is about is part of this change, also in code the diff does not touch: it is never a [nit].", // the skill's step 10 holds only the first half of "outside this change" (#183 review I1)
 	"Never report one problem both as an item and in the crew-issues block.",
 ];
 
