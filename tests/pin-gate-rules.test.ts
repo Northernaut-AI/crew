@@ -10,8 +10,9 @@ import * as rules from "./fixtures/gate-rules.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 /**
- * The northernaut-pi pin at 3d637f0 (#57, #53: a token in a remote URL, home credential files, a tracked .env in git's output), on both
- * engines. A made-up home folder: nothing here reads a real one, and every value below is fake.
+ * The northernaut-pi pin (CI's, `PI_PIN`) on both engines: 3d637f0 (#53: a token in a remote URL, home credential files, a tracked .env in
+ * git's output) and 89befc8 (#55, #56: tokens in nested clones, credential files deleted from history, rg's ignore rules, read tools on .env,
+ * /proc and ~/.ssh). A made-up home folder: nothing here reads a real one, and every value below is fake.
  */
 const tmp = tempDir("crew-pin-gate-rules-");
 const home = join(tmp, "home");
@@ -19,21 +20,40 @@ process.env.HOME = home;
 process.env.USERPROFILE = home;
 mkdirSync(join(home, ".aws"), { recursive: true });
 writeFileSync(join(home, ".aws", "credentials"), "");
+mkdirSync(join(home, ".ssh"), { recursive: true });
+writeFileSync(join(home, ".ssh", "id_ed25519"), "not a real key\n");
 const root = join(tmp, "repo");
 mkdirSync(join(root, "src"), { recursive: true });
 writeFileSync(join(root, "src", "a.ts"), "export const foo = 1;\n");
 writeFileSync(join(root, ".env"), "A=1\n");
-const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: root, stdio: "ignore" });
+const gitIn = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "ignore" });
+const git = (...args: string[]) => gitIn(root, ...args);
 git("init", "-q");
 git("add", ".");
 git("commit", "-qm", "init");
 git("remote", "add", "origin", "https://x-access-token:not-a-real-token@example.com/o/r.git");
 writeFileSync(join(root, ".env"), "A=2\n"); // a tracked .env that changed: a plain `git diff` prints it
+// #55: a .env committed, then deleted, so only history holds it (no token URL here).
+const hist = join(tmp, "hist");
+mkdirSync(hist);
+writeFileSync(join(hist, ".env"), "FAKE=dummy\n");
+gitIn(hist, "init", "-q");
+gitIn(hist, "add", ".");
+gitIn(hist, "commit", "-qm", "add");
+gitIn(hist, "rm", "-q", ".env");
+gitIn(hist, "commit", "-qm", "delete");
+// #56: a gitignored, untracked .env (no token URL here).
+const ignored = join(tmp, "ignored");
+mkdirSync(join(ignored, "src"), { recursive: true });
+writeFileSync(join(ignored, "src", "a.ts"), "export const foo = 1;\n");
+writeFileSync(join(ignored, ".gitignore"), ".env\n");
+writeFileSync(join(ignored, ".env"), "FAKE=dummy\n");
+gitIn(ignored, "init", "-q");
 
 const gate = rules as unknown as GateRules;
-const durable = (command: string, granted: string[] = []) => gateDecision({ tool: "bash", command, cwd: root, role: "worker", input: {}, grantedCommands: granted }, gate)?.reason;
+const durable = (command: string, granted: string[] = [], at = root) => gateDecision({ tool: "bash", command, cwd: at, role: "worker", input: {}, grantedCommands: granted }, gate)?.reason;
 const ctx = (granted: string[] = [], at = root): ClaudeGateContext => ({ role: "worker", root: at, pluginDir: join(tmp, "plugin"), skills: [], crewHome: join(tmp, "crew-home"), allowedCommands: [], grantedCommands: granted, tier2Globs: [...CREW_ALWAYS_TIER2], tier2Exclude: [] });
-const claude = (command: string, granted: string[] = []) => claudeDecision({ tool: "Bash", input: { command }, cwd: root }, ctx(granted), gate);
+const claude = (command: string, granted: string[] = [], at = root) => claudeDecision({ tool: "Bash", input: { command }, cwd: at }, ctx(granted, at), gate);
 const engines = { durable, "Claude Code": claude };
 
 describe("the northernaut-pi pin on both engines", () => {
@@ -42,25 +62,38 @@ describe("the northernaut-pi pin on both engines", () => {
 		assert.equal(checksCredentialLeaks(gate), true);
 	});
 
-	for (const [command, refusal] of [["cat ~/.git-credentials", /^Command touches Tier 2 or unchecked path\(s\): .*\.git-credentials/], ["git remote -v", /^Unchecked command \(blocked: no UI to confirm\)/], ["git diff", /^Unchecked command \(blocked: no UI to confirm\)/]] as const) {
-		test(`\`${command}\` is refused before Jev, even when granted`, () => {
+	const unchecked = /^Unchecked command \(blocked: no UI to confirm\)/;
+	for (const [command, refusal, at] of [["cat ~/.git-credentials", /^Command touches Tier 2 or unchecked path\(s\): .*\.git-credentials/, root], ["cat ~/.ssh/id_ed25519", /^crew worker may not send work outside /, root], ["git remote -v", unchecked, root], ["git diff", unchecked, root], ["git show HEAD~1", unchecked, hist], ["git log -p", unchecked, hist]] as const) {
+		test(`\`${command}\` in ${at === root ? "a repo with a token URL" : "a repo whose history holds a deleted .env"} is refused before Jev, even when granted`, () => {
 			for (const [name, decide] of Object.entries(engines)) {
 				for (const granted of [[], [command]]) {
-					const reason = decide(command, granted);
+					const reason = decide(command, granted, at);
 					assert.match(reason ?? "", refusal, `${name}: ${command}`);
-					assert.equal(needsJev(reason, command, gate, root), false, `${name}: ${command} never reaches Jev`);
+					assert.equal(needsJev(reason, command, gate, at), false, `${name}: ${command} never reaches Jev`);
 				}
 			}
-			assert.equal(readsEnvironFiles(gate, command, root), true, "the judge and the precedents see a reader");
+			assert.equal(readsEnvironFiles(gate, command, at), true, "the judge and the precedents see a reader");
 		});
 	}
 
-	for (const command of ["git diff -- src", "grep -rn foo src"]) {
+	// `rg --hidden` obeys .gitignore only in a read-only command (#56); the gate's step 5, which `readsEnvironFiles` follows, keeps the full listing.
+	for (const [command, at, reader] of [["git diff -- src", root, false], ["grep -rn foo src", root, false], ["rg --hidden FAKE", ignored, true], ["git log --oneline", hist, false]] as const) {
 		test(`\`${command}\` runs with no stop`, () => {
-			for (const [name, decide] of Object.entries(engines)) assert.equal(decide(command), undefined, `${name}: ${command}`);
-			assert.equal(readsEnvironFiles(gate, command, root), false);
+			for (const [name, decide] of Object.entries(engines)) assert.equal(decide(command, [], at), undefined, `${name}: ${command}`);
+			assert.equal(readsEnvironFiles(gate, command, at), reader);
 		});
 	}
+
+	test("read tools on a project .env, ~/.ssh/id_ed25519 and /proc/self/environ are refused (#55, #56)", () => {
+		const read = (tool: string, input: Record<string, unknown>) => gateDecision({ tool, cwd: root, role: "worker", input }, gate)?.reason;
+		assert.match(read("read", { path: ".env" }) ?? "", /^Credential file \(blocked: no UI to confirm\): .*\.env \(a credential file\)/);
+		assert.match(read("read", { path: "~/.ssh/id_ed25519" }) ?? "", /^Credential file \(blocked: no UI to confirm\): ~\/\.ssh\/id_ed25519 \(a credential file in the home folder\)/);
+		assert.match(read("read", { path: "/proc/self/environ" }) ?? "", /^Credential file \(blocked: no UI to confirm\): \/proc\/self\/environ \(a process environment file\)/);
+		const cc = (tool: string, input: Record<string, unknown>, at = root) => claudeDecision({ tool, input, cwd: at }, ctx([], at), gate);
+		assert.match(cc("Read", { file_path: join(root, ".env") }) ?? "", /^Credential file \(blocked: no UI to confirm\): .*\.env \(a credential file\)/);
+		assert.match(cc("Read", { file_path: join(home, ".ssh", "id_ed25519") }, home) ?? "", /^Credential file \(blocked: no UI to confirm\): .*id_ed25519 \(a credential file in the home folder\)/);
+		assert.match(cc("Read", { file_path: "/proc/self/environ" }) ?? "", /may read only inside the project/);
+	});
 
 	test("a read tool on a home credential file, a token URL's git config or a grep that reaches the tracked .env is refused", () => {
 		const read = (tool: string, input: Record<string, unknown>) => gateDecision({ tool, cwd: root, role: "worker", input }, gate)?.reason;
@@ -98,7 +131,7 @@ describe("the northernaut-pi pin on both engines", () => {
 		assert.equal(cc({ pattern: "foo", glob: "*.ts" }), undefined, "oecer's repro on #243: rg --glob '*.ts' never opens .env");
 		for (const glob of ["*.md", "*.ts,!*.d.ts", "*.ts !.env", "!*.ts", "* !.env", "* !**/.env", "src/*.ts", "{src,docs}/*.ts", "*.{md,ts}"]) assert.equal(cc({ glob }), undefined, glob);
 		for (const glob of [".env", "*", "*.md,.env", "**/.env", ".env !*.ts", "* !*.ts", "!.env *", "*.{md,env}", "[.]env", ".e[!x]v", ".e[^x]v", "\\.env", "src/", "* ![.]env", "* !/.env"]) assert.match(cc({ glob }) ?? "", refused, glob);
-		assert.match(cc({ path: ".env", glob: "*.ts" }) ?? "", refused, "rg reads a file it is given, whatever the globs");
+		assert.match(cc({ path: ".env", glob: "*.ts" }) ?? "", /^Credential file \(blocked: no UI to confirm\): \.env \(a credential file\)$/, "rg reads a file it is given, whatever the globs: Pi grep's own check (#55)");
 	});
 
 	test("Claude Code's Grep with a positive glob still runs grep's checks but its walk: crew state, a home credential file, a token URL", () => {
@@ -107,6 +140,24 @@ describe("the northernaut-pi pin on both engines", () => {
 		assert.match(cc({ path: join(home, ".aws") }, home) ?? "", /^Credential file \(blocked: no UI to confirm\): .*\.aws \(a credential file in the home folder\)$/);
 		assert.match(cc({}) ?? "", /^Credential file \(blocked: no UI to confirm\): .*URLs hold a token\)$/, "the token URL in .git/config, not crew's walk");
 		assert.equal(cc({ path: "src" }), undefined);
+		// #55: a nested clone's config with a token, below the Grep's folder; Pi's grep tool refuses it too.
+		const nest = join(tmp, "nest");
+		mkdirSync(join(nest, "vendor", "x"), { recursive: true });
+		writeFileSync(join(nest, "vendor", "x", "a.ts"), "export const foo = 1;\n");
+		gitIn(nest, "init", "-q");
+		gitIn(join(nest, "vendor", "x"), "init", "-q");
+		gitIn(join(nest, "vendor", "x"), "remote", "add", "origin", "https://x-access-token:not-a-real-token@example.com/o/x.git");
+		for (const glob of ["*.ts", undefined]) assert.match(cc({ path: "vendor", ...(glob ? { glob } : { glob: undefined }) }, nest) ?? "", /^Credential file \(blocked: no UI to confirm\): vendor \(a recursive read of a \.git folder whose URLs hold a token\)$/, String(glob));
+		assert.match(gateDecision({ tool: "grep", cwd: nest, role: "worker", input: { pattern: "x", path: "vendor" } }, gate)?.reason ?? "", /URLs hold a token/);
+		for (const [name, decide] of Object.entries(engines)) assert.match(decide("grep -rn foo vendor", ["grep -rn foo vendor"], nest) ?? "", unchecked, `${name}: a shell grep -r too, even when granted`);
+	});
+
+	test("Claude Code's Grep, with a positive glob or none, runs the /proc rule, also on a path that starts with `-` (#55)", { skip: process.platform === "win32" }, () => {
+		// A project at `/`: the one place a /proc path is inside it. Each call stops at the /proc rule, before any walk.
+		const cc = (input: Record<string, unknown>) => claudeDecision({ tool: "Grep", input: { pattern: "x", ...input }, cwd: "/" }, ctx([], "/"), gate);
+		for (const glob of ["*", undefined]) {
+			for (const path of ["/proc/self", "-x/../proc/self/environ"]) assert.match(cc({ path, ...(glob ? { glob } : {}) }) ?? "", new RegExp(`^Credential file \\(blocked: no UI to confirm\\): ${path.replace(/[.]/g, "\\.")} \\(a process environment file\\)$`), `${path} ${String(glob)}`);
+		}
 	});
 
 	test("Claude Code's Grep: a glob that is not a string is refused; one resolver and one walk per call", () => {

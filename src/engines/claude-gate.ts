@@ -181,7 +181,6 @@ export async function withJev(tool: string, input: unknown, reason: string | und
 
 /** File changes: the gate's tool name and the input field with the path. */
 const FILE_TOOLS: Record<string, readonly [string, string]> = { Edit: ["edit", "file_path"], Write: ["write", "file_path"], NotebookEdit: ["edit", "notebook_path"] };
-const READ_TOOLS = new Set(["Read", "Glob", "Grep"]);
 /** The Pi tool each reads as: Grep runs rg on hidden files too, as Pi's grep does; Glob lists names, as Pi's find does. */
 const PI_READ_TOOLS: Record<string, string> = { Read: "read", Grep: "grep", Glob: "find" };
 /**
@@ -371,7 +370,7 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 		const path = input[file[1]];
 		return gateDecision({ ...base, tool: file[0], ...(typeof path === "string" ? { path } : {}) }, rules)?.reason;
 	}
-	if (READ_TOOLS.has(tool)) {
+	if (Object.hasOwn(PI_READ_TOOLS, tool)) {
 		const paths = readPaths(tool, input, ctx);
 		if (typeof paths === "string") return paths;
 		const places = paths.map((p) => placeOf(p, ctx));
@@ -380,10 +379,11 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 		if (places.every((p) => p === "plugin")) return undefined; // crew's own copy of the skills: none of crew's state is there
 		if (places.includes("plugin")) return `${tool} call reads the project and crew's skills at once: ${paths.join(", ")}`;
 		// Pi's read, grep and find checks for each folder (#53, #55); a Grep with a positive glob as Pi's find, then grep's other checks and crew's walk.
+		// With none, no `glob`: rg gets no positive one, but the rules (89befc8) would read the whole string as one and walk only what it names.
 		const filters = tool === "Grep" && typeof input.glob === "string" ? grepFilters(input.glob) : [];
 		const fsr = new rules.RealPaths(rules.FS_BUDGET);
 		for (const path of paths) {
-			const reason = gateDecision({ ...base, tool: filters.length ? "find" : PI_READ_TOOLS[tool], input: { ...input, path } }, rules, fsr)?.reason;
+			const reason = gateDecision({ ...base, tool: filters.length ? "find" : PI_READ_TOOLS[tool], input: { ...input, path, ...(filters.length ? {} : { glob: undefined }) } }, rules, fsr)?.reason;
 			if (reason) return reason;
 		}
 		if (!filters.length) return undefined;
