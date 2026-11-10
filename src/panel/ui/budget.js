@@ -17,15 +17,21 @@ export function spendNow(spend) {
 	return `${spent} of $${spend.capUsd} spent ${where}${reserved}.${spend.spentUsd >= spend.capUsd ? " The cap is reached: no new job or step starts." : ""}`;
 }
 
-/** The Settings section: the cap, its window and the spend now. */
+/** The spend in a few words, for the row on the Settings list. */
+export function spendShort(spend) {
+	const where = { day: "today", month: "this month", total: "in total" }[spend.window] ?? "";
+	const spent = `$${Number(spend.spentUsd).toFixed(2)}`;
+	return spend.capUsd === undefined ? `No cap · ${spent} spent ${where}` : `${spent} of $${spend.capUsd} ${where}`;
+}
+
+/** The Settings section: the cap, its window and the spend now. What reaching it does is in the handbook (budget.md). */
 export function spendSection(settings, spend) {
-	return `<h3 id="s-spend-title">Spending cap for all jobs</h3>
-		<p class="muted" id="s-spend-help">One limit on what all jobs together may spend, on top of each job's own cap. When the spend reaches it, no new job or step starts, and a running job stops as over budget at its next check. Days and months are UTC. Leave the cap blank for no limit.</p>
-		<div class="group" role="group" aria-labelledby="s-spend-title">
+	return `<div class="group">
 			<div class="setting col"><label for="s-spend-cap">Cap in dollars</label>
-				<input id="s-spend-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_SPEND_CAP_USD}" step="any" placeholder="No cap" value="${esc(settings.spendCapUsd ?? "")}" aria-describedby="s-spend-help s-spend-now"></div>
+				<input id="s-spend-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_SPEND_CAP_USD}" step="any" placeholder="No cap" value="${esc(settings.spendCapUsd ?? "")}" aria-describedby="s-spend-help s-spend-now">
+				<p id="s-spend-help">At the cap nothing new starts; running jobs stop at their next check. Blank: no cap.</p></div>
 			<div class="setting col"><label for="s-spend-window">Window</label>
-				<select id="s-spend-window" class="field" aria-describedby="s-spend-help">${SPEND_WINDOWS.map(([v, t]) => `<option value="${v}" ${(settings.spendWindow ?? "month") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+				<select id="s-spend-window" class="field">${SPEND_WINDOWS.map(([v, t]) => `<option value="${v}" ${(settings.spendWindow ?? "month") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
 			<p class="spend-now" id="s-spend-now">${esc(spendNow(spend))}</p>
 		</div>`;
 }

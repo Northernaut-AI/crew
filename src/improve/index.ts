@@ -4,35 +4,39 @@ import { spendingLeftUsd } from "../budget.ts";
 import { settingsTier2Globs } from "../ci-checks.ts";
 import { loadConfig, type CrewConfig } from "../config.ts";
 import { parseVerdict, plannerPrompt, workerPrompt } from "../prompts.ts";
+import { testsLocally } from "../flow-steps.ts";
 import { assertDocker, assertSandboxEngine, dockerCli, nestedGitDirs, type DockerCli } from "../sandbox.ts";
 import { newJobId, type Store } from "../store.ts";
 import type { Engine, Job } from "../types.ts";
-import { coachPrompt, editKind, parseCoach } from "./coach.ts";
-import { isFinished, judgePrompt, knownBad, knownGood, listSkillFiles, totalCost } from "./jobs.ts";
-import { countMusts, judgeReviewerArm, judgeWorkerArm } from "./score.ts";
+import { TEST_CHECK } from "./checks.ts";
+import { coachPrompt, combineEdits, compactPrompt, editKind, parseCoach, parseCompact } from "./coach.ts";
+import { commitMessage, isFinished, judgePrompt, knownBad, knownGood, listSkillFiles, pickLessons, replayable, totalCost } from "./jobs.ts";
+import { countMusts, judgeReviewerArm, judgeWorkerArm, SAMPLES, samplesFor } from "./score.ts";
+import { sweepDeadRuns, testSetupChanged, testsPass } from "./test-check.ts";
 import { BudgetExceeded, IMPROVE_CAP_USD, TrialRunner } from "./trial.ts";
 import type { Arm, Check, Edit, EditKind, ImproveRun, ReplayResult, ReviewSample, Sample, TrialEnv } from "./types.ts";
 
 // Moved out to keep this file short; re-exported so imports from "./index.ts" keep working.
-export { isFinished, knownBad, knownGood, totalCost } from "./jobs.ts";
+export { isFinished, knownBad, knownGood, replayable, totalCost } from "./jobs.ts";
 export { BudgetExceeded, FAILED_STEP_ESTIMATE_USD, IMPROVE_CAP_USD, STEP_RESERVE_USD, TRIAL_STEP_TIMEOUT_MS } from "./trial.ts";
+export { SAMPLES, SMALL_EDIT_CHARS, SMALL_EDIT_SAMPLES } from "./score.ts";
 
 /**
  * crew improve: learn from a finished job, with the noise designed out.
  *
- *  1. Coach (read-only) proposes up to 3 skill edits AND up to 5 objective checks from the job's must-fix items.
- *  2. Each edit is tested where it acts, against its own baseline, N times (default 3):
+ *  1. Coach (read-only) proposes up to 3 skill edits AND up to 5 objective checks from the job's must-fix items; it also reads
+ *     recent failed and many-round jobs (#187). With --compact, it proposes one shorter version of one skill instead (#187).
+ *  2. Each edit is tested where it acts, against its own baseline, N times (5 for a small edit or a merge and cut, else 3; #187):
  *     - worker-skill edit: rerun the worker; planner-skill edit: rerun the planner, then the worker;
  *       every run reads the same skill files, so the edit is the only difference;
  *     - every run is graded by objective checks, then by ONE fixed judge (unchanged skills, fixed model);
  *     - reviewer-skill edit: scored on catching problems in the job's known-bad commit without
  *       flagging its known-good commit.
- *  3. Winners must be clearly better and never clearly worse (score.ts), then must not make
- *     up to 2 other past jobs worse (replay).
+ *  3. Winners must be clearly better and never clearly worse (score.ts; a merge and cut: shorter and not worse), then must not
+ *     make up to 2 other past jobs worse (replay; a merge and cut needs at least one).
  *  4. Winners are committed to a LOCAL branch in northernaut-pi. Nothing is pushed or merged.
  */
 
-export const SAMPLES = 3;
 const REPLAY_JOBS = 2;
 const REPLAY_RUNS = 2;
 
@@ -53,12 +57,13 @@ export class Improver {
 	private readonly env: TrialEnv;
 	private readonly configFor: (repo: string, base?: string) => CrewConfig;
 	private readonly dir: string;
-	private readonly samples: number;
+	/** Runs for every arm, when set (tests); otherwise by the edit's size (`samplesFor`). */
+	private readonly samples?: number;
 	private readonly docker: DockerCli;
 	/** The trial step under the run's cap (src/improve/trial.ts), shared with crew bench. */
 	private readonly trials: TrialRunner;
 
-	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string, base?: string) => CrewConfig = (repo) => loadConfig(repo), samples = SAMPLES, docker: DockerCli = dockerCli) {
+	constructor(store: Store, engine: Engine, env: TrialEnv, configFor: (repo: string, base?: string) => CrewConfig = (repo) => loadConfig(repo), samples?: number, docker: DockerCli = dockerCli) {
 		this.store = store;
 		this.engine = engine;
 		this.env = env;
@@ -70,10 +75,12 @@ export class Improver {
 		mkdirSync(this.dir, { recursive: true });
 	}
 
-	/** `baseOverride`: starting commit for jobs recorded before crew saved one. */
-	async run(jobId: string, piRepo: string, baseOverride?: string): Promise<ImproveRun> {
+	/** `baseOverride`: starting commit for jobs recorded before crew saved one. `compact`: a skill name, for merge and cut (#187). */
+	async run(jobId: string, piRepo: string, baseOverride?: string, compact?: string): Promise<ImproveRun> {
 		const job = this.store.load(jobId);
 		if (!isFinished(job)) throw new Error(`job ${jobId} is ${job.status}; improve learns only from finished, approved jobs`);
+		const compactFile = compact === undefined ? undefined : `skills/${compact}/SKILL.md`;
+		if (compactFile && (!/^[a-z0-9-]+$/.test(compact!) || !existsSync(join(piRepo, compactFile)))) throw new Error(`--compact: no skill ${compact} in ${piRepo} (expected ${compactFile})`);
 		const cfg = this.configFor(job.repo, job.baseRepo ?? job.repo);
 		const plan = job.steps.find((s) => s.role === "planner" && s.status === "done")?.output;
 		if (baseOverride !== undefined && !/^[0-9a-f]{7,40}$/.test(baseOverride)) throw new Error(`invalid --base commit: ${baseOverride}`);
@@ -82,24 +89,36 @@ export class Improver {
 		const run: ImproveRun = {
 			id: `i${newJobId().slice(1)}`, jobId, repo: job.repo, piRepo, baseSha, status: "running",
 			candidates: [], checks: [], rejected: [], arms: [], replay: [], winners: [],
-			samplesPerArm: this.samples, coachCost: 0, failedStepCost: 0, costTotal: 0, costCap: IMPROVE_CAP_USD, createdAt: new Date().toISOString(),
+			samplesPerArm: this.samples ?? SAMPLES, pid: process.pid, coachCost: 0, failedStepCost: 0, costTotal: 0, costCap: IMPROVE_CAP_USD, createdAt: new Date().toISOString(),
 		};
 		this.save(run);
 		try {
 			if (cfg.sandbox) {
 				assertSandboxEngine(this.engine);
 				await assertDocker(this.docker);
+				const swept = await sweepDeadRuns(this.dir, run.id, this.docker);
+				if (swept) run.note = swept;
 			}
+			// The test check (#187): only in a sandbox, and only where the job flow runs the job's tests (the person's opt-in, #76).
+			const testCommand = cfg.sandbox && testsLocally(job) ? job.testCommand : undefined;
+			if (testCommand) run.testCommand = testCommand;
+			const read = (f: string) => (existsSync(join(piRepo, f)) ? readFileSync(join(piRepo, f), "utf8") : undefined);
+			const lessons = compactFile ? [] : pickLessons(this.store.list(), job.id);
+			if (compactFile) run.compact = compactFile;
+			if (lessons.length) run.lessons = lessons.map((j) => j.id);
 			const coach = await this.engine.runStep({
 				role: "coach", sessionId: `${run.id}-coach`, model: cfg.models.coach, tools: cfg.tools.coach,
-				prompt: coachPrompt(job, listSkillFiles(piRepo)), cwd: piRepo, resume: false, ...this.tier2(piRepo),
+				prompt: compactFile ? compactPrompt(job, compactFile, read(compactFile) ?? "", !!testCommand) : coachPrompt(job, listSkillFiles(piRepo), lessons, !!testCommand),
+				cwd: piRepo, resume: false, ...this.tier2(piRepo),
 			});
 			run.coachCost = coach.cost;
 			run.costTotal = totalCost(run);
-			const parsed = parseCoach(coach.text, (f) => (existsSync(join(piRepo, f)) ? readFileSync(join(piRepo, f), "utf8") : undefined));
+			const parsed = compactFile ? parseCompact(coach.text, compactFile, read, !!testCommand) : parseCoach(coach.text, read, !!testCommand);
 			Object.assign(run, { candidates: parsed.edits, checks: parsed.checks, rejected: parsed.rejected });
+			const runsFor = (e: Edit) => this.samples ?? samplesFor(e, !!compactFile);
+			if (parsed.edits.length) run.samplesPerArm = Math.max(...parsed.edits.map(runsFor));
 			this.save(run);
-			if (!parsed.edits.length) return this.finish(run, "no_candidates", "the coach proposed no usable edit");
+			if (!parsed.edits.length) return this.finish(run, "no_candidates", compactFile ? `the coach proposed no usable shorter ${compactFile}` : "the coach proposed no usable edit");
 
 			const ctx: Ctx = {
 				run, job, cfg, plan,
@@ -111,15 +130,20 @@ export class Improver {
 			const baselines: Partial<Record<EditKind, Arm>> = {};
 			for (const kind of ["worker", "planner", "reviewer"] as EditKind[]) {
 				if (!kinds.has(kind)) continue;
-				const arm = await this.armRun(ctx, `baseline (${kind})`, kind);
+				// As many runs as the kind's edit that needs the most; each edit is scored on the baseline's first runs.
+				const runs = Math.max(...parsed.edits.filter((e) => editKind(e.file) === kind).map(runsFor));
+				const arm = await this.armRun(ctx, `baseline (${kind})`, kind, runs);
 				if (!arm) return this.finish(run, "over_budget", this.budgetNote(run));
 				baselines[kind] = arm;
 			}
 			for (const [i, edit] of parsed.edits.entries()) {
 				const kind = editKind(edit.file);
-				const arm = await this.armRun(ctx, `edit ${i + 1} (${kind})`, kind, edit, i);
+				const runs = runsFor(edit);
+				const arm = await this.armRun(ctx, `edit ${i + 1} (${kind})`, kind, runs, edit, i);
 				if (!arm) return this.finish(run, "over_budget", this.budgetNote(run));
-				const verdict = kind === "reviewer" ? judgeReviewerArm(arm, baselines.reviewer!) : judgeWorkerArm(arm, baselines[kind]!);
+				const base = baselines[kind]!;
+				const firstRuns = { samples: base.samples.filter((x) => x.n < runs), reviews: base.reviews.filter((x) => x.n < runs) };
+				const verdict = kind === "reviewer" ? judgeReviewerArm(arm, firstRuns, !!compactFile) : judgeWorkerArm(arm, firstRuns, !!compactFile);
 				arm.wins = verdict.wins;
 				arm.why = verdict.why;
 				this.save(run);
@@ -127,11 +151,18 @@ export class Improver {
 
 			let winners = run.arms.filter((a) => a.wins && a.edit !== undefined).map((a) => a.edit!);
 			winners = await this.replay(ctx, winners);
-			run.winners = winners;
-			if (!winners.length) return this.finish(run, "no_winner", "no edit was clearly better (see each arm's reason)");
+			// A merge and cut passes on "not worse": it must also hold on at least one other finished job (ADR 0026).
+			if (compactFile && winners.length && !run.replay.some((r) => winners.includes(r.edit))) {
+				run.rejected.push({ item: { edit: 1, file: compactFile }, why: "dropped: a merge and cut needs a replay on another finished job, and there is none" });
+				winners = [];
+			}
+			const combined = combineEdits(parsed.edits, winners, read);
+			run.rejected.push(...combined.dropped.map((d) => ({ item: { edit: d.edit + 1, file: parsed.edits[d.edit].file }, why: d.why })));
+			run.winners = winners = combined.kept;
+			if (!winners.length) return this.finish(run, "no_winner", compactFile ? "the shorter version was worse on a measure, or could not be replayed (see each arm's reason)" : "no edit was clearly better (see each arm's reason)");
 
 			run.branch = `improve/${run.id}`;
-			await this.env.commitEdits(piRepo, run.branch, winners.map((i) => parsed.edits[i]), this.commitMessage(run, job));
+			await this.env.commitEdits(piRepo, run.branch, winners.map((i) => parsed.edits[i]), commitMessage(run, job));
 			return this.finish(run, "proposed");
 		} catch (err) {
 			if (err instanceof BudgetExceeded) return this.finish(run, "over_budget", err.message);
@@ -145,12 +176,12 @@ export class Improver {
 		}
 	}
 
-	/** Runs one arm (N samples). Returns undefined if the cost cap was reached. */
-	private async armRun(ctx: Ctx, label: string, kind: EditKind, edit?: Edit, editIndex?: number): Promise<Arm | undefined> {
+	/** Runs one arm (`runs` samples). Returns undefined if the cost cap was reached. */
+	private async armRun(ctx: Ctx, label: string, kind: EditKind, runs: number, edit?: Edit, editIndex?: number): Promise<Arm | undefined> {
 		const arm: Arm = { label, kind, edit: editIndex, samples: [], reviews: [], wins: false, why: edit ? "" : "baseline" };
 		ctx.run.arms.push(arm);
 		const armNo = ctx.run.arms.length - 1;
-		for (let n = 0; n < this.samples; n++) {
+		for (let n = 0; n < runs; n++) {
 			if (ctx.run.costTotal > ctx.run.costCap) return undefined;
 			if (kind === "reviewer") {
 				for (const target of ["bad", "good"] as const) arm.reviews.push(await this.reviewSample(ctx, armNo, n, target, edit));
@@ -189,7 +220,14 @@ export class Improver {
 			if ((await this.env.branchOf(cwd)) !== branch) throw new Error("worker left its trial branch (not scored, nothing committed)");
 			await this.env.commitAll(cwd, "fix: improve trial worker (crew)");
 			if ((await this.env.headOf(cwd)) === before) throw new Error("worker made no commits (not scored)");
-			for (const c of checks) if (await this.env.runCheck(cwd, c)) s.checksPassed++;
+			for (const c of checks) if (c.command !== TEST_CHECK && (await this.env.runCheck(cwd, c))) s.checksPassed++;
+			// The test check last: what a test run writes must not reach the other checks (M1).
+			if (checks.some((c) => c.command === TEST_CHECK)) {
+				const setup = testSetupChanged(await this.env.changedFiles(cwd, baseSha, await this.env.headOf(cwd)), cwd);
+				if (setup.length) s.setupChanged = setup.slice(0, 10); // a pass would prove nothing (#81): the check fails
+				else if (ctx.cfg.sandbox && ctx.run.testCommand && (await testsPass(trialJob, name, ctx.cfg.sandbox, ctx.run.testCommand, this.docker))) s.checksPassed++;
+				if (ctx.cfg.sandbox && nestedGitDirs(cwd).length) throw new Error("the test run created a git repository inside the trial (not scored)");
+			}
 			const judge = await this.step(ctx, "reviewer", `${name}-judge`, judgePrompt(job.task, baseSha), cwd, ctx.judgeSkills);
 			s.cost += judge.cost;
 			s.verdict = parseVerdict(judge.text);
@@ -237,7 +275,7 @@ export class Improver {
 		if (!winners.length) return winners;
 		const others = this.store
 			.list()
-			.filter((j) => j.id !== ctx.job.id && isFinished(j) && j.steps.some((s) => s.role === "planner" && s.status === "done") && j.steps.some((s) => s.role === "worker" && s.headBefore))
+			.filter((j) => j.id !== ctx.job.id && replayable(j))
 			.slice(-REPLAY_JOBS);
 		const dropped = new Set<number>();
 		for (const other of others) {
@@ -326,24 +364,8 @@ export class Improver {
 
 	private finish(run: ImproveRun, status: ImproveRun["status"], note?: string): ImproveRun {
 		run.status = status;
-		run.note = note;
+		run.note = [run.note, note].filter(Boolean).join("; ") || undefined; // keeps a note from before the end (the sweep's)
 		return this.save(run);
-	}
-
-	private commitMessage(run: ImproveRun, job: Job): string {
-		const lines = run.arms.map((a) => `${a.label}: ${a.why}`);
-		return [
-			`improve: ${run.winners.length} skill edit(s) learned from crew job ${job.id}`,
-			"",
-			...run.winners.map((i) => `- ${run.candidates[i].file}: ${run.candidates[i].reason}`),
-			"",
-			`Objective checks: ${run.checks.map((c) => c.name).join("; ") || "none"}`,
-			`Each arm: ${run.samplesPerArm} runs on the same task, graded by checks and one fixed judge.`,
-			...lines,
-			...(run.replay.length ? ["", "Replay on other jobs:", ...run.replay.map((r) => `${r.jobId} edit ${r.edit + 1}: baseline ${r.baseline ?? "-"}, with edit ${r.withEdit ?? "-"}${r.worse ? " (worse)" : ""}`)] : []),
-			"",
-			`crew improve run ${run.id}, total $${run.costTotal.toFixed(2)}`,
-		].join("\n");
 	}
 }
 

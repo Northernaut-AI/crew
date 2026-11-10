@@ -3,7 +3,6 @@ import { dirname, join, resolve } from "node:path";
 import { isLoopback } from "./panel/host.ts";
 import { GitActions, SAFE_BRANCH } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
-import { refuseNewJob } from "./budget.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
@@ -22,12 +21,11 @@ import { summaryLines, summaryReport } from "./calls.ts";
 import { fallbackNotes } from "./flow-fallback.ts";
 import { proposalPreview } from "./flow-proposal.ts";
 import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
-import { operatorModels, parseModelArgs, piRepoDir, type RoleModels, withJobModels } from "./config.ts";
+import { operatorModels, parseModelArgs, type RoleModels, withJobModels } from "./config.ts";
 import { createEngine, engineKind, jobEngine } from "./engines/select.ts";
 import { configModels, gateRulesRepo, jobGateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
-import { GitTrialEnv } from "./improve/env.ts";
-import { IMPROVE_CAP_USD, Improver, SAMPLES } from "./improve/index.ts";
+import { improveMain } from "./improve-cli.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, SETTINGS_ENGINES, type SettingsEngine, settingsConfigFor } from "./settings.ts";
 import { proofOnlySkips } from "./run-options.ts";
@@ -72,7 +70,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       also while it runs or waits (a running job takes it at its next check, with no second run);
                                       --cap-only: only save the cap, never run the job (the panel's Change cost cap)
   crew log <job> [planner|reproducer|worker|reviewer|coach|triager]   show step outputs
-  crew improve <job> [--pi <path>] [--base <commit>]   learn from a finished job: test skill edits, propose winners on a local branch
+  crew improve <job> [--pi <path>] [--base <commit>] [--compact <skill>]   learn from a finished job (and recent failed or many-round jobs):
+                                      test skill edits, propose winners on a local branch; --compact: a shorter version of one skill (job default: the latest)
   crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
                                       models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
@@ -325,22 +324,8 @@ async function main(argv: string[]) {
 			}
 			return;
 		}
-		case "improve": {
-			const baseIdx = rest.indexOf("--base");
-			const piRepo = piRepoDir(optionValue(rest, "--pi"));
-			const id = need(positional(rest, ["--pi", "--base"])[0]);
-			refuseNewJob(store); // crew's spending cap (#112); improve's own spend is not counted against it
-			console.log(`Improving from job ${id} (skills in ${piRepo}); ${SAMPLES} runs per arm, cost cap $${IMPROVE_CAP_USD} ...`);
-			const run = await new Improver(store, await createEngine({ ci: false, improve: true }), new GitTrialEnv(), settingsConfigFor(home)).run(id, piRepo, baseIdx >= 0 ? rest[baseIdx + 1] : undefined);
-			console.log(`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}${run.note ? `  (${run.note})` : ""}`);
-			run.candidates.forEach((e, i) => console.log(`  edit ${i + 1}: ${e.file}: ${e.reason}`));
-			run.checks.forEach((c) => console.log(`  check: ${c.name}  (${c.command})`));
-			run.rejected.forEach((r) => console.log(`  rejected: ${r.why}`));
-			run.arms.forEach((a) => console.log(`  ${a.label}: ${a.why}${a.edit !== undefined && run.winners.includes(a.edit) ? "  <- wins" : ""}`));
-			run.replay.forEach((r) => console.log(`  replay ${r.jobId} edit ${r.edit + 1}: baseline ${r.baseline ?? "-"}, with edit ${r.withEdit ?? "-"}${r.worse ? " (worse: dropped)" : ""}`));
-			if (run.branch) console.log(`  next: review the commit on ${run.branch} in ${piRepo}, then from that folder: git push -u origin ${run.branch} && gh pr create --fill`);
-			return;
-		}
+		case "improve":
+			return improveMain(rest, store, home);
 		case "board":
 			return boardMain(rest, { store, home, getCrew, summary });
 		case "merge":
