@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { listNote } from "../src/list-mode.ts";
@@ -108,7 +108,7 @@ describe("owner rules: settings", () => {
 		const a = updateSettings({}, { allowedCommands: ["ls"], approvals: "list", askOnly: ["plan"] });
 		assert.deepEqual([a.allowedCommands, a.approvals, a.askOnly], [["ls"], "list", ["plan"]]);
 		const b = updateSettings(a, { repo: "/r", allowedCommands: ["pwd"] });
-		assert.deepEqual(b.repos?.[folderKey("/r")]?.allowedCommands, ["pwd"]);
+		assert.deepEqual(b.repos?.[folderKey(resolve("/r"))]?.allowedCommands, ["pwd"]); // updateSettings stores the resolved folder (C:\\r on Windows)
 	});
 });
 
