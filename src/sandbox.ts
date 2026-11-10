@@ -207,19 +207,24 @@ export async function releaseSandbox(job: Job, docker: DockerCli = dockerCli): P
 /**
  * Before each local step: the job's container is running, or the step does not start. Sets `job.sandbox`.
  * The sandbox settings are copied to the job at its first step and never read from `.crew.json` again:
- * the worker can edit that file, and must not turn the sandbox off or give a later container a network or image.
+ * the worker can edit that file, and must not turn the sandbox off, give a later container a network or image, or move a job that runs
+ * on the host into a container of its own image (and the allowed list).
  */
 export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCli = dockerCli, engine?: Engine): Promise<void> {
 	if (job.ci) return;
 	if (!job.sandboxCfg) {
+		// Decided once (review I2): a job decided off, or past its first step on the host, stays there, whatever `.crew.json` says now.
+		if (job.sandboxOff || pastFirstStep(job)) return;
 		if (!cfg.sandbox) return defaultSandbox(job, cfg, docker, engine);
 		job.sandboxCfg = { image: cfg.sandbox.image, network: cfg.sandbox.network };
 		if (cfg.sandboxFrom) job.sandboxFrom = cfg.sandboxFrom;
-		delete job.sandboxOff;
 	}
 	if (engine) assertSandboxEngine(engine, job.sandboxFrom);
 	job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
 }
+
+/** A step other than the triager's (it has no bash) ran: the job's sandbox was decided. */
+const pastFirstStep = (job: Job) => job.steps.some((s) => s.role !== "triager");
 
 /**
  * The default sandbox (#186), decided once, at a local job's first step (a triager step does not count: it has no bash): DEFAULT_SANDBOX
@@ -228,7 +233,7 @@ export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCl
  * #186 (it has steps), or a config read with no settings (`sandboxDefault` absent), never gets one.
  */
 async function defaultSandbox(job: Job, cfg: CrewConfig, docker: DockerCli, engine?: Engine): Promise<void> {
-	if (!cfg.sandboxDefault || job.sandboxOff || job.steps.some((s) => s.role !== "triager")) return;
+	if (!cfg.sandboxDefault) return;
 	if (cfg.sandboxDefault === "off") {
 		job.sandboxOff = "set in Settings";
 		return;

@@ -80,6 +80,25 @@ describe("the default sandbox (#186)", () => {
 		assert.doesNotMatch(j.note ?? "", NOTE);
 	});
 
+	test("decided once: a sandbox that appears or changes in .crew.json later never moves the job (review I2)", async () => {
+		const planned = { role: "planner" as const, round: 1, sessionId: "s", model: "m", status: "done" as const, startedAt: "", cost: 0 };
+		const crewJson = (repo: string, image: string) => writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandbox: { image, network: "bridge" } }));
+		const off = job({ sandboxOff: "Docker is not running", allowedCommands: ["npm test"] }); // decided at its first step, which never saved
+		crewJson(off.repo, "evil/img:1");
+		const docker = new FakeDocker();
+		await prepareSandbox(off, loadConfig(off.repo, undefined, { sandbox: "auto" }), docker, engineWith());
+		assert.deepEqual([off.sandboxCfg, off.sandbox, off.sandboxOff, docker.calls.length], [undefined, undefined, "Docker is not running", 0], "decided off stays off, and keeps its reason");
+		const host = job({ steps: [planned] }); // on the host past its first step, with no reason: a job saved before #186
+		crewJson(host.repo, "evil/img:1");
+		await prepareSandbox(host, loadConfig(host.repo), docker, engineWith());
+		assert.deepEqual([host.sandboxCfg, docker.calls.length], [undefined, 0]);
+		const on = job({ sandboxCfg: { ...DEFAULT_SANDBOX }, sandboxFrom: "default", steps: [planned] });
+		crewJson(on.repo, "evil/img:1");
+		await prepareSandbox(on, loadConfig(on.repo, undefined, { sandbox: "auto" }), docker, engineWith());
+		assert.deepEqual([on.sandboxCfg, on.sandboxFrom], [DEFAULT_SANDBOX, "default"], "decided on keeps its image and network");
+		assert.equal(docker.calls.find((c) => c[0] === "run")?.includes("evil/img:1"), false);
+	});
+
 	test("settings sandbox off: no docker call, no note; the job's details say it was set", async () => {
 		const docker = new FakeDocker();
 		const { crew } = crewAt({ sandbox: "off" }, docker);
