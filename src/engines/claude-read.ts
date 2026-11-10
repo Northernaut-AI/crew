@@ -70,9 +70,6 @@ const isUnder = (child: string, parent: string) => {
 	return rel === "" || !(rel === ".." || /^\.\.[\\/]/.test(rel) || isAbsolute(rel));
 };
 
-/** Whether two paths are the same one: in any letter case on Windows, as its file system compares them (review M8 of #243). */
-const samePath = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
-
 /**
  * Where a read path lies: the project, crew's skills plugin, or neither. `~` is your home folder; `~user` cannot be checked. A path is in the
  * project when it is under the root as written, or under the root's real path (the real target of a link: a root behind a link, a junction,
@@ -200,7 +197,7 @@ export function readToolDecision(tool: string, input: Record<string, unknown>, c
 	// And each path's real target when a link inside the project leads there: the rules do not follow a link to a git config with a token
 	// URL (review U1 of #243, northernaut-pi #70). A link only in the project's own path adds nothing.
 	const realRoot = realOf(ctx.root);
-	const paths = [...new Set(given.flatMap((p) => claudePaths(p, ctx.root)).flatMap((p) => (p.startsWith("~") || samePath(realOf(p), resolve(realRoot, relative(ctx.root, p))) ? [p] : [p, realOf(p)])))];
+	const paths = [...new Set(given.flatMap((p) => claudePaths(p, ctx.root)).flatMap((p) => (p.startsWith("~") || realOf(p) === resolve(realRoot, relative(ctx.root, p)) ? [p] : [p, realOf(p)])))];
 	const places = paths.map((p) => placeOf(p, ctx));
 	const out = paths.find((_, i) => !places[i]);
 	if (out !== undefined) return `crew ${ctx.role} may read only inside the project (${ctx.root}) and crew's skills: ${tool}: ${out}`;
