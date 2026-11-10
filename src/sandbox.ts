@@ -336,8 +336,8 @@ export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: Dock
  * test check takes the trial step's limit (#187).
  */
 export const testRunnerFor = (job: Job, host: TestRunner, docker: DockerCli = dockerCli, timeoutMs = TEST_TIMEOUT_MS): TestRunner =>
-	!job.sandboxCfg ? host : async (_repo, command) => {
-		const name = (job.sandbox = await ensureSandbox(job, job.sandboxCfg!, docker));
+	!sandboxCfgOf(job) ? host : async (_repo, command) => {
+		const name = (job.sandbox = await ensureSandbox(job, sandboxCfgOf(job)!, docker));
 		// One stream, in order (exec 2>&1); the same time limit as on the host.
 		const r = await docker.run(["exec", "-e", "CI=1", "-w", "/work", name, "sh", "-c", `exec 2>&1\n${command}`], timeoutMs);
 		if (r.code < 0 || r.code === 125) {
