@@ -61,10 +61,10 @@
     ]
   },
   "models": {
-    "planner": "anthropic/claude-opus-5-5:high",
+    "planner": "anthropic/claude-opus-5-5",
     "reproducer": "anthropic/claude-sonnet-5-5:medium",
     "worker": "anthropic/claude-sonnet-5-5:medium",
-    "reviewer": "zai/glm-5.3:high",
+    "reviewer": "zai/glm-5.3",
     "coach": "anthropic/claude-opus-5-5:high"
   },
   "maxReviewRounds": 3,
