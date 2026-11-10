@@ -4,7 +4,11 @@
  * Nothing that runs repository code (scripts, test runners, package managers) is accepted: such code
  * could write outside the trial or reach the network, and no sandbox here can stop it.
  * Checks run without a shell, inside the trial worktree, with a timeout.
+ * One exception (#187): in a sandboxed trial, TEST_CHECK runs the repo's test command, in its own container, never on the host.
  */
+
+/** The check "the repo's test command passes". Allowed only when the trial runs in a sandbox. */
+export const TEST_CHECK = "crew-test-command";
 
 const SHELL_SYNTAX = /[;|&<>`$(){}\r\n\\]/;
 /** A repo-relative path: no absolute paths, drive letters, `..`, or option-looking words. */
@@ -60,9 +64,10 @@ const ALLOWED: ((w: string[]) => boolean)[] = [
 	(w) => w[0] === "git" && GIT_READ.has(w[1] ?? "") && w.slice(2).every((x) => (x.startsWith("-") ? GIT_FLAGS.has(x) : /^[\w@~^.\/-]+$/.test(x) && !x.includes(".."))),
 ];
 
-/** Undefined when the check may run; otherwise the reason it is refused. */
-export function validateCheck(command: string): string | undefined {
+/** Undefined when the check may run; otherwise the reason it is refused. `sandbox`: the trial runs in a sandbox and the repo has a test command. */
+export function validateCheck(command: string, sandbox = false): string | undefined {
 	if (!command.trim()) return "empty check";
+	if (command.trim() === TEST_CHECK) return sandbox ? undefined : `${TEST_CHECK} runs repository code: allowed only when the trial runs in a sandbox and the repo has a test command`;
 	if (SHELL_SYNTAX.test(command)) return `check uses shell syntax: ${command}`;
 	const words = splitArgs(command);
 	if (!ALLOWED.some((ok) => ok(words))) return `check not allowed (only file tests, grep, read-only git, sh -n): ${command}`;

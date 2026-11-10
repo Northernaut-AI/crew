@@ -285,15 +285,16 @@ Full guide: [Issues a job finds](issues.md).
 ## crew improve
 
 ```
-crew improve <job> [--pi <path>] [--base <commit>]
+crew improve <job> [--pi <path>] [--base <commit>] [--compact <skill>]
 ```
 
-Tests skill edits from a finished job. Winners go on a local branch. Nothing is pushed.
+Tests skill edits from a finished job. The coach also reads recent failed and many-round jobs. Winners go on a local branch. Nothing is pushed. Before it starts, it prints the runs for each arm (5 for an edit of at most 300 characters, else 3) and the cap.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--pi <path>` | `CREW_PI_REPO`, else `~/dev/northernaut-pi` | The northernaut-pi checkout with the skills. The panel uses the same checkout. |
 | `--base <commit>` | the first worker's `headBefore` | The start commit. Use it only for jobs from before crew 0.2. 7 to 40 hex characters. |
+| `--compact <skill>` | off | Merge and cut: one shorter version of `skills/<skill>/SKILL.md`, with 5 runs per arm, kept when it is not worse in the trial and in the replay. `<job>` is then optional (default: the latest finished, approved job). See [Merge and cut](improve.md#merge-and-cut). |
 
 Full guide: [crew improve](improve.md).
 
@@ -442,7 +443,7 @@ Full guide: [Control panel](panel.md).
 | `--jobs <id,...>`, `--last <n>`, `--yes` | `bench` |
 | `--base <branch>` | `approve` |
 | `--base <commit>` | `improve` |
-| `--pi <path>` | `improve` |
+| `--pi <path>`, `--compact <skill>` | `improve` |
 | `--max <n>` | `board` |
 | `--dry-run` | `board` |
 | `--issues <n,n,...>`, `--list <run>`, `--skip`, `--cancel`, `--dismiss`, `--seen <n>=<time>,...` | `board` |

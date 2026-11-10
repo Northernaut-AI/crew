@@ -614,6 +614,7 @@ describe("the panel's layers (#208, #180, #182)", () => {
 		assert.match(html, /That job was reverted/);
 		assert.match(html, /put back, the tests failed after it/);
 		assert.match(grantScope(), /id="gs-repo" value="repo" checked[\s\S]*<label for="gs-repo">This repo from now on<\/label>[\s\S]*<label for="gs-once">Only this job<\/label>/);
+		assert.match(grantScope(true), /id="gs-repo" value="repo" aria-describedby[\s\S]*id="gs-once" value="once" checked /, "the thread's Allow once starts the sheet on Only this job");
 		const parked = { status: "needs_human", pendingCommands: [{ command: "npm test", reason: "Unchecked command", role: "worker", round: 1 }] };
 		assert.equal(parkedConfirm("approve", parked)?.scope, true);
 		assert.equal(parkedConfirm("reject", parked)?.scope, undefined);
