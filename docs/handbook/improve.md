@@ -151,7 +151,7 @@ Pipes, redirection, variables, `&&` and paths with `..` are refused. Git checks 
 
 `crew-test-command` passes when the repo's test command exits 0 (#187). It runs repository code, so crew accepts it only in these conditions:
 
-1. The repo's `.crew.json` has a `sandbox`.
+1. The job ran in the sandbox (its own recorded `sandboxCfg`, #251), and a sandbox is available now. Crew tries each job as it ran: a host job on the host, a sandbox job in a container. A job that ran in the sandbox with none available now is "not comparable: no sandbox": the run fails with that note, and a replay on another such job is left out. A fix job's trial never takes image or network from the PR's `.crew.json`.
 2. The job flow ran the job's tests: you opted in for the job (`runTests`), and it is not a board or fix job (`issue`) and has no `pushTo`. The command is the job's recorded `testCommand`. Crew never reads the repo's current `product-pack.yml` or `package.json` for it.
 
 If one is missing, crew refuses the check with the reason, and the coach is not told about it. The run records the command in `testCommand`.

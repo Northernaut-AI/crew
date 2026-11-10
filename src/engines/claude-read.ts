@@ -70,12 +70,20 @@ const isUnder = (child: string, parent: string) => {
 	return rel === "" || !(rel === ".." || /^\.\.[\\/]/.test(rel) || isAbsolute(rel));
 };
 
-/** Where a read path lies: the project, crew's skills plugin, or neither. `~` is your home folder; `~user` cannot be checked. */
+/** Whether two paths are the same one: in any letter case on Windows, as its file system compares them (review M8 of #243). */
+const samePath = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+/**
+ * Where a read path lies: the project, crew's skills plugin, or neither. `~` is your home folder; `~user` cannot be checked. A path is in the
+ * project when it is under the root as written, or under the root's real path (the real target of a link: a root behind a link, a junction,
+ * an 8.3 short name or macOS `/var` has none under its own spelling, #255), and its own real path is under the root's real path.
+ */
 function placeOf(raw: string, ctx: ClaudeGateContext): "root" | "plugin" | undefined {
 	if (/^~[^\\/]/.test(raw)) return undefined;
 	const abs = resolve(ctx.root, raw.startsWith("~") ? join(homedir(), raw.slice(1)) : raw);
 	const real = realOf(abs);
-	if (isUnder(abs, ctx.root) && isUnder(real, realOf(ctx.root))) return "root";
+	const realRoot = realOf(ctx.root);
+	if ((isUnder(abs, ctx.root) || isUnder(abs, realRoot)) && isUnder(real, realRoot)) return "root";
 	if (isUnder(abs, ctx.pluginDir) && isUnder(real, realOf(ctx.pluginDir))) return "plugin";
 	return undefined;
 }
@@ -192,7 +200,7 @@ export function readToolDecision(tool: string, input: Record<string, unknown>, c
 	// And each path's real target when a link inside the project leads there: the rules do not follow a link to a git config with a token
 	// URL (review U1 of #243, northernaut-pi #70). A link only in the project's own path adds nothing.
 	const realRoot = realOf(ctx.root);
-	const paths = [...new Set(given.flatMap((p) => claudePaths(p, ctx.root)).flatMap((p) => (p.startsWith("~") || realOf(p) === resolve(realRoot, relative(ctx.root, p)) ? [p] : [p, realOf(p)])))];
+	const paths = [...new Set(given.flatMap((p) => claudePaths(p, ctx.root)).flatMap((p) => (p.startsWith("~") || samePath(realOf(p), resolve(realRoot, relative(ctx.root, p))) ? [p] : [p, realOf(p)])))];
 	const places = paths.map((p) => placeOf(p, ctx));
 	const out = paths.find((_, i) => !places[i]);
 	if (out !== undefined) return `crew ${ctx.role} may read only inside the project (${ctx.root}) and crew's skills: ${tool}: ${out}`;

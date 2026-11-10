@@ -109,6 +109,30 @@ describe("claudeDecision: the tool map (#172)", () => {
 		assert.match(decide("Read", { file_path: join(homedir(), ".claude", "skills", "x", "SKILL.md") }) ?? "", /may read only inside the project/, "~/.claude/skills: refused");
 	});
 
+	test("a project root reached through a link (a junction, an 8.3 name, macOS /var): reads through harmless in-project links run, a link to a token config is still refused (#255)", { skip: process.platform === "win32" ? "a plain Windows account cannot create file links" : false }, () => {
+		const proj = join(tmp, "real-proj");
+		mkdirSync(join(proj, "nested", ".git"), { recursive: true });
+		writeFileSync(join(proj, "ok.ts"), "export {};\n");
+		writeFileSync(join(proj, "nested", ".git", "config"), '[remote "origin"]\n\turl = https://x-access-token:ghp_notarealtoken0000@github.com/o/r.git\n');
+		symlinkSync(join(proj, "ok.ts"), join(proj, "okl"));
+		symlinkSync(join(home, "panel"), join(proj, "panel-link"), "junction");
+		symlinkSync(join(proj, "nested", ".git", "config"), join(proj, "tokl"));
+		const linked = join(tmp, "via-link");
+		symlinkSync(proj, linked, "junction");
+		const at = (tool: string, input: Record<string, unknown>) => claudeDecision({ tool, input, cwd: linked }, ctx({ root: linked }), rules);
+		assert.equal(at("Read", { file_path: join(linked, "okl") }), undefined, "Read of a link to a normal file");
+		assert.equal(at("Grep", { pattern: "export", path: join(linked, "okl") }), undefined, "Grep of it");
+		assert.equal(at("Read", { file_path: "okl" }), undefined, "a relative path from the linked root");
+		assert.equal(at("Read", { file_path: join(linked, "ok.ts") }), undefined, "no link inside the project");
+		for (const tool of ["Read", "Grep"]) assert.match(at(tool, tool === "Read" ? { file_path: join(linked, "tokl") } : { pattern: "x", path: join(linked, "tokl") }) ?? "", /Credential file|token/i, `${tool}: a link to a git config with a token URL`);
+		assert.match(at("Read", { file_path: join(linked, "panel-link", "token") }) ?? "", /may read only inside the project/, "a link out of the project");
+		const out = join(tmp, "outside-proj");
+		mkdirSync(out, { recursive: true });
+		writeFileSync(join(out, "f.txt"), "x");
+		symlinkSync(join(out, "f.txt"), join(proj, "outl"));
+		assert.match(at("Read", { file_path: join(linked, "outl") }) ?? "", /may read only inside the project/, "a link to a file outside the real root");
+	});
+
 	test("a Read of ~/.claude/.credentials.json, of ../../panel/token and of the rest of the crew home is refused", () => {
 		assert.match(decide("Read", { file_path: "~/.claude/.credentials.json" }) ?? "", /may read only inside the project/);
 		assert.match(decide("Read", { file_path: join(homedir(), ".claude", ".credentials.json") }) ?? "", /may read only inside the project/);
