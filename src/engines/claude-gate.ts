@@ -263,3 +263,18 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 	if (tool === "Skill") return typeof input.skill === "string" && ctx.skills.includes(input.skill) ? undefined : `crew ${ctx.role} may load only crew's skills (${ctx.skills.join(", ") || "none"}): ${String(input.skill)}`;
 	return `tool not allowed in a crew step: ${tool}`;
 }
+
+/**
+ * The `allows` check of `ClaudeJsonCollector` (#287), built in crew's process from the step's environment as the hook builds its own: true
+ * only when `claudeDecision` allows the call from the project folder. A missing or broken environment value, or any error in the rules, is false.
+ */
+export function stepAllows(env: NodeJS.ProcessEnv, rules: GateRules): (tool: string, input: unknown) => boolean {
+	return (tool, input) => {
+		try {
+			const ctx = contextFromEnv(env, rules);
+			return claudeDecision({ tool, input, cwd: ctx.root }, ctx, rules) === undefined;
+		} catch {
+			return false;
+		}
+	};
+}

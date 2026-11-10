@@ -21,11 +21,6 @@ interface ResultEvent {
 
 const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim().slice(0, 500);
 
-/**
- * Reads Claude Code's NDJSON stream (#172) incrementally: whether the session started (the `system` `init` event), the id of every
- * `tool_use` block of every assistant message (a subagent's too: they are in the parent's stream), and the `result` event. Never the
- * tool results' text: the refusals come from crew's gate log (`result`).
- */
 /** Claude Code 2.1.319's built-in plugins crew leaves on (`claudeSettings` turns the others off), as its init event lists them: `path` "builtin". */
 const KEPT_BUILTINS = ["cc-plugin-agents-md", "cc-plugin-privacy", "cc-plugin-sec-default"];
 
@@ -45,22 +40,38 @@ function refusalText(content: unknown): string | undefined {
 	return only?.type === "text" && typeof only.text === "string" ? only.text : undefined;
 }
 
+/** The tools whose `validateInput` reads the host file system before crew's hook (2.1.319): their refusals are a probe outside the project unless crew's gate allows the same input. */
+const FILE_SYSTEM_TOOLS = ["Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep"];
+
+/** Asks crew's gate, after the fact, whether it would have allowed this call from the project folder (`stepAllows`). */
+type AllowsCall = (tool: string, input: unknown) => boolean;
+
 /**
- * Whether a tool_result is Claude Code's refusal of an unknown skill, so the call never ran (#266): the call is to the `Skill` tool, and the
- * whole content is one `<tool_use_error>` wrapper around `Unknown skill: ...`. Nothing else is exempt. Other refusals start with text the model
- * can write (Write's validation message starts with its raw `file_path`, so `InputValidationError: ` could be faked), and Edit, Write, Read
- * and NotebookEdit check the host file system in `validateInput`, before crew's hook: their refusals are a probe outside the project. This
- * reads Claude Code's own wording (2.1.322): the CI pin (flag contract test) is what notices a change.
+ * Whether a tool_result is Claude Code's refusal before any hook, so the call never ran (#266, #287): `is_error` and the whole content one
+ * `<tool_use_error>` wrapper with no inner tag. Any tool qualifies on that alone, except the file-system tools (`FILE_SYSTEM_TOOLS`): their
+ * refusals read the host before crew's hook, so they qualify only when `allows` says crew's gate would have allowed the same input (no
+ * `allows`, false or a throw: no). The text is not matched, since Write's message starts with the model's own `file_path`. A call whose hook
+ * ran is never asked about here (the caller skips answered ids). This reads Claude Code's own wording (2.1.322): the CI pin (flag contract test) is what notices a change.
  */
-function neverRan(tool: unknown, content: unknown): boolean {
-	const body = /^<tool_use_error>((?:(?!<\/?tool_use_error>)[\s\S])*)<\/tool_use_error>$/.exec(refusalText(content) ?? "")?.[1];
-	return tool === "Skill" && body !== undefined && body.startsWith("Unknown skill: ");
+function neverRan(call: { tool: unknown; input: unknown } | undefined, content: unknown, allows?: AllowsCall): boolean {
+	if (!/^<tool_use_error>(?:(?!<\/?tool_use_error>)[\s\S])*<\/tool_use_error>$/.test(refusalText(content) ?? "")) return false;
+	if (typeof call?.tool !== "string" || !FILE_SYSTEM_TOOLS.includes(call.tool)) return true;
+	try {
+		return allows?.(call.tool, call.input) === true;
+	} catch {
+		return false; // fails closed
+	}
 }
 
+/**
+ * Reads Claude Code's NDJSON stream (#172) incrementally: whether the session started (the `system` `init` event), the id of every
+ * `tool_use` block of every assistant message (a subagent's too: they are in the parent's stream), and the `result` event. The refusals
+ * come from crew's gate log (`result`), never from tool results' text; only a stop message quotes the text of an `is_error` result.
+ */
 export class ClaudeJsonCollector {
 	private buf = "";
-	/** `plugin`: crew's plugin folder; `skills`: the skills crew put in it. The init event may list no other plugin or skill (#195). */
-	private readonly expect: { plugin?: string; skills?: readonly string[] };
+	/** `plugin`: crew's plugin folder; `skills`: the skills crew put in it. The init event may list no other plugin or skill (#195). `allows`: see `neverRan` (#287). */
+	private readonly expect: { plugin?: string; skills?: readonly string[]; allows?: AllowsCall };
 	/** PreToolUse hooks started and not yet answered by crew's hook, by hook id. */
 	private readonly pending = new Set<string>();
 	/** The rest of an oversized line is dropped up to its newline. */
@@ -81,7 +92,7 @@ export class ClaudeJsonCollector {
 	/** Called once, at the first reason to stop: ClaudeEngine kills the step there, while it runs. */
 	onStop?: (why: string) => void;
 
-	constructor(expect: { plugin?: string; skills?: readonly string[] } = {}) {
+	constructor(expect: { plugin?: string; skills?: readonly string[]; allows?: AllowsCall } = {}) {
 		this.expect = expect;
 	}
 
@@ -146,12 +157,16 @@ export class ClaudeJsonCollector {
 			// The strictest order Claude Code's stream allows: crew's hook answered this call before its result.
 			for (const b of blocks) {
 				if (b?.type !== "tool_result" || typeof b.tool_use_id !== "string" || this.answered.has(b.tool_use_id)) continue;
-				// Claude Code's own input check (an unknown skill, a bad input) refuses the call before any hook: the tool never ran (#266).
-				if (b.is_error === true && neverRan(this.inputs.get(b.tool_use_id)?.tool, b.content)) {
+				// Claude Code's own input check (an unknown skill, a bad input) refuses the call before any hook: the tool never ran (#266, #287).
+				const call = this.inputs.get(b.tool_use_id);
+				if (b.is_error === true && neverRan(call, b.content, this.expect.allows)) {
 					this.toolUses.delete(b.tool_use_id);
 					this.inputs.delete(b.tool_use_id);
 				} else {
-					this.stop(`the permission gate did not answer tool call ${b.tool_use_id} before it ran: crew stopped the step`);
+					// The tool's name, and the text of an error result only: a successful result's text may be file contents.
+					const text = b.is_error === true ? refusalText(b.content) : undefined;
+					const what = [`tool: ${oneLine(String(call?.tool ?? "unknown")).slice(0, 80)}`, ...(text === undefined ? [] : [`result: ${oneLine(text).slice(0, 200)}`])].join("; ");
+					this.stop(`the permission gate did not answer tool call ${b.tool_use_id} before it ran: crew stopped the step (${what})`);
 				}
 			}
 		}
