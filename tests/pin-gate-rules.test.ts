@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { claudeDecision, type ClaudeGateContext } from "../src/engines/claude-gate.ts";
@@ -165,6 +165,33 @@ describe("the northernaut-pi pin on both engines", () => {
 		const cc = (input: Record<string, unknown>) => claudeDecision({ tool: "Grep", input: { pattern: "x", ...input }, cwd: "/" }, ctx([], "/"), gate);
 		for (const glob of ["*.ts", undefined]) {
 			for (const path of ["/proc/self", "-x/../proc/self/environ"]) assert.match(cc({ path, ...(glob ? { glob } : {}) }) ?? "", new RegExp(`^Credential file \\(blocked: no UI to confirm\\): ${path.replace(/[.]/g, "\\.")} \\(a process environment file\\)$`), `${path} ${String(glob)}`);
+		}
+	});
+
+	test("Claude Code reads a path with glob characters as written: app/[slug]/.env is refused, app/[slug]/page.tsx runs (review I2)", () => {
+		const nx = join(tmp, "next");
+		mkdirSync(join(nx, "app", "[slug]"), { recursive: true });
+		mkdirSync(join(nx, "app", "[id]"), { recursive: true });
+		writeFileSync(join(nx, "app", "[slug]", "page.tsx"), "export default 1;\n");
+		writeFileSync(join(nx, "app", "[slug]", ".env"), "FAKE=dummy\n");
+		writeFileSync(join(nx, "app", "[id]", "page.tsx"), "export default 1;\n");
+		writeFileSync(join(nx, "app", "[id]", ".env"), "FAKE=dummy\n");
+		writeFileSync(join(nx, ".gitignore"), "app/[[]id]/.env\n");
+		gitIn(nx, "init", "-q");
+		const cc = (tool: string, input: Record<string, unknown>) => claudeDecision({ tool, input, cwd: nx }, ctx([], nx), gate);
+		const literal = /^Credential file \(blocked: no UI to confirm\): .*\[slug\].*\(the path as Claude Code reads it\)$/;
+		for (const file_path of ["app/[slug]/.env", join(nx, "app", "[slug]", ".env")]) assert.match(cc("Read", { file_path }) ?? "", literal, file_path);
+		assert.equal(cc("Read", { file_path: "app/[slug]/page.tsx" }), undefined);
+		assert.equal(cc("Read", { file_path: "app/[id]/page.tsx" }), undefined);
+		for (const glob of [undefined, ".env", "*.{env,ts}"]) assert.match(cc("Grep", { pattern: "FAKE", path: "app/[slug]", ...(glob ? { glob } : {}) }) ?? "", literal, String(glob));
+		assert.match(cc("Grep", { pattern: "FAKE", path: "app/[slug]/.env" }) ?? "", literal, "a file given to Grep");
+		assert.equal(cc("Grep", { pattern: "FAKE", path: "app/[slug]", glob: "*.tsx" }), undefined, "rg reads only the files the glob names");
+		assert.equal(cc("Grep", { pattern: "FAKE", path: "app/[id]" }), undefined, "a gitignored .env: rg's own rules skip it");
+		assert.equal(cc("Glob", { pattern: "*", path: "app/[slug]" }), undefined, "Glob lists names, as Pi's find does");
+		// A link named with glob characters that leads to a .env (a plain Windows account has no right to make links).
+		if (process.platform !== "win32") {
+			symlinkSync(".env", join(nx, "app", "[slug]", "[x].tsx"));
+			assert.match(cc("Read", { file_path: "app/[slug]/[x].tsx" }) ?? "", literal);
 		}
 	});
 

@@ -5,7 +5,7 @@
  * gate snapshot with the hook (src/engines/claude.ts).
  */
 
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ClaudeGateContext } from "./claude-gate.ts";
@@ -133,6 +133,39 @@ function grepFilters(glob: string): string[] {
  */
 export const WALK_SKIPPED = ["node_modules", ".git"];
 
+/** Whether `p` is a folder (through links); an error is no. */
+function isFolder(p: string): boolean {
+	try {
+		return statSync(p).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Review I2 of #243 (northernaut-pi #67): the pinned rules read a tool's path as a glob, so `Read app/[slug]/.env` was checked as
+ * `app/s/.env` and allowed, while Claude Code reads the path as written. A path with a glob character is checked again from its own real
+ * folder, so the word the rules see has none: a folder as Pi's tool on `.` (a Grep with a positive glob: crew's walk of `.` with its
+ * filters), a file as Pi's tool on its name, as given and as its link's target. A file name with a glob character is no word the rules
+ * read literally: it counts when it may be a credential name (`.env*`, `.npmrc*`), which fails closed. Throws when the rules lack a check.
+ */
+function literalPathHit(tool: string, raw: string, input: Record<string, unknown>, filters: string[], ctx: ClaudeGateContext, rules: GateRules, fsr: unknown): string | undefined {
+	if (!GLOB_CHARS.test(raw)) return undefined;
+	const abs = resolve(ctx.root, raw.startsWith("~") ? join(homedir(), raw.slice(1)) : raw);
+	const check = (dir: string, word: string) => rules.toolReadsCredential!(dir, PI_READ_TOOLS[tool], { ...input, path: word, glob: undefined }, fsr, true);
+	if (isFolder(abs)) {
+		if (!filters.length) return check(realOf(abs), ".");
+		const hit = rules.recursiveCredentialRead!(realOf(abs), ["grep", "-r", ...filters, "-e", String(input.pattern ?? ""), "--", "."], fsr);
+		return hit === undefined ? undefined : `${hit} (a Grep glob reads ignored files too)`;
+	}
+	for (const file of new Set([abs, realOf(abs)])) {
+		const name = basename(file);
+		const hit = !GLOB_CHARS.test(name) ? check(realOf(dirname(file)), name) : /^\.(env|npmrc)/i.test(name) ? `${name} (a credential name with glob characters crew cannot check)` : undefined;
+		if (hit !== undefined) return hit;
+	}
+	return undefined;
+}
+
 /** Why crew refuses a Read, Glob or Grep call, or undefined to allow it. `base`: the gate input claudeDecision built for the call. */
 export function readToolDecision(tool: string, input: Record<string, unknown>, ctx: ClaudeGateContext, base: Omit<GateInput, "tool">, rules: GateRules): string | undefined {
 	const paths = readPaths(tool, input, ctx);
@@ -148,6 +181,15 @@ export function readToolDecision(tool: string, input: Record<string, unknown>, c
 	const entersSkipped = filters.some((f) => f.startsWith("--include=") && f !== "--include=/" && WALK_SKIPPED.some((n) => globMatches(f.slice("--include=".length), n)));
 	if (entersSkipped) return `a Grep glob that can name ${WALK_SKIPPED.join(" or ")}, which the gate's walk never enters, cannot be checked: ${String(input.glob)}`;
 	const fsr = new rules.RealPaths(rules.FS_BUDGET);
+	for (const path of paths) {
+		let literal: string | undefined;
+		try {
+			literal = literalPathHit(tool, path, input, filters, ctx, rules, fsr);
+		} catch (e) {
+			return `Path could not be checked (${e instanceof Error ? e.message : String(e)}) (blocked: no UI to confirm): ${tool}`;
+		}
+		if (literal !== undefined) return `Credential file (blocked: no UI to confirm): ${path}: ${literal} (the path as Claude Code reads it)`;
+	}
 	for (const path of paths) {
 		const reason = gateDecision({ ...base, tool: filters.length ? "find" : PI_READ_TOOLS[tool], input: { ...input, path, ...(filters.length ? {} : { glob: undefined }) } }, rules, fsr)?.reason;
 		if (reason) return reason;
