@@ -243,6 +243,26 @@ describe("the northernaut-pi pin on both engines", () => {
 		}
 	});
 
+	// A plain Windows account has no right to make links.
+	test("a Read through a link to a nested clone's .git/config with a token URL is refused; a link to a plain file runs (review U1)", { skip: process.platform === "win32" }, () => {
+		const repo = join(tmp, "u1");
+		mkdirSync(join(repo, "clone"), { recursive: true });
+		mkdirSync(join(repo, "src"), { recursive: true });
+		writeFileSync(join(repo, "src", "a.ts"), "export const foo = 1;\n");
+		gitIn(repo, "init", "-q");
+		gitIn(join(repo, "clone"), "init", "-q");
+		gitIn(join(repo, "clone"), "remote", "add", "origin", "https://x-access-token:not-a-real-token@example.com/o/u.git");
+		for (const n of ["cfglink", "@cfglink"]) symlinkSync(join(repo, "clone", ".git", "config"), join(repo, n));
+		mkdirSync(join(repo, "@d"));
+		symlinkSync(join(repo, "clone", ".git", "config"), join(repo, "@d", "c"));
+		symlinkSync(join(repo, "clone", ".git"), join(repo, "gitlink"));
+		symlinkSync(join(repo, "src", "a.ts"), join(repo, "alink.ts"));
+		const cc = (tool: string, input: Record<string, unknown>) => claudeDecision({ tool, input, cwd: repo }, ctx([], repo), gate);
+		for (const file_path of ["cfglink", "@cfglink", "@d/c", join(repo, "cfglink"), join(repo, "@cfglink")]) assert.match(cc("Read", { file_path }) ?? "", /^Credential file \(blocked: no UI to confirm\): .*\(a git config file whose URLs hold a token\)$/, file_path);
+		assert.match(cc("Grep", { pattern: "x", path: "gitlink", glob: "config" }) ?? "", /^Credential file \(blocked: no UI to confirm\): .*\(a recursive read inside \.git\)$/);
+		assert.equal(cc("Read", { file_path: "alink.ts" }), undefined, "a link to a plain file");
+	});
+
 	test("a path with glob characters is checked as written only: a .env in the folder the rules would expand it to does not refuse it (M4)", () => {
 		const repo = join(tmp, "m4");
 		mkdirSync(join(repo, "app", "[sl]"), { recursive: true });

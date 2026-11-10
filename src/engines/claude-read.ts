@@ -189,7 +189,10 @@ function literalPathHit(tool: string, abs: string, input: Record<string, unknown
 export function readToolDecision(tool: string, input: Record<string, unknown>, ctx: ClaudeGateContext, base: Omit<GateInput, "tool">, rules: GateRules): string | undefined {
 	const given = readPaths(tool, input, ctx);
 	if (typeof given === "string") return given;
-	const paths = given.flatMap((p) => claudePaths(p, ctx.root));
+	// And each path's real target when a link inside the project leads there: the rules do not follow a link to a git config with a token
+	// URL (review U1 of #243, northernaut-pi #70). A link only in the project's own path adds nothing.
+	const realRoot = realOf(ctx.root);
+	const paths = [...new Set(given.flatMap((p) => claudePaths(p, ctx.root)).flatMap((p) => (p.startsWith("~") || realOf(p) === resolve(realRoot, relative(ctx.root, p)) ? [p] : [p, realOf(p)])))];
 	const places = paths.map((p) => placeOf(p, ctx));
 	const out = paths.find((_, i) => !places[i]);
 	if (out !== undefined) return `crew ${ctx.role} may read only inside the project (${ctx.root}) and crew's skills: ${tool}: ${out}`;
