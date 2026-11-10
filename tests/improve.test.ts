@@ -695,6 +695,26 @@ describe("crew improve #187, review round 1", () => {
 		assert.equal(judgeWorkerArm(arm(1), arm(2), true).wins, false, "merge and cut: one approval fewer is worse");
 	});
 
+	test("re-review N-I1: not worse compares rates, as failed runs leave different numbers of valid runs", () => {
+		const s = (verdict?: string, error?: string): Sample => ({ n: 0, checksPassed: 0, checksTotal: 0, verdict, musts: 0, cost: 0.1, ...(error ? { error } : {}) });
+		const base = { samples: [s("APPROVE"), s("APPROVE"), s("APPROVE"), s("REQUEST CHANGES"), s(undefined, "worker made no commits")] };
+		const cut = { samples: [s("APPROVE"), s("APPROVE"), s("APPROVE"), s("REQUEST CHANGES"), s("REQUEST CHANGES")] };
+		const w = judgeWorkerArm(cut, base, true);
+		assert.equal(w.wins, false, "3/5 approved against the baseline's 3/4 is worse");
+		assert.match(w.why, /fewer judge approvals \(rate\)/);
+		assert.equal(judgeWorkerArm({ samples: [...cut.samples.slice(0, 4), s("APPROVE")] }, base, true).wins, true, "4/5 against 3/4 is not worse");
+		const rv = (target: "bad" | "good", verdict?: string, error?: string): ReviewSample => ({ target, n: 0, verdict, cost: 0, ...(error ? { error } : {}) });
+		const caught = (k: number, of: number) => Array.from({ length: of }, (_, i) => rv("bad", i < k ? "REQUEST CHANGES" : "APPROVE"));
+		const good = (alarms: number, of: number) => Array.from({ length: of }, (_, i) => rv("good", i < alarms ? "REQUEST CHANGES" : "APPROVE"));
+		const r = judgeReviewerArm({ reviews: [...caught(4, 5), ...good(0, 5)] }, { reviews: [...caught(4, 4), rv("bad", undefined, "timeout"), ...good(0, 5)] }, true);
+		assert.equal(r.wins, false, "4/5 caught against the baseline's 4/4 is worse");
+		assert.match(r.why, /catches the real problems less often/);
+		const fa = judgeReviewerArm({ reviews: [...caught(4, 4), ...good(1, 4), rv("good", undefined, "timeout")] }, { reviews: [...caught(4, 4), rv("bad", undefined, "timeout"), ...good(1, 5)] }, true);
+		assert.equal(fa.wins, false, "1/4 false alarms against the baseline's 1/5 is worse");
+		assert.match(fa.why, /more false alarms on the good commit \(rate\)/);
+		assert.equal(judgeReviewerArm({ reviews: [...caught(4, 4), rv("bad", undefined, "timeout"), ...good(1, 5)] }, { reviews: [...caught(4, 4), ...good(1, 4), rv("good", undefined, "timeout")] }, true).wins, true, "1/5 against 1/4 is not worse");
+	});
+
 	test("I5: winners that together pass the cap or lose their find text: the later one is dropped with the reason, the rest are committed", async () => {
 		const near = `# writer\n- Rule A for writer.\n- Rule B for writer.\n${"y".repeat(MAX_SKILL_CHARS - 300)}\n`;
 		const a = { ...writerEdit, replace: `- Rule A for writer. ${"a".repeat(200)}` };

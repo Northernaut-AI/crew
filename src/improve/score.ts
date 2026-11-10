@@ -20,6 +20,7 @@ export function samplesFor(edit: Edit, compact = false): number {
  *   not worse      = checks, approvals and must-fix items each no worse than the baseline
  *
  * Merge and cut (#187, ADR 0026): a shorter version only has to be not worse (`notWorse`).
+ * "Not worse" compares rates, not counts: failed runs leave the arms with different numbers of valid runs (#187 re-review).
  */
 
 /** The must-fix lines of a review. */
@@ -80,7 +81,7 @@ export function judgeWorkerArm(arm: Pick<Arm, "samples">, base: Pick<Arm, "sampl
 	// not worse on any measure
 	if (a.meanChecks < b.meanChecks - EPS) return no("passes fewer checks");
 	if (a.minChecks < b.minChecks) return no("one sample was clearly worse on checks");
-	if (a.approvals < b.approvals) return no("fewer judge approvals");
+	if (a.approvals * b.valid < b.approvals * a.valid) return no("fewer judge approvals (rate)");
 	if (a.meanMusts > b.meanMusts + EPS) return no("more must-fix items");
 	if (a.maxMusts > b.maxMusts + 1) return no("one sample was clearly worse on must-fix items");
 	if (a.meanCost > Math.max(b.meanCost * 1.5, b.meanCost + 0.05)) return no("costs more than 1.5x");
@@ -111,8 +112,8 @@ export function judgeReviewerArm(arm: Pick<Arm, "reviews">, base: Pick<Arm, "rev
 	const summary = `edit: caught ${a.caught}/${a.bad}, false alarms ${a.falseAlarms}/${a.good} | baseline: caught ${b.caught}/${b.bad}, false alarms ${b.falseAlarms}/${b.good}`;
 	if (b.bad < 2 || b.good < 2) return { wins: false, why: `baseline has too few valid reviews to compare against; ${summary}` };
 	if (a.bad < 2 || a.good < 2 || a.errors > b.errors) return { wins: false, why: `too few valid reviews; ${summary}` };
-	if (a.falseAlarms > b.falseAlarms) return { wins: false, why: `more false alarms on the good commit; ${summary}` };
-	if (notWorse) return a.caught >= b.caught ? { wins: true, why: `shorter and catches the real problems no less often; ${summary}` } : { wins: false, why: `catches the real problems less often; ${summary}` };
+	if (a.falseAlarms * b.good > b.falseAlarms * a.good) return { wins: false, why: `more false alarms on the good commit (rate); ${summary}` };
+	if (notWorse) return a.caught * b.bad >= b.caught * a.bad ? { wins: true, why: `shorter and catches the real problems no less often; ${summary}` } : { wins: false, why: `catches the real problems less often; ${summary}` };
 	if (a.caught >= b.caught + countMargin(base.reviews.filter((r) => r.target === "bad").length)) return { wins: true, why: `catches the real problems clearly more often; ${summary}` };
 	return { wins: false, why: `not clearly better; ${summary}` };
 }

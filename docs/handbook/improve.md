@@ -100,7 +100,7 @@ For a worker or planner edit:
 | Failed runs | No more than the baseline |
 | Mean checks passed | Not lower |
 | Lowest checks passed in one run | Not lower |
-| Judge approvals | Not fewer |
+| Judge approval rate (approvals per valid run) | Not lower |
 | Mean must-fix items | Not higher |
 | Highest must-fix items in one run | At most 1 above the baseline |
 | Mean cost | Not above 1.5 times the baseline (or baseline + $0.05, if that is higher) |
@@ -111,7 +111,7 @@ For a worker or planner edit:
 - More judge approvals, by the count margin below.
 - At least 1 must-fix item fewer, on average.
 
-For a reviewer edit, the edit must catch the known-bad commit more often than the baseline, by the count margin, with no more false alarms on the known-good commit.
+For a reviewer edit, the edit must catch the known-bad commit more often than the baseline, by the count margin, with no higher false-alarm rate on the known-good commit.
 
 The count margin grows with the runs (`countMargin`, #187), so an edit with no effect does not win more often at 5 runs than at 3:
 
@@ -158,7 +158,7 @@ If one is missing, crew refuses the check with the reason, and the coach is not 
 
 Each run of the check gets its own container (`crew-<trial>-tests`), with no network if the sandbox has none. It may take at most 10 minutes (`TRIAL_STEP_TIMEOUT_MS`). Crew removes the container after the run. The command never runs on the host. A test run that does not finish in time, or a container that does not start, makes the run not scored.
 
-The worker can change what the test command runs. So when the trial's diff changes the test setup (`package.json`, a jest, vitest, playwright or other test config, `pytest.ini`, `pyproject.toml`, `Makefile` and the rest of `TEST_SETUP`, #81), changes `product-pack.yml`, or deletes a test file, the check fails without a run. The run records those files in `setupChanged`. A test changed to pass, but not deleted, is still possible; the fixed judge reads that diff.
+The worker can change what the test command runs. So when the trial's diff changes the test setup (`package.json`, a jest, vitest, playwright or other test config, `pytest.ini`, `pyproject.toml`, `Makefile` and the rest of `TEST_SETUP`, #81), changes `product-pack.yml`, or deletes a test file, the check fails without a run. The run records those files in `setupChanged`. This closes the plain ways, not all of them. Still possible: a change to a script that the test script calls, to `.npmrc` or to a test helper, a test changed to pass but not deleted, and files that `.gitignore` hides. The fixed judge reads the diff.
 
 The test check runs after the other checks, so files that the test run writes do not reach them. After it, crew looks again for a git repository the run made in the trial.
 
@@ -186,7 +186,7 @@ crew improve --compact <skill> [<job>] [--pi <path>]
 1. The coach gets the whole `skills/<skill>/SKILL.md` and the job. It returns one shorter version (`text`), a reason and checks.
 2. Crew refuses a version that is not shorter, is empty, or is over the cap.
 3. The version replaces the whole file in one edit. It goes through the same trial as any edit: a baseline arm and an arm with the new version, with 5 runs each at any size.
-4. Crew keeps it when it is shorter and not worse on every not-worse rule of [How an edit wins](#how-an-edit-wins). It does not have to be clearly better.
+4. Crew keeps it when it is shorter and not worse on every not-worse rule of [How an edit wins](#how-an-edit-wins). It does not have to be clearly better. Approvals, catches and false alarms count as rates of the valid runs: 3 approvals of 5 is worse than 3 of 4.
 5. It must also pass the replay, on at least one other finished job. With no other finished job, the current version stays.
 
 An edit that makes a file longer must still win.
