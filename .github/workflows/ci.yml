@@ -41,3 +41,25 @@ jobs:
           CREW_E2E_REQUIRED: "1"
           CREW_PI_REPO: ${{ github.workspace }}/northernaut-pi
           CREW_CLAUDE: ${{ runner.temp }}/cc/node_modules/@anthropic-ai/claude-code-linux-x64/claude
+  ui:
+    # The panel in a real browser (#228): every screen at phone and PC size, light and dark, against a scratch crew home with fake jobs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install crew's pinned packages
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      # Outside crew's node_modules, as Pi and Claude Code above: crew itself does not depend on Playwright.
+      - name: Install Playwright 1.63.0 and its Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" playwright@1.63.0 --ignore-scripts --no-audit --no-fund
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+      - run: npm run test:ui
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          CREW_UI_REQUIRED: "1"
