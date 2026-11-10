@@ -170,20 +170,20 @@ A failed job's card and job page say the error: the job's note, else the error o
 
 **New job** is a button above the list. It does not float, so it never covers a card's buttons.
 
-When a System check fails, a red line above the list names the failed checks (at most two, then "and N more") and has **Open System** (#228). The page reads the checks from `GET /api/health` at most every five minutes, and does not wait for them: the line shows when the answer comes. Warnings do not show here, only on System.
+When a System check fails, a red line above the list names the failed checks (up to three; with more, the first two and "and N more") and has **Open System** (#228). The page reads the checks from `GET /api/health` at most every five minutes, and does not wait for them: the line shows when the answer comes. Warnings do not show here, only on System. When the checks cannot be read, a muted line says so, with **Open System**. A broken `archived.json` (below) shows here as the failed check **Cleared jobs list**.
 
 ### Clear finished
 
-Finished jobs (done, cancelled, proposal, hand-off ready: nothing left for a person) stay in the list until you clear them (#228).
+Finished jobs (done, cancelled, proposal, hand-off ready: nothing left for a person) and failed or over-budget jobs stay in the list until you clear them (#228). A job that waits on your decision (a plan, a review, a parked command) is never cleared.
 
 | Where | Button | Clears |
 | --- | --- | --- |
-| **By folder** | **Clear finished (N)** in each folder's heading | That folder's finished jobs |
-| **By status** | **Clear finished (N)** under the list | The finished jobs the list shows (only the folder you picked, if you picked one) |
+| **By folder** | **Clear finished (N)** in each folder's heading | That folder's finished, failed and over-budget jobs |
+| **By status** | **Clear finished (N)** under the list | Those jobs in the list (only the folder you picked, if you picked one) |
 
-The button opens a confirm sheet. Nothing is deleted: the panel keeps a list of the hidden job ids in `<CREW_HOME>/panel/archived.json`, and never moves or changes a job file. `crew status`, Logs, `crew stats` and `crew bench` still see every job. **Show archived (N)** under the list shows them again, with an **Archived** chip; **Put all back** ends the archive. A failed or over-budget job still waits for you: reject or delete it first. If `archived.json` is not a list of job ids, the Jobs tab says so: fix the file or remove it.
+The button opens a confirm sheet. Nothing is deleted: the panel keeps a list of the hidden job ids in `<CREW_HOME>/panel/archived.json`, and never moves or changes a job file. `crew status`, Logs, `crew stats` and `crew bench` still see every job. **Show archived (N)** under the list shows them again, with an **Archived** chip; **Put all back** ends the archive. The sheet names the failed and over-budget jobs apart: they are hidden, not resumed or rejected, and they leave **Needs you** and the waiting count; **Show archived** lists them with the finished jobs. Ids of jobs deleted since leave the list at its next change. If `archived.json` is not a list of job ids, no job is hidden, every page still loads, and System and the Jobs line show the failed check **Cleared jobs list**: remove the file, or tap **Put all back**.
 
-The search box, the status filter, **By status** or **By folder**, and the folder pills sit above the inbox from 768 px. On a phone they wait behind the **Filter** button at the right of the first heading, so **Needs you** is the first thing under the header; the button shows how many filters are on. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its card shows the checkout it came from, and the job page shows both.
+The search box, the status filter, **By status** or **By folder**, and the folder pills sit above the inbox from 768 px. On a phone they wait behind the **Filter** button at the right of the first heading, so only the setup-check line (when a check fails) and **+ New job** come above **Needs you**; the button shows how many filters are on. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its card shows the checkout it came from, and the job page shows both.
 
 With `summaryMinutes` above 0 (default 60), the row after **Needs you** says how many things crew answered for you in the newest summary that is due. **Show** folds it out: the push approvals, finished jobs, filed issues, judge's grants and automatic answers of that window, each linked to its job, and when the next summary is due (#182). With no summary due yet, the row says when the next one is. The waiting count on the tab and in the page title leaves out a push approval until its summary is due. Every other stop counts at once. Crew has no other channel to tell you: no mail or chat.
 

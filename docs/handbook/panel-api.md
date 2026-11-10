@@ -137,7 +137,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 ### POST /api/archive
 
-`{ "ids": [<job id>, ...], "archived": true }` hides finished jobs from the Jobs tab; `"archived": false` shows them again (#228). At most 2000 ids. Only a job whose `next` is `none` can be archived; another one, an unknown job or a bad body is a 400. The answer is `{ archived }`, every archived id. The panel keeps the list in `<CREW_HOME>/panel/archived.json` and never changes a job file.
+`{ "ids": [<job id>, ...], "archived": true }` hides jobs from the Jobs tab; `"archived": false` shows them again, and `{ "all": true, "archived": false }` shows every one (#228). At most 2000 ids; the body may be up to 49 KB (the other POST routes take 16 KB). Only a job whose `next` is `none`, or a `failed` or `over_budget` job, can be archived; a job that waits on a decision, an unknown job or a bad body is a 400. Ids whose job file is gone are dropped at each write. A broken `archived.json` hides no job and adds the failed check `archive` (**Cleared jobs list**) to `GET /api/health` and `GET /api/system`. The answer is `{ archived }`, every archived id. The panel keeps the list in `<CREW_HOME>/panel/archived.json` and never changes a job file.
 
 ### POST /api/decisions
 
