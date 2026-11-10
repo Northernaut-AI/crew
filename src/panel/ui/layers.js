@@ -6,27 +6,28 @@
  */
 import { shownCommand } from "./asks.js";
 import { esc, folderName, routeFor } from "./render.js";
+import { learnMore } from "./settings-sections.js";
 
 /** settings.json `summaryMinutes`: absent is 60, 0 turns the summary off. Same values as src/settings.ts and src/calls.ts. */
 export const DEFAULT_SUMMARY_MINUTES = 60;
 export const MAX_SUMMARY_MINUTES = 1440;
 
 /**
- * Settings, under the approvals: the `autoAnswer` switch of the scope on screen (all folders, or `scope` with its entry: its own value,
- * else the global one) and the summary interval. `data-initial`: Save sends the switch only when it changed. Plain help text.
+ * Settings, Answers before asking: the `autoAnswer` switch of the scope on screen (all folders, or `scope` with its entry: its own value,
+ * else the global one) and the summary interval. `data-initial`: Save sends the switch only when it changed. What crew may answer is in
+ * the handbook (how-it-works.md#before-crew-asks-you).
  */
 export function layersSection(settings, scope = "", entry = {}) {
 	const on = (scope ? (entry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
-	return `<h3 id="s-auto-title">Before crew asks you</h3>
-		<div class="group" role="group" aria-labelledby="s-auto-title">
+	return `<div class="group">
 			<div class="setting"><div class="grow"><label for="s-auto">Answer before asking me${scope ? ` in ${esc(folderName(scope))}` : ""}</label>
-				<p class="when-off" id="s-auto-off">Crew stops for you at every refused command and every stop, as before.</p>
-				<p class="when-on" id="s-auto-on">Before it stops for you, crew tries your earlier answers, a second model (the judge) and one fixed answer per stop. The job page lists each answer.</p>
-				<details class="more when-on"><summary>What crew may answer, and what never</summary><p>Before it stops for you, crew uses your earlier answers in the same folder, then asks a second model (the judge) about a command the permission gate could not check, and tries one fixed answer for a stop: one more worker round for a failing test or a missing commit, the reviewer again for a missing verdict, the job branch checked out again, the resolve round for a conflict with the base. When a worker round finished its task and parked only on checks the gate could not read, crew denies those checks for the job (they never run) and goes on to the review: deny and continue, which the job page lists with its undo. The judge may allow only a command Jev rated below 70%, or with no rating one of the repo's own build, test or lint scripts, never a deletion, an install, a migration, a secret or a protected file, and crew saves the worktree first. Each answer counts toward the caps, and the job page lists them. ${scope ? " This switch is for this folder only (Applies to, below)." : " Choose a folder under Applies to, below, to set it for one folder."}</p></details></div>
+				<p class="when-off" id="s-auto-off">Crew stops for you at every refused command and every stop.</p>
+				<p class="when-on" id="s-auto-on">Crew first tries your earlier answers, a judge model and one fixed answer.</p>
+				<p>${learnMore("how-it-works/before-crew-asks-you", "what crew may answer")}</p></div>
 				<input type="checkbox" role="switch" id="s-auto" class="switch" aria-describedby="s-auto-off s-auto-on" data-initial="${on ? "1" : "0"}" ${on ? "checked" : ""}></div>
 			<div class="setting col"><label for="s-summary">Summary every (minutes)</label>
-				<input id="s-summary" class="field" type="number" inputmode="numeric" min="0" max="${MAX_SUMMARY_MINUTES}" step="1" value="${esc(settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES)}" aria-describedby="s-summary-help"></div>
-			<p class="note" id="s-summary-help">Push approvals, finished jobs, filed ideas, the judge's grants and automatic answers that worked wait for one summary on the Jobs page, and the waiting count leaves out a push approval until its summary is due. A Tier 2 stop, a refused command and every other stop show at once. 0: no summary, each one at once.</p>
+				<input id="s-summary" class="field" type="number" inputmode="numeric" min="0" max="${MAX_SUMMARY_MINUTES}" step="1" value="${esc(settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES)}" aria-describedby="s-summary-help">
+				<p id="s-summary-help">Push approvals and finished jobs wait for one summary. 0: each shows at once.</p></div>
 		</div>`;
 }
 
@@ -45,9 +46,7 @@ export function precedentsSection(precedents) {
 	const row = (p) => `<li class="precedent"><div class="grow"><code class="mono">${esc(shownCommand(p.command))}</code>
 		<p class="meta">${p.decision === "granted" ? "Allowed" : "Refused"} by you, ${esc(when(p.time))} UTC, in <a href="${esc(routeFor({ tab: "jobs", jobId: p.job }))}" class="mono">${esc(p.job)}</a>${p.outcome === "reverted" ? `. <b class="bad-text">That job was reverted: crew does not use this answer.</b>` : ""}</p></div>
 		<button class="btn" type="button" data-remove-precedent data-repo="${esc(p.repo)}" data-command="${esc(p.command)}" aria-label="Remove: ${esc(shownCommand(p.command).slice(0, 80))}">Remove</button></li>`;
-	return `<h2 id="s-prec-title">Your earlier answers</h2>
-		<p class="muted">A command you allowed for a folder from now on runs again in its later jobs, exactly as typed, after the permission gate's own checks. One you refused is refused without asking. Remove one and crew asks you again. Allow only this job on the park sheet to keep none.</p>
-		${folders.size ? [...folders].map(([repo, list]) => `<h3>${esc(folderName(repo))} <span class="mono meta">${esc(repo)}</span></h3><ul class="precedents" aria-label="Earlier answers in ${esc(folderName(repo))}">${list.map(row).join("")}</ul>`).join("") : `<p class="muted">None yet.</p>`}`;
+	return folders.size ? [...folders].map(([repo, list]) => `<h3>${esc(folderName(repo))} <span class="mono meta">${esc(repo)}</span></h3><ul class="precedents" aria-label="Earlier answers in ${esc(folderName(repo))}">${list.map(row).join("")}</ul>`).join("") : `<p class="muted">None yet.</p>`;
 }
 
 const KIND = { precedent: "Your earlier answer", judge: "The judge", auto: "Automatic answer" };

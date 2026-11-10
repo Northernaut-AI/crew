@@ -253,10 +253,8 @@ describe("new job notice", () => {
 
 	test("the Settings flags are named switches, and show only the words for their state", () => {
 		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
-		for (const id of ["s-skip-plan", "s-skip-push", "s-issues"]) {
-			assert.match(js, new RegExp(`<input type="checkbox" role="switch" id="${id}"`));
-			assert.match(js, new RegExp(`<label for="${id}">`));
-		}
+		for (const id of ["s-skip-plan", "s-skip-push", "s-issues", "s-ideas", "s-triage", "s-scripts"]) assert.match(js, new RegExp(`switchRow\\("${id}", "[^"]+"`), id);
+		assert.match(js, /<label for="\$\{id\}">\$\{label\}<\/label>[^]*<input type="checkbox" role="switch" id="\$\{id\}" class="switch"/, "each one a labelled switch");
 		const css = readFileSync(new URL("../src/panel/ui/app.css", import.meta.url), "utf8");
 		assert.match(css, /\.setting:has\(\.switch:checked\) \.when-off/);
 		assert.match(css, /\.setting:not\(:has\(\.switch:checked\)\) \.when-on/);

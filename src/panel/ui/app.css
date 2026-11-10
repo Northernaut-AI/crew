@@ -172,6 +172,8 @@ details.entry > summary { display: list-item; min-height: var(--tap); padding: 0
 	display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 0.75rem;
 }
 .tabs button:focus-visible { outline-offset: -3px; }
+/* Tools is on the rail only: on a phone it opens from Settings (ui-review S6). */
+@media (max-width: 959px) { .tabs [data-tab="tools"] { display: none; } }
 .tabs button:active { background: var(--surface-2); }
 .tabs svg { width: 1.4rem; height: 1.4rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .tabs button[aria-current="page"] { color: var(--accent); font-weight: 700; }
@@ -255,7 +257,7 @@ p.warn { color: var(--attn); }
 .theme-seg svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .top-link { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 0.6rem; border-radius: 10px; color: var(--muted); font-size: 0.9rem; text-decoration: none; }
 .top-link:active { background: var(--surface-2); }
-/* On a phone Docs is under More: the header keeps room for the theme buttons. */
+/* On a phone Docs is under Settings > Tools: the header keeps room for the theme buttons. */
 .top-docs { display: none; }
 @media (min-width: 768px) { .top-docs { display: inline-flex; } }
 .top-title { display: none; font-weight: 600; }

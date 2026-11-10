@@ -619,7 +619,7 @@ describe("the panel's layers (#208, #180, #182)", () => {
 		assert.deepEqual([summaryUpdate(""), summaryUpdate("0"), summaryUpdate("15")], [{ summaryMinutes: 60 }, { summaryMinutes: 0 }, { summaryMinutes: 15 }]);
 		assert.ok(summaryUpdate("1.5").error && summaryUpdate("-1").error && summaryUpdate("9999").error);
 		assert.match(layersSection({ autoAnswer: false }), /id="s-auto" class="switch" aria-describedby="s-auto-off s-auto-on" data-initial="0" >/);
-		assert.match(layersSection({}), /parked only on checks the gate could not read, crew denies those checks for the job \(they never run\) and goes on to the review: deny and continue/, "#221");
+		assert.match(layersSection({}), /<a href="\/docs#how-it-works\/before-crew-asks-you"/, "#221: Learn more opens Before crew asks you, with deny and continue");
 		assert.match(layersSection({ autoAnswer: false }, "/r", { autoAnswer: true }), /in r<\/label>[\s\S]*data-initial="1" checked/, "a folder scope shows its own value");
 		assert.match(layersSection({}, "/r", {}), /data-initial="1" checked/, "a folder with none shows the global one");
 		assert.equal(UI_MAX_SUMMARY, MAX_SUMMARY_MINUTES);

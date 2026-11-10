@@ -1,7 +1,7 @@
 import { splitModel } from "/models.js";
 import { esc, filingFlags, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
-import { cardStale, navTab } from "/inbox.js";
+import { cardStale, navTab, RAIL } from "/inbox.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, rememberFolder, usePickedFolder } from "/picker.js";
 import { confirm, newJobSheet, SCREENS, updateJobNotice } from "/screens.js";
@@ -86,7 +86,7 @@ async function render() {
 
 function markTab(tab) {
 	for (const b of document.querySelectorAll("[data-tab]")) {
-		if (b.dataset.tab === navTab(tab)) b.setAttribute("aria-current", "page");
+		if (b.dataset.tab === navTab(tab, matchMedia(RAIL).matches)) b.setAttribute("aria-current", "page"); // shortcut: not re-marked when the window crosses RAIL, until the next route
 		else b.removeAttribute("aria-current");
 	}
 }
@@ -104,7 +104,7 @@ function showRoute() {
 	afterRender = () => {
 		view.removeAttribute("aria-busy");
 		scrollTo(0, backToList ? state.listY : 0);
-		if (r.jobId) $("#job-title")?.focus({ preventScroll: true });
+		if (r.jobId || r.tab === "settings") $(r.jobId ? "#job-title" : `#s-head-${r.section || "home"}`)?.focus({ preventScroll: true }); // a section's title: the link you tapped is hidden now
 	};
 	render();
 }

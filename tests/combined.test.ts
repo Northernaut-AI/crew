@@ -262,8 +262,8 @@ describe("fix round 1: the panel's skips follow the engine you select, and the C
 		const read = ui;
 		assert.match(read("app.js"), /id === "nj-engine" \|\| id === "s-engine"\) return id === "s-engine" \? engineSwitched\("s"\) : \(engineSwitched\("nj"\), updateJobNotice\(\)\)/);
 		assert.match(read("settings.js"), /box\.checked = skips\[k\];\n\t\tbox\.dataset\.initial = skips\[k\] \? "1" : "0";/);
-		assert.match(read("settings.js"), /\$\{pre\}-merge-proof`\)\.textContent = gateProofText\(engine\)/);
-		assert.match(read("settings.js"), /\$\{pre\}-skips-note`\)\.textContent = skipsNote\(proven, engine\)/);
+		assert.match(read("settings.js"), /\$\{pre\}-gate-proof`\)\.textContent = gateProofText\(engine\)/);
+		assert.match(read("settings.js"), /\$\{pre\}-skips-note`\)\.textContent = skipsNote\(proven\)/);
 	});
 });
 
