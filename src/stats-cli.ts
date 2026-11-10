@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { Bench, BENCH_LAST, formatBench, pickBenchJobs, testsWhere } from "./bench.ts";
-import { type CrewConfig, MAX_COST_CAP_USD } from "./config.ts";
-import { jobRepo } from "./decisions.ts";
+import { MAX_COST_CAP_USD } from "./config.ts";
 import { refuseNewJob, reservedUsd, spendLine, spendReport } from "./budget.ts";
 import { optionValue, parseCostCap, shellTestRunner } from "./ci.ts";
 import { engineKind, jobEngine } from "./engines/select.ts";
@@ -31,9 +30,9 @@ export function statsMain(args: string[], store: Store, home: string, now = new 
 const BENCH_VALUES = ["--jobs", "--last", "--cost-cap"];
 
 /** What `crew bench` would replay and what it may cost: the jobs' own cost, the cap, and the jobs whose tests run on this machine. The panel shows it before its Run benchmark (#228). */
-export function benchPlan(jobs: Job[], cap: number, configFor: (repo: string, base?: string) => CrewConfig): { jobs: string[]; estimateUsd: number; capUsd: number; testsOnHost: string[] } {
+export function benchPlan(jobs: Job[], cap: number): { jobs: string[]; estimateUsd: number; capUsd: number; testsOnHost: string[] } {
 	const estimateUsd = Math.round(jobs.reduce((a, j) => a + j.costTotal, 0) * 10_000) / 10_000;
-	return { jobs: jobs.map((j) => j.id), estimateUsd, capUsd: cap, testsOnHost: jobs.filter((j) => testsWhere(j, configFor(jobRepo(j), jobRepo(j))) === "host").map((j) => j.id) };
+	return { jobs: jobs.map((j) => j.id), estimateUsd, capUsd: cap, testsOnHost: jobs.filter((j) => testsWhere(j) === "host").map((j) => j.id) };
 }
 
 /**
@@ -41,7 +40,7 @@ export function benchPlan(jobs: Job[], cap: number, configFor: (repo: string, ba
  * jobs' own cost), the cap and where tests run; spends only with `--yes`, and not while crew's spending cap is reached. With `--json`,
  * stdout has only JSON (the plan, or the run) and the lines for a person go to stderr. The exit code: 1 when the run did not finish.
  */
-export async function benchMain(args: string[], store: Store, io: { out: (line: string) => void; err: (line: string) => void }, deps: { configFor: (repo: string, base?: string) => CrewConfig; bench: () => Promise<Bench> }): Promise<number> {
+export async function benchMain(args: string[], store: Store, io: { out: (line: string) => void; err: (line: string) => void }, deps: { bench: () => Promise<Bench> }): Promise<number> {
 	for (let i = 0; i < args.length; i++) {
 		if (BENCH_VALUES.includes(args[i])) i++;
 		else if (args[i] !== "--yes" && args[i] !== "--json") throw new Error(`unknown argument ${args[i]}: crew bench takes --jobs <id,...>, --last <n>, --cost-cap <usd>, --yes and --json`);
@@ -55,7 +54,7 @@ export async function benchMain(args: string[], store: Store, io: { out: (line: 
 	if (!(Number.isInteger(last) && last >= 1 && last <= 50)) throw new Error("--last must be a whole number from 1 to 50");
 	const cap = parseCostCap(optionValue(args, "--cost-cap")) ?? IMPROVE_CAP_USD;
 	const jobs = pickBenchJobs(store, ids, last);
-	const plan = benchPlan(jobs, cap, deps.configFor);
+	const plan = benchPlan(jobs, cap);
 	const [estimate, onHost] = [plan.estimateUsd, plan.testsOnHost];
 	if (!jobs.length) say("no finished local job to replay (crew bench needs done jobs with a plan and a start commit)");
 	else {

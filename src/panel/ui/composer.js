@@ -81,7 +81,7 @@ function optionsHtml(defaults) {
 			<div id="nj-skip-help" class="flag-help">
 				<p class="when-off"><b>Off:</b> Agents run on your Pi setup. The permission gate of the northernaut-pi package can block destructive commands, outbound commands, and work on Tier 2 paths or paths outside the project.</p>
 				<p class="when-on"><b>On:</b> Agents run on plain Pi with its extensions off, so with no gate and no MCP tools. Nothing checks their commands before they run.</p>
-				<p>The job keeps this choice: Approve and Resume run it the same way, so it covers every step. Not for a GitHub issue: other people write that text. Not for a repo with a sandbox: the sandbox needs an extension, so bash would run on the host, and crew refuses the step.</p>
+				<p>The job keeps this choice: Approve and Resume run it the same way, so it covers every step. Not for a GitHub issue: other people write that text. The sandbox needs an extension: a repo whose .crew.json sets one refuses the step (bash would run on the host), and the default sandbox steps aside, so the job runs without it.</p>
 			</div></div>` : ""}
 			<details class="flag"><summary>Models for this job (optional)</summary>
 				${modelRows("nj", JOB_ROLES, {}, {}, ROLE_INFO)}

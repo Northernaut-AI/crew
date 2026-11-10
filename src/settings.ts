@@ -2,7 +2,8 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "
 import { join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
-import { cleanExclude, CREW_ALWAYS_TIER2, DEFAULT_TIER2, dropOrphans, pairProblem } from "./tier2-lists.ts";
+import { checkGlobs, cleanExclude, cleanGlobs, dropOrphans, MAX_SETTINGS_TIER2_GLOBS, pairProblem } from "./tier2-lists.ts";
+export { cleanGlobs, globProblem, MAX_GLOB_LENGTH, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
 
 /**
@@ -35,6 +36,8 @@ export interface CrewSettings {
 	 * with your login. Never for board or fix jobs.
 	 */
 	runTests?: boolean;
+	/** The Docker sandbox for local jobs (#186, ADR 0002): `on`, `off`, absent: on when Docker answers. Set by hand: the panel cannot. A `.crew.json` `sandbox` beats `off`. */
+	sandbox?: "on" | "off";
 	/**
 	 * New jobs let the permission gate run some of the repo's own package.json scripts without Jev, exactly (#176, ADR 0020, src/repo-scripts.ts):
 	 * allowed names whose bodies call only known local tools, read from the job's start commit.
@@ -138,50 +141,6 @@ const checkTier2 = (v: unknown) => {
 };
 const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
-export const MAX_TIER2_GLOBS = 100;
-/**
- * The settings' share of the gate's MAX_TIER2_GLOBS: a job with no risk-map.yml sends the gate the built-in list (the gate's always list in
- * it) and crew's always list (#193) in CREW_TIER2_GLOBS too, so with the most the settings take it still fits.
- */
-export const MAX_SETTINGS_TIER2_GLOBS = MAX_TIER2_GLOBS - new Set([...DEFAULT_TIER2, ...CREW_ALWAYS_TIER2]).size;
-export const MAX_GLOB_LENGTH = 200;
-
-/**
- * Why one Tier 2 glob, as typed, cannot be saved, or undefined when it can (trimmed, it is saved as is). A glob that could never
- * match a repo path (absolute, negated, with `..`) is refused: it would look like it worked. The panel asks this for each row
- * as you type (POST /api/globs), so the rule lives here only (#149).
- */
-export function globProblem(raw: string): string | undefined {
-	const glob = raw.trim();
-	const shown = JSON.stringify(raw.slice(0, 40));
-	if (!glob) return "a glob cannot be empty";
-	if (glob.length > MAX_GLOB_LENGTH) return `a glob is at most ${MAX_GLOB_LENGTH} characters`;
-	if (/[\u0000-\u001f\u007f]/.test(glob)) return `${shown} has a control character`;
-	if (glob.startsWith("/") || glob.startsWith("!")) return `${shown} must not start with / or !, it would never match a repo path`;
-	if (glob.split(/[\\/]/).includes("..")) return `${shown} must not have a .. segment, it would never match a repo path`;
-	return undefined;
-}
-
-/** A Tier 2 glob list, trimmed and without repeats, each glob checked by `globProblem`. */
-export function cleanGlobs(v: unknown, where: string): string[] {
-	if (!Array.isArray(v)) throw new Error(`${where} must be a list of globs`);
-	if (v.length > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_SETTINGS_TIER2_GLOBS} globs (the gate takes ${MAX_TIER2_GLOBS}, and ${MAX_TIER2_GLOBS - MAX_SETTINGS_TIER2_GLOBS} go to the built-in and always-Tier-2 files): remove ${v.length - MAX_SETTINGS_TIER2_GLOBS}`);
-	const out: string[] = [];
-	for (const raw of v) {
-		if (typeof raw !== "string") throw new Error(`${where}: each glob must be a string`);
-		const problem = globProblem(raw);
-		if (problem) throw new Error(`${where}: ${problem}`);
-		if (!out.includes(raw.trim())) out.push(raw.trim());
-	}
-	return out;
-}
-
-/** The file's own lists are checked as they stand: a hand-edited glob with spaces around it is an error, not a silent fix. */
-function checkGlobs(v: unknown, where: string): void {
-	const clean = cleanGlobs(v, where);
-	if ((v as string[]).some((g, i) => g !== clean[i])) throw new Error(`${where}: globs must be trimmed and listed once`);
-}
-
 export const settingsFile = (home: string) => join(home, "settings.json");
 export { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine };
 
@@ -219,8 +178,9 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
+	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
 	checkTier2(v.tier2);
 	checkEngine(v.engine);
 	checkSpend(v);
@@ -394,6 +354,6 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 export function settingsConfigFor(home: string, operator?: Record<Role, string>): (repo: string, base?: string) => CrewConfig {
 	return (repo, base = repo) => {
 		const s = readSettings(home);
-		return loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models });
+		return loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto" });
 	};
 }

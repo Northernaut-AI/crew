@@ -1,6 +1,6 @@
 /**
- * Crew's built-in Tier 2 lists, and what `tier2Exclude` may take out of them (#143). Its own module, so the settings check and
- * crew's Tier 2 checks (src/ci-checks.ts) read one copy.
+ * Crew's built-in Tier 2 lists, what `tier2Exclude` may take out of them (#143), and the checks of a Tier 2 glob list (moved from
+ * src/settings.ts for its file limit). Its own module, so the settings check and crew's Tier 2 checks (src/ci-checks.ts) read one copy.
  */
 
 /**
@@ -80,4 +80,48 @@ export function cleanExclude(v: unknown, where: string, exact: boolean): string[
 		if (!out.includes(entry)) out.push(entry);
 	}
 	return out;
+}
+
+export const MAX_TIER2_GLOBS = 100;
+/**
+ * The settings' share of the gate's MAX_TIER2_GLOBS: a job with no risk-map.yml sends the gate the built-in list (the gate's always list in
+ * it) and crew's always list (#193) in CREW_TIER2_GLOBS too, so with the most the settings take it still fits.
+ */
+export const MAX_SETTINGS_TIER2_GLOBS = MAX_TIER2_GLOBS - new Set([...DEFAULT_TIER2, ...CREW_ALWAYS_TIER2]).size;
+export const MAX_GLOB_LENGTH = 200;
+
+/**
+ * Why one Tier 2 glob, as typed, cannot be saved, or undefined when it can (trimmed, it is saved as is). A glob that could never
+ * match a repo path (absolute, negated, with `..`) is refused: it would look like it worked. The panel asks this for each row
+ * as you type (POST /api/globs), so the rule lives here only (#149).
+ */
+export function globProblem(raw: string): string | undefined {
+	const glob = raw.trim();
+	const shown = JSON.stringify(raw.slice(0, 40));
+	if (!glob) return "a glob cannot be empty";
+	if (glob.length > MAX_GLOB_LENGTH) return `a glob is at most ${MAX_GLOB_LENGTH} characters`;
+	if (/[\u0000-\u001f\u007f]/.test(glob)) return `${shown} has a control character`;
+	if (glob.startsWith("/") || glob.startsWith("!")) return `${shown} must not start with / or !, it would never match a repo path`;
+	if (glob.split(/[\\/]/).includes("..")) return `${shown} must not have a .. segment, it would never match a repo path`;
+	return undefined;
+}
+
+/** A Tier 2 glob list, trimmed and without repeats, each glob checked by `globProblem`. */
+export function cleanGlobs(v: unknown, where: string): string[] {
+	if (!Array.isArray(v)) throw new Error(`${where} must be a list of globs`);
+	if (v.length > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`${where}: at most ${MAX_SETTINGS_TIER2_GLOBS} globs (the gate takes ${MAX_TIER2_GLOBS}, and ${MAX_TIER2_GLOBS - MAX_SETTINGS_TIER2_GLOBS} go to the built-in and always-Tier-2 files): remove ${v.length - MAX_SETTINGS_TIER2_GLOBS}`);
+	const out: string[] = [];
+	for (const raw of v) {
+		if (typeof raw !== "string") throw new Error(`${where}: each glob must be a string`);
+		const problem = globProblem(raw);
+		if (problem) throw new Error(`${where}: ${problem}`);
+		if (!out.includes(raw.trim())) out.push(raw.trim());
+	}
+	return out;
+}
+
+/** The file's own lists are checked as they stand: a hand-edited glob with spaces around it is an error, not a silent fix. */
+export function checkGlobs(v: unknown, where: string): void {
+	const clean = cleanGlobs(v, where);
+	if ((v as string[]).some((g, i) => g !== clean[i])) throw new Error(`${where}: globs must be trimmed and listed once`);
 }

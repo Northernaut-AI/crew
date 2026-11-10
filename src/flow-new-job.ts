@@ -1,7 +1,7 @@
 import { startSync } from "./base-sync.ts";
 import { GateLimitError, gateTier2Globs, riskMapGlobs, settingsTier2Exclude, tier2Builtins } from "./ci-checks.ts";
 import { ciAllowedCommands, ciCostCap, resolveTestCommand, tier2Globs } from "./ci.ts";
-import { type CrewConfig, loadConfig, type RoleModels } from "./config.ts";
+import { type CrewConfig, loadConfig, type RoleModels, sandboxSetBy } from "./config.ts";
 import { repoCommandsAt } from "./repo-scripts.ts";
 import { engineKind } from "./engines/select.ts";
 import { jobGateProven } from "./gate-proof.ts";
@@ -33,7 +33,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 	const testCommand = resolveTestCommand(repo);
 	const globs = opts.ci ? undefined : riskMapGlobs(repo);
 	const engine = opts.engine ?? engineKind(process.env, opts.ci ? undefined : readSettings(home).engine); // #194, #195: its approve and resume run on it
-	if (engine === "claude" && cfg.sandbox && !opts.ci) throw new Error("the Claude Code engine does not support the sandbox; remove `sandbox` from .crew.json, or start this job on another engine");
+	if (engine === "claude" && cfg.sandbox && !opts.ci) throw new Error(`the Claude Code engine does not support the sandbox; ${sandboxSetBy(cfg.sandboxFrom)}, or start this job on another engine`);
 	const job: Job = {
 		id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
 		steps: [], events: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
