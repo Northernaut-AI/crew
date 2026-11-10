@@ -35,6 +35,8 @@ export interface CrewSettings {
 	 * with your login. Never for board or fix jobs.
 	 */
 	runTests?: boolean;
+	/** The Docker sandbox for local jobs (#186, ADR 0002): `on`, `off`, absent: on when Docker answers. Set by hand: the panel cannot. A `.crew.json` `sandbox` beats `off`. */
+	sandbox?: "on" | "off";
 	/**
 	 * New jobs let the permission gate run some of the repo's own package.json scripts without Jev, exactly (#176, ADR 0020, src/repo-scripts.ts):
 	 * allowed names whose bodies call only known local tools, read from the job's start commit.
@@ -128,14 +130,10 @@ export interface SettingsUpdate {
 
 const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge"];
 export const MAX_SUMMARY_MINUTES = 1440;
-const checkSummary = (v: unknown) => {
-	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
-};
+const checkSummary = (v: unknown) => { if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`); };
 export const TIER2_MODES = ["ask", "proposal", "skip"] as const;
 export type Tier2Mode = (typeof TIER2_MODES)[number];
-const checkTier2 = (v: unknown) => {
-	if (v !== undefined && !TIER2_MODES.includes(v as Tier2Mode)) throw new Error(`tier2 must be one of ${TIER2_MODES.join(", ")}`);
-};
+const checkTier2 = (v: unknown) => { if (v !== undefined && !TIER2_MODES.includes(v as Tier2Mode)) throw new Error(`tier2 must be one of ${TIER2_MODES.join(", ")}`); };
 const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
 export const MAX_TIER2_GLOBS = 100;
@@ -219,8 +217,9 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
+	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
 	checkTier2(v.tier2);
 	checkEngine(v.engine);
 	checkSpend(v);
@@ -394,6 +393,6 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 export function settingsConfigFor(home: string, operator?: Record<Role, string>): (repo: string, base?: string) => CrewConfig {
 	return (repo, base = repo) => {
 		const s = readSettings(home);
-		return loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models });
+		return loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto" });
 	};
 }

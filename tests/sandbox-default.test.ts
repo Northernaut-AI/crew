@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { DEFAULT_SANDBOX, DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
+import { Crew } from "../src/flow.ts";
+import { type DockerCli, dockerProblem, prepareSandbox, probeDocker } from "../src/sandbox.ts";
+import { checkSettings, settingsConfigFor, updateSettings } from "../src/settings.ts";
+import { Store } from "../src/store.ts";
+import type { Engine, Job, StepResult } from "../src/types.ts";
+import { FakeDocker } from "./fake-docker.ts";
+import { PLAN6, ScriptEngine, TinyActions } from "./fake-crew.ts";
+
+/** #186: local jobs get the Docker sandbox by default when Docker answers; a default that cannot be met never fails a job. */
+const tmp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+const checkout = () => {
+	const dir = tmp("crew-sbxdef-");
+	mkdirSync(join(dir, ".git"));
+	return dir;
+};
+const auto: CrewConfig = { ...DEFAULTS, sandboxDefault: "auto" };
+const job = (extra: Partial<Job> = {}): Job => ({ id: "j1", task: "t", repo: checkout(), branch: "crew/j1", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", ...extra });
+const down = () => Object.assign(new FakeDocker(), { available: false });
+const engineWith = (sandbox?: boolean): Engine => ({ sandbox, runStep: async (): Promise<StepResult> => ({ text: "", cost: 0 }) });
+const NOTE = /Docker is not running, so this job runs without the sandbox\. Start Docker Desktop, or set "sandbox": "off" in crew's settings\.json to hide this note/;
+
+/** A crew whose config comes from crew's settings, as the CLI's does (`settingsConfigFor`). */
+function crewAt(settings: object | undefined, docker: FakeDocker, engine: Engine = new ScriptEngine({ planner: [PLAN6, PLAN6] })) {
+	const home = tmp("crew-sbxdef-home-");
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ autoAnswer: false, ...settings }));
+	const actions = new TinyActions();
+	const again = (d: FakeDocker) => new Crew(new Store(home), engine, actions, settingsConfigFor(home), undefined, d); // a later crew process
+	return { crew: again(docker), engine, again };
+}
+
+describe("the default sandbox (#186)", () => {
+	test("Docker up and no setting: the job's steps run in the default sandbox, no note", async () => {
+		const docker = new FakeDocker();
+		const { crew, engine } = crewAt(undefined, docker);
+		const j = await crew.start("t", checkout());
+		assert.equal(j.status, "awaiting_plan_approval");
+		assert.deepEqual(j.sandboxCfg, DEFAULT_SANDBOX);
+		assert.equal(j.sandboxOff, undefined);
+		assert.equal((engine as ScriptEngine).calls[0].sandbox?.name, `crew-${j.id}`, "the planner step got the container");
+		assert.doesNotMatch(j.note ?? "", /sandbox/);
+		const run = docker.calls.find((c) => c[0] === "run")!;
+		assert.deepEqual([run[run.indexOf("--network") + 1], run.at(-3)], ["none", "node:24-bookworm-slim"]);
+	});
+
+	test("Docker down: the job runs as before, and its first stop says why and how to hide the note", async () => {
+		const docker = down();
+		const { crew, engine } = crewAt(undefined, docker);
+		const j = await crew.start("t", checkout());
+		assert.equal(j.status, "awaiting_plan_approval", "never failed for the default");
+		assert.equal(j.sandboxCfg, undefined);
+		assert.equal(j.sandboxOff, "Docker is not running");
+		assert.match(j.note ?? "", NOTE);
+		assert.equal((engine as ScriptEngine).calls[0].sandbox, undefined);
+		assert.equal(docker.count("run"), 0);
+	});
+
+	test("decided once: Docker back later does not move a running job into a container, and the note is said once", async () => {
+		const docker = down();
+		const { crew, again } = crewAt(undefined, docker);
+		let j = await crew.start("t", checkout());
+		const fresh = new FakeDocker(); // Docker is up in the next process
+		j = await again(fresh).approve(j.id);
+		assert.equal(j.sandboxOff, "Docker is not running");
+		assert.equal(fresh.calls.length, 0, "no probe, no container for a later step");
+		assert.doesNotMatch(j.note ?? "", NOTE);
+	});
+
+	test("settings sandbox off: no docker call, no note; the job's details say it was set", async () => {
+		const docker = new FakeDocker();
+		const { crew } = crewAt({ sandbox: "off" }, docker);
+		const j = await crew.start("t", checkout());
+		assert.deepEqual([j.sandboxCfg, j.sandboxOff, docker.calls.length], [undefined, "set in Settings", 0]);
+		assert.doesNotMatch(j.note ?? "", /sandbox/);
+	});
+
+	test("an explicit setting wins: settings on with Docker down fails the job; a repo's .crew.json sandbox beats settings off", async () => {
+		const on = crewAt({ sandbox: "on" }, down());
+		const failed = await on.crew.start("t", checkout());
+		assert.equal(failed.status, "failed");
+		assert.match(failed.note ?? "", /sandbox is configured but Docker is not available/);
+		const repo = checkout();
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandbox: { image: "my/img:1" } }));
+		const off = crewAt({ sandbox: "off" }, new FakeDocker());
+		const j = await off.crew.start("t", repo);
+		assert.deepEqual([j.sandboxCfg, j.sandboxOff], [{ image: "my/img:1", network: "none" }, undefined]);
+	});
+
+	test("no default for a config read with no settings (tests, loadConfig), a job saved before #186, or a CI job", async () => {
+		const docker = new FakeDocker();
+		const noSettings = job();
+		await prepareSandbox(noSettings, loadConfig(noSettings.repo), docker);
+		const before = job({ steps: [{ role: "planner", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0 }] });
+		await prepareSandbox(before, auto, docker);
+		const ci = job({ ci: { tier2Globs: [], tests: {} } });
+		await prepareSandbox(ci, auto, docker);
+		assert.deepEqual([noSettings, before, ci].map((j) => [j.sandboxCfg, j.sandboxOff]), [[undefined, undefined], [undefined, undefined], [undefined, undefined]]);
+		assert.equal(docker.calls.length, 0);
+		const triaged = job({ steps: [{ role: "triager", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0 }] });
+		await prepareSandbox(triaged, auto, docker);
+		assert.deepEqual(triaged.sandboxCfg, DEFAULT_SANDBOX, "a triager step has no bash: the planner is still the first step");
+	});
+
+	test("an engine or profile that cannot use the sandbox, or a container that cannot start: the host, with the reason", async () => {
+		const docker = new FakeDocker();
+		const claude = job();
+		await prepareSandbox(claude, auto, docker, engineWith(false));
+		assert.equal(claude.sandboxOff, "this job's engine cannot use the sandbox");
+		assert.match(claude.startNote ?? "", /cannot use the sandbox, so this job runs without the sandbox\. Set "sandbox": "off"/);
+		const was = process.env.CREW_PI_NO_EXTENSIONS;
+		process.env.CREW_PI_NO_EXTENSIONS = "1";
+		const plain = job();
+		try {
+			await prepareSandbox(plain, auto, docker, engineWith());
+		} finally {
+			if (was === undefined) delete process.env.CREW_PI_NO_EXTENSIONS;
+			else process.env.CREW_PI_NO_EXTENSIONS = was;
+		}
+		assert.match(plain.sandboxOff ?? "", /crew-plain/);
+		assert.equal(docker.calls.length, 0, "not even a probe");
+		const noImage = new FakeDocker();
+		noImage.run = async (args) => (args[0] === "run" ? { code: 125, stdout: "", stderr: "Unable to find image" } : FakeDocker.prototype.run.call(noImage, args));
+		const pull = job();
+		await prepareSandbox(pull, auto, noImage, engineWith());
+		assert.deepEqual([pull.sandboxCfg, pull.sandbox], [undefined, undefined]);
+		assert.match(pull.sandboxOff ?? "", /^the sandbox could not start \(could not start sandbox container crew-j1: Unable to find image\)$/);
+		const sub = job({ repo: tmp("crew-sbxdef-sub-") }); // no .git: a monorepo package
+		await prepareSandbox(sub, auto, new FakeDocker(), engineWith());
+		assert.match(sub.sandboxOff ?? "", /sandbox needs the repository's top folder/);
+	});
+
+	test("the Docker probe: asked once per process for each docker, within 5 s; not installed is told apart from not running", async () => {
+		const docker = new FakeDocker();
+		const timeouts: (number | undefined)[] = [];
+		const timed: DockerCli = { run: async (args, timeoutMs) => (timeouts.push(timeoutMs), docker.run(args)) };
+		assert.deepEqual(await probeDocker(timed), { version: "27.3.1" });
+		assert.deepEqual(await probeDocker(timed), { version: "27.3.1" });
+		assert.deepEqual([docker.calls, timeouts], [[["info", "--format", "{{.ServerVersion}}"]], [5000]]);
+		assert.deepEqual(await probeDocker(down()), { problem: "Docker is not running" });
+		assert.equal(dockerProblem(-1, "spawn docker ENOENT"), "Docker is not installed");
+		assert.equal(dockerProblem(0, ""), undefined);
+	});
+
+	test("only crew's settings choose the default: never .crew.json, never the panel; the value is on or off", () => {
+		const repo = checkout();
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandboxDefault: "off" }));
+		assert.equal(loadConfig(repo).sandboxDefault, undefined, "a worker's .crew.json cannot turn the default off");
+		assert.equal(loadConfig(repo, undefined, { sandbox: "auto" }).sandboxDefault, "auto");
+		assert.deepEqual(loadConfig(checkout(), undefined, { sandbox: "on" }).sandbox, DEFAULT_SANDBOX);
+		assert.equal(loadConfig(checkout(), undefined, { sandbox: "on" }).sandboxDefault, undefined);
+		assert.deepEqual(checkSettings({ sandbox: "off" }), { sandbox: "off" });
+		assert.throws(() => checkSettings({ sandbox: false }), /sandbox must be "on" or "off"/);
+		assert.throws(() => updateSettings({}, { sandbox: "off" } as never), /unknown field: sandbox/, "the panel's token must not lower the guard");
+	});
+});

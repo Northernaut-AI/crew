@@ -248,6 +248,8 @@ test("crew run and crew resume exit 1 when the job ends failed (#38)", { skip: p
 	spawnSync("git", ["init", "-q", "--bare", join(tmp, "origin.git")]); // a local job fetches its base first (#131)
 	git("remote", "add", "origin", join(tmp, "origin.git"));
 	git("push", "-q", "origin", "main");
+	mkdirSync(join(tmp, "home"));
+	writeFileSync(join(tmp, "home", "settings.json"), JSON.stringify({ sandbox: "off" })); // the real CLI reads crew's settings: no container on a machine with Docker (#186)
 	const pi = join(tmp, "fake-pi");
 	writeFileSync(pi, "#!/bin/sh\nexit 0\n"); // prints nothing: the planner step fails
 	chmodSync(pi, 0o755);

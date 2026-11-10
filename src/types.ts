@@ -221,8 +221,10 @@ export interface Job {
 	startModels?: { models: Record<Role, string>; fallbacks?: Partial<Record<Role, string>> };
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
-	/** The sandbox settings from `.crew.json` at the job's first step; every container of the job uses these. */
+	/** The sandbox settings from `.crew.json` (or the default sandbox, #186) at the job's first step; every container of the job uses these. */
 	sandboxCfg?: { image: string; network: "none" | "bridge" };
+	/** Why a local job runs without the default sandbox (#186: Docker down, its engine, settings `off`), decided at its first step. */
+	sandboxOff?: string;
 	/**
 	 * Local jobs, not fix jobs (#131): at the start, the commit the branch starts from (HEAD after setup: origin/<base>, or your local base when it is
 	 * ahead); then the newest commit of origin/<base> the branch has. A job saved before has none until its next sync point (`git merge-base HEAD origin/<base>`).

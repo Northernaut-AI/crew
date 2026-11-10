@@ -10,7 +10,7 @@ export class FakeDocker implements DockerCli {
 	async run(args: string[]) {
 		this.calls.push(args);
 		const out = (code: number, stdout = "", stderr = "") => ({ code, stdout, stderr });
-		if (args[0] === "info") return this.available ? out(0) : out(1, "", "Cannot connect to the Docker daemon");
+		if (args[0] === "info") return this.available ? out(0, "27.3.1\n") : out(1, "", "Cannot connect to the Docker daemon");
 		if (args[0] === "inspect") {
 			const running = this.containers.get(args[3]);
 			return running === undefined ? out(1, "", "No such object") : out(0, `${running}\n`);

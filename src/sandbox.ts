@@ -2,11 +2,12 @@ import { spawn } from "node:child_process";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { run } from "./actions.ts";
-import { SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig, TEST_TIMEOUT_MS } from "./config.ts";
+import { DEFAULT_SANDBOX, SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig, TEST_TIMEOUT_MS } from "./config.ts";
+import { extensionArgs } from "./engine.ts";
 import type { Engine, Job, TestRunner } from "./types.ts";
 
 /**
- * Per-job Docker sandbox for local steps (`.crew.json` `sandbox`, off when absent).
+ * Per-job Docker sandbox for local steps (`.crew.json` `sandbox`; with none, DEFAULT_SANDBOX when Docker answers, #186).
  * Pi stays on the host; the northernaut-pi sandbox-bash extension runs Pi's `bash` tool in this
  * container (`docker exec`) when the step env has CREW_SANDBOX (container) and CREW_SANDBOX_ROOT
  * (host folder mounted at /work). One container per job (or per improve trial worktree), started
@@ -126,6 +127,23 @@ export function assertSandboxEngine(engine: Engine): void {
 	if (engine.sandbox === false) throw new Error(`${engine.constructor.name} does not support the sandbox yet; remove \`sandbox\` from .crew.json or use the default engine`);
 }
 
+/** Why Docker cannot run a sandbox, from `docker info`'s exit code and error output, or undefined when it can. The Health row says the same. */
+export const dockerProblem = (code: number, err: string): string | undefined => (code === 0 ? undefined : /ENOENT/.test(err) ? "Docker is not installed" : "Docker is not running");
+
+const probes = new WeakMap<DockerCli, Promise<{ version: string } | { problem: string }>>();
+/** Docker's server version, or why it cannot run a sandbox (#186): `docker info` within 5 s, asked once per process for each DockerCli. */
+export function probeDocker(docker: DockerCli = dockerCli): Promise<{ version: string } | { problem: string }> {
+	let probe = probes.get(docker);
+	if (!probe) {
+		probe = docker.run(["info", "--format", "{{.ServerVersion}}"], 5000).then((r) => {
+			const problem = dockerProblem(r.code, r.stderr);
+			return problem ? { problem } : { version: r.stdout.trim() || "version unknown" };
+		});
+		probes.set(docker, probe);
+	}
+	return probe;
+}
+
 export async function assertDocker(docker: DockerCli = dockerCli): Promise<void> {
 	const info = await docker.run(["info"]);
 	if (info.code !== 0) throw new Error(`sandbox is configured but Docker is not available: ${lastLine(info.stderr) || `docker info exited ${info.code}`}`);
@@ -193,11 +211,43 @@ export async function releaseSandbox(job: Job, docker: DockerCli = dockerCli): P
 export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCli = dockerCli, engine?: Engine): Promise<void> {
 	if (job.ci) return;
 	if (!job.sandboxCfg) {
-		if (!cfg.sandbox) return;
+		if (!cfg.sandbox) return defaultSandbox(job, cfg, docker, engine);
 		job.sandboxCfg = { image: cfg.sandbox.image, network: cfg.sandbox.network };
+		delete job.sandboxOff;
 	}
 	if (engine) assertSandboxEngine(engine);
 	job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
+}
+
+/**
+ * The default sandbox (#186), decided once, at a local job's first step (a triager step does not count: it has no bash): DEFAULT_SANDBOX
+ * when Docker answers and the job's engine and profile can use it. Else the job runs on the host, as before #186, with the reason in
+ * `sandboxOff` and in its first stop's note: a default that cannot be met never fails a job. Settings `off`: no note. A job saved before
+ * #186 (it has steps), or a config read with no settings (`sandboxDefault` absent), never gets one.
+ */
+async function defaultSandbox(job: Job, cfg: CrewConfig, docker: DockerCli, engine?: Engine): Promise<void> {
+	if (!cfg.sandboxDefault || job.sandboxOff || job.steps.some((s) => s.role !== "triager")) return;
+	if (cfg.sandboxDefault === "off") {
+		job.sandboxOff = "set in Settings";
+		return;
+	}
+	const probe = engine?.sandbox === false || extensionArgs().length ? undefined : await probeDocker(docker);
+	if (!probe || "problem" in probe) {
+		const why = probe?.problem ?? (engine?.sandbox === false ? "this job's engine cannot use the sandbox" : "the crew-plain profile turns off the sandbox-bash extension");
+		return runsOnHost(job, why, probe ? "Start Docker Desktop, or set" : "Set");
+	}
+	job.sandboxCfg = { ...DEFAULT_SANDBOX };
+	try {
+		job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
+	} catch (e) {
+		delete job.sandboxCfg; // nothing ran in it yet: the host, as with Docker down
+		runsOnHost(job, `the sandbox could not start (${e instanceof Error ? e.message : e})`, "Fix that, or set");
+	}
+}
+
+function runsOnHost(job: Job, why: string, fix: string): void {
+	job.sandboxOff = why;
+	job.startNote = [job.startNote, `${why}, so this job runs without the sandbox. ${fix} "sandbox": "off" in crew's settings.json to hide this note`].filter(Boolean).join("; ");
 }
 
 /** An improve trial's container: one per trial worktree, named after its folder. */
