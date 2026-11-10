@@ -10,7 +10,14 @@ const made: string[] = [];
  * child process can still hold a file for a moment.
  */
 after(() => {
-	for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+	for (const dir of made.splice(0)) {
+		// Cleanup is best effort: a folder still held after the retries must not fail the file or stop the rest from being removed.
+		try {
+			rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+		} catch (err) {
+			console.warn(`tempDir: could not remove ${dir}: ${(err as Error).message}`);
+		}
+	}
 });
 
 /** A temp folder that goes away when this test file ends. The one place in tests/ that may call `mkdtempSync`. `parent`: a folder to make it in (default: the OS temp folder). */
