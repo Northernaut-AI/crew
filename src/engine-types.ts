@@ -35,6 +35,8 @@ export interface StepRequest {
 	noContext?: true;
 	/** With `resume`: the step's whole prompt, for an engine that has no session to resume and starts it again (ClaudeEngine, #172). */
 	startPrompt?: string;
+	/** With `resume`: `prompt` is a new message in the step's finished session (the plan-shape answer, #231), not the end of a cut-off attempt. */
+	followUp?: true;
 }
 
 export interface StepResult {

@@ -141,11 +141,11 @@ export class DurableEngine implements Engine {
 				await conv.configure(agent, ctx);
 			}
 			// On resume crew has counted none of this session's spend (the cut-off attempt never returned), so count it all.
-			const costBefore = req.resume ? 0 : await cost(harness, conv);
+			const costBefore = req.resume && !req.followUp ? 0 : await cost(harness, conv);
 
 			// Resume: wait for the input a crash or close left unanswered; a run that already answered is not repeated.
 			const pending = (await harness.inspect(ctx)).submissions.find((s) => s.conversationId === conv.id);
-			if (!pending && req.resume) {
+			if (!pending && req.resume && !req.followUp) {
 				const answer = await lastAnswer(conv);
 				if (answer) return { text: answer, cost: await cost(harness, conv), toolCalls, ...refusals.result() };
 			}

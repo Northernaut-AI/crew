@@ -323,7 +323,7 @@ One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond t
 
 | Name | Purpose |
 | --- | --- |
-| `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. |
+| `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. With `followUp`, a done step goes on in its session with that message (`followUp` on the request: the durable engine submits it, Claude Code `--resume`s), as the plan-shape answer does (#231). |
 
 ## src/precedents-cli.ts
 

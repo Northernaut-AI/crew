@@ -341,6 +341,18 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.equal(again.text, "PLAN");
 	});
 
+	test("a follow-up (#231) goes on in the finished step's conversation with its message", async () => {
+		const home = fresh("home");
+		const cwd = fresh("repo");
+		let seen: any;
+		await new DurableEngine({ jev: NO_JEV, home, models: faux({ fauxa: [text("prose plan")] }), piRepo }).runStep(step(cwd));
+		const models = faux({ fauxa: [(ctx) => ((seen = ctx), text("| 1 | table |"))] });
+		const again = await new DurableEngine({ jev: NO_JEV, home, models, piRepo }).runStep(step(cwd, { resume: true, followUp: true, prompt: "fix the table" }));
+		assert.equal(again.text, "| 1 | table |");
+		const said = JSON.stringify(seen.messages);
+		assert.ok(said.indexOf("prose plan") >= 0 && said.indexOf("prose plan") < said.indexOf("fix the table"), "the same conversation, the new message last");
+	});
+
 	test("a model error fails the step", async () => {
 		const models = faux({ fauxa: [fauxAssistantMessage("", { stopReason: "error", errorMessage: "invalid request" })] });
 		await assert.rejects(new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"))), /durable run did not finish cleanly \(model_error: invalid request/);
