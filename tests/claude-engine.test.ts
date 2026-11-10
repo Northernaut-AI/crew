@@ -776,6 +776,7 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		stops("t14", use("t14") + res("t14", ` ${unknownSkill}`));
 		stops("t15", use("t15") + res("t15", [{ type: "image" }, { type: "text", text: unknownSkill }]));
 		stops("t16", use("t16") + res("t16", [{ type: "text", text: "<tool_use_error>Unknown skill: a" }, { type: "text", text: "</tool_use_error>" }]));
+		stops("t18", use("t18") + res("t18", [{ type: "text", text: unknownSkill }, { type: "text", text: "more" }]));
 		stops("t17", use("t17", "Bash") + res("t17", wrap("Unknown skill: x")));
 	});
 

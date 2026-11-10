@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { claudeDecision, type ClaudeGateContext } from "../src/engines/claude-gate.ts";
@@ -254,6 +254,12 @@ describe("the northernaut-pi pin on both engines", () => {
 		assert.equal(realOf(join(dir, "to-missing")), "/no-such-root/self");
 		assert.equal(realOf(join(dir, "chain", "environ")), "/no-such-root/self/environ");
 		assert.equal(typeof realOf(join(dir, "loop-a")), "string");
+		// Relative link text goes from the link's real folder: `a -> outside/dir`, `outside/dir/L -> ../x` leads to outside/x, not to x beside `a`.
+		mkdirSync(join(dir, "proj"), { recursive: true });
+		mkdirSync(join(dir, "outside", "dir"), { recursive: true });
+		symlinkSync(join(dir, "outside", "dir"), join(dir, "proj", "a"));
+		symlinkSync("../x", join(dir, "outside", "dir", "L"));
+		assert.equal(realOf(join(dir, "proj", "a", "L")), join(realpathSync.native(dir), "outside", "x"));
 	});
 
 	// A plain Windows account has no right to make links.

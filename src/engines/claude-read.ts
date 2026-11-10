@@ -48,10 +48,13 @@ export function globMatches(glob: string, name: string): boolean {
 	}
 }
 
-/** Where the symlink at `p` points, as written, or undefined when `p` is not a link. */
+/**
+ * Where the symlink at `p` leads, or undefined when `p` is not a link. Relative text goes from the link's real folder: the kernel resolves a
+ * `..` in it from there, not from the folder as written.
+ */
 function linkTarget(p: string): string | undefined {
 	try {
-		return lstatSync(p).isSymbolicLink() ? readlinkSync(p) : undefined;
+		return lstatSync(p).isSymbolicLink() ? resolve(realpathSync.native(dirname(p)), readlinkSync(p)) : undefined;
 	} catch {
 		return undefined;
 	}
@@ -74,11 +77,11 @@ export function realOf(p: string): string {
 			const target = links < MAX_DANGLING_LINKS ? linkTarget(cur) : undefined;
 			if (target !== undefined) {
 				links++;
-				cur = resolve(dirname(cur), target);
+				cur = target;
 				continue;
 			}
 			const up = dirname(cur);
-			if (up === cur) return p;
+			if (up === cur) return links ? join(cur, ...rest.reverse()) : p; // a followed link stays where it led (a root that does not resolve)
 			rest.push(basename(cur));
 			cur = up;
 		}
