@@ -6,7 +6,7 @@ import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, usePickedFolder } from "/picker.js";
 import { confirm, SCREENS } from "/screens.js";
 import { updateJobNotice } from "/composer.js";
-import { engineSwitched, removePrecedent, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
+import { askBeforeLeaving, engineSwitched, leaveChoice, removePrecedent, restoreUnsaved, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
 
 let painted = null;
 
@@ -35,8 +35,18 @@ function paint(html) {
 	const fresh = next.content.querySelectorAll("[data-results]");
 	const old = [...view.querySelectorAll("[data-results]")];
 	const inControl = active?.matches("input, select, textarea") && view.contains(active) && !old.some((o) => o.contains(active));
+	// Side by side (list and thread): the pane you type in swaps only its [data-results] parts and the other pane is drawn anew, so the
+	// composer keeps its element, cursor and IME composition when the thread pane comes or goes (#242).
+	const panes = [...view.querySelectorAll("[data-pane]")];
+	const freshPanes = [...next.content.querySelectorAll("[data-pane]")];
+	const mine = inControl && panes.length === freshPanes.length ? panes.findIndex((p) => p.contains(active)) : -1;
+	const mineOld = mine < 0 ? [] : [...panes[mine].querySelectorAll("[data-results]")];
+	const mineFresh = mine < 0 ? [] : [...freshPanes[mine].querySelectorAll("[data-results]")];
 	if (inControl && old.length && old.length === fresh.length) old.forEach((o, i) => o.replaceWith(fresh[i]));
-	else {
+	else if (mine >= 0 && mineOld.length === mineFresh.length) {
+		mineOld.forEach((o, i) => o.replaceWith(mineFresh[i]));
+		panes.forEach((p, i) => i !== mine && p.replaceChildren(...freshPanes[i].childNodes));
+	} else {
 		view.replaceChildren(next.content);
 		if (key) (view.querySelector(key) ?? viewHeading())?.focus({ preventScroll: true });
 	}
@@ -66,6 +76,7 @@ async function render() {
 		state.summary = api("/api/summary");
 		const [html, jobs, summary] = await Promise.all([SCREENS[state.tab](), state.allJobs, state.summary.catch(() => undefined)]);
 		paint(html);
+		restoreUnsaved();
 		showWaiting(jobs, summary?.held);
 		state.offline = false;
 		showBanner();
@@ -90,6 +101,7 @@ async function render() {
 /** The address is the screen, so the back button, a reload and a saved link all work. */
 function showRoute() {
 	const r = parseRoute(location.hash);
+	if (askBeforeLeaving(r)) return;
 	if (r.jobId !== state.jobId) Object.assign(state, { bases: null, detailsOpen: false }); // another thread opens with its drawer closed
 	if (!state.jobId && r.jobId) state.listY = scrollY;
 	const backToList = state.jobId && !r.jobId && r.tab === "jobs";
@@ -242,6 +254,7 @@ document.addEventListener("click", async (ev) => {
 		$(`#${d.useField}-level`).value = level;
 		return;
 	}
+	if (d.leave) return leaveChoice(d.leave);
 	if ("saveSettings" in d) return (await saveSettingsForm()) && render();
 	if ("removePrecedent" in d) return removePrecedent(d).then(render);
 	if ("saveRiskmap" in d) return (await saveRiskMapForm()) && render();

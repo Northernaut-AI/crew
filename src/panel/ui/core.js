@@ -115,6 +115,11 @@ async function perform(req, onError = (message) => notify(message, true)) {
 	}
 }
 
+/** Settings is drawn again from the server on the next render, and what you typed and did not save comes back (#238). Saving everything sets `settingsShown` to null instead. */
+function redrawKeepingChanges() {
+	if (state.settingsShown) state.settingsShown.stale = true;
+}
+
 /** The screen's first heading, made focusable: where the focus goes when the control that had it is gone (a card that left Needs you). */
 function viewHeading() {
 	const h = view.querySelector("h2, h1");
@@ -147,4 +152,4 @@ function markTab(tab) {
 }
 matchMedia(RAIL).addEventListener("change", () => markTab(state.tab));
 
-export { $, api, banner, chip, closeSheet, markTab, isSplit, SPLIT, notify, perform, pref, setPref, sheet, short, showBanner, showWaiting, skipChip, state, stuckChip, time, token, view, viewHeading };
+export { $, api, banner, chip, closeSheet, markTab, isSplit, SPLIT, notify, perform, pref, redrawKeepingChanges, setPref, sheet, short, showBanner, showWaiting, skipChip, state, stuckChip, time, token, view, viewHeading };

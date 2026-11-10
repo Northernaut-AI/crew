@@ -3,12 +3,13 @@
 // off: a control whose words are wider than it, or a sheet or card whose content runs past its edge. Limit: text that an inner box with
 // overflow: hidden cuts off on purpose (a clamped title) is not checked. Job threads: each job's thread, its decision card, the composer,
 // the Options sheet and the details drawer; a target under 44 px; a header and note field that take more than half a phone screen; a note
-// that does not reach the answer's sheet; job text that becomes an element.
+// that does not reach the answer's sheet; job text that becomes an element. Settings: a change not saved is asked about before you leave, and
+// kept through a redraw. The composer keeps its element when the thread pane comes or goes. Every screen again at 200% text (WCAG 1.4.4).
 //   npm run test:ui                      -> exit 0 pass, 1 fail; skips (exit 0) when Playwright is not installed, unless CREW_UI_REQUIRED=1
 //   npm run test:ui -- --shots <folder>  -> also saves a screenshot of each screen
 // The panel token never leaves this process: the page gets it through localStorage, never a URL, and every printed line is redacted.
 // No shell and no POSIX path: it runs on Windows too.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -133,35 +134,47 @@ try {
 				for (const s of small) problems.push(`${name} (${size}, ${scheme}): target under 44 px: ${s}`);
 			};
 			/** A thread: messages, a card for what waits with its pin in the header, and room left to read on a phone. */
-			const threadProblems = async (job) => {
+			const threadProblems = async (job, suffix = "") => {
 				await page.waitForSelector(".thread .msgs .msg", { timeout: 10_000 });
 				const t = await page.evaluate(() => ({
 					msgs: document.querySelectorAll(".thread .msg").length,
 					card: !!document.querySelector("#decide-title"),
 					pin: !!document.querySelector(".thread-head .pinned"),
 					pinOutside: !!document.querySelector(".pinned:not(.thread-head .pinned)"),
-					chrome: (document.querySelector(".thread-head")?.getBoundingClientRect().height ?? 0) + (document.querySelector(".note-bar")?.getBoundingClientRect().height ?? 0),
+					chrome: [".thread-head", ".note-bar"].reduce((sum, sel) => { const e = document.querySelector(sel); return sum + (e && getComputedStyle(e).position === "sticky" ? e.getBoundingClientRect().height : 0); }, 0), // what stays on screen; a header that scrolls with the page takes none
 				}));
-				const label = `job-${job} (${size}, ${scheme})`;
+				const label = `job-${job}${suffix} (${size}, ${scheme})`;
 				if (t.msgs < 2) problems.push(`${label}: the thread shows ${t.msgs} message`);
 				if (["plan", "park", "push", "fail", "over", "other", "run"].includes(job) && !(t.card && t.pin)) problems.push(`${label}: no decision card with its pin`);
 				if (t.pinOutside) problems.push(`${label}: the pin is outside the header, over the messages`);
 				if (size === "phone" && t.chrome > height / 2) problems.push(`${label}: the header and note field take ${Math.round(t.chrome)} px of ${height}`);
-				await targets(`job-${job}`, ".thread");
+				await targets(`job-${job}${suffix}`, ".thread");
 			};
+			// A move off Settings with a change not saved asks first (#238): `go` answers Discard, as the steps that test the sheet use their own clicks.
 			const go = async (hash) => {
-				await page.evaluate((h) => (location.hash = h), hash);
+				await page.evaluate(async (h) => {
+					const want = `#${h.replace(/^#/, "")}`;
+					if (location.hash === want) return;
+					const changed = new Promise((r) => addEventListener("hashchange", r, { once: true })); // after the panel's own listener: the sheet is open by now
+					location.hash = want;
+					await changed;
+					document.querySelector("dialog[open] [data-leave=discard]")?.click();
+				}, hash);
 				await settle();
+			};
+			/** Every screen, with its checks. `suffix` names the pass in a problem (the 200% pass). */
+			const sweep = async (suffix = "") => {
+				for (const s of SCREENS) {
+					const job = s.startsWith("job/") ? Object.keys(JOBS).find((k) => s.endsWith(JOBS[k][0])) : undefined;
+					await visit(`${job ? `job-${job}` : s}${suffix}`, async () => {
+						await go(s);
+						if (job) await threadProblems(job, suffix);
+					});
+				}
 			};
 			await page.goto(`${base}/#jobs`);
 			await settle();
-			for (const s of SCREENS) {
-				const job = s.startsWith("job/") ? Object.keys(JOBS).find((k) => s.endsWith(JOBS[k][0])) : undefined;
-				await visit(job ? `job-${job}` : s, async () => {
-					await go(s);
-					if (job) await threadProblems(job);
-				});
-			}
+			await sweep();
 			// A section page shows its own title and no other section's; Models fails soft with no model list (#227: this scratch Pi has none).
 			for (const { id } of SECTIONS) {
 				await visit(`settings-${id}-only`, async () => {
@@ -253,6 +266,98 @@ try {
 				if (!/whole number of minutes/.test(await page.locator("#s-error").textContent())) throw new Error("no reason under Save changes");
 				if (existsSync(settingsFile)) throw new Error("a refused save wrote settings.json");
 			});
+			// #238: leaving Settings with a change not saved asks first; each way out is a step. Stay keeps the page and the value, Discard goes on and drops it.
+			const dirty = async (also = "settings/answers") => {
+				await go("jobs");
+				await go("settings/answers");
+				await page.fill("#s-summary", "30");
+				if (also !== "settings/answers") await go(also);
+			};
+			const leaveStep = (name, stay, leave, arrive) =>
+				visit(name, async () => {
+					await dirty(stay);
+					const asked = async () => {
+						await leave();
+						await page.waitForSelector("dialog[open] [data-leave]", { timeout: 5000 });
+						const text = (await page.locator("dialog[open]").innerText()).replace(/\s+/g, " ");
+						if (!text.includes("You have unsaved changes in: Answers before asking. Save, discard or stay?")) throw new Error(`the sheet says: ${text}`);
+					};
+					await asked();
+					await page.locator("dialog[open] [data-close]").click();
+					const hash = await page.evaluate(() => location.hash);
+					if (hash !== `#${stay}`) throw new Error(`Stay left the address at ${hash}`);
+					if ((await page.inputValue("#s-summary")) !== "30") throw new Error("Stay lost the value");
+					await asked();
+					await page.locator("dialog[open] [data-leave=discard]").click();
+					await page.waitForFunction((h) => location.hash === h, `#${arrive}`, { timeout: 5000 });
+					await settle();
+					await go("settings/answers");
+					const value = await page.inputValue("#s-summary");
+					if (value !== "60") throw new Error(`Discard kept the value: "${value}"`);
+				});
+			await leaveStep("settings-leave-tab-bar", "settings/answers", () => page.locator('.tabs [data-tab="jobs"]').click(), "jobs");
+			await leaveStep("settings-leave-health-row", "settings", () => page.locator('a.set-row[href="#system"]').click(), "system");
+			await leaveStep("settings-leave-tools-row", "settings", () => page.locator('a.set-row[href="#tools"]').click(), "tools");
+			await leaveStep("settings-leave-hash-change", "settings/answers", () => page.evaluate(() => (location.hash = "#logs")), "logs");
+			await visit("settings-leave-save", async () => {
+				try {
+					await dirty();
+					await page.locator('.tabs [data-tab="jobs"]').click();
+					await page.waitForSelector("dialog[open] [data-leave=save]", { timeout: 5000 });
+					await page.locator("dialog[open] [data-leave=save]").click();
+					await page.waitForFunction(() => location.hash === "#jobs", null, { timeout: 10_000 });
+					if (JSON.parse(readFileSync(settingsFile, "utf8")).summaryMinutes !== 30) throw new Error("Save on the sheet did not write summaryMinutes");
+				} finally {
+					rmSync(settingsFile, { force: true });
+				}
+			});
+			// #238: the actions that only redraw keep what you typed on the other sections. `redrawn` proves the page was drawn again (the old field is gone).
+			const redrawn = (name, act) =>
+				visit(name, async () => {
+					await dirty();
+					await page.evaluate(() => (window.__old = document.querySelector("#s-summary")));
+					await act();
+					await settle();
+					const kept = await page.evaluate(() => ({ same: window.__old === document.querySelector("#s-summary"), value: document.querySelector("#s-summary").value, marked: !document.querySelector('[data-unsaved="answers"]').hidden }));
+					if (kept.same) throw new Error("the page was not drawn again, so this step proves nothing");
+					if (kept.value !== "30" || !kept.marked) throw new Error(`the unsaved summary after the redraw: "${kept.value}", marked ${kept.marked}`);
+				});
+			try {
+				await redrawn("settings-keep-on-save-paths", async () => {
+					await go("settings/tier2");
+					await page.fill("#rm-add", "docs/**");
+					await page.locator("[data-rm-add]").click();
+					await page.locator("[data-save-riskmap]").click();
+					await page.getByText("Paths saved.").waitFor({ timeout: 10_000 });
+				});
+				await redrawn("settings-keep-on-remove-and-put-back", async () => {
+					await go("settings/tier2");
+					await page.locator("[data-rm-exclude]").first().click();
+					await page.locator("dialog[open] [data-rm-exclude-confirm]").click();
+					await page.locator("li.removed").first().waitFor({ timeout: 10_000 });
+					await page.evaluate(() => (window.__old = document.querySelector("#s-summary"))); // Remove drew the page again; Put back draws it again
+					await page.locator("[data-rm-putback]").first().click();
+					await page.waitForFunction(() => !document.querySelector("li.removed"), null, { timeout: 10_000 });
+				});
+				writeFileSync(join(home, "decisions.jsonl"), `${JSON.stringify({ repo, command: "npm test", decision: "granted", by: "person", job: JOBS.park[0], time: ago(30) })}\n`);
+				await redrawn("settings-keep-on-remove-answer", async () => {
+					await go("settings/earlier");
+					await page.locator("[data-remove-precedent]").first().click();
+					await page.getByText("Removed. Crew asks you again next time.").waitFor({ timeout: 10_000 });
+				});
+				// Another folder shows its own models and switches: those changes are not carried, and the toast says so; the rest is.
+				await redrawn("settings-keep-on-applies-to", async () => {
+					await go("settings/models");
+					await page.fill("#s-worker-model", "anthropic/claude-sonnet-5-5");
+					await page.selectOption("#s-scope", repo);
+					await page.getByText("were for the folder you left").waitFor({ timeout: 10_000 });
+					if ((await page.inputValue("#s-worker-model")) !== "") throw new Error("a model typed for one folder went to the next");
+				});
+			} finally {
+				rmSync(join(home, "decisions.jsonl"), { force: true });
+				rmSync(settingsFile, { force: true });
+				if (await page.locator("#s-scope").count()) await page.selectOption("#s-scope", "");
+			}
 			await go("jobs");
 			// The sheets: the composer's Options and the plan's Approve, the ones a person opens most; Run benchmark with its estimate; Clear finished.
 			await visit("composer", async () => {
@@ -274,6 +379,46 @@ try {
 				await page.locator("#opt-sheet [data-options-done]").last().click();
 				await page.waitForSelector(".composer p.bad-text:not(#nj-error)", { timeout: 10_000 });
 			});
+			// #242: on a wide screen the thread pane comes and goes beside the list. The composer is the same element after it: no lost cursor or IME composition.
+			if (size === "pc") {
+				await visit("composer-survives-thread-pane", async () => {
+					const jobs = join(home, "jobs");
+					const held = join(tmp, "held-jobs");
+					mkdirSync(held, { recursive: true });
+					const others = readdirSync(jobs).filter((f) => !f.startsWith(JOBS.done[0]));
+					const away = () => others.forEach((f) => renameSync(join(jobs, f), join(held, f)));
+					const back = () => others.forEach((f) => renameSync(join(held, f), join(jobs, f)));
+					const redraw = async () => {
+						await page.evaluate(() => window.dispatchEvent(new Event("crew:render")));
+						await page.waitForTimeout(600);
+					};
+					try {
+						away(); // nothing needs you: the pane says so
+						await go("settings");
+						await go("jobs");
+						await page.locator(".split-detail .empty").waitFor({ timeout: 10_000 });
+						await page.fill("#nj-task", "Add a health check endpoint");
+						await page.evaluate(() => {
+							const t = document.querySelector("#nj-task");
+							window.__composer = t;
+							t.setSelectionRange(4, 9);
+						});
+						const same = () => page.evaluate(() => ({ same: window.__composer === document.querySelector("#nj-task"), focus: document.activeElement === window.__composer, from: window.__composer.selectionStart, to: window.__composer.selectionEnd }));
+						back(); // a thread appears
+						await redraw();
+						await page.locator(".split-detail .thread").waitFor({ timeout: 10_000 });
+						let now = await same();
+						if (!now.same || !now.focus || now.from !== 4 || now.to !== 9) throw new Error(`when the thread pane appeared: ${JSON.stringify(now)}`);
+						away(); // and goes
+						await redraw();
+						await page.locator(".split-detail .empty").waitFor({ timeout: 10_000 });
+						now = await same();
+						if (!now.same || !now.focus || now.from !== 4 || now.to !== 9) throw new Error(`when the thread pane went: ${JSON.stringify(now)}`);
+					} finally {
+						for (const f of readdirSync(held)) renameSync(join(held, f), join(jobs, f));
+					}
+				});
+			}
 			/** The open drawer's facts must say `want`: whether the job ran in the sandbox (#186), as plain text. */
 			const drawerSays = async (label, want) => {
 				const facts = await page.locator(".drawer:not([hidden]) dl.facts").innerText();
@@ -332,6 +477,16 @@ try {
 				await page.goto(`${base}/docs`);
 				await page.waitForSelector("#doc h1", { timeout: 30_000 });
 			});
+			// #242 (WCAG 1.4.4): every screen again with the text at 200%: nothing cut off, no sideways scroll, no error. rem sizes follow the root.
+			if (scheme === "light") {
+				// The browser's own default font size at 200% (32 px): rem sizes and rem media queries follow it, as for a person who set it.
+				await page.goto(`${base}/#jobs`);
+				const cdp = await ctx.newCDPSession(page);
+				await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+				await page.reload();
+				await settle();
+				await sweep(" at 200%");
+			}
 			await ctx.close();
 		}
 	}

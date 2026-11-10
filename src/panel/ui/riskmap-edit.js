@@ -1,6 +1,6 @@
 // The rows of "Files that need a person" in Settings: add, remove, and check each path as you type, with crew's own rule (#149).
 // The decisions are pure functions in riskmap.js, where the tests reach them; this file only reads and changes the page.
-import { $, api, closeSheet, notify, sheet, state } from "/core.js";
+import { $, api, closeSheet, notify, redrawKeepingChanges, sheet, state } from "/core.js";
 import { openPicker } from "/picker.js";
 import { addProblem, dropNote, excludeSheet, nextExclude, pathRow, pathsToSave, scopeChoice } from "/riskmap.js";
 
@@ -103,7 +103,7 @@ async function saveExclude(globs, add) {
 		saving = false;
 		buttons.forEach((b) => b.removeAttribute("aria-disabled"));
 	}
-	state.settingsShown = null; // drawn again from the server, also with unsaved changes elsewhere on Settings
+	redrawKeepingChanges(); // drawn again from the server; unsaved changes elsewhere on Settings come back
 	window.dispatchEvent(new Event("crew:render"));
 }
 let saving = false;

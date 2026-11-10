@@ -1,12 +1,12 @@
 import { spendShort, spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
-import { esc, folderName } from "/render.js";
+import { esc, folderName, parseRoute } from "/render.js";
 import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
 import { ownGlobs, riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
 import { DEFAULT_SUMMARY_MINUTES, layersSection, precedentsSection, summaryUpdate } from "/layers.js";
 import { learnMore, SECTIONS, sectionHeads, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
-import { $, api, changedSwitch, notify, state, view } from "/core.js";
+import { $, api, changedSwitch, closeSheet, notify, redrawKeepingChanges, sheet, state, view } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"];
 
@@ -47,7 +47,10 @@ export async function settingsScreen() {
 	const riskScope = state.riskScope ?? "";
 	const scope = state.settingsScope ?? "";
 	// A change you did not save yet outlives a refresh and a move between sections (I2): the page on screen stays as it is.
-	if (state.settingsShown?.key === `${scope}\n${riskScope}` && unsavedSections().size) return state.settingsShown.html;
+	const shown = state.settingsShown;
+	if (shown?.key === `${scope}\n${riskScope}` && !shown.stale && unsavedSections().size) return shown.html;
+	// A redraw that needs fresh data (a Save paths, a Remove, another folder) keeps what you typed elsewhere (#238): `restoreUnsaved` puts it back.
+	if (shown && view.querySelector(".settings")) carryUnsaved(shown.key.split("\n")[0] !== scope);
 	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
 	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
@@ -114,14 +117,37 @@ export async function settingsScreen() {
 /** A control's value differs from the one the page was drawn with (`defaultValue`, `defaultChecked`, the `selected` option). */
 const changed = (el) => (el.type === "checkbox" ? el.checked !== el.defaultChecked : el.tagName === "SELECT" ? el.selectedIndex !== Math.max(0, [...el.options].findIndex((o) => o.defaultSelected)) : el.value !== el.defaultValue);
 
-/** The sections whose Save changes fields you changed and did not save. The scope menu and the Tier 2 paths (own save) are not among them. */
-export function unsavedSections() {
-	const found = new Set();
-	for (const el of view.querySelectorAll(".settings [data-part] :is(input, select)")) {
-		if (el.id === "s-scope" || el.id.startsWith("rm-") || el.name === "rm-scope-kind" || !changed(el)) continue;
-		found.add(el.closest("[data-part]").dataset.part.split(" ")[0]);
+/** The Save changes fields you changed and did not save. The scope menu and the Tier 2 paths (own save) are not among them. */
+const changedFields = () => [...view.querySelectorAll(".settings [data-part] :is(input, select)")].filter((el) => el.id && el.id !== "s-scope" && !el.id.startsWith("rm-") && el.name !== "rm-scope-kind" && changed(el));
+const sectionIdOf = (el) => el.closest("[data-part]").dataset.part.split(" ")[0];
+
+/** The sections whose Save changes fields you changed and did not save. */
+export const unsavedSections = () => new Set(changedFields().map(sectionIdOf));
+
+let carried = null;
+/** A value that belongs to the folder on screen (the engine, the models, Merge my PRs, Answer before asking): another folder shows its own. */
+const perFolder = (el) => sectionIdOf(el) === "models" || ["s-merge", "s-auto", "s-engine"].includes(el.id);
+
+/** Before a redraw: remember the unsaved fields. Those of the folder you leave do not go to the next one, and the toast says so (#238). */
+function carryUnsaved(folderChanged) {
+	const dropped = folderChanged ? changedFields().filter(perFolder) : [];
+	carried = changedFields().filter((el) => !dropped.includes(el)).map((el) => [el.id, el.type === "checkbox" ? el.checked : el.value]);
+	if (dropped.length) notify(`Your unsaved changes in ${[...new Set(dropped.map(sectionIdOf))].map((id) => SECTIONS.find((x) => x.id === id).title).join(", ")} were for the folder you left. They were not carried over.`);
+}
+
+/** After the redraw: put the remembered fields back, so the page still has them as unsaved. */
+export function restoreUnsaved() {
+	const list = carried;
+	carried = null;
+	if (!list || !$("#s-scope")) return;
+	for (const [id, value] of list) {
+		const el = document.getElementById(id);
+		if (!el) continue;
+		if (el.type === "checkbox") el.checked = value;
+		else el.value = value;
+		if (id === "s-engine") engineSwitched("s"); // the skips follow the engine; the switches you set come after it in the list
 	}
-	return found;
+	showUnsaved();
 }
 
 /** Marks unsaved sections on the list, and says next to Save changes which other sections it saves too (I1). */
@@ -144,6 +170,40 @@ export function routeFocus(tab, section) {
 	state.pendingFocus = null;
 	if (tab === "settings") return pending ?? $(`#s-head-${sectionOf(section)}`);
 	return tab === "tools" ? $("#tools-head") : null;
+}
+
+let leaveTo = null;
+let leaving = false;
+/**
+ * Leaving Settings (tab bar, rail, the Health and Tools rows, the back button, a typed address) with a change not saved asks first (#238).
+ * Every way out is a hash change, so app.js asks here before it shows the new route: the address goes back and a sheet asks.
+ * @returns {boolean} true when it asked: the route stays where it was.
+ */
+export function askBeforeLeaving(next) {
+	const sections = SECTIONS.filter((x) => unsavedSections().has(x.id));
+	if (leaving) {
+		leaving = false;
+		return false;
+	}
+	if (state.tab !== "settings" || next.tab === "settings" || !sections.length) return false;
+	leaveTo = location.hash;
+	history.replaceState(null, "", settingsHash);
+	sheet(`<h2 id="sheet-title">Unsaved changes</h2><p>You have unsaved changes in: ${sections.map((x) => esc(x.title)).join(", ")}. Save, discard or stay?</p>
+		<div class="row"><button class="btn" data-close autofocus>Stay</button><button class="btn danger" data-leave="discard">Discard</button><button class="btn primary" data-leave="save">Save</button></div>`);
+	return true;
+}
+let settingsHash = location.hash;
+addEventListener("hashchange", () => parseRoute(location.hash).tab === "settings" && (settingsHash = location.hash)); // runs before app.js's: the route you leave
+
+/** The sheet's Save or Discard: then the move goes on. A save that fails stays on Settings with its reason. */
+export async function leaveChoice(choice) {
+	const target = leaveTo;
+	if (target === null) return; // a second tap while the first save runs: the first one moves on (a stuck `leaving` would skip the next ask)
+	leaveTo = null;
+	if (choice === "save" && !(await saveSettingsForm())) return closeSheet();
+	closeSheet();
+	leaving = true;
+	location.hash = target;
 }
 
 /** A failed save names a field: its message stays under Save changes, and the focus goes to the field, on its own section (I1). */
@@ -172,7 +232,7 @@ export async function saveRiskMapForm() {
 		}
 		await api("/api/settings", { tier2Paths: paths, ...(state.riskScope ? { repo: state.riskScope } : {}) });
 		notify("Paths saved.");
-		state.settingsShown = null; // the page is drawn again from the server
+		redrawKeepingChanges(); // the page is drawn again from the server
 		return true;
 	} catch (e) {
 		if (e.auth) throw e;
@@ -249,7 +309,7 @@ export async function removePrecedent(d) {
 	try {
 		await api("/api/decisions", { repo: d.repo, command: d.command });
 		notify("Removed. Crew asks you again next time.");
-		state.settingsShown = null;
+		redrawKeepingChanges();
 	} catch (e) {
 		if (e.auth) throw e;
 		notify(e.message, true);
