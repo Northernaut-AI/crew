@@ -25,6 +25,10 @@ export class FakeDocker implements DockerCli {
 			this.containers.set(name, true);
 			return out(0, "abc123\n");
 		}
+		if (args[0] === "ps") {
+			const prefix = args[args.indexOf("--filter") + 1].replace(/^name=\^/, "");
+			return out(0, [...this.containers.keys()].filter((n) => n.startsWith(prefix)).join("\n"));
+		}
 		if (args[0] === "exec") return this.containers.get(args[args.indexOf("-w") + 2]) ? out(this.execCode, "tests ran\n") : out(1, "", "No such container");
 		return out(1, "", "unknown command");
 	}

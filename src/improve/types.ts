@@ -26,6 +26,8 @@ export interface Sample {
 	musts: number;
 	cost: number;
 	error?: string;
+	/** The test check counted as failed without a run: the trial changed these test-setup files (#187, #81). */
+	setupChanged?: string[];
 }
 
 /** One reviewer run on a known-bad or known-good commit (reviewer edits). */
@@ -73,7 +75,16 @@ export interface ImproveRun {
 	arms: Arm[];
 	replay: ReplayResult[];
 	winners: number[];
+	/** The most runs any arm gets: SMALL_EDIT_SAMPLES for a small edit, else SAMPLES (#187). */
 	samplesPerArm: number;
+	/** The repo's test command behind TEST_CHECK: set only for a sandboxed run (#187). */
+	testCommand?: string;
+	/** Merge and cut (#187): the skill file the coach shortened. */
+	compact?: string;
+	/** Failed and many-round jobs the coach read besides `jobId` (#187). */
+	lessons?: string[];
+	/** The process that runs it: a later run removes the containers of a run whose process is gone (#187). */
+	pid?: number;
 	branch?: string;
 	coachCost: number;
 	/** Estimate for steps that failed or timed out (their real cost is unknown), counted toward the cap. */
@@ -95,6 +106,8 @@ export interface TrialEnv {
 	branchOf(path: string): Promise<string>;
 	/** Copy of piRepo/skills with `edit` applied (if any); returns the skills folder. */
 	skillsCopy(piRepo: string, name: string, edit?: Edit): Promise<string>;
+	/** Files changed from `from` to `to` in a trial worktree (no renames: a moved file is its old and its new path). */
+	changedFiles(path: string, from: string, to: string): Promise<string[]>;
 	/** Runs a validated check in `cwd`; never through a shell. */
 	runCheck(cwd: string, check: Check): Promise<boolean>;
 	/** Sandbox trials: commits everything the worker left (no repo hooks); true if it committed. */
