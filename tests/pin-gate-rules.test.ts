@@ -101,6 +101,14 @@ describe("the northernaut-pi pin on both engines", () => {
 		assert.match(cc({ path: ".env", glob: "*.ts" }) ?? "", refused, "rg reads a file it is given, whatever the globs");
 	});
 
+	test("Claude Code's Grep with a positive glob still runs grep's checks but its walk: crew state, a home credential file, a token URL", () => {
+		const cc = (input: Record<string, unknown>, at = root) => claudeDecision({ tool: "Grep", input: { pattern: "x", glob: "*.ts", ...input }, cwd: at }, ctx([], at), gate);
+		assert.match(cc({ path: "src", pattern: join(tmp, "crew-home", "panel", "token") }) ?? "", /^crew worker may not read or change crew's own state/);
+		assert.match(cc({ path: join(home, ".aws") }, home) ?? "", /^Credential file \(blocked: no UI to confirm\): .*\.aws \(a credential file in the home folder\)$/);
+		assert.match(cc({}) ?? "", /^Credential file \(blocked: no UI to confirm\): .*URLs hold a token\)$/, "the token URL in .git/config, not crew's walk");
+		assert.equal(cc({ path: "src" }), undefined);
+	});
+
 	test("Claude Code's Grep: a glob that is not a string is refused; one resolver and one walk per call", () => {
 		for (const glob of [["*.ts"], { a: 1 }, 1, null]) assert.match(claudeDecision({ tool: "Grep", input: { pattern: "x", path: "src", glob }, cwd: root }, ctx(), gate) ?? "", /^a Grep glob that is not a string cannot be checked: /, JSON.stringify(glob));
 		const seen: string[] = [];
@@ -110,9 +118,9 @@ describe("the northernaut-pi pin on both engines", () => {
 				seen.push("resolver");
 			}
 		}
-		// toolReadsCredential walks for `grep` only (crew's role); for `find` crew's own call is the walk.
-		const counted = { ...rules, RealPaths: Counted, toolReadsCredential: (...a: Parameters<typeof rules.toolReadsCredential>) => (seen.push(a[1]), rules.toolReadsCredential(...a)), recursiveCredentialRead: (...a: Parameters<typeof rules.recursiveCredentialRead>) => (seen.push("walk"), rules.recursiveCredentialRead(...a)) } as unknown as GateRules;
-		for (const [glob, calls] of [[undefined, ["resolver", "grep"]], ["!*.ts", ["resolver", "grep"]], ["*.ts", ["resolver", "find", "walk"]]] as const) {
+		// toolReadsCredential walks for `grep` with `crew` only; with a positive glob crew's own call is the walk.
+		const counted = { ...rules, RealPaths: Counted, toolReadsCredential: (...a: Parameters<typeof rules.toolReadsCredential>) => (seen.push(a[4] === false ? `${a[1]} (no walk)` : a[1]), rules.toolReadsCredential(...a)), recursiveCredentialRead: (...a: Parameters<typeof rules.recursiveCredentialRead>) => (seen.push("walk"), rules.recursiveCredentialRead(...a)) } as unknown as GateRules;
+		for (const [glob, calls] of [[undefined, ["resolver", "grep"]], ["!*.ts", ["resolver", "grep"]], ["*.ts", ["resolver", "find", "grep (no walk)", "walk"]]] as const) {
 			seen.length = 0;
 			assert.equal(claudeDecision({ tool: "Grep", input: { pattern: "x", path: "src", ...(glob === undefined ? {} : { glob }) }, cwd: root }, ctx(), counted), undefined, String(glob));
 			assert.deepEqual(seen, calls, String(glob));

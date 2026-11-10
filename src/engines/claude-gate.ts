@@ -379,7 +379,7 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 		if (out !== undefined) return `crew ${ctx.role} may read only inside the project (${ctx.root}) and crew's skills: ${tool}: ${out}`;
 		if (places.every((p) => p === "plugin")) return undefined; // crew's own copy of the skills: none of crew's state is there
 		if (places.includes("plugin")) return `${tool} call reads the project and crew's skills at once: ${paths.join(", ")}`;
-		// Pi's read, grep and find checks for each folder (3d637f0, #53); a Grep with a positive glob as Pi's find, with crew's walk for grep's.
+		// Pi's read, grep and find checks for each folder (#53, #55); a Grep with a positive glob as Pi's find, then grep's other checks and crew's walk.
 		const filters = tool === "Grep" && typeof input.glob === "string" ? grepFilters(input.glob) : [];
 		const fsr = new rules.RealPaths(rules.FS_BUDGET);
 		for (const path of paths) {
@@ -387,10 +387,10 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 			if (reason) return reason;
 		}
 		if (!filters.length) return undefined;
-		try { // the call's one walk, with its resolver; rules with no check, or a check that throws, refuse
-			if (typeof rules.recursiveCredentialRead !== "function") throw new Error("the gate rules have no recursiveCredentialRead");
-			const hit = rules.recursiveCredentialRead(ctx.root, ["grep", "-r", ...filters, "-e", String(input.pattern ?? ""), "--", paths[0]], fsr);
-			return hit === undefined ? undefined : `Credential file (blocked: no UI to confirm): ${hit} (a Grep glob reads ignored files too)`;
+		try { // Pi's find has only the home rule (#55): grep's other checks, `crew` false to leave out only its walk; then the call's one walk. A throw refuses
+			const other = rules.toolReadsCredential!(ctx.root, "grep", { ...input, path: paths[0] }, fsr, false); // gateDecision refused rules without it
+			const hit = other ?? rules.recursiveCredentialRead!(ctx.root, ["grep", "-r", ...filters, "-e", String(input.pattern ?? ""), "--", paths[0]], fsr);
+			return hit === undefined ? undefined : `Credential file (blocked: no UI to confirm): ${hit}${other ? "" : " (a Grep glob reads ignored files too)"}`;
 		} catch (e) {
 			return `Path could not be checked (${e instanceof Error ? e.message : String(e)}) (blocked: no UI to confirm): Grep`;
 		}
