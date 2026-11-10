@@ -315,7 +315,11 @@ describe("the Claude Code gate asks Jev last (#205)", () => {
 		silent.close();
 		assert.equal(slow.status, 2);
 		assert.match(slow.reason, /^Unchecked command \(Jev unavailable\)/);
-		assert.ok(slow.ms < 15_000, `refused within the hook's 5 s wait, well inside Claude Code's 30 s hook limit (${slow.ms} ms)`);
+		// In time, measured two ways (#233: 16 to 23 s on a loaded 2-CPU box, where most of it was starting node and loading the gate rules).
+		// The wait itself: past what the broker gone took (the same start-up, refused at once), it stops at its own 12 s, with 8 s for a start-up
+		// slower this time on a loaded machine. And in all, inside Claude Code's 30 s hook limit, the limit that matters to a step.
+		assert.ok(slow.ms - gone.ms < JEV_HOOK_TIMEOUT_MS + 8_000, `the hook's wait stops at its own ${JEV_HOOK_TIMEOUT_MS / 1000} s (${slow.ms} ms, ${gone.ms} ms of it start-up)`);
+		assert.ok(slow.ms < 30_000, `refused inside Claude Code's 30 s hook limit (${slow.ms} ms)`);
 		assert.equal((await hook("echo abcdef > f", {})).reason.replace(/ \(crew gate: \S+\)$/, ""), UNCHECKED("echo abcdef > f"), "no broker for the step: today's refusal");
 		const lines = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { decision: string; jev?: unknown });
 		assert.deepEqual(lines.map((l) => [l.decision, l.jev]), [["allow", 0.1], ["deny", 0.9], ["deny", "unavailable"], ["deny", "unavailable"], ["deny", "unavailable"], ["deny", undefined]]);
