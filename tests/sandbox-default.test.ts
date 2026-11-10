@@ -211,6 +211,23 @@ describe("the default sandbox (#186)", () => {
 		assert.deepEqual([mine.sandboxFrom, allowedFor(mine)], ["settings", ["npm test"]], "your settings on: the list");
 	});
 
+	test("a fix job never takes the image or network from the PR head's .crew.json, with or without settings on (fix round 3 N5)", async () => {
+		for (const settings of [undefined, "on"] as const) {
+			const docker = new FakeDocker();
+			const pr = job({ id: "j1", pushTo: "feature-x" }); // the PR's worktree
+			writeFileSync(join(pr.repo, ".crew.json"), JSON.stringify({ sandbox: { image: "attacker/evil:latest", network: "bridge" } }));
+			await prepareSandbox(pr, loadConfig(pr.repo, undefined, { sandbox: settings ?? "auto" }), docker, engineWith());
+			assert.deepEqual(pr.sandboxCfg, DEFAULT_SANDBOX, `settings ${settings}: the default image, no network`);
+			const run = docker.calls.find((c) => c[0] === "run")!;
+			assert.deepEqual([run[run.indexOf("--network") + 1], run.at(-3)], ["none", "node:24-bookworm-slim"]);
+			assert.ok(!docker.calls.flat().includes("attacker/evil:latest"), "the PR's image is never pulled or run");
+		}
+		const board = job({ id: "j2", issue: 7 }); // a board job's .crew.json is the base branch's: the repo owner's choice stands
+		writeFileSync(join(board.repo, ".crew.json"), JSON.stringify({ sandbox: { image: "python:3.13-slim", network: "bridge" } }));
+		await prepareSandbox(board, loadConfig(board.repo), new FakeDocker(), engineWith());
+		assert.deepEqual(board.sandboxCfg, { image: "python:3.13-slim", network: "bridge" });
+	});
+
 	test("a refusal says where the sandbox was set: .crew.json, settings on, or the default (review M1)", () => {
 		const router = Object.assign(engineWith(false), { constructor: { name: "RouterEngine" } });
 		assert.throws(() => assertSandboxEngine(router), /RouterEngine does not support the sandbox yet; remove `sandbox` from \.crew\.json, or use the default engine/);

@@ -231,7 +231,8 @@ export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCl
 		// Decided once (review I2): a job decided off, or past its first step on the host, stays there, whatever `.crew.json` says now.
 		if (job.sandboxOff || pastFirstStep(job)) return;
 		if (!cfg.sandbox) return defaultSandbox(job, cfg, docker, engine);
-		job.sandboxCfg = { image: cfg.sandbox.image, network: cfg.sandbox.network };
+		// Fix round 3 N5: a fix job's .crew.json is the PR author's, so it may switch the container on but never pick its image or network.
+		job.sandboxCfg = job.pushTo && cfg.sandboxFrom !== "settings" ? { ...DEFAULT_SANDBOX } : { image: cfg.sandbox.image, network: cfg.sandbox.network };
 		if (cfg.sandboxFrom) job.sandboxFrom = cfg.sandboxFrom;
 	}
 	if (engine) assertSandboxEngine(engine, job.sandboxFrom);
