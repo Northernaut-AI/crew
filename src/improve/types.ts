@@ -73,7 +73,14 @@ export interface ImproveRun {
 	arms: Arm[];
 	replay: ReplayResult[];
 	winners: number[];
+	/** The most runs any arm gets: SMALL_EDIT_SAMPLES for a small edit, else SAMPLES (#187). */
 	samplesPerArm: number;
+	/** The repo's test command behind TEST_CHECK: set only for a sandboxed run (#187). */
+	testCommand?: string;
+	/** Merge and cut (#187): the skill file the coach shortened. */
+	compact?: string;
+	/** Failed and many-round jobs the coach read besides `jobId` (#187). */
+	lessons?: string[];
 	branch?: string;
 	coachCost: number;
 	/** Estimate for steps that failed or timed out (their real cost is unknown), counted toward the cap. */

@@ -80,7 +80,7 @@ These are defence in depth. They are not a security boundary. Every step, local 
 
 ## crew improve
 
-- Checks never run repository code.
+- Checks never run repository code, with one exception: the test check (`crew-test-command`) runs the repo's test command, only when the trial runs in a sandbox, in its own container. It never runs on the host.
 - Git helpers and hooks are off.
 - Edits can change only `skills/<name>/SKILL.md`, and not through a symlink.
 - A fingerprint of the real repo runs after each trial.

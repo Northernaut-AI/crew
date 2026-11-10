@@ -4,16 +4,16 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
-import { validateCheck } from "../src/improve/checks.ts";
-import { editKind, parseCoach } from "../src/improve/coach.ts";
+import { TEST_CHECK, validateCheck } from "../src/improve/checks.ts";
+import { editKind, MAX_SKILL_CHARS, parseCoach } from "../src/improve/coach.ts";
 import { applyEdit, safeGitArgs } from "../src/improve/env.ts";
-import { Improver, knownBad, knownGood } from "../src/improve/index.ts";
+import { Improver, knownBad, knownGood, SAMPLES, SMALL_EDIT_CHARS, SMALL_EDIT_SAMPLES } from "../src/improve/index.ts";
 import { countMusts, judgeReviewerArm, judgeWorkerArm } from "../src/improve/score.ts";
 import type { Check, Edit, ReviewSample, Sample, TrialEnv } from "../src/improve/types.ts";
 import { Store } from "../src/store.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
-import { judgePrompt } from "../src/improve/jobs.ts";
+import { isLesson, judgePrompt, MANY_ROUNDS } from "../src/improve/jobs.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-imp2-"));
 const pi = join(home, "pi");
@@ -447,5 +447,129 @@ describe("coach parsing and check safety", () => {
 		const workers = engine.calls.filter((c) => c.role === "worker");
 		assert.ok(workers.length > 0 && env.crewCommits.length === workers.length);
 		assert.ok(workers.every((w) => /Do NOT run git add or git commit/.test(w.prompt)), "the worker is told crew commits");
+	});
+});
+
+describe("a stronger crew improve (#187)", () => {
+	const sandboxed = { ...DEFAULTS, sandbox: { image: "node:24-bookworm-slim", network: "none" as const } };
+	const rounds = (n: number, status: Job["status"] = "done"): Partial<Job> => {
+		const now = new Date().toISOString();
+		const steps = Array.from({ length: n }, (_, i) => ({ role: "reviewer" as const, round: i + 1, sessionId: `r${i}`, model: "m", status: "done" as const, startedAt: now, cost: 0.05, output: `Verdict: REQUEST CHANGES\n- [must] lesson ${n}-${i}` }));
+		return { status, steps: [...finishedJob().steps.slice(0, 2), ...steps], round: n };
+	};
+	const bigReplace = `- Rule A for writer: ${"x".repeat(SMALL_EDIT_CHARS)}`;
+
+	test("rule 1: the coach also reads failed and many-round jobs; a two-round job is no lesson; trials and replay stay on approved jobs", async () => {
+		const failed = finishedJob({ status: "failed", verdict: undefined, task: "lesson: failed job", note: "worker crashed" });
+		const many = finishedJob({ ...rounds(MANY_ROUNDS), task: "lesson: many rounds" });
+		const two = finishedJob({ ...rounds(MANY_ROUNDS - 1, "needs_human"), verdict: "REQUEST CHANGES", task: "no lesson: two rounds" });
+		assert.equal(isLesson(failed), true);
+		assert.equal(isLesson(many), true);
+		assert.equal(isLesson(two), false, "below the threshold");
+		const { engine, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const target = finishedJob();
+		const run = await improver.run(target.id, pi);
+		const prompt = engine.calls.find((c) => c.role === "coach")!.prompt;
+		assert.match(prompt, /Other jobs that failed or needed many review rounds/);
+		assert.match(prompt, /lesson: failed job/);
+		assert.match(prompt, /worker crashed/);
+		assert.match(prompt, new RegExp(`lesson ${MANY_ROUNDS}-2`));
+		assert.doesNotMatch(prompt, /no lesson: two rounds/);
+		assert.deepEqual([...run.lessons!].sort(), [failed.id, many.id].sort(), "the same createdAt keeps no order");
+		assert.ok(!run.replay.some((r) => r.jobId === failed.id), "a failed job is never replayed");
+		await assert.rejects(improver.run(failed.id, pi), /finished, approved/, "nor is it the run's own trial");
+	});
+
+	test("rule 2: the test check is refused outside a sandbox, and in one it runs the repo's test command in its own container, never on the host", async () => {
+		assert.match(validateCheck(TEST_CHECK) ?? "", /only when the trial runs in a sandbox/);
+		assert.equal(validateCheck(TEST_CHECK, true), undefined);
+		assert.ok(validateCheck(`${TEST_CHECK} --all`, true), "exactly the check word");
+		const testCheck = [{ name: "tests pass", command: TEST_CHECK }];
+		const plain = make(reply([writerEdit], testCheck), () => "Verdict: APPROVE");
+		const off = await plain.improver.run(finishedJob({ testCommand: "npm test" }).id, pi);
+		assert.deepEqual(off.checks, []);
+		assert.match(off.rejected.map((r) => r.why).join(";"), /crew-test-command runs repository code/);
+		assert.equal(off.testCommand, undefined);
+		assert.doesNotMatch(plain.engine.calls[0].prompt, /crew-test-command/, "not offered without a sandbox");
+
+		const { engine, env } = make(reply([writerEdit], testCheck), () => "Verdict: APPROVE");
+		env.checksPassForEdited = false; // only the test check can tell the arms apart
+		const docker = new FakeDocker();
+		const plainRun = docker.run.bind(docker);
+		docker.run = async (args) => (args[0] === "exec" ? (docker.calls.push(args), { code: args.some((a) => a.includes("-a1-")) ? 0 : 1, stdout: "", stderr: "" }) : plainRun(args));
+		const run = await new Improver(store, engine, env, () => sandboxed, 3, docker).run(finishedJob({ testCommand: "npm test" }).id, pi);
+		assert.match(engine.calls[0].prompt, /"crew-test-command" \(exactly that\)/);
+		assert.equal(run.status, "proposed", run.note);
+		assert.equal(run.testCommand, "npm test");
+		assert.match(run.arms[1].why, /passes at least one more check/);
+		const execs = docker.calls.filter((c) => c[0] === "exec");
+		assert.equal(execs.length, 6, "one test run per sample");
+		assert.ok(execs.every((c) => c.at(-1) === "exec 2>&1\nnpm test" && /^crew-.*-tests$/.test(c[5])), "in a container of its own");
+		assert.deepEqual(docker.running(), [], "every test container removed");
+	});
+
+	test("rule 3: 5 runs per arm for a small edit, 3 for a larger one, scored on the baseline's first runs; the cap still holds", async () => {
+		const small = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		const s = await new Improver(store, small.engine, small.env, () => DEFAULTS).run(finishedJob().id, pi);
+		assert.equal(s.status, "proposed", s.note);
+		assert.ok(s.arms.every((a) => a.samples.length === SMALL_EDIT_SAMPLES), "baseline and edit");
+		assert.equal(s.samplesPerArm, SMALL_EDIT_SAMPLES);
+		assert.match(small.env.committed!.message, /Each arm: 5 runs/);
+
+		const large = { ...writerEdit, find: "- Rule B for writer.", replace: bigReplace };
+		const mixed = make(reply([writerEdit, large]), () => "Verdict: APPROVE");
+		const m = await new Improver(store, mixed.engine, mixed.env, () => DEFAULTS).run(finishedJob().id, pi);
+		assert.deepEqual(m.arms.map((a) => a.samples.length), [SMALL_EDIT_SAMPLES, SMALL_EDIT_SAMPLES, SAMPLES], "baseline runs as many as its biggest need");
+		assert.match(m.arms[2].why, /baseline: checks 0\.0, approvals 3\/3/, "the larger edit is compared with 3 baseline runs");
+		assert.match(mixed.env.committed!.message, /Each arm: 5 or 3 runs/);
+
+		const costly = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		costly.engine.runStep = async (req) => ({ text: req.role === "coach" ? costly.engine.coachReply : "Verdict: APPROVE", cost: req.role === "coach" ? 0.1 : 0.6 });
+		const c = await new Improver(store, costly.engine, costly.env, () => DEFAULTS).run(finishedJob().id, pi);
+		assert.equal(c.status, "over_budget", "10 runs at $0.60 pass the $5 cap, where 6 would not");
+		assert.ok(c.costTotal <= c.costCap + 0.6, `spent ${c.costTotal}`);
+	});
+
+	test("rule 4: an edit that would take a skill past the cap is refused, at parse and when winners are applied together", () => {
+		const near = `# writer\n- Rule A for writer.\n${"y".repeat(MAX_SKILL_CHARS - 60)}\n`;
+		const r = parseCoach(reply([{ ...writerEdit, replace: `- Rule A for writer. ${"z".repeat(100)}` }]), () => near);
+		assert.deepEqual(r.edits, []);
+		assert.match(r.rejected[0].why, /over the cap of 6000/);
+		const over = `${near}${"y".repeat(200)}`;
+		assert.equal(parseCoach(reply([{ ...writerEdit, replace: "- A." }]), () => over).edits.length, 1, "a file over the cap may still get shorter");
+		const root = mkdtempSync(join(tmpdir(), "crew-cap-"));
+		mkdirSync(join(root, "skills", "writer"), { recursive: true });
+		writeFileSync(join(root, "skills", "writer", "SKILL.md"), near);
+		applyEdit(root, { ...writerEdit, replace: "- Rule A for writer, $$ and $& kept." });
+		assert.match(readFileSync(join(root, "skills", "writer", "SKILL.md"), "utf8"), /\$\$ and \$& kept/, "replace text is taken as it is");
+		assert.throws(() => applyEdit(root, { ...writerEdit, find: "- Rule A for writer, $$ and $& kept.", replace: "z".repeat(100) }), /over the cap/);
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	test("rule 4: --compact proposes one shorter version of one skill, which is kept only when it wins the same trial", async () => {
+		const file = readFileSync(join(pi, "skills", "writer", "SKILL.md"), "utf8");
+		const shorter = "```json\n" + JSON.stringify({ text: "# writer\n- Rule A for writer.\n", reason: "B said what A says", checks: [{ name: "setup parses", command: "bash -n scripts/setup.sh" }] }) + "\n```";
+		const { engine, env, improver } = make(shorter, () => "Verdict: APPROVE");
+		const run = await improver.run(finishedJob().id, pi, undefined, "writer");
+		assert.match(engine.calls[0].prompt, /merge-and-cut mode/);
+		assert.ok(engine.calls[0].prompt.includes(file), "the coach sees the current version");
+		assert.equal(run.compact, "skills/writer/SKILL.md");
+		assert.equal(run.candidates[0].find, file);
+		assert.equal(run.status, "proposed", run.note);
+		assert.equal(env.committed!.edits[0].replace, "# writer\n- Rule A for writer.\n");
+		assert.match(env.committed!.edits[0].reason, /^merge and cut: /);
+
+		const lose = make(shorter, () => "Verdict: APPROVE");
+		lose.env.checksPassForEdited = false;
+		const lost = await lose.improver.run(finishedJob().id, pi, undefined, "writer");
+		assert.equal(lost.status, "no_winner", "equal is not a win: the current version stays");
+		assert.equal(lose.env.committed, undefined);
+
+		const longer = make("```json\n" + JSON.stringify({ text: `${file}- Rule C.\n`, reason: "r" }) + "\n```", () => "Verdict: APPROVE");
+		const l = await longer.improver.run(finishedJob().id, pi, undefined, "writer");
+		assert.equal(l.status, "no_candidates");
+		assert.match(l.rejected[0].why, /not shorter/);
+		await assert.rejects(improver.run(finishedJob().id, pi, undefined, "../writer"), /--compact: no skill/);
+		await assert.rejects(improver.run(finishedJob().id, pi, undefined, "nosuch"), /--compact: no skill nosuch/);
 	});
 });

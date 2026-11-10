@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { reviewCount } from "../flow-steps.ts";
 import { reviewVerdict } from "../prompts.ts";
 import type { Job } from "../types.ts";
 import type { ImproveRun } from "./types.ts";
@@ -7,6 +8,19 @@ import type { ImproveRun } from "./types.ts";
 /** Finished and approved by the final review: the only jobs improve learns from or replays. */
 export function isFinished(job: Job): boolean {
 	return (job.status === "done" || job.status === "awaiting_push_approval") && job.verdict === "APPROVE";
+}
+
+/** A finished job with a plan and a start commit: what a trial can run again (the run's own job, and replays). */
+export function replayable(job: Job): boolean {
+	return isFinished(job) && job.steps.some((s) => s.role === "planner" && s.status === "done") && job.steps.some((s) => s.role === "worker" && s.headBefore);
+}
+
+/** Review rounds from which a job counts as hard (#187). */
+export const MANY_ROUNDS = 3;
+
+/** A failed job, or one with MANY_ROUNDS review rounds or more: the coach reads it for edits, but it is never a trial or a replay (#187). */
+export function isLesson(job: Job): boolean {
+	return job.status === "failed" || job.status === "over_budget" || reviewCount(job) >= MANY_ROUNDS;
 }
 
 /** Commit after the first worker round that the reviewer rejected (a commit with real problems). */

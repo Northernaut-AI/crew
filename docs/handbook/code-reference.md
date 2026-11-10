@@ -1169,10 +1169,12 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 
 | Name | Purpose |
 | --- | --- |
-| `Improver` | The run. Methods: `run`, `armRun`, `workSample`, `reviewSample`, `replay`, `step` (through `TrialRunner`), `guard`, `verify`, `budgetNote`, `save`, `finish`, `commitMessage`. |
-| `SAMPLES` | Runs per arm. `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` and `BudgetExceeded` are in `src/improve/trial.ts`, re-exported here. See [crew improve](improve.md#limits). |
+| `Improver` | The run. Methods: `run` (with `compact`: merge and cut), `samplesFor`, `armRun`, `testsPass` (the test check in its own container), `workSample`, `reviewSample`, `replay`, `step` (through `TrialRunner`), `guard`, `verify`, `budgetNote`, `save`, `finish`, `commitMessage`. |
+| `SAMPLES`, `SMALL_EDIT_SAMPLES`, `SMALL_EDIT_CHARS` | Runs per arm: 3, or 5 for an edit whose `find` and `replace` are both at most 300 characters (#187). `IMPROVE_CAP_USD`, `TRIAL_STEP_TIMEOUT_MS`, `FAILED_STEP_ESTIMATE_USD`, `STEP_RESERVE_USD` and `BudgetExceeded` are in `src/improve/trial.ts`, re-exported here. See [crew improve](improve.md#limits). |
 | `RealRepoTouched` | The error that stops a run when a trial changed the real repo. |
 | `isFinished` | True for jobs that improve can learn from. |
+| `replayable` | A finished job with a plan and a start commit: a trial can run it again. |
+| `isLesson`, `MANY_ROUNDS` | A failed job, or one with 3 or more review rounds: the coach reads it, no trial runs on it (#187). |
 | `knownBad`, `knownGood` | The commits for reviewer tests. |
 | `totalCost` | All money that the run spent. |
 | `judgePrompt`, `listSkillFiles` | Helpers. |
@@ -1192,18 +1194,21 @@ One trial step under a run's own cap, shared by `crew improve` and `crew bench` 
 
 | Name | Purpose |
 | --- | --- |
-| `EDITABLE`, `MAX_EDITS`, `MAX_CHECKS` | Limits. |
+| `EDITABLE`, `MAX_EDITS`, `MAX_CHECKS`, `MAX_SKILL_CHARS` | Limits. `MAX_SKILL_CHARS`: the size cap of one `SKILL.md` (#187). |
 | `editKind` | The kind of an edit, from its path. |
-| `coachPrompt` | The coach's text. |
+| `coachPrompt` | The coach's text, with the failed and many-round jobs and, in a sandbox, the test check. |
+| `compactPrompt` | The coach's text for merge and cut. |
 | `parseCoach` | Reads and checks the coach's reply. |
-| `normalize`, `editProblem` | Helpers. |
+| `parseCompact` | Reads a merge-and-cut reply as one edit of the whole file; refuses a version that is not shorter or is over the cap. |
+| `normalize`, `editProblem`, `cut`, `checkRules`, `jobSection`, `lessonSection`, `parseReply`, `parseChecks` | Helpers. |
 
 ## src/improve/checks.ts
 
 | Name | Purpose |
 | --- | --- |
 | `splitArgs` | Splits a check into words. |
-| `validateCheck` | Returns why a check is refused, or nothing. |
+| `validateCheck` | Returns why a check is refused, or nothing. `TEST_CHECK` passes only with `sandbox`. |
+| `TEST_CHECK` | `crew-test-command`: the repo's test command passes (sandbox only, #187). |
 
 ## src/improve/score.ts
 
@@ -1218,7 +1223,7 @@ One trial step under a run's own cap, shared by `crew improve` and `crew bench` 
 
 | Name | Purpose |
 | --- | --- |
-| `applyEdit` | Applies one edit. Refuses symlinks. |
+| `applyEdit` | Applies one edit. Refuses symlinks, and a result over `MAX_SKILL_CHARS` that is not shorter. |
 | `safeGitArgs` | Turns off Git helpers and hooks. |
 | `GitTrialEnv` | Real trial work. Methods: `fingerprint`, `worktree`, `removeWorktree` (crew bench: only a `bench/<run>-<job>` trial under the trials folder, and its branch only at the tip the run recorded), `headOf`, `branchOf`, `skillsCopy`, `runCheck`, `commitEdits`. |
 | `run`, `git`, `resolveCommand` | Helpers. |
@@ -1626,7 +1631,7 @@ npm run typecheck
 | `tests/tier2-exclude.test.ts` | `tier2Exclude` (#143): the setting, crew's lists and the gate's, the joined list, worktree and CI jobs, `CREW_TIER2_EXCLUDE`, the durable engine with new and older rules |
 | `tests/board.test.ts` | Ready issues, slots, the pass |
 | `tests/list-run.test.ts`, `tests/list-panel.test.ts` | List runs: the start, the PR loop, the merge conditions, the stop table, restarts, cancel, the commands; the panel action and the resume when the panel starts |
-| `tests/improve.test.ts` | Coach, checks, scoring, replay |
+| `tests/improve.test.ts` | Coach, checks, scoring, replay; failed and many-round jobs, the test check, runs per arm, the size cap, merge and cut (#187) |
 | `tests/engine.test.ts` | Pi arguments and event parsing |
 | `tests/actions.test.ts` | Git and GitHub actions |
 | `tests/cli.test.ts` | Flag parsing |
