@@ -191,16 +191,16 @@ Nothing else calls you: a lockfile, CI config, a migration, a big change or a bi
 
 `allowedCommands`, `approvals` and `askOnly` (#273, #278; `docs/adr/0029-owner-rules.md`). They live in `<CREW_HOME>/settings.json` only. Crew never reads them from `.crew.json`, an issue, a PR body or anything a step writes: a worker can change those, and a rule that removes an ask must come from you. A job reads its list mode once, when it starts. The Rules page of Settings shows every rule with its source (see [Rules](panel.md#rules)).
 
-**Allowed commands.** An entry is an exact command (`docker context ls`) or a prefix with a trailing `*` (`docker run --rm *`). Crew passes them to the permission gate the way it passes what already runs without a person, and so they widen nothing:
+**Allowed commands.** An entry is an exact command (`docker context ls`) or a prefix with a trailing `*` (`flutter test *`). Crew passes them to the permission gate the way it passes what already runs without a person, and so they widen nothing:
 
 | Entry | Reaches the gate as | Where |
 | --- | --- | --- |
 | An exact command | One of the exact grants (`CREW_GRANTED_COMMANDS`) | Every local job that is not a fix job. Never a CI job. |
-| A prefix with `*` | On the allowed list (`CREW_ALLOWED_COMMANDS`), with the `*` removed | Only where the job already has that list: a sandbox with no network, or crew's own test run |
+| A prefix with `*` | On the allowed list (`CREW_ALLOWED_COMMANDS`), with the `*` removed | Only in a sandbox with no network. Never on the host, crew's own test run included: a prefix takes more words than a grant |
 
 The gate's order does not change: outbound, dangerous, read-only, Tier 2 and outside paths, environment readers, then the grants, then the allowed list. An allowed command runs files the worker can write, with your login.
 
-A save is refused, with the reason, for an entry with a variable, `$(`, a backtick, `-c`, `eval`, `sudo`, a pipe, `;`, `&`, a redirect, a bracket, a hidden character or a `*` anywhere but the end; for more than 40 entries or one over 160 characters; and for what a person's grant could not be: an outbound command, a dangerous command, a command for a person (`crew approve`), an environment or credential reader, or one that looks like a secret. Gate rules that do not load refuse every entry. The same check runs when crew reads the file.
+A save is refused, with the reason, for an entry with a variable, `$(`, a backtick, `-c`, `eval`, `sudo`, a pipe, `;`, `&`, a redirect, a bracket, a hidden character or a `*` anywhere but the end; for a prefix on a program that runs any program or script (`npx`, `npm exec`, `node`, `python`, `bash`, `sh`, `xargs`, `env`, `docker`, `make`, `NAME=value`, a path); for more than 40 entries or one over 160 characters; and for what a person's grant could not be: an outbound command, a dangerous command, a command for a person (`crew approve`), an environment or credential reader, or one that looks like a secret. Gate rules that do not load refuse every entry. The same check runs when crew reads the file.
 
 **List mode.** `approvals: "list"` (or `crew run --approvals list`, or the New job form, for one job) asks a person only for what `askOnly` names:
 

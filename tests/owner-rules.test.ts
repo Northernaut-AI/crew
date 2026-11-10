@@ -8,6 +8,7 @@ import { newJob } from "../src/flow-new-job.ts";
 import { ownerCommandProblems } from "../src/owner-check.ts";
 import { ownerCommandsFor } from "../src/owner-job.ts";
 import { applyOwnerRules, asked, askPatterns, checkOwnerRules, entryProblem, listedBy, matchesEntry, ownerRulesFor, splitAllowed } from "../src/owner-rules.ts";
+import { sandboxWidens } from "../src/sandbox.ts";
 import { stepRequest } from "../src/step-request.ts";
 import { runArgs } from "../src/cli.ts";
 import { approvalsArgs } from "../src/panel/run-args.ts";
@@ -15,6 +16,7 @@ import { rulesView, saveChecked } from "../src/panel/rules-save.ts";
 import { approvalsWarning, ALLOWED_RISK, ruleRow, rulesSection, rulesUpdate } from "../src/panel/ui/rules.js";
 import { checkSettings, folderKey, ownerRulesOf, readSettings, updateSettings } from "../src/settings.ts";
 import type { Job, Step } from "../src/types.ts";
+import { withSandboxPi } from "./fake-docker.ts";
 import { CHECK, fakePiRepo, makeJob, UNCHECKED } from "./fake-job.ts";
 import { tempDir } from "./helpers/temp.ts";
 
@@ -41,7 +43,11 @@ describe("owner rules: the pure parts", () => {
 		];
 		for (const [entry, re] of bad) assert.match(entryProblem(entry, true) ?? "ok", re, JSON.stringify(entry));
 		assert.equal(entryProblem("docker context ls", true), undefined);
-		assert.equal(entryProblem("docker run --rm *", true), undefined);
+		assert.equal(entryProblem("flutter test *", true), undefined);
+		for (const e of ["bash *", "sh *", "node *", "npx *", "npm exec *", "npm x *", "pnpm dlx *", "python3 *", "xargs *", "env *", "time *", "nohup *", "docker *", "docker run --rm --privileged *", "make *", "FOO=1 *", "IFS=x ls *", "./build.sh *", "/usr/bin/id *", "scripts/x.sh *"]) {
+			assert.match(entryProblem(e, true) ?? "ok", /runs any program or script/, e);
+		}
+		for (const e of ["make", "./build.sh", "npm test", "docker context ls", "npm run build"]) assert.equal(entryProblem(e, true), undefined, `exact stays: ${e}`);
 		assert.equal(entryProblem("echo $HOME", false), undefined, "askOnly patterns: shape only");
 	});
 
@@ -119,7 +125,7 @@ describe("owner rules: save-time refusals reuse the grant checks", () => {
 		test(`refused: ${command}`, async () => assert.match((await problems([command]))[0] ?? "saved", re));
 
 	test("a plain command and a prefix are saved; the same checks stand for a prefix", async () => {
-		assert.deepEqual(await problems(["docker context ls", "docker run --rm *"]), []);
+		assert.deepEqual(await problems(["docker context ls", "flutter test *"]), []);
 		assert.match((await problems(["git push *"]))[0] ?? "saved", /sends work outside|acts for a person/);
 	});
 
@@ -130,7 +136,7 @@ describe("owner rules: save-time refusals reuse the grant checks", () => {
 });
 
 describe("owner rules: where an allowed command reaches the gate", () => {
-	const job = (opts: Parameters<typeof newJob>[3] = {}, settings: object = { allowedCommands: ["docker context ls", "docker run --rm *"] }): { job: Job; home: string } => {
+	const job = (opts: Parameters<typeof newJob>[3] = {}, settings: object = { allowedCommands: ["docker context ls", "flutter test *"] }): { job: Job; home: string } => {
 		const home = tempDir("crew-owner-home-");
 		writeFileSync(join(home, "settings.json"), JSON.stringify(settings));
 		return { job: newJob("t", repoDir(), DEFAULTS, opts, home), home };
@@ -144,13 +150,23 @@ describe("owner rules: where an allowed command reaches the gate", () => {
 		assert.equal(r.allowedCommands, undefined, "a prefix takes plain words: wider than a grant, so only where the list applies");
 	});
 
-	test("where the job has an allowed list (crew's own test run), the prefix joins it too", () => {
+	test("crew's own test run is a host step: the prefix is not offered there, the exact entry is", () => {
 		const { job: j, home } = job({ runTests: true });
 		// cast: the job fields the test does not name are not read by stepRequest
 		const withList = { ...j, testCommand: "npm test", runTests: true, allowedCommands: ["npm test"] } as Job;
 		const r = req(withList, home);
-		assert.deepEqual(r.allowedCommands, ["npm test", "docker run --rm"]);
+		assert.deepEqual(r.allowedCommands, ["npm test"], "a prefix takes plain words: wider than a grant, never on the host");
 		assert.ok(r.grantedCommands?.includes("docker context ls"));
+	});
+
+	test("in a no-network sandbox the prefix joins the allowed list", async () => {
+		const { job: j, home } = job();
+		// cast: sandboxWidens reads only these fields
+		const boxed = { ...j, sandbox: "c", sandboxCfg: { network: "none" }, allowedCommands: ["npm test"] } as Job;
+		await withSandboxPi(() => {
+			assert.ok(sandboxWidens(boxed), "the fixture is a no-network sandbox job");
+			assert.deepEqual(req(boxed, home).allowedCommands, ["npm test", "flutter test"]);
+		});
 	});
 
 	test("never for a CI job, a fix job or a plain job; never from .crew.json", () => {

@@ -63,17 +63,25 @@ const REFUSED: [RegExp, string][] = [
 	[/[<>(){}\\\r\n]/, "a redirect, a bracket, a backslash or a line break: only plain words"],
 ];
 
+/** First words that run any program, script or package the worker names: a prefix on them is "run anything" (ADR 0029). Exact entries are fine. */
+const RUNNERS = new Set(["env", "npx", "bunx", "pnpx", "time", "nohup", "command", "exec", "nice", "timeout", "xargs", "setsid", "node", "deno", "bun", "tsx", "sh", "bash", "zsh", "dash", "ksh", "python", "python3", "perl", "ruby", "php", "make", "docker", "podman"]);
+const RUNS_ANYTHING = (base: string): boolean => {
+	const [first = "", second = ""] = base.trim().split(/\s+/);
+	return RUNNERS.has(first) || /^[A-Za-z_]\w*=/.test(first) || /^[./~]|\//.test(first) || (["npm", "pnpm", "yarn"].includes(first) && ["exec", "x", "dlx"].includes(second));
+};
+
 /** Why one entry of `allowedCommands` or `askOnly` cannot be saved, or undefined. `strict`: the allowed-command classes too, not only the shape. */
 export function entryProblem(raw: string, strict: boolean): string | undefined {
 	const shown = JSON.stringify(raw.slice(0, 40));
-	const { base } = split(raw.trim());
+	const { base, prefix } = split(raw.trim());
 	if (!base.trim()) return `${shown}: an entry cannot be empty`;
 	if (raw.trim().length > MAX_OWNER_ENTRY_CHARS) return `${shown}: an entry is at most ${MAX_OWNER_ENTRY_CHARS} characters`;
 	if (HIDDEN.test(raw)) return `${shown}: has a character you cannot see (a control, a line break, a tab or an odd space)`;
 	if (/[*?[]/.test(base)) return `${shown}: the only wildcard is one * at the very end`;
 	if (!strict) return undefined;
 	const hit = REFUSED.find(([re]) => re.test(base));
-	return hit ? `${shown}: refused, it has ${hit[1]}` : undefined;
+	if (hit) return `${shown}: refused, it has ${hit[1]}`;
+	return prefix && RUNS_ANYTHING(base) ? `${shown}: refused, a start with * on a program that runs any program or script (npx, node, python, bash, env, xargs, docker, make, a path, NAME=value) allows anything: write each command out in full, or use a start such as "flutter test *"` : undefined;
 }
 
 const list = (v: unknown, where: string): string[] => {
