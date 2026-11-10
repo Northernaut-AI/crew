@@ -141,6 +141,8 @@ ul.plain { margin: 0; padding-left: 1.1rem; }
 }
 @keyframes typing { 50% { opacity: 1; transform: translateY(-3px); } }
 
+/* A control the keyboard reaches stays clear of the thread's sticky header and note field (focus not obscured). */
+html:has(#view .thread) { scroll-padding: 10rem 0 8rem; }
 /* A phone: the thread takes the whole screen, with its own back button; the list comes back with it. */
 @media (max-width: 767px) {
 	body:has(#view .thread) { --bar: 0px; }
@@ -149,6 +151,7 @@ ul.plain { margin: 0; padding-left: 1.1rem; }
 }
 /* From a small tablet up: the list (360 px at most) beside the thread (760 px at most). */
 @media (min-width: 768px) {
+	html:has(#view .thread) { scroll-padding: 14rem 0 8rem; }
 	.split { grid-template-columns: min(var(--list-col), 42%) minmax(0, 1fr); }
 	.split-list .composer { bottom: -0.25rem; margin: 1rem 0 0; padding: 0.6rem 0.25rem 0.5rem; }
 	.split .th-back { display: none; }
@@ -157,4 +160,9 @@ ul.plain { margin: 0; padding-left: 1.1rem; }
 	.dcard-do .btn.primary { flex-basis: auto; order: 9; }
 	.dcard-do { justify-content: flex-end; }
 	.dcard-do .btn { flex: 0 1 auto; }
+}
+/* A phone on its side: sticky header, note field and composer would leave no room for the messages, so they scroll with the page. */
+@media (max-height: 500px) {
+	.thread-head, .note-bar, .composer { position: static; }
+	html:has(#view .thread) { scroll-padding: calc(var(--top) + 0.5rem) 0 calc(var(--bar) + 0.5rem); }
 }

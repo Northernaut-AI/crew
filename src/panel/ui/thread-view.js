@@ -151,7 +151,7 @@ export async function threadScreen(id) {
 	const now = msgs.at(-1);
 	const open = now.type === "decision" || now.type === "failed";
 	const note = actionsFor(j).includes("reject");
-	return `<div class="thread-wrap"><article class="thread" aria-labelledby="job-title"><div class="thread-main" data-results>
+	return `<div class="thread-wrap"><article class="thread" aria-labelledby="job-title" ${state.detailsOpen ? "inert" : ""}><div class="thread-main" data-results>
 		<header class="thread-head">
 			<div class="th-row"><a class="icon-btn th-back" href="#jobs" aria-label="Back to threads">${icon(ICON.back)}</a>
 			<div class="th-text"><h2 id="job-title" class="job-title" tabindex="-1">${esc(taskParts(j.task).title)}</h2><p class="th-meta">${esc(folderName(jobFolder(j)))} · <span class="mono">${esc(j.branch)}</span> · <span class="num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></p></div>
@@ -173,6 +173,7 @@ function toggleDetails(open) {
 	state.detailsOpen = open;
 	const aside = document.querySelector(".drawer");
 	if (aside) aside.hidden = !open;
+	document.querySelector(".thread")?.toggleAttribute("inert", open); // the drawer lies over the thread: Tab stays in it
 	for (const b of document.querySelectorAll(".th-details")) b.setAttribute("aria-expanded", String(open));
 	(open ? document.getElementById("details-title") : document.querySelector(".th-details"))?.focus();
 }
