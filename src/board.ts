@@ -244,6 +244,7 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 		const kept = takeBack(dirname(store.dir), repo, issue.number); // a start clears a proposal's record; a board pass never starts a recorded issue (#137)
 		if (kept) warnings.push(kept);
 		const assignedByCrew = await github.assign(repo, issue.number).catch((e) => {
+			if (listRun) throw new Error(`#${issue.number} could not be assigned to you: ${e.message}`); // a list run never works an issue it did not claim (#275)
 			warnings.push(`#${issue.number}: not assigned to you (${e.message})`);
 			return false;
 		});

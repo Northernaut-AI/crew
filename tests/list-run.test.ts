@@ -823,6 +823,7 @@ describe("list run: claims (#275)", () => {
 		assert.deepEqual(run.issues.map((e) => e.assignedByCrew), [undefined, true]);
 		const first = await driveList(h.deps, run.id, "resume");
 		assert.equal(first.status, "done");
+		assert.deepEqual(h.unassigns, [], "merged issues stay assigned");
 		const h2 = harness({ issues: [issue(1, { assignees: ["me"] }), issue(2)] });
 		h2.deps.github.assign = async (_r, n) => n !== 1;
 		const run2 = await createList(h2.deps, "/repo", [1, 2]);
@@ -857,5 +858,54 @@ describe("list run: claims (#275)", () => {
 		const saved = loadList(g.home, p.id);
 		assert.match(saved.issues[0].note ?? "", /#1 is still assigned to you \(offline\)/);
 		assert.equal(saved.issues[0].assignedByCrew, true, "kept, so a later release can try again");
+	});
+
+	test("a failed assign at the job's start skips the issue with the error: no job without a claim", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		const run = await createList(h.deps, "/repo", [1, 2]);
+		h.deps.github.assign = async (_r, n) => {
+			if (n === 1) throw new Error("gh issue edit -> 1: boom");
+			return false;
+		};
+		const done = await driveList(h.deps, run.id);
+		assert.deepEqual(h.starts.map((s) => s.issue), [2]);
+		assert.equal(done.issues[0].outcome, "skipped");
+		assert.match(done.issues[0].note ?? "", /#1 could not be assigned to you: gh issue edit -> 1: boom: skipped/);
+	});
+
+	test("each claim is saved right after its assign, so a crash leaves the record release needs", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		const seen: (true | undefined)[] = [];
+		h.deps.github.assign = async (_r, n) => {
+			if (n === 2) seen.push(loadList(h.home, listRuns(h.home)[0].id).issues[0].assignedByCrew);
+			return true;
+		};
+		await createList(h.deps, "/repo", [1, 2]);
+		assert.deepEqual(seen, [true], "#1's flag is on disk before #2 is assigned");
+	});
+
+	test("a GitHub read that fails while claiming gives back what was claimed and leaves no running run", async () => {
+		const h = harness({ issues: [issue(1), issue(2, { assignees: ["alice"] })] });
+		h.deps.github.login = async () => {
+			throw new Error("gh api user -> 1: offline");
+		};
+		await assert.rejects(createList(h.deps, "/repo", [1, 2]), /offline/);
+		assert.deepEqual(h.unassigns, [1]);
+		const [run] = listRuns(h.home);
+		assert.equal(run.status, "cancelled");
+		assert.match(run.note ?? "", /could not claim its issues: gh api user -> 1: offline/);
+		h.deps.github.login = async () => "me";
+		assert.equal((await createList(h.deps, "/repo", [1])).status, "running", "the folder is free");
+	});
+
+	test("a cancel after crew merged the PR, before the entry shows it, keeps the assignment", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		const run = await createList(h.deps, "/repo", [1, 2]);
+		run.issues[0].pr = 40;
+		saveList(h.home, run);
+		h.prs.set(40, { state: "MERGED", head: hex(1), checks: "passing" });
+		const cancelled = await cancelList(h.deps, run.id);
+		assert.deepEqual(h.unassigns, [2], "#1 merged: not removed");
+		assert.equal(cancelled.issues[0].outcome, "merged");
 	});
 });

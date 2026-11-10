@@ -90,7 +90,7 @@ export async function createList(d: ListDeps, repo: string, numbers: number[], s
 	const now = new Date();
 	const run: ListRun = { id: `l${now.toISOString().replace(/[-:T]/g, "").slice(0, 12)}${Math.random().toString(36).slice(2, 6).padEnd(4, "0")}`, repo, status: "running", index: 0, issues: entries, createdAt: now.toISOString(), updatedAt: now.toISOString() };
 	saveList(d.home, run);
-	await claimAll(d.github, run, read); // #275: every picked issue is the user's from the start
+	await claimAll(d, run, read, () => saveList(d.home, run)); // #275: every picked issue is the user's from the start
 	saveList(d.home, run);
 	return run;
 }
@@ -136,7 +136,7 @@ export async function driveList(d: ListDeps, id: string, action: "resume" | "ski
 				if (run.errors >= LIST_MAX_ERRORS) next = pause(run, `${run.errors} errors in a row, the last: ${message}`);
 				else [run.note, next] = [`error (${run.errors} of ${LIST_MAX_ERRORS}, trying again): ${message}`, "wait"];
 			}
-			await releaseClaims(d.github, run);
+			await releaseClaims(d, run);
 			saveList(d.home, run);
 			if (run.status !== "running") return run;
 			if (next === "wait") await nap(d, dir, id);
@@ -170,7 +170,7 @@ async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
 	const job = currentJob(d.store, run);
 	if (job && job.status !== "done" && job.status !== "cancelled") await d.crew.reject(job.id, `list run ${run.id} cancelled`);
 	if (run.status !== "done" && run.status !== "cancelled") Object.assign(run, { status: "cancelled", note: "cancelled by a person: the current job was stopped, the issues not started stay as they were" });
-	await releaseClaims(d.github, run);
+	await releaseClaims(d, run);
 	saveList(d.home, run);
 	await dropSkips(d, currentJob(d.store, run), true);
 	clearCancel(listsDir(d.home), run.id);
@@ -297,7 +297,7 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 		const message = e instanceof Error ? e.message : String(e);
 		if (/another crew board pass is running/.test(message)) return waited(d, run, entry, "a board pass is running in this folder: crew starts this issue after it");
 		if (/spending cap for all jobs is reached/.test(message)) return pause(run, `#${n}: ${message}. Resume once the spend is under the cap (raise it, or wait for the next window)`);
-		if (/already has a job|is not open|is blocked by/.test(message)) return skip(run, entry, `${message}: skipped`);
+		if (/already has a job|is not open|is blocked by|could not be assigned to you/.test(message)) return skip(run, entry, `${message}: skipped`);
 		throw e;
 	}
 	// #138: a cancel that came while the job was being created. The job runs in this process, where a reject cannot stop it
