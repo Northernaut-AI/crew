@@ -307,14 +307,22 @@ describe("the broker (#205)", () => {
 		const far = join(tmp, "a".repeat(100));
 		const b = await startJevBroker(far, fakeJev(0.3).classify);
 		const folder = dirname(b.channel);
-		assert.match(basename(folder), /^crew-jev-[A-Za-z0-9]{6}$/);
-		assert.equal(statSync(folder).mode & 0o777, 0o700, "owner only");
-		assert.equal(await askJevBroker(b, "npm test"), 0.3, "it still answers there");
-		await b.close();
+		try {
+			assert.match(basename(folder), /^crew-jev-[A-Za-z0-9]{6}$/);
+			assert.equal(statSync(folder).mode & 0o777, 0o700, "owner only");
+			assert.equal(await askJevBroker(b, "npm test"), 0.3, "it still answers there");
+		} finally {
+			await b.close(); // a failed assertion must leave no open server: the file would never end (#269)
+		}
 		assert.ok(!existsSync(folder), "the folder is gone with the socket");
-		const near = await startJevBroker(dir, fakeJev(0.3).classify);
-		assert.equal(dirname(near.channel), dir, "a socket in the step's own folder needs no extra folder");
-		await near.close();
+		// A step folder that fits (on macOS `tmpdir()` is long, so `dir` may not): under /tmp itself.
+		const near = tempDir("n-", "/tmp");
+		const inStep = await startJevBroker(near, fakeJev(0.3).classify);
+		try {
+			assert.equal(dirname(inStep.channel), near, "a socket in the step's own folder needs no extra folder");
+		} finally {
+			await inStep.close();
+		}
 	});
 
 	test("the exact token gets a rating; a wrong or missing token, a bad line and an oversized request get an error, and Jev is not asked", async (t) => {
