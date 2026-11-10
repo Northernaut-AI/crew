@@ -198,6 +198,8 @@ addEventListener("hashchange", () => parseRoute(location.hash).tab === "settings
 /** The sheet's Save or Discard: then the move goes on. A save that fails stays on Settings with its reason. */
 export async function leaveChoice(choice) {
 	const target = leaveTo;
+	if (target === null) return; // a second tap while the first save runs: the first one moves on (a stuck `leaving` would skip the next ask)
+	leaveTo = null;
 	if (choice === "save" && !(await saveSettingsForm())) return closeSheet();
 	closeSheet();
 	leaving = true;
