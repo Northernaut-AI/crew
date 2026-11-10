@@ -202,9 +202,9 @@ describe("what a reviewer gets", () => {
 		await crew.approve((await crew.start("t", "/repo")).id);
 		const p = last("reviewer");
 		assert.match(p, /Approved plan:\nPLAN-TEXT: forms x and y/);
-		assert.match(p, /What the plan leaves out of scope stays out/);
-		assert.match(p, /A \[must\] item is only one of these/);
-		assert.match(p, /A problem outside this change[\s\S]*never a \[must\] item/);
+		assert.match(p, /Use the reviewer skill/, "the skill holds the [must] and plan-scope rules (#183)");
+		assert.match(p, /a required step skipped without a good reason is a \[must\] item/);
+		assert.match(p, /With no \[must\] item, crew counts a REQUEST CHANGES verdict as APPROVE/);
 		assert.match(p, /do not try variants/);
 		assert.doesNotMatch(p, /The last review/, "nothing to compare in the first review");
 	});
