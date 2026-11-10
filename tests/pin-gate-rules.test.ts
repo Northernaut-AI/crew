@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { claudeDecision, type ClaudeGateContext } from "../src/engines/claude-gate.ts";
 import { WALK_SKIPPED } from "../src/engines/claude-read.ts";
@@ -133,7 +133,7 @@ describe("the northernaut-pi pin on both engines", () => {
 		assert.equal(cc({ pattern: "foo", glob: "*.ts" }), undefined, "oecer's repro on #243: rg --glob '*.ts' never opens .env");
 		for (const glob of ["*.md", "*.ts,!*.d.ts", "*.ts !.env", "!*.ts", "src/*.ts", "{src,docs}/*.ts", "*.{md,ts}"]) assert.equal(cc({ glob }), undefined, glob);
 		for (const glob of [".env", "*.md,.env", "**/.env", ".env !*.ts", "*.{md,env}", "[.]env", ".e[!x]v", ".e[^x]v"]) assert.match(cc({ glob }) ?? "", refused, glob);
-		assert.match(cc({ path: ".env", glob: "*.ts" }) ?? "", /^Credential file \(blocked: no UI to confirm\): \.env \(a credential file\)$/, "rg reads a file it is given, whatever the globs: Pi grep's own check (#55)");
+		assert.match(cc({ path: ".env", glob: "*.ts" }) ?? "", /^Credential file \(blocked: no UI to confirm\): .*[\\/]\.env \(a credential file\)$/, "rg reads a file it is given, whatever the globs: Pi grep's own check (#55)");
 	});
 
 	test("Claude Code's Grep: a positive glob that can name node_modules or .git, which the gate's walk never enters, is refused (review I1)", () => {
@@ -156,7 +156,7 @@ describe("the northernaut-pi pin on both engines", () => {
 		gitIn(nest, "init", "-q");
 		gitIn(join(nest, "vendor", "x"), "init", "-q");
 		gitIn(join(nest, "vendor", "x"), "remote", "add", "origin", "https://x-access-token:not-a-real-token@example.com/o/x.git");
-		for (const glob of ["*.ts", undefined]) assert.match(cc({ path: "vendor", ...(glob ? { glob } : { glob: undefined }) }, nest) ?? "", /^Credential file \(blocked: no UI to confirm\): vendor \(a recursive read of a \.git folder whose URLs hold a token\)$/, String(glob));
+		for (const glob of ["*.ts", undefined]) assert.match(cc({ path: "vendor", ...(glob ? { glob } : { glob: undefined }) }, nest) ?? "", /^Credential file \(blocked: no UI to confirm\): .*[\\/]vendor \(a recursive read of a \.git folder whose URLs hold a token\)$/, String(glob));
 		assert.match(gateDecision({ tool: "grep", cwd: nest, role: "worker", input: { pattern: "x", path: "vendor" } }, gate)?.reason ?? "", /URLs hold a token/);
 		for (const [name, decide] of Object.entries(engines)) assert.match(decide("grep -rn foo vendor", ["grep -rn foo vendor"], nest) ?? "", unchecked, `${name}: a shell grep -r too, even when granted`);
 	});
@@ -165,7 +165,8 @@ describe("the northernaut-pi pin on both engines", () => {
 		// A project at `/`: the one place a /proc path is inside it. Each call stops at the /proc rule, before any walk.
 		const cc = (input: Record<string, unknown>) => claudeDecision({ tool: "Grep", input: { pattern: "x", ...input }, cwd: "/" }, ctx([], "/"), gate);
 		for (const glob of ["*.ts", undefined]) {
-			for (const path of ["/proc/self", "-x/../proc/self/environ"]) assert.match(cc({ path, ...(glob ? { glob } : {}) }) ?? "", new RegExp(`^Credential file \\(blocked: no UI to confirm\\): ${path.replace(/[.]/g, "\\.")} \\(a process environment file\\)$`), `${path} ${String(glob)}`);
+			// crew hands the rules the absolute path (review C1), so `-x/../proc/self/environ` reaches them as /proc/self/environ.
+			for (const path of ["/proc/self", "-x/../proc/self/environ"]) assert.match(cc({ path, ...(glob ? { glob } : {}) }) ?? "", new RegExp(`^Credential file \\(blocked: no UI to confirm\\): ${resolve("/", path).replace(/[.]/g, "\\.")} \\(a process environment file\\)$`), `${path} ${String(glob)}`);
 		}
 	});
 
@@ -194,6 +195,39 @@ describe("the northernaut-pi pin on both engines", () => {
 			symlinkSync(".env", join(nx, "app", "[slug]", "[x].tsx"));
 			assert.match(cc("Read", { file_path: "app/[slug]/[x].tsx" }) ?? "", literal);
 		}
+	});
+
+	test("Claude Code's path as it reads it: a no-break space, a leading @, NFD and a leading space reach the .env rg reads (review C1)", () => {
+		const nbsp = "a\u00A0b";
+		const folders = [nbsp, "@cfg", "caf\u00E9", "sub"];
+		const make = (name: string, file: string) => {
+			const repo = join(tmp, name);
+			for (const f of folders) {
+				mkdirSync(join(repo, f), { recursive: true });
+				writeFileSync(join(repo, f, file), "FAKE=dummy\n");
+			}
+			gitIn(repo, "init", "-q");
+			return repo;
+		};
+		const cases = (repo: string): [string, Record<string, unknown>][] => [
+			["Grep", { path: join(repo, nbsp) }], ["Grep", { path: nbsp }], ["Grep", { path: nbsp, glob: ".env" }], ["Grep", { path: "@cfg" }],
+			["Grep", { path: "cafe\u0301" }], ["Grep", { path: " sub" }], ["Read", { file_path: `${nbsp}/.env` }], ["Read", { file_path: "@cfg/.env" }],
+		];
+		const cc = (repo: string, tool: string, input: Record<string, unknown>) => claudeDecision({ tool, input: { pattern: "FAKE", ...input }, cwd: repo }, ctx([], repo), gate);
+		const withEnv = make("c1-env", ".env");
+		for (const [tool, input] of cases(withEnv)) assert.match(cc(withEnv, tool, input) ?? "", /^Credential file \(blocked: no UI to confirm\): /, `${tool} ${JSON.stringify(input)}`);
+		const noEnv = make("c1-none", "a.ts");
+		for (const [tool, input] of cases(noEnv)) assert.equal(cc(noEnv, tool, tool === "Read" ? { file_path: String(input.file_path).replace(".env", "a.ts") } : input), undefined, `${tool} ${JSON.stringify(input)}`);
+	});
+
+	test("a path with glob characters is checked as written only: a .env in the folder the rules would expand it to does not refuse it (M4)", () => {
+		const repo = join(tmp, "m4");
+		mkdirSync(join(repo, "app", "[sl]"), { recursive: true });
+		mkdirSync(join(repo, "app", "s"), { recursive: true });
+		writeFileSync(join(repo, "app", "[sl]", "page.tsx"), "export default 1;\n");
+		writeFileSync(join(repo, "app", "s", ".env"), "FAKE=dummy\n");
+		gitIn(repo, "init", "-q");
+		assert.equal(claudeDecision({ tool: "Grep", input: { pattern: "FAKE", path: "app/[sl]" }, cwd: repo }, ctx([], repo), gate), undefined, "rg reads app/[sl], not app/s");
 	});
 
 	test("Claude Code's Grep: a glob that is not a string is refused; one resolver and one walk per call", () => {

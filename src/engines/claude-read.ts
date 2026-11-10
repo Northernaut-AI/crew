@@ -143,15 +143,30 @@ function isFolder(p: string): boolean {
 }
 
 /**
- * Review I2 of #243 (northernaut-pi #67): the pinned rules read a tool's path as a glob, so `Read app/[slug]/.env` was checked as
- * `app/s/.env` and allowed, while Claude Code reads the path as written. A path with a glob character is checked again from its own real
- * folder, so the word the rules see has none: a folder as Pi's tool on `.` (a Grep with a positive glob: crew's walk of `.` with its
- * filters), a file as Pi's tool on its name, as given and as its link's target. A file name with a glob character is no word the rules
- * read literally: it counts when it may be a credential name (`.env*`, `.npmrc*`), which fails closed. Throws when the rules lack a check.
+ * A path as Claude Code reads it (its own path step: trimmed, `~` and `~/` expanded, resolved from the project, NFC) and as written,
+ * resolved, when the two differ: crew checks both, so it fails closed whichever one a Claude Code version reads (review C1 of #243). The
+ * rules then get an absolute path, which `piPath` does not rewrite (no `@`, `~` or `file://` start). `~user` stays as given: placeOf refuses it.
  */
-function literalPathHit(tool: string, raw: string, input: Record<string, unknown>, filters: string[], ctx: ClaudeGateContext, rules: GateRules, fsr: unknown): string | undefined {
-	if (!GLOB_CHARS.test(raw)) return undefined;
-	const abs = resolve(ctx.root, raw.startsWith("~") ? join(homedir(), raw.slice(1)) : raw);
+function claudePaths(raw: string, root: string): string[] {
+	const one = (p: string) => (/^~[^\\/]/.test(p) ? p : resolve(root, p === "~" || /^~[\\/]/.test(p) ? join(homedir(), p.slice(1)) : p));
+	return [...new Set([one(raw), one(raw.trim().normalize("NFC"))])];
+}
+
+/**
+ * What the pinned rules rewrite in a tool path that Claude Code reads as written (89befc8): glob characters, which `globPaths` expands
+ * (`{` too, to fail closed), the Unicode spaces `piPath` makes a plain space, and a leading `@`, which it drops (moot for the absolute
+ * paths crew hands it, kept to fail closed). Its other rewrites (`~`, `file://`, `/c/` on Windows) need a start an absolute path never has.
+ */
+const PATH_REWRITES = /[*?[{\u00A0\u2000-\u200A\u202F\u205F\u3000]|^@/;
+
+/**
+ * Reviews I2 and C1 of #243 (northernaut-pi #67): the rules rewrite such a path (`app/[slug]/.env` was checked as `app/s/.env`), while
+ * Claude Code reads it as written. So it is checked from its own real folder instead, where the word the rules see has nothing to rewrite:
+ * a folder as Pi's tool on `.` (a Grep with a positive glob: crew's walk of `.` with its filters), a file as Pi's tool on its name, as given
+ * and as its link's target. A file name the rules would rewrite counts when it may be a credential name (`.env*`, `.npmrc*`), which fails
+ * closed. Throws when the rules lack a check.
+ */
+function literalPathHit(tool: string, abs: string, input: Record<string, unknown>, filters: string[], rules: GateRules, fsr: unknown): string | undefined {
 	const check = (dir: string, word: string) => rules.toolReadsCredential!(dir, PI_READ_TOOLS[tool], { ...input, path: word, glob: undefined }, fsr, true);
 	if (isFolder(abs)) {
 		if (!filters.length) return check(realOf(abs), ".");
@@ -160,7 +175,7 @@ function literalPathHit(tool: string, raw: string, input: Record<string, unknown
 	}
 	for (const file of new Set([abs, realOf(abs)])) {
 		const name = basename(file);
-		const hit = !GLOB_CHARS.test(name) ? check(realOf(dirname(file)), name) : /^\.(env|npmrc)/i.test(name) ? `${name} (a credential name with glob characters crew cannot check)` : undefined;
+		const hit = !PATH_REWRITES.test(name) ? check(realOf(dirname(file)), name) : /^\.(env|npmrc)/i.test(name) ? `${name} (a credential name the gate rules would rewrite)` : undefined;
 		if (hit !== undefined) return hit;
 	}
 	return undefined;
@@ -168,8 +183,9 @@ function literalPathHit(tool: string, raw: string, input: Record<string, unknown
 
 /** Why crew refuses a Read, Glob or Grep call, or undefined to allow it. `base`: the gate input claudeDecision built for the call. */
 export function readToolDecision(tool: string, input: Record<string, unknown>, ctx: ClaudeGateContext, base: Omit<GateInput, "tool">, rules: GateRules): string | undefined {
-	const paths = readPaths(tool, input, ctx);
-	if (typeof paths === "string") return paths;
+	const given = readPaths(tool, input, ctx);
+	if (typeof given === "string") return given;
+	const paths = given.flatMap((p) => claudePaths(p, ctx.root));
 	const places = paths.map((p) => placeOf(p, ctx));
 	const out = paths.find((_, i) => !places[i]);
 	if (out !== undefined) return `crew ${ctx.role} may read only inside the project (${ctx.root}) and crew's skills: ${tool}: ${out}`;
@@ -182,25 +198,26 @@ export function readToolDecision(tool: string, input: Record<string, unknown>, c
 	if (entersSkipped) return `a Grep glob that can name ${WALK_SKIPPED.join(" or ")}, which the gate's walk never enters, cannot be checked: ${String(input.glob)}`;
 	const fsr = new rules.RealPaths(rules.FS_BUDGET);
 	for (const path of paths) {
-		let literal: string | undefined;
+		// A path the rules would rewrite: crew's literal check replaces their read, grep and walk checks (on a path Claude Code never reads).
+		const literal = PATH_REWRITES.test(path);
+		let hit: string | undefined;
 		try {
-			literal = literalPathHit(tool, path, input, filters, ctx, rules, fsr);
+			hit = literal ? literalPathHit(tool, path, input, filters, rules, fsr) : undefined;
 		} catch (e) {
 			return `Path could not be checked (${e instanceof Error ? e.message : String(e)}) (blocked: no UI to confirm): ${tool}`;
 		}
-		if (literal !== undefined) return `Credential file (blocked: no UI to confirm): ${path}: ${literal} (the path as Claude Code reads it)`;
-	}
-	for (const path of paths) {
-		const reason = gateDecision({ ...base, tool: filters.length ? "find" : PI_READ_TOOLS[tool], input: { ...input, path, ...(filters.length ? {} : { glob: undefined }) } }, rules, fsr)?.reason;
+		if (hit !== undefined) return `Credential file (blocked: no UI to confirm): ${path}: ${hit} (the path as Claude Code reads it)`;
+		const reason = gateDecision({ ...base, tool: literal || filters.length ? "find" : PI_READ_TOOLS[tool], input: { ...input, path, ...(filters.length ? {} : { glob: undefined }) } }, rules, fsr)?.reason;
 		if (reason) return reason;
+		if (literal || !filters.length) continue;
+		// Pi's find has only the home rule (#55): grep's other checks, `crew` false to leave out only its walk; then the path's one walk. A throw refuses.
+		try {
+			const other = rules.toolReadsCredential!(ctx.root, "grep", { ...input, path }, fsr, false); // gateDecision refused rules without it
+			hit = other ?? rules.recursiveCredentialRead!(ctx.root, ["grep", "-r", ...filters, "-e", String(input.pattern ?? ""), "--", path], fsr);
+			if (hit !== undefined) return `Credential file (blocked: no UI to confirm): ${hit}${other ? "" : " (a Grep glob reads ignored files too)"}`;
+		} catch (e) {
+			return `Path could not be checked (${e instanceof Error ? e.message : String(e)}) (blocked: no UI to confirm): Grep`;
+		}
 	}
-	if (!filters.length) return undefined;
-	// Pi's find has only the home rule (#55): grep's other checks, `crew` false to leave out only its walk; then the call's one walk. A throw refuses.
-	try {
-		const other = rules.toolReadsCredential!(ctx.root, "grep", { ...input, path: paths[0] }, fsr, false); // gateDecision refused rules without it
-		const hit = other ?? rules.recursiveCredentialRead!(ctx.root, ["grep", "-r", ...filters, "-e", String(input.pattern ?? ""), "--", paths[0]], fsr);
-		return hit === undefined ? undefined : `Credential file (blocked: no UI to confirm): ${hit}${other ? "" : " (a Grep glob reads ignored files too)"}`;
-	} catch (e) {
-		return `Path could not be checked (${e instanceof Error ? e.message : String(e)}) (blocked: no UI to confirm): Grep`;
-	}
+	return undefined;
 }
